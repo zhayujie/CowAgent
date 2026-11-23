@@ -14,6 +14,11 @@ import time
 
 import web
 
+from agent import team
+from channel.feishu.owner_config import (
+    DEFAULT_MEMORY_MODE, INSTANCE_ONLY_KEYS, MEMORY_MODE, MEMORY_MODES, OWNER_IDS,
+    PRIVATE_CHAT_ENABLED, memory_mode, owner_ids, parse_owner_ids,
+)
 from channel.web.core._common import (
     _config_write_guard,
     _live_channel_manager,
@@ -44,6 +49,29 @@ class ChannelsHandler:
             "fields": [
                 {"key": "feishu_app_id", "label": "App ID", "type": "text"},
                 {"key": "feishu_app_secret", "label": "App Secret", "type": "secret"},
+                {
+                    "key": OWNER_IDS,
+                    "label": {"zh": "工作区记忆授权（Open ID，逗号分隔）",
+                              "en": "Workspace memory access (comma-separated Open IDs)"},
+                    "type": "text",
+                },
+                {
+                    "key": MEMORY_MODE,
+                    "label": {"zh": "私聊记忆模式", "en": "Direct chat memory mode"},
+                    "type": "select",
+                    "default": DEFAULT_MEMORY_MODE,
+                    "options": {
+                        "owner_workspace": {"zh": "仅获授权的用户使用工作区记忆", "en": "Workspace memory for approved users"},
+                        "per_user": {"zh": "每人独立记忆", "en": "Separate memory per user"},
+                        "shared": {"zh": "所有私聊共享工作区记忆", "en": "Shared workspace memory for all direct chats"},
+                    },
+                },
+                {
+                    "key": PRIVATE_CHAT_ENABLED,
+                    "label": {"zh": "接收私聊消息", "en": "Receive direct messages"},
+                    "type": "bool",
+                    "default": True,
+                },
             ],
         }),
         ("dingtalk", {
@@ -214,8 +242,17 @@ class ChannelsHandler:
         from agent import team
         return team.team_file(conf()).exists()
 
+    @staticmethod
+    def _instance_channel_types(settings):
+        from channel.channel_instances import MULTI_INSTANCE_READY, resolve_channel_instances
+
+        if team.LEGACY_CHANNEL_IMPORT_TYPES not in settings:
+            return MULTI_INSTANCE_READY
+        explicit = {inst.channel_type for inst in resolve_channel_instances(settings) if not inst.legacy}
+        return MULTI_INSTANCE_READY.intersection(explicit.union(settings[team.LEGACY_CHANNEL_IMPORT_TYPES]))
+
     @classmethod
-    def _channel_instances_view(cls) -> list:
+    def _channel_instances_view(cls, settings=None) -> list:
         """Per-instance channel cards for every multi-instance-ready type.
 
         Expands ``channel_instances`` into one card each, carrying instance_id,
@@ -228,14 +265,14 @@ class ChannelsHandler:
             resolve_channel_instances,
             MULTI_INSTANCE_READY,
         )
-        from agent import team
-
-        settings = team.resolve(conf())
         local_config = conf()
+        if settings is None:
+            settings = team.resolve(local_config)
+        limited_imports = team.LEGACY_CHANNEL_IMPORT_TYPES in settings
         is_hant = i18n.get_language() == i18n.ZH_HANT
         out = []
         for inst in resolve_channel_instances(settings):
-            if inst.channel_type not in MULTI_INSTANCE_READY:
+            if inst.channel_type not in MULTI_INSTANCE_READY or (limited_imports and inst.legacy):
                 continue
             ch_def = cls.CHANNEL_DEFS.get(inst.channel_type)
             if not ch_def:
@@ -248,7 +285,13 @@ class ChannelsHandler:
                 # the global config.json. Show the same value so a credential
                 # the bot actually uses never renders as a blank field (e.g. a
                 # secret that lives only in the global config still shows masked).
-                if raw_val in (None, ""):
+                if f["key"] == OWNER_IDS:
+                    raw_val = ", ".join(owner_ids(inst.credentials))
+                elif f["key"] == MEMORY_MODE:
+                    raw_val = memory_mode(inst.credentials)
+                elif f["key"] == PRIVATE_CHAT_ENABLED:
+                    raw_val = inst.credentials.get(PRIVATE_CHAT_ENABLED, True)
+                elif raw_val in (None, ""):
                     raw_val = local_config.get(f["key"], f.get("default", ""))
                 if f["type"] == "secret" and raw_val:
                     display_val = cls._mask_secret(str(raw_val))
@@ -266,6 +309,7 @@ class ChannelsHandler:
                     "type": f["type"],
                     "value": display_val,
                     "default": f.get("default", ""),
+                    **({"options": f["options"]} if "options" in f else {}),
                 })
             label_val = ch_def["label"]
             if is_hant and isinstance(label_val, str):
@@ -316,7 +360,9 @@ class ChannelsHandler:
             for ch_name, ch_def in self._ordered_channel_defs(req_lang):
                 fields_out = []
                 for f in ch_def["fields"]:
-                    raw_val = local_config.get(f["key"], f.get("default", ""))
+                    raw_val = f.get("default", "")
+                    if f["key"] not in INSTANCE_ONLY_KEYS:
+                        raw_val = local_config.get(f["key"], raw_val)
                     if f["type"] == "secret" and raw_val:
                         display_val = self._mask_secret(str(raw_val))
                     else:
@@ -335,6 +381,7 @@ class ChannelsHandler:
                         "type": f["type"],
                         "value": display_val,
                         "default": f.get("default", ""),
+                        **({"options": f["options"]} if "options" in f else {}),
                     })
                 
                 label_val = ch_def["label"]
@@ -357,7 +404,8 @@ class ChannelsHandler:
                 channels.append(ch_info)
 
             from channel.channel_instances import MULTI_INSTANCE_READY
-            instance_cards = self._channel_instances_view()
+            settings = team.resolve(local_config)
+            instance_cards = self._channel_instances_view(settings)
             # A per-type card stands for the record named after its type, the
             # one a set_project without instance_id edits.
             instance_views = {i["instance_id"]: i for i in instance_cards}
@@ -372,7 +420,8 @@ class ChannelsHandler:
                 "status": "success",
                 "channels": channels,
                 "multi_agent": multi_agent,
-                "multi_instance_types": sorted(MULTI_INSTANCE_READY),
+                "multi_instance_types": sorted(self._instance_channel_types(settings)),
+                "project_channel_types": sorted(MULTI_INSTANCE_READY),
             }
             # In multi-Agent mode the multi-instance-ready types (feishu) render
             # one card per channel_instances record instead of one per type.
@@ -405,12 +454,15 @@ class ChannelsHandler:
             # as its own channel_instances record in team.json rather than the
             # legacy flat config.json path. instance_id empty on connect means
             # "create a new instance".
-            from channel.channel_instances import MULTI_INSTANCE_READY
             instance_id = (body.get("instance_id") or "").strip()
             if action == "set_project":
                 return self._handle_set_project(channel_name, instance_id, body.get("project_dir", ""))
             if action.startswith("access_"):
                 return self._handle_access(action, channel_name, instance_id or channel_name, body)
+            if channel_name == "feishu" and action == "connect":
+                return self._handle_instance_connect(channel_name, instance_id, body.get("config", {}))
+            if channel_name == "feishu" and action == "save":
+                return self._handle_instance_save(channel_name, instance_id or "feishu", body.get("config", {}))
             # A multi-instance-ready type (feishu) is only an *instance* when it
             # carries an instance_id (connect with an empty id creates one). But
             # the same type can still be active the legacy way — enabled in
@@ -419,7 +471,8 @@ class ChannelsHandler:
             # such a card must fall through to the legacy per-type path, or it
             # would be rejected ("instance_id is required") and never removed.
             is_instance_op = action in ("save", "connect") or bool(instance_id)
-            if self._multi_agent_mode() and channel_name in MULTI_INSTANCE_READY and is_instance_op:
+            if (is_instance_op and self._multi_agent_mode()
+                    and channel_name in self._instance_channel_types(team.resolve(conf()))):
                 if action == "save":
                     return self._handle_instance_save(channel_name, instance_id, body.get("config", {}))
                 elif action == "connect":
@@ -659,6 +712,15 @@ class ChannelsHandler:
                 # secret untouched does not overwrite it with the mask.
                 if self._is_masked_secret(value):
                     continue
+            if key == OWNER_IDS:
+                value = parse_owner_ids(value)
+            elif key == MEMORY_MODE and value not in MEMORY_MODES:
+                raise ValueError("Invalid Feishu direct chat memory mode")
+            elif key == PRIVATE_CHAT_ENABLED:
+                if isinstance(value, str) and value in ("true", "false"):
+                    value = value == "true"
+                if not isinstance(value, bool):
+                    raise ValueError("Invalid Feishu direct message setting")
             creds[key] = value
         return creds
 
@@ -676,9 +738,27 @@ class ChannelsHandler:
         return any(inst.channel_type == channel_name and str(inst.credentials.get(key) or "").strip() == value
                    for inst in resolve_channel_instances(team.resolve(conf())))
 
+    @staticmethod
+    def _check_feishu_credentials(instance_id, before, creds):
+        from channel.channel_instances import ensure_feishu_app_available
+
+        if instance_id and (before is None or before.channel_type != "feishu"):
+            raise ValueError("Feishu instance not found")
+        previous = before.credentials if before else {}
+        if before and before.legacy and not previous.get("feishu_app_id"):
+            previous = conf()
+        if "feishu_app_id" not in creds and before:
+            return
+        app_id = str(creds.get("feishu_app_id") or "").strip()
+        creds["feishu_app_id"] = app_id
+        if not app_id or (app_id != previous.get("feishu_app_id") and not creds.get("feishu_app_secret")):
+            raise ValueError("Feishu App ID and App Secret are required for a new app")
+        if app_id != previous.get("feishu_app_id"):
+            ensure_feishu_app_available(conf(), instance_id, app_id)
+
     def _handle_instance_connect(self, channel_name: str, instance_id: str, updates: dict):
         """Create (empty id) or reconnect a channel instance, stored in team.json."""
-        from channel.channel_instances import upsert_instance
+        from channel.channel_instances import get_instance, upsert_instance
 
         creds = self._clean_credentials(channel_name, updates)
         if not instance_id and self._bot_already_connected(channel_name, creds):
@@ -686,6 +766,9 @@ class ChannelsHandler:
             return json.dumps({"status": "error",
                                "message": i18n.t("这个机器人已经接入过了", "This bot is already connected")},
                               ensure_ascii=False)
+        if channel_name == "feishu":
+            before = get_instance(conf(), instance_id) if instance_id else None
+            self._check_feishu_credentials(instance_id, before, creds)
         # Weixin scans its token during the QR flow (before the instance exists),
         # which lands in the global config. Fold it into this instance's own
         # credentials so the instance is self-contained: it stays logged in
@@ -748,6 +831,8 @@ class ChannelsHandler:
             return json.dumps({"status": "error", "message": "instance_id is required"})
         before = get_instance(conf(), instance_id)
         creds = self._clean_credentials(channel_name, updates)
+        if channel_name == "feishu":
+            self._check_feishu_credentials(instance_id, before, creds)
         inst = upsert_instance(
             conf(),
             channel_type=channel_name,

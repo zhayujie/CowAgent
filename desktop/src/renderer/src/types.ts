@@ -922,10 +922,11 @@ export type ModelsAction =
 
 export interface ChannelField {
   key: string
-  label: string
-  type: 'text' | 'secret' | 'number' | 'bool'
+  label: string | { zh: string; en: string; 'zh-Hant'?: string }
+  type: 'text' | 'secret' | 'number' | 'bool' | 'select'
   value?: string | number | boolean
   default?: string | number | boolean
+  options?: Record<string, { zh: string; en: string; 'zh-Hant'?: string }>
 }
 
 export interface ChannelInfo {

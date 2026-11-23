@@ -223,21 +223,35 @@ export const FieldRow: React.FC<{
   onChange: (v: string) => void
   onFocusSecret: () => void
 }> = ({ field, value, onChange, onFocusSecret }) => {
+  const label = localizedLabel(field.label)
   if (field.type === 'bool') {
     return (
       <div className="flex items-center justify-between">
-        <span className="text-sm text-content-secondary">{field.label}</span>
+        <span className="text-sm text-content-secondary">{label}</span>
         <Toggle checked={value === 'true' || value === '1'} onChange={(v) => onChange(v ? 'true' : 'false')} />
       </div>
     )
   }
+  if (field.type === 'select') {
+    return (
+      <label className="block text-sm text-content-secondary">
+        {label}
+        <select value={value} onChange={(e) => onChange(e.target.value)}
+          className="mt-1.5 w-full px-3 py-2 rounded-btn border border-strong bg-inset text-content">
+          {Object.entries(field.options || {}).map(([key, text]) => (
+            <option key={key} value={key}>{localizedLabel(text)}</option>
+          ))}
+        </select>
+      </label>
+    )
+  }
   return (
     <div>
-      <label className="block text-sm text-content-secondary mb-1.5">{field.label}</label>
+      <label className="block text-sm text-content-secondary mb-1.5">{label}</label>
       <input
         type={field.type === 'number' ? 'number' : 'text'}
         value={value}
-        placeholder={field.label}
+        placeholder={label}
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocusSecret}
         className="w-full px-3 py-2 rounded-btn border border-strong bg-inset text-sm text-content placeholder:text-content-tertiary focus:outline-none focus:border-accent font-mono transition-colors"

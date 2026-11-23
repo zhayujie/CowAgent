@@ -121,3 +121,15 @@ After connection, search for the bot name in Feishu to start a chat.
 To use in groups, add the bot to a group and @-mention it.
 
 Send `/tasks` in a private chat, or @-mention the bot with `/tasks` in a group, to manage tasks belonging to that chat.
+
+### Member profiles and memory
+
+Set direct-chat memory and workspace memory access under **Integrations → Feishu → Connection**. Enter comma-separated Open IDs from the same Feishu app. Channel admins are managed under **Channel access**. Scanning or granting the admin role leaves memory access governed by the app's memory settings.
+
+- `owner_workspace` (default) gives approved direct-chat users workspace memory and separates everyone else's memory.
+- `per_user` separates memory for every direct-chat user.
+- `shared` shares workspace memory among direct-chat users with a valid identity. Conversations remain separate per user.
+
+Existing instances keep their grants and memory mode. Legacy global settings move only when the App ID matches a single instance. Conversation history and profiles stay in place, and a change in memory scope selects the session for that scope. The **Receive direct messages** switch applies to that instance.
+
+Groups share memory within the group and store a separate profile for each member. The bound Agent can update the current member's profile with `member_profile`. Guests follow the channel's guest settings.
