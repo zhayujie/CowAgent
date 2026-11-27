@@ -209,6 +209,10 @@ class TaskTool(BaseTool):
             return ToolResult.fail("Error: prompt is required for create")
         agent = self.context
         origin = origin_from_context(context)
+        # The task runs in its own session, which has no prefs: without this it
+        # would get the global mode, possibly more than this conversation has.
+        if getattr(agent, "permission_mode", None):
+            origin["permission_mode"] = agent.permission_mode
         try:
             with agent.messages_lock:
                 messages = list(agent.messages)

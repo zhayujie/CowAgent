@@ -161,6 +161,36 @@ def test_task_create_links_the_new_task(store):
     assert f"#{task_id}" in result.result
 
 
+def test_task_runs_with_the_conversations_permission_mode(store):
+    from agent.task import runner
+    from agent.tools.task.task import TaskTool
+    from bridge.reply import Reply, ReplyType
+
+    def created_with(mode):
+        tool = TaskTool()
+        tool.context = SimpleNamespace(_current_context=None, messages=[], messages_lock=MagicMock(),
+                                       _current_agent_id="", permission_mode=mode)
+        with _on(), patch("agent.task.runner.wake_runner"):
+            tool.execute({"action": "create", "prompt": "整理本周周报"})
+        return store.list_tasks()[0]
+
+    seen = []
+
+    def reply(prompt, context=None, on_event=None):
+        seen.append(context.get("delegated_permission_mode"))
+        return Reply(ReplyType.TEXT, "ok")
+
+    with patch("agent.task.origin.serving_web_channel", return_value=None), \
+            patch.object(runner, "_bridge_ref", SimpleNamespace(agent_reply=reply)):
+        task = created_with("read-only")
+        assert task["origin"]["permission_mode"] == "read-only"
+        runner._run_agent(task, "", "prompt", "tok")
+        task = created_with(None)
+        assert "permission_mode" not in task["origin"]
+        runner._run_agent(task, "", "prompt", "tok2")
+    assert seen == ["read-only", None]
+
+
 def test_web_results_link_the_task_heading():
     from agent.task.notify import done_heading
 

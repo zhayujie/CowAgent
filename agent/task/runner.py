@@ -293,6 +293,9 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str):
     context["is_task"] = True
     context["task_id"] = str(task["id"])
     context["task_source"] = "task"
+    permission_mode = (task.get("origin") or {}).get("permission_mode")
+    if permission_mode:
+        context["delegated_permission_mode"] = permission_mode
     if task.get("source") == st.SOURCE_SCHEDULE:
         # Lets the run end with nothing to report, as scheduled runs may.
         context["is_scheduled_task"] = True
