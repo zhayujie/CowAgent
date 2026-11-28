@@ -59,3 +59,8 @@ class TestDecayScope:
         assert short < long
         assert short < 1.0
         assert long < 1.0
+
+    def test_old_diary_keeps_a_floor(self):
+        # Years-old diaries are discounted, never zeroed: a relevant old event
+        # must still clear min_score.
+        assert 0.84 < _decay("memory/2020-01-01.md") < 0.86

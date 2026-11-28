@@ -19,6 +19,9 @@ from agent.memory.embedding import EmbeddingProvider, EmbeddingCache
 from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
 
+# Lowest multiplier temporal decay can reach for an old daily file.
+_TEMPORAL_DECAY_FLOOR = 0.85
+
 
 def _real(path: Path) -> Path:
     """Symlink-resolved path, for prefix comparisons that must not care how a
@@ -707,7 +710,11 @@ class MemoryManager:
         MEMORY.md and non-dated files are "evergreen" (no decay, multiplier=1.0).
         Daily files like memory/2025-03-01.md decay based on age.
         
-        Formula: multiplier = exp(-ln2/half_life * age_in_days)
+        Formula: multiplier = floor + (1 - floor) * exp(-ln2/half_life * age_in_days)
+
+        The floor keeps recency a tie-breaker rather than a filter: without it
+        a daily file a few months old falls below min_score whatever its
+        relevance, and old events become unreachable.
         """
         import re
         import math
@@ -736,7 +743,8 @@ class MemoryManager:
                 return 1.0
             
             decay_lambda = math.log(2) / half_life_days
-            return math.exp(-decay_lambda * age_days)
+            floor = _TEMPORAL_DECAY_FLOOR
+            return floor + (1.0 - floor) * math.exp(-decay_lambda * age_days)
         except (ValueError, OverflowError):
             return 1.0
     
