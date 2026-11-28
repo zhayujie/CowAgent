@@ -36,8 +36,7 @@ function switchTasksTab(tab) {
     const container = document.getElementById('tasks-container');
     if (container) {
         container.classList.toggle('max-w-4xl', !wide);
-        container.classList.toggle('max-w-7xl', false);
-        container.classList.toggle('tasks-wide', wide);
+        container.classList.toggle('max-w-7xl', wide);
     }
     const list = document.getElementById('tasks-list');
     if (list) list.classList.toggle('xl:grid-cols-2', wide);

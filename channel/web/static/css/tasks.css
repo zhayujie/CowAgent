@@ -544,11 +544,9 @@
     pointer-events: none;
 }
 
-/* Board and task page share one content width so switching never resizes. */
-#tasks-container.tasks-wide { max-width: 96rem; }
-
 /* ---- Task page: a ticket with its activity and properties ------------------ */
-.td-page { max-width: 96rem; margin: 0 auto; padding: 20px 28px 32px; container-type: inline-size; }
+/* Same width as the board (max-w-7xl), so opening a task never resizes. */
+.td-page { max-width: 80rem; margin: 0 auto; container-type: inline-size; }
 .td-back {
     display: inline-flex;
     align-items: center;
@@ -583,7 +581,7 @@
 .td-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 12px; color: rgb(var(--cw-slate-400)); }
 .td-sub .sep { opacity: 0.6; }
 .td-sub-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.td-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
+.td-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; }
 /* Sized by the page, not the window: the console sidebar takes its share. */
 @container (max-width: 900px) { .td-layout { grid-template-columns: minmax(0, 1fr); } .td-side { position: static; } }
 .td-main { min-width: 0; }
