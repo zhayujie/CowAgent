@@ -5,9 +5,8 @@ A single dispatcher thread moves queued tasks to running, up to
 normal ``agent_reply`` path in an isolated ``task_<id>`` session. Scheduled
 runs are outside that limit: they start the moment they fire, as they did
 before they ran here. A run ends in
-one of: done, failed, waiting for an approval the run asked for, waiting for
-the user to accept the result, or straight back in the queue when a decision
-arrived while it was still going.
+one of: done, failed, waiting for an approval the run asked for, or straight
+back in the queue when a decision arrived while it was still going.
 
 A task found running at startup was cut off by the previous process: it goes
 back to the queue with a note to check what was already done before carrying
@@ -19,7 +18,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from common import i18n
 from common.log import logger
@@ -164,20 +163,6 @@ class TaskRunner:
                               wait_type=st.WAIT_APPROVAL, result=content)
             logger.info(f"[Task] #{task_id} waiting for approval")
             return
-        if task.get("require_accept"):
-            from agent.task.notify import notify_accept_pending
-
-            approval = store.create_approval(
-                kind=st.KIND_ACCEPT, task_id=task_id, agent_id=task.get("agent_id", ""),
-                session_id=task.get("session_id", ""), origin=task.get("origin") or {},
-                label=task.get("title") or "", summary=content[:300],
-            )
-            store.update_task(task_id, expect_status=[st.RUNNING], status=st.WAITING,
-                              wait_type=st.WAIT_ACCEPT, result=content)
-            if approval.pop("is_new", False):
-                notify_accept_pending(approval, store.get_task(task_id), content)
-            logger.info(f"[Task] #{task_id} waiting for review (#{approval['id']})")
-            return
         if store.update_task(task_id, expect_status=[st.RUNNING], status=st.DONE,
                              wait_type="", result=content, error="", finished_at=time.time()):
             logger.info(f"[Task] #{task_id} done")
@@ -246,17 +231,26 @@ def _build_prompt(task: dict) -> str:
     brief = i18n.t(
         f"[后台任务 #{task['id']}] {task.get('title') or ''}\n"
         "你正在后台执行用户委托的任务，用户此刻不在线等待。请独立完成，直接产出最终结果"
-        "（结果会原样转交给用户），不要向用户提问或等待确认；确实无法完成时，说明原因。",
+        "（结果会原样转交给用户）；确实无法完成时，说明原因。不要中途向用户提问，"
+        "除非任务内容或下面的确认节点要求先问用户：那时调用 request_approval 请用户确认，然后结束本轮。"
+        "请用户确认只能用 request_approval，不要通过发消息、邮件、命令行工具或其他机器人联系用户。",
         f"[Background task #{task['id']}] {task.get('title') or ''}\n"
         "You are running a task the user handed off; they are not waiting online. Work it "
-        "through on your own and produce the final result (it is passed to the user as is). "
-        "Do not ask the user questions or wait for confirmation; if it cannot be done, say why.",
+        "through on your own and produce the final result (it is passed to the user as is); if "
+        "it cannot be done, say why. Do not stop to ask the user anything unless the task or the "
+        "checkpoints below say to check with them first: then call request_approval and end the "
+        "turn. Ask only through request_approval, never by messages, email, CLIs or other bots.",
     )
     context = (task.get("origin") or {}).get("context_summary") or ""
     parts = [brief]
     if context:
         parts.append(i18n.t("发起任务时的对话摘录：\n", "Excerpt of the conversation it came from:\n") + context)
     parts.append(i18n.t("任务内容：\n", "Task:\n") + (task.get("prompt") or ""))
+    from agent.task.confirm import brief_note
+
+    note = brief_note(task.get("confirm") or [], task.get("checkpoints") or [])
+    if note:
+        parts.append(note)
     if pending:
         parts.append(pending)
     return "\n\n".join(parts)
@@ -500,7 +494,8 @@ def create_task(
     agent_id: str = "",
     source: str = st.SOURCE_MANUAL,
     origin: Optional[dict] = None,
-    require_accept: bool = False,
+    confirm: Optional[List[str]] = None,
+    checkpoints: Optional[List[str]] = None,
     notify_level: str = "all",
     schedule_id: str = "",
     session_id: str = "",
@@ -508,7 +503,7 @@ def create_task(
     title = (title or "").strip() or ((prompt or "").strip().splitlines() or [""])[0][:40]
     task = st.get_task_store().create_task(
         title=title, prompt=prompt, agent_id=agent_id, source=source, origin=origin,
-        require_accept=require_accept, notify_level=notify_level, schedule_id=schedule_id,
+        confirm=confirm, checkpoints=checkpoints, notify_level=notify_level, schedule_id=schedule_id,
         session_id=session_id,
     )
     logger.info(f"[Task] #{task['id']} created ({source}): {title}")
@@ -531,8 +526,8 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     """Hand a task more instructions (from its detail view, a quoted notice or
     the conversation's task tool). Returns how it was
     taken: ``steer`` (read by the running round), ``queued`` (read when the
-    next round starts), ``rework`` (the result under review is redone) or
-    ``reopened`` (a finished task carries on with its full context)."""
+    next round starts) or ``reopened`` (a finished task carries on with its
+    full context)."""
     message = (message or "").strip()
     store = st.get_task_store()
     task = store.get_task(task_id)
@@ -553,17 +548,6 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     if status == st.QUEUED:
         store.append_pending_input(task_id, message)
         return "queued"
-    if status == st.WAITING and task.get("wait_type") == st.WAIT_ACCEPT:
-        from agent.task.approval import DecisionError, decide
-
-        for appr in store.list_approvals(task_id=task_id, status=st.PENDING, limit=5):
-            if appr.get("kind") == st.KIND_ACCEPT:
-                try:
-                    decide(appr["id"], "reject", note=message, via="web")
-                    return "rework"
-                except DecisionError:
-                    break
-        return None
     if status == st.WAITING:
         store.append_pending_input(task_id, message)
         return "queued"
@@ -576,6 +560,54 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     wake_runner()
     logger.info(f"[Task] #{task_id} reopened with a follow-up")
     return "reopened"
+
+
+_UNSET: Any = object()
+
+
+def configure_task(task_id: int, target: Any = _UNSET, confirm: Any = _UNSET,
+                   checkpoints: Any = _UNSET, background: bool = True) -> Optional[dict]:
+    """Change where a task reports (``target``: a directory entry, or None
+    for the console) or what it checks with the user about. Open approvals follow
+    the new target and are announced there, off the caller's thread unless
+    ``background`` is False. Returns the task, or None."""
+    from agent.task import confirm as cf
+    from agent.task.targets import apply_target
+
+    store = st.get_task_store()
+    task = store.get_task(task_id)
+    if task is None:
+        return None
+    changes: Dict[str, Any] = {}
+    if target is not _UNSET:
+        changes["origin"] = apply_target(task.get("origin"), target)
+    if confirm is not _UNSET:
+        changes["confirm"] = cf.normalize(confirm)
+    if checkpoints is not _UNSET:
+        changes["checkpoints"] = cf.normalize_checkpoints(checkpoints)
+    if not changes:
+        return task
+    store.update_task(task_id, **changes)
+    task = store.get_task(task_id)
+    if "origin" in changes:
+        moved = store.retarget_pending(task_id, task.get("origin") or {})
+        if moved and background:
+            threading.Thread(target=_announce_moved, args=(moved, task), daemon=True,
+                             name=f"task-retarget-{task_id}").start()
+        elif moved:
+            _announce_moved(moved, task)
+    logger.info(f"[Task] #{task_id} settings changed: {', '.join(changes)}")
+    return task
+
+
+def _announce_moved(approvals: List[dict], task: dict) -> None:
+    from agent.task.notify import notify_approval_pending
+
+    for approval in approvals:
+        try:
+            notify_approval_pending(approval, task)
+        except Exception as e:
+            logger.warning(f"[Task] Re-sending approval #{approval['id']} failed: {e}")
 
 
 def retry_task(task_id: int) -> bool:

@@ -3,7 +3,8 @@
 Cards are built from templates here, never written by the model, so what the
 user is asked to approve is exactly what will run. Each notice goes to the
 task's origin channel (filtered by the task's notify level) and, when one is
-configured, to a webhook. The Web console reads pending approvals straight
+configured, to a webhook. A channel that can show buttons gets an approval
+as an interactive card instead of the reply-command text. The Web console reads pending approvals straight
 from the store, so it needs nothing from this module.
 """
 
@@ -19,14 +20,13 @@ from common.log import logger
 from agent.task import store as st
 
 EVENT_APPROVAL_PENDING = "approval_pending"
-EVENT_ACCEPT_PENDING = "accept_pending"
 EVENT_TASK_DONE = "task_done"
 EVENT_TASK_FAILED = "task_failed"
 
-_ACTION_EVENTS = (EVENT_APPROVAL_PENDING, EVENT_ACCEPT_PENDING, EVENT_TASK_FAILED)
+_ACTION_EVENTS = (EVENT_APPROVAL_PENDING, EVENT_TASK_FAILED)
 
 SUMMARY_LIMIT = 200
-RESULT_PREVIEW_LIMIT = 300
+DETAILS_LIMIT = 2500
 
 TASK_LINK_PREFIX = "#task-"
 # Channels that hand the text of a quoted message to the agent along with the
@@ -65,6 +65,15 @@ def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     aid = approval["id"]
     label = approval.get("label") or approval.get("tool_name") or ""
     ref = _task_ref(task)
+    reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
+                   f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
+    if approval.get("kind") == st.KIND_CHECKPOINT:
+        head = i18n.t(f"【待审批 #{aid}】{ref}请你确认：{label}",
+                      f"[Approval #{aid}] {ref} asks you: {label}")
+        details = str(approval.get("summary") or "").strip()
+        if len(details) > DETAILS_LIMIT:
+            details = details[:DETAILS_LIMIT].rstrip() + "…"
+        return "\n\n".join(p for p in (head, details, reply) if p)
     if ref:
         head = i18n.t(f"【待审批 #{aid}】{ref}要执行：{label}",
                       f"[Approval #{aid}] {ref} wants to: {label}")
@@ -74,21 +83,7 @@ def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     lines = [
         head,
         i18n.t(f"动作：{approval.get('summary') or ''}", f"Action: {approval.get('summary') or ''}"),
-        i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
-               f"Reply \"approve {aid}\" or \"reject {aid} <reason>\""),
-    ]
-    return "\n".join(lines)
-
-
-def accept_card(approval: dict, task: dict, result: str) -> str:
-    aid = approval["id"]
-    lines = [
-        i18n.t(f"【待验收 #{aid}】{_task_ref(task)}已完成",
-               f"[Review #{aid}] {_task_ref(task)} is done"),
-        i18n.t(f"结果：{_clip(result, RESULT_PREVIEW_LIMIT)}",
-               f"Result: {_clip(result, RESULT_PREVIEW_LIMIT)}"),
-        i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 修改意见」",
-               f"Reply \"approve {aid}\" or \"reject {aid} <feedback>\""),
+        reply,
     ]
     return "\n".join(lines)
 
@@ -191,13 +186,32 @@ def _emit(event: str, text: str, task: Optional[dict] = None,
     _post_webhook(payload)
 
 
+def _send_approval_card(origin: dict, approval: dict, task: Optional[dict]) -> bool:
+    """Show the approval with buttons, on a channel that can. Never raises."""
+    from agent.task.origin import is_deliverable
+
+    if not is_deliverable(origin) or origin.get("channel_type") in ("web", "task"):
+        return False
+    try:
+        from agent.tools.scheduler.integration import _resolve_delivery_channel
+
+        channel = _resolve_delivery_channel(
+            origin.get("channel_type"), origin.get("instance_id") or "", origin.get("receiver") or ""
+        )
+        sender = getattr(channel, "send_approval_card", None)
+        return bool(sender and sender(approval, task, origin))
+    except Exception as e:
+        logger.warning(f"[Task] Approval card for #{approval.get('id')} failed, sending text: {e}")
+        return False
+
+
 def notify_approval_pending(approval: dict, task: Optional[dict] = None) -> None:
     origin = approval.get("origin") or (task or {}).get("origin") or {}
-    _emit(EVENT_APPROVAL_PENDING, approval_card(approval, task), task, approval, origin)
-
-
-def notify_accept_pending(approval: dict, task: dict, result: str) -> None:
-    _emit(EVENT_ACCEPT_PENDING, accept_card(approval, task, result), task, approval)
+    if not _allowed(EVENT_APPROVAL_PENDING, task):
+        return
+    carded = _send_approval_card(origin, approval, task)
+    _emit(EVENT_APPROVAL_PENDING, approval_card(approval, task), task, approval, origin,
+          push_origin=not carded)
 
 
 def notify_task_failed(task: dict, error: str) -> None:

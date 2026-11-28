@@ -19,30 +19,37 @@ from common.log import logger
 from agent.task import store as st
 from agent.task.settings import is_enabled
 
-_APPROVE_RE = re.compile(r"^(?:通过|批准|同意|approve)\s*#?(\d+)?\s*$", re.IGNORECASE)
-_REJECT_RE = re.compile(r"^(?:驳回|拒绝|reject)(?:\s*#?(\d+))?(?:[\s,，:：]+(.*))?$", re.IGNORECASE | re.DOTALL)
+_APPROVE_RE = re.compile(r"^(通过|批准|同意|approve)\s*#?(\d+)?\s*$", re.IGNORECASE)
+_REJECT_RE = re.compile(r"^(驳回|拒绝|reject)(?:\s*#?(\d+))?(?:[\s,，:：]+(.*))?$", re.IGNORECASE | re.DOTALL)
+# Everyday words that count as a decision only with a number or a quoted card.
+_NEEDS_REF = frozenset({"同意", "拒绝"})
 
-# The heading an approval or review card starts with (see notify). Only the
-# start of the quote is searched, so a card quoted by a channel that puts a
-# title before it is still found.
-_APPROVAL_NOTICE_RE = re.compile(r"[【\[](?:待审批|待验收|Approval|Review) #(\d+)")
+# The heading an approval card starts with (see notify). Only the start of
+# the quote is searched, so a card quoted by a channel that puts a title
+# before it is still found.
+_APPROVAL_NOTICE_RE = re.compile(r"[【\[](?:待审批|Approval) #(\d+)")
 _NOTICE_HEAD = 80
 # How channels put a quote in front of the reply (weixin, feishu).
 _QUOTE_WRAPPERS = ("[引用: {}]\n", "[Quoted message]\n{}\n[/Quoted message]\n\n")
 
 
-def parse(text: str) -> Optional[Tuple[str, Optional[int], str]]:
-    """``(decision, approval_id or None, note)`` when the text is a decision."""
+def parse(text: str, quoted: bool = False) -> Optional[Tuple[str, Optional[int], str]]:
+    """``(decision, approval_id or None, note)`` when the text is a decision.
+    ``quoted`` says the reply quotes an approval card."""
     text = (text or "").strip()
     if not text or len(text) > 500:
         return None
     m = _APPROVE_RE.match(text)
     if m:
-        return "approve", int(m.group(1)) if m.group(1) else None, ""
-    m = _REJECT_RE.match(text)
-    if m:
-        return "reject", int(m.group(1)) if m.group(1) else None, (m.group(2) or "").strip()
-    return None
+        decision, number, note = "approve", m.group(2), ""
+    else:
+        m = _REJECT_RE.match(text)
+        if not m:
+            return None
+        decision, number, note = "reject", m.group(2), (m.group(3) or "").strip()
+    if not number and not quoted and m.group(1) in _NEEDS_REF:
+        return None
+    return decision, int(number) if number else None, note
 
 
 def quoted_approval(quoted: str) -> Optional[int]:
@@ -83,12 +90,13 @@ def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "") ->
     if not is_enabled():
         return None
     quoted = (quoted or "").strip()
-    parsed = parse(own_text(text, quoted))
+    quoted_id = quoted_approval(quoted)
+    parsed = parse(own_text(text, quoted), quoted=quoted_id is not None)
     if parsed is None:
         return None
     decision, approval_id, note = parsed
     if approval_id is None:
-        approval_id = quoted_approval(quoted)
+        approval_id = quoted_id
     return _decide(decision, approval_id, note, channel_type, receiver)
 
 
@@ -123,11 +131,6 @@ def _decide(decision: str, approval_id: Optional[int], note: str,
         logger.error(f"[Task] Decision on #{target['id']} failed: {e}")
         return i18n.t(f"审批 #{target['id']} 处理失败：{e}", f"Approval #{target['id']} failed: {e}")
 
-    if target.get("kind") == st.KIND_ACCEPT:
-        if decision == "approve":
-            return i18n.t(f"已验收 #{target['id']}，任务完成。", f"Accepted #{target['id']}; the task is done.")
-        return i18n.t(f"已退回 #{target['id']}，任务会按你的意见返工。",
-                      f"Sent #{target['id']} back; the task will be reworked per your note.")
     if decision == "approve":
         return i18n.t(f"已通过 #{target['id']}，继续执行。", f"Approved #{target['id']}; carrying on.")
     return i18n.t(f"已驳回 #{target['id']}，会按你的意见调整。",

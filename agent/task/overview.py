@@ -77,8 +77,6 @@ def status_line(task: dict, now: Optional[float] = None) -> str:
         span = _span(now - (task.get("started_at") or now))
         return i18n.t(f"执行中，已用时{span}", f"running for {span}")
     if status == st.WAITING:
-        if task.get("wait_type") == st.WAIT_ACCEPT:
-            return i18n.t("已出结果，等用户验收", "result ready, waiting for the user's review")
         return i18n.t("等用户审批", "waiting for the user's approval")
     ago = _span(now - (task.get("finished_at") or now))
     if status == st.DONE:

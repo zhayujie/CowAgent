@@ -1,16 +1,15 @@
-"""The ``task`` section of config.json: background tasks, approvals, notices.
+"""The ``task`` section of config.json: background tasks and their notices.
 
 Everything defaults to off. With ``enabled`` false nothing in this package
-runs: no tool is offered, no rule is checked and scheduled tasks keep their
+runs: no tool is offered, no call is gated and scheduled tasks keep their
 old path.
 """
 
 from __future__ import annotations
 
 import copy
-import hashlib
 import threading
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from common.log import logger
 
@@ -21,10 +20,8 @@ DEFAULTS: Dict[str, Any] = {
     "chat_create": True,
     "max_concurrency": 2,
     "notify_webhook": "",
-    "approval_rules": [],
 }
 
-RULE_ACTIONS = ("ask", "deny")
 MAX_CONCURRENCY_RANGE = (1, 10)
 
 _save_lock = threading.Lock()
@@ -47,7 +44,6 @@ def task_settings() -> Dict[str, Any]:
     merged["chat_create"] = merged.get("chat_create") is not False
     merged["max_concurrency"] = _clamp_concurrency(merged.get("max_concurrency"))
     merged["notify_webhook"] = str(merged.get("notify_webhook") or "").strip()
-    merged["approval_rules"] = normalize_rules(merged.get("approval_rules"))
     return merged
 
 
@@ -76,50 +72,6 @@ def _clamp_concurrency(value) -> int:
     return max(lo, min(hi, n))
 
 
-def normalize_rules(raw) -> List[Dict[str, Any]]:
-    """Coerce whatever the file or the API holds into well-formed rules.
-
-    A rule without a tool pattern can never match and is dropped; an unknown
-    action falls back to ``ask``, the safe one of the two.
-    """
-    if not isinstance(raw, list):
-        return []
-    rules = []
-    seen = set()
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        tool = str(item.get("tool") or "").strip()
-        if not tool:
-            continue
-        action = str(item.get("action") or "ask").strip().lower()
-        if action not in RULE_ACTIONS:
-            action = "ask"
-        match = str(item.get("match") or "").strip()
-        # A rule written by hand has no id; derive one from its content so
-        # it stays the same across reads and approvals can point back at it.
-        rule_id = str(item.get("id") or "").strip() or _content_id(tool, match, action)
-        suffix = 1
-        base_id = rule_id
-        while rule_id in seen:
-            suffix += 1
-            rule_id = f"{base_id}-{suffix}"
-        seen.add(rule_id)
-        rules.append({
-            "id": rule_id,
-            "tool": tool,
-            "match": match,
-            "action": action,
-            "label": str(item.get("label") or "").strip(),
-            "enabled": item.get("enabled", True) is not False,
-        })
-    return rules
-
-
-def _content_id(tool: str, match: str, action: str) -> str:
-    return hashlib.sha1(f"{tool}\n{match}\n{action}".encode("utf-8")).hexdigest()[:8]
-
-
 def save_task_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
     """Merge ``updates`` into the ``task`` section, persist it, publish it.
 
@@ -144,8 +96,6 @@ def save_task_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
             current["max_concurrency"] = _clamp_concurrency(updates["max_concurrency"])
         if "notify_webhook" in updates:
             current["notify_webhook"] = str(updates["notify_webhook"] or "").strip()
-        if "approval_rules" in updates:
-            current["approval_rules"] = normalize_rules(updates["approval_rules"])
 
         file_cfg = _read_config_file_for_write()
         section = dict(file_cfg.get(CONFIG_KEY) or {})
@@ -155,18 +105,3 @@ def save_task_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
         conf()[CONFIG_KEY] = section
         logger.info(f"[Task] Settings updated: {sorted(updates.keys())}")
         return task_settings()
-
-
-def disable_rule(rule_id: str) -> bool:
-    """Switch one approval rule off ("auto-approve this kind from now on")."""
-    if not rule_id:
-        return False
-    rules = task_settings()["approval_rules"]
-    changed = False
-    for rule in rules:
-        if rule["id"] == rule_id and rule["enabled"]:
-            rule["enabled"] = False
-            changed = True
-    if changed:
-        save_task_settings({"approval_rules": rules})
-    return changed

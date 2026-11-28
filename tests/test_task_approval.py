@@ -1,5 +1,5 @@
 # encoding:utf-8
-"""Background tasks and approvals: store, rule matching, the gate, chat replies."""
+"""Background tasks and approvals: store, action kinds, the gate, chat replies."""
 
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,9 +7,9 @@ from unittest.mock import patch
 import pytest
 
 from agent.task import store as st
-from agent.task.approval import check, match_rule
+from agent.task import confirm as cf
+from agent.task.approval import check
 from agent.task.commands import parse
-from agent.task.settings import normalize_rules
 
 
 @pytest.fixture
@@ -19,8 +19,8 @@ def store(tmp_path):
         yield instance
 
 
-def _conf(enabled=True, rules=None):
-    return {"task": {"enabled": enabled, "approval_rules": rules or []}}
+def _conf(enabled=True):
+    return {"task": {"enabled": enabled}}
 
 
 def _agent(session_id="s1", context=None):
@@ -98,80 +98,84 @@ def test_decision_settles_once(store):
     assert store.recent_decision("s", "bash", {"command": "x"})["status"] == st.APPROVED
 
 
-# --- rules -------------------------------------------------------------------
+# --- action kinds ----------------------------------------------------------------
 
-def test_rules_normalized():
-    rules = normalize_rules([{"tool": "bash", "action": "weird"}, {"match": "x"}, "junk"])
-    assert len(rules) == 1
-    assert rules[0]["action"] == "ask" and rules[0]["enabled"] and rules[0]["id"]
-
-
-def test_hand_written_rules_keep_their_id_across_reads():
-    raw = [{"tool": "bash", "match": "git push"}, {"tool": "bash", "match": "git push"}]
-    first, second = normalize_rules(raw), normalize_rules(raw)
-    assert [r["id"] for r in first] == [r["id"] for r in second]
-    assert first[0]["id"] != first[1]["id"]
-
-
-def test_match_by_tool_and_pattern():
-    rules = normalize_rules([
-        {"tool": "bash", "match": r"git\s+push", "label": "push"},
-        {"tool": "mcp_*,send", "label": "out"},
-    ])
-    assert match_rule(rules, "bash", {"command": "git push origin"})["label"] == "push"
-    assert match_rule(rules, "bash", {"command": "ls"}) is None
-    assert match_rule(rules, "mcp_mail_send", {})["label"] == "out"
-    assert match_rule(rules, "read", {"path": "a"}) is None
+@pytest.mark.parametrize("command,kinds", [
+    ("git push origin main", [cf.PUSH_CODE]),
+    ("cd repo && git -C sub push", [cf.PUSH_CODE]),
+    ("gh pr create --fill", [cf.PUSH_CODE]),
+    ("env A=1 nohup rm -rf build", [cf.DELETE_FILES]),
+    ("find . -name '*.tmp' -delete", [cf.DELETE_FILES]),
+    ("pip install requests", [cf.INSTALL]),
+    ("npm i lodash", [cf.INSTALL]),
+    ("curl -X POST https://api.example.com -d x", [cf.NETWORK_WRITE]),
+    ("curl https://example.com", []),
+    ("npm run build", []),
+    ("echo 'git push'", []),
+    ("git status", []),
+])
+def test_shell_commands_are_classified(command, kinds):
+    assert cf.kinds_of("bash", {"command": command}) == kinds
 
 
-def test_deny_wins_and_disabled_rules_skip():
-    rules = normalize_rules([
-        {"tool": "*", "label": "all"},
-        {"tool": "bash", "match": "rm -rf", "action": "deny", "label": "no rm"},
-        {"tool": "read", "enabled": False},
-    ])
-    assert match_rule(rules, "bash", {"command": "rm -rf /"})["action"] == "deny"
-    assert match_rule(rules, "read", {})["label"] == "all"
+def test_integration_tools_are_read_by_their_verbs():
+    assert cf.kinds_of("mcp_slack_send_message", {}) == [cf.SEND_MESSAGE]
+    assert cf.kinds_of("mcp_github_create_issue", {}) == [cf.NETWORK_WRITE]
+    assert cf.kinds_of("mcp_github_list_issues", {}) == []
+    assert cf.kinds_of("read", {"path": "a"}) == []
 
 
-def test_invalid_regex_matches_literally():
-    rules = normalize_rules([{"tool": "bash", "match": "push("}])
-    assert match_rule(rules, "bash", {"command": "push(x)"})
-    assert not match_rule(rules, "bash", {"command": "pull"})
+def test_kinds_are_normalized_and_matched_in_order():
+    assert cf.normalize(["install", "bogus", "push_code"]) == [cf.PUSH_CODE, cf.INSTALL]
+    assert cf.normalize("delete_files, push_code") == [cf.PUSH_CODE, cf.DELETE_FILES]
+    assert cf.match([cf.INSTALL], "bash", {"command": "git push"}) is None
+    assert cf.match([cf.PUSH_CODE], "bash", {"command": "git push"}) == cf.PUSH_CODE
 
 
 # --- gate --------------------------------------------------------------------
 
-def test_gate_is_inert_when_disabled_or_unruled(store):
-    with patch("config.conf", return_value=_conf(enabled=False, rules=[{"tool": "*"}])):
-        assert check(_agent(), "bash", {"command": "x"}).action == "auto"
-    with patch("config.conf", return_value=_conf(enabled=True)):
-        assert check(_agent(), "bash", {"command": "x"}).action == "auto"
+def _task_agent(task):
+    return _agent(session_id=task["session_id"], context={"is_task": True, "task_id": str(task["id"])})
+
+
+def test_gate_only_holds_a_task_for_the_kinds_it_asks_about(store):
+    plain = store.create_task("t", "p")
+    asking = store.create_task("t", "p", confirm=[cf.PUSH_CODE])
+    with patch("config.conf", return_value=_conf(enabled=False)):
+        assert check(_task_agent(asking), "bash", {"command": "git push"}).action == "auto"
+    with patch("config.conf", return_value=_conf()):
+        assert check(_agent(), "bash", {"command": "git push"}).action == "auto"
+        assert check(_task_agent(plain), "bash", {"command": "git push"}).action == "auto"
+        assert check(_task_agent(asking), "bash", {"command": "rm a"}).action == "auto"
     assert store.count_pending() == 0
 
 
 def test_gate_parks_then_replays_decision(store):
-    rules = [{"tool": "bash", "match": "git push", "label": "Push code"}]
-    with patch("config.conf", return_value=_conf(rules=rules)), \
+    task = store.create_task("t", "p", confirm=[cf.PUSH_CODE],
+                             origin={"channel_type": "feishu", "receiver": "u1"})
+    agent = _task_agent(task)
+    with patch("config.conf", return_value=_conf()), \
             patch("agent.task.notify.notify_approval_pending") as notify:
-        first = check(_agent(), "bash", {"command": "git push"})
+        first = check(agent, "bash", {"command": "git push"})
         assert first.action == "ask" and "#%d" % first.approval["id"] in first.message
+        assert first.approval["rule_id"] == cf.PUSH_CODE
+        assert first.approval["origin"]["receiver"] == "u1"
         assert notify.call_count == 1
-        repeat = check(_agent(), "bash", {"command": "git push"})
+        repeat = check(agent, "bash", {"command": "git push"})
         assert repeat.action == "ask" and repeat.approval["id"] == first.approval["id"]
         assert notify.call_count == 1
 
         store.decide_approval(first.approval["id"], st.REJECTED, note="not today")
-        replay = check(_agent(), "bash", {"command": "git push"})
+        replay = check(agent, "bash", {"command": "git push"})
         assert replay.action == "replay" and "not today" in replay.message
 
 
-def test_gate_deny_creates_no_approval(store):
-    rules = [{"tool": "bash", "match": "rm -rf", "action": "deny", "label": "No rm"}]
-    with patch("config.conf", return_value=_conf(rules=rules)):
-        decision = check(_agent(), "bash", {"command": "rm -rf /tmp/x"})
-    assert decision.action == "deny" and "No rm" in decision.message
-    assert store.count_pending() == 0
+def test_brief_names_the_kinds_to_ask_about(store):
+    from agent.task.runner import _build_prompt
+
+    task = store.create_task("t", "do it", confirm=[cf.PUSH_CODE])
+    assert cf.label(cf.PUSH_CODE) in _build_prompt(task)
+    assert cf.label(cf.PUSH_CODE) not in _build_prompt(store.create_task("t", "do it"))
 
 
 # --- chat replies --------------------------------------------------------------
@@ -181,6 +185,7 @@ def test_gate_deny_creates_no_approval(store):
     ("通过#5", ("approve", 5, "")),
     ("approve 12", ("approve", 12, "")),
     ("通过", ("approve", None, "")),
+    ("同意 5", ("approve", 5, "")),
     ("驳回 5 改成明天发", ("reject", 5, "改成明天发")),
     ("reject 3", ("reject", 3, "")),
     ("驳回", ("reject", None, "")),
@@ -189,7 +194,7 @@ def test_parse_decisions(text, expected):
     assert parse(text) == expected
 
 
-@pytest.mark.parametrize("text", ["通过了吗", "通过率是多少", "驳回原因是什么", "ok", "hello"])
+@pytest.mark.parametrize("text", ["通过了吗", "通过率是多少", "驳回原因是什么", "ok", "hello", "同意", "拒绝"])
 def test_parse_ignores_chat(text):
     assert parse(text) is None
 
@@ -221,8 +226,8 @@ def test_reject_requeues_waiting_task_with_feedback(store):
     appr = store.create_approval(st.KIND_ACTION, task_id=task["id"], session_id=task["session_id"],
                                  tool_name="bash", tool_args={"command": "git push"})
     with patch("agent.task.runner.wake_runner") as wake:
-        outcome = decide(appr["id"], "reject", note="not yet")
-    assert outcome["approval"]["status"] == st.REJECTED and outcome["resume"] is None
+        outcome = decide(appr["id"], "reject", note="not yet", background=False)
+    assert outcome["approval"]["status"] == st.REJECTED
     assert wake.call_count == 1
     task = store.get_task(task["id"])
     assert task["status"] == st.QUEUED and "not yet" in task["pending_input"]
@@ -230,23 +235,41 @@ def test_reject_requeues_waiting_task_with_feedback(store):
         decide(appr["id"], "approve")
 
 
-def test_review_accept_finishes_and_rework_requeues(store):
+def test_approve_runs_the_call_and_can_stop_asking(store):
     from agent.task.approval import decide
 
-    done = store.create_task("a", "p")
-    redo = store.create_task("b", "p")
-    for task in (done, redo):
-        store.update_task(task["id"], status=st.WAITING, wait_type=st.WAIT_ACCEPT, result="draft")
-    first = store.create_approval(st.KIND_ACCEPT, task_id=done["id"], session_id=done["session_id"])
-    second = store.create_approval(st.KIND_ACCEPT, task_id=redo["id"], session_id=redo["session_id"])
-    with patch("agent.task.runner.deliver_result") as deliver, \
+    task = store.create_task("t", "p", confirm=[cf.PUSH_CODE, cf.INSTALL])
+    store.update_task(task["id"], status=st.WAITING, wait_type=st.WAIT_APPROVAL)
+    appr = store.create_approval(st.KIND_ACTION, task_id=task["id"], session_id=task["session_id"],
+                                 tool_name="bash", tool_args={"command": "git push"},
+                                 rule_id=cf.PUSH_CODE)
+    with patch("agent.task.approval._execute_saved_call", return_value="pushed") as run, \
             patch("agent.task.runner.wake_runner"):
-        decide(first["id"], "approve")
-        decide(second["id"], "reject", note="add sources")
-    assert store.get_task(done["id"])["status"] == st.DONE
-    deliver.assert_called_once()
-    redo = store.get_task(redo["id"])
-    assert redo["status"] == st.QUEUED and "add sources" in redo["pending_input"]
+        decide(appr["id"], "approve", always_auto=True, background=False)
+    run.assert_called_once()
+    assert store.get_approval(appr["id"])["exec_result"] == "pushed"
+    task = store.get_task(task["id"])
+    assert task["confirm"] == [cf.INSTALL]
+    assert task["status"] == st.QUEUED and "pushed" in task["pending_input"]
+
+
+def test_changing_the_target_moves_open_approvals(store):
+    from agent.task import runner
+
+    task = store.create_task("t", "p", origin={"agent_id": "a1", "permission_mode": "full"})
+    appr = store.create_approval(st.KIND_ACTION, task_id=task["id"], session_id=task["session_id"],
+                                 tool_name="bash", tool_args={"command": "git push"})
+    target = {"channel_type": "feishu", "receiver": "oc_1", "is_group": True,
+              "session_id": "oc_1", "instance_id": "feishu", "name": "Dev"}
+    with patch("agent.task.notify.notify_approval_pending") as notify:
+        changed = runner.configure_task(task["id"], target=target, confirm=["push_code", "x"],
+                                         background=False)
+    assert changed["origin"]["receiver"] == "oc_1" and changed["origin"]["permission_mode"] == "full"
+    assert changed["confirm"] == [cf.PUSH_CODE]
+    assert store.get_approval(appr["id"])["origin"]["receiver"] == "oc_1"
+    notify.assert_called_once()
+    back = runner.configure_task(task["id"], target=None)
+    assert "receiver" not in back["origin"] and back["origin"]["agent_id"] == "a1"
 
 
 # --- tool and api ------------------------------------------------------------------
@@ -441,19 +464,6 @@ def test_reply_while_steering_is_closed_waits_for_the_next_round(store):
     with patch.object(runner, "_bridge_ref", fake_bridge):
         assert runner.reply_to_task(task["id"], "one more thing") == "queued"
     assert store.get_task(task["id"])["pending_input"] == "one more thing"
-
-
-def test_reply_under_review_is_rework(store):
-    from agent.task import runner
-
-    task = store.create_task("t", "p", require_accept=True)
-    store.update_task(task["id"], status=st.WAITING, wait_type=st.WAIT_ACCEPT, result="draft")
-    store.create_approval(st.KIND_ACCEPT, task_id=task["id"], session_id=task["session_id"])
-    with patch("agent.task.runner.wake_runner"):
-        assert runner.reply_to_task(task["id"], "shorter please") == "rework"
-    task = store.get_task(task["id"])
-    assert task["status"] == st.QUEUED and "shorter please" in task["pending_input"]
-    assert task["pending_display"].endswith("shorter please")
 
 
 def test_follow_up_of_a_scheduled_run_stays_on_the_board(store):

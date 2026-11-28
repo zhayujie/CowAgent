@@ -20,7 +20,7 @@ def store(tmp_path):
 
 @pytest.fixture
 def enabled():
-    with patch("config.conf", return_value={"task": {"enabled": True, "approval_rules": []}}):
+    with patch("config.conf", return_value={"task": {"enabled": True}}):
         yield
 
 

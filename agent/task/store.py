@@ -31,7 +31,6 @@ FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
 
 # What a waiting task waits for
 WAIT_APPROVAL = "approval"
-WAIT_ACCEPT = "accept"
 
 # Where a task came from
 SOURCE_MANUAL = "manual"
@@ -40,9 +39,10 @@ SOURCE_SCHEDULE = "schedule"
 
 NOTIFY_LEVELS = ("all", "action_only", "silent")
 
-# Approvals
+# Approvals: an action the system held, or a point where the task asked
 KIND_ACTION = "action"
-KIND_ACCEPT = "accept"
+KIND_CHECKPOINT = "checkpoint"
+APPROVAL_KINDS = (KIND_ACTION, KIND_CHECKPOINT)
 
 PENDING = "pending"
 APPROVED = "approved"
@@ -78,7 +78,6 @@ _SCHEMA = (
         schedule_id TEXT NOT NULL DEFAULT '',
         origin TEXT NOT NULL DEFAULT '{}',
         session_id TEXT NOT NULL DEFAULT '',
-        require_accept INTEGER NOT NULL DEFAULT 0,
         notify_level TEXT NOT NULL DEFAULT 'all',
         pending_input TEXT NOT NULL DEFAULT '',
         result TEXT NOT NULL DEFAULT '',
@@ -122,14 +121,20 @@ _SCHEMA = (
 # Columns added after the first schema; each is added once if missing.
 _ADDED_COLUMNS = (
     ("tasks", "pending_display", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "confirm", "TEXT NOT NULL DEFAULT '[]'"),
+    ("tasks", "checkpoints", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 _TASK_FIELDS = (
     "agent_id", "title", "prompt", "status", "wait_type", "source", "schedule_id",
-    "origin", "session_id", "require_accept", "notify_level", "pending_input",
+    "origin", "session_id", "confirm", "checkpoints", "notify_level", "pending_input",
     "pending_display", "result", "error", "run_count", "created_at", "updated_at", "started_at",
     "finished_at",
 )
+
+
+def _string_list(value: Any) -> List[str]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
 def args_key(tool_name: str, tool_args: Any) -> str:
@@ -175,7 +180,17 @@ class TaskStore:
             task["origin"] = json.loads(task.get("origin") or "{}")
         except Exception:
             task["origin"] = {}
-        task["require_accept"] = bool(task.get("require_accept"))
+        try:
+            confirm = json.loads(task.get("confirm") or "[]")
+        except Exception:
+            confirm = []
+        task["confirm"] = _string_list(confirm)
+        try:
+            checkpoints = json.loads(task.get("checkpoints") or "[]")
+        except Exception:
+            checkpoints = []
+        task["checkpoints"] = _string_list(checkpoints)
+        task.pop("require_accept", None)
         return task
 
     def create_task(
@@ -185,7 +200,8 @@ class TaskStore:
         agent_id: str = "",
         source: str = SOURCE_MANUAL,
         origin: Optional[dict] = None,
-        require_accept: bool = False,
+        confirm: Optional[List[str]] = None,
+        checkpoints: Optional[List[str]] = None,
         notify_level: str = "all",
         schedule_id: str = "",
         session_id: str = "",
@@ -199,15 +215,16 @@ class TaskStore:
                 cur = conn.execute(
                     """
                     INSERT INTO tasks (agent_id, title, prompt, status, source, schedule_id,
-                                       origin, require_accept, notify_level,
+                                       origin, confirm, checkpoints, notify_level,
                                        created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agent_id or "", (title or "").strip(), prompt or "", QUEUED,
                         source, schedule_id or "",
                         json.dumps(origin or {}, ensure_ascii=False),
-                        1 if require_accept else 0, notify_level, now, now,
+                        json.dumps(list(confirm or [])),
+                        json.dumps(list(checkpoints or []), ensure_ascii=False), notify_level, now, now,
                     ),
                 )
                 task_id = cur.lastrowid
@@ -294,8 +311,9 @@ class TaskStore:
             return False
         if "origin" in fields and not isinstance(fields["origin"], str):
             fields["origin"] = json.dumps(fields["origin"] or {}, ensure_ascii=False)
-        if "require_accept" in fields:
-            fields["require_accept"] = 1 if fields["require_accept"] else 0
+        for name in ("confirm", "checkpoints"):
+            if name in fields and not isinstance(fields[name], str):
+                fields[name] = json.dumps(list(fields[name] or []), ensure_ascii=False)
         fields["updated_at"] = time.time()
         sets = ", ".join(f"{k} = ?" for k in fields)
         params: List[Any] = list(fields.values())
@@ -463,30 +481,21 @@ class TaskStore:
         A model that repeats a gated call while it waits would otherwise file
         a second card for one decision.
         """
-        key = args_key(tool_name, tool_args or {}) if kind == KIND_ACTION else ""
+        key = args_key(tool_name, tool_args or {})
         now = time.time()
         with self._lock:
             conn = self._connect()
             try:
-                if kind == KIND_ACTION:
-                    existing = conn.execute(
-                        """
-                        SELECT * FROM approvals
-                        WHERE status = ? AND kind = ? AND session_id = ? AND args_key = ?
-                        ORDER BY id DESC LIMIT 1
-                        """,
-                        (PENDING, kind, session_id or "", key),
-                    ).fetchone()
-                    if existing is not None:
-                        return self._approval_row(existing)
-                elif task_id is not None:
-                    existing = conn.execute(
-                        "SELECT * FROM approvals WHERE status = ? AND kind = ? AND task_id = ? "
-                        "ORDER BY id DESC LIMIT 1",
-                        (PENDING, kind, int(task_id)),
-                    ).fetchone()
-                    if existing is not None:
-                        return self._approval_row(existing)
+                existing = conn.execute(
+                    """
+                    SELECT * FROM approvals
+                    WHERE status = ? AND kind = ? AND session_id = ? AND args_key = ?
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (PENDING, kind, session_id or "", key),
+                ).fetchone()
+                if existing is not None:
+                    return self._approval_row(existing)
                 cur = conn.execute(
                     """
                     INSERT INTO approvals (task_id, agent_id, session_id, origin, kind,
@@ -565,20 +574,17 @@ class TaskStore:
         status: str,
         note: str = "",
         via: str = "",
-        tool_args: Optional[dict] = None,
     ) -> bool:
         """Settle a pending approval. False when someone already settled it."""
-        sets = "status = ?, decision_note = ?, decided_via = ?, decided_at = ?"
-        params: List[Any] = [status, note or "", via or "", time.time()]
-        if tool_args is not None:
-            sets += ", tool_args = ?"
-            params.append(json.dumps(tool_args, ensure_ascii=False))
-        params.extend([int(approval_id), PENDING])
         with self._lock:
             conn = self._connect()
             try:
                 cur = conn.execute(
-                    f"UPDATE approvals SET {sets} WHERE id = ? AND status = ?", params
+                    """
+                    UPDATE approvals SET status = ?, decision_note = ?, decided_via = ?, decided_at = ?
+                    WHERE id = ? AND status = ?
+                    """,
+                    (status, note or "", via or "", time.time(), int(approval_id), PENDING),
                 )
                 conn.commit()
                 return cur.rowcount > 0
@@ -596,6 +602,20 @@ class TaskStore:
                 conn.commit()
             finally:
                 conn.close()
+
+    def retarget_pending(self, task_id: int, origin: dict) -> List[Dict[str, Any]]:
+        """Point a task's open approvals at a new origin; returns them."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE approvals SET origin = ? WHERE task_id = ? AND status = ?",
+                    (json.dumps(origin or {}, ensure_ascii=False), int(task_id), PENDING),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return self.pending_for_task(task_id)
 
     def expire_for_task(self, task_id: int) -> int:
         """Close every open approval of a task that will not run again."""

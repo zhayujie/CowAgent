@@ -19,7 +19,7 @@ def store(tmp_path):
 
 
 def _on():
-    return patch("config.conf", return_value={"task": {"enabled": True, "approval_rules": []}})
+    return patch("config.conf", return_value={"task": {"enabled": True}})
 
 
 _FEISHU = {"channel_type": "feishu", "receiver": "u1"}
@@ -58,8 +58,8 @@ def test_restart_requeues_with_a_recovery_note(store):
 
 def test_quoted_approval_cards_are_recognized():
     assert quoted_approval("【待审批 #3】任务 #12「周报」要执行：推送代码") == 3
-    assert quoted_approval("[Review #4] Task #12 \"report\" is done") == 4
-    assert quoted_approval("bot | 【待验收 #5】任务 #12「周报」已完成") == 5
+    assert quoted_approval("[Approval #4] Task #12 \"report\" wants to: Push code") == 4
+    assert quoted_approval("bot | 【待审批 #5】任务 #12「周报」要执行：删除文件") == 5
     assert quoted_approval("【任务 #12 已完成】周报") is None
     assert quoted_approval("今天天气不错，待审批 #12 呢") is None
 
@@ -98,17 +98,15 @@ def test_quoting_an_approval_card_names_the_approval(store):
     assert first["id"] != second["id"]
 
 
-def test_rejecting_a_quoted_review_card_is_rework(store):
-    task = store.create_task("周报", "p", origin=dict(_FEISHU), require_accept=True)
-    store.update_task(task["id"], status=st.WAITING, wait_type=st.WAIT_ACCEPT)
-    review = store.create_approval(st.KIND_ACCEPT, task_id=task["id"], session_id=task["session_id"],
-                                   origin=dict(_FEISHU))
-    quoted = f"【待验收 #{review['id']}】任务 #{task['id']}「周报」已完成"
+def test_rejecting_a_quoted_approval_card_carries_the_note(store):
+    appr = store.create_approval(st.KIND_ACTION, session_id="s", tool_name="bash",
+                                 tool_args={"command": "git push"}, origin=dict(_FEISHU))
+    quoted = f"【待审批 #{appr['id']}】需要执行：推送代码"
     with _on(), patch("agent.task.approval.decide") as decide:
-        assert try_handle(f"[引用: {quoted}]\n驳回 第二段再短点", "feishu", "u1", quoted=quoted)
-        decide.assert_called_once_with(review["id"], "reject", note="第二段再短点", via="feishu")
-        # Feedback without "reject" is for the agent, which knows the task from the card.
-        assert try_handle(f"[引用: {quoted}]\n第二段再短点", "feishu", "u1", quoted=quoted) is None
+        assert try_handle(f"[引用: {quoted}]\n驳回 先跑测试", "feishu", "u1", quoted=quoted)
+        decide.assert_called_once_with(appr["id"], "reject", note="先跑测试", via="feishu")
+        # Under a quoted card, an everyday word is a decision too.
+        assert try_handle(f"[引用: {quoted}]\n同意", "feishu", "u1", quoted=quoted)
 
 
 def test_quote_hint_only_where_quotes_reach_the_task():

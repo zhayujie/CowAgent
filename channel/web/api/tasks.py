@@ -1,7 +1,7 @@
 """The task board's endpoints: /api/tasks/* and /api/approvals/*.
 
-Background tasks (list, create, cancel, retry, delete, reply), the approvals they and
-chat turns are waiting on, the feature's settings, and a light summary the
+Background tasks (list, create, cancel, retry, delete, reply, update), where
+they can report, the approvals they are waiting on, the feature's settings, and a light summary the
 console polls for its bell. Every route answers even with tasks switched off,
 so the console can tell "off" from "broken".
 """
@@ -48,9 +48,12 @@ def _default_agent_id() -> str:
 
 def _task_card(task: dict) -> dict:
     """A task as the board shows it: no transcript, a short result."""
+    from agent.task.targets import describe
+
     card = dict(task)
     origin = card.pop("origin", None) or {}
     card["origin_channel"] = origin.get("channel_type") or ""
+    card["target"] = describe(origin)
     card["agent_id"] = card.get("agent_id") or _default_agent_id()
     result = card.get("result") or ""
     card["result_preview"] = " ".join(result.split())[:_RESULT_PREVIEW]
@@ -68,6 +71,19 @@ def _approval_view(approval: dict, titles: dict = None) -> dict:
     if titles is not None and approval.get("task_id"):
         view["task_title"] = titles.get(approval["task_id"], "")
     return view
+
+
+def _target_from(data: dict):
+    """The directory entry a request names as ``target``: None for the
+    console, False when it names one the directory does not know."""
+    from agent.task.targets import get_target
+
+    raw = data.get("target")
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        return False
+    return get_target(str(raw.get("instance_id") or ""), str(raw.get("receiver") or "")) or False
 
 
 def _settings_view() -> dict:
@@ -117,6 +133,12 @@ class TasksHandler:
             prompt = str(data.get("prompt") or "").strip()
             if not prompt:
                 return _error("prompt is required")
+            from agent.task.confirm import normalize, normalize_checkpoints
+            from agent.task.targets import apply_target
+
+            target = _target_from(data)
+            if target is False:
+                return _error("unknown notify target")
             agent_id = _request_agent_id(data) or _default_agent_id()
             notify_level = data.get("notify_level") or "all"
             task = create_task(
@@ -124,13 +146,31 @@ class TasksHandler:
                 prompt=prompt,
                 agent_id=agent_id,
                 source=st.SOURCE_MANUAL,
-                origin={"agent_id": agent_id},
-                require_accept=bool(data.get("require_accept")),
+                origin=apply_target({"agent_id": agent_id}, target),
+                confirm=normalize(data.get("confirm")),
+                checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
             )
             return _ok(task=_task_card(task))
         except Exception as e:
             logger.error(f"[WebChannel] Task create error: {e}")
+            return _error(str(e))
+
+
+class TaskTargetsHandler:
+    """Where a task can report: running chat bots and their chats (picked in
+    two steps), plus the kinds of action a task can be told to ask about."""
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task.confirm import catalog
+            from agent.task.targets import list_bots
+
+            return _ok(bots=list_bots(), confirm_kinds=catalog())
+        except Exception as e:
+            logger.error(f"[WebChannel] Task targets error: {e}")
             return _error(str(e))
 
 
@@ -150,7 +190,7 @@ class TaskSettingsHandler:
             from agent.task.settings import save_task_settings
 
             data = _body()
-            allowed = ("enabled", "max_concurrency", "notify_webhook", "approval_rules")
+            allowed = ("enabled", "max_concurrency", "notify_webhook")
             updates = {k: data[k] for k in allowed if k in data}
             if not updates:
                 return _error("no updates provided")
@@ -249,6 +289,22 @@ class TaskActionHandler:
                 ok = runner.retry_task(task_id)
             elif action == "delete":
                 ok = runner.delete_task(task_id)
+            elif action == "update":
+                data = _body()
+                changes = {}
+                if "target" in data:
+                    target = _target_from(data)
+                    if target is False:
+                        return _error("unknown notify target")
+                    changes["target"] = target
+                if "confirm" in data:
+                    changes["confirm"] = data.get("confirm") or []
+                if "checkpoints" in data:
+                    changes["checkpoints"] = data.get("checkpoints") or []
+                task = runner.configure_task(task_id, **changes)
+                if task is None:
+                    return _error("task not found")
+                return _ok(task=_task_card(task))
             elif action == "reply":
                 mode = runner.reply_to_task(task_id, str(_body().get("message") or ""))
                 if not mode:
@@ -297,20 +353,16 @@ class ApprovalDecideHandler:
             decision = data.get("decision")
             if decision not in ("approve", "reject"):
                 return _error("decision must be approve or reject")
-            tool_args = data.get("tool_args")
-            if tool_args is not None and not isinstance(tool_args, dict):
-                return _error("tool_args must be a JSON object")
             try:
                 outcome = decide(
                     int(approval_id), decision,
                     note=str(data.get("note") or "").strip(),
-                    tool_args=tool_args,
                     always_auto=bool(data.get("always_auto")),
                     via="web",
                 )
             except DecisionError as e:
                 return _error(str(e))
-            return _ok(approval=_approval_view(outcome["approval"]), resume=outcome.get("resume"))
+            return _ok(approval=_approval_view(outcome["approval"]))
         except Exception as e:
             logger.error(f"[WebChannel] Approval decide error: {e}")
             return _error(str(e))

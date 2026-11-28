@@ -2,6 +2,7 @@
 
 from typing import Any, Dict
 
+from agent.task.confirm import KEYS as CONFIRM_KINDS
 from agent.tools.base_tool import BaseTool, ToolResult
 from common import i18n
 from common.log import logger
@@ -31,16 +32,15 @@ _CREATE = (
 )
 _MANAGE = (
     "- follow (task_id, message): pass the user's new instruction to an existing task, "
-    "e.g. \"add a chart to #3\". A running task reads it after its current step, a "
-    "finished one carries on with its full context, and one waiting for review is "
-    "reworked.\n"
+    "e.g. \"add a chart to #3\". A running task reads it after its current step and a "
+    "finished one carries on with its full context.\n"
     "- cancel (task_id): stop a task the user wants stopped. If they would rather have "
     "it done here (\"do it now\", \"直接做\"), cancel it and do the work in this reply.\n"
     "- delete (task_id): remove a task and its record; only when the user explicitly "
     "asks to delete it.\n\n"
     "When the user is talking about an existing task, act on that task with follow or "
     "cancel; do not do its work here yourself or create a new task for it. A message "
-    "quoting a task's notice (\"【任务 #3 …】\", \"[Task #3 …]\", or a review card naming "
+    "quoting a task's notice (\"【任务 #3 …】\", \"[Task #3 …]\", or an approval card naming "
     "task #3) is about that task, though a question about the result can just be "
     "answered. If it is unclear which task they mean, ask. After {after}, tell the "
     "user in one sentence what happens next and end the turn."
@@ -54,9 +54,33 @@ _CREATE_PARAMS = {
         "type": "string",
         "description": "For create: the complete brief, written for someone who has not seen this conversation.",
     },
-    "require_accept": {
-        "type": "boolean",
-        "description": "For create: true only if the user asked to review the result before it counts as done.",
+    "checkpoints": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": (
+            "For create: points where the task must stop and check with the user before "
+            "going on, in the user's words, e.g. [\"show me the PR summary before merging\"]. "
+            "Only those the user asked for."
+        ),
+    },
+    "confirm": {
+        "type": "array",
+        "items": {"type": "string", "enum": list(CONFIRM_KINDS)},
+        "description": (
+            "For create: kinds of action the task must get the user's approval for before "
+            "running them. Only those the user asked for, e.g. \"ask me before pushing\" -> "
+            "[\"push_code\"]. push_code: git push / opening PRs; delete_files; install: "
+            "installing software or changing system config; outside_write: writing outside "
+            "the workspace; network_write: sending data to a web service; send_message: "
+            "messages or email to others."
+        ),
+    },
+    "notify_to": {
+        "type": "string",
+        "description": (
+            "For create: only when the user names somewhere else for the result and approvals, "
+            "e.g. \"飞书\", \"产品群\", \"Feishu Alice\". Leave empty to report back here."
+        ),
     },
 }
 
@@ -74,9 +98,6 @@ def _follow_text(mode, tid: int):
     if mode == "queued":
         return i18n.t(f"已记下，任务 #{tid} 接着做时会一并处理。",
                       f"Noted; task #{tid} takes it up when it carries on.")
-    if mode == "rework":
-        return i18n.t(f"已退回任务 #{tid}，按用户的意见修改后再发回来。",
-                      f"Sent task #{tid} back; it will be revised per the user's note and sent back.")
     if mode == "reopened":
         return i18n.t(f"任务 #{tid} 接着处理中，完成后结果会发回这个对话。",
                       f"Task #{tid} is carrying on; its result will be sent back to this conversation.")
@@ -198,7 +219,9 @@ class TaskTool(BaseTool):
         return task
 
     def _create(self, args: Dict[str, Any], context) -> ToolResult:
+        from agent.task import confirm as cf
         from agent.task import store as st
+        from agent.task import targets
         from agent.task.notify import task_link
         from agent.task.origin import origin_from_context
         from agent.task.runner import create_task, origin_context_summary
@@ -220,6 +243,13 @@ class TaskTool(BaseTool):
         except Exception as e:
             logger.debug(f"[task] No conversation excerpt: {e}")
 
+        notify_to = str(args.get("notify_to") or "").strip()
+        target = targets.find_target(notify_to) if notify_to else None
+        if target is not None:
+            origin = targets.apply_target(origin, target)
+        confirm = cf.normalize(args.get("confirm"))
+        checkpoints = cf.normalize_checkpoints(args.get("checkpoints"))
+
         agent_id = str(getattr(agent, "_current_agent_id", "") or origin.get("agent_id") or "")
         task = create_task(
             title=title[:60],
@@ -227,18 +257,42 @@ class TaskTool(BaseTool):
             agent_id=agent_id,
             source=st.SOURCE_CHAT,
             origin=origin,
-            require_accept=bool(args.get("require_accept")),
+            confirm=confirm,
+            checkpoints=checkpoints,
         )
+        if target is not None:
+            where = targets.describe(task.get("origin"))["label"]
+            dest_zh, dest_en = f"发到「{where}」", f"sent to \"{where}\""
+        else:
+            dest_zh, dest_en = "发回这个对话", "sent back to this conversation"
         text = i18n.t(
-            f"已创建后台任务 #{task['id']}「{task['title']}」，完成后结果会发回这个对话。"
+            f"已创建后台任务 #{task['id']}「{task['title']}」，完成后结果会{dest_zh}。"
             "现在用一句话回复用户：说清楚要做的具体事情和完成后会拿到什么，并带上任务编号，"
             f"例如「好的，后台整理本周周报，完成后发给你（#{task['id']}）」。然后结束本轮，不要自己再做这件事。",
             f"Background task #{task['id']} \"{task['title']}\" is created; its result will be "
-            "sent back to this conversation. Reply to the user in one sentence naming the concrete "
+            f"{dest_en}. Reply to the user in one sentence naming the concrete "
             "work and what they will get when it is done, with the task number, e.g. \"Sure, I'll "
             f"put together this week's report in the background and send it to you (#{task['id']}).\" "
             "Then end this turn; do not do the work yourself as well.",
         )
+        asks = checkpoints + [cf.label(k) for k in confirm]
+        if asks:
+            labels = i18n.t("；", "; ").join(asks)
+            text += i18n.t(f"\n这些地方会先请用户确认：{labels}。可以顺带告诉用户。",
+                           f"\nIt will check with the user at: {labels}. You may mention this.")
+        if notify_to and target is None:
+            known = "、".join(targets.describe(targets.apply_target({}, t))["label"]
+                             for t in targets.list_targets()[:8])
+            text += i18n.t(
+                f"\n没能确定「{notify_to}」是哪个会话，结果仍会发回这个对话。告诉用户这一点，"
+                + (f"并说明可选的有：{known}；" if known else "并说明需要先在那个渠道给机器人发一条消息；")
+                + "用户也可以在任务详情里修改「通知到」。",
+                f"\nCould not tell which chat \"{notify_to}\" means, so the result still comes back "
+                "here. Tell the user, "
+                + (f"listing the options: {known}; " if known else
+                   "and that they need to message the bot in that channel first; ")
+                + "they can also change \"Notify\" in the task's details.",
+            )
         if _shows_create_hint():
             text += i18n.t(
                 f"\n用户还不熟悉这个功能：在那句话之后另起一行，原样附上「{CREATE_HINT_ZH}」",

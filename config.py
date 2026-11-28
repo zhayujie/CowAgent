@@ -356,10 +356,6 @@ available_setting = {
         "chat_create": True,      # a conversation may turn a request into a task when asked
         "max_concurrency": 2,     # tasks running at the same time (range 1-10); scheduled runs don't count
         "notify_webhook": "",     # optional URL that receives a JSON POST per notice
-        # [{"tool": "bash", "match": "git\\s+push", "action": "ask|deny", "label": "..."}]
-        # `tool` accepts * and comma-separated names; `match` is a regex over the
-        # call's JSON arguments. Matching calls wait for the user's approval.
-        "approval_rules": [],
     },
     # Delegation between configured agents. Unlike a sub agent, the target is a
     # standing peer that answers in its own workspace. The call is synchronous:
