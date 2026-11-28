@@ -288,11 +288,31 @@ class WechatMPChannel(ChatChannel):
                 texts = split_string_by_utf8_length(reply_text, MAX_UTF8_LEN)
                 if len(texts) > 1:
                     logger.info("[wechatmp] text too long, split into {} parts".format(len(texts)))
+                rejected = 0
+                reason = ""
                 for i, text in enumerate(texts):
-                    self.client.message.send_text(receiver, text)
+                    try:
+                        self.client.message.send_text(receiver, text)
+                    except Exception as e:
+                        rejected += 1
+                        reason = str(e)
+                        logger.error(
+                            "[wechatmp] Failed to send text part {}/{}: {}".format(
+                                i + 1, len(texts), e))
                     if i != len(texts) - 1:
                         time.sleep(0.5)  # 休眠0.5秒，防止发送过快乱序
                 logger.info("[wechatmp] Do send text to {}: {}".format(receiver, reply_text))
+                if rejected:
+                    # A partial delivery is only logged: `ChatChannel._send`
+                    # retries a raising `send()` from the first part, which
+                    # would repeat every part that already went out. Only a
+                    # total failure is worth that retry. (Same rule as
+                    # `weixin_channel._send_text`.)
+                    summary = ("[wechatmp] {}/{} text part(s) rejected for {}: {}"
+                               .format(rejected, len(texts), receiver, reason))
+                    if rejected == len(texts):
+                        raise RuntimeError(summary)
+                    logger.error(summary)
             elif reply.type == ReplyType.VOICE:
                 owned = []
                 try:
