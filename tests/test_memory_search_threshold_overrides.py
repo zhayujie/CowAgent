@@ -35,7 +35,7 @@ def _result(label):
     )
 
 
-def _manager(keyword_hits, max_results=10, min_score=0.4):
+def _manager(keyword_hits, max_results=10, min_score=0.96):
     # search() only reaches the config, the storage and the reranker hook, so a
     # bare instance avoids opening a real MemoryStorage/embedding provider.
     manager = MemoryManager.__new__(MemoryManager)
@@ -57,9 +57,9 @@ class TestSearchHonoursExplicitThresholds(unittest.TestCase):
     """An override the caller passed is used verbatim, including when it is 0."""
 
     def test_zero_min_score_keeps_hits_below_the_configured_default(self):
-        # Four keyword-only hits rank-normalize to 1.0 / 0.75 / 0.5 / 0.25, so
-        # the configured 0.4 default cuts the last one. min_score=0 asks for
-        # everything, and "everything" must include that hit.
+        # Four keyword-only hits fuse (RRF, k=60) to 1.0 / 0.984 / 0.968 /
+        # 0.953, so the configured 0.96 default cuts the last one. min_score=0
+        # asks for everything, and "everything" must include that hit.
         hits = [_result(label) for label in ("a", "b", "c", "d")]
         manager = _manager(hits)
 
@@ -84,7 +84,7 @@ class TestSearchHonoursExplicitThresholds(unittest.TestCase):
         hits = [_result(label) for label in ("a", "b", "c", "d")]
         manager = _manager(hits)
 
-        results = asyncio.run(manager.search("query", min_score=0.9))
+        results = asyncio.run(manager.search("query", min_score=0.99))
 
         self.assertEqual([r.path for r in results], ["memory/shared/a.md"])
 
