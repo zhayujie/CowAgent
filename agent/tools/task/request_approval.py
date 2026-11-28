@@ -67,21 +67,16 @@ class RequestApprovalTool(BaseTool):
         if not title or not details:
             return ToolResult.fail("Error: title and details are required")
 
-        tool_args = {"title": title, "details": details}
-        earlier = store.recent_decision(session_id, self.name, tool_args)
+        earlier = store.recent_decision(session_id, title)
         if earlier is not None:
             return ToolResult.success(checkpoint_message(earlier))
         approval = store.create_approval(
-            kind=st.KIND_CHECKPOINT,
             task_id=task_id,
+            label=title,
+            summary=details,
             agent_id=str(getattr(agent, "_current_agent_id", "") or "") or task.get("agent_id", ""),
             session_id=session_id,
             origin=task.get("origin") or {},
-            tool_name=self.name,
-            tool_args=tool_args,
-            rule_id="checkpoint",
-            label=title,
-            summary=details,
         )
         if approval.pop("is_new", False):
             from agent.task.notify import notify_approval_pending

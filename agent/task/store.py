@@ -4,6 +4,7 @@ One database for the whole instance (``system/tasks.db``), each row tagged
 with the Agent it runs as, like the scheduler's single task file. Schema
 changes are limited to adding columns and plain indexes; de-duplication is
 done in code inside the same write transaction, never with table constraints.
+The file only exists once the feature is on (see ``settings.is_enabled``).
 """
 
 from __future__ import annotations
@@ -29,9 +30,6 @@ TASK_STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, CANCELLED)
 ACTIVE_STATUSES = (QUEUED, RUNNING, WAITING)
 FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
 
-# What a waiting task waits for
-WAIT_APPROVAL = "approval"
-
 # Where a task came from
 SOURCE_MANUAL = "manual"
 SOURCE_CHAT = "chat"
@@ -39,11 +37,7 @@ SOURCE_SCHEDULE = "schedule"
 
 NOTIFY_LEVELS = ("all", "action_only", "silent")
 
-# Approvals: an action the system held, or a point where the task asked
-KIND_ACTION = "action"
-KIND_CHECKPOINT = "checkpoint"
-APPROVAL_KINDS = (KIND_ACTION, KIND_CHECKPOINT)
-
+# Approvals: points where a task stopped to ask the user (``request_approval``)
 PENDING = "pending"
 APPROVED = "approved"
 REJECTED = "rejected"
@@ -73,13 +67,14 @@ _SCHEMA = (
         title TEXT NOT NULL DEFAULT '',
         prompt TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'queued',
-        wait_type TEXT NOT NULL DEFAULT '',
         source TEXT NOT NULL DEFAULT 'manual',
         schedule_id TEXT NOT NULL DEFAULT '',
         origin TEXT NOT NULL DEFAULT '{}',
         session_id TEXT NOT NULL DEFAULT '',
+        checkpoints TEXT NOT NULL DEFAULT '[]',
         notify_level TEXT NOT NULL DEFAULT 'all',
         pending_input TEXT NOT NULL DEFAULT '',
+        pending_display TEXT NOT NULL DEFAULT '',
         result TEXT NOT NULL DEFAULT '',
         error TEXT NOT NULL DEFAULT '',
         run_count INTEGER NOT NULL DEFAULT 0,
@@ -94,21 +89,15 @@ _SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS approvals (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        task_id INTEGER,
+        task_id INTEGER NOT NULL DEFAULT 0,
         agent_id TEXT NOT NULL DEFAULT '',
         session_id TEXT NOT NULL DEFAULT '',
         origin TEXT NOT NULL DEFAULT '{}',
-        kind TEXT NOT NULL DEFAULT 'action',
-        tool_name TEXT NOT NULL DEFAULT '',
-        tool_args TEXT NOT NULL DEFAULT '{}',
-        args_key TEXT NOT NULL DEFAULT '',
-        rule_id TEXT NOT NULL DEFAULT '',
         label TEXT NOT NULL DEFAULT '',
         summary TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         decision_note TEXT NOT NULL DEFAULT '',
         decided_via TEXT NOT NULL DEFAULT '',
-        exec_result TEXT NOT NULL DEFAULT '',
         created_at REAL NOT NULL DEFAULT 0,
         decided_at REAL NOT NULL DEFAULT 0
     )
@@ -118,16 +107,13 @@ _SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals(session_id)",
 )
 
-# Columns added after the first schema; each is added once if missing.
-_ADDED_COLUMNS = (
-    ("tasks", "pending_display", "TEXT NOT NULL DEFAULT ''"),
-    ("tasks", "confirm", "TEXT NOT NULL DEFAULT '[]'"),
-    ("tasks", "checkpoints", "TEXT NOT NULL DEFAULT '[]'"),
-)
+# Columns added after the first release, as (table, column, spec); each is
+# added once if missing. Columns are only ever added here, never changed.
+_ADDED_COLUMNS: tuple = ()
 
 _TASK_FIELDS = (
-    "agent_id", "title", "prompt", "status", "wait_type", "source", "schedule_id",
-    "origin", "session_id", "confirm", "checkpoints", "notify_level", "pending_input",
+    "agent_id", "title", "prompt", "status", "source", "schedule_id",
+    "origin", "session_id", "checkpoints", "notify_level", "pending_input",
     "pending_display", "result", "error", "run_count", "created_at", "updated_at", "started_at",
     "finished_at",
 )
@@ -135,15 +121,6 @@ _TASK_FIELDS = (
 
 def _string_list(value: Any) -> List[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
-
-
-def args_key(tool_name: str, tool_args: Any) -> str:
-    """A stable identity for one tool call: same tool, same arguments."""
-    try:
-        body = json.dumps(tool_args, ensure_ascii=False, sort_keys=True, default=str)
-    except Exception:
-        body = str(tool_args)
-    return f"{tool_name}:{body}"
 
 
 class TaskStore:
@@ -181,16 +158,10 @@ class TaskStore:
         except Exception:
             task["origin"] = {}
         try:
-            confirm = json.loads(task.get("confirm") or "[]")
-        except Exception:
-            confirm = []
-        task["confirm"] = _string_list(confirm)
-        try:
             checkpoints = json.loads(task.get("checkpoints") or "[]")
         except Exception:
             checkpoints = []
         task["checkpoints"] = _string_list(checkpoints)
-        task.pop("require_accept", None)
         return task
 
     def create_task(
@@ -200,7 +171,6 @@ class TaskStore:
         agent_id: str = "",
         source: str = SOURCE_MANUAL,
         origin: Optional[dict] = None,
-        confirm: Optional[List[str]] = None,
         checkpoints: Optional[List[str]] = None,
         notify_level: str = "all",
         schedule_id: str = "",
@@ -215,15 +185,14 @@ class TaskStore:
                 cur = conn.execute(
                     """
                     INSERT INTO tasks (agent_id, title, prompt, status, source, schedule_id,
-                                       origin, confirm, checkpoints, notify_level,
+                                       origin, checkpoints, notify_level,
                                        created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agent_id or "", (title or "").strip(), prompt or "", QUEUED,
                         source, schedule_id or "",
                         json.dumps(origin or {}, ensure_ascii=False),
-                        json.dumps(list(confirm or [])),
                         json.dumps(list(checkpoints or []), ensure_ascii=False), notify_level, now, now,
                     ),
                 )
@@ -311,9 +280,8 @@ class TaskStore:
             return False
         if "origin" in fields and not isinstance(fields["origin"], str):
             fields["origin"] = json.dumps(fields["origin"] or {}, ensure_ascii=False)
-        for name in ("confirm", "checkpoints"):
-            if name in fields and not isinstance(fields[name], str):
-                fields[name] = json.dumps(list(fields[name] or []), ensure_ascii=False)
+        if "checkpoints" in fields and not isinstance(fields["checkpoints"], str):
+            fields["checkpoints"] = json.dumps(list(fields["checkpoints"] or []), ensure_ascii=False)
         fields["updated_at"] = time.time()
         sets = ", ".join(f"{k} = ?" for k in fields)
         params: List[Any] = list(fields.values())
@@ -396,7 +364,7 @@ class TaskStore:
                 for row in rows:
                     cur = conn.execute(
                         """
-                        UPDATE tasks SET status = ?, wait_type = '', started_at = ?,
+                        UPDATE tasks SET status = ?, started_at = ?,
                                updated_at = ?, run_count = run_count + 1
                         WHERE id = ? AND status = ?
                         """,
@@ -455,33 +423,26 @@ class TaskStore:
         if row is None:
             return None
         appr = dict(row)
-        for key, default in (("origin", {}), ("tool_args", {})):
-            try:
-                appr[key] = json.loads(appr.get(key) or json.dumps(default))
-            except Exception:
-                appr[key] = default
-        appr.pop("args_key", None)
+        try:
+            appr["origin"] = json.loads(appr.get("origin") or "{}")
+        except Exception:
+            appr["origin"] = {}
         return appr
 
     def create_approval(
         self,
-        kind: str,
-        task_id: Optional[int] = None,
+        task_id: int,
+        label: str,
+        summary: str = "",
         agent_id: str = "",
         session_id: str = "",
         origin: Optional[dict] = None,
-        tool_name: str = "",
-        tool_args: Optional[dict] = None,
-        rule_id: str = "",
-        label: str = "",
-        summary: str = "",
     ) -> Dict[str, Any]:
-        """Open an approval, or return the pending one for the very same call.
+        """Open an approval, or return the pending one asking the same thing.
 
-        A model that repeats a gated call while it waits would otherwise file
-        a second card for one decision.
+        A model that asks again while it waits would otherwise file a second
+        card for one decision.
         """
-        key = args_key(tool_name, tool_args or {})
         now = time.time()
         with self._lock:
             conn = self._connect()
@@ -489,25 +450,23 @@ class TaskStore:
                 existing = conn.execute(
                     """
                     SELECT * FROM approvals
-                    WHERE status = ? AND kind = ? AND session_id = ? AND args_key = ?
+                    WHERE status = ? AND session_id = ? AND label = ?
                     ORDER BY id DESC LIMIT 1
                     """,
-                    (PENDING, kind, session_id or "", key),
+                    (PENDING, session_id or "", label or ""),
                 ).fetchone()
                 if existing is not None:
                     return self._approval_row(existing)
                 cur = conn.execute(
                     """
-                    INSERT INTO approvals (task_id, agent_id, session_id, origin, kind,
-                                           tool_name, tool_args, args_key, rule_id, label,
-                                           summary, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO approvals (task_id, agent_id, session_id, origin, label, summary,
+                                           status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        task_id, agent_id or "", session_id or "",
-                        json.dumps(origin or {}, ensure_ascii=False), kind,
-                        tool_name or "", json.dumps(tool_args or {}, ensure_ascii=False),
-                        key, rule_id or "", label or "", summary or "", PENDING, now,
+                        int(task_id or 0), agent_id or "", session_id or "",
+                        json.dumps(origin or {}, ensure_ascii=False),
+                        label or "", summary or "", PENDING, now,
                     ),
                 )
                 conn.commit()
@@ -591,18 +550,6 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def set_exec_result(self, approval_id: int, result: str) -> None:
-        with self._lock:
-            conn = self._connect()
-            try:
-                conn.execute(
-                    "UPDATE approvals SET exec_result = ? WHERE id = ?",
-                    (result or "", int(approval_id)),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
     def retarget_pending(self, task_id: int, origin: dict) -> List[Dict[str, Any]]:
         """Point a task's open approvals at a new origin; returns them."""
         with self._lock:
@@ -631,28 +578,26 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def recent_decision(self, session_id: str, tool_name: str, tool_args: Any,
+    def recent_decision(self, session_id: str, label: str,
                         within_seconds: float = 1800) -> Optional[Dict[str, Any]]:
-        """The latest settled decision on this exact call in this session.
+        """The latest settled answer to this same question in this session.
 
-        Lets the gate answer a repeated call from what the user already
-        decided, so an approved send is never run twice and a rejected one is
-        not asked about again.
+        Lets a model that asks again after the user decided carry on with
+        that decision instead of asking twice.
         """
         if not session_id:
             return None
-        key = args_key(tool_name, tool_args or {})
         with self._lock:
             conn = self._connect()
             try:
                 row = conn.execute(
                     """
                     SELECT * FROM approvals
-                    WHERE session_id = ? AND args_key = ? AND status IN (?, ?)
+                    WHERE session_id = ? AND label = ? AND status IN (?, ?)
                           AND decided_at >= ?
                     ORDER BY id DESC LIMIT 1
                     """,
-                    (session_id, key, APPROVED, REJECTED, time.time() - within_seconds),
+                    (session_id, label or "", APPROVED, REJECTED, time.time() - within_seconds),
                 ).fetchone()
             finally:
                 conn.close()

@@ -1,11 +1,11 @@
 """Notices about tasks and approvals: fixed text templates and their delivery.
 
-Cards are built from templates here, never written by the model, so what the
-user is asked to approve is exactly what will run. Each notice goes to the
-task's origin channel (filtered by the task's notify level) and, when one is
-configured, to a webhook. A channel that can show buttons gets an approval
-as an interactive card instead of the reply-command text. The Web console reads pending approvals straight
-from the store, so it needs nothing from this module.
+Notices are built from fixed templates around what the task wrote. Each one
+goes to the task's origin channel (filtered by the task's notify level) and,
+when one is configured, to a webhook. A channel that can show buttons gets an
+approval as an interactive card instead of the reply-command text. The Web
+console reads pending approvals straight from the store, so it needs nothing
+from this module.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def action_summary(tool_name: str, tool_args: Any) -> str:
-    """One line saying what a gated call would do."""
+    """One line saying what a tool call does."""
     args = tool_args if isinstance(tool_args, dict) else {}
     if tool_name == "bash" and args.get("command"):
         body = str(args["command"])
@@ -63,29 +63,16 @@ def _task_ref(task: Optional[dict]) -> str:
 
 def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     aid = approval["id"]
-    label = approval.get("label") or approval.get("tool_name") or ""
+    label = approval.get("label") or ""
     ref = _task_ref(task)
     reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
                    f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
-    if approval.get("kind") == st.KIND_CHECKPOINT:
-        head = i18n.t(f"【待审批 #{aid}】{ref}请你确认：{label}",
-                      f"[Approval #{aid}] {ref} asks you: {label}")
-        details = str(approval.get("summary") or "").strip()
-        if len(details) > DETAILS_LIMIT:
-            details = details[:DETAILS_LIMIT].rstrip() + "…"
-        return "\n\n".join(p for p in (head, details, reply) if p)
-    if ref:
-        head = i18n.t(f"【待审批 #{aid}】{ref}要执行：{label}",
-                      f"[Approval #{aid}] {ref} wants to: {label}")
-    else:
-        head = i18n.t(f"【待审批 #{aid}】需要执行：{label}",
-                      f"[Approval #{aid}] About to: {label}")
-    lines = [
-        head,
-        i18n.t(f"动作：{approval.get('summary') or ''}", f"Action: {approval.get('summary') or ''}"),
-        reply,
-    ]
-    return "\n".join(lines)
+    head = i18n.t(f"【待审批 #{aid}】{ref}请你确认：{label}",
+                  f"[Approval #{aid}] {ref} asks you: {label}")
+    details = str(approval.get("summary") or "").strip()
+    if len(details) > DETAILS_LIMIT:
+        details = details[:DETAILS_LIMIT].rstrip() + "…"
+    return "\n\n".join(p for p in (head, details, reply) if p)
 
 
 def task_link(task: dict) -> str:

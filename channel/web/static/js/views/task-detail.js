@@ -128,7 +128,7 @@ function refreshBoardDetail(taskId) {
         // A running task with no stream yet is about to have one, or runs
         // without the console; reading the stored transcript catches both.
         const moved = !prev || prev.status !== task.status || prev.run_count !== task.run_count
-            || prev.wait_type !== task.wait_type || (prev.pending_display || '') !== (task.pending_display || '')
+            || (prev.pending_display || '') !== (task.pending_display || '')
             || task.status === 'running' || boardApprovalsChanged(prev, approvals);
         boardDetailTask._approvals = approvals;
         if (moved) return loadBoardTranscript(task, approvals, load);
@@ -384,25 +384,22 @@ function boardEventHtml(icon, tone, line, body, when) {
 // An approval where it happened: what was asked and, once decided, the answer.
 function boardApprovalItem(appr, task) {
     const agent = boardTaskAgent(task);
-    const checkpoint = appr.kind === 'checkpoint';
     const line = `<b>${escapeHtml(agent ? (agent.name || agent.id) : 'Agent')}</b>
-        <span>${escapeHtml(t(checkpoint ? 'task_event_asked' : 'task_event_held'))}</span>
+        <span>${escapeHtml(t('task_event_asked'))}</span>
         <span class="td-event-ref">#${appr.id}</span>`;
     const wrap = document.createElement('div');
     if (appr.status === 'pending') {
-        wrap.innerHTML = boardEventHtml(checkpoint ? 'fa-hand' : 'fa-shield-halved', 'is-pending', line, '', appr.created_at);
+        wrap.innerHTML = boardEventHtml('fa-hand', 'is-pending', line, '', appr.created_at);
         wrap.querySelector('.td-event-main').appendChild(renderApprovalBlock(appr));
         return wrap.firstElementChild;
     }
     const [cls, icon, key] = BOARD_APPROVAL_OUTCOME[appr.status] || BOARD_APPROVAL_OUTCOME.expired;
-    const title = `<div class="td-event-title">${escapeHtml(appr.label || appr.tool_name || '')}</div>`;
-    const summary = appr.summary
-        ? (checkpoint ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : `<div class="approval-block-summary">${escapeHtml(appr.summary)}</div>`)
-        : '';
+    const title = `<div class="td-event-title">${escapeHtml(appr.label || '')}</div>`;
+    const summary = appr.summary ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : '';
     const outcome = [t(key), boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
         .filter(Boolean).map(escapeHtml).join(' · ');
     const note = appr.decision_note ? `<div class="td-event-note">${escapeHtml(appr.decision_note)}</div>` : '';
-    wrap.innerHTML = boardEventHtml(checkpoint ? 'fa-hand' : 'fa-shield-halved', cls, line, `
+    wrap.innerHTML = boardEventHtml('fa-hand', cls, line, `
         <div class="td-event-card">
             ${title}${summary}
             <div class="td-event-outcome ${cls}"><i class="fas ${icon}"></i>${outcome}</div>
@@ -638,8 +635,7 @@ function boardStreamView(task, resumeEl) {
                 if (section) section.remove();
             }
             if (isError) el.classList.add('tool-failed');
-            if (item.approval_pending) {
-                appendInlineApproval(el, item);
+            if (item.tool === 'request_approval') {
                 setTimeout(() => { if (boardDetailShowing(task.id)) refreshBoardDetail(task.id); }, 300);
             }
             tools.delete(item.tool_call_id);
@@ -861,7 +857,7 @@ function renderBoardDetailSettings(task) {
         refresh.addEventListener('click', () => { if (picker) refreshBoardTargetsButton(refresh, picker.refresh); });
     }
     mountCheckpointEditor(document.getElementById('bd-checkpoints'),
-        { checkpoints: task.checkpoints || [], confirm: task.confirm || [] },
+        task.checkpoints || [],
         (value) => save(value, 'bd-ckpt-saved'));
 }
 

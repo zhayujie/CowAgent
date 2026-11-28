@@ -1,9 +1,10 @@
 """The task board's endpoints: /api/tasks/* and /api/approvals/*.
 
 Background tasks (list, create, cancel, retry, delete, reply, update), where
-they can report, the approvals they are waiting on, the feature's settings, and a light summary the
-console polls for its bell. Every route answers even with tasks switched off,
-so the console can tell "off" from "broken".
+they can report, the approvals they are waiting on, the feature's settings
+(read only; they live in the config file), and a light summary the console
+polls for its bell, plus the /task/<id> page. With ``task.enabled`` off none
+of them exist, exactly as before the feature was added.
 """
 
 import json
@@ -11,6 +12,7 @@ import time
 
 import web
 
+from channel.web.api.pages import ChatHandler
 from channel.web.core._common import _request_agent_id, _require_auth
 from common.log import logger
 
@@ -27,6 +29,13 @@ def _ok(**fields) -> str:
 
 def _error(message: str) -> str:
     return _json({"status": "error", "message": message})
+
+
+def _require_feature() -> None:
+    from agent.task.settings import is_enabled
+
+    if not is_enabled():
+        raise web.notfound()
 
 
 def _body() -> dict:
@@ -94,10 +103,10 @@ def _settings_view() -> dict:
 
 class TasksHandler:
     def GET(self):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
-            from agent.task.settings import is_enabled
             from agent.task.store import get_task_store
 
             params = web.input(agent_id='', limit='200', status='', source='', offset='0')
@@ -109,7 +118,7 @@ class TasksHandler:
             }
             tasks = store.list_tasks(limit=int(params.limit or 200), offset=int(params.offset or 0), **filters)
             return _ok(
-                enabled=is_enabled(),
+                enabled=True,
                 tasks=[_task_card(t) for t in tasks],
                 total=store.count_tasks(**filters),
                 counts=store.count_by_status(),
@@ -120,20 +129,18 @@ class TasksHandler:
             return _error(str(e))
 
     def POST(self):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task import store as st
             from agent.task.runner import create_task
-            from agent.task.settings import is_enabled
 
-            if not is_enabled():
-                return _error("tasks are disabled")
             data = _body()
             prompt = str(data.get("prompt") or "").strip()
             if not prompt:
                 return _error("prompt is required")
-            from agent.task.confirm import normalize, normalize_checkpoints
+            from agent.task.checkpoints import normalize_checkpoints
             from agent.task.targets import apply_target
 
             target = _target_from(data)
@@ -147,7 +154,6 @@ class TasksHandler:
                 agent_id=agent_id,
                 source=st.SOURCE_MANUAL,
                 origin=apply_target({"agent_id": agent_id}, target),
-                confirm=normalize(data.get("confirm")),
                 checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
             )
@@ -158,17 +164,17 @@ class TasksHandler:
 
 
 class TaskTargetsHandler:
-    """Where a task can report: running chat bots and their chats (picked in
-    two steps), plus the kinds of action a task can be told to ask about."""
+    """Where a task can report: running chat bots and their chats, picked in
+    two steps."""
 
     def GET(self):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
-            from agent.task.confirm import catalog
             from agent.task.targets import list_bots
 
-            return _ok(bots=list_bots(), confirm_kinds=catalog())
+            return _ok(bots=list_bots())
         except Exception as e:
             logger.error(f"[WebChannel] Task targets error: {e}")
             return _error(str(e))
@@ -176,6 +182,7 @@ class TaskTargetsHandler:
 
 class TaskSettingsHandler:
     def GET(self):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -183,40 +190,17 @@ class TaskSettingsHandler:
         except Exception as e:
             return _error(str(e))
 
-    def POST(self):
-        _require_auth()
-        web.header('Content-Type', 'application/json; charset=utf-8')
-        try:
-            from agent.task.settings import save_task_settings
-
-            data = _body()
-            allowed = ("enabled", "max_concurrency", "notify_webhook")
-            updates = {k: data[k] for k in allowed if k in data}
-            if not updates:
-                return _error("no updates provided")
-            settings = save_task_settings(updates)
-            if settings.get("enabled"):
-                from agent.task.runner import ensure_runner
-
-                ensure_runner()
-            return _ok(settings=settings)
-        except Exception as e:
-            logger.error(f"[WebChannel] Task settings error: {e}")
-            return _error(str(e))
-
 
 class TaskSummaryHandler:
     """What the bell needs: the pending count and anything new since ``since``."""
 
     def GET(self):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task import store as st
-            from agent.task.settings import is_enabled
 
-            if not is_enabled():
-                return _ok(enabled=False, pending_approvals=0, counts={}, events=[], now=time.time())
             params = web.input(since='0')
             try:
                 since = float(params.since or 0)
@@ -228,7 +212,7 @@ class TaskSummaryHandler:
                 for appr in store.list_approvals(status=st.PENDING, limit=50):
                     if appr.get("created_at", 0) > since:
                         events.append({
-                            "type": "approval", "id": appr["id"], "kind": appr["kind"],
+                            "type": "approval", "id": appr["id"],
                             "task_id": appr.get("task_id"), "label": appr.get("label") or "",
                             "summary": appr.get("summary") or "",
                         })
@@ -254,6 +238,7 @@ class TaskSummaryHandler:
 
 class TaskDetailHandler:
     def GET(self, task_id):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -277,6 +262,7 @@ class TaskDetailHandler:
 
 class TaskActionHandler:
     def POST(self, task_id, action):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -297,8 +283,6 @@ class TaskActionHandler:
                     if target is False:
                         return _error("unknown notify target")
                     changes["target"] = target
-                if "confirm" in data:
-                    changes["confirm"] = data.get("confirm") or []
                 if "checkpoints" in data:
                     changes["checkpoints"] = data.get("checkpoints") or []
                 task = runner.configure_task(task_id, **changes)
@@ -322,6 +306,7 @@ class TaskActionHandler:
 
 class ApprovalsHandler:
     def GET(self):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -344,6 +329,7 @@ class ApprovalsHandler:
 
 class ApprovalDecideHandler:
     def POST(self, approval_id):
+        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -357,7 +343,6 @@ class ApprovalDecideHandler:
                 outcome = decide(
                     int(approval_id), decision,
                     note=str(data.get("note") or "").strip(),
-                    always_auto=bool(data.get("always_auto")),
                     via="web",
                 )
             except DecisionError as e:
@@ -366,3 +351,11 @@ class ApprovalDecideHandler:
         except Exception as e:
             logger.error(f"[WebChannel] Approval decide error: {e}")
             return _error(str(e))
+
+
+class TaskPageHandler(ChatHandler):
+    """The console shell at /task/<id>; absent without the feature."""
+
+    def GET(self):
+        _require_feature()
+        return super().GET()

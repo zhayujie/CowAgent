@@ -447,11 +447,6 @@ class WebChannel(ChatChannel):
                 if data.get("permission_denied"):
                     payload["permission_denied"] = True
                     payload["permission_mode"] = data.get("permission_mode")
-                if data.get("approval_pending"):
-                    payload["approval_pending"] = True
-                    payload["approval_id"] = data.get("approval_id")
-                    payload["approval_label"] = data.get("approval_label") or ""
-                    payload["approval_summary"] = data.get("approval_summary") or ""
                 # A tool that wrote its outcome for a person sends that
                 # instead. It gets a far larger budget than `result`: this is
                 # the report itself, not a trace of how it was produced.

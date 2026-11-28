@@ -1,8 +1,7 @@
 """Feishu approval cards: an approval with buttons, and its button callbacks.
 
-The card carries an optional note box and the buttons: approve and reject,
-plus, for an action the system held, approve and stop asking about that kind
-of action in the task. A click is honoured only from the chat or person the
+The card carries what the task asks, an optional note box and two buttons:
+approve and reject. A click is honoured only from the chat or person the
 approval was sent to; once settled, the card is replaced by a read-only one
 showing the outcome. The buttons need the app's card callback; the card says
 how to answer by text in case it is not set up.
@@ -17,8 +16,7 @@ from common import i18n
 
 _TAG = "approval"
 # Button names carry the action as well, for callbacks that drop the value.
-_NAME_RE = re.compile(r"^cow_approval_(approve|always|reject)_(\d+)$")
-_SUMMARY_LIMIT = 600
+_NAME_RE = re.compile(r"^cow_approval_(approve|reject)_(\d+)$")
 _DETAILS_LIMIT = 2500
 
 
@@ -41,10 +39,6 @@ def _button(label: str, kind: str, action: str, approval_id: int, receiver: str)
     }
 
 
-def _is_checkpoint(approval: dict) -> bool:
-    return approval.get("kind") == "checkpoint"
-
-
 def _clip(text: str, limit: int) -> str:
     text = str(text or "")
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
@@ -55,11 +49,8 @@ def _facts(approval: dict, task: Optional[dict]) -> list:
     if task:
         elements.append(_text(i18n.t(f"任务 #{task['id']}  {task.get('title') or ''}",
                                      f"Task #{task['id']}  {task.get('title') or ''}"), size="notation"))
-    if _is_checkpoint(approval):
-        elements.append({"tag": "markdown", "content": _clip(approval.get("summary"), _DETAILS_LIMIT)})
-    else:
-        summary = _clip(approval.get("summary"), _SUMMARY_LIMIT)
-        elements.append(_text(i18n.t(f"要执行：{summary}", f"Action: {summary}")))
+    if approval.get("summary"):
+        elements.append({"tag": "markdown", "content": _clip(approval["summary"], _DETAILS_LIMIT)})
     return elements
 
 
@@ -71,11 +62,9 @@ def _reply_hint(aid: int) -> Dict[str, Any]:
 
 def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> Dict[str, Any]:
     aid = int(approval["id"])
-    label = approval.get("label") or approval.get("tool_name") or ""
-    buttons = [(i18n.t("通过", "Approve"), "primary", "approve")]
-    if not _is_checkpoint(approval):
-        buttons.append((i18n.t("通过，本任务不再询问", "Approve, don't ask again"), "default", "always"))
-    buttons.append((i18n.t("驳回", "Reject"), "danger", "reject"))
+    label = approval.get("label") or ""
+    buttons = [(i18n.t("通过", "Approve"), "primary", "approve"),
+               (i18n.t("驳回", "Reject"), "danger", "reject")]
     form = {
         "tag": "form",
         "name": f"cow_approval_form_{aid}",
@@ -113,7 +102,7 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> D
 
 def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
     aid = int(approval["id"])
-    label = approval.get("label") or approval.get("tool_name") or ""
+    label = approval.get("label") or ""
     status = approval.get("status")
     if status == "approved":
         template, head = "green", i18n.t(f"已通过 #{aid} · {label}", f"Approved #{aid} · {label}")
@@ -146,7 +135,7 @@ def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str]]:
         aid = int(aid)
     except (TypeError, ValueError):
         return None
-    if name not in ("approve", "always", "reject"):
+    if name not in ("approve", "reject"):
         return None
     note = str((action.get("form_value") or {}).get("note") or "").strip()
     return name, aid, note
@@ -170,16 +159,13 @@ def handle_action(parsed: Tuple[str, int, str], callers: Set[str], instance_id: 
         return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
                         build_settled_card(approval, task))
     try:
-        outcome = decide(aid, "reject" if action == "reject" else "approve", note=note,
-                         always_auto=action == "always", via="feishu")
+        outcome = decide(aid, action, note=note, via="feishu")
     except DecisionError as e:
         fresh = store.get_approval(aid) or approval
         return _respond("info", str(e), build_settled_card(fresh, task))
     settled = outcome["approval"]
     if action == "reject":
         message = i18n.t("已驳回，任务会按你的意见调整", "Rejected; the task will adjust")
-    elif action == "always":
-        message = i18n.t("已通过，本任务不再询问此类操作", "Approved; this task won't ask about this again")
     else:
         message = i18n.t("已通过，任务继续执行", "Approved; the task carries on")
     return _respond("success", message, build_settled_card(settled, task))

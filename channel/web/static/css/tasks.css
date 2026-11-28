@@ -348,21 +348,6 @@
 .dark .approval-block-head { color: #FCD34D; }
 .approval-block-head i { font-size: 11px; }
 .approval-block-head .aid { margin-left: auto; font-weight: 500; opacity: 0.7; }
-.approval-block-summary {
-    margin-top: 5px;
-    padding: 5px 7px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.75);
-    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
-    font-size: 11px;
-    line-height: 1.5;
-    color: rgb(var(--cw-slate-600));
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    max-height: 84px;
-    overflow-y: auto;
-}
-.dark .approval-block-summary { background: rgba(0, 0, 0, 0.25); color: rgb(var(--cw-slate-300)); }
 .approval-actions {
     display: flex;
     align-items: center;
@@ -499,10 +484,6 @@
     cursor: pointer;
 }
 .inbox-item-origin:hover { color: rgb(var(--cw-primary-500)); }
-
-/* ---- Inline card in a chat turn ------------------------------------------ */
-.approval-inline { margin: 6px 0 10px; }
-.approval-inline .approval-block { margin-top: 0; }
 
 /* ---- Tab badge ------------------------------------------------------------ */
 .board-count-badge {
@@ -912,21 +893,7 @@
 }
 .dark .ckpt-item { border-color: rgba(255, 255, 255, 0.1); color: rgb(var(--cw-slate-200)); }
 .ckpt-item-icon { margin-top: 3px; font-size: 11px; color: #D97706; }
-.ckpt-item.is-kind .ckpt-item-icon { color: rgb(var(--cw-slate-400)); }
 .ckpt-item-text { flex: 1; min-width: 0; line-height: 1.5; word-break: break-word; }
-.ckpt-item-mark { margin-left: 2px; color: rgb(var(--cw-slate-400)); cursor: help; }
-.ckpt-item-tag {
-    flex-shrink: 0;
-    margin-top: 1px;
-    padding: 0 6px;
-    border-radius: 4px;
-    font-size: 11px;
-    line-height: 18px;
-    background: rgb(var(--cw-slate-100));
-    color: rgb(var(--cw-slate-500));
-    cursor: help;
-}
-.dark .ckpt-item-tag { background: rgba(255, 255, 255, 0.08); color: rgb(var(--cw-slate-400)); }
 .ckpt-remove { flex-shrink: 0; padding: 0 4px; font-size: 12px; line-height: 20px; color: rgb(var(--cw-slate-300)); cursor: pointer; }
 .ckpt-remove:hover { color: #EF4444; }
 .ckpt-empty { font-size: 12.5px; line-height: 1.5; color: rgb(var(--cw-slate-400)); }
@@ -961,31 +928,10 @@
 .ckpt-add-btn i { font-size: 10px; }
 .ckpt-add-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .dark .ckpt-add-btn { background: rgba(74, 190, 110, 0.12); color: rgb(var(--cw-primary-300)); }
-.ckpt-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-.ckpt-presets:empty { display: none; }
-.ckpt-presets-label { font-size: 12px; color: rgb(var(--cw-slate-400)); }
-.confirm-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border: 1px dashed rgb(var(--cw-slate-300));
-    border-radius: 9999px;
-    font-size: 12px;
-    white-space: nowrap;
-    color: rgb(var(--cw-slate-600));
-    background: transparent;
-    cursor: pointer;
-    transition: border-color 0.12s ease, color 0.12s ease;
-}
-.confirm-chip i { font-size: 9px; color: rgb(var(--cw-slate-400)); }
-.confirm-chip:hover { border-color: rgb(var(--cw-primary-400)); color: rgb(var(--cw-primary-600)); }
-.confirm-chip-mark { margin-left: -2px; color: rgb(var(--cw-slate-400)); }
-.dark .confirm-chip { border-color: rgba(255, 255, 255, 0.18); color: rgb(var(--cw-slate-300)); }
 .td-side .ckpt-add { flex-direction: column; }
 .td-side .ckpt-add-btn { justify-content: center; height: 30px; }
 
-/* A checkpoint's details are the Agent's own words. */
+/* An approval's details are the Agent's own words. */
 .approval-block-details {
     margin-top: 6px;
     padding: 8px 10px;

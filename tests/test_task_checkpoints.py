@@ -1,13 +1,12 @@
 # encoding:utf-8
-"""Checkpoints a task stops at, the tool it stops with, and where it reports."""
+"""Approval points a task stops at, the tool it stops with, and where it reports."""
 
-import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from agent.task import confirm as cf
+from agent.task import checkpoints as cp
 from agent.task import store as st
 
 
@@ -30,10 +29,10 @@ def _tool_for(task):
 # --- checkpoints ------------------------------------------------------------------
 
 def test_checkpoints_are_trimmed_deduped_and_capped():
-    assert cf.normalize_checkpoints(" ask  me\nbefore merge \n\nask me") == ["ask me", "before merge"]
-    assert cf.normalize_checkpoints(["a" * 500])[0] == "a" * cf.CHECKPOINT_LIMIT
-    assert len(cf.normalize_checkpoints([str(i) for i in range(30)])) == cf.MAX_CHECKPOINTS
-    assert cf.normalize_checkpoints(None) == []
+    assert cp.normalize_checkpoints(" ask  me\nbefore merge \n\nask me") == ["ask me", "before merge"]
+    assert cp.normalize_checkpoints(["a" * 500])[0] == "a" * cp.CHECKPOINT_LIMIT
+    assert len(cp.normalize_checkpoints([str(i) for i in range(30)])) == cp.MAX_CHECKPOINTS
+    assert cp.normalize_checkpoints(None) == []
 
 
 def test_checkpoints_are_stored_and_reach_the_brief(store):
@@ -62,7 +61,7 @@ def test_request_approval_parks_once_and_replays_the_decision(store):
     pending = store.list_approvals(task_id=task["id"])
     assert len(pending) == 1
     appr = pending[0]
-    assert appr["kind"] == st.KIND_CHECKPOINT and appr["label"] == "Merge these 3 PRs?"
+    assert appr["label"] == "Merge these 3 PRs?"
     assert appr["summary"].startswith("- #1") and appr["origin"]["receiver"] == "u1"
     assert ("#%d" % appr["id"]) in again.result
 
@@ -88,16 +87,11 @@ def test_deciding_a_checkpoint_resumes_the_task(store, decision, expect, display
 
     task = store.create_task("t", "p")
     store.claim_next(1)
-    store.update_task(task["id"], status=st.WAITING, wait_type=st.WAIT_APPROVAL)
-    appr = store.create_approval(st.KIND_CHECKPOINT, task_id=task["id"], session_id=task["session_id"],
-                                 tool_name="request_approval", tool_args={"title": "Merge?", "details": "d"},
-                                 rule_id="checkpoint", label="Merge?", summary="d")
+    store.update_task(task["id"], status=st.WAITING)
+    appr = store.create_approval(task["id"], "Merge?", "d", session_id=task["session_id"])
     with patch("agent.task.runner.wake_runner"), \
-            patch("agent.task.approval._execute_saved_call") as run, \
             patch("common.i18n.get_language", return_value="zh"):
-        decide(appr["id"], decision, note="only #1" if decision == "reject" else "",
-               always_auto=True, background=False)
-    run.assert_not_called()
+        decide(appr["id"], decision, note="only #1" if decision == "reject" else "", background=False)
     task = store.get_task(task["id"])
     assert task["status"] == st.QUEUED and expect in task["pending_input"]
     assert task["pending_display"].startswith(display) and "Merge?" in task["pending_display"]
@@ -136,15 +130,3 @@ def test_bots_are_running_chat_bots_with_their_chats(monkeypatch):
     assert [c["receiver"] for c in bot["chats"]] == ["oc_g", "ou_a"]
     assert bot["chats"][0]["name"] == "" and bot["chats"][1]["name"] == "Alice"
     assert [t["receiver"] for t in targets.list_targets()] == ["oc_g", "ou_a"]
-
-
-# --- the Feishu card ------------------------------------------------------------------
-
-def test_checkpoint_card_shows_the_question_without_dont_ask_again():
-    from channel.feishu import feishu_approval_card as card
-
-    appr = {"id": 9, "kind": st.KIND_CHECKPOINT, "label": "Merge these PRs?", "summary": "**#1** fix login"}
-    body = json.dumps(card.build_pending_card(appr, {"id": 3, "title": "triage"}, "oc_1"), ensure_ascii=False)
-    assert "cow_approval_approve_9" in body and "cow_approval_reject_9" in body
-    assert "cow_approval_always_9" not in body
-    assert "**#1** fix login" in body and "9" in body

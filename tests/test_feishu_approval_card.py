@@ -18,27 +18,27 @@ def store(tmp_path):
 
 
 def _approval(store, receiver="oc_1", instance_id="feishu"):
-    task = store.create_task("ship", "p", confirm=["push_code"])
+    task = store.create_task("ship", "p", checkpoints=["Ask before pushing"])
     return store.create_approval(
-        st.KIND_ACTION, task_id=task["id"], session_id=task["session_id"],
+        task["id"], "Push to main?", "3 commits ahead", session_id=task["session_id"],
         origin={"channel_type": "feishu", "receiver": receiver, "is_group": True, "instance_id": instance_id},
-        tool_name="bash", tool_args={"command": "git push"}, label="Push code", summary="bash  git push",
     )
 
 
 def test_pending_card_buttons_carry_the_action():
-    built = card.build_pending_card({"id": 7, "label": "Push code", "summary": "git push"},
+    built = card.build_pending_card({"id": 7, "label": "Push to main?", "summary": "3 commits ahead"},
                                     {"id": 3, "title": "ship"}, "oc_1")
     body = json.dumps(built, ensure_ascii=False)
     assert "cow_approval_approve_7" in body and "cow_approval_reject_7" in body
-    assert "cow_approval_always_7" in body
+    assert "3 commits ahead" in body and "always" not in body
 
 
 def test_parse_reads_value_then_name():
     by_value = {"value": {"cowagent": "approval", "action": "reject", "approval_id": 7},
                 "form_value": {"note": " later "}}
     assert card.parse_action(by_value) == ("reject", 7, "later")
-    assert card.parse_action({"name": "cow_approval_always_9"}) == ("always", 9, "")
+    assert card.parse_action({"name": "cow_approval_approve_9"}) == ("approve", 9, "")
+    assert card.parse_action({"name": "cow_approval_always_9"}) is None
     assert card.parse_action({"value": {"cowagent": "scheduler", "action": "delete"}}) is None
     assert card.parse_action({"name": "something_else"}) is None
 

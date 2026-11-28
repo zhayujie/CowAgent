@@ -2,7 +2,6 @@
 
 from typing import Any, Dict
 
-from agent.task.confirm import KEYS as CONFIRM_KINDS
 from agent.tools.base_tool import BaseTool, ToolResult
 from common import i18n
 from common.log import logger
@@ -63,18 +62,6 @@ _CREATE_PARAMS = {
             "Only those the user asked for."
         ),
     },
-    "confirm": {
-        "type": "array",
-        "items": {"type": "string", "enum": list(CONFIRM_KINDS)},
-        "description": (
-            "For create: kinds of action the task must get the user's approval for before "
-            "running them. Only those the user asked for, e.g. \"ask me before pushing\" -> "
-            "[\"push_code\"]. push_code: git push / opening PRs; delete_files; install: "
-            "installing software or changing system config; outside_write: writing outside "
-            "the workspace; network_write: sending data to a web service; send_message: "
-            "messages or email to others."
-        ),
-    },
     "notify_to": {
         "type": "string",
         "description": (
@@ -85,9 +72,8 @@ _CREATE_PARAMS = {
 }
 
 
-CREATE_HINT_ZH = "不需要放后台的话，回复「直接做」就会停掉它、在这里接着做；也可以在「配置 → Agent 配置」里关闭「对话中创建任务」。"
-CREATE_HINT_EN = ("Don't need it in the background? Reply \"do it now\" and it stops and gets done "
-                  "here, or turn off \"Create tasks from chat\" under Config → Agent Configuration.")
+CREATE_HINT_ZH = "不需要放后台的话，回复「直接做」就会停掉它、在这里接着做。"
+CREATE_HINT_EN = "Don't need it in the background? Reply \"do it now\" and it stops and gets done here."
 
 
 def _follow_text(mode, tid: int):
@@ -219,8 +205,8 @@ class TaskTool(BaseTool):
         return task
 
     def _create(self, args: Dict[str, Any], context) -> ToolResult:
-        from agent.task import confirm as cf
         from agent.task import store as st
+        from agent.task.checkpoints import normalize_checkpoints
         from agent.task import targets
         from agent.task.notify import task_link
         from agent.task.origin import origin_from_context
@@ -247,8 +233,7 @@ class TaskTool(BaseTool):
         target = targets.find_target(notify_to) if notify_to else None
         if target is not None:
             origin = targets.apply_target(origin, target)
-        confirm = cf.normalize(args.get("confirm"))
-        checkpoints = cf.normalize_checkpoints(args.get("checkpoints"))
+        checkpoints = normalize_checkpoints(args.get("checkpoints"))
 
         agent_id = str(getattr(agent, "_current_agent_id", "") or origin.get("agent_id") or "")
         task = create_task(
@@ -257,7 +242,6 @@ class TaskTool(BaseTool):
             agent_id=agent_id,
             source=st.SOURCE_CHAT,
             origin=origin,
-            confirm=confirm,
             checkpoints=checkpoints,
         )
         if target is not None:
@@ -275,9 +259,8 @@ class TaskTool(BaseTool):
             f"put together this week's report in the background and send it to you (#{task['id']}).\" "
             "Then end this turn; do not do the work yourself as well.",
         )
-        asks = checkpoints + [cf.label(k) for k in confirm]
-        if asks:
-            labels = i18n.t("；", "; ").join(asks)
+        if checkpoints:
+            labels = i18n.t("；", "; ").join(checkpoints)
             text += i18n.t(f"\n这些地方会先请用户确认：{labels}。可以顺带告诉用户。",
                            f"\nIt will check with the user at: {labels}. You may mention this.")
         if notify_to and target is None:

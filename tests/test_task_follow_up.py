@@ -83,25 +83,22 @@ def test_quoting_a_task_notice_goes_to_the_agent(store):
 
 
 def test_quoting_an_approval_card_names_the_approval(store):
-    first = store.create_approval(st.KIND_ACTION, session_id="s", tool_name="bash",
-                                  tool_args={"command": "a"}, origin=dict(_FEISHU))
-    second = store.create_approval(st.KIND_ACTION, session_id="s", tool_name="bash",
-                                   tool_args={"command": "b"}, origin=dict(_FEISHU))
-    quoted = f"【待审批 #{second['id']}】需要执行：bash"
+    first = store.create_approval(0, "a", session_id="s", origin=dict(_FEISHU))
+    second = store.create_approval(0, "b", session_id="s", origin=dict(_FEISHU))
+    quoted = f"【待审批 #{second['id']}】请你确认：b"
     with _on(), patch("agent.task.approval.decide") as decide:
         assert try_handle(f"[引用: {quoted}]\n通过", "weixin", "u1", quoted=quoted) is None
         assert try_handle(f"[引用: {quoted}]\n通过", "feishu", "u1", quoted=quoted)
         decide.assert_called_once()
         assert decide.call_args.args[0] == second["id"]
         # Free text under an approval card is not a decision; the agent reads it.
-        assert try_handle(f"[引用: {quoted}]\n这是什么命令", "feishu", "u1", quoted=quoted) is None
+        assert try_handle(f"[引用: {quoted}]\n这是什么意思", "feishu", "u1", quoted=quoted) is None
     assert first["id"] != second["id"]
 
 
 def test_rejecting_a_quoted_approval_card_carries_the_note(store):
-    appr = store.create_approval(st.KIND_ACTION, session_id="s", tool_name="bash",
-                                 tool_args={"command": "git push"}, origin=dict(_FEISHU))
-    quoted = f"【待审批 #{appr['id']}】需要执行：推送代码"
+    appr = store.create_approval(0, "推送前确认", session_id="s", origin=dict(_FEISHU))
+    quoted = f"【待审批 #{appr['id']}】请你确认：推送前确认"
     with _on(), patch("agent.task.approval.decide") as decide:
         assert try_handle(f"[引用: {quoted}]\n驳回 先跑测试", "feishu", "u1", quoted=quoted)
         decide.assert_called_once_with(appr["id"], "reject", note="先跑测试", via="feishu")

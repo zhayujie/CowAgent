@@ -3,15 +3,15 @@ title: task - Background Tasks & Approvals
 description: "Hand work to an agent in the background and follow it on a board. Set per task where it stops for your approval, and get results and approvals in Feishu or another chat."
 ---
 
-Background tasks free the agent from working step by step inside a conversation. Once the goal is clear it works on its own in the background, while you keep chatting about something else or close the page, and it tells you when it is done or needs a decision. Each task can have **approval points**: write in one sentence where it should check with you, and the agent stops there to ask; or pick common actions (pushing code, deleting files and so on), which the system **holds at run time** until you confirm.
+Background tasks free the agent from working step by step inside a conversation. Once the goal is clear it works on its own in the background, while you keep chatting about something else or close the page, and it tells you when it is done or needs a decision. Each task can have **approval points**: write in one sentence where it should check with you, and the agent stops there to ask.
 
 <Note>
-This feature is in Beta and off by default. While it is off, no board or bell is shown, nothing is held for approval, and scheduled tasks run exactly as before, so existing setups are unaffected.
+This feature is in Beta and off by default. While it is off, no board or bell is shown and scheduled tasks run exactly as before, so existing setups are unaffected.
 </Note>
 
 ## Turning it on
 
-Switch on "Background Tasks & Approvals" under **Config → Agent Configuration** in the console, or add this to `config.json`:
+Add this to `config.json` and restart (for now it can only be turned on and tuned in the config file):
 
 ```json
 {
@@ -26,8 +26,8 @@ Switch on "Background Tasks & Approvals" under **Config → Agent Configuration*
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `enabled` | `false` | Master switch. When on, the board, approvals and the `task` tool in conversations all take effect; while off, conversations stay exactly as they are |
-| `chat_create` | `true` | Whether a conversation may create background tasks; "Create tasks from chat" under the master switch in the console. While off, a conversation can still check, add to and stop existing tasks |
+| `enabled` | `false` | Master switch. When on, the board, approvals and the `task` tool in conversations all take effect; while off, the console and conversations stay exactly as they are and no task data is created |
+| `chat_create` | `true` | Whether a conversation may create background tasks. While off, a conversation can still check, add to and stop existing tasks |
 | `max_concurrency` | `2` | Background tasks that run at the same time (1–10); the rest wait in the queue. Scheduled tasks don't count |
 | `notify_webhook` | empty | Optional. A JSON notice is POSTed here when something awaits approval, or a task finishes or fails |
 
@@ -37,7 +37,7 @@ There are three ways in:
 
 - **From the board**: click **New task** under Tasks → Board and describe the work. You can pick the agent, the chat to notify, and the approval points (see below).
 - **From a schedule**: while the feature is on, scheduled tasks of the "Agent task" type run as background tasks when they fire and appear on the board. They start on time without taking a concurrency slot, and results still go to the receiver the schedule is configured with, images and files included. A firing is skipped while the previous run of the same schedule is still going.
-- **From a conversation**: say so explicitly, e.g. "do this in the background" or "let me know when it's done". The agent creates the task with the `task` tool, replies right away and leaves the conversation free. It only does this when you ask; ordinary requests are still handled in the conversation. You can add "show me the PR list before merging", "ask me before pushing" or "send the result to the Feishu product group" and the agent sets the task's approval points and target that way. The first few times, the reply adds a hint: reply "do it now" if you didn't need it in the background, and the agent stops the task and does the work in the chat; to stop conversations creating tasks, turn off "Create tasks from chat" under Config → Agent Configuration.
+- **From a conversation**: say so explicitly, e.g. "do this in the background" or "let me know when it's done". The agent creates the task with the `task` tool, replies right away and leaves the conversation free. It only does this when you ask; ordinary requests are still handled in the conversation. You can add "show me the PR list before merging", "ask me before pushing" or "send the result to the Feishu product group" and the agent sets the task's approval points and target that way. The first few times, the reply adds a hint: reply "do it now" if you didn't need it in the background, and the agent stops the task and does the work in the chat; to stop conversations creating tasks, set `chat_create` to `false`.
 
 ## Managing tasks from a conversation
 
@@ -82,24 +82,15 @@ The box at the bottom of the page adds to the task at any time:
 
 ## Approval points
 
-Approval points decide where a task stops to wait for you. With none, the task runs to the end without asking. Click **Add** when creating a task or on its page; there are two kinds:
+Approval points decide where a task stops to wait for you. With none, the task runs to the end without asking. When creating a task or on its page, write in one sentence where to check with you and click **Add**, e.g. "once you have the PRs to merge, show me the list first" or "show me the draft before sending the email".
 
-**Your own**: one sentence saying where to check with you, e.g. "once you have the PRs to merge, show me the list first" or "show me the draft before sending the email". When the agent gets there it calls the `request_approval` tool with what you need to decide (what it found, what it plans, the options) and waits. Approve and it goes on as planned; reject with a note and it adjusts to the note.
+When the agent gets there it calls the `request_approval` tool with what you need to decide (what it found, what it plans, the options) and waits. Approve and it goes on as planned; reject with a note and it adjusts to the note.
 
-**Common actions**: pick them under "Common". The system holds these when they run, so the agent cannot get around them:
+Approval points can be added or removed at any time and apply at once. The agent only asks you through approvals; it does not reach you by messages, email, command-line tools or other bots instead. Ordinary conversations are not affected.
 
-| Option | What counts |
-| --- | --- |
-| Push code / open PRs | `git push`, `gh pr create`, `glab mr create` and the like |
-| Delete files | `rm`, `git clean`, `find -delete` and the like |
-| Install software / change system config | installs and removals with `pip`, `npm`, `brew`, `apt` and others, `systemctl`, `crontab`, changing environment variables |
-| Write files outside the workspace | writing or editing a path outside the current workspace |
-| Send data online \* | `curl -X POST` and other requests carrying data, and integration tools named like "create / update / delete" |
-| Send messages / email \* | mail commands, chat-bot webhooks, and integration tools named like "send / reply" |
-
-Calls are checked when the tool runs. Shell commands are parsed through `&&` chains and wrappers such as `env` or `nohup`; a command that only appears inside a string (`echo "git push"`) does not count. The two kinds marked \* can be done in too many ways to catch every one, so the task's brief also asks the agent to respect them and not work around them. A held call does not run: the agent finishes whatever does not depend on it, then stops and says which approval it is waiting for.
-
-Both kinds can be added or removed at any time and apply at once. The agent only asks you through approvals; it does not reach you by messages, email, command-line tools or other bots instead. Ordinary conversations are not affected.
+<Note>
+The agent stops at an approval point on its own, following your words, so they suit steps like "show me before you go on". What a task is allowed to do at all (running commands, which files it may write) is set by the agent's permission mode; a task created from a conversation keeps that conversation's mode.
+</Note>
 
 ## Notify
 
@@ -116,9 +107,8 @@ A task created from an IM chat reports back there by default. When the target ch
 
 When something needs you, the bell at the top right of the console shows a count; open it to handle items. Approval cards also appear in the task page's activity.
 
-- **Approve**: for your own approval point the agent goes on as planned; for a common action the exact call that was held runs and its result goes back to the agent.
-- **Approve, don't ask again in this task**: common actions only. Approves this one and drops that kind of action from the task's approval points.
-- **Reject** takes an optional reason. The agent receives it and changes course without running the original action.
+- **Approve**: the agent goes on as planned. A note, if you add one, goes to the agent too.
+- **Reject** takes an optional reason. The agent receives it and changes course instead of going ahead as planned.
 
 **Feishu** receives an approval card with the task, what needs confirming and the agent's explanation. Add a note if you like and tap a button; the card then shows the outcome. Only the chat the card was sent to can use it.
 

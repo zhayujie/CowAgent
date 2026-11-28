@@ -18,7 +18,7 @@ const BOARD_LANES = [
 // failure stays on longer than a success, it still wants a look) and the
 // all-tasks list holds the rest.
 const BOARD_FINISHED_LIMIT = 30;
-// Same limits as agent/task/confirm.py.
+// Same limits as agent/task/checkpoints.py.
 const BOARD_MAX_CHECKPOINTS = 10;
 const BOARD_CHECKPOINT_LIMIT = 200;
 
@@ -33,7 +33,10 @@ function setTaskFeatureEnabled(enabled) {
     enabled = !!enabled;
     const changed = enabled !== taskFeatureEnabled;
     taskFeatureEnabled = enabled;
-    try { localStorage.setItem('cow_task_enabled', enabled ? '1' : '0'); } catch (_) { /* private mode */ }
+    try {
+        if (enabled) localStorage.setItem('cow_task_enabled', '1');
+        else localStorage.removeItem('cow_task_enabled');
+    } catch (_) { /* private mode */ }
     const tab = document.getElementById('tasks-tab-board');
     if (tab) tab.classList.toggle('hidden', !enabled);
     const bell = document.getElementById('approval-bell');
@@ -260,7 +263,7 @@ function renderBoardCard(task, approvals) {
 
     let callout = '';
     if (status === 'waiting') {
-        const what = approvals.map(a => a.label || a.tool_name).filter(Boolean).join('、');
+        const what = approvals.map(a => a.label).filter(Boolean).join('、');
         const label = t('board_wait_approval') + (what ? ` · ${what}` : '');
         callout = `<div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${escapeHtml(label)}</span></div>`;
     } else if (status === 'failed' && task.error) {
@@ -428,7 +431,7 @@ let boardCreateCheckpoints = null;
 function loadBoardTargets(force) {
     if (boardTargetsCache && !force) return Promise.resolve(boardTargetsCache);
     return boardFetchJSON('/api/tasks/targets').then(data => {
-        boardTargetsCache = { bots: data.bots || [], kinds: data.confirm_kinds || [] };
+        boardTargetsCache = { bots: data.bots || [] };
         return boardTargetsCache;
     });
 }
@@ -454,7 +457,7 @@ function initBoardCreateFields() {
     const targetBox = document.getElementById('board-task-target');
     targetBox.innerHTML = '';
     boardCreateTarget = null;
-    boardCreateCheckpoints = mountCheckpointEditor(document.getElementById('board-task-checkpoints'), {}, () => {});
+    boardCreateCheckpoints = mountCheckpointEditor(document.getElementById('board-task-checkpoints'), [], () => {});
     let remembered = '';
     try { remembered = localStorage.getItem(BOARD_TARGET_STORE) || ''; } catch (_) { /* private mode */ }
     const mount = (current) => { boardCreateTarget = mountTargetPicker(targetBox, current, () => {}); };
@@ -561,63 +564,31 @@ function mountTargetPicker(box, current, onChange) {
     return { refresh: () => draw(true), target: () => boardTargetFromKey(key) };
 }
 
-// Where a task stops for the user's go-ahead. Points the user words
-// themselves are where the Agent pauses and asks; the common kinds of
-// action are held by the runtime before they run. Both sit in one list and
-// are added the same way. onChange gets { checkpoints, confirm }.
-function mountCheckpointEditor(box, value, onChange) {
+// Where a task stops for the user's go-ahead, in the user's own words; the
+// Agent pauses at each and asks. onChange gets { checkpoints }.
+function mountCheckpointEditor(box, initial, onChange) {
     if (!box) return null;
-    const checkpoints = ((value && value.checkpoints) || []).slice();
-    const confirm = ((value && value.confirm) || []).slice();
-    let kinds = [];
+    const checkpoints = (initial || []).slice();
     box.innerHTML = `
         <div class="ckpt-list"></div>
         <div class="ckpt-add">
             <input type="text" class="ckpt-input" maxlength="${BOARD_CHECKPOINT_LIMIT}" placeholder="${escapeHtml(t('ckpt_placeholder'))}">
             <button type="button" class="ckpt-add-btn" disabled><i class="fas fa-plus"></i><span>${escapeHtml(t('ckpt_add'))}</span></button>
-        </div>
-        <div class="ckpt-presets"></div>`;
+        </div>`;
     const listEl = box.querySelector('.ckpt-list');
     const input = box.querySelector('.ckpt-input');
     const addBtn = box.querySelector('.ckpt-add-btn');
-    const presetsEl = box.querySelector('.ckpt-presets');
-    const emit = () => onChange({
-        checkpoints: checkpoints.slice(),
-        confirm: kinds.length ? kinds.map(k => k.key).filter(k => confirm.includes(k)) : confirm.slice(),
-    });
-    const removeBtn = (attr) => `<button type="button" class="ckpt-remove" ${attr} title="${escapeHtml(t('ckpt_remove'))}"><i class="fas fa-xmark"></i></button>`;
+    const emit = () => onChange({ checkpoints: checkpoints.slice() });
 
     const paint = () => {
-        const rows = checkpoints.map((text, i) => `
+        listEl.innerHTML = checkpoints.length ? checkpoints.map((text, i) => `
             <div class="ckpt-item">
                 <i class="fas fa-hand ckpt-item-icon"></i>
                 <span class="ckpt-item-text">${escapeHtml(text)}</span>
-                ${removeBtn(`data-cp="${i}"`)}
-            </div>`).concat(confirm.map(key => {
-            const kind = kinds.find(k => k.key === key);
-            const loose = kind && !kind.exact ? `<span class="ckpt-item-mark" title="${escapeHtml(t('board_confirm_loose_tip'))}">*</span>` : '';
-            return `
-            <div class="ckpt-item is-kind">
-                <i class="fas fa-shield-halved ckpt-item-icon"></i>
-                <span class="ckpt-item-text">${escapeHtml(t('ckpt_kind_text').replace('{action}', kind ? kind.label : key))}${loose}</span>
-                <span class="ckpt-item-tag" title="${escapeHtml(t('ckpt_kind_tip'))}">${escapeHtml(t('ckpt_kind_tag'))}</span>
-                ${removeBtn(`data-kind="${escapeHtml(key)}"`)}
-            </div>`;
-        }));
-        listEl.innerHTML = rows.length ? rows.join('') : `<div class="ckpt-empty">${escapeHtml(t('ckpt_empty'))}</div>`;
-        const left = kinds.filter(k => !confirm.includes(k.key));
-        presetsEl.innerHTML = left.length ? `<span class="ckpt-presets-label">${escapeHtml(t('ckpt_common'))}</span>` + left.map(k => `
-            <button type="button" class="confirm-chip" data-key="${escapeHtml(k.key)}"${k.exact ? '' : ` title="${escapeHtml(t('board_confirm_loose_tip'))}"`}>
-                <i class="fas fa-plus"></i><span>${escapeHtml(k.label)}</span>${k.exact ? '' : '<span class="confirm-chip-mark">*</span>'}
-            </button>`).join('') : '';
+                <button type="button" class="ckpt-remove" data-cp="${i}" title="${escapeHtml(t('ckpt_remove'))}"><i class="fas fa-xmark"></i></button>
+            </div>`).join('') : `<div class="ckpt-empty">${escapeHtml(t('ckpt_empty'))}</div>`;
         listEl.querySelectorAll('.ckpt-remove').forEach(btn => btn.addEventListener('click', () => {
-            if (btn.dataset.cp !== undefined) checkpoints.splice(+btn.dataset.cp, 1);
-            else confirm.splice(confirm.indexOf(btn.dataset.kind), 1);
-            paint();
-            emit();
-        }));
-        presetsEl.querySelectorAll('.confirm-chip').forEach(btn => btn.addEventListener('click', () => {
-            confirm.push(btn.dataset.key);
+            checkpoints.splice(+btn.dataset.cp, 1);
             paint();
             emit();
         }));
@@ -651,8 +622,7 @@ function mountCheckpointEditor(box, value, onChange) {
     });
     addBtn.addEventListener('click', addCustom);
     paint();
-    loadBoardTargets(false).then(cache => { kinds = cache.kinds; paint(); }).catch(() => {});
-    return { value: () => ({ checkpoints: checkpoints.slice(), confirm: confirm.slice() }) };
+    return { value: () => checkpoints.slice() };
 }
 
 function submitBoardTask() {
@@ -673,8 +643,7 @@ function submitBoardTask() {
             prompt,
             title: document.getElementById('board-task-title').value.trim(),
             target: boardCreateTarget ? boardCreateTarget.target() : null,
-            checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value().checkpoints : [],
-            confirm: boardCreateCheckpoints ? boardCreateCheckpoints.value().confirm : [],
+            checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value() : [],
             agent_id: agentId,
         }),
     }).then(() => {
@@ -708,44 +677,10 @@ function boardTaskAction(action, target) {
     });
 }
 
-// ---- Settings ---------------------------------------------------------------------
-
-function openBoardSettingsModal() {
-    const overlay = boardModal('board-settings-modal-overlay');
-    document.getElementById('board-settings-status').textContent = '';
-    boardFetchJSON('/api/tasks/settings?agent_id=').then(data => {
-        boardSettings = data.settings;
-        document.getElementById('board-setting-concurrency').value = data.settings.max_concurrency;
-        document.getElementById('board-setting-webhook').value = data.settings.notify_webhook || '';
-        overlay.classList.remove('hidden');
-    }).catch(err => alert(err.message || t('board_load_failed')));
-}
-
-function saveBoardSettings() {
-    const status = document.getElementById('board-settings-status');
-    const btn = document.getElementById('board-settings-save');
-    btn.disabled = true;
-    boardFetchJSON('/api/tasks/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            max_concurrency: parseInt(document.getElementById('board-setting-concurrency').value, 10) || 2,
-            notify_webhook: document.getElementById('board-setting-webhook').value.trim(),
-        }),
-    }).then(data => {
-        boardSettings = data.settings;
-        closeBoardModal('board-settings-modal-overlay');
-        renderBoardSummary();
-    }).catch(err => {
-        status.className = 'flex-1 text-xs text-red-500';
-        status.textContent = err.message || t('board_action_failed');
-    }).finally(() => { btn.disabled = false; });
-}
-
 // ---- Wiring ------------------------------------------------------------------------
 
 (function wireTaskBoard() {
-    ['board-task-modal-overlay', 'board-history-modal-overlay', 'board-settings-modal-overlay', 'approval-decide-modal-overlay'].forEach(id => {
+    ['board-task-modal-overlay', 'board-history-modal-overlay', 'approval-decide-modal-overlay'].forEach(id => {
         const overlay = document.getElementById(id);
         if (!overlay) return;
         overlay.querySelectorAll('.board-modal-close').forEach(btn => btn.addEventListener('click', () => closeBoardModal(id)));
@@ -761,7 +696,5 @@ function saveBoardSettings() {
     if (refresh) refresh.addEventListener('click', () => {
         if (boardCreateTarget) refreshBoardTargetsButton(refresh, boardCreateTarget.refresh);
     });
-    const save = document.getElementById('board-settings-save');
-    if (save) save.addEventListener('click', saveBoardSettings);
     setTaskFeatureEnabled(taskFeatureEnabled);
 })();

@@ -160,18 +160,18 @@ class TaskRunner:
             return
         if store.pending_for_task(task_id):
             store.update_task(task_id, expect_status=[st.RUNNING], status=st.WAITING,
-                              wait_type=st.WAIT_APPROVAL, result=content)
+                              result=content)
             logger.info(f"[Task] #{task_id} waiting for approval")
             return
         if store.update_task(task_id, expect_status=[st.RUNNING], status=st.DONE,
-                             wait_type="", result=content, error="", finished_at=time.time()):
+                             result=content, error="", finished_at=time.time()):
             logger.info(f"[Task] #{task_id} done")
             deliver_result(store.get_task(task_id), reply=reply)
 
     def _fail(self, task_id: int, error: str) -> None:
         store = st.get_task_store()
         if store.update_task(task_id, expect_status=[st.RUNNING], status=st.FAILED,
-                             wait_type="", error=error[:2000], finished_at=time.time()):
+                             error=error[:2000], finished_at=time.time()):
             store.expire_for_task(task_id)
             task = store.get_task(task_id)
             if task and task.get("source") == st.SOURCE_SCHEDULE:
@@ -246,9 +246,9 @@ def _build_prompt(task: dict) -> str:
     if context:
         parts.append(i18n.t("发起任务时的对话摘录：\n", "Excerpt of the conversation it came from:\n") + context)
     parts.append(i18n.t("任务内容：\n", "Task:\n") + (task.get("prompt") or ""))
-    from agent.task.confirm import brief_note
+    from agent.task.checkpoints import brief_note
 
-    note = brief_note(task.get("confirm") or [], task.get("checkpoints") or [])
+    note = brief_note(task.get("checkpoints") or [])
     if note:
         parts.append(note)
     if pending:
@@ -494,7 +494,6 @@ def create_task(
     agent_id: str = "",
     source: str = st.SOURCE_MANUAL,
     origin: Optional[dict] = None,
-    confirm: Optional[List[str]] = None,
     checkpoints: Optional[List[str]] = None,
     notify_level: str = "all",
     schedule_id: str = "",
@@ -503,7 +502,7 @@ def create_task(
     title = (title or "").strip() or ((prompt or "").strip().splitlines() or [""])[0][:40]
     task = st.get_task_store().create_task(
         title=title, prompt=prompt, agent_id=agent_id, source=source, origin=origin,
-        confirm=confirm, checkpoints=checkpoints, notify_level=notify_level, schedule_id=schedule_id,
+        checkpoints=checkpoints, notify_level=notify_level, schedule_id=schedule_id,
         session_id=session_id,
     )
     logger.info(f"[Task] #{task['id']} created ({source}): {title}")
@@ -514,7 +513,7 @@ def create_task(
 def cancel_task(task_id: int) -> bool:
     store = st.get_task_store()
     if not store.update_task(task_id, expect_status=st.ACTIVE_STATUSES,
-                             status=st.CANCELLED, wait_type="", finished_at=time.time()):
+                             status=st.CANCELLED, finished_at=time.time()):
         return False
     store.expire_for_task(task_id)
     get_runner().cancel(task_id)
@@ -555,7 +554,7 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     origin["follow_up"] = True
     store.append_pending_input(task_id, message)
     if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             wait_type="", error="", finished_at=0, origin=origin):
+                             error="", finished_at=0, origin=origin):
         return None
     wake_runner()
     logger.info(f"[Task] #{task_id} reopened with a follow-up")
@@ -565,13 +564,13 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
 _UNSET: Any = object()
 
 
-def configure_task(task_id: int, target: Any = _UNSET, confirm: Any = _UNSET,
-                   checkpoints: Any = _UNSET, background: bool = True) -> Optional[dict]:
+def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET,
+                   background: bool = True) -> Optional[dict]:
     """Change where a task reports (``target``: a directory entry, or None
     for the console) or what it checks with the user about. Open approvals follow
     the new target and are announced there, off the caller's thread unless
     ``background`` is False. Returns the task, or None."""
-    from agent.task import confirm as cf
+    from agent.task.checkpoints import normalize_checkpoints
     from agent.task.targets import apply_target
 
     store = st.get_task_store()
@@ -581,10 +580,8 @@ def configure_task(task_id: int, target: Any = _UNSET, confirm: Any = _UNSET,
     changes: Dict[str, Any] = {}
     if target is not _UNSET:
         changes["origin"] = apply_target(task.get("origin"), target)
-    if confirm is not _UNSET:
-        changes["confirm"] = cf.normalize(confirm)
     if checkpoints is not _UNSET:
-        changes["checkpoints"] = cf.normalize_checkpoints(checkpoints)
+        changes["checkpoints"] = normalize_checkpoints(checkpoints)
     if not changes:
         return task
     store.update_task(task_id, **changes)
@@ -619,7 +616,7 @@ def retry_task(task_id: int) -> bool:
     origin = dict(task.get("origin") or {})
     origin.pop("follow_up", None)
     if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             wait_type="", error="", result="", pending_input="", pending_display="",
+                             error="", result="", pending_input="", pending_display="",
                              run_count=0, finished_at=0, origin=origin):
         return False
     _clear_task_session(task)

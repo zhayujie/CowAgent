@@ -1,6 +1,5 @@
-/* Approvals: the header bell and its inbox, the reject dialog, the inline
-   card under a gated tool call, and the light poll that keeps them (and the
-   task board) current. These are classic scripts sharing
+/* Approvals: the header bell and its inbox, the reject dialog, and the
+   light poll that keeps them (and the task board) current. These are classic scripts sharing
    one global scope; see channel/web/README.md before changing the load order. */
 
 const APPROVAL_POLL_MS = 10000;
@@ -11,7 +10,7 @@ let approvalSince = 0;
 let approvalPollTimer = null;
 let approvalDecideCtx = null;
 
-// ---- Approval block: shared by the inbox, the task page and the chat stream -------
+// ---- Approval block: shared by the inbox and the task page -----------------------
 
 function renderApprovalBlock(appr, opts) {
     opts = opts || {};
@@ -19,33 +18,22 @@ function renderApprovalBlock(appr, opts) {
     el.className = 'approval-block';
     el.dataset.approvalId = appr.id;
     el.dataset.pending = '1';
-    // A checkpoint is the Agent asking in its own words, so its details are
-    // prose; an action shows the call it is held at.
-    const checkpoint = appr.kind === 'checkpoint';
-    if (checkpoint) el.classList.add('is-checkpoint');
-    const head = `<i class="fas ${checkpoint ? 'fa-hand' : 'fa-shield-halved'}"></i><span class="truncate">${escapeHtml(appr.label || appr.tool_name || t('approval_kind_action'))}</span>`;
-    let summary = '';
-    if (appr.summary && checkpoint) summary = `<div class="approval-block-details msg-content${opts.compact ? ' is-compact' : ''}">${renderMarkdown(appr.summary)}</div>`;
-    else if (appr.summary) summary = `<div class="approval-block-summary">${escapeHtml(appr.summary)}</div>`;
-    // "Don't ask again" drops this kind of action from the task's list.
-    const always = !checkpoint && appr.task_id && appr.rule_id ? `
-        <button class="board-btn board-btn-link" data-act="always" title="${escapeHtml(t('approval_always_tip'))}">
-            ${escapeHtml(t(opts.compact ? 'approval_always_short' : 'approval_always'))}
-        </button>` : '';
+    // The Agent asks in its own words, so the details are prose.
+    const head = `<i class="fas fa-hand"></i><span class="truncate">${escapeHtml(appr.label || '')}</span>`;
+    const summary = appr.summary
+        ? `<div class="approval-block-details msg-content${opts.compact ? ' is-compact' : ''}">${renderMarkdown(appr.summary)}</div>`
+        : '';
     el.innerHTML = `
         <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
         ${summary}
         <div class="approval-actions">
             <button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>
             <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
-            <span class="grow"></span>
-            ${always}
         </div>`;
     el.querySelectorAll('[data-act]').forEach(btn => btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const act = btn.dataset.act;
-        if (act === 'reject') openApprovalDecide(appr, el);
-        else quickApprove(appr, el, act === 'always');
+        if (btn.dataset.act === 'reject') openApprovalDecide(appr, el);
+        else quickApprove(appr, el);
     }));
     return el;
 }
@@ -95,10 +83,10 @@ function postApprovalDecision(appr, payload) {
     });
 }
 
-function quickApprove(appr, el, always) {
+function quickApprove(appr, el) {
     const buttons = el ? el.querySelectorAll('.approval-actions button') : [];
     buttons.forEach(b => { b.disabled = true; });
-    postApprovalDecision(appr, { decision: 'approve', always_auto: !!always })
+    postApprovalDecision(appr, { decision: 'approve' })
         .catch(err => {
             buttons.forEach(b => { b.disabled = false; });
             setApprovalBlockError(el, err.message);
@@ -109,7 +97,7 @@ function openApprovalDecide(appr, el) {
     approvalDecideCtx = { appr, el };
     document.getElementById('approval-decide-error').classList.add('hidden');
     document.getElementById('approval-decide-note').value = '';
-    document.getElementById('approval-decide-sub').textContent = `#${appr.id} · ${appr.label || appr.tool_name || ''}`;
+    document.getElementById('approval-decide-sub').textContent = `#${appr.id} · ${appr.label || ''}`;
     document.getElementById('approval-decide-modal-overlay').classList.remove('hidden');
     setTimeout(() => {
         const focus = document.getElementById('approval-decide-note');
@@ -135,34 +123,6 @@ function submitApprovalDecide() {
 function openApprovalSession(appr) {
     closeApprovalInbox();
     if (appr.task_id) openBoardDetail(appr.task_id);
-}
-
-// ---- Inline card in a chat turn -----------------------------------------------
-
-function appendInlineApproval(toolEl, item) {
-    if (!toolEl || !toolEl.parentElement || !item.approval_id) return;
-    const icon = toolEl.querySelector('.tool-icon');
-    if (icon) icon.className = 'fas fa-hand text-amber-500 flex-shrink-0 tool-icon';
-    if (toolEl.parentElement.querySelector(`.approval-block[data-approval-id="${item.approval_id}"]`)) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'approval-inline';
-    const appr = {
-        id: item.approval_id,
-        kind: 'action',
-        label: item.approval_label || item.tool || '',
-        tool_name: item.tool || '',
-        summary: item.approval_summary || '',
-    };
-    const block = renderApprovalBlock(appr, {});
-    wrap.appendChild(block);
-    toolEl.parentElement.insertBefore(wrap, toolEl.nextElementSibling);
-    // The task and kind it belongs to come with the stored approval.
-    const known = approvalPending.find(a => a.id === appr.id);
-    if (known) Object.assign(appr, known);
-    else refreshApprovals().then(() => {
-        const fresh = approvalPending.find(a => a.id === appr.id);
-        if (fresh) Object.assign(appr, fresh);
-    });
 }
 
 // ---- Bell and inbox ------------------------------------------------------------------
@@ -287,7 +247,8 @@ function notifyTaskEvent(ev) {
 function pollTaskSummary() {
     clearTimeout(approvalPollTimer);
     fetch(`/api/tasks/summary?since=${approvalSince}&agent_id=`)
-        .then(r => r.json())
+        // An instance without background tasks has no such route.
+        .then(r => (r.status === 404 ? { status: 'success', enabled: false } : r.json()))
         .then(data => {
             if (!data || data.status !== 'success') return;
             setTaskFeatureEnabled(data.enabled);
@@ -322,5 +283,6 @@ function pollTaskSummary() {
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && approvalSince && taskFeatureEnabled) pollTaskSummary();
     });
-    window.addEventListener('load', () => requestAuthGatedStart(pollTaskSummary));
+    // The first poll waits for /config (see initConfigView): an instance
+    // without the feature gets no task request at all.
 })();

@@ -70,10 +70,9 @@ def _tool(context):
 
 
 def test_list_and_get_own_tasks(store, enabled):
-    task = _chat_task(store, "周报", status=st.WAITING, wait_type=st.WAIT_APPROVAL,
+    task = _chat_task(store, "周报", status=st.WAITING,
                       started_at=time.time() - 60)
-    store.create_approval(st.KIND_ACTION, task_id=task["id"], tool_name="bash",
-                          summary="bash  git push origin main")
+    store.create_approval(task["id"], "推送到 main 前先确认", "git push origin main")
     tool = _tool(dict(_FEISHU))
 
     listed = tool.execute({"action": "list"})
@@ -90,7 +89,7 @@ def test_list_and_get_own_tasks(store, enabled):
     with patch("agent.task.runner._get_bridge", return_value=bridge):
         detail = tool.execute({"action": "get", "task_id": f"#{task['id']}"})
     assert detail.status == "success"
-    assert "git push origin main" in detail.result
+    assert "推送到 main 前先确认" in detail.result
     assert "先汇总 issue" in detail.result and "gh issue list" in detail.result
     conv_store.load_messages.assert_called_once_with(task["session_id"], max_turns=2)
 
