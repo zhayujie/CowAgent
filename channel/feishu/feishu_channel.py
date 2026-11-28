@@ -33,6 +33,7 @@ from channel.feishu.feishu_static_card import (
     resolve_markdown_images,
     upload_public_image_to_feishu,
 )
+from channel.feishu import feishu_approval_card
 from channel.feishu.feishu_progress_card import FeishuProgressState
 from channel.feishu.feishu_scheduler_card import (
     build_scheduler_card,
@@ -699,13 +700,67 @@ class FeiShuChanel(ChatChannel):
         )
         return False
 
+    def send_approval_card(self, approval: dict, task: dict, origin: dict) -> bool:
+        """Send an approval as a card with buttons. False lets the caller
+        fall back to the text notice."""
+        receiver = origin.get("receiver") or ""
+        token = self.fetch_access_token() if receiver else ""
+        if not token:
+            return False
+        card = feishu_approval_card.build_pending_card(approval, task, receiver)
+        response = requests.post(
+            self.feishu_domain + "/open-apis/im/v1/messages",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+            params={"receive_id_type": "chat_id" if origin.get("is_group") else "open_id"},
+            json={"receive_id": receiver, "msg_type": "interactive",
+                  "content": json.dumps(card, ensure_ascii=False)},
+            timeout=(5, 10),
+        )
+        result = response.json()
+        if result.get("code") == 0:
+            logger.info(f"[FeiShu] approval card #{approval.get('id')} sent")
+            return True
+        logger.warning(
+            f"[FeiShu] approval card #{approval.get('id')} failed, "
+            f"code={result.get('code')}, msg={result.get('msg')}"
+        )
+        return False
+
+    def chat_display_name(self, receiver: str, is_group: bool) -> str:
+        """The group's or person's name, when the app may read it; else ""."""
+        token = self.fetch_access_token() if receiver else ""
+        if not token:
+            return ""
+        headers = {"Authorization": "Bearer " + token}
+        if is_group:
+            url = f"{self.feishu_domain}/open-apis/im/v1/chats/{receiver}"
+            params = None
+        else:
+            url = f"{self.feishu_domain}/open-apis/contact/v3/users/{receiver}"
+            params = {"user_id_type": "open_id"}
+        result = requests.get(url, headers=headers, params=params, timeout=(3, 5)).json()
+        if result.get("code") != 0:
+            logger.debug(f"[FeiShu] name lookup refused, code={result.get('code')}, msg={result.get('msg')}")
+            return ""
+        data = result.get("data") or {}
+        return str(data.get("name") or (data.get("user") or {}).get("name") or "")
+
+    def bot_display_name(self) -> str:
+        """The bot's name as people see it in Feishu, else ""."""
+        token = self.fetch_access_token()
+        if not token:
+            return ""
+        result = requests.get(f"{self.feishu_domain}/open-apis/bot/v3/info",
+                              headers={"Authorization": "Bearer " + token}, timeout=(3, 5)).json()
+        if result.get("code") != 0:
+            logger.debug(f"[FeiShu] bot info refused, code={result.get('code')}, msg={result.get('msg')}")
+            return ""
+        return str((result.get("bot") or {}).get("app_name") or "")
+
     def _handle_card_action_event(self, event: dict) -> dict:
-        """Apply a scheduler card action within its chat/operator ownership scope."""
+        """Apply a card action within its chat/operator ownership scope."""
         action = event.get("action") or {}
         value = action.get("value") or {}
-        if value.get("cowagent") != "scheduler":
-            return {}
-
         context = event.get("context") or {}
         operator = event.get("operator") or {}
         callback_receivers = {
@@ -713,6 +768,21 @@ class FeiShuChanel(ChatChannel):
             for receiver in (context.get("open_chat_id"), operator.get("open_id"))
             if receiver
         }
+        from agent.task.settings import is_enabled as tasks_enabled
+
+        approval_action = feishu_approval_card.parse_action(action)
+        if approval_action is not None and tasks_enabled():
+            response = feishu_approval_card.handle_action(
+                approval_action, callback_receivers, self.instance_id or ""
+            )
+            logger.info(
+                f"[FeiShu] approval card action handled, "
+                f"action={approval_action[0]}, approval_id={approval_action[1]}"
+            )
+            return response
+        if value.get("cowagent") != "scheduler":
+            return {}
+
         target_receiver = value.get("receiver")
         allowed_receivers = (
             {target_receiver}

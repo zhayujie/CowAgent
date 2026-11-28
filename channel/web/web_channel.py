@@ -82,6 +82,10 @@ from channel.web.api.skills import (  # noqa: F401
     SkillsHandler, SkillUploadHandler, ToolsHandler,
     _install_skill_for_agent,
 )
+from channel.web.api.tasks import (  # noqa: F401
+    ApprovalDecideHandler, ApprovalsHandler, TaskActionHandler, TaskDetailHandler,
+    TaskPageHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler, TasksHandler,
+)
 from channel.web.api.themes import (  # noqa: F401
     ThemeAssetHandler, ThemeImportHandler, ThemesHandler,
 )
@@ -191,6 +195,14 @@ URLS = (
     '/api/scheduler/create', 'SchedulerCreateHandler',
     '/api/scheduler/recipients', 'SchedulerRecipientsHandler',
     '/api/scheduler/instances', 'SchedulerInstancesHandler',
+    '/api/tasks', 'TasksHandler',
+    '/api/tasks/settings', 'TaskSettingsHandler',
+    '/api/tasks/summary', 'TaskSummaryHandler',
+    '/api/tasks/targets', 'TaskTargetsHandler',
+    '/api/tasks/(\\d+)', 'TaskDetailHandler',
+    '/api/tasks/(\\d+)/(cancel|retry|delete|reply|update)', 'TaskActionHandler',
+    '/api/approvals', 'ApprovalsHandler',
+    '/api/approvals/(\\d+)/decide', 'ApprovalDecideHandler',
     '/api/agents', 'AgentsHandler',
     '/api/agents/([^/]+)/avatar', 'AgentAvatarHandler',
     '/api/agents/([^/]+)/files/([^/]+)', 'AgentCoreFileHandler',
@@ -224,6 +236,8 @@ URLS = (
     '(?:/[a-z]+)?/?', 'ChatHandler',
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',
+    # One background task: /task/<task id>.
+    '/task/[0-9]{1,12}/?', 'TaskPageHandler',
 )
 
 

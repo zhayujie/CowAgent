@@ -198,6 +198,12 @@ function initConfigView(data) {
     syncReasoningEffortOptions();
     document.getElementById('cfg-subagent').checked = data.subagent_enabled !== false;
     document.getElementById('cfg-self-evolution').checked = data.self_evolution_enabled === true;
+    // Background tasks are switched in the config file; /config only says
+    // whether they are on.
+    if (typeof setTaskFeatureEnabled === 'function') {
+        if (data.task_enabled === true) pollTaskSummary();
+        else setTaskFeatureEnabled(false);
+    }
 
     // Reflect the current UI language (already resolved, may include the user's
     // local choice) on the selector so it stays in sync with the top-right toggle.

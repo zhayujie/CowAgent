@@ -37,13 +37,17 @@ const ROUTE_PATHS = {
 // its own pattern in web_channel.py. The id travels as the view's "tab".
 const ROUTE_MENU_SEGMENT = 'm';
 
+// Views that show one item, named by the id in the path: /m/<menu item id>
+// and /task/<task id>. Which item is part of the destination, not a tab.
+const ROUTE_ITEM_VIEWS = { custom: ROUTE_MENU_SEGMENT, task: 'task' };
+
 const ROUTE_VIEWS = {};
 for (const view in ROUTE_PATHS) ROUTE_VIEWS[ROUTE_PATHS[view]] = view;
 
 const ROUTE_TABS = {
     config:    ['basic', 'models', 'integrations', 'devices'],
     memory:    ['files', 'dreams'],
-    tasks:     ['tasks', 'records'],
+    tasks:     ['board', 'tasks', 'records'],
     knowledge: ['docs', 'graph'],
 };
 
@@ -89,7 +93,7 @@ let routeTab = '';
 let _routeApplying = false;
 
 function _routePath(view, tab) {
-    if (view === 'custom') return '/' + ROUTE_MENU_SEGMENT + '/' + encodeURIComponent(tab || '');
+    if (ROUTE_ITEM_VIEWS[view]) return '/' + ROUTE_ITEM_VIEWS[view] + '/' + encodeURIComponent(tab || '');
     const path = ROUTE_PATHS[view] || '';
     if (!path || !tab || tab === ROUTE_DEFAULT_TABS[view]) return '/' + path;
     return '/' + path + '/' + _tabPath(view, tab);
@@ -97,10 +101,12 @@ function _routePath(view, tab) {
 
 function _routeParse(pathname) {
     const parts = String(pathname || '/').replace(/^\/+|\/+$/g, '').split('/');
-    if (parts[0] === ROUTE_MENU_SEGMENT && parts[1]) {
+    for (const itemView in ROUTE_ITEM_VIEWS) {
+        if (parts[0] !== ROUTE_ITEM_VIEWS[itemView] || !parts[1]) continue;
         let id = parts[1];
         try { id = decodeURIComponent(id); } catch (_) { /* keep it as typed */ }
-        return { view: 'custom', tab: id };
+        if (itemView === 'task' && !/^\d+$/.test(id)) break;
+        return { view: itemView, tab: id };
     }
     const view = ROUTE_VIEWS[parts[0] || ''];
     // An unknown path -- a stale bookmark, a hand-edited URL -- falls back to
@@ -126,23 +132,24 @@ function _routeApplyTab(view, tab) {
     else if (view === 'memory') switchMemoryTab(tab);
     else if (view === 'tasks') switchTasksTab(tab);
     else if (view === 'knowledge') switchKnowledgeTab(tab);
-    else if (view === 'custom') navigateTo('custom', tab);
+    else if (ROUTE_ITEM_VIEWS[view]) navigateTo(view, tab);
 }
 
 // Called by navigateTo() once it has committed to a view: the history gains an
 // entry, so Back returns to where the user came from.
 function routeEnterView(view, tab) {
     if (!VIEW_META[view]) return;
-    // The custom view is one view for every entry the user added, so which
-    // one it shows is part of the destination, not a refinement of it.
-    routeTab = view === 'custom' ? (tab || '') : '';
+    // The custom view is one view for every entry the user added (and the
+    // task view for every task), so which one it shows is part of the
+    // destination, not a refinement of it.
+    routeTab = ROUTE_ITEM_VIEWS[view] ? (tab || '') : '';
     if (_routeApplying) return;
     // Re-entering the view already on screen -- clicking its sidebar item
     // again -- is not a new destination. Refine the entry instead of stacking
     // another, or Back would have to undo a run of no-op navigations before it
     // appeared to do anything.
     const here = _routeParse(location.pathname);
-    const reentry = here.view === view && (view !== 'custom' || here.tab === routeTab);
+    const reentry = here.view === view && (!ROUTE_ITEM_VIEWS[view] || here.tab === routeTab);
     _routeWrite(view, routeTab, reentry);
 }
 

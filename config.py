@@ -348,6 +348,15 @@ available_setting = {
         "max_concurrent": 3,     # parallel sub agents per spawn call (range 1-10)
         "timeout_seconds": 300,  # budget for one spawn call (range 10-3600)
     },
+    # Background tasks with approvals: their tools, board, pages and notices.
+    # Set in this file only. With enabled false none of it is shown, nothing
+    # is stored and scheduled tasks run exactly as before.
+    "task": {
+        "enabled": False,
+        "chat_create": True,      # a conversation may turn a request into a task when asked
+        "max_concurrency": 2,     # tasks running at the same time (range 1-10); scheduled runs don't count
+        "notify_webhook": "",     # optional URL that receives a JSON POST per notice
+    },
     # Delegation between configured agents. Unlike a sub agent, the target is a
     # standing peer that answers in its own workspace. The call is synchronous:
     # the delegating Agent waits for the teammate's result. The tool only
