@@ -768,8 +768,10 @@ class FeiShuChanel(ChatChannel):
             for receiver in (context.get("open_chat_id"), operator.get("open_id"))
             if receiver
         }
+        from agent.task.settings import is_enabled as tasks_enabled
+
         approval_action = feishu_approval_card.parse_action(action)
-        if approval_action is not None:
+        if approval_action is not None and tasks_enabled():
             response = feishu_approval_card.handle_action(
                 approval_action, callback_receivers, self.instance_id or ""
             )

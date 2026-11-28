@@ -63,8 +63,6 @@ class ConfigHandler:
     # file keeps a feature's settings together under one object.
     NESTED_BOOLS = {
         "subagent_enabled": ("subagent", "enabled"),
-        "task_enabled": ("task", "enabled"),
-        "task_chat_create": ("task", "chat_create"),
     }
 
     def GET(self):
@@ -73,7 +71,7 @@ class ConfigHandler:
         try:
             from agent.subagent import SubagentSettings
             from agent.evolution.config import get_evolution_config
-            from agent.task.settings import is_enabled as task_enabled, task_settings
+            from agent.task.settings import is_enabled as tasks_enabled
 
             local_config = conf()
             use_agent = local_config.get("agent", True)
@@ -169,8 +167,6 @@ class ConfigHandler:
                 # applies to an absent setting is the one shown here.
                 "self_evolution_enabled": get_evolution_config().enabled,
                 "subagent_enabled": SubagentSettings.from_config().enabled,
-                "task_enabled": task_enabled(),
-                "task_chat_create": task_settings()["chat_create"],
                 # Default permission mode for sessions that have not pinned one.
                 "agent_permission_mode": permission_global_mode(),
                 "permission_modes": list(permission_modes()),
@@ -188,6 +184,9 @@ class ConfigHandler:
             # Browser access only ever sees the masked value.
             if is_desktop():
                 result["web_password"] = raw_pwd
+            # Absent while off, which is how the console knows to leave tasks out.
+            if tasks_enabled():
+                result["task_enabled"] = True
             return json.dumps(result, ensure_ascii=False)
         except Exception as e:
             logger.error(f"Error getting config: {e}")
@@ -274,13 +273,6 @@ class ConfigHandler:
                 local_config[key] = value
 
             logger.info(f"[WebChannel] Config updated: {list(applied.keys())}")
-
-            if (applied.get("task") or {}).get("enabled"):
-                try:
-                    from agent.task.runner import ensure_runner
-                    ensure_runner()
-                except Exception as runner_err:
-                    logger.warning(f"[WebChannel] Task runner start failed: {runner_err}")
 
             # Apply a language change immediately so backend logs, agent
             # replies and CLI output switch without a restart.

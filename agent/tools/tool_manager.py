@@ -18,6 +18,10 @@ _MOBILE_ONLY_TOOLS = frozenset({"python"})
 
 
 def _available_here(tool_name: str, cls: type) -> bool:
+    from agent.task.settings import TOOL_NAMES as TASK_TOOLS, is_enabled as tasks_enabled
+
+    if tool_name in TASK_TOOLS and not tasks_enabled():
+        return False
     if is_mobile():
         return tool_name not in _MOBILE_UNAVAILABLE_TOOLS
     # The mobile app carries these out on its phone; nothing else can.

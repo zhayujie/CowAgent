@@ -28,8 +28,6 @@ function switchTasksTab(tab) {
     if (addBtn) addBtn.classList.toggle('hidden', !isTasks);
     const boardAdd = document.getElementById('board-add-btn');
     if (boardAdd) boardAdd.classList.toggle('hidden', !isBoard);
-    const boardSettings = document.getElementById('board-settings-btn');
-    if (boardSettings) boardSettings.classList.toggle('hidden', !isBoard);
     // Five lanes need more room than a list does. The width follows whether
     // the board exists, not which tab shows, so switching tabs never resizes.
     const wide = typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled;

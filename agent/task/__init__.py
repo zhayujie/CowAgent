@@ -1,7 +1,7 @@
 """Background tasks, approvals and notifications.
 
-Off unless ``task.enabled`` is set: with it off no tool, gate, board or
-scheduler change is active. Modules import lazily from here to keep the
+Off unless ``task.enabled`` is set in the config file: with it off no
+tool, board or scheduler change is active. Modules import lazily from here to keep the
 agent's import graph unchanged when the feature is unused.
 """
 

@@ -84,7 +84,7 @@ from channel.web.api.skills import (  # noqa: F401
 )
 from channel.web.api.tasks import (  # noqa: F401
     ApprovalDecideHandler, ApprovalsHandler, TaskActionHandler, TaskDetailHandler,
-    TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler, TasksHandler,
+    TaskPageHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler, TasksHandler,
 )
 from channel.web.api.themes import (  # noqa: F401
     ThemeAssetHandler, ThemeImportHandler, ThemesHandler,
@@ -237,7 +237,7 @@ URLS = (
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',
     # One background task: /task/<task id>.
-    '/task/[0-9]{1,12}/?', 'ChatHandler',
+    '/task/[0-9]{1,12}/?', 'TaskPageHandler',
 )
 
 

@@ -348,9 +348,9 @@ available_setting = {
         "max_concurrent": 3,     # parallel sub agents per spawn call (range 1-10)
         "timeout_seconds": 300,  # budget for one spawn call (range 10-3600)
     },
-    # Background tasks, approvals and notices. Off by default: with enabled
-    # false there is no task tool, no task board and no approval check, and
-    # scheduled tasks run exactly as before.
+    # Background tasks with approvals: their tools, board, pages and notices.
+    # Set in this file only. With enabled false none of it is shown, nothing
+    # is stored and scheduled tasks run exactly as before.
     "task": {
         "enabled": False,
         "chat_create": True,      # a conversation may turn a request into a task when asked
