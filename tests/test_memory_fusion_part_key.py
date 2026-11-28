@@ -5,8 +5,8 @@ A line longer than the chunk budget is split into several pieces that share
 (path, start_line, end_line) — the storage layer gave them distinct ids (v3),
 but the fusion layer still keyed on the triple:
 
-- ``_rank_normalize`` let a later (worse-ranked) sibling overwrite the best
-  piece's 1.0 with its own rank;
+- per-channel rank scoring let a later (worse-ranked) sibling overwrite the
+  best piece's rank with its own;
 - the union of the two channels collapsed N pieces into one fusion entry,
   shrinking the candidate pool;
 - hit bookkeeping (record_hits / get_hit_stats) credited every sibling for a

@@ -22,12 +22,33 @@ def _merge(vector_results, keyword_results, vector_weight=0.7, keyword_weight=0.
     return manager._merge_results(vector_results, keyword_results, vector_weight, keyword_weight)
 
 
-def test_single_channel_hit_is_not_diluted():
-    # A chunk returned by only the vector channel must keep its full
-    # rank-normalized score (1.0), not be scaled down by keyword_weight.
-    merged = _merge([_result("a", 0.9)], [])
+def test_top_of_both_channels_scores_one():
+    merged = _merge([_result("a", 0.9)], [_result("a", 2.0)])
     assert len(merged) == 1
-    assert merged[0].score == 1.0
+    assert abs(merged[0].score - 1.0) < 1e-9
+
+
+def test_agreement_outranks_single_channel_top():
+    # "b" is second for vectors but also the keyword hit; it must beat "a",
+    # which only the vector channel returned, even at rank one.
+    merged = _merge([_result("a", 0.9), _result("b", 0.8)], [_result("b", 3.0)])
+    assert [r.path for r in merged] == ["memory/shared/b.md", "memory/shared/a.md"]
+
+
+def test_keyword_only_mode_still_tops_out_at_one():
+    # Without an embedding provider the keyword channel is all there is; its
+    # top hit must not be capped at keyword_weight, or a configured min_score
+    # above 0.3 would silently empty every search.
+    merged = _merge([], [_result("k", 1.0)])
+    assert abs(merged[0].score - 1.0) < 1e-9
+
+
+def test_single_channel_hits_clear_default_min_score():
+    # A deep single-channel hit still clears the default 0.1 cutoff; only
+    # the final top-k decides what is returned.
+    keyword = [_result(f"k{i}", 1.0 / (i + 1)) for i in range(20)]
+    merged = _merge([], keyword)
+    assert min(r.score for r in merged) > 0.1
 
 
 def test_fusion_is_invariant_to_score_scale():
