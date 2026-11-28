@@ -1,16 +1,25 @@
-/* Task detail: a task's run reads the way a chat does (the same bubbles, steps
-   and live stream), with a composer to add to it and the task's facts and
-   pending decisions alongside. Classic script sharing the console's global
-   scope; loads after task-board.js and the chat scripts it renders with. */
+/* Task page: one background task as a ticket. Its description sits under
+   the title; below it, what happened (each round's reply with its trace
+   folded under it, the user's follow-ups and every approval, in order), a
+   composer to add to it, and the task's properties alongside. Classic script
+   sharing the console's global scope; loads after task-board.js and the chat
+   scripts it renders with. */
 
 let boardDetailTask = null;
 let boardDetailLoad = 0;
 let boardDetailStream = null;
 let boardDetailPollTimer = null;
 let boardDetailSending = false;
+let boardDetailRounds = 0;
+// Traces the user unfolded stay unfolded when the page redraws.
+const boardDetailOpenTraces = new Set();
 
 const BOARD_DETAIL_POLL_MS = 3000;
 const BOARD_DETAIL_PAGE = 100;
+// A decision's line in the transcript (agent/task/approval.py, and the
+// "已通过审批 #N" of earlier versions); the approval entry already says it,
+// so the line itself is not shown again.
+const BOARD_DECISION_LINE = /^(?:(?:已通过|已驳回)(?:审批)? ?|(?:Approved|Rejected) )#\d+/;
 
 const BOARD_STATUS_META = {
     queued:    { icon: 'fa-hourglass-half', tint: 'bg-slate-100 dark:bg-white/10', color: 'text-slate-500', label: 'board_lane_queued' },
@@ -24,18 +33,18 @@ const BOARD_STATUS_META = {
 function boardDetailEl(id) { return document.getElementById(`board-detail-${id}`); }
 
 function boardDetailShowing(taskId) {
-    return !boardModal('board-detail-modal-overlay').classList.contains('hidden')
+    return typeof currentView !== 'undefined' && currentView === 'task'
         && !!boardDetailTask && boardDetailTask.id === taskId;
 }
 
 function boardStatusText(task) {
-    if (task.status === 'waiting') return t(task.wait_type === 'accept' ? 'board_wait_accept' : 'board_wait_approval');
+    if (task.status === 'waiting') return t('board_wait_approval');
     return t((BOARD_STATUS_META[task.status] || BOARD_STATUS_META.queued).label);
 }
 
 function setBoardDetailIcon(meta, icon) {
     const el = boardDetailEl('icon');
-    el.className = `w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${meta.tint}`;
+    el.className = `td-head-icon ${meta.tint}`;
     el.innerHTML = `<i class="fas ${icon || meta.icon} ${meta.color}"></i>`;
 }
 
@@ -44,26 +53,53 @@ function stopBoardDetailLive() {
     if (boardDetailStream) { boardDetailStream.stop(); boardDetailStream = null; }
 }
 
+function boardTaskAgent(task) {
+    return findAgent(task && task.agent_id) || findAgent(defaultAgentId);
+}
+
 // ---- Open -------------------------------------------------------------------------
 
+// Every way into a task (a board card, the inbox, a link in a chat) lands on
+// its page, so Back returns to wherever the user was.
 function openBoardDetail(taskId) {
+    if (!taskId) return;
+    if (typeof boardHistoryIsOpen === 'function' && boardHistoryIsOpen()) closeBoardModal('board-history-modal-overlay');
+    navigateTo('task', String(taskId));
+}
+
+// Called by navigateTo for /task/<id>.
+function showTaskPage(taskId) {
+    if (!taskId) { navigateTo('tasks'); return; }
+    if (boardDetailTask && boardDetailTask.id === taskId) { refreshBoardDetail(taskId); return; }
     stopBoardDetailLive();
     boardDetailTask = null;
+    boardDetailRounds = 0;
     setBoardDetailIcon(BOARD_STATUS_META.queued, 'fa-spinner fa-spin');
     boardDetailEl('title').textContent = `#${taskId}`;
-    boardDetailEl('sub').textContent = '';
+    boardDetailEl('sub').innerHTML = '';
+    boardDetailEl('post').innerHTML = '';
     boardDetailEl('chat').innerHTML = boardDetailNotice(`<i class="fas fa-spinner fa-spin mr-2"></i>${escapeHtml(t('board_loading'))}`);
     boardDetailEl('chat').dataset.taskId = '';
     boardDetailEl('side').innerHTML = '';
-    boardDetailEl('side').classList.remove('hidden');
+    boardDetailEl('side').dataset.taskId = '';
     boardDetailEl('composer').classList.add('hidden');
     boardDetailEl('actions').classList.add('hidden');
-    boardModal('board-detail-modal-overlay').classList.remove('hidden');
-    refreshBoardDetail(taskId);
+    document.getElementById('task-page-scroll').scrollTop = 0;
+    const rosterReady = (typeof agentCatalog !== 'undefined' && agentCatalog.length) ? Promise.resolve() : loadAgentCatalog();
+    Promise.resolve(rosterReady).catch(() => {}).then(() => refreshBoardDetail(taskId));
 }
 
-// A task linked from a chat (its result, or the step that started it) opens
-// over the conversation, which stays where it was.
+function leaveTaskPage() {
+    stopBoardDetailLive();
+    boardDetailLoad += 1;
+    boardDetailTask = null;
+}
+
+function leaveTaskPageToBoard() {
+    navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
+}
+
+// A task linked from a chat (its result, or the step that started it).
 document.addEventListener('click', (e) => {
     const link = e.target.closest('a.task-link');
     if (!link) return;
@@ -72,64 +108,40 @@ document.addEventListener('click', (e) => {
     if (taskId) openBoardDetail(taskId);
 });
 
-// A chat approval has no task to show, so the dialog holds just the request
-// and a way back to the conversation that asked.
-function openApprovalDetail(appr) {
-    stopBoardDetailLive();
-    boardDetailTask = null;
-    setBoardDetailIcon(BOARD_STATUS_META.waiting, 'fa-shield-halved');
-    boardDetailEl('title').textContent = appr.label || appr.tool_name || '';
-    boardDetailEl('sub').textContent = `${t('board_wait_approval')} · ${boardApprovalOrigin(appr)}`;
-    boardDetailEl('actions').classList.add('hidden');
-    boardDetailEl('composer').classList.add('hidden');
-
-    const canOpen = appr.origin_channel === 'web' && appr.origin_session_id;
-    const chat = boardDetailEl('chat');
-    chat.innerHTML = `
-        <div class="bd-approval-only">
-            <div id="bd-pending"></div>
-            ${canOpen ? `<button class="board-btn board-btn-link mt-3" id="bd-open-chat"><i class="fas fa-arrow-up-right-from-square"></i>${escapeHtml(t('board_open_chat'))}</button>` : ''}
-        </div>`;
-    document.getElementById('bd-pending').appendChild(renderApprovalBlock(appr, { withEdit: true }));
-    const openBtn = document.getElementById('bd-open-chat');
-    if (openBtn) openBtn.addEventListener('click', () => {
-        closeBoardModal('board-detail-modal-overlay');
-        openApprovalSession(appr);
-    });
-    boardDetailEl('side').innerHTML = boardSideFacts([
-        [t('board_meta_source'), `<span class="board-chip"><i class="fas fa-comment-dots"></i>${escapeHtml(boardApprovalOrigin(appr))}</span>`],
-        [t('record_detail_agent'), boardOwner(appr.agent_id)],
-        [t('board_meta_created'), escapeHtml(new Date(appr.created_at * 1000).toLocaleString())],
-    ]);
-    boardModal('board-detail-modal-overlay').classList.remove('hidden');
-}
-
 // ---- Load -------------------------------------------------------------------------
 
-// The task and, when its run moved on, the transcript. A live stream owns
-// the transcript while it runs, so only the facts are redrawn under it.
+// The task and, when its run moved on, the activity. A live stream owns the
+// activity while it runs, so only the properties are redrawn under it.
 function refreshBoardDetail(taskId) {
     const load = ++boardDetailLoad;
     return boardFetchJSON(`/api/tasks/${taskId}`).then(data => {
         if (load !== boardDetailLoad) return;
         const prev = boardDetailTask && boardDetailTask.id === data.task.id ? boardDetailTask : null;
         const task = data.task;
+        const approvals = data.approvals || [];
         boardDetailTask = task;
         renderBoardDetailHead(task);
-        renderBoardDetailSide(task, data.approvals || []);
+        renderBoardDetailPost(task);
+        renderBoardDetailSide(task);
         renderBoardDetailComposer(task);
         if (boardDetailStream) return;
         // A running task with no stream yet is about to have one, or runs
         // without the console; reading the stored transcript catches both.
         const moved = !prev || prev.status !== task.status || prev.run_count !== task.run_count
             || prev.wait_type !== task.wait_type || (prev.pending_display || '') !== (task.pending_display || '')
-            || task.status === 'running';
-        if (moved) return loadBoardTranscript(task, data.approvals || [], load);
+            || task.status === 'running' || boardApprovalsChanged(prev, approvals);
+        boardDetailTask._approvals = approvals;
+        if (moved) return loadBoardTranscript(task, approvals, load);
         scheduleBoardDetailPoll(task);
     }).catch(err => {
         if (load !== boardDetailLoad) return;
-        boardDetailEl('chat').innerHTML = `<div class="px-6 py-4"><div class="bd-box is-error">${escapeHtml(err.message || t('board_load_failed'))}</div></div>`;
+        boardDetailEl('chat').innerHTML = `<div class="bd-box is-error">${escapeHtml(err.message || t('board_load_failed'))}</div>`;
     });
+}
+
+function boardApprovalsChanged(prev, approvals) {
+    const sig = list => (list || []).map(a => `${a.id}:${a.status}`).join(',');
+    return !prev || sig(prev._approvals) !== sig(approvals);
 }
 
 function scheduleBoardDetailPoll(task) {
@@ -140,6 +152,11 @@ function scheduleBoardDetailPoll(task) {
         boardDetailPollTimer = null;
         if (boardDetailShowing(task.id) && !boardDetailStream) refreshBoardDetail(task.id);
     }, BOARD_DETAIL_POLL_MS);
+}
+
+// What the user wrote, without the lines that only record a decision.
+function boardUserText(text) {
+    return String(text || '').split(/\n{2,}/).filter(p => !BOARD_DECISION_LINE.test(p.trim())).join('\n\n').trim();
 }
 
 function loadBoardTranscript(task, approvals, load) {
@@ -156,33 +173,70 @@ function loadBoardTranscript(task, approvals, load) {
         }
         const active = data && data.active_request;
         const chat = boardDetailEl('chat');
-        const keepScroll = chat.dataset.taskId === String(task.id) && !boardDetailNearBottom();
-        const scrollTop = chat.scrollTop;
+        const scroller = document.getElementById('task-page-scroll');
+        const sameTask = chat.dataset.taskId === String(task.id);
+        const scrollTop = scroller.scrollTop;
         chat.dataset.taskId = String(task.id);
         chat.innerHTML = '';
-        let resumeEl = null;
+
+        // Rounds start at each user message; the first one is the task's own
+        // brief, which the description above already shows.
+        const rounds = [];
+        let round = null;
+        let lastUserText = '';
         messages.forEach(msg => {
-            const ts = new Date((msg.created_at || 0) * 1000);
             if (msg.role === 'user') {
-                const text = msg.display || msg.content;
-                if (text) chat.appendChild(boardUserBubble(text, ts));
+                lastUserText = boardUserText(msg.display || msg.content);
+                round = { start: msg.created_at || 0, user: rounds.length ? boardUserText(msg.display || msg.content) : '', userAt: msg.created_at, replies: [], approvals: [] };
+                rounds.push(round);
                 return;
             }
+            if (!round) { round = { start: 0, user: '', replies: [], approvals: [] }; rounds.push(round); }
             const hasSteps = msg.steps && msg.steps.length > 0;
             if (!(msg.content && msg.content.trim()) && !hasSteps && !msg.run_state) return;
-            const parts = splitAssistantTurn(msg);
-            parts.forEach((part, i) => {
-                const isLast = i === parts.length - 1;
-                const partMsg = msg.run_state && !isLast ? Object.assign({}, part.msg, { run_state: null }) : part.msg;
-                const el = boardBotBubble(partMsg, ts, part.peer, task);
-                if (active && msg.run_state === 'running' && isLast && !part.peer) resumeEl = el;
-                chat.appendChild(el);
-            });
+            round.replies.push(msg);
         });
-        if (task.pending_display) chat.appendChild(boardUserBubble(task.pending_display, new Date(), true));
-        renderBoardTranscriptTail(task, approvals, !!active);
-        if (keepScroll) chat.scrollTop = scrollTop;
-        else scrollBoardDetailToEnd(true);
+        if (!rounds.length) rounds.push({ start: 0, user: '', replies: [], approvals: [] });
+        approvals.forEach(appr => {
+            let at = 0;
+            rounds.forEach((r, i) => { if (r.start <= (appr.created_at || 0) + 1) at = i; });
+            rounds[at].approvals.push(appr);
+        });
+        boardDetailRounds = rounds.length;
+
+        let resumeEl = null;
+        let lastReply = null;
+        let lastShownUser = '';
+        rounds.forEach((r, ri) => {
+            if (r.user && r.user !== lastShownUser) {
+                chat.appendChild(boardUserItem(r.user, new Date((r.userAt || 0) * 1000)));
+                lastShownUser = r.user;
+            }
+            r.replies.forEach(msg => {
+                const ts = new Date((msg.created_at || 0) * 1000);
+                const parts = splitAssistantTurn(msg);
+                parts.forEach((part, i) => {
+                    const isLast = i === parts.length - 1;
+                    const partMsg = msg.run_state && !isLast ? Object.assign({}, part.msg, { run_state: null }) : part.msg;
+                    const el = boardAgentItem(partMsg, ts, part.peer, task, rounds.length > 1 ? ri + 1 : 0, `${task.id}:${ri}:${msg.id || msg.created_at}:${i}`);
+                    if (active && msg.run_state === 'running' && isLast && !part.peer) resumeEl = el;
+                    if (!part.peer) lastReply = el;
+                    chat.appendChild(el);
+                });
+            });
+            r.approvals.forEach(appr => chat.appendChild(boardApprovalItem(appr, task)));
+        });
+        // Input still waiting for a round. The task is read just before its
+        // history, so a round that took it in between already shows it.
+        const pendingText = boardUserText(task.pending_display);
+        // History and pending_display can briefly both carry the same follow-up
+        // when a round takes it; show it once.
+        if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
+            chat.appendChild(boardUserItem(pendingText, new Date(), true));
+        }
+        if (task.status === 'done' && lastReply) markBoardResult(lastReply);
+        renderBoardActivityTail(task, !!active);
+        if (sameTask) scroller.scrollTop = scrollTop;
         if (active && active.request_id) {
             boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, resumeEl);
         } else {
@@ -194,72 +248,180 @@ function loadBoardTranscript(task, approvals, load) {
     });
 }
 
-// What the run is doing now, after the last stored message.
-function renderBoardTranscriptTail(task, approvals, streaming) {
+// Where the run stands now, after the last entry.
+function renderBoardActivityTail(task, streaming) {
     const chat = boardDetailEl('chat');
     if (task.status === 'queued' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-hourglass-half mr-1.5"></i>${escapeHtml(t('board_detail_queued'))}`));
+        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-hourglass-half"></i>${escapeHtml(t('board_detail_queued'))}`));
     } else if (task.status === 'running' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-spinner fa-spin mr-1.5"></i>${escapeHtml(t('board_detail_running'))}`));
-    } else if (task.status === 'failed' && task.error) {
-        chat.insertAdjacentHTML('beforeend', `<div class="px-4 sm:px-6 py-2"><div class="bd-box is-error">${escapeHtml(task.error)}</div></div>`);
+        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_detail_running'))}`));
+    } else if (task.status === 'failed') {
+        chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-circle-xmark', 'is-rejected',
+            escapeHtml(t('task_event_failed')), task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '', task.finished_at || task.updated_at));
     } else if (task.status === 'cancelled') {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-ban mr-1.5"></i>${escapeHtml(t('board_status_cancelled'))}`));
-    }
-    const pending = approvals.filter(a => a.status === 'pending');
-    if (pending.length && !streaming) {
-        const wrap = document.createElement('div');
-        wrap.className = 'px-4 sm:px-6 py-2 space-y-2 bd-chat-pending';
-        pending.forEach(appr => wrap.appendChild(renderApprovalBlock(appr, { withEdit: true })));
-        chat.appendChild(wrap);
+        chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-ban', 'is-expired',
+            escapeHtml(t('task_event_cancelled')), '', task.finished_at || task.updated_at));
     }
     if (!chat.children.length) chat.innerHTML = boardDetailNotice(escapeHtml(t('board_no_transcript')));
 }
 
 function boardDetailNotice(html) {
-    return `<div class="bd-chat-notice">${html}</div>`;
+    return `<div class="td-notice">${html}</div>`;
 }
 
-// ---- Bubbles: the chat's own, without the actions that edit a conversation ---
+// ---- Entries ---------------------------------------------------------------------
 
-function boardUserBubble(text, ts, queued) {
-    const el = createUserMessageEl(text, ts);
-    el.querySelectorAll('.edit-msg-btn, .delete-msg-btn').forEach(btn => btn.remove());
-    if (queued) {
-        el.classList.add('is-queued');
-        const meta = el.querySelector('.justify-end.gap-2');
-        if (meta) meta.insertAdjacentHTML('afterbegin', `<span class="bd-queued-tag"><i class="far fa-clock"></i>${escapeHtml(t('board_reply_waiting'))}</span>`);
-    }
+function boardItemHead(who, what, when, extra) {
+    return `<div class="td-item-head">
+        <span class="td-item-who">${escapeHtml(who)}</span>
+        ${what ? `<span class="td-item-what">${escapeHtml(what)}</span>` : ''}
+        <span class="td-item-time">${escapeHtml(when)}</span>
+        ${extra || ''}
+    </div>`;
+}
+
+function boardUserItem(text, ts, queued) {
+    const el = document.createElement('div');
+    el.className = 'td-item is-user' + (queued ? ' is-queued' : '');
+    const tag = queued ? `<span class="td-queued-tag"><i class="far fa-clock"></i>${escapeHtml(t('board_reply_waiting'))}</span>` : '';
+    el.innerHTML = `
+        <div class="td-avatar is-user"><i class="fas fa-user"></i></div>
+        <div class="td-item-main">
+            ${boardItemHead(t('task_you'), t('task_followup'), formatTime(ts), tag)}
+            <div class="td-card msg-content">${renderMarkdown(text)}</div>
+        </div>`;
+    el.querySelector('.td-card').dataset.rawText = text;
+    applyHighlighting(el);
     return el;
 }
 
-function boardBotBubble(msg, ts, peer, task) {
-    const el = createBotMessageEl((msg && msg.content) || '', ts, null, msg, peer);
-    el.querySelectorAll('.regenerate-msg-btn').forEach(btn => btn.remove());
-    if (!peer) boardBubbleFace(el, task.agent_id);
+function boardLastUserText() {
+    const cards = boardDetailEl('chat').querySelectorAll('.td-item.is-user .td-card');
+    if (!cards.length) return '';
+    return boardUserText(cards[cards.length - 1].dataset.rawText || cards[cards.length - 1].textContent);
+}
+
+// A reply reads as a comment: what the Agent concluded, with how it got
+// there folded under a toggle. The chat's own bubble supplies the body, so
+// the steps, files and live stream look the same as in a conversation.
+function boardAgentItem(msg, ts, peer, task, roundNo, traceKey) {
+    const bubble = createBotMessageEl((msg && msg.content) || '', ts, null, msg, peer);
+    const box = bubble.querySelector('.msg-content');
+    box.classList.add('td-card');
+    const speaker = peer ? (findAgent(peer.id) || peer) : boardTaskAgent(task);
+    const el = document.createElement('div');
+    el.className = 'td-item is-agent bot-message-group';
+    if (speaker && speaker.id) el.dataset.speakerAgent = speaker.id;
+    const what = roundNo ? t('task_round_n').replace('{n}', roundNo) : '';
+    el.innerHTML = `
+        <div class="td-avatar">${agentAvatarHTML(speaker, 32)}</div>
+        <div class="td-item-main">
+            ${boardItemHead(speaker ? (speaker.name || speaker.id) : 'Agent', what, formatTime(ts), `
+                <span class="td-badge hidden"><i class="fas fa-flag-checkered"></i>${escapeHtml(t('board_section_result'))}</span>
+                <span class="grow"></span>
+                <button type="button" class="td-trace-btn hidden"><span></span><i class="fas fa-chevron-down"></i></button>
+                <button type="button" class="copy-msg-btn td-icon-btn" title="${escapeHtml(t('board_copy'))}"><i class="fas fa-copy"></i></button>`)}
+        </div>`;
+    el.querySelector('.td-item-main').appendChild(box);
+    if (traceKey) el.dataset.traceKey = traceKey;
+    // With no answer of its own (stopped, cut off) the trace is all there is.
+    const answer = box.querySelector('.answer-content');
+    const bare = !(answer && answer.textContent.trim());
+    if (bare || boardDetailOpenTraces.has(traceKey)) el.classList.add('show-trace');
+    if (bare) el.querySelector('.copy-msg-btn').style.display = 'none';
+    el.querySelector('.td-trace-btn').addEventListener('click', () => {
+        const open = el.classList.toggle('show-trace');
+        if (el.dataset.traceKey) {
+            if (open) boardDetailOpenTraces.add(el.dataset.traceKey);
+            else boardDetailOpenTraces.delete(el.dataset.traceKey);
+        }
+    });
+    syncBoardTrace(el);
     return el;
 }
 
-function boardBubbleFace(el, agentId) {
-    const agent = findAgent(agentId) || findAgent(defaultAgentId);
-    const face = el.querySelector('.bot-face');
-    if (face && agent) {
-        face.innerHTML = agentAvatarHTML(agent, 32);
-        el.dataset.speakerAgent = agent.id;
+function syncBoardTrace(el) {
+    const btn = el.querySelector('.td-trace-btn');
+    const steps = el.querySelector('.agent-steps');
+    if (!btn || !steps || !steps.children.length) { if (btn) btn.classList.add('hidden'); return; }
+    const tools = steps.querySelectorAll('.agent-tool-step').length;
+    btn.querySelector('span').textContent = tools
+        ? t('task_trace_n').replace('{n}', tools)
+        : t('task_trace');
+    btn.classList.remove('hidden');
+}
+
+function markBoardResult(el) {
+    el.classList.add('is-result');
+    el.id = 'td-result';
+    const badge = el.querySelector('.td-badge');
+    if (badge) badge.classList.remove('hidden');
+}
+
+const BOARD_APPROVAL_OUTCOME = {
+    approved: ['is-approved', 'fa-circle-check', 'approval_state_approved'],
+    rejected: ['is-rejected', 'fa-circle-xmark', 'approval_state_rejected'],
+    expired:  ['is-expired', 'fa-circle-minus', 'approval_state_expired'],
+};
+
+function boardViaLabel(via) {
+    if (!via) return '';
+    const key = `task_via_${via}`;
+    const text = t(key);
+    return text === key ? via : text;
+}
+
+function boardEventHtml(icon, tone, line, body, when) {
+    return `<div class="td-event">
+        <span class="td-event-icon ${tone}"><i class="fas ${icon}"></i></span>
+        <div class="td-event-main">
+            <div class="td-event-line">${line}<span class="td-item-time">${escapeHtml(boardRelTime(when))}</span></div>
+            ${body || ''}
+        </div>
+    </div>`;
+}
+
+// An approval where it happened: what was asked and, once decided, the answer.
+function boardApprovalItem(appr, task) {
+    const agent = boardTaskAgent(task);
+    const checkpoint = appr.kind === 'checkpoint';
+    const line = `<b>${escapeHtml(agent ? (agent.name || agent.id) : 'Agent')}</b>
+        <span>${escapeHtml(t(checkpoint ? 'task_event_asked' : 'task_event_held'))}</span>
+        <span class="td-event-ref">#${appr.id}</span>`;
+    const wrap = document.createElement('div');
+    if (appr.status === 'pending') {
+        wrap.innerHTML = boardEventHtml(checkpoint ? 'fa-hand' : 'fa-shield-halved', 'is-pending', line, '', appr.created_at);
+        wrap.querySelector('.td-event-main').appendChild(renderApprovalBlock(appr));
+        return wrap.firstElementChild;
     }
+    const [cls, icon, key] = BOARD_APPROVAL_OUTCOME[appr.status] || BOARD_APPROVAL_OUTCOME.expired;
+    const title = `<div class="td-event-title">${escapeHtml(appr.label || appr.tool_name || '')}</div>`;
+    const summary = appr.summary
+        ? (checkpoint ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : `<div class="approval-block-summary">${escapeHtml(appr.summary)}</div>`)
+        : '';
+    const outcome = [t(key), boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
+        .filter(Boolean).map(escapeHtml).join(' · ');
+    const note = appr.decision_note ? `<div class="td-event-note">${escapeHtml(appr.decision_note)}</div>` : '';
+    wrap.innerHTML = boardEventHtml(checkpoint ? 'fa-hand' : 'fa-shield-halved', cls, line, `
+        <div class="td-event-card">
+            ${title}${summary}
+            <div class="td-event-outcome ${cls}"><i class="fas ${icon}"></i>${outcome}</div>
+            ${note}
+        </div>`, appr.created_at);
+    return wrap.firstElementChild;
 }
 
 function boardDetailNearBottom() {
-    const chat = boardDetailEl('chat');
-    return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+    const scroller = document.getElementById('task-page-scroll');
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
 }
 
 function scrollBoardDetailToEnd(force) {
-    const chat = boardDetailEl('chat');
-    if (force || boardDetailNearBottom()) chat.scrollTop = chat.scrollHeight;
+    const scroller = document.getElementById('task-page-scroll');
+    if (force || boardDetailNearBottom()) scroller.scrollTop = scroller.scrollHeight;
 }
 
-// ---- Live run: the chat's stream protocol, rendered into a bubble here ---------
+// ---- Live run: the chat's stream protocol, rendered into an entry here ----------
 
 function followBoardStream(task, requestId, afterSeq, resumeEl) {
     const view = boardStreamView(task, resumeEl);
@@ -318,12 +480,12 @@ function boardStreamView(task, resumeEl) {
     let thinkStart = 0;
     let renderRaf = null;
     const tools = new Map();
-    let started = false;
 
     const ensure = () => {
         if (botEl) return;
-        chat.querySelectorAll('.bd-chat-notice').forEach(el => el.remove());
-        adopt(boardBotBubble({ content: '' }, new Date(), null, task));
+        chat.querySelectorAll('.td-notice').forEach(el => el.remove());
+        const roundNo = boardDetailRounds > 1 ? boardDetailRounds : 0;
+        adopt(boardAgentItem({ content: '' }, new Date(), null, task, roundNo, ''));
         chat.appendChild(botEl);
     };
     const adopt = (el) => {
@@ -339,6 +501,8 @@ function boardStreamView(task, resumeEl) {
         }
         box.querySelectorAll('.agent-status-step').forEach(s => s.remove());
         contentEl.classList.add('sse-streaming');
+        // Watching it work is the point while it runs.
+        el.classList.add('show-trace');
         el.querySelectorAll('.copy-msg-btn').forEach(btn => { btn.style.display = 'none'; });
     };
     if (resumeEl) adopt(resumeEl);
@@ -437,6 +601,7 @@ function boardStreamView(task, resumeEl) {
                 </div>`;
             stepsEl.appendChild(el);
             tools.set(item.tool_call_id, el);
+            syncBoardTrace(botEl);
         },
         tool_progress(item) {
             const el = tools.get(item.tool_call_id);
@@ -537,15 +702,10 @@ function boardStreamView(task, resumeEl) {
     return {
         handle(item) {
             const stick = boardDetailNearBottom();
-            if (!started) {
-                // A reply queued just before the run took it is now this round's prompt.
-                started = true;
-                chat.querySelectorAll('.bd-queued-tag').forEach(el => el.remove());
-                chat.querySelectorAll('.user-message-group.is-queued').forEach(el => el.classList.remove('is-queued'));
-            }
             if (item.type !== 'delta') flush();
             const handler = handlers[item.type];
             if (handler) handler(item);
+            if (botEl && item.type !== 'delta') syncBoardTrace(botEl);
             if (stick) scrollBoardDetailToEnd(true);
         },
         settle() {
@@ -557,17 +717,78 @@ function boardStreamView(task, resumeEl) {
     };
 }
 
-// ---- Facts and decisions --------------------------------------------------------------
+// ---- Header, brief and properties -------------------------------------------------------
 
 function renderBoardDetailHead(task) {
     const meta = BOARD_STATUS_META[task.status] || BOARD_STATUS_META.queued;
     setBoardDetailIcon(meta);
-    boardDetailEl('title').textContent = `#${task.id} ${task.title || ''}`;
-    boardDetailEl('sub').textContent = [boardStatusText(task), boardRelTime(task.updated_at)].filter(Boolean).join(' · ');
+    boardDetailEl('title').textContent = task.title || `#${task.id}`;
+    const sub = [
+        `<span class="bd-status is-${task.status}">${escapeHtml(boardStatusText(task))}</span>`,
+        `<span class="td-sub-id">#${task.id}</span>`,
+        `<span>${escapeHtml(t('task_updated').replace('{t}', boardRelTime(task.updated_at)))}</span>`,
+    ];
+    boardDetailEl('sub').innerHTML = sub.join('<span class="sep">·</span>');
     const active = ['queued', 'running', 'waiting'].includes(task.status);
     boardDetailEl('actions').classList.remove('hidden');
     boardDetailEl('cancel').classList.toggle('hidden', !active);
     boardDetailEl('retry').classList.toggle('hidden', active);
+}
+
+// What was asked, as the body under the title (an issue's description),
+// apart from the activity below it. A long brief is folded to a screenful.
+const BOARD_DESC_FOLD_PX = 320;
+
+function boardDescOrigin(task) {
+    if (task.source === 'chat') {
+        const agent = boardTaskAgent(task);
+        return t('task_desc_from_chat').replace('{agent}', agent ? (agent.name || agent.id) : 'Agent');
+    }
+    return t(task.source === 'schedule' ? 'task_desc_from_schedule' : 'task_desc_from_manual');
+}
+
+function renderBoardDetailPost(task) {
+    const post = boardDetailEl('post');
+    let foot = '';
+    if (task.status === 'done' && task.result) {
+        foot = `<button type="button" class="td-desc-jump is-done" data-jump="result"><i class="fas fa-circle-check"></i><span>${escapeHtml(t('task_done_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
+    } else if (task.status === 'waiting') {
+        foot = `<button type="button" class="td-desc-jump is-wait" data-jump="pending"><i class="fas fa-hand"></i><span>${escapeHtml(t('task_wait_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
+    }
+    const key = `${task.id}:${task.prompt || ''}:${foot}`;
+    if (post.dataset.key === key) return;
+    post.dataset.key = key;
+    const meta = [boardDescOrigin(task), new Date(task.created_at * 1000).toLocaleString()];
+    post.innerHTML = `
+        <section class="td-desc">
+            <div class="td-desc-head">
+                <span class="td-desc-title">${escapeHtml(t('task_desc_title'))}</span>
+                <span class="td-desc-meta">${meta.map(escapeHtml).join(' · ')}</span>
+            </div>
+            <div class="td-desc-body msg-content">${renderMarkdown(task.prompt || '')}</div>
+            <button type="button" class="td-desc-more hidden"><span>${escapeHtml(t('task_desc_more'))}</span><i class="fas fa-chevron-down"></i></button>
+            ${foot ? `<div class="td-desc-foot">${foot}</div>` : ''}
+        </section>
+        <div class="td-section-title">${escapeHtml(t('task_activity'))}</div>`;
+    applyHighlighting(post);
+    const body = post.querySelector('.td-desc-body');
+    const more = post.querySelector('.td-desc-more');
+    if (body.scrollHeight > BOARD_DESC_FOLD_PX + 80) {
+        body.classList.add('is-folded');
+        more.classList.remove('hidden');
+        more.addEventListener('click', () => {
+            const folded = body.classList.toggle('is-folded');
+            more.querySelector('span').textContent = t(folded ? 'task_desc_more' : 'task_desc_less');
+            more.classList.toggle('is-open', !folded);
+        });
+    }
+    const jump = post.querySelector('[data-jump]');
+    if (jump) jump.addEventListener('click', () => {
+        const target = jump.dataset.jump === 'result'
+            ? document.getElementById('td-result')
+            : boardDetailEl('chat').querySelector('.approval-block[data-pending="1"]');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
 }
 
 function boardSideFacts(rows) {
@@ -575,7 +796,7 @@ function boardSideFacts(rows) {
         `<div class="bd-fact"><div class="bd-meta-label">${escapeHtml(label)}</div><div class="bd-meta-value">${value}</div></div>`).join('')}</div>`;
 }
 
-function renderBoardDetailSide(task, approvals) {
+function renderBoardDetailSide(task) {
     const rows = [
         [t('board_meta_status'), `<span class="bd-status is-${task.status}">${escapeHtml(boardStatusText(task))}</span>`],
         [t('record_detail_agent'), boardOwner(task.agent_id)],
@@ -586,52 +807,62 @@ function renderBoardDetailSide(task, approvals) {
         rows.push([t('board_meta_duration'), escapeHtml(boardDuration(task.started_at, task.status === 'running' ? 0 : (task.finished_at || task.updated_at)))]);
     }
     if (task.run_count > 1) rows.push([t('board_meta_rounds'), String(task.run_count)]);
-    if (task.require_accept) rows.push([t('board_meta_accept'), `<i class="fas fa-check text-primary-500"></i>`]);
-    const parts = [boardSideFacts(rows)];
-
-    const pending = approvals.filter(a => a.status === 'pending');
-    if (pending.length) {
-        parts.push(`<div class="bd-section"><div class="bd-section-head">${escapeHtml(t('board_section_pending'))}</div><div id="bd-side-pending" class="space-y-2"></div></div>`);
-    }
-    if (task.result) {
-        parts.push(`
-            <div class="bd-section">
-                <div class="bd-section-head">${escapeHtml(t('board_section_result'))}<span class="grow"></span>
-                    <button class="board-btn board-btn-link" id="bd-copy-result"><i class="fas fa-copy"></i>${escapeHtml(t('board_copy'))}</button>
-                </div>
-                <div class="bd-side-result">${escapeHtml(boardPlainText(task.result))}</div>
-            </div>`);
-    }
-    const history = approvals.filter(a => a.status !== 'pending');
-    if (history.length) {
-        parts.push(`<div class="bd-section"><div class="bd-section-head">${escapeHtml(t('board_section_approvals'))}</div><div class="bd-timeline">${history.map(renderApprovalTimelineItem).join('')}</div></div>`);
-    }
     const side = boardDetailEl('side');
-    side.innerHTML = parts.join('');
-    const pendingEl = document.getElementById('bd-side-pending');
-    if (pendingEl) pending.forEach(appr => pendingEl.appendChild(renderApprovalBlock(appr, { withEdit: true, compact: true })));
-    const copyBtn = document.getElementById('bd-copy-result');
-    if (copyBtn) copyBtn.addEventListener('click', () => {
-        copyToClipboard(task.result);
-        copyBtn.innerHTML = `<i class="fas fa-check"></i>${escapeHtml(t('board_copied'))}`;
-        setTimeout(() => { copyBtn.innerHTML = `<i class="fas fa-copy"></i>${escapeHtml(t('board_copy'))}`; }, 1500);
-    });
+    // The settings keep their own state (an open picker, a half-typed
+    // approval point) across polls, so they are built once per task and
+    // only the facts are redrawn.
+    if (side.dataset.taskId !== String(task.id)) {
+        side.dataset.taskId = String(task.id);
+        side.innerHTML = '<div id="bd-side-facts" class="bd-section"></div><div id="bd-side-settings"></div>';
+        renderBoardDetailSettings(task);
+    }
+    document.getElementById('bd-side-facts').innerHTML = boardSideFacts(rows);
 }
 
-function renderApprovalTimelineItem(appr) {
-    const colors = { approved: 'dot-done', rejected: 'dot-failed', expired: 'dot-cancelled' };
-    const stateKey = { approved: 'approval_state_approved', rejected: 'approval_state_rejected', expired: 'approval_state_expired' }[appr.status] || 'approval_state_expired';
-    const kind = appr.kind === 'accept' ? t('approval_kind_accept') : (appr.label || appr.tool_name || '');
-    const via = appr.decided_via ? ` · ${escapeHtml(appr.decided_via)}` : '';
-    const when = appr.decided_at ? ` · ${escapeHtml(boardRelTime(appr.decided_at))}` : '';
-    const note = appr.decision_note ? `<div class="bd-tl-sub">${escapeHtml(t('approval_note'))}: ${escapeHtml(appr.decision_note)}</div>` : '';
-    return `
-        <div class="bd-tl-item">
-            <span class="bd-tl-dot ${colors[appr.status] || 'dot-cancelled'}"></span>
-            <div class="bd-tl-title">#${appr.id} ${escapeHtml(kind)} · ${escapeHtml(t(stateKey))}</div>
-            <div class="bd-tl-sub">${via.replace(/^ · /, '')}${when}</div>
-            ${note}
+// Where the task reports and where it stops to ask, changed in place and
+// saved as they change. A scheduled run reports wherever its schedule says.
+function renderBoardDetailSettings(task) {
+    const box = document.getElementById('bd-side-settings');
+    if (!box) return;
+    const taskId = task.id;
+    const showTarget = task.source !== 'schedule';
+    box.innerHTML = `
+        ${showTarget ? `<div class="bd-section">
+            <div class="bd-section-head">${escapeHtml(t('board_field_target'))}<span class="bd-saved" id="bd-target-saved"></span><span class="grow"></span>
+                <button class="bd-icon-btn" id="bd-target-refresh" title="${escapeHtml(t('board_target_refresh'))}"><i class="fas fa-rotate-right"></i></button>
+            </div>
+            <div id="bd-target"></div>
+        </div>` : ''}
+        <div class="bd-section">
+            <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
+            <div id="bd-checkpoints"></div>
         </div>`;
+    const save = (changes, savedId) => {
+        const flag = document.getElementById(savedId);
+        if (flag) flag.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        return boardFetchJSON(`/api/tasks/${taskId}/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(changes),
+        }).then(data => {
+            if (boardDetailTask && boardDetailTask.id === taskId) Object.assign(boardDetailTask, data.task);
+            if (flag) {
+                flag.innerHTML = `<i class="fas fa-check"></i>${escapeHtml(t('board_saved'))}`;
+                setTimeout(() => { if (flag.isConnected) flag.innerHTML = ''; }, 1500);
+            }
+        }).catch(err => {
+            if (flag) flag.innerHTML = `<span class="text-red-500">${escapeHtml(err.message || t('board_action_failed'))}</span>`;
+        });
+    };
+    if (showTarget) {
+        const picker = mountTargetPicker(document.getElementById('bd-target'), task.target && task.target.receiver ? task.target : null,
+            (target) => save({ target }, 'bd-target-saved'));
+        const refresh = document.getElementById('bd-target-refresh');
+        refresh.addEventListener('click', () => { if (picker) refreshBoardTargetsButton(refresh, picker.refresh); });
+    }
+    mountCheckpointEditor(document.getElementById('bd-checkpoints'),
+        { checkpoints: task.checkpoints || [], confirm: task.confirm || [] },
+        (value) => save(value, 'bd-ckpt-saved'));
 }
 
 // ---- Composer: what a message does depends on where the run is -------------------
@@ -639,7 +870,6 @@ function renderApprovalTimelineItem(appr) {
 function boardComposerMode(task) {
     if (task.status === 'running') return { hint: 'board_reply_hint_running', placeholder: 'board_reply_ph_running' };
     if (task.status === 'queued') return { hint: 'board_reply_hint_queued', placeholder: 'board_reply_ph_more' };
-    if (task.status === 'waiting' && task.wait_type === 'accept') return { hint: 'board_reply_hint_accept', placeholder: 'board_reply_ph_accept' };
     if (task.status === 'waiting') return { hint: 'board_reply_hint_waiting', placeholder: 'board_reply_ph_more' };
     return { hint: 'board_reply_hint_finished', placeholder: 'board_reply_ph_finished' };
 }
@@ -672,13 +902,16 @@ function sendBoardDetailReply() {
         input.value = '';
         input.style.height = '';
         if (data.mode === 'steer') {
-            boardDetailEl('chat').appendChild(boardUserBubble(`↪ ${message}`, new Date()));
+            // The round may already show this follow-up above the live reply
+            // (queued just as the run took it); don't add a second copy below.
+            if (boardLastUserText() !== message) {
+                boardDetailEl('chat').appendChild(boardUserItem(message, new Date()));
+            }
             scrollBoardDetailToEnd(true);
             return;
         }
-        scrollBoardDetailToEnd(true);
         boardDetailTask = null;
-        refreshBoardDetail(task.id);
+        refreshBoardDetail(task.id).then(() => scrollBoardDetailToEnd(true));
         loadTaskBoard();
     }).catch(err => {
         boardDetailEl('hint').textContent = err.message || t('board_action_failed');
@@ -702,6 +935,7 @@ function autoGrowBoardDetailInput() {
     cancel.addEventListener('click', () => boardTaskAction('cancel'));
     boardDetailEl('retry').addEventListener('click', () => boardTaskAction('retry'));
     boardDetailEl('delete').addEventListener('click', () => boardTaskAction('delete'));
+    document.getElementById('task-page-back').addEventListener('click', leaveTaskPageToBoard);
 
     const input = boardDetailEl('input');
     let composing = false;
@@ -717,7 +951,7 @@ function autoGrowBoardDetailInput() {
     boardDetailEl('send').addEventListener('click', sendBoardDetailReply);
 
     // The chat's bubble actions are bound to its own message list.
-    boardDetailEl('chat').addEventListener('click', (e) => {
+    document.getElementById('view-task').addEventListener('click', (e) => {
         const codeBtn = e.target.closest('.code-copy-btn');
         const msgBtn = e.target.closest('.copy-msg-btn');
         let text = '';

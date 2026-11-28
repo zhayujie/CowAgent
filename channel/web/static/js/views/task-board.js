@@ -1,5 +1,5 @@
-/* Background task board: lanes by state, create / detail dialogs and the
-   approval-rule editor. Lives in the Tasks view next to the scheduled-task
+/* Background task board: lanes by state, the create dialog with where a
+   task reports and what it asks about first, and the board's settings. Lives in the Tasks view next to the scheduled-task
    list. These are classic scripts sharing one global scope; see
    channel/web/README.md before changing the load order. */
 
@@ -18,6 +18,9 @@ const BOARD_LANES = [
 // failure stays on longer than a success, it still wants a look) and the
 // all-tasks list holds the rest.
 const BOARD_FINISHED_LIMIT = 30;
+// Same limits as agent/task/confirm.py.
+const BOARD_MAX_CHECKPOINTS = 10;
+const BOARD_CHECKPOINT_LIMIT = 200;
 
 let boardTasks = [];
 let boardCounts = {};
@@ -139,19 +142,6 @@ function boardDuration(start, end) {
     return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-// Cards show a line of a result, so the markdown it is written in is noise.
-function boardPlainText(text) {
-    return String(text || '')
-        .replace(/```[\s\S]*?```/g, ' ')
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/(^|\s)(#{1,6}|>|[-*+]|\d+\.)\s+/g, '$1')
-        .replace(/[*_`~|]+/g, '')
-        .replace(/(^|\s)-{3,}(?=\s|$)/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
-
 const BOARD_SOURCES = {
     manual:   ['fa-hand-pointer', 'board_source_manual'],
     chat:     ['fa-comment-dots', 'board_source_chat'],
@@ -180,10 +170,8 @@ function renderTaskBoard() {
     const lanesEl = document.getElementById('board-lanes');
     if (!lanesEl) return;
     const approvalsByTask = {};
-    const loose = [];
     boardApprovals.forEach(appr => {
         if (appr.task_id) (approvalsByTask[appr.task_id] = approvalsByTask[appr.task_id] || []).push(appr);
-        else loose.push(appr);
     });
 
     lanesEl.innerHTML = '';
@@ -195,7 +183,7 @@ function renderTaskBoard() {
             const since = Date.now() / 1000 - lane.days * 86400;
             items = items.filter(task => (task.finished_at || task.updated_at) >= since);
         }
-        const total = items.length + (lane.key === 'waiting' ? loose.length : 0);
+        const total = items.length;
         const shown = finished ? items.slice(0, BOARD_FINISHED_LIMIT) : items;
         const allTime = finished ? lane.statuses.reduce((n, st) => n + (boardCounts[st] || 0), 0) : 0;
 
@@ -209,7 +197,6 @@ function renderTaskBoard() {
             </header>
             <div class="board-lane-body"></div>`;
         const body = laneEl.querySelector('.board-lane-body');
-        if (lane.key === 'waiting') loose.forEach(appr => body.appendChild(renderLooseApprovalCard(appr)));
         shown.forEach(task => body.appendChild(renderBoardCard(task, approvalsByTask[task.id] || [])));
         if (!total) {
             body.innerHTML = `<div class="board-lane-empty">${escapeHtml(t('board_lane_empty_' + lane.key))}</div>`;
@@ -231,11 +218,8 @@ function renderBoardSummary() {
     const el = document.getElementById('board-summary');
     if (!el || !boardSettings) return;
     const running = boardTasks.filter(task => task.status === 'running').length;
-    const rules = (boardSettings.approval_rules || []).filter(rule => rule.enabled !== false).length;
     el.innerHTML = `
         <span class="board-summary-item"><span class="board-lane-dot dot-running"></span>${escapeHtml(t('board_summary_running'))} <b>${running} / ${boardSettings.max_concurrency}</b></span>
-        <span class="board-summary-item"><i class="fas fa-shield-halved text-[11px]"></i>${escapeHtml(t('board_summary_rules'))} <b>${rules}</b></span>
-        ${rules ? '' : `<span class="board-summary-link" onclick="openBoardSettingsModal()">${escapeHtml(t('board_summary_add_rule'))}<i class="fas fa-arrow-right text-[10px]"></i></span>`}
         <span class="board-summary-link is-quiet ml-auto" onclick="openBoardHistory()"><i class="fas fa-list-ul text-[10px]"></i>${escapeHtml(t('board_all_tasks'))}</span>`;
 }
 
@@ -276,10 +260,9 @@ function renderBoardCard(task, approvals) {
 
     let callout = '';
     if (status === 'waiting') {
-        const accept = task.wait_type === 'accept';
-        const what = accept ? '' : approvals.map(a => a.label || a.tool_name).filter(Boolean).join('、');
-        const label = t(accept ? 'board_wait_accept' : 'board_wait_approval') + (what ? ` · ${what}` : '');
-        callout = `<div class="board-card-callout is-wait"><i class="fas ${accept ? 'fa-clipboard-check' : 'fa-shield-halved'}"></i><span>${escapeHtml(label)}</span></div>`;
+        const what = approvals.map(a => a.label || a.tool_name).filter(Boolean).join('、');
+        const label = t('board_wait_approval') + (what ? ` · ${what}` : '');
+        callout = `<div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${escapeHtml(label)}</span></div>`;
     } else if (status === 'failed' && task.error) {
         callout = `<div class="board-card-callout is-error"><i class="fas fa-circle-exclamation"></i><span>${escapeHtml(task.error)}</span></div>`;
     }
@@ -307,24 +290,6 @@ function renderBoardCard(task, approvals) {
         boardTaskAction(active ? 'cancel' : 'delete', task);
     });
     card.addEventListener('click', () => openBoardDetail(task.id));
-    return card;
-}
-
-function boardApprovalOrigin(appr) {
-    return appr.origin_channel === 'web' ? t('board_from_web_chat') : (appr.origin_channel || t('board_from_chat'));
-}
-
-// An approval a chat turn is waiting on: no task behind it, so the card stands
-// for the approval itself.
-function renderLooseApprovalCard(appr) {
-    const card = document.createElement('article');
-    card.className = 'board-card';
-    card.innerHTML = `
-        <div class="board-card-head"><span class="board-card-dot dot-waiting"></span><div class="board-card-title">${escapeHtml(appr.label || appr.tool_name || '')}</div></div>
-        <div class="board-card-sub"><i class="fas fa-comment-dots"></i><span>${escapeHtml(boardApprovalOrigin(appr))}</span></div>
-        <div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${escapeHtml(appr.summary || t('board_wait_approval'))}</span></div>
-        <div class="board-card-foot">${boardOwner(appr.agent_id)}<span class="board-card-time">${escapeHtml(boardRelTime(appr.created_at))}</span></div>`;
-    card.addEventListener('click', () => openApprovalDetail(appr));
     return card;
 }
 
@@ -429,7 +394,6 @@ function boardModal(id) { return document.getElementById(id); }
 function closeBoardModal(id) {
     const overlay = boardModal(id);
     if (overlay) overlay.classList.add('hidden');
-    if (id === 'board-detail-modal-overlay') stopBoardDetailLive();
 }
 
 function openBoardTaskModal(prefill) {
@@ -437,8 +401,8 @@ function openBoardTaskModal(prefill) {
     const overlay = boardModal('board-task-modal-overlay');
     document.getElementById('board-task-prompt').value = (prefill && prefill.prompt) || '';
     document.getElementById('board-task-title').value = (prefill && prefill.title) || '';
-    document.getElementById('board-task-accept').checked = false;
     document.getElementById('board-task-status').textContent = '';
+    initBoardCreateFields();
     const agentWrap = document.getElementById('board-task-agent-wrap');
     const select = document.getElementById('board-task-agent');
     const agents = (agentCatalog || []).filter(a => a.enabled !== false);
@@ -452,6 +416,243 @@ function openBoardTaskModal(prefill) {
     }
     overlay.classList.remove('hidden');
     setTimeout(() => document.getElementById('board-task-prompt').focus(), 30);
+}
+
+// ---- Where a task reports, and where it stops to ask ----------------------------
+
+const BOARD_TARGET_STORE = 'cow_task_target';
+let boardTargetsCache = null;
+let boardCreateTarget = null;
+let boardCreateCheckpoints = null;
+
+function loadBoardTargets(force) {
+    if (boardTargetsCache && !force) return Promise.resolve(boardTargetsCache);
+    return boardFetchJSON('/api/tasks/targets').then(data => {
+        boardTargetsCache = { bots: data.bots || [], kinds: data.confirm_kinds || [] };
+        return boardTargetsCache;
+    });
+}
+
+function boardTargetKey(target) {
+    return target && target.receiver ? `${target.instance_id || ''}\n${target.receiver}` : '';
+}
+
+function boardTargetFromKey(key) {
+    if (!key) return null;
+    const [instance_id, receiver] = key.split('\n');
+    return { instance_id, receiver };
+}
+
+function refreshBoardTargetsButton(btn, then) {
+    const icon = btn && btn.querySelector('i');
+    if (icon) icon.classList.add('fa-spin');
+    then().finally(() => { if (icon) icon.classList.remove('fa-spin'); });
+}
+
+// A new task reports where the last one did, while that chat is still there.
+function initBoardCreateFields() {
+    const targetBox = document.getElementById('board-task-target');
+    targetBox.innerHTML = '';
+    boardCreateTarget = null;
+    boardCreateCheckpoints = mountCheckpointEditor(document.getElementById('board-task-checkpoints'), {}, () => {});
+    let remembered = '';
+    try { remembered = localStorage.getItem(BOARD_TARGET_STORE) || ''; } catch (_) { /* private mode */ }
+    const mount = (current) => { boardCreateTarget = mountTargetPicker(targetBox, current, () => {}); };
+    loadBoardTargets(true).then(cache => {
+        const chats = [].concat(...cache.bots.map(b => b.chats));
+        mount(chats.find(c => boardTargetKey(c) === remembered) || null);
+    }).catch(() => mount(null));
+}
+
+function boardDropdownHtml(cls) {
+    return `<div class="cfg-dropdown ${cls}" tabindex="0">
+        <div class="cfg-dropdown-selected"><span class="cfg-dropdown-text">--</span><i class="fas fa-chevron-down cfg-dropdown-arrow"></i></div>
+        <div class="cfg-dropdown-menu"></div>
+    </div>`;
+}
+
+function boardChatLabel(chat) {
+    const kind = t(chat.is_group ? 'board_target_group' : 'board_target_direct');
+    return chat.name ? `${kind} · ${chat.name}` : kind;
+}
+
+// Chats come most recent first; a direct chat is the safer default than a group.
+function boardDefaultChat(bot) {
+    const chats = (bot && bot.chats) || [];
+    return chats.find(c => !c.is_group) || chats[0] || null;
+}
+
+// Where a task reports, picked in two steps: which bot, then which of the
+// chats it has had. `current` is the saved target ({instance_id, receiver,
+// label}) or null for the console only; onChange gets the same shape.
+function mountTargetPicker(box, current, onChange) {
+    if (!box) return null;
+    box.innerHTML = `<div class="tp-row">${boardDropdownHtml('tp-bot')}${boardDropdownHtml('tp-chat hidden')}</div><p class="tp-hint"></p>`;
+    const botEl = box.querySelector('.tp-bot');
+    const chatEl = box.querySelector('.tp-chat');
+    const hintEl = box.querySelector('.tp-hint');
+    let bots = [];
+    let botId = current && current.receiver ? (current.instance_id || '') : '';
+    let key = boardTargetKey(current);
+    const findBot = id => bots.find(b => b.instance_id === id);
+    const say = (icon, text, cls) => {
+        hintEl.className = `tp-hint${cls ? ' ' + cls : ''}`;
+        hintEl.innerHTML = `${icon ? `<i class="fas ${icon}"></i>` : ''}<span>${escapeHtml(text)}</span>`;
+    };
+    const pick = (newKey) => {
+        if (newKey === key) return;
+        key = newKey;
+        onChange(boardTargetFromKey(key));
+    };
+
+    const paintChats = () => {
+        if (!botId) {
+            chatEl.classList.add('hidden');
+            if (bots.length) say('', t('board_target_hint_console'));
+            else say('fa-circle-info', t('board_target_no_bots'));
+            return;
+        }
+        const bot = findBot(botId);
+        if (!bot) {
+            chatEl.classList.add('hidden');
+            say('fa-triangle-exclamation', t('board_target_bot_off'), 'is-warn');
+            return;
+        }
+        if (!key && bot.chats.length) pick(boardTargetKey(boardDefaultChat(bot)));
+        const options = bot.chats.map(c => ({
+            value: boardTargetKey(c),
+            label: boardChatLabel(c),
+            hint: c.last_seen_at ? t('board_target_seen').replace('{t}', boardRelTime(c.last_seen_at)) : '',
+        }));
+        // A chat the directory has since forgotten stays selectable as saved.
+        if (key && !options.some(o => o.value === key)) {
+            options.unshift({ value: key, label: (current && current.label) || t('board_target_direct'), hint: '' });
+        }
+        if (!options.length) {
+            chatEl.classList.add('hidden');
+            say('fa-circle-info', t('board_target_no_chat').replace('{bot}', bot.label), 'is-warn');
+            return;
+        }
+        chatEl.classList.remove('hidden');
+        initDropdown(chatEl, options, key, pick);
+        say('', t('board_target_hint_chat'));
+    };
+
+    const draw = (force) => loadBoardTargets(force).then(cache => {
+        bots = cache.bots;
+        const options = [{ value: '', label: t('board_target_console'), hint: t('board_target_console_hint') }]
+            .concat(bots.map(b => ({ value: b.instance_id, label: b.label, hint: t('board_target_bot_hint').replace('{n}', b.chats.length) })));
+        if (botId && !findBot(botId)) {
+            options.push({ value: botId, label: (current && current.label) || botId, hint: t('board_target_bot_off_short') });
+        }
+        initDropdown(botEl, options, botId, (id) => {
+            if (id === botId) return;
+            botId = id;
+            const chat = id ? boardDefaultChat(findBot(id)) : null;
+            pick(chat ? boardTargetKey(chat) : '');
+            paintChats();
+        });
+        paintChats();
+    }).catch(() => {
+        initDropdown(botEl, [{ value: '', label: t('board_target_console'), hint: '' }], '', () => {});
+        say('fa-circle-exclamation', t('board_load_failed'), 'is-warn');
+    });
+    draw(false);
+    return { refresh: () => draw(true), target: () => boardTargetFromKey(key) };
+}
+
+// Where a task stops for the user's go-ahead. Points the user words
+// themselves are where the Agent pauses and asks; the common kinds of
+// action are held by the runtime before they run. Both sit in one list and
+// are added the same way. onChange gets { checkpoints, confirm }.
+function mountCheckpointEditor(box, value, onChange) {
+    if (!box) return null;
+    const checkpoints = ((value && value.checkpoints) || []).slice();
+    const confirm = ((value && value.confirm) || []).slice();
+    let kinds = [];
+    box.innerHTML = `
+        <div class="ckpt-list"></div>
+        <div class="ckpt-add">
+            <input type="text" class="ckpt-input" maxlength="${BOARD_CHECKPOINT_LIMIT}" placeholder="${escapeHtml(t('ckpt_placeholder'))}">
+            <button type="button" class="ckpt-add-btn" disabled><i class="fas fa-plus"></i><span>${escapeHtml(t('ckpt_add'))}</span></button>
+        </div>
+        <div class="ckpt-presets"></div>`;
+    const listEl = box.querySelector('.ckpt-list');
+    const input = box.querySelector('.ckpt-input');
+    const addBtn = box.querySelector('.ckpt-add-btn');
+    const presetsEl = box.querySelector('.ckpt-presets');
+    const emit = () => onChange({
+        checkpoints: checkpoints.slice(),
+        confirm: kinds.length ? kinds.map(k => k.key).filter(k => confirm.includes(k)) : confirm.slice(),
+    });
+    const removeBtn = (attr) => `<button type="button" class="ckpt-remove" ${attr} title="${escapeHtml(t('ckpt_remove'))}"><i class="fas fa-xmark"></i></button>`;
+
+    const paint = () => {
+        const rows = checkpoints.map((text, i) => `
+            <div class="ckpt-item">
+                <i class="fas fa-hand ckpt-item-icon"></i>
+                <span class="ckpt-item-text">${escapeHtml(text)}</span>
+                ${removeBtn(`data-cp="${i}"`)}
+            </div>`).concat(confirm.map(key => {
+            const kind = kinds.find(k => k.key === key);
+            const loose = kind && !kind.exact ? `<span class="ckpt-item-mark" title="${escapeHtml(t('board_confirm_loose_tip'))}">*</span>` : '';
+            return `
+            <div class="ckpt-item is-kind">
+                <i class="fas fa-shield-halved ckpt-item-icon"></i>
+                <span class="ckpt-item-text">${escapeHtml(t('ckpt_kind_text').replace('{action}', kind ? kind.label : key))}${loose}</span>
+                <span class="ckpt-item-tag" title="${escapeHtml(t('ckpt_kind_tip'))}">${escapeHtml(t('ckpt_kind_tag'))}</span>
+                ${removeBtn(`data-kind="${escapeHtml(key)}"`)}
+            </div>`;
+        }));
+        listEl.innerHTML = rows.length ? rows.join('') : `<div class="ckpt-empty">${escapeHtml(t('ckpt_empty'))}</div>`;
+        const left = kinds.filter(k => !confirm.includes(k.key));
+        presetsEl.innerHTML = left.length ? `<span class="ckpt-presets-label">${escapeHtml(t('ckpt_common'))}</span>` + left.map(k => `
+            <button type="button" class="confirm-chip" data-key="${escapeHtml(k.key)}"${k.exact ? '' : ` title="${escapeHtml(t('board_confirm_loose_tip'))}"`}>
+                <i class="fas fa-plus"></i><span>${escapeHtml(k.label)}</span>${k.exact ? '' : '<span class="confirm-chip-mark">*</span>'}
+            </button>`).join('') : '';
+        listEl.querySelectorAll('.ckpt-remove').forEach(btn => btn.addEventListener('click', () => {
+            if (btn.dataset.cp !== undefined) checkpoints.splice(+btn.dataset.cp, 1);
+            else confirm.splice(confirm.indexOf(btn.dataset.kind), 1);
+            paint();
+            emit();
+        }));
+        presetsEl.querySelectorAll('.confirm-chip').forEach(btn => btn.addEventListener('click', () => {
+            confirm.push(btn.dataset.key);
+            paint();
+            emit();
+        }));
+    };
+    const addCustom = () => {
+        const text = input.value.replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        if (!checkpoints.includes(text)) {
+            if (checkpoints.length >= BOARD_MAX_CHECKPOINTS) {
+                input.setCustomValidity(t('ckpt_limit').replace('{n}', BOARD_MAX_CHECKPOINTS));
+                input.reportValidity();
+                return;
+            }
+            checkpoints.push(text);
+            emit();
+        }
+        input.value = '';
+        addBtn.disabled = true;
+        paint();
+        input.focus();
+    };
+    let composing = false;
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', () => { composing = false; });
+    input.addEventListener('input', () => {
+        input.setCustomValidity('');
+        addBtn.disabled = !input.value.trim();
+    });
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !composing && !e.isComposing) { e.preventDefault(); addCustom(); }
+    });
+    addBtn.addEventListener('click', addCustom);
+    paint();
+    loadBoardTargets(false).then(cache => { kinds = cache.kinds; paint(); }).catch(() => {});
+    return { value: () => ({ checkpoints: checkpoints.slice(), confirm: confirm.slice() }) };
 }
 
 function submitBoardTask() {
@@ -471,10 +672,14 @@ function submitBoardTask() {
         body: JSON.stringify({
             prompt,
             title: document.getElementById('board-task-title').value.trim(),
-            require_accept: document.getElementById('board-task-accept').checked,
+            target: boardCreateTarget ? boardCreateTarget.target() : null,
+            checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value().checkpoints : [],
+            confirm: boardCreateCheckpoints ? boardCreateCheckpoints.value().confirm : [],
             agent_id: agentId,
         }),
     }).then(() => {
+        const target = boardCreateTarget ? boardCreateTarget.target() : null;
+        try { localStorage.setItem(BOARD_TARGET_STORE, boardTargetKey(target)); } catch (_) { /* private mode */ }
         closeBoardModal('board-task-modal-overlay');
         loadTaskBoard();
     }).catch(err => {
@@ -487,9 +692,8 @@ function boardTaskAction(action, target) {
     if (!task) return;
     const run = () => boardFetchJSON(`/api/tasks/${task.id}/${action}`, { method: 'POST' })
         .then(() => {
-            const detail = boardModal('board-detail-modal-overlay');
-            const showing = !detail.classList.contains('hidden') && boardDetailTask && boardDetailTask.id === task.id;
-            if (showing && action === 'delete') closeBoardModal('board-detail-modal-overlay');
+            const showing = boardDetailShowing(task.id);
+            if (showing && action === 'delete') navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
             else if (showing) refreshBoardDetail(task.id);
             loadTaskBoard();
             if (boardHistoryIsOpen()) loadBoardHistory(true);
@@ -504,99 +708,27 @@ function boardTaskAction(action, target) {
     });
 }
 
-// ---- Settings: approval rules ---------------------------------------------------
-
-const BOARD_RULE_TEMPLATES = [
-    { key: 'board_tpl_git_push', rule: { tool: 'bash', match: 'git\\s+push', action: 'ask' } },
-    { key: 'board_tpl_rm', rule: { tool: 'bash', match: '\\brm\\s+-[a-z]*r', action: 'ask' } },
-    { key: 'board_tpl_publish', rule: { tool: 'bash', match: '(npm|pnpm|yarn)\\s+publish|twine\\s+upload|docker\\s+push|kubectl\\s+(apply|delete)', action: 'ask' } },
-    { key: 'board_tpl_mail', rule: { tool: '*mail*,*email*,*send_message*', match: '', action: 'ask' } },
-];
-
-let boardRulesDraft = [];
+// ---- Settings ---------------------------------------------------------------------
 
 function openBoardSettingsModal() {
     const overlay = boardModal('board-settings-modal-overlay');
     document.getElementById('board-settings-status').textContent = '';
     boardFetchJSON('/api/tasks/settings?agent_id=').then(data => {
         boardSettings = data.settings;
-        boardRulesDraft = (data.settings.approval_rules || []).map(rule => Object.assign({}, rule));
         document.getElementById('board-setting-concurrency').value = data.settings.max_concurrency;
         document.getElementById('board-setting-webhook').value = data.settings.notify_webhook || '';
-        renderBoardRuleTemplates();
-        renderBoardRules();
         overlay.classList.remove('hidden');
     }).catch(err => alert(err.message || t('board_load_failed')));
 }
 
-function renderBoardRuleTemplates() {
-    const wrap = document.getElementById('board-rule-templates');
-    wrap.innerHTML = BOARD_RULE_TEMPLATES.map((tpl, i) =>
-        `<button class="rule-tpl" data-tpl="${i}">+ ${escapeHtml(t(tpl.key))}</button>`).join('');
-    wrap.querySelectorAll('[data-tpl]').forEach(btn => btn.addEventListener('click', () => {
-        const tpl = BOARD_RULE_TEMPLATES[+btn.dataset.tpl];
-        boardRulesDraft.push(Object.assign({ label: t(tpl.key), enabled: true }, tpl.rule));
-        renderBoardRules();
-    }));
-}
-
-function renderBoardRules() {
-    const list = document.getElementById('board-rules-list');
-    if (!boardRulesDraft.length) {
-        list.innerHTML = `<div class="rule-empty">${escapeHtml(t('board_rules_empty'))}</div>`;
-        return;
-    }
-    list.innerHTML = '';
-    boardRulesDraft.forEach((rule, idx) => {
-        const row = document.createElement('div');
-        row.className = 'rule-row' + (rule.enabled === false ? ' is-off' : '');
-        row.innerHTML = `
-            <div class="rule-row-top">
-                <input class="rule-input flex-1" data-field="label" placeholder="${escapeHtml(t('board_rule_label'))}" value="${escapeHtml(rule.label || '')}">
-                <div class="rule-seg">
-                    <button data-action="ask" class="${rule.action !== 'deny' ? 'active-ask' : ''}">${escapeHtml(t('board_rule_ask'))}</button>
-                    <button data-action="deny" class="${rule.action === 'deny' ? 'active-deny' : ''}">${escapeHtml(t('board_rule_deny'))}</button>
-                </div>
-                <label class="relative inline-flex items-center cursor-pointer flex-shrink-0" title="${escapeHtml(t('board_rule_enabled'))}">
-                    <input type="checkbox" data-field="enabled" class="sr-only peer" ${rule.enabled === false ? '' : 'checked'}>
-                    <div class="w-9 h-5 bg-slate-200 dark:bg-slate-700 peer-checked:bg-primary-400 rounded-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"></div>
-                </label>
-                <button class="rule-del" title="${escapeHtml(t('board_delete'))}"><i class="fas fa-trash-can text-xs"></i></button>
-            </div>
-            <div class="rule-row-bottom">
-                <input class="rule-input is-mono w-40" data-field="tool" placeholder="${escapeHtml(t('board_rule_tool'))}" value="${escapeHtml(rule.tool || '')}">
-                <input class="rule-input is-mono flex-1" data-field="match" placeholder="${escapeHtml(t('board_rule_match'))}" value="${escapeHtml(rule.match || '')}">
-            </div>`;
-        row.querySelectorAll('input[data-field]').forEach(input => {
-            input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
-                rule[input.dataset.field] = input.type === 'checkbox' ? input.checked : input.value;
-                if (input.type === 'checkbox') row.classList.toggle('is-off', !input.checked);
-            });
-        });
-        row.querySelectorAll('.rule-seg button').forEach(btn => btn.addEventListener('click', () => {
-            rule.action = btn.dataset.action;
-            renderBoardRules();
-        }));
-        row.querySelector('.rule-del').addEventListener('click', () => {
-            boardRulesDraft.splice(idx, 1);
-            renderBoardRules();
-        });
-        list.appendChild(row);
-    });
-}
-
 function saveBoardSettings() {
     const status = document.getElementById('board-settings-status');
-    const rules = boardRulesDraft
-        .map(rule => Object.assign({}, rule, { tool: (rule.tool || '').trim(), match: (rule.match || '').trim(), label: (rule.label || '').trim() }))
-        .filter(rule => rule.tool);
     const btn = document.getElementById('board-settings-save');
     btn.disabled = true;
     boardFetchJSON('/api/tasks/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            approval_rules: rules,
             max_concurrency: parseInt(document.getElementById('board-setting-concurrency').value, 10) || 2,
             notify_webhook: document.getElementById('board-setting-webhook').value.trim(),
         }),
@@ -613,7 +745,7 @@ function saveBoardSettings() {
 // ---- Wiring ------------------------------------------------------------------------
 
 (function wireTaskBoard() {
-    ['board-task-modal-overlay', 'board-history-modal-overlay', 'board-detail-modal-overlay', 'board-settings-modal-overlay', 'approval-decide-modal-overlay'].forEach(id => {
+    ['board-task-modal-overlay', 'board-history-modal-overlay', 'board-settings-modal-overlay', 'approval-decide-modal-overlay'].forEach(id => {
         const overlay = document.getElementById(id);
         if (!overlay) return;
         overlay.querySelectorAll('.board-modal-close').forEach(btn => btn.addEventListener('click', () => closeBoardModal(id)));
@@ -625,12 +757,9 @@ function saveBoardSettings() {
     if (prompt) prompt.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submitBoardTask();
     });
-    const addRule = document.getElementById('board-rule-add');
-    if (addRule) addRule.addEventListener('click', () => {
-        boardRulesDraft.push({ tool: '', match: '', action: 'ask', label: '', enabled: true });
-        renderBoardRules();
-        const inputs = document.querySelectorAll('#board-rules-list input[data-field="label"]');
-        if (inputs.length) inputs[inputs.length - 1].focus();
+    const refresh = document.getElementById('board-task-target-refresh');
+    if (refresh) refresh.addEventListener('click', () => {
+        if (boardCreateTarget) refreshBoardTargetsButton(refresh, boardCreateTarget.refresh);
     });
     const save = document.getElementById('board-settings-save');
     if (save) save.addEventListener('click', saveBoardSettings);

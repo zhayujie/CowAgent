@@ -30,12 +30,17 @@ function switchTasksTab(tab) {
     if (boardAdd) boardAdd.classList.toggle('hidden', !isBoard);
     const boardSettings = document.getElementById('board-settings-btn');
     if (boardSettings) boardSettings.classList.toggle('hidden', !isBoard);
-    // Five lanes need more room than a list does.
+    // Five lanes need more room than a list does. The width follows whether
+    // the board exists, not which tab shows, so switching tabs never resizes.
+    const wide = typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled;
     const container = document.getElementById('tasks-container');
     if (container) {
-        container.classList.toggle('max-w-4xl', !isBoard);
-        container.classList.toggle('max-w-7xl', isBoard);
+        container.classList.toggle('max-w-4xl', !wide);
+        container.classList.toggle('max-w-7xl', false);
+        container.classList.toggle('tasks-wide', wide);
     }
+    const list = document.getElementById('tasks-list');
+    if (list) list.classList.toggle('xl:grid-cols-2', wide);
     const subtitle = document.getElementById('tasks-subtitle');
     if (subtitle) subtitle.textContent = t(isBoard ? 'board_desc' : (isTasks ? 'tasks_desc' : 'records_desc'));
 

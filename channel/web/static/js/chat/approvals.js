@@ -1,6 +1,6 @@
-/* Approvals: the header bell and its inbox, the approve / reject / edit
-   dialog, the inline card under a gated tool call, and the light poll that
-   keeps them (and the task board) current. These are classic scripts sharing
+/* Approvals: the header bell and its inbox, the reject dialog, the inline
+   card under a gated tool call, and the light poll that keeps them (and the
+   task board) current. These are classic scripts sharing
    one global scope; see channel/web/README.md before changing the load order. */
 
 const APPROVAL_POLL_MS = 10000;
@@ -11,42 +11,41 @@ let approvalSince = 0;
 let approvalPollTimer = null;
 let approvalDecideCtx = null;
 
-// ---- Approval block: shared by board cards, the inbox, the detail dialog
-// and the chat stream -------------------------------------------------------------
+// ---- Approval block: shared by the inbox, the task page and the chat stream -------
 
 function renderApprovalBlock(appr, opts) {
     opts = opts || {};
-    const isAccept = appr.kind === 'accept';
     const el = document.createElement('div');
-    el.className = 'approval-block' + (isAccept ? ' is-accept' : '');
+    el.className = 'approval-block';
     el.dataset.approvalId = appr.id;
     el.dataset.pending = '1';
-    const head = isAccept
-        ? `<i class="fas fa-clipboard-check"></i><span>${escapeHtml(t('approval_kind_accept'))}</span>`
-        : `<i class="fas fa-shield-halved"></i><span class="truncate">${escapeHtml(appr.label || appr.tool_name || t('approval_kind_action'))}</span>`;
-    const summaryText = isAccept ? boardPlainText(appr.summary) : appr.summary;
-    const summary = summaryText
-        ? `<div class="approval-block-summary${isAccept ? ' is-text' : ''}">${escapeHtml(summaryText)}</div>` : '';
-    const approveText = t(isAccept ? 'approval_accept' : 'approval_approve');
-    const rejectText = t(isAccept ? 'approval_rework' : 'approval_reject');
-    const more = isAccept ? '' : `
-        <button class="board-btn board-btn-link" data-act="edit" title="${escapeHtml(t('approval_more_tip'))}">
-            <i class="fas fa-sliders"></i>${opts.compact ? '' : escapeHtml(t('approval_more'))}
-        </button>`;
+    // A checkpoint is the Agent asking in its own words, so its details are
+    // prose; an action shows the call it is held at.
+    const checkpoint = appr.kind === 'checkpoint';
+    if (checkpoint) el.classList.add('is-checkpoint');
+    const head = `<i class="fas ${checkpoint ? 'fa-hand' : 'fa-shield-halved'}"></i><span class="truncate">${escapeHtml(appr.label || appr.tool_name || t('approval_kind_action'))}</span>`;
+    let summary = '';
+    if (appr.summary && checkpoint) summary = `<div class="approval-block-details msg-content${opts.compact ? ' is-compact' : ''}">${renderMarkdown(appr.summary)}</div>`;
+    else if (appr.summary) summary = `<div class="approval-block-summary">${escapeHtml(appr.summary)}</div>`;
+    // "Don't ask again" drops this kind of action from the task's list.
+    const always = !checkpoint && appr.task_id && appr.rule_id ? `
+        <button class="board-btn board-btn-link" data-act="always" title="${escapeHtml(t('approval_always_tip'))}">
+            ${escapeHtml(t(opts.compact ? 'approval_always_short' : 'approval_always'))}
+        </button>` : '';
     el.innerHTML = `
         <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
         ${summary}
         <div class="approval-actions">
-            <button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(approveText)}</button>
-            <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(rejectText)}</button>
+            <button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>
+            <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
             <span class="grow"></span>
-            ${more}
+            ${always}
         </div>`;
     el.querySelectorAll('[data-act]').forEach(btn => btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const act = btn.dataset.act;
-        if (act === 'approve') quickApprove(appr, el);
-        else openApprovalDecide(appr, act, el);
+        if (act === 'reject') openApprovalDecide(appr, el);
+        else quickApprove(appr, el, act === 'always');
     }));
     return el;
 }
@@ -89,82 +88,31 @@ function postApprovalDecision(appr, payload) {
     }).then(r => r.json()).then(data => {
         if (!data || data.status !== 'success') throw new Error((data && data.message) || t('board_action_failed'));
         settleApprovalBlocks(appr.id, data.approval && data.approval.status);
-        followApprovalResume(data.resume);
         refreshApprovals();
         if (typeof currentView !== 'undefined' && currentView === 'tasks' && tasksActiveTab === 'board') loadTaskBoard();
-        const detail = document.getElementById('board-detail-modal-overlay');
-        if (detail && !detail.classList.contains('hidden') && boardDetailTask && boardDetailTask.id === appr.task_id) {
-            refreshBoardDetail(appr.task_id);
-        }
+        if (typeof boardDetailShowing === 'function' && boardDetailShowing(appr.task_id)) refreshBoardDetail(appr.task_id);
         return data;
     });
 }
 
-function quickApprove(appr, el) {
+function quickApprove(appr, el, always) {
     const buttons = el ? el.querySelectorAll('.approval-actions button') : [];
     buttons.forEach(b => { b.disabled = true; });
-    postApprovalDecision(appr, { decision: 'approve' })
+    postApprovalDecision(appr, { decision: 'approve', always_auto: !!always })
         .catch(err => {
             buttons.forEach(b => { b.disabled = false; });
             setApprovalBlockError(el, err.message);
         });
 }
 
-const DECIDE_TONES = {
-    danger: ['bg-red-500', 'hover:bg-red-600'],
-    primary: ['bg-primary-500', 'hover:bg-primary-600'],
-};
-
-function setDecideSubmitTone(btn, tone) {
-    Object.values(DECIDE_TONES).forEach(cls => btn.classList.remove(...cls));
-    btn.classList.add(...DECIDE_TONES[tone]);
-}
-
-// mode: 'reject' asks for a note; 'edit' shows the call's arguments and the
-// "always allow" switch, then approves.
-function openApprovalDecide(appr, mode, el) {
-    const isAccept = appr.kind === 'accept';
-    approvalDecideCtx = { appr, mode, el };
-    const icon = document.getElementById('approval-decide-icon');
-    const submit = document.getElementById('approval-decide-submit');
-    const argsWrap = document.getElementById('approval-decide-args-wrap');
-    const noteWrap = document.getElementById('approval-decide-note-wrap');
-    const alwaysWrap = document.getElementById('approval-decide-always-wrap');
-    const error = document.getElementById('approval-decide-error');
-    error.classList.add('hidden');
+function openApprovalDecide(appr, el) {
+    approvalDecideCtx = { appr, el };
+    document.getElementById('approval-decide-error').classList.add('hidden');
     document.getElementById('approval-decide-note').value = '';
-    document.getElementById('approval-decide-always').checked = false;
-    document.getElementById('approval-decide-sub').textContent =
-        `#${appr.id} · ${isAccept ? (appr.label || appr.task_title || '') : (appr.label || appr.tool_name || '')}`;
-
-    if (mode === 'reject') {
-        icon.className = 'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-red-50 dark:bg-red-900/20';
-        icon.innerHTML = '<i class="fas fa-reply text-red-500"></i>';
-        document.getElementById('approval-decide-title').textContent = t(isAccept ? 'approval_rework_title' : 'approval_reject_title');
-        document.getElementById('approval-decide-note-label').textContent = t(isAccept ? 'approval_rework_note' : 'approval_reject_note');
-        document.getElementById('approval-decide-note').placeholder = t(isAccept ? 'approval_rework_placeholder' : 'approval_reject_placeholder');
-        argsWrap.classList.add('hidden');
-        alwaysWrap.classList.add('hidden');
-        noteWrap.classList.remove('hidden');
-        setDecideSubmitTone(submit, 'danger');
-        submit.textContent = t(isAccept ? 'approval_rework' : 'approval_reject');
-    } else {
-        icon.className = 'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-primary-50 dark:bg-primary-900/20';
-        icon.innerHTML = '<i class="fas fa-sliders text-primary-500"></i>';
-        document.getElementById('approval-decide-title').textContent = t('approval_edit_title');
-        let args = appr.tool_args;
-        if (typeof args === 'string') { try { args = JSON.parse(args); } catch (_) { /* shown as-is */ } }
-        document.getElementById('approval-decide-args').value =
-            typeof args === 'string' ? args : JSON.stringify(args || {}, null, 2);
-        argsWrap.classList.remove('hidden');
-        noteWrap.classList.add('hidden');
-        alwaysWrap.classList.toggle('hidden', !appr.rule_id);
-        setDecideSubmitTone(submit, 'primary');
-        submit.textContent = t('approval_approve');
-    }
+    document.getElementById('approval-decide-sub').textContent = `#${appr.id} · ${appr.label || appr.tool_name || ''}`;
     document.getElementById('approval-decide-modal-overlay').classList.remove('hidden');
     setTimeout(() => {
-        const focus = document.getElementById(mode === 'reject' ? 'approval-decide-note' : 'approval-decide-args');
+        const focus = document.getElementById('approval-decide-note');
         if (focus) focus.focus();
     }, 30);
 }
@@ -173,55 +121,20 @@ function submitApprovalDecide() {
     const ctx = approvalDecideCtx;
     if (!ctx) return;
     const error = document.getElementById('approval-decide-error');
-    const showError = (msg) => { error.textContent = msg; error.classList.remove('hidden'); };
-    let payload;
-    if (ctx.mode === 'reject') {
-        payload = { decision: 'reject', note: document.getElementById('approval-decide-note').value.trim() };
-    } else {
-        const raw = document.getElementById('approval-decide-args').value.trim();
-        let args;
-        try { args = raw ? JSON.parse(raw) : {}; } catch (_) { showError(t('approval_args_invalid')); return; }
-        if (!args || typeof args !== 'object' || Array.isArray(args)) { showError(t('approval_args_invalid')); return; }
-        payload = { decision: 'approve', tool_args: args, always_auto: document.getElementById('approval-decide-always').checked };
-    }
     const submit = document.getElementById('approval-decide-submit');
     submit.disabled = true;
-    postApprovalDecision(ctx.appr, payload)
+    postApprovalDecision(ctx.appr, { decision: 'reject', note: document.getElementById('approval-decide-note').value.trim() })
         .then(() => {
             document.getElementById('approval-decide-modal-overlay').classList.add('hidden');
             approvalDecideCtx = null;
         })
-        .catch(err => showError(err.message))
+        .catch(err => { error.textContent = err.message; error.classList.remove('hidden'); })
         .finally(() => { submit.disabled = false; });
-}
-
-function sameAgentId(a, b) {
-    const norm = (id) => (!id || id === 'default') ? (defaultAgentId || '') : id;
-    return norm(a) === norm(b);
-}
-
-// An approval from a web conversation continues that conversation server-side.
-// When it is the one on screen, follow the new turn like a typed one.
-function followApprovalResume(resume) {
-    if (!resume || !resume.request_id) return;
-    if (currentView !== 'chat' || resume.session_id !== sessionId || !sameAgentId(resume.agent_id, activeAgentId)) return;
-    if (resume.display) addUserMessage(resume.display, new Date());
-    const loadingEl = addLoadingIndicator();
-    setSendBtnCancelMode(resume.request_id);
-    startSSE(resume.request_id, loadingEl, new Date());
 }
 
 function openApprovalSession(appr) {
     closeApprovalInbox();
-    if (appr.task_id) {
-        navigateTo('tasks');
-        if (taskFeatureEnabled && tasksActiveTab !== 'board') switchTasksTab('board');
-        openBoardDetail(appr.task_id);
-        return;
-    }
-    if (appr.origin_channel === 'web' && appr.origin_session_id) {
-        switchSession(appr.origin_session_id, appr.agent_id);
-    }
+    if (appr.task_id) openBoardDetail(appr.task_id);
 }
 
 // ---- Inline card in a chat turn -----------------------------------------------
@@ -243,7 +156,7 @@ function appendInlineApproval(toolEl, item) {
     const block = renderApprovalBlock(appr, {});
     wrap.appendChild(block);
     toolEl.parentElement.insertBefore(wrap, toolEl.nextElementSibling);
-    // The edit dialog needs the saved call and its rule; fetch them lazily.
+    // The task and kind it belongs to come with the stored approval.
     const known = approvalPending.find(a => a.id === appr.id);
     if (known) Object.assign(appr, known);
     else refreshApprovals().then(() => {
@@ -273,23 +186,12 @@ function renderApprovalInbox(list) {
         const item = document.createElement('div');
         item.className = 'inbox-item';
         item.appendChild(renderApprovalBlock(appr, { compact: true }));
-        let origin = '';
         if (appr.task_id) {
-            origin = `${t('inbox_from_task')} #${appr.task_id}${appr.task_title ? ' · ' + appr.task_title : ''}`;
-        } else if (appr.origin_channel === 'web') {
-            origin = t('board_from_web_chat');
-        } else if (appr.origin_channel) {
-            origin = `${t('board_from_chat')} · ${appr.origin_channel}`;
-        }
-        if (origin) {
             const originEl = document.createElement('div');
             originEl.className = 'inbox-item-origin';
+            const origin = `${t('inbox_from_task')} #${appr.task_id}${appr.task_title ? ' · ' + appr.task_title : ''}`;
             originEl.innerHTML = `<i class="fas fa-arrow-up-right-from-square text-[9px] mr-1"></i>${escapeHtml(origin)} · ${escapeHtml(boardRelTime(appr.created_at))}`;
-            if (appr.task_id || (appr.origin_channel === 'web' && appr.origin_session_id)) {
-                originEl.addEventListener('click', () => openApprovalSession(appr));
-            } else {
-                originEl.style.cursor = 'default';
-            }
+            originEl.addEventListener('click', () => openApprovalSession(appr));
             item.appendChild(originEl);
         }
         listEl.appendChild(item);
@@ -370,7 +272,7 @@ function notifyTaskEvent(ev) {
     if (ev.type === 'approval') {
         // Already in front of the user as an inline card.
         if (!document.hidden && document.querySelector(`.approval-block[data-approval-id="${ev.id}"]`)) return;
-        const title = t(ev.kind === 'accept' ? 'notify_accept_title' : 'notify_approval_title');
+        const title = t('notify_approval_title');
         forceScheduledNotification(title, [ev.label, ev.summary].filter(Boolean).join(' · ').slice(0, 120), null, null);
     } else if (ev.type === 'task_done') {
         // Scheduled runs announce themselves through the schedule's delivery,
