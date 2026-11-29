@@ -85,6 +85,7 @@ function showTaskPage(taskId) {
     boardDetailEl('composer').classList.add('hidden');
     boardDetailEl('actions').classList.add('hidden');
     document.getElementById('task-page-scroll').scrollTop = 0;
+    closeTaskFilePreview();
     const rosterReady = (typeof agentCatalog !== 'undefined' && agentCatalog.length) ? Promise.resolve() : loadAgentCatalog();
     Promise.resolve(rosterReady).catch(() => {}).then(() => refreshBoardDetail(taskId));
 }
@@ -93,6 +94,59 @@ function leaveTaskPage() {
     stopBoardDetailLive();
     boardDetailLoad += 1;
     boardDetailTask = null;
+    closeTaskFilePreview();
+}
+
+// ---- File preview: the chat's workspace panel lives in the chat view, so the
+// task page opens its files in a pane of its own, with the same viewers.
+
+let taskFilePreviewToken = 0;
+let taskFilePreviewMeta = null;
+
+async function openTaskFilePreview(target) {
+    const token = ++taskFilePreviewToken;
+    const pane = document.getElementById('task-file-preview');
+    const body = document.getElementById('task-file-body');
+    if (!pane || !body) return;
+    body.querySelectorAll('video, audio').forEach(m => { try { m.pause(); } catch (_) {} });
+    const stage = document.createElement('div');
+    stage.className = 'art-preview-stage';
+    stage.innerHTML = '<div class="workspace-empty"><i class="fas fa-spinner fa-spin"></i></div>';
+    body.replaceChildren(stage);
+    pane.classList.remove('hidden');
+    pane.setAttribute('aria-hidden', 'false');
+    let meta = null;
+    try {
+        meta = await wsResolveMeta(typeof target === 'string' ? { path: target } : target);
+    } catch (_) { /* reported below */ }
+    if (token !== taskFilePreviewToken) return;
+    taskFilePreviewMeta = meta;
+    const name = meta ? (meta.file_name || meta.name || '') : (typeof target === 'string' ? target.split(/[\\/]/).pop() : '');
+    document.getElementById('task-file-name').textContent = name;
+    const pathEl = document.getElementById('task-file-path');
+    const relPath = meta ? (meta.rel_path || meta.path || '') : '';
+    pathEl.textContent = relPath === name ? '' : relPath;
+    pathEl.title = meta ? (meta.abs_path || '') : '';
+    ['task-file-external', 'task-file-download'].forEach(id => document.getElementById(id).classList.toggle('hidden', !meta));
+    if (!meta || meta.is_dir) {
+        stage.innerHTML = `<div class="workspace-empty"><i class="fas fa-file-circle-xmark"></i><span>${escapeHtml(t('artifacts_missing'))}</span></div>`;
+        return;
+    }
+    Promise.resolve(wsRenderPreview(meta, stage)).catch(() => {
+        if (token === taskFilePreviewToken) {
+            stage.innerHTML = `<div class="workspace-empty"><i class="fas fa-triangle-exclamation"></i><span>${escapeHtml(t('ws_preview_failed'))}</span></div>`;
+        }
+    });
+}
+
+function closeTaskFilePreview() {
+    const pane = document.getElementById('task-file-preview');
+    if (!pane || pane.classList.contains('hidden')) return;
+    taskFilePreviewToken += 1;
+    taskFilePreviewMeta = null;
+    pane.classList.add('hidden');
+    pane.setAttribute('aria-hidden', 'true');
+    document.getElementById('task-file-body').innerHTML = '';
 }
 
 function leaveTaskPageToBoard() {
@@ -822,15 +876,16 @@ function renderBoardDetailSettings(task) {
     if (!box) return;
     const taskId = task.id;
     const showTarget = task.source !== 'schedule';
+    const tip = key => `<span class="cfg-tip" data-tip-float data-tip-wrap data-tooltip="${escapeHtml(t(key))}"><i class="fas fa-circle-question"></i></span>`;
     box.innerHTML = `
         ${showTarget ? `<div class="bd-section">
-            <div class="bd-section-head">${escapeHtml(t('board_field_target'))}<span class="bd-saved" id="bd-target-saved"></span><span class="grow"></span>
+            <div class="bd-section-head">${escapeHtml(t('board_field_target'))}${tip('board_target_tip')}<span class="bd-saved" id="bd-target-saved"></span><span class="grow"></span>
                 <button class="bd-icon-btn" id="bd-target-refresh" title="${escapeHtml(t('board_target_refresh'))}"><i class="fas fa-rotate-right"></i></button>
             </div>
             <div id="bd-target"></div>
         </div>` : ''}
         <div class="bd-section">
-            <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
+            <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}${tip('board_checkpoints_tip')}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
             <div id="bd-checkpoints"></div>
         </div>`;
     const save = (changes, savedId) => {
@@ -932,6 +987,20 @@ function autoGrowBoardDetailInput() {
     boardDetailEl('retry').addEventListener('click', () => boardTaskAction('retry'));
     boardDetailEl('delete').addEventListener('click', () => boardTaskAction('delete'));
     document.getElementById('task-page-back').addEventListener('click', leaveTaskPageToBoard);
+
+    document.getElementById('task-file-close').addEventListener('click', closeTaskFilePreview);
+    document.getElementById('task-file-external').addEventListener('click', () => {
+        const meta = taskFilePreviewMeta;
+        if (meta) window.open(meta.preview_url || meta.raw_url, '_blank', 'noopener');
+    });
+    document.getElementById('task-file-download').addEventListener('click', () => {
+        const meta = taskFilePreviewMeta;
+        if (meta && meta.raw_url) wsTriggerDownload(meta.raw_url, meta.file_name || meta.name);
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && currentView === 'task' && !e.defaultPrevented
+            && !document.querySelector('.fixed.inset-0:not(.hidden)')) closeTaskFilePreview();
+    });
 
     const input = boardDetailEl('input');
     let composing = false;

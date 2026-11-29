@@ -147,21 +147,16 @@ def test_background_runs_cannot_manage_tasks(store, enabled):
     assert store.get_task(task["id"])["status"] == st.RUNNING
 
 
-def test_chat_create_switch_only_takes_create_away(store):
+def test_create_comes_with_the_feature(store):
     tool = _tool(dict(_FEISHU))
-    with patch("config.conf", return_value={"task": {"enabled": True}}):
+    tool.context.messages, tool.context.messages_lock, tool.context._current_agent_id = [], MagicMock(), ""
+    stale = {"task": {"enabled": True, "chat_create": False}}
+    with patch("config.conf", return_value=stale), patch("agent.task.runner.wake_runner"):
         assert "create" in tool.params["properties"]["action"]["enum"]
-        assert "- create" in tool.description
-    off = {"task": {"enabled": True, "chat_create": False}}
-    with patch("config.conf", return_value=off):
-        assert tool.is_available()
-        assert tool.params["properties"]["action"]["enum"] == ["list", "get", "follow", "cancel", "delete"]
-        assert "prompt" not in tool.params["properties"]
-        assert "- create" not in tool.description
-        refused = tool.execute({"action": "create", "title": "t", "prompt": "p"})
-        assert refused.status == "error" and store.list_tasks() == []
-        task = _chat_task(store, "周报", status=st.RUNNING, started_at=time.time())
-        assert tool.execute({"action": "get", "task_id": task["id"]}).status == "success"
+        assert "checkpoints" in tool.params["properties"]
+        assert "not a one-off scheduled job" in tool.description
+        made = tool.execute({"action": "create", "title": "t", "prompt": "p"})
+    assert made.status == "success" and len(store.list_tasks()) == 1
 
 
 def test_first_creations_say_how_to_undo(store, enabled):

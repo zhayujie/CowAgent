@@ -15,7 +15,6 @@ CONFIG_KEY = "task"
 
 DEFAULTS: Dict[str, Any] = {
     "enabled": False,
-    "chat_create": True,
     "max_concurrency": 2,
     "notify_webhook": "",
 }
@@ -44,7 +43,6 @@ def task_settings() -> Dict[str, Any]:
             if key in raw:
                 merged[key] = raw[key]
     merged["enabled"] = merged.get("enabled") is True
-    merged["chat_create"] = merged.get("chat_create") is not False
     merged["max_concurrency"] = _clamp_concurrency(merged.get("max_concurrency"))
     merged["notify_webhook"] = str(merged.get("notify_webhook") or "").strip()
     return merged
@@ -53,12 +51,6 @@ def task_settings() -> Dict[str, Any]:
 def is_enabled() -> bool:
     raw = _raw()
     return isinstance(raw, dict) and raw.get("enabled") is True
-
-
-def chat_create_enabled() -> bool:
-    """Whether a conversation may turn a request into a background task. The
-    rest of what a conversation does with its tasks stays on regardless."""
-    return is_enabled() and task_settings()["chat_create"]
 
 
 def _clamp_concurrency(value) -> int:

@@ -216,13 +216,16 @@ def _build_prompt(task: dict) -> str:
     if task.get("run_count", 1) > 1 and pending:
         return pending
     if task.get("source") == st.SOURCE_SCHEDULE:
-        # Same directive the scheduler uses: a stored description often reads
-        # like a rule ("every day at 8 send ...") rather than a job to do now.
+        # The scheduler's directive, as a stored description often reads like a
+        # rule ("every day at 8 send ...") rather than a job to do now, plus how
+        # to stop for the user's approval.
         brief = (
             "这是一个定时任务的立即执行请求，当前已到执行时刻。"
             "请直接完成下面描述的任务并产出最终交付内容，"
             "无需复述、确认或讨论任务规则，不要输出任务指令或调试信息。"
             "若执行失败，返回简洁明确的失败说明。"
+            "若任务描述要求某一步先征得用户同意，到那一步时调用 request_approval 请用户确认，然后结束本轮；"
+            "请用户确认只能用 request_approval，不要通过发消息、邮件、命令行工具或其他机器人联系用户、等待回复。"
         )
         parts = [brief, f"任务描述：\n{task.get('prompt') or ''}"]
         if pending:

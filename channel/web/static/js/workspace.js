@@ -354,13 +354,16 @@ async function wsRenderPreview(meta, target) {
             const text = await res.text();
             if (kind === 'markdown') {
                 body.innerHTML = `<div class="ws-pad msg-content">${renderMarkdown(text)}</div>`;
-            } else if (kind === 'csv') {
-                body.innerHTML = `<pre>${escapeHtml(text)}</pre>`;
-            } else {
+                applyHighlighting(body);
+            } else if (kind === 'code') {
+                // The whole file is the view, so no code-block header around it.
                 const lang = (name.split('.').pop() || '').toLowerCase();
                 body.innerHTML = `<pre><code class="language-${escapeHtml(lang)}">${escapeHtml(text)}</code></pre>`;
+                const hljsLib = getHljs();
+                if (hljsLib.getLanguage && hljsLib.getLanguage(lang)) hljsLib.highlightElement(body.querySelector('code'));
+            } else {
+                body.innerHTML = `<pre>${escapeHtml(text)}</pre>`;
             }
-            applyHighlighting(body);
         } catch (e) {
             if (target) {
                 body.innerHTML = `<div class="workspace-empty">
@@ -762,18 +765,23 @@ document.addEventListener('click', async (e) => {
     // navigating between its own documents).
     if (e.defaultPrevented) return;
 
+    // The task page has no workspace panel and previews in a pane of its own.
+    const onTaskPage = !!e.target.closest('#view-task') && typeof openTaskFilePreview === 'function';
+    const preview = onTaskPage ? openTaskFilePreview : openInPreview;
+
     // Workspace-relative link inside rendered markdown.
     const wsLink = e.target.closest('a[data-ws-path]');
     if (wsLink) {
         e.preventDefault();
-        openWorkspaceLink(wsLink.dataset.wsPath);
+        if (onTaskPage) preview(wsLink.dataset.wsPath);
+        else openWorkspaceLink(wsLink.dataset.wsPath);
         return;
     }
 
     const chip = e.target.closest('.file-chip');
     if (chip && chip.dataset.path) {
         e.preventDefault();
-        openInPreview(chip.dataset.path);
+        preview(chip.dataset.path);
         return;
     }
 
@@ -781,7 +789,7 @@ document.addEventListener('click', async (e) => {
     const ref = e.target.closest('[data-ws-open]');
     if (ref) {
         e.preventDefault();
-        openInPreview(ref.dataset.wsOpen);
+        preview(ref.dataset.wsOpen);
         return;
     }
 
@@ -810,7 +818,7 @@ document.addEventListener('click', async (e) => {
         } catch (_) {}
         return;
     }
-    openInPreview(meta.preview_url ? meta : (meta.abs_path || meta.rel_path));
+    preview(meta.preview_url ? meta : (meta.abs_path || meta.rel_path));
 });
 
 // =====================================================================
