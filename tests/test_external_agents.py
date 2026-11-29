@@ -1,0 +1,404 @@
+"""External agents: ACP programs joined to the team over the peer transport."""
+
+import os
+import sys
+import threading
+import time
+
+import pytest
+
+from agent.external import permission
+from agent.external.spec import PRESETS, load_specs, parse_spec
+from agent.external.transport import (
+    ExternalAgentTransport,
+    build_prompt,
+    child_env,
+    effective_mode,
+)
+from agent.multiagent import (
+    MODE_CLEAR,
+    MODE_DELEGATE,
+    MODE_SPEAK,
+    InvokeRequest,
+    InvokeResult,
+    PeerTransport,
+    add_transport,
+    get_transport,
+    remove_transport,
+    set_transport,
+)
+from agent.permission import FULL_ACCESS, READ_ONLY, WORKSPACE_WRITE
+
+FAKE_AGENT = os.path.join(os.path.dirname(__file__), "acp_fake_agent.py")
+
+
+# ---------------------------------------------------------------------------
+# Routing several transports behind get_transport()
+# ---------------------------------------------------------------------------
+
+class _Stub(PeerTransport):
+    def __init__(self, name, peers=()):
+        super().__init__()
+        self.name = name
+        self.calls = []
+        self.register_peers([{"id": p} for p in peers])
+
+    def invoke(self, request, on_event=None):
+        self.calls.append(request.target_id)
+        return InvokeResult(status="done", content=self.name)
+
+
+def _request(target, mode=MODE_DELEGATE, **kw):
+    base = dict(request_id="r", target_id=target, task="hi", source_id="host", source_name="Host",
+                root_session_id="sess", trace=("host",), depth=1, mode=mode)
+    base.update(kw)
+    return InvokeRequest(**base)
+
+
+@pytest.fixture
+def clean_transports():
+    set_transport(None)
+    yield
+    set_transport(None)
+    remove_transport("t-extra")
+
+
+def test_primary_alone_is_returned_unwrapped(clean_transports):
+    primary = _Stub("primary")
+    set_transport(primary)
+    assert get_transport() is primary
+
+
+def test_requests_route_to_the_transport_that_lists_the_peer(clean_transports):
+    primary = _Stub("primary", peers=["remote"])
+    extra = _Stub("extra", peers=["claude"])
+    set_transport(primary)
+    add_transport("t-extra", extra)
+    routed = get_transport()
+    assert routed.invoke(_request("claude")).content == "extra"
+    assert routed.invoke(_request("remote")).content == "primary"
+    # Nobody lists it: the primary answers, as it would alone.
+    assert routed.invoke(_request("unknown")).content == "primary"
+    assert set(routed.peers()) == {"remote", "claude"}
+    routed.register_peers([{"id": "learned"}])
+    assert primary.get_peer("learned") is not None
+    assert extra.get_peer("learned") is None
+
+
+def test_extra_without_primary_fails_unknown_ids(clean_transports):
+    add_transport("t-extra", _Stub("extra", peers=["claude"]))
+    routed = get_transport()
+    assert routed.get_peer("claude") is not None
+    result = routed.invoke(_request("nobody"))
+    assert not result.ok
+
+
+# ---------------------------------------------------------------------------
+# Config entries
+# ---------------------------------------------------------------------------
+
+def test_preset_falls_back_to_npx_when_adapter_not_installed(monkeypatch):
+    monkeypatch.setattr("agent.external.spec.shutil.which", lambda name: None)
+    spec = parse_spec({"id": "claude", "preset": "claude-code"})
+    assert spec.command == PRESETS["claude-code"]["fallback"]
+    assert spec.name == "Claude Code"
+    assert "~/.claude" in spec.writable
+
+
+def test_preset_prefers_installed_adapter(monkeypatch):
+    monkeypatch.setattr("agent.external.spec.shutil.which", lambda name: f"/usr/bin/{name}")
+    spec = parse_spec({"id": "codex", "preset": "codex"})
+    assert spec.command == ["codex-acp"]
+
+
+def test_custom_command_and_bad_entries():
+    spec = parse_spec({"id": "oc", "command": "opencode", "args": ["acp"], "timeout_seconds": 99999})
+    assert spec.command == ["opencode", "acp"]
+    assert spec.timeout_seconds == 4 * 3600
+    assert parse_spec({"id": "bad id!", "command": "x"}) is None
+    assert parse_spec({"id": "x", "preset": "nope"}) is None
+    assert parse_spec({"id": "x"}) is None
+    assert parse_spec({"id": "x", "command": "y", "enabled": False}) is None
+    specs = load_specs([{"id": "a", "command": "y"}, {"id": "a", "command": "z"}])
+    assert specs["a"].command == ["y"]
+
+
+def test_effective_mode_is_the_stricter_one():
+    spec = parse_spec({"id": "a", "command": "y"})
+    assert effective_mode(spec) == WORKSPACE_WRITE
+    assert effective_mode(spec, FULL_ACCESS) == WORKSPACE_WRITE
+    assert effective_mode(spec, READ_ONLY) == READ_ONLY
+    full = parse_spec({"id": "a", "command": "y", "permission_mode": "full-access"})
+    assert effective_mode(full, WORKSPACE_WRITE) == WORKSPACE_WRITE
+    assert effective_mode(full) == FULL_ACCESS
+
+
+# ---------------------------------------------------------------------------
+# Permission requests
+# ---------------------------------------------------------------------------
+
+def test_edits_inside_the_directory_only(tmp_path):
+    cwd = str(tmp_path / "proj")
+    os.makedirs(cwd)
+    inside = {"kind": "edit", "locations": [{"path": os.path.join(cwd, "a.py")}]}
+    outside = {"kind": "edit", "locations": [{"path": "/etc/hosts"}]}
+    relative = {"kind": "edit", "rawInput": {"file_path": "b.py"}}
+    assert permission.decide(WORKSPACE_WRITE, inside, cwd).allowed
+    assert permission.decide(WORKSPACE_WRITE, relative, cwd).allowed
+    assert not permission.decide(WORKSPACE_WRITE, outside, cwd).allowed
+    assert not permission.decide(READ_ONLY, inside, cwd).allowed
+    assert permission.decide(FULL_ACCESS, outside, cwd).allowed
+
+
+def test_protected_files_are_refused_inside_the_directory(tmp_path):
+    cwd = str(tmp_path)
+    secret = os.path.join(cwd, "config.json")
+    call = {"kind": "edit", "locations": [{"path": secret}]}
+    assert not permission.decide(WORKSPACE_WRITE, call, cwd, [secret]).allowed
+
+
+def test_commands_go_through_the_shell_policy(tmp_path):
+    cwd = str(tmp_path)
+    assert permission.decide(READ_ONLY, {"kind": "execute", "rawInput": {"command": "ls -la"}}, cwd).allowed
+    assert not permission.decide(READ_ONLY, {"kind": "execute", "rawInput": {"command": "rm -f x"}}, cwd).allowed
+    wrapped = {"kind": "execute", "rawInput": {"command": ["bash", "-lc", "rm -rf /usr/local/x"]}}
+    assert not permission.decide(WORKSPACE_WRITE, wrapped, cwd).allowed
+    local = {"kind": "execute", "rawInput": {"command": ["bash", "-lc", f"touch {cwd}/x"]}}
+    assert permission.decide(WORKSPACE_WRITE, local, cwd).allowed
+
+
+def test_unjudgeable_requests_need_full_access(tmp_path):
+    cwd = str(tmp_path)
+    for call in ({"kind": "switch_mode"}, {"kind": "other"}, {"kind": "edit"}, {"kind": "execute"}):
+        assert not permission.decide(WORKSPACE_WRITE, call, cwd).allowed
+    assert permission.decide(READ_ONLY, {"kind": "read"}, cwd).allowed
+
+
+def test_never_picks_always_allow():
+    options = [{"optionId": "a", "kind": "allow_always"}, {"optionId": "o", "kind": "allow_once"},
+               {"optionId": "r", "kind": "reject_once"}]
+    assert permission.pick_option(options, True) == "o"
+    assert permission.pick_option(options, False) == "r"
+    assert permission.pick_option([{"optionId": "a", "kind": "allow_always"}], True) is None
+
+
+# ---------------------------------------------------------------------------
+# Environment and prompt
+# ---------------------------------------------------------------------------
+
+def test_child_env_drops_own_credentials(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".cow").mkdir(parents=True)
+    (home / ".cow" / ".env").write_text("MY_TOOL_KEY=abcdefgh12345\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("MY_TOOL_KEY", "abcdefgh12345")
+    monkeypatch.setenv("ALIAS_OF_MODEL_KEY", "sk-config-secret-123")
+    monkeypatch.setenv("UNRELATED", "keep")
+    monkeypatch.setattr("config.conf", lambda: {"open_ai_api_key": "sk-config-secret-123"})
+    spec = parse_spec({"id": "a", "command": "y", "env": {
+        "EXTRA": "1", "HANDED_KEY": "${MY_TOOL_KEY}", "FROM_ENV": "${UNRELATED}", "MISSING": "${NOPE_X}",
+        "LITERAL": "a${MY_TOOL_KEY}"}})
+    env = child_env(spec)
+    assert "MY_TOOL_KEY" not in env
+    assert "ALIAS_OF_MODEL_KEY" not in env
+    assert env["UNRELATED"] == "keep"
+    assert env["EXTRA"] == "1"
+    # handed over on purpose, by reference
+    assert env["HANDED_KEY"] == "abcdefgh12345"
+    assert env["FROM_ENV"] == "keep"
+    assert "MISSING" not in env
+    assert env["LITERAL"] == "a${MY_TOOL_KEY}"
+
+
+class _FakeSession:
+    def __init__(self, prompts):
+        self.prompts = prompts
+
+
+def test_speak_prompt_sends_only_what_it_has_not_seen():
+    spec = parse_spec({"id": "claude", "command": "y", "name": "Claude"})
+    history = (
+        {"role": "user", "text": "old question"},
+        {"role": "assistant", "text": "my old answer", "agent_id": "claude"},
+        {"role": "user", "text": "newer"},
+        {"role": "assistant", "text": "host replied", "agent_id": "host"},
+    )
+    request = _request("claude", mode=MODE_SPEAK, task="fix it", history=history)
+    first = build_prompt(spec, request, _FakeSession(0))
+    assert "old question" in first and "fix it" in first
+    later = build_prompt(spec, request, _FakeSession(1))
+    assert "old question" not in later and "host replied" in later
+    delegated = build_prompt(spec, _request("claude", task="do X"), _FakeSession(0))
+    assert "Delegated by Agent 'Host'" in delegated and "do X" in delegated
+
+
+# ---------------------------------------------------------------------------
+# End to end against a fake ACP agent
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr("agent.security.sandbox.wrap", lambda *a, **k: None)
+    entries = [{"id": "fake", "name": "Fake", "command": [sys.executable, FAKE_AGENT], "cwd": str(work)}]
+    transport = ExternalAgentTransport(loader=lambda: load_specs(entries))
+    yield transport, work, entries
+    transport.pool.close_all()
+
+
+def test_delegated_turn_relays_steps_and_returns_the_reply(fake):
+    transport, work, _ = fake
+    events = []
+    result = transport.invoke(_request("fake", task=f"EDIT {work}/out.txt"), on_event=events.append)
+    assert result.ok, result.error
+    assert "done editing" in result.content
+    assert (work / "out.txt").read_text() == "edited"
+    kinds = [e["type"] for e in events]
+    assert kinds[0] == "tool_execution_start"
+    assert "tool_execution_end" in kinds and "message_update" in kinds
+    end = next(e for e in events if e["type"] == "tool_execution_end")["data"]
+    assert end["status"] == "success" and "edited" in end["result"]
+
+
+def test_session_is_reused_and_cleared(fake):
+    transport, _, _ = fake
+    assert "(prompt 1)" in transport.invoke(_request("fake")).content
+    assert "(prompt 2)" in transport.invoke(_request("fake")).content
+    assert len(transport.pool) == 1
+    assert transport.invoke(_request("fake", mode=MODE_CLEAR)).ok
+    assert len(transport.pool) == 0
+    assert "(prompt 1)" in transport.invoke(_request("fake")).content
+
+
+def test_refused_edit_is_reported_and_not_written(fake):
+    transport, work, _ = fake
+    target = "/etc/cow-external-test"
+    result = transport.invoke(_request("fake", task=f"EDIT {target}"))
+    assert result.ok
+    assert "edit was refused" in result.content
+    assert "Not allowed by the permission mode" in result.content
+    assert not os.path.exists(target)
+
+
+def test_caller_mode_narrows_the_agent(fake):
+    transport, work, _ = fake
+    result = transport.invoke(_request("fake", task=f"EDIT {work}/x.txt", permission_mode=READ_ONLY))
+    assert "edit was refused" in result.content
+    assert not (work / "x.txt").exists()
+
+
+def test_speak_turn_streams_chunks(fake):
+    transport, _, _ = fake
+    chunks = []
+    result = transport.invoke(_request("fake", mode=MODE_SPEAK, task="RUN ls"),
+                              on_event=lambda e: chunks.append(e["data"]))
+    assert result.ok
+    kinds = [c["chunk_type"] for c in chunks]
+    assert kinds[:2] == ["tool_start", "tool_end"]
+    assert kinds[-1] == "content"
+    assert chunks[-1]["segment_id"] == 1
+
+
+def test_cancel_stops_the_turn(fake):
+    transport, _, _ = fake
+    cancel = threading.Event()
+    threading.Timer(0.5, cancel.set).start()
+    started = time.monotonic()
+    result = transport.invoke(_request("fake", task="SLOW", cancel=cancel))
+    assert not result.ok and "cancelled" in result.error
+    assert time.monotonic() - started < 8
+    # The process survived the cancel and keeps its session.
+    assert "(prompt 2)" in transport.invoke(_request("fake")).content
+
+
+def test_timeout_reports_failure(fake):
+    transport, _, entries = fake
+    entries[0]["timeout_seconds"] = 1
+    result = transport.invoke(_request("fake", task="SLOW"))
+    assert not result.ok and "timed out" in result.error
+
+
+def test_missing_program_and_sign_in_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent.security.sandbox.wrap", lambda *a, **k: None)
+    missing = ExternalAgentTransport(loader=lambda: load_specs([
+        {"id": "m", "command": "definitely-not-installed-acp", "cwd": str(tmp_path)}]))
+    result = missing.invoke(_request("m"))
+    assert not result.ok and "not found" in result.error
+    auth = ExternalAgentTransport(loader=lambda: load_specs([
+        {"id": "a", "command": [sys.executable, FAKE_AGENT], "cwd": str(tmp_path),
+         "env": {"FAKE_ACP_AUTH": "1"}}]))
+    try:
+        result = auth.invoke(_request("a"))
+        assert not result.ok and "not signed in" in result.error
+    finally:
+        auth.pool.close_all()
+
+
+def test_sandbox_wraps_the_process_with_its_state_dirs(fake, monkeypatch):
+    transport, work, entries = fake
+    seen = {}
+
+    def wrap(argv, boundary, cwd=None, network=None):
+        seen.update(argv=argv, roots=boundary.write_roots(), mode=boundary.effective_permission_mode(),
+                    network=network)
+        return None
+
+    monkeypatch.setattr("agent.security.sandbox.wrap", wrap)
+    entries[0]["writable"] = ["~/.fake-agent"]
+    entries[0]["permission_mode"] = "read-only"
+    assert transport.invoke(_request("fake")).ok
+    assert seen["network"] is True
+    # read-only still lets it write its own state, and nothing else
+    assert seen["mode"] == WORKSPACE_WRITE
+    assert seen["roots"] == [os.path.expanduser("~/.fake-agent")]
+
+
+def _with_modes(entries, modes):
+    import dataclasses
+
+    def loader():
+        return {k: dataclasses.replace(s, modes=modes) for k, s in load_specs(entries).items()}
+
+    return loader
+
+
+_ASK = {"read-only": ["default"], "workspace-write": ["default"], "full-access": ["default"]}
+
+
+def test_agent_is_switched_to_a_mode_that_asks(fake):
+    _, work, entries = fake
+    entries[0]["env"] = {"FAKE_ACP_MODES": "ask"}
+    transport = ExternalAgentTransport(loader=_with_modes(entries, _ASK))
+    try:
+        assert "mode=default" in transport.invoke(_request("fake")).content
+    finally:
+        transport.pool.close_all()
+
+
+def test_refuses_to_start_without_an_asking_mode(fake):
+    _, work, entries = fake
+    entries[0]["env"] = {"FAKE_ACP_MODES": "auto"}
+    transport = ExternalAgentTransport(loader=_with_modes(entries, _ASK))
+    try:
+        result = transport.invoke(_request("fake"))
+        assert not result.ok and "asks for permission" in result.error
+        # full-access does not need the agent to ask
+        entries[0]["permission_mode"] = "full-access"
+        assert "mode=auto" in transport.invoke(_request("fake")).content
+    finally:
+        transport.pool.close_all()
+
+
+def test_explicit_mode_wins(fake):
+    transport, _, entries = fake
+    entries[0]["env"] = {"FAKE_ACP_MODES": "ask"}
+    entries[0]["mode"] = "default"
+    assert "mode=default" in transport.invoke(_request("fake")).content
+
+
+def test_idle_sessions_are_reaped(fake):
+    transport, _, _ = fake
+    assert transport.invoke(_request("fake")).ok
+    transport.pool.reap(now=time.monotonic() + 10 ** 6)
+    assert len(transport.pool) == 0

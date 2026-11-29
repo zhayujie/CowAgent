@@ -385,6 +385,15 @@ available_setting = {
         "timeout_seconds": 600,       # budget for one delegated run (range 0.01-3600)
         "max_message_chars": 8000,    # size limit for one delegated task
     },
+    # Agents run as separate programs speaking the Agent Client Protocol over
+    # stdio (Claude Code, Codex, Gemini CLI, OpenCode, or any command). Each
+    # entry joins team conversations as a teammate. Example:
+    # [{"id": "claude", "preset": "claude-code", "cwd": "~/code/app",
+    #   "permission_mode": "workspace-write"}]
+    # Fields: id, name, description, preset | command + args, cwd, env,
+    # permission_mode (ceiling, default workspace-write), timeout_seconds,
+    # writable (extra paths the process may write under the sandbox), enabled.
+    "external_agents": [],
     "enable_thinking": False,  # Enable deep-thinking mode for thinking-capable models
     "reasoning_effort": "high",  # Provider-native reasoning depth; allowed values depend on the active provider/model
     "reasoning_effort_by_model": {},  # Per-model effort intent: {"<provider>:<model>": "<value>"}; overrides the global key per model
