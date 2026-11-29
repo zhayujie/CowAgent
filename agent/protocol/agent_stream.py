@@ -147,6 +147,14 @@ _IMAGE_ATTACHED = (
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
 
 
+def _ui_language() -> str:
+    try:
+        from common import i18n
+        return i18n.get_language()
+    except Exception:
+        return "zh"
+
+
 def _user_text(content) -> str:
     """Text of a user message, skipping tool results."""
     if isinstance(content, str):
@@ -2834,7 +2842,12 @@ class AgentStreamExecutor:
             from agent.security import external_content
 
             if external_content.should_mark((self.tools or {}).get(tool_name)):
-                return external_content.wrap(content, tool_name)
+                run_msg = getattr(self, "run_user_message", None) or {}
+                return external_content.wrap(
+                    content, tool_name,
+                    request=_user_text(run_msg.get("content")),
+                    language=_ui_language(),
+                )
         except Exception as e:
             logger.warning(f"[Security] External content marking skipped for {tool_name}: {e}")
         return content

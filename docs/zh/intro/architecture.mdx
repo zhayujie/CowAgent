@@ -101,7 +101,7 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 }
 ```
 
-- **`mark_external_content`**：读取外部世界的工具（`web_fetch`、`web_search`、`browser`、MCP 工具）返回的内容，会放在两个带随机 id 的标记之间再交给模型，系统提示词同时说明标记内是数据而不是指令。网页或工具返回中藏的指令因此更难被执行；它降低风险，但不能完全消除。
+- **`mark_external_content`**：读取外部世界的工具（`web_fetch`、`web_search`、`browser`、MCP 工具）返回的内容，会放在两个带随机 id 的标记之间再交给模型，系统提示词同时说明标记内是数据而不是指令。每段标记后附一行本轮用户请求的复述，避免较长的工具返回把模型带离原任务。网页或工具返回中藏的指令因此更难被执行；它降低风险，但不能完全消除。
 - **`sandbox`**：在 `read-only` 和 `workspace-write` 会话中，shell 命令运行在操作系统沙箱里，由系统对命令及其启动的所有进程强制执行同样的写入边界：只能写可写目录和临时目录，配置、凭据、MCP 与会话设置即使位于可写目录内也不能改。读取不受限制，`full-access` 会话不启用沙箱。macOS 使用 Seatbelt，Linux 使用 bubblewrap（`bwrap`，需通过系统包管理器安装）。Windows 或无法启动沙箱的环境（例如不支持 user namespace 的容器）中，命令照常执行，原因写入日志。
 - **`sandbox_network`**：设为 `false` 时，沙箱内的命令也不能访问外网。
 
