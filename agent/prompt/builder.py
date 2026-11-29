@@ -168,6 +168,16 @@ def build_agent_system_prompt(
         except Exception as e:
             logger.debug(f"Permission prompt section skipped: {e}")
 
+    # 4.6 External content. Only when the user turned marking on and a tool
+    # that reads the outside world is offered; otherwise nothing is added.
+    if tools:
+        try:
+            from agent.security import external_content
+
+            sections.extend(external_content.prompt_section(tools, language))
+        except Exception as e:
+            logger.debug(f"External content prompt section skipped: {e}")
+
     # 5. User identity (if present)
     if user_identity:
         sections.extend(_build_user_identity_section(user_identity, language))

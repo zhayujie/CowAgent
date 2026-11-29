@@ -311,11 +311,14 @@ SAFETY:
                 if self.windows_shell == "cmd" and command and not command.strip().lower().startswith("chcp"):
                     command = f"chcp 65001 >nul 2>&1 & {command}"
 
+            sandboxed = self._sandboxed(command)
+
             if run_in_background:
                 # Ownership of temp_script_path passes to the registry - the
                 # process is still reading it, so it can only go once the job does.
                 try:
-                    job_id = background.start(command, self.cwd, env, temp_script_path)
+                    extra = {"argv": sandboxed} if sandboxed else {}
+                    job_id = background.start(command, self.cwd, env, temp_script_path, **extra)
                 except Exception:
                     # The registry owns the spill only after a successful start.
                     if temp_script_path:
@@ -336,7 +339,7 @@ SAFETY:
             files_before = self._snapshot_files(user_command)
             try:
                 result = self._run_streaming(
-                    command,
+                    sandboxed or command,
                     timeout,
                     env,
                     dotenv_vars,
@@ -362,7 +365,7 @@ SAFETY:
                     if len(parts) > 0:
                         logger.info(f"[Bash] Retrying with argument list: {parts[:3]}...")
                         raw = subprocess.run(
-                            parts,
+                            self._sandboxed(parts) or parts,
                             cwd=self.cwd,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE,
@@ -455,6 +458,12 @@ SAFETY:
                         if self._IS_WIN and self.windows_shell == "pwsh" else self._windows_failure_hint(user_command))
                 if hint:
                     output_text += f"\n\n{hint}"
+                if sandboxed and re.search(r"Operation not permitted|Read-only file system", output):
+                    output_text += (
+                        "\n\nThis command ran in the OS sandbox of the session's permission mode, which blocks "
+                        "writes outside the writable directories and to protected files. Do not try to work "
+                        "around it; tell the user what was blocked and that a wider permission mode is needed."
+                    )
                 return ToolResult.fail({
                     "output": output_text,
                     "exit_code": result.returncode,
@@ -480,6 +489,19 @@ SAFETY:
             return ToolResult.fail(f"Error: Command timed out after {timeout} seconds")
         except Exception as e:
             return ToolResult.fail(f"Error executing command: {str(e)}")
+
+    def _sandboxed(self, command):
+        """``command`` wrapped in the OS sandbox when the user turned it on,
+        else None to run it as before. Never stops a command from running."""
+        if self._IS_WIN:
+            return None
+        try:
+            from agent.security import sandbox
+
+            return sandbox.wrap(command, getattr(self, "context", None), cwd=self.cwd)
+        except Exception as e:
+            logger.warning(f"[Bash] sandbox skipped: {e}")
+            return None
 
     def _snapshot_files(self, command: str) -> dict:
         if not self.cwd:

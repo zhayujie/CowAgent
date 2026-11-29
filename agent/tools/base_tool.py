@@ -106,6 +106,11 @@ class BaseTool:
     # only for work that is independent by construction and slow enough that
     # queueing it is the dominant cost.
     parallel_safe: bool = False
+    # Whether results carry text written by a third party (web pages, search
+    # results, remote services) rather than by the user or this machine. Such
+    # results can be marked as data before the model reads them; see
+    # agent.security.external_content.
+    external_content: bool = False
 
     def renders_own_cards(self, arguments: dict) -> bool:
         """Whether this call reports itself, so the caller should stay quiet.

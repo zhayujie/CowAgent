@@ -306,6 +306,7 @@ class WebFetch(BaseTool):
     """Tool for fetching web pages and remote document files"""
 
     name: str = "web_fetch"
+    external_content: bool = True
     description: str = (
         "Fetch content from a http/https URL. For web pages, extracts readable text. "
         "For document files (PDF, Word, TXT, Markdown, Excel, PPT), downloads and parses the file content. "
