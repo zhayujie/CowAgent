@@ -342,8 +342,14 @@ available_setting = {
     # mark_external_content: results of tools that read the outside world (web
     # pages, search results, browser, MCP servers) reach the model inside a
     # boundary that marks them as data, not instructions.
+    # sandbox: in read-only and workspace-write sessions, shell commands run in
+    # an OS sandbox (macOS Seatbelt, Linux bubblewrap) that enforces the same
+    # write boundary. Where no sandbox is available commands run as before and
+    # the reason is logged. sandbox_network: false also blocks outbound network.
     "agent_security": {
         "mark_external_content": False,
+        "sandbox": False,
+        "sandbox_network": True,
     },
     # In-process sub agents: the Agent hands a self-contained task to a
     # short-lived worker with its own context, and gets back only the result.
