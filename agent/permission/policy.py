@@ -573,10 +573,16 @@ def _real(path: str, cwd: Optional[str]) -> str:
     return os.path.realpath(os.path.join(cwd or os.getcwd(), expanded))
 
 
+def _temp_roots() -> List[str]:
+    # The same temp dirs the shell sandbox leaves writable: on macOS the
+    # per-user temp dir is not /tmp, yet scripts write to /tmp all the time.
+    return [tempfile.gettempdir()] + (["/tmp"] if os.name != "nt" else [])
+
+
 def _normalize_roots(roots: Optional[Iterable[str]], cwd: Optional[str]) -> List[str]:
     """Absolute, de-duplicated write roots, always including cwd and temp."""
     out: List[str] = []
-    for root in list(roots or []) + [cwd, tempfile.gettempdir()]:
+    for root in list(roots or []) + [cwd] + _temp_roots():
         if not root:
             continue
         try:
