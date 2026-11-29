@@ -276,6 +276,23 @@ class TaskStore:
                 conn.close()
         return [self._task_row(r) for r in rows]
 
+    def list_schedule_runs(self, since: float, until: float, limit: int = 5000) -> List[Dict[str, Any]]:
+        """Tasks the scheduler started that overlap ``[since, until)``: created
+        in it, or created earlier and still going or finished within it."""
+        sql = (
+            "SELECT * FROM tasks WHERE source = ? AND created_at < ? "
+            "AND (created_at >= ? OR finished_at = 0 OR finished_at >= ?) "
+            "ORDER BY created_at LIMIT ?"
+        )
+        params = (SOURCE_SCHEDULE, float(until), float(since), float(since), max(1, int(limit)))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            finally:
+                conn.close()
+        return [self._task_row(r) for r in rows]
+
     def count_tasks(
         self,
         statuses: Optional[Iterable[str]] = None,

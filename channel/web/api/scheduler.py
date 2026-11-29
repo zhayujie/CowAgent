@@ -272,6 +272,69 @@ def _mark_board_tasks(runs):
             run["background_task_exists"] = int(run.get("background_task_id") or 0) in alive
         except (TypeError, ValueError):
             run["background_task_exists"] = False
+
+
+class SchedulerCalendarHandler:
+    """Scheduled tasks over a span of days, each slot with what became of it.
+
+    ``bounds`` lists the client's local midnights, comma-separated epoch
+    seconds, so days split where the user's calendar does (at most 14 days).
+    """
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.tools.scheduler.calendar import (
+                build_calendar, executions_from_board, executions_from_runs,
+            )
+            from agent.tools.scheduler.integration import effective_task_agent_id
+
+            params = web.input(bounds='')
+            try:
+                bounds = [float(x) for x in str(params.bounds).split(',') if x.strip()]
+            except ValueError:
+                bounds = []
+            if not 2 <= len(bounds) <= 15 or any(b >= a for a, b in zip(bounds[1:], bounds)):
+                return json.dumps({"status": "error", "message": "bounds must be 2 to 15 ascending epoch seconds"})
+            start, end = bounds[0], bounds[-1]
+
+            store = _global_task_store()
+            schedules = store.list_tasks() if store is not None else []
+            for task in schedules:
+                task["agent_id"] = effective_task_agent_id(task) or task.get("agent_id") or ""
+
+            board = []
+            try:
+                from agent.task.settings import is_enabled
+                if is_enabled():
+                    from agent.task import store as st
+                    board = st.get_task_store().list_schedule_runs(start, end)
+            except Exception as e:
+                logger.debug(f"[WebChannel] Calendar without board tasks: {e}")
+
+            runs = []
+            from agent.memory import get_conversation_store
+            conv = get_conversation_store()
+            if conv is not None:
+                runs = conv.list_runs(task_source="scheduler", since=int(start) - 1, until=end, limit=5000)
+                for run in runs:
+                    extras = run.pop("extras", {}) or {}
+                    for key in ("task_name", "action_type", "channel_type", "instance_id",
+                                "trigger", "output_preview", "background_task_id"):
+                        run[key] = extras.get(key, "" if key != "background_task_id" else None)
+                _mark_board_tasks(runs)
+
+            executions = executions_from_board(board)
+            executions += executions_from_runs(runs, {t["id"] for t in board})
+            result = build_calendar(schedules, executions, bounds, time.time())
+            return json.dumps({"status": "success", "schedules": schedules, "now": time.time(), **result},
+                              ensure_ascii=False)
+        except Exception as e:
+            logger.error(f"[WebChannel] Scheduler calendar error: {e}")
+            return json.dumps({"status": "error", "message": str(e)})
+
+
 class SchedulerRunDetailHandler:
     """One execution's full detail for the history detail dialog.
 
