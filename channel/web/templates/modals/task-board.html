@@ -1,0 +1,135 @@
+    <!-- Background task: create -->
+    <div id="board-task-modal-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-xl mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="p-6">
+                <div class="flex items-center gap-3 mb-5">
+                    <div class="w-10 h-10 rounded-xl bg-primary-50 dark:bg-primary-900/20 flex items-center justify-center flex-shrink-0">
+                        <i class="fas fa-paper-plane text-primary-500"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <h3 class="font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="board_create_title">新建后台任务</h3>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5" data-i18n="board_create_desc">交给 Agent 在后台完成，做完通知你</p>
+                    </div>
+                    <button class="board-modal-close text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer text-xl leading-none px-1 flex-shrink-0">&times;</button>
+                </div>
+                <div class="space-y-4">
+                    <div>
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                            <span><span data-i18n="board_field_prompt">任务内容</span><span class="text-red-500 ml-0.5">*</span></span>
+                            <span class="cfg-tip" data-tip-key="board_prompt_hint" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                        </label>
+                        <textarea id="board-task-prompt" rows="5"
+                                  class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                         bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
+                                         focus:outline-none focus:border-primary-500 transition-colors resize-y"
+                                  data-i18n-placeholder="board_prompt_placeholder"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_title">标题</label>
+                        <input id="board-task-title" type="text" maxlength="60"
+                               class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                      bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
+                                      focus:outline-none focus:border-primary-500 transition-colors"
+                               data-i18n-placeholder="board_title_placeholder">
+                    </div>
+                    <div id="board-task-agent-wrap" class="hidden">
+                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_agent">执行的 Agent</label>
+                        <div id="board-task-agent" class="cfg-dropdown cfg-dropdown-avatar" tabindex="0">
+                            <div class="cfg-dropdown-selected">
+                                <span class="cfg-dropdown-face"></span>
+                                <span class="cfg-dropdown-text">--</span>
+                                <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                            </div>
+                            <div class="cfg-dropdown-menu"></div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                            <span data-i18n="board_field_target">通知到</span>
+                            <span class="cfg-tip" data-tip-key="board_target_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                            <button type="button" id="board-task-target-refresh" class="ml-auto text-slate-400 hover:text-primary-500 cursor-pointer transition-colors"
+                                    data-tip-key="board_target_refresh">
+                                <i class="fas fa-rotate-right text-xs"></i>
+                            </button>
+                        </label>
+                        <div id="board-task-target"></div>
+                    </div>
+                    <div>
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                            <span data-i18n="board_field_checkpoints">审批点</span>
+                            <span class="cfg-tip" data-tip-key="board_checkpoints_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                        </label>
+                        <div id="board-task-checkpoints"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5 rounded-b-2xl">
+                <span id="board-task-status" class="flex-1 text-xs text-red-500"></span>
+                <button class="board-modal-close px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10
+                               text-slate-600 dark:text-slate-300 text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5
+                               cursor-pointer transition-colors duration-150" data-i18n="cancel">取消</button>
+                <button id="board-task-submit"
+                        class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium
+                               cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                        data-i18n="board_submit">开始执行</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Background task: every task, filtered -->
+    <div id="board-history-modal-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-3xl mx-4 h-[80vh] flex flex-col">
+            <div class="flex items-center gap-3 px-6 pt-6 pb-4">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-white/10 flex items-center justify-center flex-shrink-0">
+                    <i class="fas fa-list-check text-slate-500 dark:text-slate-400"></i>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <h3 class="font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="board_all_tasks">全部任务</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5" data-i18n="board_history_desc">所有后台任务，按状态和来源筛选</p>
+                </div>
+                <button class="board-modal-close text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer text-xl leading-none px-1 flex-shrink-0">&times;</button>
+            </div>
+            <div class="flex items-center gap-3 flex-wrap px-6 pb-3">
+                <div id="board-history-state" class="board-seg"></div>
+                <div id="board-history-source" class="board-seg"></div>
+                <span id="board-history-count" class="ml-auto text-xs text-slate-400"></span>
+            </div>
+            <div id="board-history-list" class="px-6 pb-6 overflow-y-auto flex-1 min-h-0"></div>
+        </div>
+    </div>
+
+    <!-- Approval: reject with a note -->
+    <div id="approval-decide-modal-overlay" class="fixed inset-0 bg-black/50 z-[110] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="p-6">
+                <div class="flex items-center gap-3 mb-4">
+                    <div class="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-red-50 dark:bg-red-900/20">
+                        <i class="fas fa-reply text-red-500"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <h3 class="font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="approval_reject_title">驳回这个操作</h3>
+                        <p id="approval-decide-sub" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate"></p>
+                    </div>
+                    <button class="board-modal-close text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer text-xl leading-none px-1 flex-shrink-0">&times;</button>
+                </div>
+                <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="approval_reject_note">告诉它为什么</label>
+                <textarea id="approval-decide-note" rows="3" data-i18n-placeholder="approval_reject_placeholder"
+                          class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                 bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
+                                 focus:outline-none focus:border-primary-500 transition-colors resize-y"></textarea>
+                <p id="approval-decide-error" class="text-xs text-red-500 mt-2 hidden"></p>
+            </div>
+            <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5 rounded-b-2xl">
+                <button class="board-modal-close px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10
+                               text-slate-600 dark:text-slate-300 text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5
+                               cursor-pointer transition-colors duration-150" data-i18n="cancel">取消</button>
+                <button id="approval-decide-submit"
+                        class="px-4 py-2 rounded-lg bg-red-500 hover:bg-red-600 text-white text-sm font-medium cursor-pointer transition-colors duration-150
+                               disabled:opacity-50 disabled:cursor-not-allowed" data-i18n="approval_reject">驳回</button>
+            </div>
+        </div>
+    </div>
+

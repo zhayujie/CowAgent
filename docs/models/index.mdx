@@ -1,0 +1,39 @@
+---
+title: Models Overview
+description: "Model providers CowAgent supports and what each can do: text, vision, image generation, speech and embeddings across OpenAI, Claude, Gemini, DeepSeek, Qwen, Doubao, Kimi, GLM, MiniMax and more."
+---
+
+CowAgent supports a wide range of mainstream large language models. Model interfaces live under the project's `models/` directory. Beyond text chat, several providers also provide vision understanding, image generation, speech-to-text, text-to-speech, and embeddings — all of which can be invoked on demand in the Agent flow.
+
+## Capability Matrix
+
+A snapshot of each provider's capabilities. "Text" refers to the main chat model; the remaining columns show which Agent capabilities the provider can power.
+
+| Provider | Representative Models | Text | Vision | Image Gen | STT | TTS | Embedding |
+| --- | --- | :-: | :-: | :-: | :-: | :-: | :-: |
+| [DeepSeek](/models/deepseek) | deepseek-flash (V4.1) / pro | ✅ | ✅ | | ✅ | ✅ | |
+| [Claude](/models/claude) | claude-opus-5-5 / sonnet-5-5 | ✅ | ✅ | | | | |
+| [OpenAI](/models/openai) | gpt-6.2 / gpt-6.1 series | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Gemini](/models/gemini) | gemini-4-neon | ✅ | ✅ | ✅ | | | |
+| [MiniMax](/models/minimax) | MiniMax-M3.1-Flash / M3 | ✅ | ✅ | ✅ | | ✅ | |
+| [GLM](/models/glm) | glm-5.3-flash, glm-5v-turbo | ✅ | ✅ | | ✅ | | ✅ |
+| [Qwen](/models/qwen) | qwen3.8-flash | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Kimi](/models/kimi) | kimi-k3.1-pro / kimi-k3 | ✅ | ✅ | | | | |
+| [Doubao](/models/doubao) | doubao-seed-2.1 series | ✅ | ✅ | ✅ | | | ✅ |
+| [ERNIE](/models/qianfan) | ernie-5.1 | ✅ | ✅ | | | | |
+| [MiMo](/models/mimo) | mimo-v2.6-pro / v2.6-flash | ✅ | ✅ | | ✅ | ✅ | |
+| [CowAgent](/models/cowagent) | GPT / Claude / Gemini and more with one key | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [LinkAI](/models/linkai) | Models via the LinkAI platform | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Custom](/models/custom) | Local models / third-party proxies | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+<Tip>
+  Every capability in the Web console (Vision / Image / STT / TTS / Embedding / Web Search) can be configured independently with its own provider and model — there is no forced binding between them.
+</Tip>
+
+## How to Configure
+
+**Option 1 (recommended):** Manage models and capabilities online via the [Web console](/channels/web), with no need to edit the configuration file:
+
+<img width="900" src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/web-console-models-config.png" />
+
+**Option 2:** Edit `config.json` manually and fill in the model name and API key for the selected provider. Every model also supports OpenAI-compatible access — just set `bot_type` to `openai` and configure `open_ai_api_base` and `open_ai_api_key`.

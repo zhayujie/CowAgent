@@ -1,0 +1,949 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "CowAgent",
+  "description": "CowAgent - AI Super Assistant powered by LLMs, with autonomous task planning, long-term memory, skills system, and multi-channel deployment.",
+  "theme": "mint",
+  "appearance": {
+    "default": "light"
+  },
+  "colors": {
+    "primary": "#35A85B",
+    "light": "#4ABE6E",
+    "dark": "#228547"
+  },
+  "logo": {
+    "light": "/images/logo.jpg",
+    "dark": "/images/logo.jpg"
+  },
+  "favicon": "/images/favicon.ico",
+  "navbar": {
+    "links": [
+      {
+        "label": "Website",
+        "href": "https://cowagent.ai/?utm_source=docs"
+      },
+      {
+        "label": "Download",
+        "href": "https://cowagent.ai/download/"
+      },
+      {
+        "label": "Blog",
+        "href": "https://cowagent.ai/blog/"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/zhayujie/CowAgent"
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/zhayujie/CowAgent"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/en/:slug*",
+      "destination": "/:slug*",
+      "permanent": true
+    },
+    {
+      "source": "/guide/desktop-themes",
+      "destination": "/extensions/custom-theme",
+      "permanent": true
+    },
+    {
+      "source": "/zh/guide/desktop-themes",
+      "destination": "/zh/extensions/custom-theme",
+      "permanent": true
+    },
+    {
+      "source": "/ja/guide/desktop-themes",
+      "destination": "/ja/extensions/custom-theme",
+      "permanent": true
+    }
+  ],
+  "navigation": {
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "navbar": {
+          "links": [
+            {
+              "label": "Website",
+              "href": "https://cowagent.ai/?utm_source=docs"
+            },
+            {
+              "label": "Download",
+              "href": "https://cowagent.ai/download/"
+            },
+            {
+              "label": "Blog",
+              "href": "https://cowagent.ai/blog/"
+            },
+            {
+              "label": "GitHub",
+              "href": "https://github.com/zhayujie/CowAgent"
+            }
+          ]
+        },
+        "tabs": [
+          {
+            "tab": "Introduction",
+            "groups": [
+              {
+                "group": "Overview",
+                "pages": [
+                  "intro/index",
+                  "intro/architecture",
+                  "intro/features"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Get Started",
+            "groups": [
+              {
+                "group": "Getting Started",
+                "pages": [
+                  "guide/index",
+                  "guide/quick-start",
+                  "guide/desktop",
+                  "guide/mobile",
+                  "guide/cloud"
+                ]
+              },
+              {
+                "group": "Deploy & Manage",
+                "pages": [
+                  "guide/devices",
+                  "guide/manual-install",
+                  "guide/upgrade"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Models",
+            "groups": [
+              {
+                "group": "Model Configuration",
+                "pages": [
+                  "models/index",
+                  "models/deepseek",
+                  "models/claude",
+                  "models/gemini",
+                  "models/openai",
+                  "models/minimax",
+                  "models/glm",
+                  "models/qwen",
+                  "models/doubao",
+                  "models/kimi",
+                  "models/qianfan",
+                  "models/mimo",
+                  "models/cowagent",
+                  "models/linkai",
+                  "models/coding-plan",
+                  "models/custom"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Tools",
+            "groups": [
+              {
+                "group": "Tools System",
+                "pages": [
+                  "tools/index"
+                ]
+              },
+              {
+                "group": "Built-in Tools",
+                "pages": [
+                  "tools/read",
+                  "tools/write",
+                  "tools/edit",
+                  "tools/ls",
+                  "tools/search-files",
+                  "tools/bash",
+                  "tools/send",
+                  "tools/memory",
+                  "tools/env-config",
+                  "tools/web-fetch",
+                  "tools/scheduler",
+                  "tools/delegate",
+                  "tools/subagent"
+                ]
+              },
+              {
+                "group": "Optional Tools",
+                "pages": [
+                  "tools/web-search",
+                  "tools/vision",
+                  "tools/browser"
+                ]
+              },
+              {
+                "group": "MCP Tools",
+                "pages": [
+                  "tools/mcp"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Skills",
+            "groups": [
+              {
+                "group": "Skills System",
+                "pages": [
+                  "skills/index",
+                  "skills/install",
+                  "skills/create",
+                  "skills/hub"
+                ]
+              },
+              {
+                "group": "Built-in Skills",
+                "pages": [
+                  "skills/skill-creator",
+                  "skills/knowledge-wiki",
+                  "skills/image-generation"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Memory",
+            "groups": [
+              {
+                "group": "Memory System",
+                "pages": [
+                  "memory/index",
+                  "memory/context",
+                  "memory/deep-dream",
+                  "memory/self-evolution"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Knowledge",
+            "groups": [
+              {
+                "group": "Knowledge Base",
+                "pages": [
+                  "knowledge/index"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Channels",
+            "groups": [
+              {
+                "group": "Platforms",
+                "pages": [
+                  "channels/index",
+                  "channels/web",
+                  "channels/telegram",
+                  "channels/slack",
+                  "channels/discord",
+                  "channels/weixin",
+                  "channels/feishu",
+                  "channels/dingtalk",
+                  "channels/wecom-bot",
+                  "channels/qq",
+                  "channels/wecom",
+                  "channels/wechat-kf",
+                  "channels/wechatmp"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "CLI",
+            "groups": [
+              {
+                "group": "Command System",
+                "pages": [
+                  "cli/index",
+                  "cli/process",
+                  "cli/skill",
+                  "cli/memory-knowledge",
+                  "cli/backup",
+                  "cli/general"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Multi-Agent",
+            "groups": [
+              {
+                "group": "Multi-Agent System",
+                "pages": [
+                  "multi-agent/team",
+                  "multi-agent/subagent"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Extensions",
+            "groups": [
+              {
+                "group": "API",
+                "pages": [
+                  "extensions/chat-api"
+                ]
+              },
+              {
+                "group": "Sharing",
+                "pages": [
+                  "extensions/guest-share"
+                ]
+              },
+              {
+                "group": "Customization",
+                "pages": [
+                  "extensions/custom-menu",
+                  "extensions/custom-theme"
+                ]
+              },
+              {
+                "group": "Third-party Integrations",
+                "pages": [
+                  "extensions/agent-mail"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Releases",
+            "groups": [
+              {
+                "group": "Release Notes",
+                "pages": [
+                  "releases/overview",
+                  "releases/v2.3.0",
+                  "releases/v2.2.2",
+                  "releases/v2.2.1",
+                  "releases/v2.2.0",
+                  "releases/v2.1.9",
+                  "releases/v2.1.8",
+                  "releases/v2.1.7",
+                  "releases/v2.1.6",
+                  "releases/v2.1.5",
+                  "releases/v2.1.4",
+                  "releases/v2.1.3",
+                  "releases/v2.1.2",
+                  "releases/v2.1.1",
+                  "releases/v2.1.0",
+                  "releases/v2.0.9",
+                  "releases/v2.0.8",
+                  "releases/v2.0.7",
+                  "releases/v2.0.6",
+                  "releases/v2.0.5",
+                  "releases/v2.0.4",
+                  "releases/v2.0.3",
+                  "releases/v2.0.2",
+                  "releases/v2.0.1",
+                  "releases/v2.0.0"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "language": "zh",
+        "navbar": {
+          "links": [
+            {
+              "label": "官网",
+              "href": "https://cowagent.cn/?utm_source=docs"
+            },
+            {
+              "label": "下载",
+              "href": "https://cowagent.cn/zh/download/"
+            },
+            {
+              "label": "博客",
+              "href": "https://cowagent.cn/zh/blog/"
+            },
+            {
+              "label": "GitHub",
+              "href": "https://github.com/zhayujie/CowAgent"
+            }
+          ]
+        },
+        "tabs": [
+          {
+            "tab": "项目介绍",
+            "groups": [
+              {
+                "group": "概览",
+                "pages": [
+                  "zh/intro/index",
+                  "zh/intro/architecture",
+                  "zh/intro/features"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "快速开始",
+            "groups": [
+              {
+                "group": "开始使用",
+                "pages": [
+                  "zh/guide/index",
+                  "zh/guide/quick-start",
+                  "zh/guide/desktop",
+                  "zh/guide/mobile",
+                  "zh/guide/cloud"
+                ]
+              },
+              {
+                "group": "部署与管理",
+                "pages": [
+                  "zh/guide/devices",
+                  "zh/guide/manual-install",
+                  "zh/guide/upgrade"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "模型",
+            "groups": [
+              {
+                "group": "模型配置",
+                "pages": [
+                  "zh/models/index",
+                  "zh/models/deepseek",
+                  "zh/models/minimax",
+                  "zh/models/claude",
+                  "zh/models/gemini",
+                  "zh/models/openai",
+                  "zh/models/glm",
+                  "zh/models/qwen",
+                  "zh/models/doubao",
+                  "zh/models/kimi",
+                  "zh/models/qianfan",
+                  "zh/models/mimo",
+                  "zh/models/cowagent",
+                  "zh/models/linkai",
+                  "zh/models/coding-plan",
+                  "zh/models/custom"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "工具",
+            "groups": [
+              {
+                "group": "工具系统",
+                "pages": [
+                  "zh/tools/index"
+                ]
+              },
+              {
+                "group": "内置工具",
+                "pages": [
+                  "zh/tools/read",
+                  "zh/tools/write",
+                  "zh/tools/edit",
+                  "zh/tools/ls",
+                  "zh/tools/search-files",
+                  "zh/tools/bash",
+                  "zh/tools/send",
+                  "zh/tools/memory",
+                  "zh/tools/env-config",
+                  "zh/tools/web-fetch",
+                  "zh/tools/scheduler",
+                  "zh/tools/delegate",
+                  "zh/tools/subagent"
+                ]
+              },
+              {
+                "group": "可选工具",
+                "pages": [
+                  "zh/tools/web-search",
+                  "zh/tools/vision",
+                  "zh/tools/browser"
+                ]
+              },
+              {
+                "group": "MCP 工具",
+                "pages": [
+                  "zh/tools/mcp"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "技能",
+            "groups": [
+              {
+                "group": "技能系统",
+                "pages": [
+                  "zh/skills/index",
+                  "zh/skills/install",
+                  "zh/skills/create",
+                  "zh/skills/hub"
+                ]
+              },
+              {
+                "group": "内置技能",
+                "pages": [
+                  "zh/skills/skill-creator",
+                  "zh/skills/knowledge-wiki",
+                  "zh/skills/image-generation"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "记忆",
+            "groups": [
+              {
+                "group": "记忆系统",
+                "pages": [
+                  "zh/memory/index",
+                  "zh/memory/context",
+                  "zh/memory/deep-dream",
+                  "zh/memory/self-evolution"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "知识",
+            "groups": [
+              {
+                "group": "知识库",
+                "pages": [
+                  "zh/knowledge/index"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "通道",
+            "groups": [
+              {
+                "group": "接入渠道",
+                "pages": [
+                  "zh/channels/index",
+                  "zh/channels/web",
+                  "zh/channels/weixin",
+                  "zh/channels/feishu",
+                  "zh/channels/dingtalk",
+                  "zh/channels/wecom-bot",
+                  "zh/channels/qq",
+                  "zh/channels/wecom",
+                  "zh/channels/wechat-kf",
+                  "zh/channels/wechatmp",
+                  "zh/channels/telegram",
+                  "zh/channels/slack",
+                  "zh/channels/discord"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "命令",
+            "groups": [
+              {
+                "group": "命令系统",
+                "pages": [
+                  "zh/cli/index",
+                  "zh/cli/process",
+                  "zh/cli/skill",
+                  "zh/cli/memory-knowledge",
+                  "zh/cli/backup",
+                  "zh/cli/general"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "多 Agent",
+            "groups": [
+              {
+                "group": "多 Agent 系统",
+                "pages": [
+                  "zh/multi-agent/team",
+                  "zh/multi-agent/subagent"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "扩展",
+            "groups": [
+              {
+                "group": "开放接口",
+                "pages": [
+                  "zh/extensions/chat-api"
+                ]
+              },
+              {
+                "group": "对外分享",
+                "pages": [
+                  "zh/extensions/guest-share"
+                ]
+              },
+              {
+                "group": "界面定制",
+                "pages": [
+                  "zh/extensions/custom-menu",
+                  "zh/extensions/custom-theme"
+                ]
+              },
+              {
+                "group": "三方集成",
+                "pages": [
+                  "zh/extensions/agent-mail"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "版本",
+            "groups": [
+              {
+                "group": "发布记录",
+                "pages": [
+                  "zh/releases/overview",
+                  "zh/releases/v2.3.0",
+                  "zh/releases/v2.2.2",
+                  "zh/releases/v2.2.1",
+                  "zh/releases/v2.2.0",
+                  "zh/releases/v2.1.9",
+                  "zh/releases/v2.1.8",
+                  "zh/releases/v2.1.7",
+                  "zh/releases/v2.1.6",
+                  "zh/releases/v2.1.5",
+                  "zh/releases/v2.1.4",
+                  "zh/releases/v2.1.3",
+                  "zh/releases/v2.1.2",
+                  "zh/releases/v2.1.1",
+                  "zh/releases/v2.1.0",
+                  "zh/releases/v2.0.9",
+                  "zh/releases/v2.0.8",
+                  "zh/releases/v2.0.7",
+                  "zh/releases/v2.0.6",
+                  "zh/releases/v2.0.5",
+                  "zh/releases/v2.0.4",
+                  "zh/releases/v2.0.3",
+                  "zh/releases/v2.0.2",
+                  "zh/releases/v2.0.1",
+                  "zh/releases/v2.0.0"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "language": "ja",
+        "navbar": {
+          "links": [
+            {
+              "label": "ウェブサイト",
+              "href": "https://cowagent.ai/?utm_source=docs"
+            },
+            {
+              "label": "ダウンロード",
+              "href": "https://cowagent.ai/download/"
+            },
+            {
+              "label": "ブログ",
+              "href": "https://cowagent.ai/blog/"
+            },
+            {
+              "label": "GitHub",
+              "href": "https://github.com/zhayujie/CowAgent"
+            }
+          ]
+        },
+        "tabs": [
+          {
+            "tab": "紹介",
+            "groups": [
+              {
+                "group": "概要",
+                "pages": [
+                  "ja/intro/index",
+                  "ja/intro/architecture",
+                  "ja/intro/features"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "クイックスタート",
+            "groups": [
+              {
+                "group": "はじめに",
+                "pages": [
+                  "ja/guide/index",
+                  "ja/guide/quick-start",
+                  "ja/guide/desktop",
+                  "ja/guide/mobile",
+                  "ja/guide/cloud"
+                ]
+              },
+              {
+                "group": "デプロイと管理",
+                "pages": [
+                  "ja/guide/devices",
+                  "ja/guide/manual-install",
+                  "ja/guide/upgrade"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "モデル",
+            "groups": [
+              {
+                "group": "モデル設定",
+                "pages": [
+                  "ja/models/index",
+                  "ja/models/deepseek",
+                  "ja/models/minimax",
+                  "ja/models/claude",
+                  "ja/models/gemini",
+                  "ja/models/openai",
+                  "ja/models/glm",
+                  "ja/models/qwen",
+                  "ja/models/doubao",
+                  "ja/models/kimi",
+                  "ja/models/qianfan",
+                  "ja/models/mimo",
+                  "ja/models/cowagent",
+                  "ja/models/linkai",
+                  "ja/models/coding-plan",
+                  "ja/models/custom"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "ツール",
+            "groups": [
+              {
+                "group": "ツールシステム",
+                "pages": [
+                  "ja/tools/index"
+                ]
+              },
+              {
+                "group": "内蔵ツール",
+                "pages": [
+                  "ja/tools/read",
+                  "ja/tools/write",
+                  "ja/tools/edit",
+                  "ja/tools/ls",
+                  "ja/tools/search-files",
+                  "ja/tools/bash",
+                  "ja/tools/send",
+                  "ja/tools/memory",
+                  "ja/tools/env-config",
+                  "ja/tools/web-fetch",
+                  "ja/tools/scheduler",
+                  "ja/tools/delegate",
+                  "ja/tools/subagent"
+                ]
+              },
+              {
+                "group": "オプションツール",
+                "pages": [
+                  "ja/tools/web-search",
+                  "ja/tools/vision",
+                  "ja/tools/browser"
+                ]
+              },
+              {
+                "group": "MCP Tool",
+                "pages": [
+                  "ja/tools/mcp"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "スキル",
+            "groups": [
+              {
+                "group": "スキルシステム",
+                "pages": [
+                  "ja/skills/index",
+                  "ja/skills/install",
+                  "ja/skills/create",
+                  "ja/skills/hub"
+                ]
+              },
+              {
+                "group": "内蔵スキル",
+                "pages": [
+                  "ja/skills/skill-creator",
+                  "ja/skills/knowledge-wiki",
+                  "ja/skills/image-generation"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "メモリ",
+            "groups": [
+              {
+                "group": "メモリシステム",
+                "pages": [
+                  "ja/memory/index",
+                  "ja/memory/context",
+                  "ja/memory/deep-dream",
+                  "ja/memory/self-evolution"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "ナレッジ",
+            "groups": [
+              {
+                "group": "ナレッジベース",
+                "pages": [
+                  "ja/knowledge/index"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "チャネル",
+            "groups": [
+              {
+                "group": "プラットフォーム",
+                "pages": [
+                  "ja/channels/index",
+                  "ja/channels/web",
+                  "ja/channels/weixin",
+                  "ja/channels/feishu",
+                  "ja/channels/dingtalk",
+                  "ja/channels/wecom-bot",
+                  "ja/channels/qq",
+                  "ja/channels/wecom",
+                  "ja/channels/wechat-kf",
+                  "ja/channels/wechatmp",
+                  "ja/channels/telegram",
+                  "ja/channels/slack",
+                  "ja/channels/discord"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "CLI",
+            "groups": [
+              {
+                "group": "コマンドシステム",
+                "pages": [
+                  "ja/cli/index",
+                  "ja/cli/process",
+                  "ja/cli/skill",
+                  "ja/cli/memory-knowledge",
+                  "ja/cli/general"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "マルチ Agent",
+            "groups": [
+              {
+                "group": "マルチ Agent システム",
+                "pages": [
+                  "ja/multi-agent/team",
+                  "ja/multi-agent/subagent"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "拡張",
+            "groups": [
+              {
+                "group": "API",
+                "pages": [
+                  "ja/extensions/chat-api"
+                ]
+              },
+              {
+                "group": "共有",
+                "pages": [
+                  "ja/extensions/guest-share"
+                ]
+              },
+              {
+                "group": "UI カスタマイズ",
+                "pages": [
+                  "ja/extensions/custom-menu",
+                  "ja/extensions/custom-theme"
+                ]
+              },
+              {
+                "group": "サードパーティ連携",
+                "pages": [
+                  "ja/extensions/agent-mail"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "リリース",
+            "groups": [
+              {
+                "group": "リリースノート",
+                "pages": [
+                  "ja/releases/overview",
+                  "ja/releases/v2.3.0",
+                  "ja/releases/v2.2.2",
+                  "ja/releases/v2.2.1",
+                  "ja/releases/v2.2.0",
+                  "ja/releases/v2.1.9",
+                  "ja/releases/v2.1.8",
+                  "ja/releases/v2.1.7",
+                  "ja/releases/v2.1.6",
+                  "ja/releases/v2.1.5",
+                  "ja/releases/v2.1.4",
+                  "ja/releases/v2.1.3",
+                  "ja/releases/v2.1.2",
+                  "ja/releases/v2.1.1",
+                  "ja/releases/v2.1.0",
+                  "ja/releases/v2.0.9",
+                  "ja/releases/v2.0.8",
+                  "ja/releases/v2.0.7",
+                  "ja/releases/v2.0.6",
+                  "ja/releases/v2.0.5",
+                  "ja/releases/v2.0.4",
+                  "ja/releases/v2.0.3",
+                  "ja/releases/v2.0.2",
+                  "ja/releases/v2.0.1",
+                  "ja/releases/v2.0.0"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

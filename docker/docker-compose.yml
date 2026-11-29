@@ -1,0 +1,60 @@
+version: '2.0'
+services:
+  chatgpt-on-wechat:
+    image: zhayujie/cowagent
+    container_name: chatgpt-on-wechat
+    security_opt:
+      - seccomp:unconfined
+    ports:
+      - "9899:9899"
+    environment:
+      COW_LANG: 'auto'
+      # Empty: web console only. Multiple: 'web, weixin, feishu'
+      CHANNEL_TYPE: ''
+      # Empty: deepseek-flash
+      MODEL: ''
+      DEEPSEEK_API_KEY: ''
+      DEEPSEEK_API_BASE: 'https://api.deepseek.com/v1'
+      MINIMAX_API_KEY: ''
+      ZHIPU_AI_API_KEY: ''
+      ARK_API_KEY: ''
+      MOONSHOT_API_KEY: ''
+      DASHSCOPE_API_KEY: ''
+      CLAUDE_API_KEY: ''
+      CLAUDE_API_BASE: 'https://api.anthropic.com/v1'
+      OPEN_AI_API_KEY: ''
+      OPEN_AI_API_BASE: 'https://api.openai.com/v1'
+      GEMINI_API_KEY: ''
+      GEMINI_API_BASE: 'https://generativelanguage.googleapis.com'
+      VOICE_TO_TEXT: 'openai'
+      TEXT_TO_VOICE: 'openai'
+      VOICE_REPLY_VOICE: 'False'
+      SPEECH_RECOGNITION: 'True'
+      GROUP_SPEECH_RECOGNITION: 'False'
+      USE_LINKAI: 'False'
+      LINKAI_API_KEY: ''
+      LINKAI_APP_CODE: ''
+      FEISHU_APP_ID: ''
+      FEISHU_APP_SECRET: ''
+      DINGTALK_CLIENT_ID: ''
+      DINGTALK_CLIENT_SECRET: ''
+      WECOM_BOT_ID: ''
+      WECOM_BOT_SECRET: ''
+      # To access the web console from the host, set this to '0.0.0.0' and set WEB_PASSWORD
+      WEB_HOST: '127.0.0.1'
+      WEB_PASSWORD: ''
+      AGENT: 'True'
+      # Container is already an isolation boundary, so the agent runs unconfined inside it
+      AGENT_PERMISSION_MODE: 'full-access'
+      AGENT_MAX_CONTEXT_TOKENS: 200000
+      AGENT_MAX_CONTEXT_TURNS: 30
+      AGENT_MAX_STEPS: 100
+      SELF_EVOLUTION_ENABLED: 'True'
+      # Writable data root (config.json, run.log, credentials) — kept separate
+      # from the workspace so it survives image upgrades / container recreation.
+      COW_DATA_DIR: '/home/agent/.cow'
+    volumes:
+      # Workspace: skills, memory, knowledge, mcp.json, conversation artifacts
+      - ./cow:/home/agent/cow
+      # Data root: config.json, run.log, credentials
+      - ./cow-data:/home/agent/.cow
