@@ -67,6 +67,21 @@ def test_list_runs_offset_pages_history():
         assert sorted(seen) == [f"r-{i}" for i in range(5)]
 
 
+def test_a_run_recorded_after_it_ended_keeps_its_real_duration():
+    """A background task's scheduler run is written once it is over; the start
+    it passes in keeps the history from showing a zero duration."""
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = _store(tmp)
+        started = int(time.time()) - 42
+        store.create_run("late", task_source="scheduler", task_id="t", started_at=started)
+        store.finish_run("late", status="done")
+        run = store.list_runs(task_source="scheduler")[0]
+        assert run["started_at"] == started
+        assert run["ended_at"] - run["started_at"] >= 42
+
+
 def test_delete_run_removes_only_that_row():
     """delete_run drops one ledger row; others survive and it's a no-op twice."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -127,6 +142,11 @@ def test_list_runs_since_returns_only_newer_runs():
         assert ids == {"new"}
         # since past everything returns nothing.
         assert store.list_runs(task_source="scheduler", since=200) == []
+        # until keeps only runs started before it.
+        ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", until=200)}
+        assert ids == {"old"}
+        ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", since=50, until=201)}
+        assert ids == {"old", "new"}
         # No since returns both.
         both = {r["run_id"] for r in store.list_runs(task_source="scheduler")}
         assert both == {"old", "new"}

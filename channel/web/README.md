@@ -237,7 +237,9 @@ and the word "tasks" is needed elsewhere; `/tasks` is left free for it.
 
 **A view's default tab does not appear in the path**, see
 `ROUTE_DEFAULT_TABS`: `/scheduler` is the task list, not `/scheduler/tasks`;
-only a non-default tab adds a segment, as in `/scheduler/records`,
+while background tasks are on, the view lands on the board instead, so
+`/scheduler` is the board and the list is `/scheduler/tasks` (see
+`routeDefaultTab`). Only a non-default tab adds a segment, as in `/scheduler/records`,
 `/settings/models`, `/knowledge/graph`. The converse matters just as much: no
 tab segment **means** the default tab rather than "leave the tab alone". Going
 Back from `/scheduler/records` to `/scheduler` has to switch the task tab back
@@ -344,6 +346,7 @@ auth), see `tests/test_web_console_routing.py`.
 | `views/channels-feishu.js` | Feishu one-click app registration |
 | `views/tasks.js` | Scheduled tasks and run records |
 | `views/tasks-modal.js` | Scheduled task create/edit dialog |
+| `views/tasks-calendar.js` | Week view of scheduled tasks: hour rows with empty hours folded, a card per slot with its status, run now, create from a slot |
 | `views/task-board.js` | Background task board: lanes, create, all-tasks list, approval rules |
 | `views/task-detail.js` | Task detail: the run as a chat transcript with its live stream, the follow-up composer, facts and decisions |
 | `chat/approvals.js` | Header approval inbox, its polling and notices, the inline approval card in chat |

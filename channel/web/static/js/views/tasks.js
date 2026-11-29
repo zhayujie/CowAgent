@@ -28,16 +28,7 @@ function switchTasksTab(tab) {
     if (addBtn) addBtn.classList.toggle('hidden', !isTasks);
     const boardAdd = document.getElementById('board-add-btn');
     if (boardAdd) boardAdd.classList.toggle('hidden', !isBoard);
-    // Five lanes need more room than a list does. The width follows whether
-    // the board exists, not which tab shows, so switching tabs never resizes.
-    const wide = typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled;
-    const container = document.getElementById('tasks-container');
-    if (container) {
-        container.classList.toggle('max-w-4xl', !wide);
-        container.classList.toggle('max-w-7xl', wide);
-    }
-    const list = document.getElementById('tasks-list');
-    if (list) list.classList.toggle('xl:grid-cols-2', wide);
+    syncTasksContainerWidth();
     const subtitle = document.getElementById('tasks-subtitle');
     if (subtitle) subtitle.textContent = t(isBoard ? 'board_desc' : (isTasks ? 'tasks_desc' : 'records_desc'));
 
@@ -57,6 +48,21 @@ function switchTasksTab(tab) {
     routeNoteTab('tasks', tab);
 }
 
+// Five lanes, or a week's seven columns, need more room than a list does. The
+// width follows whether those exist, not which tab shows, so switching tabs
+// never resizes.
+function syncTasksContainerWidth() {
+    const board = typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled;
+    const week = typeof tasksViewMode !== 'undefined' && tasksViewMode === 'week';
+    const container = document.getElementById('tasks-container');
+    if (container) {
+        container.classList.toggle('max-w-4xl', !(board || week));
+        container.classList.toggle('max-w-7xl', board || week);
+    }
+    const list = document.getElementById('tasks-list');
+    if (list) list.classList.toggle('xl:grid-cols-2', board);
+}
+
 function refreshTasksView() {
     const btn = document.getElementById('task-refresh-btn');
     const icon = btn.querySelector('i');
@@ -70,6 +76,9 @@ function refreshTasksView() {
     } else if (tasksActiveTab === 'records') {
         runsLoaded = false;
         loadRunsView();
+    } else if (typeof tasksViewMode !== 'undefined' && tasksViewMode === 'week') {
+        tasksLoaded = false;
+        loadTasksCalendar();
     } else {
         tasksLoaded = false;
         const listEl = document.getElementById('tasks-list');
@@ -229,7 +238,7 @@ function renderRunCard(run) {
             <i class="fas fa-clock"></i><span>${formatRunTime(run.started_at)}</span>
             ${duration ? `<span class="opacity-50">·</span><span>${t('records_duration')} ${duration}</span>` : ''}
         </div>`;
-    card.addEventListener('click', () => showRunDetailModal(run));
+    card.addEventListener('click', () => openRunDetail(run, 'records'));
     const delBtn = card.querySelector('.run-delete-btn');
     if (delBtn) {
         delBtn.addEventListener('click', (e) => {
@@ -266,6 +275,13 @@ function deleteRunRecord(run, card) {
             });
         }
     });
+}
+
+// A run handed to the board opens on its task page while the board is on and
+// still has the task; Back there returns to `returnTab`.
+function openRunDetail(run, returnTab) {
+    if (run.background_task_exists && taskFeatureEnabled) openBoardDetail(run.background_task_id, returnTab);
+    else showRunDetailModal(run);
 }
 
 function showRunDetailModal(run) {
@@ -382,10 +398,10 @@ function setRunDetailView(view) {
     }
 })();
 
-function runTaskNow(task, button) {
+function runTaskNow(task, button, onStarted) {
     showConfirmDialog({
         title: t('task_run_confirm_title'),
-        message: `${task.name || task.id}: ${t('task_run_confirm_msg')}`,
+        message: `${task.name || task.id}: ${t(isConsoleOnlyAction(task.action) ? 'task_run_confirm_console_msg' : 'task_run_confirm_msg')}`,
         okText: t('task_run_now'),
         onConfirm: () => {
             const originalHtml = button.innerHTML;
@@ -401,6 +417,7 @@ function runTaskNow(task, button) {
                 // routed back here (see maybeNotifyScheduledRun), not to some
                 // other tab that also happens to have this session open.
                 _claimManualRunOrigin(task.id);
+                if (onStarted) onStarted();
                 button.innerHTML = `<i class="fas fa-check mr-1"></i>${t('task_run_started')}`;
                 setTimeout(() => {
                     button.innerHTML = originalHtml;
@@ -418,6 +435,10 @@ function runTaskNow(task, button) {
 }
 
 function loadTasksView() {
+    if (typeof tasksViewMode !== 'undefined' && tasksViewMode === 'week') {
+        loadTasksCalendar();
+        return;
+    }
     if (tasksLoaded) return;
     // The list tags each task with an owning Agent; make sure the roster is in
     // hand first so findAgent()/multiAgentMode() can resolve the avatar + name.

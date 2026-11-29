@@ -61,15 +61,24 @@ function boardTaskAgent(task) {
 
 // Every way into a task (a board card, the inbox, a link in a chat) lands on
 // its page, so Back returns to wherever the user was.
-function openBoardDetail(taskId) {
+// The Tasks tab Back leads to; the board unless the opener names another.
+let taskPageReturnTab = '';
+
+function openBoardDetail(taskId, returnTab) {
     if (!taskId) return;
     if (typeof boardHistoryIsOpen === 'function' && boardHistoryIsOpen()) closeBoardModal('board-history-modal-overlay');
+    taskPageReturnTab = returnTab || '';
     navigateTo('task', String(taskId));
 }
 
 // Called by navigateTo for /task/<id>.
 function showTaskPage(taskId) {
     if (!taskId) { navigateTo('tasks'); return; }
+    const backLabel = document.querySelector('#task-page-back [data-i18n]');
+    if (backLabel) {
+        backLabel.dataset.i18n = { tasks: 'task_page_back_schedules', records: 'task_page_back_records' }[taskPageReturnTab] || 'task_page_back';
+        backLabel.textContent = t(backLabel.dataset.i18n);
+    }
     if (boardDetailTask && boardDetailTask.id === taskId) { refreshBoardDetail(taskId); return; }
     stopBoardDetailLive();
     boardDetailTask = null;
@@ -150,7 +159,9 @@ function closeTaskFilePreview() {
 }
 
 function leaveTaskPageToBoard() {
-    navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
+    const tab = taskPageReturnTab || (taskFeatureEnabled ? 'board' : undefined);
+    taskPageReturnTab = '';
+    navigateTo('tasks', tab);
 }
 
 // A task linked from a chat (its result, or the step that started it).

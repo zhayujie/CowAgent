@@ -232,8 +232,7 @@ function navigateTo(viewId, tab) {
     else if (viewId === 'channels') loadChannelsView();
     else if (viewId === 'tasks') {
         // With background tasks on, the board is where the menu lands.
-        const landing = (typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled) ? 'board' : 'tasks';
-        switchTasksTab(tab || landing);
+        switchTasksTab(tab || routeDefaultTab('tasks'));
         loadTasksView();
     }
     else if (viewId === 'logs') startLogStream();
