@@ -407,14 +407,16 @@ function openBoardTaskModal(prefill) {
     document.getElementById('board-task-status').textContent = '';
     initBoardCreateFields();
     const agentWrap = document.getElementById('board-task-agent-wrap');
-    const select = document.getElementById('board-task-agent');
+    const picker = document.getElementById('board-task-agent');
     const agents = (agentCatalog || []).filter(a => a.enabled !== false);
     if (multiAgentMode() && agents.length > 1) {
-        select.innerHTML = agents.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name || a.id)}</option>`).join('');
-        select.value = activeAgentId || defaultAgentId || agents[0].id;
+        const current = agents.some(a => a.id === activeAgentId) ? activeAgentId
+            : (agents.some(a => a.id === defaultAgentId) ? defaultAgentId : agents[0].id);
+        initDropdown(picker, agents.map(a => ({ value: a.id, label: a.name || a.id, agent: a })),
+            current, () => {}, { withAvatar: true });
         agentWrap.classList.remove('hidden');
     } else {
-        select.innerHTML = '';
+        picker._ddValue = '';
         agentWrap.classList.add('hidden');
     }
     overlay.classList.remove('hidden');
@@ -490,7 +492,7 @@ function boardDefaultChat(bot) {
 // label}) or null for the console only; onChange gets the same shape.
 function mountTargetPicker(box, current, onChange) {
     if (!box) return null;
-    box.innerHTML = `<div class="tp-row">${boardDropdownHtml('tp-bot')}${boardDropdownHtml('tp-chat hidden')}</div><p class="tp-hint"></p>`;
+    box.innerHTML = `<div class="tp-row">${boardDropdownHtml('tp-bot')}${boardDropdownHtml('tp-chat hidden')}</div><p class="tp-hint hidden"></p>`;
     const botEl = box.querySelector('.tp-bot');
     const chatEl = box.querySelector('.tp-chat');
     const hintEl = box.querySelector('.tp-hint');
@@ -498,9 +500,11 @@ function mountTargetPicker(box, current, onChange) {
     let botId = current && current.receiver ? (current.instance_id || '') : '';
     let key = boardTargetKey(current);
     const findBot = id => bots.find(b => b.instance_id === id);
+    // Only what needs doing shows under the picker; how it works is in the
+    // field's tooltip.
     const say = (icon, text, cls) => {
-        hintEl.className = `tp-hint${cls ? ' ' + cls : ''}`;
-        hintEl.innerHTML = `${icon ? `<i class="fas ${icon}"></i>` : ''}<span>${escapeHtml(text)}</span>`;
+        hintEl.className = `tp-hint${cls ? ' ' + cls : ''}${text ? '' : ' hidden'}`;
+        hintEl.innerHTML = text ? `${icon ? `<i class="fas ${icon}"></i>` : ''}<span>${escapeHtml(text)}</span>` : '';
     };
     const pick = (newKey) => {
         if (newKey === key) return;
@@ -511,8 +515,7 @@ function mountTargetPicker(box, current, onChange) {
     const paintChats = () => {
         if (!botId) {
             chatEl.classList.add('hidden');
-            if (bots.length) say('', t('board_target_hint_console'));
-            else say('fa-circle-info', t('board_target_no_bots'));
+            say('fa-circle-info', bots.length ? '' : t('board_target_no_bots'));
             return;
         }
         const bot = findBot(botId);
@@ -538,7 +541,7 @@ function mountTargetPicker(box, current, onChange) {
         }
         chatEl.classList.remove('hidden');
         initDropdown(chatEl, options, key, pick);
-        say('', t('board_target_hint_chat'));
+        say('', '');
     };
 
     const draw = (force) => loadBoardTargets(force).then(cache => {
@@ -586,7 +589,8 @@ function mountCheckpointEditor(box, initial, onChange) {
                 <i class="fas fa-hand ckpt-item-icon"></i>
                 <span class="ckpt-item-text">${escapeHtml(text)}</span>
                 <button type="button" class="ckpt-remove" data-cp="${i}" title="${escapeHtml(t('ckpt_remove'))}"><i class="fas fa-xmark"></i></button>
-            </div>`).join('') : `<div class="ckpt-empty">${escapeHtml(t('ckpt_empty'))}</div>`;
+            </div>`).join('') : '';
+        listEl.classList.toggle('hidden', !checkpoints.length);
         listEl.querySelectorAll('.ckpt-remove').forEach(btn => btn.addEventListener('click', () => {
             checkpoints.splice(+btn.dataset.cp, 1);
             paint();
@@ -635,7 +639,7 @@ function submitBoardTask() {
     }
     const btn = document.getElementById('board-task-submit');
     btn.disabled = true;
-    const agentId = document.getElementById('board-task-agent').value || activeAgentId || defaultAgentId || '';
+    const agentId = getDropdownValue(document.getElementById('board-task-agent')) || activeAgentId || defaultAgentId || '';
     boardFetchJSON('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

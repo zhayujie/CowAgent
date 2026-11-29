@@ -240,7 +240,7 @@ function openTaskCreateModal() {
 
     // Schedule/action are custom dropdowns; seed them to defaults.
     initTaskScheduleDropdown('cron');
-    initTaskActionDropdown('send_message');
+    initTaskActionDropdown('agent_task');
 
     // The "channel" cell holds the instance picker in create mode; the read-only
     // channel-type is only for edit mode. The recipient picker appears under it
