@@ -676,6 +676,7 @@ class AgentDelegateTool(BaseTool):
             peers=tuple(p for p in peers if p is not None),
             timeout_seconds=policy.timeout_seconds,
             permission_mode=self._inherited_permission_mode(source.id) or "",
+            cancel=self.cancel_event,
         )
         started_at = time.monotonic()
         try:
