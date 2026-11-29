@@ -1,0 +1,57 @@
+---
+title: 外部 Agent
+description: "把 Claude Code、Codex、Gemini CLI 等独立运行的编程 Agent 作为团队成员接入 CowAgent：可以被委派任务、在会话里被 @，权限由当前会话的权限模式统一把关。"
+---
+
+除了在 CowAgent 里创建的 Agent，团队还可以加入**外部 Agent**：在本机作为独立程序运行、支持 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 的 Agent，例如 Claude Code、Codex、Gemini CLI、OpenCode。
+
+接入后，外部 Agent 和普通团队成员一样：
+
+- 可以被拉进会话，用 `@名称` 让它直接回答；
+- 可以被其他 Agent 通过委派交付任务，它的过程（回复、工具步骤）会实时显示在会话里；
+- 在同一个会话里保留上下文，后续的追问和委派都能接着之前的工作继续。
+
+## 配置
+
+在 `config.json` 的 `external_agents` 中添加条目，每个条目是一个外部 Agent：
+
+```json
+"external_agents": [
+  {"id": "claude", "preset": "claude-code", "cwd": "~/code/my-app"},
+  {"id": "codex", "preset": "codex", "permission_mode": "read-only"}
+]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 在团队中的标识，用于委派和 `@`。不能与已有 Agent 的 id 相同 |
+| `preset` | 内置预设：`claude-code`、`codex`、`gemini`、`opencode` |
+| `command` / `args` | 不用预设时，自行指定启动 ACP 服务的命令，例如 `"command": "goose", "args": ["acp"]` |
+| `name` / `description` | 显示名称与职责说明，预设已提供默认值 |
+| `cwd` | 工作目录。不填时使用会话绑定的项目目录，否则使用工作空间下的 `external/<id>` |
+| `permission_mode` | 该 Agent 的权限上限：`read-only`、`workspace-write`（默认）、`full-access` |
+| `timeout_seconds` | 单次任务的超时时间，不填则沿用委派的超时设置 |
+| `env` | 额外传给该进程的环境变量。值写成 `${变量名}` 时从 `~/.cow/.env` 或系统环境变量中读取，密钥无需明文写进配置 |
+| `mode` | 手动指定 Agent 自身的会话模式 id，一般不需要 |
+| `writable` | 沙箱开启时，额外允许该进程写入的路径 |
+| `enabled` | 设为 `false` 可临时停用 |
+
+预设会优先使用已安装的适配器（如 `claude-agent-acp`、`codex-acp`），未安装时通过 `npx` 自动获取，因此需要本机有 Node.js。外部 Agent 使用**它自己的账号**：请先用它自己的命令行完成登录，或者在 `env` 中填写它所需的 API Key。
+
+修改配置后重启 CowAgent，在会话的成员菜单里就能看到这些外部 Agent，把它们邀请进会话即可开始协作。外部进程只会在会话第一次用到它时启动，会话被清空或闲置 30 分钟后自动停止。
+
+## 权限
+
+外部 Agent 修改文件或执行命令前会先请求许可，CowAgent 用与内置工具相同的规则来回答：
+
+- 实际生效的模式取「该 Agent 的 `permission_mode`」和「发起委派的会话模式」中更严格的一个；
+- `workspace-write` 下只允许在工作目录内写入，配置文件、凭证等受保护文件始终拒绝；
+- `read-only` 下只允许读取和只读命令；
+- 无法判断的请求（没有给出路径、切换模式等）只在 `full-access` 下放行；
+- 每次放行只对当次操作有效，不会选择「始终允许」。
+
+被拒绝的操作会附在结果里返回给发起方。为保证请求能到达 CowAgent，启动时会把 Agent 切换到「需要询问」的会话模式（例如 Claude Code 的 `default`），无法切换时会拒绝启动。
+
+开启 `agent_security.sandbox` 后，外部进程还会运行在系统沙箱中：只能写入工作目录和它自己的状态目录（如 `~/.claude`）。外部 Agent 需要访问自己的模型服务，因此不受 `sandbox_network` 限制。
+
+CowAgent 自己的凭证（`~/.cow/.env` 中的变量、配置中的 API Key）不会传给外部进程。

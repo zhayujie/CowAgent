@@ -287,7 +287,8 @@
                 "group": "Multi-Agent System",
                 "pages": [
                   "multi-agent/team",
-                  "multi-agent/subagent"
+                  "multi-agent/subagent",
+                  "multi-agent/external"
                 ]
               }
             ]
@@ -580,7 +581,8 @@
                 "group": "多 Agent 系统",
                 "pages": [
                   "zh/multi-agent/team",
-                  "zh/multi-agent/subagent"
+                  "zh/multi-agent/subagent",
+                  "zh/multi-agent/external"
                 ]
               }
             ]
@@ -872,7 +874,8 @@
                 "group": "マルチ Agent システム",
                 "pages": [
                   "ja/multi-agent/team",
-                  "ja/multi-agent/subagent"
+                  "ja/multi-agent/subagent",
+                  "ja/multi-agent/external"
                 ]
               }
             ]

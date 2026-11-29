@@ -1,0 +1,57 @@
+---
+title: External Agents
+description: "Bring coding agents that run as their own programs, such as Claude Code, Codex and Gemini CLI, into a CowAgent team: delegate to them, @ them in a conversation, and keep them within the session's permission mode."
+---
+
+Besides the agents you create in CowAgent, a team can include **external agents**: agents that run on this machine as separate programs and speak the [Agent Client Protocol (ACP)](https://agentclientprotocol.com), such as Claude Code, Codex, Gemini CLI and OpenCode.
+
+Once added, an external agent works like any other teammate:
+
+- invite it into a conversation and address it with `@name` to have it answer;
+- other agents can delegate tasks to it, and its progress (replies and tool steps) shows live in the conversation;
+- it keeps its context within a conversation, so follow-ups and later delegations pick up where it left off.
+
+## Configuration
+
+Add entries under `external_agents` in `config.json`, one per external agent:
+
+```json
+"external_agents": [
+  {"id": "claude", "preset": "claude-code", "cwd": "~/code/my-app"},
+  {"id": "codex", "preset": "codex", "permission_mode": "read-only"}
+]
+```
+
+| Field | Description |
+| --- | --- |
+| `id` | Its id on the team, used for delegation and `@`. Must not match an existing agent id |
+| `preset` | Built-in preset: `claude-code`, `codex`, `gemini`, `opencode` |
+| `command` / `args` | Without a preset, the command that starts an ACP server, e.g. `"command": "goose", "args": ["acp"]` |
+| `name` / `description` | Display name and role; presets provide defaults |
+| `cwd` | Working directory. Defaults to the project bound to the conversation, else `external/<id>` in the workspace |
+| `permission_mode` | Its permission ceiling: `read-only`, `workspace-write` (default), `full-access` |
+| `timeout_seconds` | Time limit for one task; defaults to the delegation timeout |
+| `env` | Extra environment variables for the process. A value written as `${NAME}` is read from `~/.cow/.env` or the environment, so keys need not be written into the config |
+| `mode` | The agent's own session mode id, set by hand; rarely needed |
+| `writable` | Extra paths the process may write when the sandbox is on |
+| `enabled` | Set to `false` to switch it off |
+
+Presets use an installed adapter (such as `claude-agent-acp` or `codex-acp`) when one is on `PATH`, and fetch it with `npx` otherwise, so Node.js is required. An external agent uses **its own account**: sign in with its own CLI first, or put the API key it needs under `env`.
+
+Restart CowAgent after changing the config. The external agents then appear in the conversation's member menu; invite them to start working together. A process starts only when a conversation first turns to it, and stops when the conversation is cleared or has been idle for 30 minutes.
+
+## Permissions
+
+An external agent asks before it edits files or runs commands, and CowAgent answers with the same rules its own tools follow:
+
+- the mode in force is the stricter of the agent's `permission_mode` and the delegating session's mode;
+- `workspace-write` allows writes inside the working directory only, and always refuses protected files such as config and credentials;
+- `read-only` allows reads and read-only commands only;
+- requests that cannot be judged (no path given, a mode switch, and so on) are allowed only in `full-access`;
+- each grant covers that one action; "always allow" is never chosen.
+
+Refused actions are listed in the result returned to the caller. So that requests reach CowAgent at all, the agent is switched at startup to a session mode that asks (for example `default` for Claude Code); if no such mode is available it is not started.
+
+With `agent_security.sandbox` on, the process also runs inside the OS sandbox and may write only its working directory and its own state directories (such as `~/.claude`). External agents need to reach their own model service, so `sandbox_network` does not apply to them.
+
+CowAgent's own credentials (variables in `~/.cow/.env`, API keys in the config) are not passed to the external process.
