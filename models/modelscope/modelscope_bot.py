@@ -5,6 +5,7 @@ import time
 import requests
 
 from models.bot import Bot
+from models.openai_compatible_bot import OpenAICompatibleBot
 from models.session_manager import SessionManager
 from bridge.context import ContextType
 from bridge.reply import Reply, ReplyType
@@ -142,7 +143,7 @@ class ModelScopeBot(Bot):
                 return {
                     "total_tokens": usage.get("total_tokens", 0),
                     "completion_tokens": usage.get("completion_tokens", 0),
-                    "content": message.get("content"),
+                    "content": message.get("content") or "",
                     "tool_calls": message.get("tool_calls"),
                     "finish_reason": choice.get("finish_reason"),
                 }
@@ -811,45 +812,10 @@ class ModelScopeBot(Bot):
     # ==================== Format Conversion ====================
 
     def _convert_messages_for_modelscope(self, messages):
-        if not messages:
-            return []
-        converted = []
-        for msg in messages:
-            role = msg.get("role")
-            content = msg.get("content")
-            if isinstance(content, str):
-                converted.append(msg)
-                continue
-            if isinstance(content, list):
-                new_content = []
-                for block in content:
-                    if not isinstance(block, dict):
-                        new_content.append(block)
-                        continue
-                    block_type = block.get("type")
-                    if block_type == "tool_result":
-                        tool_content = block.get("content", "")
-                        if not isinstance(tool_content, str):
-                            tool_content = json.dumps(tool_content, ensure_ascii=False)
-                        new_content.append({
-                            "type": "text",
-                            "text": "[工具执行结果]: {}".format(tool_content)
-                        })
-                    elif block_type == "tool_use":
-                        tool_name = block.get("name", "unknown")
-                        tool_input = block.get("input", {})
-                        if not isinstance(tool_input, str):
-                            tool_input = json.dumps(tool_input, ensure_ascii=False)
-                        new_content.append({
-                            "type": "text",
-                            "text": "[工具调用]: {}({})".format(tool_name, tool_input)
-                        })
-                    else:
-                        new_content.append(block)
-                converted.append({"role": role, "content": new_content})
-            else:
-                converted.append(msg)
-        return converted
+        # ModelScope speaks the OpenAI protocol: tool calls must go back as
+        # assistant tool_calls and role "tool" results, or the model loses the
+        # link between a call and its result on the next agent step.
+        return OpenAICompatibleBot._convert_messages_to_openai_format(self, messages)
 
     def _convert_tools_to_openai_format(self, tools):
         if not tools:
