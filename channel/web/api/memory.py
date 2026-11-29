@@ -27,8 +27,13 @@ class MemoryHandler:
             )
             workspace_root = _get_workspace_root(agent_id=_request_agent_id(params))
             service = MemoryService(workspace_root)
+            # `list_files` clamps both through `page_window`, which is what that
+            # helper exists for (and what /api/sessions calls directly). Casting
+            # here first defeated it: `?page=` or a stale bookmark raised
+            # ValueError inside the handler, and the view showed the Python
+            # message instead of the first page.
             result = service.list_files(
-                page=int(params.page), page_size=int(params.page_size),
+                page=params.page, page_size=params.page_size,
                 category=params.category,
             )
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
