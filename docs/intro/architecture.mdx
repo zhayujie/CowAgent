@@ -87,6 +87,26 @@ Workspace, model, and permission can all be **set per session**, falling back to
 - **Model**: different sessions can switch to different models, making it easy to pick the right one per task.
 - **Permission**: controls what the Agent is allowed to do, in three levels — **read-only**, **workspace-write**, and **full-access**. You can set a global default (`agent_permission_mode`) in the config; new sessions inherit it and can be adjusted individually as needed. Permissions reduce the risk of accidental changes; for strong isolation, run inside a container.
 
+### Optional Hardening {#security}
+
+Two extra protections can be turned on under `agent_security` in `config.json`. Both are off by default, so leaving them alone changes nothing:
+
+```json
+{
+  "agent_security": {
+    "mark_external_content": true,
+    "sandbox": true,
+    "sandbox_network": true
+  }
+}
+```
+
+- **`mark_external_content`**: results from tools that read the outside world (`web_fetch`, `web_search`, `browser`, MCP tools) reach the model between two markers with a random id, and the system prompt tells the model that text inside is data, not instructions. This makes instructions hidden in a web page or a tool reply less likely to be followed; it lowers the risk rather than removing it.
+- **`sandbox`**: in `read-only` and `workspace-write` sessions, shell commands run in an OS sandbox that enforces the same write boundary for the command and everything it starts: only the writable directories and the temp directory can be written, and config, credentials, MCP and session settings stay protected even inside them. Reads are not restricted, and `full-access` sessions are never sandboxed. Uses Seatbelt on macOS and bubblewrap (`bwrap`, install it from your distribution) on Linux. On Windows, or where no sandbox can start (for example a container without user namespaces), commands run as before and the reason is written to the log.
+- **`sandbox_network`**: set to `false` to also block outbound network access from sandboxed commands.
+
+The sandbox covers shell commands only; file tools are checked by the permission mode, and the `python` tool runs in-process. Package managers that keep caches outside the workspace (such as `npm` or `pip`) may fail under the sandbox in `workspace-write` mode.
+
 ## Core Configuration
 
 Configure Agent mode parameters in `config.json`:

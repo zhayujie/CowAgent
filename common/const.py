@@ -305,3 +305,8 @@ WECHAT_KF = "wechat_kf"
 TELEGRAM = "telegram"
 SLACK = "slack"
 DISCORD = "discord"
+
+# The whole reply a run that allows silence gives when it has nothing to report
+# (e.g. a scheduled check whose notify condition isn't met). The scheduler drops
+# a reply that is exactly this marker instead of delivering it.
+SILENT_REPLY_MARKER = "[NO_REPLY]"

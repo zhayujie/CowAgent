@@ -33,6 +33,11 @@ QQ_FILE_TYPE_VIDEO = 2
 QQ_FILE_TYPE_VOICE = 3
 QQ_FILE_TYPE_FILE = 4
 
+# User-facing name per media type. A send that never reached the user is
+# reported back in the conversation, so the notice has to say which kind of
+# media it was.
+QQ_MEDIA_TYPE_LABELS = {QQ_FILE_TYPE_VIDEO: "Video", QQ_FILE_TYPE_VOICE: "Voice"}
+
 QQ_API_BASE = "https://api.sgroup.qq.com"
 
 # The gateway caps a base64 file_data body at 5MB; larger files must use the
@@ -1161,6 +1166,12 @@ class QQChannel(ChatChannel):
         if path_or_url.startswith("file://"):
             path_or_url = path_or_url[7:]
 
+        # `_send_image` and `_send_file` each answer a failed send in the
+        # conversation; this third copy only logged it, so a user who asked for
+        # a video got silence whenever the file was missing or the upload was
+        # rejected.
+        label = QQ_MEDIA_TYPE_LABELS.get(file_type, "Media")
+
         if path_or_url.startswith(("http://", "https://")):
             file_info = self._upload_rich_media(path_or_url, file_type, msg, event_type)
         elif os.path.exists(path_or_url):
@@ -1169,9 +1180,11 @@ class QQChannel(ChatChannel):
             file_info = self._upload_local_file(path_or_url, file_type, msg, event_type)
         else:
             logger.error(f"[QQ] Media not found: {path_or_url}")
+            self._send_text(f"[{label} send failed]", msg, event_type, msg_id)
             return
 
         if file_info:
             self._send_media_msg(file_info, msg, event_type, msg_id)
         else:
             logger.error(f"[QQ] Media upload failed: {path_or_url}")
+            self._send_text(f"[{label} upload failed]", msg, event_type, msg_id)

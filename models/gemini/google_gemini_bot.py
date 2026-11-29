@@ -616,6 +616,13 @@ class GoogleGeminiBot(Bot):
             
             # Generation config
             gen_config = {}
+            # The agent passes the model's catalogued max_output_tokens as
+            # `max_tokens` and each bot is expected to send it on to its
+            # provider; `call_vision` above and `openai_compatible_bot` both do.
+            # Dropping it here left every Gemini agent call on Google's default
+            # output budget, whatever the catalog said the model allows.
+            if kwargs.get("max_tokens") is not None:
+                gen_config["maxOutputTokens"] = kwargs["max_tokens"]
             if kwargs.get("temperature") is not None:
                 gen_config["temperature"] = kwargs["temperature"]
             thinking_level = _thinking_level(model_name, kwargs.get("reasoning_effort"))

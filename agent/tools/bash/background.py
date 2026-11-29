@@ -145,16 +145,21 @@ def _cleanup(job: _Job) -> None:
         job.temp_script = None
 
 
-def start(command: str, cwd: str, env: dict, temp_script: Optional[str] = None) -> str:
+def start(command: str, cwd: str, env: dict, temp_script: Optional[str] = None,
+          argv: Optional[List[str]] = None) -> str:
     """Launch *command* in the background and return its job id.
+
+    *argv*, when given, is what actually runs (the command wrapped in a
+    sandbox, say); *command* is still what listings show.
 
     The job belongs to the ambient identity for its whole life: only calls made
     under the same identity can read or kill it.
     """
     owner = _owner_key()
+    target = argv or command
     process = subprocess.Popen(
-        command,
-        shell=isinstance(command, str),
+        target,
+        shell=isinstance(target, str),
         cwd=cwd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

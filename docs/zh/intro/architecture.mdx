@@ -87,6 +87,26 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 - **模型**：不同会话可切换不同模型，便于按任务选型。
 - **权限**：控制 Agent 可操作的范围，分为 **只读**、**工作区可写**、**全部可访问** 三档。可在配置中设置全局默认权限（`agent_permission_mode`），新会话默认沿用，再按需单独调整。权限用于降低误操作风险；如需强隔离，建议在容器中运行。
 
+### 可选安全加固 {#security}
+
+在 `config.json` 的 `agent_security` 中可以开启两项额外保护。两项默认关闭，不配置时行为与之前完全一致：
+
+```json
+{
+  "agent_security": {
+    "mark_external_content": true,
+    "sandbox": true,
+    "sandbox_network": true
+  }
+}
+```
+
+- **`mark_external_content`**：读取外部世界的工具（`web_fetch`、`web_search`、`browser`、MCP 工具）返回的内容，会放在两个带随机 id 的标记之间再交给模型，系统提示词同时说明标记内是数据而不是指令。网页或工具返回中藏的指令因此更难被执行；它降低风险，但不能完全消除。
+- **`sandbox`**：在 `read-only` 和 `workspace-write` 会话中，shell 命令运行在操作系统沙箱里，由系统对命令及其启动的所有进程强制执行同样的写入边界：只能写可写目录和临时目录，配置、凭据、MCP 与会话设置即使位于可写目录内也不能改。读取不受限制，`full-access` 会话不启用沙箱。macOS 使用 Seatbelt，Linux 使用 bubblewrap（`bwrap`，需通过系统包管理器安装）。Windows 或无法启动沙箱的环境（例如不支持 user namespace 的容器）中，命令照常执行，原因写入日志。
+- **`sandbox_network`**：设为 `false` 时，沙箱内的命令也不能访问外网。
+
+沙箱只作用于 shell 命令；文件类工具由权限模式检查，`python` 工具在进程内执行。在 `workspace-write` 模式下开启沙箱后，把缓存放在工作区之外的包管理器（如 `npm`、`pip`）可能无法正常运行。
+
 ## 核心配置
 
 在 `config.json` 中配置 Agent 模式的核心参数：

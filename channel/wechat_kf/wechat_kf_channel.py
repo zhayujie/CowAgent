@@ -181,10 +181,31 @@ class WechatKfChannel(ChatChannel):
                 logger.info(
                     "[wechat_kf] text too long, split into {} parts".format(len(texts))
                 )
+            # `_post_send_msg` reports a rejection as `errcode` in the body, not
+            # as an exception, so a loop that ignores it tells the caller the
+            # answer went out. The scheduler reads a silent return as
+            # "delivered" (see weixin_channel.send) and would then record the
+            # run as successful, drop the delivery error and never retry.
+            # Raises only when every part was refused; a partial delivery still
+            # logs and lets the remaining parts through.
+            rejected = 0
+            reason = ""
             for i, text in enumerate(texts):
-                self._send_text(external_userid, open_kfid, text)
+                resp = self._send_text(external_userid, open_kfid, text)
+                if isinstance(resp, dict) and resp.get("errcode"):
+                    rejected += 1
+                    reason = "errcode={} errmsg={}".format(
+                        resp.get("errcode"), resp.get("errmsg", ""))
                 if i != len(texts) - 1:
                     time.sleep(0.5)
+            if rejected == len(texts):
+                raise RuntimeError(
+                    "[wechat_kf] all {} text part(s) rejected for {}: {}".format(
+                        len(texts), external_userid, reason))
+            if rejected:
+                logger.error(
+                    "[wechat_kf] {}/{} text part(s) rejected for {}: {}".format(
+                        rejected, len(texts), external_userid, reason))
             logger.info("[wechat_kf] Do send text to {}: {}".format(receiver, reply_text))
 
         elif reply.type == ReplyType.VOICE:

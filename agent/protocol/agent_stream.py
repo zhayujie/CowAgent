@@ -21,6 +21,7 @@ from agent.protocol.message_utils import (
     find_first_user_text_block,
 )
 from agent.tools.base_tool import BaseTool, ToolResult, is_tool_available, renders_own_cards
+from common.const import SILENT_REPLY_MARKER
 from common.log import logger
 from common.i18n import t as _t
 
@@ -527,13 +528,15 @@ class AgentStreamExecutor:
         """Prompt that asks a silent model for its final answer.
 
         When silence is a valid outcome the model has to be told so, or it
-        writes filler text just to satisfy the request.
+        writes filler text just to satisfy the request. It is given a fixed
+        marker to answer with, since free-form "nothing to report" text can't be
+        told apart from a short real message.
         """
         if self.allow_empty_response:
             return (
                 "请说明刚才工具执行的结果。如果本次无需向用户发送任何内容"
                 "（例如任务只要求在满足特定条件时才通知，而当前条件不满足），"
-                "直接返回空即可，不要输出任何文字。"
+                f"只输出 {SILENT_REPLY_MARKER}，不要输出其他任何文字。"
             )
         return "请向用户说明刚才工具执行的结果或回答用户的问题。"
 
@@ -1423,6 +1426,8 @@ class AgentStreamExecutor:
                             result_content = result_content[:MAX_CURRENT_TURN_RESULT_CHARS] + \
                                 f"\n\n[Output truncated: {truncated_len} chars total, showing first {MAX_CURRENT_TURN_RESULT_CHARS} chars]"
                             logger.info(f"📎 Truncated tool result for '{tool_call['name']}': {truncated_len} -> {MAX_CURRENT_TURN_RESULT_CHARS} chars")
+
+                        result_content = self._mark_external_content(tool_call["name"], result_content)
 
                         tool_result_block = {
                             "type": "tool_result",
@@ -2818,6 +2823,21 @@ class AgentStreamExecutor:
             self.agent._estimate_message_tokens(msg) 
             for msg in turn['messages']
         )
+
+    def _mark_external_content(self, tool_name: str, content: str) -> str:
+        """Wrap a third-party tool result as data when the user turned that on.
+
+        Only what the model reads changes; events and the client's view keep
+        the raw result. A broken check leaves the content as it was.
+        """
+        try:
+            from agent.security import external_content
+
+            if external_content.should_mark((self.tools or {}).get(tool_name)):
+                return external_content.wrap(content, tool_name)
+        except Exception as e:
+            logger.warning(f"[Security] External content marking skipped for {tool_name}: {e}")
+        return content
 
     def _truncate_historical_tool_results(self):
         """

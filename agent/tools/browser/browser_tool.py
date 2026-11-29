@@ -44,6 +44,7 @@ class BrowserTool(BaseTool):
     """Single tool exposing all browser actions via an 'action' parameter."""
 
     name: str = "browser"
+    external_content: bool = True
     description: str = (
         "Control a browser to navigate web pages, interact with elements, and extract content. "
         "Actions: navigate, snapshot, click, fill, select, scroll, screenshot, wait, back, forward, "

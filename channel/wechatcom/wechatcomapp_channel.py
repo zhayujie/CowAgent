@@ -110,10 +110,33 @@ class WechatComAppChannel(ChatChannel):
             texts = split_string_by_utf8_length(reply_text, MAX_UTF8_LEN)
             if len(texts) > 1:
                 logger.info("[wechatcom] text too long, split into {} parts".format(len(texts)))
+            # `ChatChannel._send` retries a raising `send()` from the first part,
+            # so a rejected middle part must not escape: that repeats every part
+            # that already reached the user. wechatpy raises on a non-zero
+            # errcode, which is exactly what used to bubble out of here.
+            # A partial failure is only logged; only a total failure raises,
+            # where nothing went out and the retry cannot duplicate anything.
+            # weixin_channel._send_text documents the same rule.
+            rejected = 0
+            reason = ""
             for i, text in enumerate(texts):
-                self.client.message.send_text(self.agent_id, receiver, text)
+                try:
+                    self.client.message.send_text(self.agent_id, receiver, text)
+                except Exception as e:
+                    rejected += 1
+                    reason = str(e)
+                    logger.error(
+                        "[wechatcom] failed to send text part {}/{}: {}".format(i + 1, len(texts), e))
                 if i != len(texts) - 1:
                     time.sleep(0.5)  # 休眠0.5秒，防止发送过快乱序
+            if rejected == len(texts):
+                raise RuntimeError(
+                    "[wechatcom] all {} text part(s) rejected for {}: {}".format(
+                        len(texts), receiver, reason))
+            if rejected:
+                logger.error(
+                    "[wechatcom] {}/{} text part(s) rejected for {}: {}".format(
+                        rejected, len(texts), receiver, reason))
             logger.info("[wechatcom] Do send text to {}: {}".format(receiver, reply_text))
         elif reply.type == ReplyType.VOICE:
             owned = []
