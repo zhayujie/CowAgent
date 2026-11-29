@@ -501,6 +501,9 @@
 
 /* ---- Task page: a ticket with its activity and properties ------------------ */
 /* Same width as the board (max-w-7xl), so opening a task never resizes. */
+/* The page and, when a file is open, its preview side by side. */
+#view-task { position: relative; }
+#view-task.active { flex-direction: row; }
 .td-page { max-width: 80rem; margin: 0 auto; container-type: inline-size; }
 .td-back {
     display: inline-flex;
