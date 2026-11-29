@@ -518,13 +518,12 @@ body * {
   padding: 0;
 }
 
-/* Message list only. It follows the chat pane (a small side gutter,
-   not a locked 48rem / 768px strip) so a large window uses the width,
-   capped at 64rem so ultra-wide screens keep readable line lengths.
-   The composer stays on its own narrower column. */
+/* Message list only. It follows the chat pane with just a side gutter,
+   like the web console's message rows (px-6), so a large or 4K window
+   uses its width instead of leaving wide blank margins. The composer
+   stays on its own narrower column. */
 .chat-column {
   width: calc(100% - 3rem);
-  max-width: 64rem;
   margin-inline: auto;
 }
 
