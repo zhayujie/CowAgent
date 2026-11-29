@@ -414,12 +414,12 @@
     box-shadow: 0 0 0 2px #fff;
 }
 .dark .approval-bell-badge { box-shadow: 0 0 0 2px rgb(var(--cw-panel)); }
-#approval-bell-btn.has-pending i { animation: bellNudge 2.4s ease-in-out 1; }
-@keyframes bellNudge {
-    0%, 70%, 100% { transform: rotate(0); }
-    75% { transform: rotate(14deg); }
-    82% { transform: rotate(-12deg); }
-    89% { transform: rotate(6deg); }
+#approval-bell-btn.has-pending i { animation: inboxNudge 2.4s ease-in-out 1; }
+@keyframes inboxNudge {
+    0%, 70%, 100% { transform: translateY(0); }
+    76% { transform: translateY(-3px); }
+    84% { transform: translateY(0); }
+    90% { transform: translateY(-1.5px); }
 }
 .approval-inbox {
     position: absolute;
@@ -497,32 +497,6 @@
     font-weight: 600;
     line-height: 16px;
     text-align: center;
-}
-
-/* ---- Create dialog ---------------------------------------------------------- */
-.board-select-wrap { position: relative; }
-.board-select {
-    width: 100%;
-    appearance: none;
-    padding: 8px 32px 8px 12px;
-    border: 1px solid rgb(var(--cw-slate-200));
-    border-radius: 8px;
-    background: rgb(var(--cw-slate-50));
-    font-size: 14px;
-    color: rgb(var(--cw-slate-800));
-    cursor: pointer;
-}
-.board-select:focus { outline: none; border-color: rgb(var(--cw-primary-500)); }
-.dark .board-select { border-color: rgb(var(--cw-slate-600)); background: rgba(255, 255, 255, 0.05); color: rgb(var(--cw-slate-100)); }
-.dark .board-select option { background: #1F1F1F; }
-.board-select-wrap > i {
-    position: absolute;
-    right: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 10px;
-    color: rgb(var(--cw-slate-400));
-    pointer-events: none;
 }
 
 /* ---- Task page: a ticket with its activity and properties ------------------ */
@@ -896,8 +870,9 @@
 .ckpt-item-text { flex: 1; min-width: 0; line-height: 1.5; word-break: break-word; }
 .ckpt-remove { flex-shrink: 0; padding: 0 4px; font-size: 12px; line-height: 20px; color: rgb(var(--cw-slate-300)); cursor: pointer; }
 .ckpt-remove:hover { color: #EF4444; }
-.ckpt-empty { font-size: 12.5px; line-height: 1.5; color: rgb(var(--cw-slate-400)); }
 .ckpt-add { display: flex; gap: 6px; margin-top: 8px; }
+.ckpt-list.hidden, .tp-hint.hidden { display: none; }
+.ckpt-list.hidden + .ckpt-add { margin-top: 0; }
 .ckpt-input {
     flex: 1;
     min-width: 0;

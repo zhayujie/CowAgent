@@ -15,16 +15,18 @@
                 </div>
                 <div class="space-y-4">
                     <div>
-                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_prompt">要做什么</label>
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                            <span><span data-i18n="board_field_prompt">任务内容</span><span class="text-red-500 ml-0.5">*</span></span>
+                            <span class="cfg-tip" data-tip-key="board_prompt_hint" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                        </label>
                         <textarea id="board-task-prompt" rows="5"
                                   class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
                                          focus:outline-none focus:border-primary-500 transition-colors resize-y"
                                   data-i18n-placeholder="board_prompt_placeholder"></textarea>
-                        <p class="text-xs text-slate-400 dark:text-slate-500 mt-1" data-i18n="board_prompt_hint">写清目标、输入和期望的产出，Agent 会独立完成，只在你设置的审批点停下来问你。</p>
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_title">标题（可选）</label>
+                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_title">标题</label>
                         <input id="board-task-title" type="text" maxlength="60"
                                class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
                                       bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
@@ -33,25 +35,30 @@
                     </div>
                     <div id="board-task-agent-wrap" class="hidden">
                         <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_agent">执行的 Agent</label>
-                        <div class="board-select-wrap">
-                            <select id="board-task-agent" class="board-select"></select>
-                            <i class="fas fa-chevron-down"></i>
+                        <div id="board-task-agent" class="cfg-dropdown cfg-dropdown-avatar" tabindex="0">
+                            <div class="cfg-dropdown-selected">
+                                <span class="cfg-dropdown-face"></span>
+                                <span class="cfg-dropdown-text">--</span>
+                                <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                            </div>
+                            <div class="cfg-dropdown-menu"></div>
                         </div>
                     </div>
                     <div>
-                        <label class="flex items-center justify-between text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                             <span data-i18n="board_field_target">通知到</span>
-                            <button type="button" id="board-task-target-refresh" class="text-slate-400 hover:text-primary-500 cursor-pointer transition-colors"
-                                    data-i18n-title="board_target_refresh" title="刷新">
+                            <span class="cfg-tip" data-tip-key="board_target_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                            <button type="button" id="board-task-target-refresh" class="ml-auto text-slate-400 hover:text-primary-500 cursor-pointer transition-colors"
+                                    data-tip-key="board_target_refresh">
                                 <i class="fas fa-rotate-right text-xs"></i>
                             </button>
                         </label>
                         <div id="board-task-target"></div>
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                             <span data-i18n="board_field_checkpoints">审批点</span>
-                            <span class="font-normal text-slate-400 dark:text-slate-500" data-i18n="board_optional">（可选）</span>
+                            <span class="cfg-tip" data-tip-key="board_checkpoints_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
                         </label>
                         <div id="board-task-checkpoints"></div>
                     </div>
@@ -108,7 +115,7 @@
                     </div>
                     <button class="board-modal-close text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer text-xl leading-none px-1 flex-shrink-0">&times;</button>
                 </div>
-                <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="approval_reject_note">告诉它为什么（可选）</label>
+                <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="approval_reject_note">告诉它为什么</label>
                 <textarea id="approval-decide-note" rows="3" data-i18n-placeholder="approval_reject_placeholder"
                           class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
                                  bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100

@@ -6,7 +6,7 @@ description: "Hand work to an agent in the background and follow it on a board. 
 Background tasks free the agent from working step by step inside a conversation. Once the goal is clear it works on its own in the background, while you keep chatting about something else or close the page, and it tells you when it is done or needs a decision. Each task can have **approval points**: write in one sentence where it should check with you, and the agent stops there to ask.
 
 <Note>
-This feature is in Beta and off by default. While it is off, no board or bell is shown and scheduled tasks run exactly as before, so existing setups are unaffected.
+This feature is in Beta and off by default. While it is off, no board or inbox is shown and scheduled tasks run exactly as before, so existing setups are unaffected.
 </Note>
 
 ## Turning it on
@@ -64,7 +64,7 @@ The Tasks page gains a **Board** tab with five columns:
 
 Click a card to open the task's page (at `/task/<id>`, so it can be bookmarked or shared with others using the same console). It reads like a ticket:
 
-- **Under the title** is the task's description, what the agent was asked to do; a long one is folded and can be expanded.
+- **Under the title** is the task itself, what the agent was asked to do; a long one is folded and can be expanded.
 - **Below is the activity**, in order: each round's reply from the agent, the instructions you added, every approval (what was asked, who handled it where, and their note), and why it failed or stopped. Each reply's trace (thinking, tool calls and output) is folded; click "Trace" to open it. While the task runs it opens by itself and updates live. Once the task is done, the last reply is marked "Result" and can be copied in one click.
 - **On the right** are the task's properties: status, agent, source, duration, plus "Notify" and "Approval points", which can be changed at any time and are saved and applied at once.
 
@@ -97,13 +97,13 @@ Each task can choose where its result and approvals go, in two steps:
 1. **The bot**: "Console only", or one of the chat bots running now (Feishu, DingTalk, Telegram and so on, named as the bot is named on that platform). API-style channels (such as the OpenAI-compatible API) and bots that are not running are not listed.
 2. **Who to send to**: the chats that bot has had, direct or group, most recently active first. Picking a bot selects its most recent direct chat.
 
-If the chat you want is missing, message the bot there once and refresh. With "Console only", read results and approvals on the board and from the bell; a task created from a console chat sends its result back to that chat.
+If the chat you want is missing, message the bot there once and refresh. With "Console only", read results and approvals on the board and in the inbox; a task created from a console chat sends its result back to that chat.
 
 A task created from an IM chat reports back there by default. When the target changes, approvals still pending move to the new chat and are sent there again. The board remembers your last choice for new tasks.
 
 ## Handling approvals
 
-When something needs you, the bell at the top right of the console shows a count; open it to handle items. Approval cards also appear in the task page's activity.
+When something needs you, the inbox at the top right of the console shows a count; open it to handle items. Approval cards also appear in the task page's activity.
 
 - **Approve**: the agent goes on as planned. A note, if you add one, goes to the agent too.
 - **Reject** takes an optional reason. The agent receives it and changes course instead of going ahead as planned.

@@ -822,15 +822,16 @@ function renderBoardDetailSettings(task) {
     if (!box) return;
     const taskId = task.id;
     const showTarget = task.source !== 'schedule';
+    const tip = key => `<span class="cfg-tip" data-tip-float data-tip-wrap data-tooltip="${escapeHtml(t(key))}"><i class="fas fa-circle-question"></i></span>`;
     box.innerHTML = `
         ${showTarget ? `<div class="bd-section">
-            <div class="bd-section-head">${escapeHtml(t('board_field_target'))}<span class="bd-saved" id="bd-target-saved"></span><span class="grow"></span>
+            <div class="bd-section-head">${escapeHtml(t('board_field_target'))}${tip('board_target_tip')}<span class="bd-saved" id="bd-target-saved"></span><span class="grow"></span>
                 <button class="bd-icon-btn" id="bd-target-refresh" title="${escapeHtml(t('board_target_refresh'))}"><i class="fas fa-rotate-right"></i></button>
             </div>
             <div id="bd-target"></div>
         </div>` : ''}
         <div class="bd-section">
-            <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
+            <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}${tip('board_checkpoints_tip')}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
             <div id="bd-checkpoints"></div>
         </div>`;
     const save = (changes, savedId) => {
