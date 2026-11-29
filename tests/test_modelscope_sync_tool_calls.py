@@ -101,6 +101,20 @@ def test_an_answer_without_a_finish_reason_still_reads_as_stop(monkeypatch):
     assert out["choices"][0]["finish_reason"] == "stop"
 
 
+def test_a_reply_without_choices_gives_empty_text(monkeypatch):
+    """The legacy `reply()` path calls `len()` on the content, so it must stay a string."""
+    monkeypatch.setitem(conf(), "modelscope_api_key", "k")
+    monkeypatch.setitem(conf(), "modelscope_base_url", "https://example.test/v1")
+    bot = modelscope_bot.ModelScopeBot()
+    monkeypatch.setattr(modelscope_bot.requests, "post",
+                        lambda *a, **k: _Response({"choices": [], "usage": {}}))
+
+    class _Session:
+        messages = [{"role": "user", "content": "hi"}]
+
+    assert bot.reply_text(_Session(), args={"model": "m"})["content"] == ""
+
+
 def test_a_rejected_request_keeps_its_error_text(monkeypatch):
     """Control: the error branch still flows through as before."""
     payload = {"error": {"message": "Invalid token", "type": "auth"}}
