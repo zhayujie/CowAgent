@@ -1209,6 +1209,35 @@ class WebChannel(ChatChannel):
             logger.error(f"Error processing message: {e}")
             return json.dumps({"status": "error", "message": str(e)})
 
+    def open_background_stream(self, request_id: str, session_id: str, agent_id: str):
+        """Stream a run that does not reply through this channel, such as a
+        background task, so a page can follow it by request id the way it
+        follows a chat turn. Returns the event callback for the run; the run
+        ends it with :meth:`close_background_stream`."""
+        self.request_to_session[request_id] = session_id
+        self.request_to_agent[request_id] = agent_id
+        with self._sse_streams_lock:
+            self.sse_streams[request_id] = SSEStreamState()
+        return self._make_sse_callback(request_id)
+
+    def close_background_stream(self, request_id: str, content: str = "") -> None:
+        with self._sse_streams_lock:
+            state = self.sse_streams.get(request_id)
+        if state is None:
+            return
+        with state.condition:
+            main_done, complete = state.main_done, state.stream_complete
+        if complete:
+            return
+        if not main_done:
+            self._publish_sse_event(request_id, {
+                "type": "done",
+                "content": content,
+                "request_id": request_id,
+                "timestamp": time.time(),
+            })
+        self._publish_sse_event(request_id, {"type": "stream_end"})
+
     def _drop_sse_request(self, request_id: str):
         """Reclaim all state tied to an SSE request."""
         with self._sse_streams_lock:

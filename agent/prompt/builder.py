@@ -176,6 +176,10 @@ def build_agent_system_prompt(
     if context_files:
         sections.extend(_build_context_files_section(context_files, language))
 
+    # 6.5 Sections contributed by enabled plugins (short and labeled)
+    from agent import plugin
+    sections.extend(plugin.prompt_sections(language=language, workspace_dir=workspace_dir))
+
     # 7. Runtime info (meta info, goes last)
     if runtime_info:
         sections.extend(_build_runtime_section(runtime_info, language))
@@ -240,6 +244,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "send": "send a local file to the user (local files only; put URLs directly in the reply text)",
             "vision": "analyze images (recognition, description, OCR, etc.)",
             "subagent": "hand a self-contained task to a sub agent and get back only its conclusion",
+            "task": "manage this conversation's background tasks: create (only when the user asks), check, follow up, stop",
         }
     else:
         core_summaries = {
@@ -262,6 +267,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "send": "发送本地文件给用户（仅限本地文件，URL直接放在回复文本中）",
             "vision": "分析图片内容（识别、描述、OCR文字提取等）",
             "subagent": "把一件自成一体的任务交给子 Agent，只拿回它的结论",
+            "task": "管理本会话的后台任务：创建（仅在用户明确要求时）、查询、补充要求、停止",
         }
 
     # Preferred display order
@@ -270,7 +276,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
         "bash", "python", "terminal",
         "web_search", "web_fetch", "browser",
         "memory_search", "memory_get",
-        "env_config", "time", "scheduler", "send", "vision", "subagent",
+        "env_config", "time", "scheduler", "task", "send", "vision", "subagent",
     ]
 
     # Build name -> summary mapping for available tools
@@ -506,13 +512,13 @@ def _build_memory_section(
             "",
             "In the following cases, **proactively** write info to memory files (no need to tell the user):",
             "",
-            "- The user asks you to remember something, or uses words like \"remember\", \"from now on\", \"always\", \"never\", \"prefer\"",
+            "- The user asks you to remember something, or uses words like \"remember\", \"from now on\", \"always\", \"never\", \"prefer\", \"default\"",
             "- The user shares important personal preferences, habits or decisions",
             "- The conversation produces an important conclusion, plan or agreement",
             "- A complex task is completed and the key steps and results are worth recording",
             "",
         "**Storage rules**:",
-        f"- Long-term core info → `{mem_md}`",
+        f"- Long-term core info, including what the user asked you to remember or set as a default → `{mem_md}`",
         f"- Today's events/progress → `{mem_dir}/{today_file}`",
         f"- Structured knowledge → `{kb_dir}/` (see the knowledge system)",
             "- Append → `edit` tool with empty oldText",
@@ -544,13 +550,13 @@ def _build_memory_section(
             "",
             "遇到以下情况时，**主动**将信息写入记忆文件（无需告知用户）：",
             "",
-            "- 用户要求记住某些信息，或使用了「记住」「以后」「总是」「不要」「偏好」等表达",
+            "- 用户要求记住某些信息，或使用了「记住」「以后」「总是」「不要」「偏好」「默认」等表达",
             "- 用户分享了重要的个人偏好、习惯、决策",
             "- 对话中产生了重要的结论、方案、约定",
             "- 完成了复杂任务，值得记录关键步骤和结果",
             "",
             "**存储规则**:",
-            f"- 长期核心信息 → `{mem_md}`",
+            f"- 长期核心信息，包括用户要求记住的内容、设定的默认做法 → `{mem_md}`",
             f"- 当天事件/进展 → `{mem_dir}/{today_file}`",
             f"- 结构化知识 → `{kb_dir}/`（见知识系统）",
             "- 追加 → `edit` 工具，oldText 留空",
@@ -570,7 +576,8 @@ def _build_memory_section(
 # memory_search, and the prompt says so.
 _INDEX_FULL_CHARS = 8000
 _INDEX_MAX_CHARS = 20000
-_INDEX_ENTRY_RE = re.compile(r"^\s*[-*]\s+\[[^\]]*\]\([^)]*\)")
+# Titles come from each page's H1 and may contain brackets ("[WIP] Plan").
+_INDEX_ENTRY_RE = re.compile(r"^\s*[-*]\s+\[.*?\]\([^)]*\)")
 
 
 def _compact_knowledge_index(content: str) -> Tuple[str, int, bool]:

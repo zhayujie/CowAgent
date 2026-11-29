@@ -19,6 +19,11 @@ from agent.memory.embedding import EmbeddingProvider, EmbeddingCache
 from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
 
+# Lowest multiplier temporal decay can reach for an old daily file.
+_TEMPORAL_DECAY_FLOOR = 0.85
+# Reciprocal-rank fusion constant (the usual value from the RRF literature).
+_RRF_K = 60
+
 
 def _real(path: Path) -> Path:
     """Symlink-resolved path, for prefix comparisons that must not care how a
@@ -707,7 +712,11 @@ class MemoryManager:
         MEMORY.md and non-dated files are "evergreen" (no decay, multiplier=1.0).
         Daily files like memory/2025-03-01.md decay based on age.
         
-        Formula: multiplier = exp(-ln2/half_life * age_in_days)
+        Formula: multiplier = floor + (1 - floor) * exp(-ln2/half_life * age_in_days)
+
+        The floor keeps recency a tie-breaker rather than a filter: without it
+        a daily file a few months old falls below min_score whatever its
+        relevance, and old events become unreachable.
         """
         import re
         import math
@@ -736,7 +745,8 @@ class MemoryManager:
                 return 1.0
             
             decay_lambda = math.log(2) / half_life_days
-            return math.exp(-decay_lambda * age_days)
+            floor = _TEMPORAL_DECAY_FLOOR
+            return floor + (1.0 - floor) * math.exp(-decay_lambda * age_days)
         except (ValueError, OverflowError):
             return 1.0
     
@@ -744,11 +754,11 @@ class MemoryManager:
     def _normalize_weights(vector_weight: float, keyword_weight: float) -> tuple:
         """Clamp fusion weights into a valid (non-negative, finite) pair.
 
-        The weighted average below is renormalized over only the channels that
-        actually returned a chunk, so only the *ratio* between the two weights
-        matters. Negative and non-finite weights (NaN, +/-inf) are clamped to 0,
-        and an all-zero pair falls back to equal weighting, so a misconfigured
-        value can never produce a negative or meaningless combined score.
+        The fused score is rescaled by the weight sum, so only the *ratio*
+        between the two weights matters. Negative and non-finite weights (NaN,
+        +/-inf) are clamped to 0, and an all-zero pair falls back to equal
+        weighting, so a misconfigured value can never produce a negative or
+        meaningless combined score.
         """
         import math
 
@@ -785,24 +795,21 @@ class MemoryManager:
         )
 
     @staticmethod
-    def _rank_normalize(results: List[SearchResult]) -> Dict[tuple, float]:
-        """Rank-normalize one channel's already-sorted results onto (0, 1].
+    def _rrf_scores(results: List[SearchResult], weight: float) -> Dict[tuple, float]:
+        """Weighted reciprocal-rank contribution of one channel's sorted results.
 
         ``search_vector`` and ``search_keyword`` both return their results in
-        descending relevance order, so the position index is the rank. The top
-        hit maps to 1.0 and each later hit decays linearly to 1/N. This puts
-        raw cosine similarity and the BM25-derived keyword score — which live
-        on incommensurable scales — onto a common scale before fusion.
-
-        :return: {(path, start_line, end_line): normalized_score}
+        descending relevance order, so the position index is the rank. Only the
+        rank is used, so raw cosine similarity and the BM25-derived keyword
+        score, which live on incommensurable scales, never have to be compared.
+        A chunk keeps its best rank if a channel returns it more than once.
         """
-        n = len(results)
-        if n == 0:
-            return {}
-        return {
-            MemoryManager._fusion_key(r): (n - i) / n
-            for i, r in enumerate(results)
-        }
+        scores: Dict[tuple, float] = {}
+        for rank, r in enumerate(results):
+            key = MemoryManager._fusion_key(r)
+            if key not in scores:
+                scores[key] = weight / (_RRF_K + rank + 1)
+        return scores
 
     def _merge_results(
         self,
@@ -813,15 +820,20 @@ class MemoryManager:
     ) -> List[SearchResult]:
         """Merge vector and keyword search results with temporal decay.
 
-        Each channel is rank-normalized to a common (0, 1] scale first, then a
-        chunk is scored by the weighted average over only the channels that
-        actually returned it. A strong single-channel hit is therefore not
-        diluted by a 0.0 from the missing channel, and the two channels' raw
-        scores no longer have to be comparable to be fused fairly.
+        Weighted reciprocal-rank fusion: each channel adds weight / (k + rank)
+        and the sum is scaled so a chunk ranked first by every channel that
+        returned results scores 1.0 (keyword-only mode included). A chunk both
+        channels agree on outranks one that only a single channel ranks highly.
         """
         vector_weight, keyword_weight = self._normalize_weights(vector_weight, keyword_weight)
-        vector_norm = self._rank_normalize(vector_results)
-        keyword_norm = self._rank_normalize(keyword_results)
+        vector_rrf = self._rrf_scores(vector_results, vector_weight)
+        keyword_rrf = self._rrf_scores(keyword_results, keyword_weight)
+        best = (
+            (vector_weight if vector_rrf else 0.0)
+            + (keyword_weight if keyword_rrf else 0.0)
+        ) / (_RRF_K + 1)
+        if best <= 0:
+            return []
 
         # Keep the first (vector-first) result per chunk for reconstruction;
         # either channel carries the same snippet/source/path metadata.
@@ -830,21 +842,9 @@ class MemoryManager:
             result_map.setdefault(MemoryManager._fusion_key(result), result)
 
         merged_results = []
-        for key in set(vector_norm) | set(keyword_norm):
+        for key in set(vector_rrf) | set(keyword_rrf):
             result = result_map[key]
-            vec = vector_norm.get(key)
-            kw = keyword_norm.get(key)
-            hit_v = vec is not None
-            hit_k = kw is not None
-            numerator = (
-                vector_weight * (vec if hit_v else 0.0)
-                + keyword_weight * (kw if hit_k else 0.0)
-            )
-            denominator = (
-                (vector_weight if hit_v else 0.0)
-                + (keyword_weight if hit_k else 0.0)
-            )
-            combined_score = (numerator / denominator) if denominator > 0 else 0.0
+            combined_score = (vector_rrf.get(key, 0.0) + keyword_rrf.get(key, 0.0)) / best
 
             # Apply temporal decay for dated memory files
             combined_score *= self._compute_temporal_decay(result.path)

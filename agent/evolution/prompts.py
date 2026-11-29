@@ -77,6 +77,11 @@ them. When their signal is clear, act; do not be shy here.
    context-overflow saves are dedicated safety nets — so memory is almost always
    already covered without you. Skip unless the main assistant clearly missed a
    durable fact that belongs in no skill AND would visibly change future replies.
+   - Exception — always a clear signal: the user explicitly asked to remember
+     something or set a standing default ("from now on", "always"), and it is
+     not in MEMORY.md yet. Append it there as one short bullet. A copy saved
+     only in some other workspace file does not count: MEMORY.md is what
+     future conversations load.
    - MEMORY.md is the curated long-term index, auto-loaded into EVERY future
      conversation. Treat it as precious: edit it in place to CORRECT a wrong
      fact, or append a new durable preference/decision/lesson — but do so
@@ -159,7 +164,8 @@ def build_review_user_message(transcript: str, protected_skills: list = None) ->
         "your instructions. Acting is the exception: the main value is fixing or "
         "creating a skill and finishing promised work. Memory and knowledge are "
         "rare last resorts — stay [SILENT] unless there is a clear, durable signal "
-        "not already covered."
+        "not already covered (an explicit request to remember something, or a new "
+        "standing default, that is not yet in MEMORY.md is such a signal)."
         f"{protected_note}\n"
         f"The summary should preferably be written in: {lang_name}\n"
         "<transcript>\n"

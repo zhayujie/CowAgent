@@ -16,6 +16,8 @@ const VIEW_META = {
     knowledge:{ group: 'nav_manage',  page: 'menu_knowledge' },
     channels: { group: 'nav_manage',  page: 'menu_channels' },
     tasks:    { group: 'nav_manage',  page: 'menu_tasks' },
+    // One background task, opened from the board.
+    task:     { group: 'nav_manage',  page: 'task_page_crumb', nav: 'tasks' },
     logs:     { group: 'nav_monitor', page: 'menu_logs' },
     // An artifact or link the user put in the menu; menu.js names it in the breadcrumb.
     custom:   { group: 'nav_chat',    page: 'menu_chat' },
@@ -200,6 +202,7 @@ function navigateTo(viewId, tab) {
 
     // Stop log stream when leaving logs view
     if (currentView === 'logs' && viewId !== 'logs') stopLogStream();
+    if (currentView === 'task' && viewId !== 'task' && typeof leaveTaskPage === 'function') leaveTaskPage();
 
     _switchToView(viewId);
     // The address bar follows the view, so a reload lands back here.
@@ -227,10 +230,16 @@ function navigateTo(viewId, tab) {
     // it with.
     else if (viewId === 'knowledge') { loadKnowledgeView(); if (tab) switchKnowledgeTab(tab); }
     else if (viewId === 'channels') loadChannelsView();
-    else if (viewId === 'tasks') { switchTasksTab(tab || 'tasks'); loadTasksView(); }
+    else if (viewId === 'tasks') {
+        // With background tasks on, the board is where the menu lands.
+        const landing = (typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled) ? 'board' : 'tasks';
+        switchTasksTab(tab || landing);
+        loadTasksView();
+    }
     else if (viewId === 'logs') startLogStream();
     else if (viewId === 'artifacts') loadArtifactsView();
     else if (viewId === 'custom') menuShowPage(tab);
+    else if (viewId === 'task') showTaskPage(parseInt(tab, 10));
     return true;
 }
 

@@ -125,7 +125,7 @@ def test_search_applies_min_score_before_rerank():
     manager = _manager_with(reranker)
     manager.config = SimpleNamespace(
         max_results=10,
-        min_score=0.4,
+        min_score=0.96,
         sync_on_search=False,
         vector_weight=0.7,
         keyword_weight=0.3,
@@ -136,8 +136,8 @@ def test_search_applies_min_score_before_rerank():
 
     results = asyncio.run(manager.search("query"))
 
-    # Rank-normalized keyword scores are 1.0 / 0.75 / 0.5 / 0.25, so "d" is cut
-    # by min_score=0.4 and never reaches the reranker despite its high score.
+    # Fused keyword scores are 1.0 / 0.984 / 0.968 / 0.953, so "d" is cut by
+    # min_score=0.96 and never reaches the reranker despite its high score.
     assert reranker.calls == [["snippet a", "snippet b", "snippet c"]]
     assert [r.snippet for r in results] == ["snippet c", "snippet b", "snippet a"]
 
