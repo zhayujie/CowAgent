@@ -943,6 +943,7 @@
 .cal-nav-btn:hover { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-800)); }
 .dark .cal-nav-btn { color: rgb(var(--cw-slate-400)); }
 .dark .cal-nav-btn:hover { background: rgba(255, 255, 255, 0.06); color: rgb(var(--cw-slate-100)); }
+.cal-cards-btn { margin-left: 6px; }
 .cal-range {
     min-width: 168px;
     text-align: center;
@@ -1065,13 +1066,14 @@
 }
 
 .cal-fold { cursor: pointer; }
-.cal-fold .cal-row-label { padding-top: 5px; }
+.cal-fold .cal-row-label { padding-top: 4px; }
+.cal.is-compact .cal-fold .cal-row-label { padding-top: 4px; }
 .cal-fold-body {
     grid-column: 2 / -1;
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 28px;
+    height: 24px;
     padding: 0 12px;
     border-left: 1px solid var(--cal-line);
     background: rgb(var(--cw-slate-50) / 0.8);
@@ -1084,17 +1086,17 @@
 .dark .cal-fold:hover .cal-fold-body { color: rgb(var(--cw-slate-300)); }
 
 /* Status colours: a tinted card with a bar down its left edge and the status in words. */
-:is(.cal-card, .cal-swatch).is-scheduled { --ev-bg: rgba(51, 112, 255, 0.08); --ev-bar: #3370FF; --ev-ink: #245BDB; }
-:is(.cal-card, .cal-swatch).is-running { --ev-bg: rgba(51, 112, 255, 0.16); --ev-bar: #3370FF; --ev-ink: #245BDB; }
-:is(.cal-card, .cal-swatch).is-waiting { --ev-bg: rgba(245, 158, 11, 0.12); --ev-bar: #F59E0B; --ev-ink: #B26A00; }
-:is(.cal-card, .cal-swatch).is-done { --ev-bg: rgba(34, 160, 107, 0.10); --ev-bar: #22A06B; --ev-ink: #1F845A; }
-:is(.cal-card, .cal-swatch).is-failed { --ev-bg: rgba(245, 74, 69, 0.10); --ev-bar: #F54A45; --ev-ink: #D83931; }
-:is(.cal-card, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgb(var(--cw-slate-100)); --ev-bar: rgb(var(--cw-slate-300)); --ev-ink: rgb(var(--cw-slate-400)); }
-:is(.cal-card, .cal-swatch).is-missed { --ev-bg: rgb(var(--cw-slate-50)); --ev-bar: #F7A09D; --ev-ink: #D83931; }
-.dark :is(.cal-card, .cal-swatch) { --ev-ink: rgb(var(--cw-slate-300)); }
-.dark :is(.cal-card, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgba(255, 255, 255, 0.05); --ev-bar: rgb(var(--cw-slate-600)); }
-.dark :is(.cal-card, .cal-swatch).is-missed { --ev-bg: rgba(255, 255, 255, 0.03); --ev-bar: rgba(245, 74, 69, 0.55); --ev-ink: #F98E8B; }
-.dark .cal-card.is-failed { --ev-ink: #F98E8B; }
+:is(.cal-card, .cal-line, .cal-swatch).is-scheduled { --ev-bg: rgba(51, 112, 255, 0.08); --ev-bar: #3370FF; --ev-ink: #245BDB; }
+:is(.cal-card, .cal-line, .cal-swatch).is-running { --ev-bg: rgba(51, 112, 255, 0.16); --ev-bar: #3370FF; --ev-ink: #245BDB; }
+:is(.cal-card, .cal-line, .cal-swatch).is-waiting { --ev-bg: rgba(245, 158, 11, 0.12); --ev-bar: #F59E0B; --ev-ink: #B26A00; }
+:is(.cal-card, .cal-line, .cal-swatch).is-done { --ev-bg: rgba(34, 160, 107, 0.10); --ev-bar: #22A06B; --ev-ink: #1F845A; }
+:is(.cal-card, .cal-line, .cal-swatch).is-failed { --ev-bg: rgba(245, 74, 69, 0.10); --ev-bar: #F54A45; --ev-ink: #D83931; }
+:is(.cal-card, .cal-line, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgb(var(--cw-slate-100)); --ev-bar: rgb(var(--cw-slate-300)); --ev-ink: rgb(var(--cw-slate-400)); }
+:is(.cal-card, .cal-line, .cal-swatch).is-missed { --ev-bg: rgb(var(--cw-slate-50)); --ev-bar: #F7A09D; --ev-ink: #D83931; }
+.dark :is(.cal-card, .cal-line, .cal-swatch) { --ev-ink: rgb(var(--cw-slate-300)); }
+.dark :is(.cal-card, .cal-line, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgba(255, 255, 255, 0.05); --ev-bar: rgb(var(--cw-slate-600)); }
+.dark :is(.cal-card, .cal-line, .cal-swatch).is-missed { --ev-bg: rgba(255, 255, 255, 0.03); --ev-bar: rgba(245, 74, 69, 0.55); --ev-ink: #F98E8B; }
+.dark :is(.cal-card, .cal-line).is-failed { --ev-ink: #F98E8B; }
 :is(.cal-card, .cal-swatch) { background: var(--ev-bg); border-left: 3px solid var(--ev-bar); }
 
 .cal-card {
@@ -1142,6 +1144,36 @@
 }
 .cal-card-agent { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .cal-card-agent > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Compact layout: no tint, only a status dot, so a week of routine runs stays
+   quiet and the failed or missed ones stand out by their red name. */
+.cal.is-compact .cal-cell { gap: 1px; min-height: 30px; padding: 3px 4px; }
+.cal.is-compact .cal-hour-row.is-empty .cal-cell { min-height: 28px; }
+.cal.is-compact .cal-row-label { padding-top: 7px; }
+.cal-line {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.cal-line:hover,
+.cal-line:focus-visible { background: rgb(var(--cw-slate-100)); outline: none; }
+.dark .cal-line:hover,
+.dark .cal-line:focus-visible { background: rgba(255, 255, 255, 0.06); }
+.cal-line-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 9999px; background: var(--ev-bar); }
+.cal-line-time { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); font-variant-numeric: tabular-nums; }
+.cal-line-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgb(var(--cw-slate-700)); }
+.dark .cal-line-name { color: rgb(var(--cw-slate-200)); }
+.cal-line:is(.is-failed, .is-missed) .cal-line-name { color: var(--ev-ink); }
+.cal-line:is(.is-skipped, .is-cancelled) .cal-line-name { color: rgb(var(--cw-slate-400)); text-decoration: line-through; }
 
 .cal-chip {
     display: flex;
