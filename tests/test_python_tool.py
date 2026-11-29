@@ -34,8 +34,8 @@ def dirs(tmp_path, monkeypatch):
     workspace, outside, temp = tmp_path / "ws", tmp_path / "outside", tmp_path / "tmp"
     for d in (workspace, outside, temp):
         d.mkdir()
-    # The system temp dir is always writable; keep it apart from "outside".
-    monkeypatch.setattr(policy.tempfile, "gettempdir", lambda: str(temp))
+    # The system temp dirs are always writable; keep them apart from "outside".
+    monkeypatch.setattr(policy, "_temp_roots", lambda: [str(temp)])
     return workspace, outside
 
 
