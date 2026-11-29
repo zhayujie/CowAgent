@@ -41,10 +41,14 @@ class TestGetPcmFromWav(unittest.TestCase):
 
     def test_closes_the_wave_handle(self):
         closed = []
+        # Holding the handle keeps Wave_read.__del__ (which closes again) from
+        # firing mid-test when the garbage collector frees the spy's cycle.
+        opened = []
         real_open = wave.open
 
         def spy_open(*args, **kwargs):
             handle = real_open(*args, **kwargs)
+            opened.append(handle)
             real_close = handle.close
 
             def close():
@@ -64,10 +68,12 @@ class TestGetPcmFromWav(unittest.TestCase):
     def test_closes_the_handle_on_a_read_error(self):
         """A read failure must not leave the handle open either."""
         closed = []
+        opened = []
         real_open = wave.open
 
         def spy_open(*args, **kwargs):
             handle = real_open(*args, **kwargs)
+            opened.append(handle)
             real_close = handle.close
 
             def close():
