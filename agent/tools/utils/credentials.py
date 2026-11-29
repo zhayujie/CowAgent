@@ -13,12 +13,22 @@ narrowed to ~/.cow/.env. See also issue #2913 for the bypasses handled here.
 The one other place covered is the device directories (``config.get_device_dir``
 and the others beside it): the console's session key and the list of who may
 sign in, where a line the agent wrote would let someone in.
+
+Keys also live in config.json and the process environment, which the agent
+may legitimately read (config.json to troubleshoot, the environment through
+scripts). ``redact_secrets`` therefore masks the known secret values in a
+tool's output rather than refusing the read: the model still sees the shape
+of the config, never the keys themselves.
 """
 
 import os
 import re
+from typing import Iterable, List
 
 from common.utils import expand_path
+
+# Shorter values are too likely to occur in ordinary text.
+_MIN_SECRET_LEN = 8
 
 # Paths whose CONTENT mirrors the process environment (and thus any secrets
 # loaded from ~/.cow/.env). Reading them bypasses the env_config boundary.
@@ -69,3 +79,73 @@ def is_credential_path(absolute_path: str) -> bool:
         if any(c == root_real or c.startswith(root_real + "/") for c in candidates):
             return True
     return False
+
+
+def _is_secret_name(name: str) -> bool:
+    from config import _SENSITIVE_KEY_PARTS
+
+    lowered = str(name).lower()
+    return any(part in lowered for part in _SENSITIVE_KEY_PARTS)
+
+
+def _config_secrets(obj, out: List[str]) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, str):
+                if _is_secret_name(k):
+                    out.append(v)
+            else:
+                _config_secrets(v, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _config_secrets(item, out)
+
+
+def _dotenv_pairs(path: str) -> Iterable[tuple]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    pairs = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        pairs.append((key, value.strip().strip("'\"")))
+    return pairs
+
+
+def known_secrets() -> List[str]:
+    """Credential values the agent's tools could surface: credential-named
+    entries in the loaded config, in ~/.cow/.env and in the process
+    environment. Longest first, so a key containing another is masked whole."""
+    values: List[str] = []
+    try:
+        from config import conf
+
+        _config_secrets(dict(conf()), values)
+    except Exception:
+        pass
+    values += [v for k, v in _dotenv_pairs(expand_path("~/.cow/.env")) if _is_secret_name(k)]
+    values += [v for k, v in os.environ.items() if _is_secret_name(k)]
+    unique = {v for v in values if isinstance(v, str) and len(v) >= _MIN_SECRET_LEN}
+    return sorted(unique, key=len, reverse=True)
+
+
+def redact_secrets(text: str) -> str:
+    """``text`` with every known credential value masked (``sk-*****b06``)."""
+    if not text:
+        return text
+    secrets = [s for s in known_secrets() if s in text]
+    if not secrets:
+        return text
+    from config import _mask_value
+
+    for secret in secrets:
+        text = text.replace(secret, _mask_value(secret))
+    return text
