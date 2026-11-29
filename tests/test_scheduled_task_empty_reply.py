@@ -20,6 +20,7 @@ from agent.tools.scheduler.integration import (
     _is_empty_scheduled_content,
 )
 from common import i18n
+from common.const import SILENT_REPLY_MARKER
 from tests.test_agent_stream_max_turns import _CountingExecutor
 
 
@@ -74,8 +75,8 @@ class EmptyResponseFallbackTest(unittest.TestCase):
         self.assertIn("无法生成回复", response)
 
     def test_explicit_response_prompt_permits_silence_only_when_allowed(self):
-        self.assertIn("返回空", _make_executor(True)._explicit_response_prompt())
-        self.assertNotIn("返回空", _make_executor(False)._explicit_response_prompt())
+        self.assertIn(SILENT_REPLY_MARKER, _make_executor(True)._explicit_response_prompt())
+        self.assertNotIn(SILENT_REPLY_MARKER, _make_executor(False)._explicit_response_prompt())
 
     def test_empty_after_tool_turn_still_asks_a_scheduled_run_for_its_answer(self):
         # Silence is allowed for every scheduled task, not only conditional
@@ -238,6 +239,31 @@ class SchedulerEmptyReplyTest(unittest.TestCase):
                 self.assertTrue(result)
                 create_channel.assert_not_called()
 
+    def test_execution_prompt_tells_the_run_how_to_stay_silent(self):
+        bridge = _AgentBridge("")
+
+        _execute_agent_task(self._task(), bridge)
+
+        self.assertIn(SILENT_REPLY_MARKER, bridge.calls[0][0])
+
+    def test_silence_marker_reply_is_suppressed(self):
+        marker_variants = [
+            SILENT_REPLY_MARKER,
+            f"  {SILENT_REPLY_MARKER}\n",
+            SILENT_REPLY_MARKER.lower(),
+            f"`{SILENT_REPLY_MARKER}`",
+            f'"{SILENT_REPLY_MARKER}"',
+            f"```\n{SILENT_REPLY_MARKER}\n```",
+            f"{chr(0x200B)}{SILENT_REPLY_MARKER}",
+        ]
+        for payload in marker_variants:
+            with self.subTest(payload=repr(payload)):
+                bridge = _AgentBridge(payload)
+                with patch("channel.channel_factory.create_channel") as create_channel:
+                    result = _execute_agent_task(self._task(), bridge)
+                self.assertTrue(result)
+                create_channel.assert_not_called()
+
     def test_short_real_alerts_are_still_delivered(self):
         real_alerts = [
             "CSL 98.20",
@@ -246,6 +272,8 @@ class SchedulerEmptyReplyTest(unittest.TestCase):
             "```CSL 98.20```",
             "OK",
             "0",
+            f"{SILENT_REPLY_MARKER} CSL 98.20",
+            "NO_REPLY",
         ]
         for payload in real_alerts:
             with self.subTest(payload=repr(payload)):
