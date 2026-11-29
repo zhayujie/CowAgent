@@ -107,6 +107,21 @@ class TestAnyToWavSilkWithoutPydub(unittest.TestCase):
         with open(self.dst, "rb") as f:
             self.assertEqual(f.read(), b"RIFF-wav")
 
+    @unittest.skipUnless(
+        getattr(getattr(audio_convert, "pysilk", None), "decode_file", None),
+        "needs pysilk-mod (requirements-optional.txt)",
+    )
+    def test_real_pysilk_round_trip(self):
+        """Guards the pysilk API itself, which the stubbed tests cannot see."""
+        pcm = b"\x00\x10\x00\xf0" * 12000
+        with open(self.src, "wb") as f:
+            f.write(audio_convert.pysilk.encode(pcm, data_rate=24000, sample_rate=24000))
+        with patch.object(audio_convert, "_pydub_available", False):
+            audio_convert.any_to_wav(self.src, self.dst)
+        with wave.open(self.dst, "rb") as w:
+            self.assertEqual(w.getframerate(), 24000)
+            self.assertGreater(w.getnframes(), 0)
+
     def test_other_formats_still_require_pydub(self):
         mp3 = os.path.join(self._tmp.name, "a.mp3")
         open(mp3, "wb").close()
