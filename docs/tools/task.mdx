@@ -17,7 +17,6 @@ Add this to `config.json` and restart (for now it can only be turned on and tune
 {
   "task": {
     "enabled": true,
-    "chat_create": true,
     "max_concurrency": 2,
     "notify_webhook": ""
   }
@@ -27,7 +26,6 @@ Add this to `config.json` and restart (for now it can only be turned on and tune
 | Key | Default | Description |
 | --- | --- | --- |
 | `enabled` | `false` | Master switch. When on, the board, approvals and the `task` tool in conversations all take effect; while off, the console and conversations stay exactly as they are and no task data is created |
-| `chat_create` | `true` | Whether a conversation may create background tasks. While off, a conversation can still check, add to and stop existing tasks |
 | `max_concurrency` | `2` | Background tasks that run at the same time (1–10); the rest wait in the queue. Scheduled tasks don't count |
 | `notify_webhook` | empty | Optional. A JSON notice is POSTed here when something awaits approval, or a task finishes or fails |
 
@@ -36,8 +34,8 @@ Add this to `config.json` and restart (for now it can only be turned on and tune
 There are three ways in:
 
 - **From the board**: click **New task** under Tasks → Board and describe the work. You can pick the agent, the chat to notify, and the approval points (see below).
-- **From a schedule**: while the feature is on, scheduled tasks of the "Agent task" type run as background tasks when they fire and appear on the board. They start on time without taking a concurrency slot, and results still go to the receiver the schedule is configured with, images and files included. A firing is skipped while the previous run of the same schedule is still going.
-- **From a conversation**: say so explicitly, e.g. "do this in the background" or "let me know when it's done". The agent creates the task with the `task` tool, replies right away and leaves the conversation free. It only does this when you ask; ordinary requests are still handled in the conversation. You can add "show me the PR list before merging", "ask me before pushing" or "send the result to the Feishu product group" and the agent sets the task's approval points and target that way. The first few times, the reply adds a hint: reply "do it now" if you didn't need it in the background, and the agent stops the task and does the work in the chat; to stop conversations creating tasks, set `chat_create` to `false`.
+- **From a schedule**: while the feature is on, scheduled tasks of the "Agent task" type run as background tasks when they fire and appear on the board. They start on time without taking a concurrency slot, and results still go to the receiver the schedule is configured with, images and files included. A firing is skipped while the previous run of the same schedule is still going. If the task says to check with you before a step, the run asks for approval there too.
+- **From a conversation**: say so explicitly, e.g. "do this in the background" or "let me know when it's done". The agent creates the task with the `task` tool, replies right away and leaves the conversation free. It only does this when you ask; ordinary requests are still handled in the conversation. You can add "show me the PR list before merging", "ask me before pushing" or "send the result to the Feishu product group" and the agent sets the task's approval points and target that way. The first few times, the reply adds a hint: reply "do it now" if you didn't need it in the background, and the agent stops the task and does the work in the chat.
 
 ## Managing tasks from a conversation
 

@@ -47,6 +47,14 @@ def test_checkpoints_are_stored_and_reach_the_brief(store):
     assert "Show me the PR list first" not in _build_prompt(store.get_task(task["id"]))
 
 
+def test_scheduled_runs_ask_through_request_approval(store):
+    from agent.task.runner import _build_prompt
+
+    task = store.create_task("t", "搜索前先问我", source=st.SOURCE_SCHEDULE)
+    prompt = _build_prompt(task)
+    assert "定时任务" in prompt and "request_approval" in prompt
+
+
 # --- request_approval -------------------------------------------------------------
 
 def test_request_approval_parks_once_and_replays_the_decision(store):

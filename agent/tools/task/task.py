@@ -7,7 +7,7 @@ from common import i18n
 from common.log import logger
 
 ACTIONS = ("list", "get", "create", "follow", "cancel", "delete")
-# The first few tasks a conversation creates say how to undo it or turn it off.
+# The first few tasks a conversation creates say how to undo it.
 CREATE_HINT_LIMIT = 3
 
 _INTRO = (
@@ -25,7 +25,9 @@ _CREATE = (
     "for background work, e.g. \"do it in the background\", \"let me know when it's "
     "done\", \"后台做\", \"做完通知我\". Never on your own initiative, and never for "
     "work you can finish right now in this reply. For a set time or a repeat, use the "
-    "scheduler instead. The task cannot see this chat, so `prompt` must be a complete, "
+    "scheduler instead; for background work, use this, not a one-off scheduled job, and "
+    "put any check-ins the user wants in `checkpoints` rather than in the brief. The task "
+    "cannot see this chat, so `prompt` must be a complete, "
     "self-contained brief: goal, inputs (paths, links, names), constraints and the "
     "expected output.\n"
 )
@@ -90,12 +92,6 @@ def _follow_text(mode, tid: int):
     return None
 
 
-def _can_create() -> bool:
-    from agent.task.settings import chat_create_enabled
-
-    return chat_create_enabled()
-
-
 def _shows_create_hint() -> bool:
     from agent.task import store as st
 
@@ -107,37 +103,27 @@ def _shows_create_hint() -> bool:
 
 
 class TaskTool(BaseTool):
-    """Without chat creation the tool still reads and acts on existing tasks;
-    ``create`` just drops out of what the model is shown."""
-
     name: str = "task"
-
-    def __init__(self, config: dict = None):
-        self.config = config or {}
-
-    @property
-    def description(self) -> str:
-        if _can_create():
-            return _INTRO + _CREATE + _MANAGE.format(after="create or follow")
-        return _INTRO + _MANAGE.format(after="follow")
-
-    @property
-    def params(self) -> dict:
-        can_create = _can_create()
-        actions = [a for a in ACTIONS if can_create or a != "create"]
-        properties = {
-            "action": {"type": "string", "enum": actions},
+    description: str = _INTRO + _CREATE + _MANAGE.format(after="create or follow")
+    params: dict = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(ACTIONS)},
             "task_id": {
                 "type": "integer",
                 "description": "The task number, e.g. 3 for #3. For get, follow, cancel and delete.",
             },
-            **(_CREATE_PARAMS if can_create else {}),
+            **_CREATE_PARAMS,
             "message": {
                 "type": "string",
                 "description": "For follow: the user's instruction for the task, in full.",
             },
-        }
-        return {"type": "object", "properties": properties, "required": ["action"]}
+        },
+        "required": ["action"],
+    }
+
+    def __init__(self, config: dict = None):
+        self.config = config or {}
 
     def is_available(self) -> bool:
         from agent.task.settings import is_enabled
@@ -154,11 +140,6 @@ class TaskTool(BaseTool):
         if action == "list":
             return self._list(context)
         if action == "create":
-            if not _can_create():
-                return ToolResult.fail(i18n.t(
-                    "对话中创建后台任务已关闭，请直接在这次回复里完成。",
-                    "Creating background tasks from a conversation is turned off; do the work in this reply.",
-                ))
             return self._create(args, context)
         task = self._own_task(args.get("task_id"), context)
         if isinstance(task, ToolResult):
