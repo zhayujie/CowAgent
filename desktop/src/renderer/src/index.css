@@ -1,0 +1,1239 @@
+@import './highlight.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   Design tokens — semantic CSS variables driving both themes.
+   Components reference these via Tailwind semantic classes
+   (bg-surface, text-primary, border-default, etc.), so theme
+   switching only swaps variable values, never component code.
+   ============================================================ */
+
+:root {
+  /* Brand accent (CowAgent green), used sparingly */
+  --accent: #4abe6e;
+  --accent-hover: #35a85b;
+  --accent-active: #228547;
+  --accent-soft: rgba(74, 190, 110, 0.12);
+  --accent-contrast: #ffffff;
+
+  /* User message bubble (defaults to solid accent; themes may override) */
+  --bubble-user-bg: var(--accent);
+  --bubble-user-text: #ffffff;
+
+  /* Status colors */
+  --success: #4abe6e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.1);
+  --danger-border: rgba(239, 68, 68, 0.3);
+  --info: #3b82f6;
+
+  /* Light theme — aligned with the web console: gray surfaces/borders + slate text */
+  --bg-base: #f9fafb;        /* app background (gray-50) */
+  --bg-surface: #ffffff;     /* panels, cards */
+  --bg-surface-2: #f3f4f6;   /* nested surfaces, hover fills (gray-100) */
+  --bg-elevated: #ffffff;    /* popovers, menus, modals */
+  --bg-inset: #f9fafb;       /* inputs, composer, textareas: same gray as the page (gray-50, like the web console) */
+  --bg-inset-2: #f3f4f6;     /* nested fills that must stay visibly darker than inset: code blocks, tool output, badges (gray-100) */
+
+  --text-primary: #1e293b;   /* headings, primary text (slate-800) */
+  --text-secondary: #475569; /* body, labels (slate-600) */
+  --text-tertiary: #64748b;  /* hints, captions (slate-500) */
+  --text-disabled: #94a3b8;  /* slate-400 */
+
+  --border-default: #e5e7eb; /* gray-200 (web console border) */
+  --border-strong: #d1d5db;  /* gray-300 */
+  --border-subtle: #f3f4f6;  /* gray-100 */
+
+  --overlay: rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.12);
+
+  /* Chat-specific tokens (AI-Native UI) */
+  --ai-bubble-bg: transparent;
+  --message-gap: 16px;
+
+  /* Shape tokens — themable (radius / fonts). Kept as variables so a
+     theme can reshape the whole UI without touching components. */
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  --radius-sm: 6px;
+  --font-sans: 'Inter', system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+
+  /* Wallpaper layer — empty by default (solid theme). A theme sets these
+     to render an ambient background image behind the app. */
+  --wallpaper-image: none;
+  --wallpaper-position: 50% 50%;
+  --wallpaper-overlay: rgba(255, 255, 255, 0);
+  /* Panel fill used by .glass surfaces; opaque by default so non-glass
+     themes look identical to today. */
+  --glass-fill: var(--bg-surface);
+  --glass-blur: 0px;
+  /* 1 = fully opaque surfaces (default). A glass wallpaper theme lowers this
+     so bg-surface panels turn translucent and reveal the wallpaper. */
+  --surface-alpha: 1;
+
+  color-scheme: light;
+}
+
+.dark {
+  /* Dark theme — layered greys instead of harsh pure black */
+  --bg-base: #0e0e10;
+  --bg-surface: #161618;
+  --bg-surface-2: #1c1c1f;
+  --bg-elevated: #1f1f23;
+  --bg-inset: #161618;
+  --bg-inset-2: #161618;
+
+  --text-primary: #f4f4f5;     /* contrast > 7:1 on bg-base */
+  --text-secondary: #c4c4cc;
+  --text-tertiary: #8e8e96;
+  --text-disabled: #5a5a62;
+
+  --border-default: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.04);
+
+  --accent-contrast: #0e0e10;
+
+  --overlay: rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5);
+
+  color-scheme: dark;
+}
+
+/* ============================================================
+   Base
+   ============================================================ */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+/* ============================================================
+   Wallpaper layer — ambient background behind the whole app.
+   Rendered as a fixed pseudo-element so it never scrolls and
+   sits under all content. Invisible unless a theme sets
+   --wallpaper-image (default 'none').
+   ============================================================ */
+#root {
+  position: relative;
+  isolation: isolate;
+}
+
+body[data-wallpaper='on']::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-image: var(--wallpaper-image);
+  background-size: cover;
+  background-position: var(--wallpaper-position);
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* Scrim over the wallpaper to keep foreground readable. */
+body[data-wallpaper='on']::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--wallpaper-overlay);
+  pointer-events: none;
+}
+
+/* When a wallpaper is active, let the app base show it through. The three
+   structural panels use bg-base; make that fill translucent so the ambient
+   image reads behind the UI. Surfaces/cards stay controlled by their own
+   tokens (or .glass) for readability. Zero component changes needed. */
+body[data-wallpaper='on'] {
+  background: transparent;
+}
+
+body[data-wallpaper='on'] .bg-base {
+  background-color: color-mix(in srgb, var(--bg-base) 45%, transparent);
+}
+
+/* The structural panels nest (app shell > nav rail / header / content), so
+   only the outermost one tints; otherwise each layer compounds and the
+   wallpaper all but disappears. Fixed full-screen overlays keep their fill. */
+body[data-wallpaper='on'] .bg-base .bg-base:not(.fixed) {
+  background-color: transparent;
+}
+
+/* Glass mode (wallpaper + glass theme): turn the common surface panels
+   translucent + blurred so the wallpaper reads behind the whole UI, with a
+   subtle top border-highlight for a premium, layered material feel. All via
+   CSS only — components keep using bg-surface / bg-elevated unchanged. */
+body[data-wallpaper='on'] .bg-surface,
+body[data-wallpaper='on'] .bg-elevated {
+  background-color: color-mix(in srgb, var(--bg-surface) calc(var(--surface-alpha) * 100%), transparent);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+}
+
+/* Slightly brighten default borders over a wallpaper so panels keep clean
+   edges against the artwork. Kept subtle — no inset shadows on every bordered
+   element (that would look noisy on inputs/dividers). */
+body[data-wallpaper='on'] .border-default {
+  border-color: color-mix(in srgb, var(--border-default) 78%, rgba(255, 255, 255, 0.12));
+}
+
+/* The composer's full-width bar would cut a band across the wallpaper; drop
+   it so the composer card floats over the artwork like the messages above. */
+body[data-wallpaper='on'] .composer-bar {
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-top-color: transparent;
+}
+body[data-wallpaper='on'] .composer-card {
+  background-color: color-mix(in srgb, var(--bg-inset) 90%, transparent);
+}
+
+/* The history column sits beside the chat: let the wallpaper run through it
+   the same way instead of a frosted band, keeping only its divider. */
+body[data-wallpaper='on'] .session-list.bg-surface {
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ---- New-chat home page under a wallpaper ------------------------
+   When a wallpaper is active, the empty chat home keeps its original
+   centered layout; the suggestion cards just get a premium frosted-glass
+   treatment so they read cleanly over the artwork. Only the empty state. */
+body[data-wallpaper='on'] .chat-home .bg-surface {
+  background-color: color-mix(in srgb, var(--bg-surface) calc(var(--surface-alpha) * 100%), transparent);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+/* A theme logo replaces the home-page logo; the original stays in the DOM
+   (hidden) so the layout is unchanged. */
+html[data-theme-logo] .theme-logo {
+  background: var(--theme-logo) center / cover no-repeat;
+}
+html[data-theme-logo] .theme-logo > * {
+  visibility: hidden;
+}
+
+/* Frosted-glass panel: translucent fill + blur so the wallpaper shows
+   through. Opt-in via the .glass class; a theme toggles the fill/blur
+   variables. Falls back to a solid surface when glass is off. */
+.glass {
+  background: var(--glass-fill);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+}
+
+/* Smooth theme transition (respect reduced motion) */
+body,
+body * {
+  transition-property: background-color, border-color, color, fill, stroke;
+  transition-duration: 200ms;
+  transition-timing-function: ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* ============================================================
+   Scrollbar — thin, low-key, theme-aware
+   ============================================================ */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-tertiary);
+  background-clip: padding-box;
+}
+
+/* Windows scrollbars are slightly wider/more visible */
+.platform-win ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+/* ============================================================
+   Titlebar drag regions (frameless window)
+   ============================================================ */
+
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* While the menu editor is sorting, the grab cursor wins over inputs under the pointer */
+.menu-sorting,
+.menu-sorting * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+/* ============================================================
+   Animations
+   ============================================================ */
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+.animate-blink {
+  animation: blink 1s step-end infinite;
+}
+
+/* AI typing indicator — 3-dot pulse */
+@keyframes typingPulse {
+  0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+  40% { transform: scale(1); opacity: 1; }
+}
+
+.typing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--text-tertiary);
+  animation: typingPulse 1.4s infinite ease-in-out both;
+}
+
+.typing-dot:nth-child(2) { animation-delay: 0.16s; }
+.typing-dot:nth-child(3) { animation-delay: 0.32s; }
+
+/* Smooth content reveal */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-reveal {
+  animation: fadeInUp 0.25s ease both;
+}
+
+/* Skeleton shimmer */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-surface-2) 25%,
+    var(--border-subtle) 50%,
+    var(--bg-surface-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: 6px;
+}
+
+/* ============================================================
+   Markdown content (assistant messages, memory/knowledge viewers)
+   ============================================================ */
+
+.msg-content > *:first-child { margin-top: 0; }
+.msg-content > *:last-child { margin-bottom: 0; }
+.msg-content p { margin: 0.5em 0; line-height: 1.7; }
+/* Tailwind's preflight strips list markers, so they have to be put back. */
+.msg-content ul, .msg-content ol { padding-left: 1.4em; margin: 0.5em 0; }
+.msg-content ul { list-style: disc; }
+.msg-content ol { list-style: decimal; }
+.msg-content li { margin: 0.25em 0; }
+.msg-content h1, .msg-content h2, .msg-content h3, .msg-content h4 {
+  font-weight: 600;
+  margin: 0.8em 0 0.4em;
+  color: var(--text-primary);
+}
+.msg-content h1 { font-size: 1.4em; }
+.msg-content h2 { font-size: 1.25em; }
+.msg-content h3 { font-size: 1.1em; }
+
+/* A delegate/sub-agent report: trim the first heading's top margin so it sits
+   flush under the "Output" label rather than floating. */
+.tool-report .msg-content > h3:first-child { margin-top: 0; }
+
+.msg-content a { color: var(--accent); text-decoration: none; }
+.msg-content a:hover { text-decoration: underline; }
+
+/* Links to workspace files: opened in the preview panel, not the OS browser. */
+.msg-content a.ws-link {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.msg-content blockquote {
+  padding-left: 0.9em;
+  margin: 0.6em 0;
+  border-left: 3px solid var(--accent);
+  color: var(--text-secondary);
+}
+
+/* Tables scroll sideways inside their own wrapper instead of pushing the
+   bubble wider than the column (see the table_open rule in Markdown.tsx). */
+.msg-content .table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.8em 0;
+  scrollbar-width: thin;
+}
+.msg-content table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0;
+  font-size: 0.9em;
+}
+/* Header cells stay on one line; body cells wrap normally, and a run of
+   unbreakable tokens makes the wrapper scroll rather than the bubble grow. */
+.msg-content th { white-space: nowrap; }
+.msg-content td { overflow-wrap: break-word; }
+.msg-content th, .msg-content td {
+  border: 1px solid var(--border-default);
+  padding: 0.4em 0.7em;
+  text-align: left;
+}
+.msg-content th { background: var(--bg-surface-2); font-weight: 600; }
+
+.msg-content hr { border: none; border-top: 1px solid var(--border-default); margin: 1em 0; }
+
+/* Inline code */
+.msg-content :not(pre) > code {
+  padding: 0.12em 0.4em;
+  border-radius: 5px;
+  background: var(--bg-inset-2);
+  border: 1px solid var(--border-subtle);
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 0.85em;
+}
+
+/* Fenced code blocks */
+.msg-content .code-block-wrapper {
+  margin: 0.7em 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  background: var(--bg-inset-2);
+}
+.msg-content .code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 5px 12px;
+  background: var(--bg-surface-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.msg-content .code-block-lang {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+.msg-content .code-copy-btn {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 5px;
+  transition: color 0.15s, background 0.15s;
+}
+.msg-content .code-copy-btn:hover { color: var(--text-secondary); background: var(--bg-inset-2); }
+.msg-content .code-copy-btn.copied { color: var(--accent); }
+.msg-content .code-block-wrapper pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: transparent;
+}
+.msg-content .code-block-wrapper pre code,
+.msg-content pre code.hljs {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: transparent;
+  padding: 0;
+}
+
+/* Message list only. It follows the chat pane with just a side gutter,
+   like the web console's message rows (px-6), so a large or 4K window
+   uses its width instead of leaving wide blank margins. The composer
+   stays on its own narrower column. */
+.chat-column {
+  width: calc(100% - 3rem);
+  margin-inline: auto;
+}
+
+/* ============================================================
+   Composer toolbar responsiveness.
+   The chip row (workspace / permission / model selectors) is a
+   container-query context: when the composer gets narrow, chips
+   drop their text label and keep just the icon so the row never
+   overflows. Mirrors the web console's @media (max-width:640px).
+   ============================================================ */
+.composer-toolbar {
+  container-type: inline-size;
+  container-name: composer;
+}
+@container composer (max-width: 560px) {
+  .composer-chip-label {
+    display: none;
+  }
+}
+
+/* Skip rendering work for off-screen messages so per-frame cost (typing in the
+   composer included) stays flat as a conversation grows. `auto` remembers each
+   row's real height once rendered; the length only estimates unrendered rows. */
+.chat-message-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 400px;
+}
+
+/* ============================================================
+   Message navigator
+   A column of short dashes on the right edge of the conversation,
+   one per question. Hovering it unfolds a card listing every
+   question beside it; picking one glides the view there. The rail
+   sits in the gutter left of the scrollbar, so it never covers a
+   bubble.
+   ============================================================ */
+.chat-timeline {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 8px 2px 8px 4px;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+.chat-timeline.is-open {
+  opacity: 0;
+}
+
+.chat-timeline-dash {
+  display: block;
+  width: 10px;
+  height: 2px;
+  margin: 3px 0;
+  border-radius: 2px;
+  background: var(--border-strong);
+  transition: width 150ms ease, background 150ms ease;
+}
+.chat-timeline-dash.is-active {
+  width: 14px;
+  background: var(--accent);
+}
+
+.chat-timeline-panel {
+  position: fixed;
+  z-index: 60;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.05);
+  animation: timeline-panel-in 140ms ease-out;
+}
+.dark .chat-timeline-panel {
+  border-color: var(--border-default);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.6);
+}
+@keyframes timeline-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.chat-timeline-list {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.chat-timeline-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.chat-timeline-row:hover {
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+.chat-timeline-row.is-active {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.chat-timeline-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-timeline-row-dash {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  transition: width 150ms ease, background 150ms ease;
+}
+.chat-timeline-row:hover .chat-timeline-row-dash {
+  background: var(--text-disabled);
+}
+.chat-timeline-row.is-active .chat-timeline-row-dash {
+  width: 14px;
+  background: var(--accent);
+}
+
+/* Brief ring on the bubble a jump lands on. */
+.timeline-flash {
+  animation: timeline-flash-kf 1.6s ease;
+}
+@keyframes timeline-flash-kf {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+/* ============================================================
+   Artifacts: a day-grouped gallery of what the conversations
+   produced, with a preview pane that opens beside it. Mirrors
+   the web console's artifacts.css.
+   ============================================================ */
+.art-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+.art-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+.art-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  container-type: inline-size;
+}
+.art-shell.has-preview .art-inner { padding-right: 20px; }
+
+.art-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.art-filters {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.art-filters::-webkit-scrollbar { display: none; }
+.art-filters button { flex-shrink: 0; }
+.art-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.art-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 220px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  cursor: text;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.art-search:hover { border-color: var(--border-strong); }
+.art-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.art-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.art-search input::placeholder { color: var(--text-disabled); }
+
+/* Too narrow for filters and tools on one line (the preview pane is open, or
+   a small window): the tools take their own row and the search box fills it. */
+@container (max-width: 680px) {
+  .art-toolbar-end { width: 100%; margin-left: 0; }
+  .art-search { flex: 1; width: auto; }
+}
+
+/* ---- Timeline ---- */
+.art-list { --art-tw: 240; transition: opacity 0.15s; }
+.art-list.is-refreshing { opacity: 0.55; pointer-events: none; }
+
+.art-day + .art-day { margin-top: 8px; }
+.art-pinned + .art-day { margin-top: 16px; }
+.art-day-label {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 16px 0 10px;
+  background: color-mix(in srgb, var(--bg-base) 92%, transparent);
+  backdrop-filter: saturate(160%) blur(8px);
+  -webkit-backdrop-filter: saturate(160%) blur(8px);
+}
+/* Over a wallpaper a sticky fill reads as a band across the artwork, so the
+   day labels scroll with the list instead. */
+body[data-wallpaper='on'] .art-day-label {
+  position: static;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.art-day-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.art-day-secondary { font-size: 12px; color: var(--text-disabled); }
+
+.art-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 20px 16px;
+}
+
+/* Card: a framed thumbnail with its caption underneath, not a boxed tile */
+.art-card {
+  min-width: 0;
+  border-radius: 12px;
+  cursor: pointer;
+  outline: none;
+}
+.art-thumb {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.art-card:hover .art-thumb {
+  border-color: var(--border-strong);
+  box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.22);
+}
+.dark .art-card:hover .art-thumb {
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.7);
+}
+.art-card:focus-visible .art-thumb,
+.art-card.is-selected .art-thumb,
+.art-card.is-selected:hover .art-thumb {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 5px var(--accent-soft);
+}
+
+/* Placeholder: the kind's glyph on a faint tint, shown until media loads */
+.art-ph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--art-ink, #94a3b8);
+  background: var(--art-tint, #f8fafc);
+}
+.art-ph svg { opacity: 0.85; }
+.art-ph-ext {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+.dark .art-ph { background: var(--art-tint-dark, #202020); }
+.dark .art-ph-ext { color: #64748b; }
+
+.art-kind-html     { --art-ink: #f97316; --art-tint: #fff7ed; --art-tint-dark: #2a211b; }
+.art-kind-markdown { --art-ink: #6366f1; --art-tint: #f5f5ff; --art-tint-dark: #20202b; }
+.art-kind-image    { --art-ink: #10b981; --art-tint: #f0fdf7; --art-tint-dark: #1b2622; }
+.art-kind-video    { --art-ink: #ec4899; --art-tint: #fdf2f8; --art-tint-dark: #2a1d24; }
+.art-kind-audio    { --art-ink: #8b5cf6; --art-tint: #f7f3ff; --art-tint-dark: #231e2c; }
+.art-kind-pdf      { --art-ink: #ef4444; --art-tint: #fef4f4; --art-tint-dark: #2a1d1d; }
+.art-kind-csv      { --art-ink: #14b8a6; --art-tint: #f0fdfa; --art-tint-dark: #1b2625; }
+.art-kind-code     { --art-ink: #3b82f6; --art-tint: #f3f7ff; --art-tint-dark: #1c2230; }
+.art-kind-office   { --art-ink: #2563eb; --art-tint: #f3f7ff; --art-tint-dark: #1c2230; }
+
+.art-card.is-missing .art-ph { --art-ink: #cbd5e1; --art-tint: #f8fafc; --art-tint-dark: #1c1c1c; }
+.art-card.is-missing .art-card-name { color: var(--text-disabled); }
+.art-card.is-missing .art-card-name span {
+  text-decoration: line-through;
+  text-decoration-color: rgba(148, 163, 184, 0.6);
+}
+
+/* Media layered over the placeholder, faded in once it has painted */
+.art-media,
+.art-frame,
+.art-paper {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+.art-thumb.is-loaded .art-media,
+.art-thumb.is-loaded .art-frame,
+.art-thumb.is-loaded .art-paper { opacity: 1; }
+.art-media { width: 100%; height: 100%; object-fit: cover; display: block; }
+.art-kind-image .art-media { background: #fff; }
+
+/* A page thumbnail is the page laid out at desktop width, scaled to the card */
+.art-frame { overflow: hidden; background: #fff; pointer-events: none; }
+.art-frame iframe {
+  width: 1280px;
+  height: 960px;
+  border: 0;
+  transform: scale(calc(var(--art-tw) / 1280));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+/* A document thumbnail is the head of the page, set at reading size and scaled */
+.art-paper { overflow: hidden; background: var(--bg-surface); pointer-events: none; }
+.art-paper-page {
+  width: 480px;
+  padding: 28px 30px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  transform: scale(calc(var(--art-tw) / 480));
+  transform-origin: 0 0;
+}
+.art-paper-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  white-space: pre;
+  background: transparent;
+}
+.art-paper::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 34%;
+  background: linear-gradient(to bottom, transparent, var(--bg-surface));
+}
+
+.art-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  width: 36px;
+  height: 36px;
+  margin: -18px 0 0 -18px;
+  padding-left: 2px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #fff;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+.art-thumb.is-loaded .art-play { opacity: 1; }
+
+/* Quick actions, revealed on hover */
+.art-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.15s, transform 0.15s;
+}
+.art-card:hover .art-tools,
+.art-card:focus-within .art-tools { opacity: 1; transform: none; }
+.art-tool {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #475569;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+.art-tool:hover { color: #0f172a; background: #fff; }
+.dark .art-tool { color: #cbd5e1; background: rgba(30, 30, 30, 0.88); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+.dark .art-tool:hover { color: #fff; background: rgba(45, 45, 45, 0.95); }
+
+/* Pin: a tilted tack while it is an offer, upright and green once it holds */
+.art-tool-pin svg { transform: rotate(45deg); transition: transform 0.18s ease; }
+.art-tool-pin.is-active,
+.art-tool-pin.is-active:hover { color: var(--accent-hover); }
+.art-tool-pin.is-active svg { transform: none; }
+
+.art-card-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.art-card-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-card.is-selected .art-card-name { color: var(--text-primary); }
+.art-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  padding: 0 2px;
+  font-size: 12px;
+  color: var(--text-disabled);
+  min-width: 0;
+}
+.dark .art-card-meta { color: var(--text-tertiary); }
+.art-card-time { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.art-card-dot {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+/* ---- Loading and empty states ---- */
+.art-skel {
+  background: linear-gradient(90deg, var(--bg-surface-2) 0%, var(--border-subtle) 40%, var(--bg-surface-2) 80%);
+  background-size: 220% 100%;
+  animation: art-shimmer 1.4s ease-in-out infinite;
+}
+.dark .art-skel {
+  background-image: linear-gradient(90deg, #1c1c1f 0%, #242428 40%, #1c1c1f 80%);
+}
+.art-skel-day { width: 96px; height: 12px; margin: 20px 0 14px; border-radius: 6px; }
+.art-skel-thumb { aspect-ratio: 4 / 3; border-radius: 10px; }
+.art-skel-line { height: 10px; margin-top: 12px; border-radius: 5px; width: 72%; }
+.art-skel-line.short { width: 44%; margin-top: 8px; }
+@keyframes art-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -120% 0; }
+}
+
+.art-empty-art {
+  position: relative;
+  width: 172px;
+  height: 92px;
+  margin-bottom: 28px;
+}
+.art-empty-tile {
+  position: absolute;
+  top: 12px;
+  width: 64px;
+  height: 76px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: #cbd5e1;
+  box-shadow: 0 8px 20px -14px rgba(15, 23, 42, 0.35);
+}
+.art-empty-tile-1 { left: 4px; transform: rotate(-8deg); }
+.art-empty-tile-3 { right: 4px; transform: rotate(8deg); }
+.art-empty-tile-2 {
+  left: 54px;
+  top: 0;
+  z-index: 1;
+  color: var(--accent);
+  border-color: #d9f2e1;
+}
+.dark .art-empty-tile { color: #475569; box-shadow: none; }
+.dark .art-empty-tile-2 { color: var(--accent); border-color: rgba(74, 190, 110, 0.25); background: #1c211d; }
+
+.art-link-btn {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent-hover);
+  cursor: pointer;
+}
+.art-link-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dark .art-link-btn { color: var(--accent); }
+
+/* ---- Preview pane ---- */
+.art-preview {
+  position: relative;
+  width: clamp(380px, 46%, 780px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  animation: art-pane-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* A narrow window: the pane covers the timeline. */
+.art-preview.is-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  width: auto;
+  border-left: 0;
+}
+@keyframes art-pane-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: none; }
+}
+
+.art-preview-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 10px 0 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.dark .art-preview-head { border-bottom-color: var(--border-default); }
+.art-preview-name {
+  /* Room on the left for the rename field's border, which sits outset so the
+     text lines up with the path below. */
+  margin-left: -8px;
+  padding-left: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.art-preview-path {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--text-disabled);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dark .art-preview-path { color: var(--text-tertiary); }
+.art-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0 0 0 -6px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: text;
+}
+.art-name-btn svg { flex-shrink: 0; color: var(--text-disabled); opacity: 0; transition: opacity 0.15s; }
+.art-name-btn:hover { background: var(--bg-surface-2); }
+.art-name-btn:hover svg,
+.art-name-btn:focus-visible svg { opacity: 1; }
+.art-name-input {
+  box-sizing: border-box;
+  width: calc(100% + 6px);
+  margin: 0 0 0 -6px;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  outline: none;
+  background: var(--bg-inset);
+  color: inherit;
+  font: inherit;
+}
+.art-preview-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border-default);
+}
+/* The one action that changes the index for the better gets the accent. */
+.art-add-btn,
+.art-add-btn:hover { color: var(--accent); }
+.art-add-btn:hover { background: var(--accent-soft); }
+
+.art-preview-meta {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 0;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-disabled);
+}
+.dark .art-preview-meta { border-top-color: var(--border-default); color: var(--text-tertiary); }
+.art-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.art-meta-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-meta-item + .art-meta-item::before {
+  content: '';
+  width: 2px;
+  height: 2px;
+  margin: 0 10px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+.art-meta-link { cursor: pointer; color: var(--text-tertiary); transition: color 0.15s; }
+.art-meta-link:hover { color: var(--accent-hover); }
+.dark .art-meta-link { color: var(--text-secondary); }
+.dark .art-meta-link:hover { color: var(--accent); }
+
+.art-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  z-index: 20;
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.92);
+  box-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.5);
+  opacity: 0;
+  transform: translate(-50%, 6px);
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.art-toast.show { opacity: 1; transform: translate(-50%, 0); }
+.dark .art-toast { background: #2a2a2e; color: #f1f5f9; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.8); }

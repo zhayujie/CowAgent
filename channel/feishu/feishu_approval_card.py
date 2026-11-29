@@ -1,0 +1,181 @@
+"""Feishu approval cards: an approval with buttons, and its button callbacks.
+
+The card carries what the task asks, an optional note box and two buttons:
+approve and reject. A click is honoured only from the chat or person the
+approval was sent to; once settled, the card is replaced by a read-only one
+showing the outcome. The buttons need the app's card callback; the card says
+how to answer by text in case it is not set up.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Optional, Set, Tuple
+
+from common import i18n
+
+_TAG = "approval"
+# Button names carry the action as well, for callbacks that drop the value.
+_NAME_RE = re.compile(r"^cow_approval_(approve|reject)_(\d+)$")
+_DETAILS_LIMIT = 2500
+
+
+def _text(content: str, size: str = "") -> Dict[str, Any]:
+    element = {"tag": "div", "text": {"tag": "plain_text", "content": content}}
+    if size:
+        element["text"]["text_size"] = size
+    return element
+
+
+def _button(label: str, kind: str, action: str, approval_id: int, receiver: str) -> Dict[str, Any]:
+    value = {"cowagent": _TAG, "action": action, "approval_id": approval_id, "receiver": receiver}
+    return {
+        "tag": "button",
+        "text": {"tag": "plain_text", "content": label},
+        "type": kind,
+        "name": f"cow_approval_{action}_{approval_id}",
+        "form_action_type": "submit",
+        "behaviors": [{"type": "callback", "value": value}],
+    }
+
+
+def _clip(text: str, limit: int) -> str:
+    text = str(text or "")
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def _facts(approval: dict, task: Optional[dict]) -> list:
+    elements = []
+    if task:
+        elements.append(_text(i18n.t(f"任务 #{task['id']}  {task.get('title') or ''}",
+                                     f"Task #{task['id']}  {task.get('title') or ''}"), size="notation"))
+    if approval.get("summary"):
+        elements.append({"tag": "markdown", "content": _clip(approval["summary"], _DETAILS_LIMIT)})
+    return elements
+
+
+def _reply_hint(aid: int) -> Dict[str, Any]:
+    return _text(i18n.t(f"按钮没反应时，直接回复「通过 {aid}」或「驳回 {aid} 原因」",
+                        f"If the buttons do nothing, reply \"approve {aid}\" or \"reject {aid} <reason>\""),
+                 size="notation")
+
+
+def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> Dict[str, Any]:
+    aid = int(approval["id"])
+    label = approval.get("label") or ""
+    buttons = [(i18n.t("通过", "Approve"), "primary", "approve"),
+               (i18n.t("驳回", "Reject"), "danger", "reject")]
+    form = {
+        "tag": "form",
+        "name": f"cow_approval_form_{aid}",
+        "elements": [
+            {
+                "tag": "input",
+                "name": "note",
+                "max_length": 200,
+                "placeholder": {"tag": "plain_text",
+                                "content": i18n.t("意见（可选，驳回时告诉它怎么改）",
+                                                  "Note (optional; when rejecting, say what to do instead)")},
+            },
+            {
+                "tag": "column_set",
+                "flex_mode": "flow",
+                "horizontal_spacing": "small",
+                "columns": [
+                    {"tag": "column", "width": "auto",
+                     "elements": [_button(text, kind, action, aid, receiver)]}
+                    for text, kind, action in buttons
+                ],
+            },
+        ],
+    }
+    return {
+        "schema": "2.0",
+        "config": {"update_multi": True, "enable_forward_interaction": False},
+        "header": {
+            "template": "orange",
+            "title": {"tag": "plain_text", "content": i18n.t(f"待审批 #{aid} · {label}", f"Approval #{aid} · {label}")},
+        },
+        "body": {"elements": _facts(approval, task) + [form, _reply_hint(aid)]},
+    }
+
+
+def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
+    aid = int(approval["id"])
+    label = approval.get("label") or ""
+    status = approval.get("status")
+    if status == "approved":
+        template, head = "green", i18n.t(f"已通过 #{aid} · {label}", f"Approved #{aid} · {label}")
+    elif status == "rejected":
+        template, head = "red", i18n.t(f"已驳回 #{aid} · {label}", f"Rejected #{aid} · {label}")
+    else:
+        template, head = "grey", i18n.t(f"已失效 #{aid} · {label}", f"Closed #{aid} · {label}")
+    elements = _facts(approval, task)
+    if approval.get("decision_note"):
+        elements.append(_text(i18n.t(f"意见：{approval['decision_note']}", f"Note: {approval['decision_note']}")))
+    return {
+        "schema": "2.0",
+        "config": {"update_multi": True, "enable_forward_interaction": False},
+        "header": {"template": template, "title": {"tag": "plain_text", "content": head}},
+        "body": {"elements": elements},
+    }
+
+
+def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str]]:
+    """``(action, approval_id, note)`` for a click on an approval card."""
+    value = action.get("value") or {}
+    if value.get("cowagent") == _TAG:
+        name, aid = str(value.get("action") or ""), value.get("approval_id")
+    else:
+        m = _NAME_RE.match(str(action.get("name") or ""))
+        if not m:
+            return None
+        name, aid = m.group(1), m.group(2)
+    try:
+        aid = int(aid)
+    except (TypeError, ValueError):
+        return None
+    if name not in ("approve", "reject"):
+        return None
+    note = str((action.get("form_value") or {}).get("note") or "").strip()
+    return name, aid, note
+
+
+def handle_action(parsed: Tuple[str, int, str], callers: Set[str], instance_id: str) -> Dict[str, Any]:
+    """Settle the approval a click names and answer with the card's new look."""
+    from agent.task import store as st
+    from agent.task.approval import DecisionError, decide
+
+    action, aid, note = parsed
+    store = st.get_task_store()
+    approval = store.get_approval(aid)
+    origin = (approval or {}).get("origin") or {}
+    if (approval is None or origin.get("channel_type") != "feishu"
+            or origin.get("receiver") not in callers
+            or (origin.get("instance_id") and instance_id and origin["instance_id"] != instance_id)):
+        return _toast("error", i18n.t("这条审批不属于当前会话", "This approval does not belong to this chat"))
+    task = store.get_task(approval["task_id"]) if approval.get("task_id") else None
+    if approval["status"] != st.PENDING:
+        return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
+                        build_settled_card(approval, task))
+    try:
+        outcome = decide(aid, action, note=note, via="feishu")
+    except DecisionError as e:
+        fresh = store.get_approval(aid) or approval
+        return _respond("info", str(e), build_settled_card(fresh, task))
+    settled = outcome["approval"]
+    if action == "reject":
+        message = i18n.t("已驳回，任务会按你的意见调整", "Rejected; the task will adjust")
+    else:
+        message = i18n.t("已通过，任务继续执行", "Approved; the task carries on")
+    return _respond("success", message, build_settled_card(settled, task))
+
+
+def _respond(kind: str, content: str, card: Dict[str, Any]) -> Dict[str, Any]:
+    response = _toast(kind, content)
+    response["card"] = {"type": "raw", "data": card}
+    return response
+
+
+def _toast(kind: str, content: str) -> Dict[str, Any]:
+    return {"toast": {"type": kind, "content": content}}

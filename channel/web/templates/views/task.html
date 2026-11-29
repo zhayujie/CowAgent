@@ -1,0 +1,79 @@
+            <!-- ========== View: Task detail ==========
+                 One background task as a ticket: what was asked, then what
+                 happened (each round's reply with its trace folded under it,
+                 the user's follow-ups, every approval), and its properties
+                 alongside. -->
+            <div id="view-task" class="view">
+                <div id="task-page-scroll" class="flex-1 min-w-0 overflow-y-auto p-6">
+                    <div class="td-page">
+                        <button id="task-page-back" class="td-back">
+                            <i class="fas fa-arrow-left"></i><span data-i18n="task_page_back">返回任务看板</span>
+                        </button>
+                        <header class="td-head">
+                            <div id="board-detail-icon" class="td-head-icon"></div>
+                            <div class="min-w-0 flex-1">
+                                <h1 id="board-detail-title" class="td-title"></h1>
+                                <div id="board-detail-sub" class="td-sub"></div>
+                            </div>
+                            <div id="board-detail-actions" class="flex items-center gap-1.5 flex-shrink-0">
+                                <button id="board-detail-cancel" class="hidden bd-head-btn">
+                                    <i class="fas fa-stop"></i><span data-i18n="board_cancel_task">停止任务</span>
+                                </button>
+                                <button id="board-detail-retry" class="hidden bd-head-btn">
+                                    <i class="fas fa-rotate-right"></i><span data-i18n="board_retry">重新执行</span>
+                                </button>
+                                <button id="board-detail-delete" class="bd-head-btn is-danger" data-i18n-title="board_delete" title="删除">
+                                    <i class="fas fa-trash-can"></i>
+                                </button>
+                            </div>
+                        </header>
+                        <div class="td-layout">
+                            <main class="td-main">
+                                <div id="board-detail-post"></div>
+                                <div id="board-detail-chat" class="td-activity"></div>
+                                <div id="board-detail-composer" class="td-composer hidden">
+                                    <div class="composer-card">
+                                        <div class="composer-identity-row">
+                                            <textarea id="board-detail-input" class="composer-textarea" rows="1"></textarea>
+                                        </div>
+                                        <div class="composer-toolbar">
+                                            <span id="board-detail-hint" class="text-xs text-slate-400 dark:text-slate-500 truncate"></span>
+                                            <div class="composer-group composer-group-end">
+                                                <button id="board-detail-send" class="composer-send-btn" disabled>
+                                                    <i class="fas fa-paper-plane text-sm"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </main>
+                            <aside id="board-detail-side" class="td-side"></aside>
+                        </div>
+                    </div>
+                </div>
+                <!-- A file the task produced, opened beside it -->
+                <aside id="task-file-preview" class="art-preview hidden" aria-hidden="true">
+                    <div class="art-preview-head">
+                        <div class="art-preview-titles">
+                            <div id="task-file-name" class="art-preview-name"></div>
+                            <div id="task-file-path" class="art-preview-path"></div>
+                        </div>
+                        <div class="art-preview-actions">
+                            <button id="task-file-external" class="workspace-icon-btn"
+                                    data-tip-key="ws_open_external" data-tip-float data-tooltip-pos="bottom">
+                                <i class="fas fa-up-right-from-square"></i>
+                            </button>
+                            <button id="task-file-download" class="workspace-icon-btn"
+                                    data-tip-key="ws_download" data-tip-float data-tooltip-pos="bottom">
+                                <i class="fas fa-download"></i>
+                            </button>
+                            <span class="art-preview-sep"></span>
+                            <button id="task-file-close" class="workspace-icon-btn"
+                                    data-tip-key="ws_close" data-tip-float data-tooltip-pos="bottom">
+                                <i class="fas fa-xmark"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="task-file-body" class="workspace-preview-content art-preview-body"></div>
+                </aside>
+            </div>

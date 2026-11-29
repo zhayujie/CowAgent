@@ -1,0 +1,86 @@
+---
+title: web_fetch - 网页获取
+description: "web_fetch 工具获取 HTTP / HTTPS 地址的内容：从网页提取可读文本，自动下载并解析 PDF、Word、Excel 等文档；需要 JavaScript 渲染的页面请改用 browser 工具。"
+---
+
+获取 HTTP/HTTPS URL 的内容。对网页提取可读文本，对文档文件（PDF、Word、Excel 等）自动下载并解析内容。
+
+## 参数
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `url` | string | 是 | HTTP/HTTPS URL（网页或文档链接） |
+
+## 支持的文件类型
+
+| 类型 | 格式 |
+| --- | --- |
+| PDF | `.pdf` |
+| Word | `.docx` |
+| 文本 | `.txt`、`.md`、`.csv`、`.log` |
+| 表格 | `.xls`、`.xlsx` |
+| 演示文稿 | `.ppt`、`.pptx` |
+
+## 使用场景
+
+- 获取网页的文本内容
+- 下载并解析远程文档
+- 获取 API 响应内容
+
+## DeepSeek Fetch 后端（可选）
+
+默认情况下 `web_fetch` 直接抓取页面。将 `tools.web_fetch.provider` 设为
+`"deepseek"` 可改用 [DeepSeek 官方 Fetch API](https://api-docs.deepseek.com/guides/search)
+抓取，返回页面的 Markdown 内容——适合直接抓取无法渲染的页面（如重度依赖
+JavaScript 的站点）。
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "deepseek"
+    }
+  }
+}
+```
+
+该后端复用 `deepseek_api_key` 模型凭证（或 `DEEPSEEK_API_KEY` 环境变量）。调用按成功请求计费
+（每 1000 次 $0.75），因此保持为手动开启；`"direct"`（默认）免费。
+SSRF 防护仍然生效：内网、回环及云元数据地址在请求发出前即被拒绝。
+文档链接（PDF、Word 等）始终在本地下载解析。
+
+## Olostep 后端（可选）
+
+将 `tools.web_fetch.provider` 设为 `"olostep"` 可改用
+[Olostep Scrape API](https://docs.olostep.com/features/scrapes) 抓取。Olostep
+在浏览器中渲染页面并返回 Markdown 内容，因此也适用于重度依赖 JavaScript 的站点。
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "olostep"
+    }
+  }
+}
+```
+
+该后端复用 Olostep 搜索厂商的密钥 `tools.web_search.olostep_api_key`（或 `OLOSTEP_API_KEY`
+环境变量），可在 [Olostep 控制台](https://www.olostep.com/dashboard/api-keys) 创建。
+每次抓取消耗 Olostep 额度，因此保持为手动开启。SSRF 防护同样生效，文档链接（PDF、Word 等）
+仍在本地下载解析。
+
+## SerpApi Extract 后端（可选）
+
+将 `tools.web_fetch.provider` 设为 `"serpapi"` 会把单个网页 URL 发送给
+[SerpApi Extract API](https://serpapi.com/extract-api)，并返回 Markdown。
+该后端复用 `tools.web_search.serpapi_api_key`，未设置时读取 `SERPAPI_API_KEY`。
+仅配置密钥不会改变默认的 `"direct"` 模式。Extract 使用账户额度，不执行 JavaScript。
+Extract 获取页面的默认超时时间为 30 秒，CowAgent 的读取超时时间为 35 秒，以便接收结果。
+与直接抓取一样，CowAgent 在读取每个数据块后检查总传输时限，而不是在每个字节到达时检查。
+Extract 通过请求 URL 传递 `api_key`。保存或分享 HTTP 客户端或代理的日志（包括警告）前，请隐去密钥。
+CowAgent 在发送前按配置检查 URL；PDF 等文档链接仍由本地下载和解析。
+
+<Note>
+  默认的 `direct` 后端只能获取静态 HTML 内容。如果页面需要 JavaScript 渲染（如 SPA 单页应用），可改用上文的 DeepSeek 或 Olostep 后端，或使用 `browser` 工具。
+</Note>

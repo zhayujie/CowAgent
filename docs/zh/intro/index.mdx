@@ -1,0 +1,112 @@
+---
+title: 项目介绍
+description: "CowAgent 是开源的 Personal Agent，属于你自己的超级 AI 助理：主动规划任务，调用工具、技能与 MCP，通过长期记忆、知识库和自进化越用越懂你，支持多模型、多通道、多智能体。"
+---
+
+<div align="center">
+  <img src="https://cdn.link-ai.tech/doc/78c5dd674e2c828642ecc0406669fed7.png" alt="CowAgent" width="400px"/>
+</div>
+
+**CowAgent** 是开源的 Personal Agent，属于你自己的超级 AI 助理：能主动规划任务，调用工具、技能与 MCP，通过长期记忆、知识库和自进化能力越用越懂你。
+
+CowAgent 支持多模型、多通道、多智能体，能处理文本、语音、图片、文件等多模态消息，可接入微信、飞书、钉钉、企业微信、QQ、网页等渠道，7×24 小时运行于个人电脑或服务器中。它既是开箱即用的 AI 助理，也是开放可扩展的 Agent Harness。
+
+<Frame>
+  <video controls preload="metadata" playsInline className="w-full rounded-xl" src="https://cdn.link-ai.tech/desktop/video/cow-demo-zh-v1.mp4" />
+</Frame>
+
+<CardGroup cols={2}>
+  <Card title="GitHub" icon="github" href="https://github.com/zhayujie/CowAgent">
+    开源代码仓库，欢迎 Star 和贡献
+  </Card>
+  <Card title="免部署在线使用" icon="cloud" href="https://cloud.cowagent.cn/?utm_source=docs">
+    专属云端实例，内置模型服务，开箱即用
+  </Card>
+</CardGroup>
+
+## 核心能力
+
+<CardGroup cols={2}>
+  <Card title="复杂任务规划" icon="brain" href="/zh/intro/architecture">
+    能够理解复杂任务并自主规划执行，持续思考和调用各类工具和技能直到完成目标。
+  </Card>
+  <Card title="长期记忆" icon="database" href="/zh/memory">
+    三层记忆流转（上下文→天级记忆→全局记忆），每日梦境蒸馏整理，支持关键词及向量检索。
+  </Card>
+  <Card title="个人知识库" icon="book" href="/zh/knowledge">
+    自动整理结构化知识，支持知识图谱可视化，通过交叉引用构建持续增长的知识网络。
+  </Card>
+  <Card title="自主进化" icon="seedling" href="/zh/memory/self-evolution">
+    对话结束后自动复盘，优化技能、处理遗留任务、沉淀记忆与知识，让 Agent 在使用中持续成长。
+  </Card>
+  <Card title="技能系统" icon="puzzle-piece" href="/zh/skills/index">
+    实现了Skills创建和运行的引擎，内置多种技能，并支持通过自然语言对话完成自定义Skills开发。
+  </Card>
+  <Card title="工具系统" icon="wrench" href="/zh/tools/index">
+    内置文件读写、终端执行、浏览器操作、定时任务、消息发送等工具，Agent 可自主调用工具完成复杂任务。
+  </Card>
+  <Card title="命令系统" icon="terminal" href="/zh/cli/index">
+    提供终端 CLI 和对话中的命令，支持进程管理、技能安装、配置修改、上下文查看等常用操作。
+  </Card>
+  <Card title="多模型支持" icon="microchip" href="/zh/models/index">
+    支持 OpenAI, Claude, Gemini, DeepSeek, MiniMax, GLM, Qwen, Kimi, Doubao 等国内外主流模型厂商，也可以通过 CowAgent 模型服务一个 Key 接入全部能力。
+  </Card>
+  <Card title="多通道接入" icon="server" href="/zh/channels/weixin">
+    支持运行在本地计算机或服务器，可集成到微信、网页、飞书、钉钉、微信公众号、企业微信应用中使用。
+  </Card>
+  <Card title="多智能体团队" icon="users" href="/zh/multi-agent/team">
+    创建多个各司其职的 Agent 组成团队，支持群聊协作、任务委派与子 Agent，可在 Web 控制台、桌面客户端、通道接入端使用。
+  </Card>
+</CardGroup>
+
+## 快速体验
+
+在终端执行以下命令，即可一键安装、配置、启动 CowAgent：
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    bash <(curl -fsSL https://cdn.link-ai.tech/code/cow/run.sh)
+    ```
+  </Tab>
+  <Tab title="Windows (PowerShell)">
+    ```powershell
+    irm https://cdn.link-ai.tech/code/cow/run.ps1 | iex
+    ```
+  </Tab>
+  <Tab title="Docker">
+    ```bash
+    curl -O https://cdn.link-ai.tech/code/cow/docker-compose.yml
+    docker compose up -d
+    ```
+  </Tab>
+</Tabs>
+
+运行后默认会启动 Web 控制台，通过访问 `http://localhost:9899` 可以在网页端进行对话、配置、应用通道接入等操作。
+
+也可以使用桌面客户端（macOS / Windows），内置 Agent 运行环境，[下载安装](https://cowagent.cn/zh/download/)后开箱即用。
+
+在手机上可以使用 CowAgent App（iOS / Android / 鸿蒙，公开测试），直接在手机上运行 Agent，或扫码连接电脑、服务器上的 CowAgent，详见 [移动端](/zh/guide/mobile)。
+
+不想自己部署和准备模型 Key，还可以 [在线使用](https://cloud.cowagent.cn/?utm_source=docs)：在浏览器中创建专属实例，内置模型服务，7×24 小时在线。详见 [云端托管](/zh/guide/cloud)。
+
+<CardGroup cols={2}>
+  <Card title="快速开始" icon="rocket" href="/zh/guide">
+    选择适合你的使用方式
+  </Card>
+  <Card title="项目架构" icon="sitemap" href="/zh/intro/architecture">
+    了解 CowAgent 的系统架构设计
+  </Card>
+</CardGroup>
+
+## 社区
+
+添加小助手微信加入开源项目交流群：
+
+<img width="140" src="https://img-1317903499.cos.ap-guangzhou.myqcloud.com/docs/open-community.png" />
+
+也可以加入 Discord 服务器交流：
+
+<Card title="加入 Discord" icon="discord" href="https://discord.gg/9U8eA8v9TR">
+  提问、分享技能、追踪开发进度
+</Card>
