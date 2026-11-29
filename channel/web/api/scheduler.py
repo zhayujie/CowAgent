@@ -40,6 +40,20 @@ def _resolve_instance_agent_id(instance_id: str) -> str:
     return _resolve(instance_id)
 
 
+def _console_task_agent_id(requested) -> str:
+    """The Agent a console-only task runs as: the one picked, if it exists and
+    is enabled, else the default. Such a task has no channel to derive it from."""
+    from agent.registry import get_agent_registry
+
+    registry = get_agent_registry()
+    if isinstance(requested, str) and requested.strip():
+        try:
+            return registry.get(requested.strip(), require_enabled=True).id
+        except Exception:
+            pass
+    return registry.default_agent_id
+
+
 def _global_task_store():
     """The one global task store the console reads and writes.
 
@@ -164,6 +178,8 @@ class SchedulerRunsHandler:
                     run["instance_id"] = extras.get("instance_id", "")
                     run["trigger"] = extras.get("trigger", "")
                     run["output_preview"] = extras.get("output_preview", "")
+                    run["background_task_id"] = extras.get("background_task_id")
+                _mark_board_tasks(runs)
                 return runs
 
             runs = read()
@@ -238,6 +254,24 @@ class SchedulerUpcomingHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+def _mark_board_tasks(runs):
+    """Set ``background_task_exists`` on each run: its background task is still
+    on the board and the board is on, so the client can open it there."""
+    ids = {r.get("background_task_id") for r in runs if r.get("background_task_id")}
+    alive = set()
+    if ids:
+        try:
+            from agent.task.settings import is_enabled
+            if is_enabled():
+                from agent.task import store as st
+                alive = st.get_task_store().existing_ids(ids)
+        except Exception as e:
+            logger.debug(f"[WebChannel] Board lookup for runs failed: {e}")
+    for run in runs:
+        try:
+            run["background_task_exists"] = int(run.get("background_task_id") or 0) in alive
+        except (TypeError, ValueError):
+            run["background_task_exists"] = False
 class SchedulerRunDetailHandler:
     """One execution's full detail for the history detail dialog.
 
@@ -445,19 +479,31 @@ class SchedulerUpdateHandler:
                 elif action_type == "agent_task":
                     action.pop("content", None)
 
+                from agent.tools.scheduler.integration import is_console_only
+
                 old_channel = original_action.get("channel_type", "web")
+                was_console = is_console_only(original_action)
                 channel_type = action.get("channel_type") or old_channel
                 action["channel_type"] = channel_type
 
-                if not action.get("receiver"):
+                if is_console_only(action):
+                    # Console-only: no recipient, and the Agent is picked
+                    # rather than derived from a channel.
+                    for key in ("instance_id", "receiver_name", "is_group",
+                                "notify_session_id", "dingtalk_sender_staff_id"):
+                        action.pop(key, None)
+                    action["receiver"] = ""
+                    updates["agent_id"] = _console_task_agent_id(
+                        body.get("agent_id") or original_task.get("agent_id")
+                    )
+                elif not action.get("receiver"):
                     return json.dumps({
                         "status": "error",
                         "message": "Receiver is required. Please create a new task through the chat interface."
                     }, ensure_ascii=False)
-
-                # Web tasks target a chat session, which is not a switchable
-                # delivery identity — freeze channel/receiver for them.
-                if old_channel == "web" or channel_type == "web":
+                elif (old_channel == "web" and not was_console) or channel_type == "web":
+                    # Web tasks target a chat session, which is not a switchable
+                    # delivery identity — freeze channel/receiver for them.
                     if old_channel != channel_type:
                         return json.dumps({
                             "status": "error",
@@ -727,42 +773,47 @@ class SchedulerCreateHandler:
             # instance_id identifies the exact channel login; fall back to the
             # channel type for a legacy single-instance channel / older client.
             instance_id = (action_in.get("instance_id") or "").strip() or channel_type
-            if not channel_type or not receiver:
+            console_only = channel_type in ("", "web") and not receiver
+            if not console_only and (not channel_type or not receiver):
                 return json.dumps({"status": "error", "message": "channel_type and receiver are required"})
-            if channel_type in ("web", "unknown"):
-                # Web sessions are ephemeral and not a stable delivery target;
-                # the console only creates tasks for external-channel recipients.
+            if not console_only and channel_type in ("web", "unknown"):
+                # A chat session is not a stable delivery target; the console
+                # creates tasks for external-channel recipients or for itself.
                 return json.dumps({"status": "error", "message": "web is not a valid cross-channel recipient"})
 
             content = (action_in.get("content") or action_in.get("task_description") or "").strip()
             if not content:
                 return json.dumps({"status": "error", "message": "content is required"})
 
-            # The receiver must be in the shared trusted directory; identity
-            # fields are taken from the store, never trusted from the client.
-            target = get_recipient_store().get(instance_id, receiver)
-            if not target:
-                return json.dumps({
-                    "status": "error",
-                    "message": "recipient is not in the trusted directory",
-                })
+            if console_only:
+                agent_id = _console_task_agent_id(body.get("agent_id"))
+                action = {"type": action_type, "channel_type": "web", "receiver": ""}
+            else:
+                # The receiver must be in the shared trusted directory; identity
+                # fields are taken from the store, never trusted from the client.
+                target = get_recipient_store().get(instance_id, receiver)
+                if not target:
+                    return json.dumps({
+                        "status": "error",
+                        "message": "recipient is not in the trusted directory",
+                    })
 
-            # Record the current owner as a hint only. For an IM task the true
-            # owner is derived at run time from the delivery instance's binding
-            # (see effective_task_agent_id), so re-binding the channel moves the
-            # task with no rewrite; this stored value is just a fallback for when
-            # the instance later has no explicit binding.
-            agent_id = _resolve_instance_agent_id(target.get("instance_id") or instance_id)
+                # Record the current owner as a hint only. For an IM task the true
+                # owner is derived at run time from the delivery instance's binding
+                # (see effective_task_agent_id), so re-binding the channel moves the
+                # task with no rewrite; this stored value is just a fallback for when
+                # the instance later has no explicit binding.
+                agent_id = _resolve_instance_agent_id(target.get("instance_id") or instance_id)
 
-            action = {
-                "type": action_type,
-                "receiver": target["receiver"],
-                "receiver_name": target.get("name") or target["receiver"],
-                "is_group": bool(target.get("is_group", False)),
-                "channel_type": target["channel_type"],
-                "instance_id": target.get("instance_id") or instance_id,
-                "notify_session_id": target.get("session_id") or target["receiver"],
-            }
+                action = {
+                    "type": action_type,
+                    "receiver": target["receiver"],
+                    "receiver_name": target.get("name") or target["receiver"],
+                    "is_group": bool(target.get("is_group", False)),
+                    "channel_type": target["channel_type"],
+                    "instance_id": target.get("instance_id") or instance_id,
+                    "notify_session_id": target.get("session_id") or target["receiver"],
+                }
             if action_type == "send_message":
                 action["content"] = content
             else:

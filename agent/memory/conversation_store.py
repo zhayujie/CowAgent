@@ -1429,9 +1429,11 @@ class ConversationStore:
         task_source: str = "",
         status: str = "running",
         extras: Optional[Dict[str, Any]] = None,
+        started_at: Optional[float] = None,
     ) -> bool:
         """Record the start of a run. Idempotent: a second call with the same
         run_id is ignored so a retried entry point does not duplicate the row.
+        ``started_at`` backdates a run recorded only once it is over.
 
         Returns True when a new row was written, False when it already existed.
         """
@@ -1441,7 +1443,7 @@ class ConversationStore:
             return False
         if status == "running":
             _live_runs.add(run_id)
-        now = int(time.time())
+        now = int(started_at or time.time())
         extras_json = (
             json.dumps(extras, ensure_ascii=False) if extras else ""
         )
@@ -1614,6 +1616,7 @@ class ConversationStore:
         since: Optional[int] = None,
         limit: int = 100,
         offset: int = 0,
+        until: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """List runs, newest first, filtered by any combination of the given
         dimensions. ``parent_run_id=''`` selects top-level runs only.
@@ -1621,6 +1624,7 @@ class ConversationStore:
         ``since`` keeps only runs that *started strictly after* the given epoch
         seconds; it powers the client's cross-session scheduler poll, which asks
         "any new executions since I last checked?" without re-fetching history.
+        ``until`` keeps only runs that started before it.
 
         ``offset`` skips the first N rows for paging the history list ("load
         more"). Combined with the stable ``started_at DESC, run_id DESC`` order
@@ -1657,6 +1661,9 @@ class ConversationStore:
         if since is not None:
             clauses.append("started_at > ?")
             params.append(since)
+        if until is not None:
+            clauses.append("started_at < ?")
+            params.append(until)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, limit))
         params.append(max(0, offset))

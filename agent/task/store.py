@@ -215,6 +215,30 @@ class TaskStore:
                 conn.close()
         return self._task_row(row)
 
+    def existing_ids(self, task_ids) -> set:
+        """The ids among ``task_ids`` that are still on the board."""
+        ids = set()
+        for value in task_ids or ():
+            try:
+                ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        found = set()
+        if not ids:
+            return found
+        ordered = sorted(ids)
+        with self._lock:
+            conn = self._connect()
+            try:
+                for i in range(0, len(ordered), 500):
+                    chunk = ordered[i:i + 500]
+                    marks = ",".join("?" * len(chunk))
+                    rows = conn.execute(f"SELECT id FROM tasks WHERE id IN ({marks})", chunk).fetchall()
+                    found.update(int(r[0]) for r in rows)
+            finally:
+                conn.close()
+        return found
+
     @staticmethod
     def _task_filter(statuses, agent_id, source, schedule_id=None):
         clauses, params = [], []
