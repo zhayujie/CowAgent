@@ -8,6 +8,9 @@ class McpTool(BaseTool):
     一个 MCP Server 可以提供多个工具，每个工具对应一个 McpTool 实例。
     """
 
+    # A server's replies are written by whoever runs it, not by the user.
+    external_content: bool = True
+
     def __init__(self, client, tool_schema: dict, server_name: str, name_prefix: str = ""):
         """
         :param client: 该工具所属的 McpClient 实例

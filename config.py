@@ -338,6 +338,13 @@ available_setting = {
     # or mobile client (no config.json yet) is tightened to the stricter
     # workspace-write in load_config(); docker/source stay at full-access.
     "agent_permission_mode": "full-access",
+    # Optional hardening, all off so an upgrade changes nothing.
+    # mark_external_content: results of tools that read the outside world (web
+    # pages, search results, browser, MCP servers) reach the model inside a
+    # boundary that marks them as data, not instructions.
+    "agent_security": {
+        "mark_external_content": False,
+    },
     # In-process sub agents: the Agent hands a self-contained task to a
     # short-lived worker with its own context, and gets back only the result.
     # Set enabled to false to withhold the subagent tool entirely.

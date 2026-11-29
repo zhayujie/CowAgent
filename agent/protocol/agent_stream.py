@@ -1424,6 +1424,8 @@ class AgentStreamExecutor:
                                 f"\n\n[Output truncated: {truncated_len} chars total, showing first {MAX_CURRENT_TURN_RESULT_CHARS} chars]"
                             logger.info(f"📎 Truncated tool result for '{tool_call['name']}': {truncated_len} -> {MAX_CURRENT_TURN_RESULT_CHARS} chars")
 
+                        result_content = self._mark_external_content(tool_call["name"], result_content)
+
                         tool_result_block = {
                             "type": "tool_result",
                             "tool_use_id": tool_call["id"],
@@ -2818,6 +2820,21 @@ class AgentStreamExecutor:
             self.agent._estimate_message_tokens(msg) 
             for msg in turn['messages']
         )
+
+    def _mark_external_content(self, tool_name: str, content: str) -> str:
+        """Wrap a third-party tool result as data when the user turned that on.
+
+        Only what the model reads changes; events and the client's view keep
+        the raw result. A broken check leaves the content as it was.
+        """
+        try:
+            from agent.security import external_content
+
+            if external_content.should_mark((self.tools or {}).get(tool_name)):
+                return external_content.wrap(content, tool_name)
+        except Exception as e:
+            logger.warning(f"[Security] External content marking skipped for {tool_name}: {e}")
+        return content
 
     def _truncate_historical_tool_results(self):
         """
