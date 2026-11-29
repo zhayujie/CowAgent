@@ -21,6 +21,7 @@ from agent.protocol.message_utils import (
     find_first_user_text_block,
 )
 from agent.tools.base_tool import BaseTool, ToolResult, is_tool_available, renders_own_cards
+from agent.tools.utils.credentials import redact_secrets
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
 from common.i18n import t as _t
@@ -1407,6 +1408,7 @@ class AgentStreamExecutor:
                             result_str = json.dumps(result_data, ensure_ascii=False)
                         else:
                             result_str = str(result_data)
+                        result_str = redact_secrets(result_str[:1000])
                         logger.info(f"  {status_emoji} {tool_call['name']} ({result.get('execution_time', 0):.2f}s): {result_str[:200]}{'...' if len(result_str) > 200 else ''}")
 
                         # Build tool result block (Claude format)
@@ -1425,6 +1427,8 @@ class AgentStreamExecutor:
                         else:
                             # Fallback to full JSON
                             result_content = json.dumps(result, ensure_ascii=False)
+
+                        result_content = redact_secrets(result_content)
 
                         # Truncate excessively large tool results for the current turn
                         # Historical turns will be further truncated in _trim_messages()
