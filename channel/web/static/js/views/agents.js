@@ -1205,7 +1205,13 @@ function renderComposerAgentMenu() {
         );
     }
 
-    const candidates = enabledAgents().filter(a => a.id !== activeAgentId && !taken.has(a.id));
+    // External agents (separate programs listed in the config) are not in the
+    // local roster; the server offers them among the session's candidates.
+    const external = ((_sessCfg && _sessCfg.team && _sessCfg.team.candidates) || [])
+        .filter(a => a.external && !taken.has(a.id));
+    const candidates = enabledAgents()
+        .filter(a => a.id !== activeAgentId && !taken.has(a.id))
+        .concat(external);
 
     // A group chat lists everyone in the conversation, host first. The host is
     // the main Agent (owner) and is shown with a "main Agent" badge and no

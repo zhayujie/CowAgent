@@ -397,6 +397,28 @@ def test_explicit_mode_wins(fake):
     assert "mode=default" in transport.invoke(_request("fake")).content
 
 
+def test_team_panel_lists_and_offers_external_agents(tmp_path, monkeypatch, clean_transports):
+    import agent.external as external
+    from agent.registry import AgentProfile, AgentRegistry, set_agent_registry
+    from channel.web.api.sessions import _session_team_state
+
+    set_agent_registry(AgentRegistry([AgentProfile("host", "Host", str(tmp_path / "h"))],
+                                     default_agent_id="host"))
+    transport = ExternalAgentTransport(loader=lambda: load_specs([
+        {"id": "claude", "name": "Claude Code", "command": "x"},
+        {"id": "codex", "name": "Codex", "command": "x"}]))
+    monkeypatch.setattr(external, "_transport", transport)
+    add_transport("t-extra", transport)
+    try:
+        state = _session_team_state({"members": ["claude"]}, "host")
+        assert state["members"] == [{"id": "claude", "name": "Claude Code", "avatar": "",
+                                     "available": True, "external": True}]
+        offered = {c["id"] for c in state["candidates"] if c.get("external")}
+        assert offered == {"claude", "codex"}
+    finally:
+        set_agent_registry(None)
+
+
 def test_idle_sessions_are_reaped(fake):
     transport, _, _ = fake
     assert transport.invoke(_request("fake")).ok
