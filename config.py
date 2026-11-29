@@ -341,7 +341,8 @@ available_setting = {
     # Optional hardening, all off so an upgrade changes nothing.
     # mark_external_content: results of tools that read the outside world (web
     # pages, search results, browser, MCP servers) reach the model inside a
-    # boundary that marks them as data, not instructions.
+    # boundary that marks them as data, not instructions, followed by a reminder
+    # of the user's request for that turn.
     # sandbox: in read-only and workspace-write sessions, shell commands run in
     # an OS sandbox (macOS Seatbelt, Linux bubblewrap) that enforces the same
     # write boundary. Where no sandbox is available commands run as before and
