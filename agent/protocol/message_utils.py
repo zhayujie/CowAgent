@@ -447,7 +447,10 @@ def merge_run_history(base: List[Dict], current: List[Dict], run_messages: List[
     - a message in *current* but not in *base* arrived during the run and is
       kept after the run's own messages;
     - a message in *base* but no longer in *current* was removed during the
-      run and is dropped from the run's messages too.
+      run and is dropped from the run's messages too;
+    - a new message placed ahead of every surviving one (the note a manual
+      compaction prepends when it has no user text to fold the summary into)
+      stays in front.
 
     When *current* shares no message with a non-empty *base*, the history was
     rewritten as a whole (cleared, or reloaded from the store as new dicts),
@@ -458,5 +461,7 @@ def merge_run_history(base: List[Dict], current: List[Dict], run_messages: List[
     if base and not base_ids & current_ids:
         return list(run_messages)
     removed = base_ids - current_ids
-    arrived = [m for m in current if id(m) not in base_ids]
-    return [m for m in run_messages if id(m) not in removed] + arrived
+    first_kept = next((i for i, m in enumerate(current) if id(m) in base_ids), 0)
+    arrived = [m for m in current[first_kept:] if id(m) not in base_ids]
+    kept = [m for m in run_messages if id(m) not in removed]
+    return current[:first_kept] + kept + arrived

@@ -177,6 +177,30 @@ def test_merge_drops_messages_removed_during_the_run():
     assert _texts(merge_run_history(base, current, run)) == ["q2", "a2", "q3", "a3"]
 
 
+def test_merge_keeps_a_compaction_note_in_front():
+    from agent.protocol.message_utils import merge_run_history
+
+    base = [_q("q1"), _a("a1"), _q("q2"), _a("a2")]
+    # A manual compaction during the run dropped the first turn and, with no
+    # user text left to fold the summary into, put a note at the front.
+    note = _q("[summary]")
+    current = [note, base[2], base[3]]
+    run = base + [_q("q3"), _a("a3")]
+
+    merged = merge_run_history(base, current, run)
+
+    assert _texts(merged) == ["[summary]", "q2", "a2", "q3", "a3"]
+
+
+def test_merge_appends_to_an_empty_history():
+    from agent.protocol.message_utils import merge_run_history
+
+    arrived = [_q("[SCHEDULED] t"), _a("out")]
+    run = [_q("q1"), _a("a1")]
+
+    assert _texts(merge_run_history([], arrived, run)) == ["q1", "a1", "[SCHEDULED] t", "out"]
+
+
 def test_scheduled_output_survives_pruning_during_a_run(monkeypatch):
     from config import conf
 
