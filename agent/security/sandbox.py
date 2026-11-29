@@ -138,7 +138,7 @@ def bwrap_args(writable: Sequence[str], protected: Sequence[str], network: bool,
     if not network:
         args.append("--unshare-net")
     for w in writable:
-        if os.path.isdir(w):
+        if os.path.exists(w):
             args += ["--bind", w, w]
     # Bound after the roots so they stay read-only inside a writable root.
     for p in protected:
@@ -175,11 +175,17 @@ def _bwrap_works(bwrap: str) -> bool:
 # Entry point
 # ---------------------------------------------------------------------------
 
-def wrap(command: Union[str, List[str]], agent: Any, cwd: Optional[str] = None) -> Optional[List[str]]:
+def wrap(
+    command: Union[str, List[str]],
+    agent: Any,
+    cwd: Optional[str] = None,
+    network: Optional[bool] = None,
+) -> Optional[List[str]]:
     """The argv that runs ``command`` inside the sandbox, or None to run it
     exactly as before (setting off, full-access session, or no sandbox
     available on this machine). A string runs through ``/bin/sh -c`` as
-    ``shell=True`` would; a list runs as-is."""
+    ``shell=True`` would; a list runs as-is. ``network`` overrides the
+    ``sandbox_network`` setting for a process that cannot work offline."""
     settings = security_settings()
     if not settings.get("sandbox") or agent is None:
         return None
@@ -191,7 +197,8 @@ def wrap(command: Union[str, List[str]], agent: Any, cwd: Optional[str] = None) 
         if bounds is None:
             return None
         inner = [SHELL, "-c", command] if isinstance(command, str) else list(command)
-        network = settings.get("sandbox_network") is not False
+        if network is None:
+            network = settings.get("sandbox_network") is not False
         if sys.platform == "darwin":
             if not os.path.exists(SANDBOX_EXEC):
                 _log_once("seatbelt", "[Sandbox] sandbox-exec not found; shell commands run without the sandbox")
