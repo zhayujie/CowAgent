@@ -168,6 +168,18 @@ def _user_text(content) -> str:
     )
 
 
+def _is_silent_reply(msg) -> bool:
+    """An assistant message with no visible text and no tool call (at most thinking)."""
+    if not isinstance(msg, dict) or msg.get("role") != "assistant":
+        return False
+    content = msg.get("content")
+    if isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" for b in content
+    ):
+        return False
+    return not _user_text(content).strip()
+
+
 def _is_context_overflow(error_str_lower: str) -> bool:
     if "[context_overflow]" in error_str_lower:
         return True
@@ -1090,6 +1102,23 @@ class AgentStreamExecutor:
             return
         self.messages[:] = [msg for msg in self.messages if msg is not hint]
 
+    def _drop_superseded_reply(self, reply) -> None:
+        """Remove an empty reply that another assistant message now directly follows.
+
+        Claude merges adjacent assistant messages, and rejects the merge once
+        it becomes the latest one when the empty reply held signed thinking:
+        that thinking no longer matches the response it came from. The empty
+        reply showed the user nothing, so nothing is lost.
+        """
+        if reply is None:
+            return
+        for idx, msg in enumerate(self.messages):
+            if msg is reply:
+                following = self.messages[idx + 1] if idx + 1 < len(self.messages) else None
+                if isinstance(following, dict) and following.get("role") == "assistant":
+                    del self.messages[idx]
+                return
+
     def run_stream(self, user_message: str) -> str:
         """
         Execute streaming reasoning loop
@@ -1254,6 +1283,7 @@ class AgentStreamExecutor:
                                     "text": self._explicit_response_prompt()
                                 }]
                             }
+                            silent_reply = self.messages[-1] if self.messages and _is_silent_reply(self.messages[-1]) else None
                             self.messages.append(prompt_msg)
 
                             # The prompt must never reach persisted history, even
@@ -1264,6 +1294,7 @@ class AgentStreamExecutor:
                             finally:
                                 self.messages[:] = [m for m in self.messages if m is not prompt_msg]
                                 logger.debug("[Agent] Removed injected explicit-response prompt from message history")
+                                self._drop_superseded_reply(silent_reply)
                             final_response = assistant_msg
                             
                             # If LLM responded with tool_calls instead of text, fall through
