@@ -1633,21 +1633,107 @@ class BrowserService:
 
         return f"{header}\n{body}"
 
-    def screenshot(self, full_page: bool = False, cwd: str = "") -> str:
+    def screenshot(self, full_page: bool = False, cwd: str = "") -> Dict[str, Any]:
         return self._submit(self._do_screenshot, full_page, cwd)
 
-    def _do_screenshot(self, full_page: bool = False, cwd: str = "") -> str:
+    def _do_screenshot(self, full_page: bool = False, cwd: str = "") -> Dict[str, Any]:
         page = self._current_page()
         save_dir = self._get_screenshot_dir(cwd)
         filename = f"screenshot_{uuid.uuid4().hex[:8]}.png"
         filepath = os.path.join(save_dir, filename)
-        page.screenshot(path=filepath, full_page=full_page)
+        # CSS-pixel scale: image pixels then match the coordinates click x/y takes,
+        # whatever the display's device pixel ratio.
+        page.screenshot(path=filepath, full_page=full_page, scale="css")
         logger.info(f"[Browser] Screenshot saved: {filepath}")
-        return filepath
+        try:
+            metrics = page.evaluate(
+                "() => ({width: innerWidth, height: innerHeight, dpr: devicePixelRatio, "
+                "scrollX: scrollX, scrollY: scrollY})"
+            )
+        except Exception:
+            metrics = {}
+        return {"path": filepath, **metrics}
 
     def click(self, ref: Optional[int] = None, selector: Optional[str] = None,
               timeout: int = 5000) -> Dict[str, Any]:
         return self._submit(self._do_click, ref, selector, _clamp_timeout(timeout, 5000))
+
+    def click_at(self, x: float, y: float) -> Dict[str, Any]:
+        return self._submit(self._do_click_at, x, y)
+
+    def _do_click_at(self, x: float, y: float) -> Dict[str, Any]:
+        """Click viewport coordinates, for controls the snapshot cannot reach."""
+        page = self._current_page()
+        try:
+            target = page.evaluate(
+                """([x, y]) => {
+                    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+                        return {outside: true, width: innerWidth, height: innerHeight};
+                    }
+                    const el = document.elementFromPoint(x, y);
+                    if (!el) return {};
+                    const text = (el.innerText || el.getAttribute("aria-label") || "").trim();
+                    return {tag: el.tagName.toLowerCase(), text: text.slice(0, 60)};
+                }""",
+                [x, y],
+            )
+            if target.get("outside"):
+                return {"error": (
+                    f"({x}, {y}) is outside the {target['width']}x{target['height']} viewport. "
+                    "Coordinates are CSS pixels of the visible viewport, as in a screenshot."
+                )}
+            page.mouse.click(x, y)
+            page.wait_for_timeout(500)
+            return {"clicked": True, **target}
+        except Exception as e:
+            return {"error": f"Click failed: {e}"}
+
+    def upload(self, files: List[str], ref: Optional[int] = None,
+               selector: Optional[str] = None, timeout: int = 10000) -> Dict[str, Any]:
+        return self._submit(self._do_upload, files, ref, selector, _clamp_timeout(timeout, 10000))
+
+    @contextmanager
+    def _upload_target(self, ref, selector, timeout):
+        """The element to upload through: a ref, a selector, or the page's only file input."""
+        page = self._current_page()
+        if ref is not None:
+            with self._ref_element(ref) as element:
+                yield element
+            return
+        if not selector:
+            count = page.locator("input[type=file]").count()
+            if count != 1:
+                raise ValueError(
+                    f"the page has {count} file inputs; pass the ref of the upload button "
+                    "or a selector for the input"
+                )
+            selector = "input[type=file]"
+        # File inputs are usually hidden behind a styled button, so only
+        # require the element to exist.
+        element = page.wait_for_selector(selector, state="attached", timeout=timeout)
+        try:
+            yield element
+        finally:
+            element.dispose()
+
+    def _do_upload(self, files, ref, selector, timeout) -> Dict[str, Any]:
+        page = self._current_page()
+        try:
+            with self._upload_target(ref, selector, timeout) as element:
+                is_file_input = element.evaluate(
+                    "el => el.tagName === 'INPUT' && el.type === 'file'"
+                )
+                if is_file_input:
+                    element.set_input_files(files, timeout=timeout)
+                else:
+                    # A button that opens the file picker: catch the picker it opens.
+                    with page.expect_file_chooser(timeout=timeout) as chooser:
+                        element.click(timeout=timeout)
+                    chooser.value.set_files(files, timeout=timeout)
+            page.wait_for_timeout(500)
+            return {"uploaded": [os.path.basename(f) for f in files]}
+        except Exception as e:
+            return {"error": f"Upload failed: {e}"}
 
     @contextmanager
     def _ref_element(self, ref):
@@ -1754,20 +1840,29 @@ class BrowserService:
             return {"error": f"Scroll failed: {e}"}
 
     def wait(self, selector: Optional[str] = None, timeout: int = 5000,
-             state: str = "visible") -> Dict[str, Any]:
-        return self._submit(self._do_wait, selector, _clamp_timeout(timeout, 5000), state)
+             state: str = "visible", text: Optional[str] = None) -> Dict[str, Any]:
+        return self._submit(self._do_wait, selector, _clamp_timeout(timeout, 5000), state, text)
 
-    def _do_wait(self, selector, timeout, state) -> Dict[str, Any]:
+    def _do_wait(self, selector, timeout, state, text=None) -> Dict[str, Any]:
         page = self._current_page()
         try:
-            if selector:
+            if text:
+                page.get_by_text(text).first.wait_for(state=state, timeout=timeout)
+                outcome = {"waited": True, "text": text, "state": state}
+            elif selector:
                 page.wait_for_selector(selector, timeout=timeout, state=state)
-                return {"waited": True, "selector": selector, "state": state}
+                outcome = {"waited": True, "selector": selector, "state": state}
             else:
                 page.wait_for_timeout(timeout)
-                return {"waited": True, "timeout_ms": timeout}
+                outcome = {"waited": True, "timeout_ms": timeout}
         except Exception as e:
-            return {"error": f"Wait failed: {e}"}
+            outcome = {"error": f"Wait failed: {e}"}
+        # Where the page ended up is what the caller needs next, either way.
+        try:
+            outcome["url"], outcome["title"] = page.url, page.title()
+        except Exception:
+            pass
+        return outcome
 
     def go_back(self) -> Dict[str, Any]:
         return self._submit(self._do_go_back)

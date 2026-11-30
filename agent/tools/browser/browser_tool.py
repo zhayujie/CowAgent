@@ -27,7 +27,7 @@ from agent.tools.base_tool import BaseTool, ToolResult, _as_int
 from agent.tools.browser.browser_service import BrowserService, BrowserTabError
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from common.log import logger
-from common.utils import is_cloud_deployment, memory_headroom_mb
+from common.utils import expand_path, is_cloud_deployment, memory_headroom_mb
 
 
 # Cloud-metadata endpoints worth blocking even though they are not link-local.
@@ -50,10 +50,13 @@ class BrowserTool(BaseTool):
     description: str = (
         "Control a browser to navigate web pages, interact with elements, and extract content. "
         "Actions: navigate, snapshot, click, fill, select, scroll, screenshot, wait, back, forward, "
-        "get_text, press, evaluate, tabs, new_tab, switch_tab, close_tab.\n\n"
+        "get_text, press, evaluate, upload, tabs, new_tab, switch_tab, close_tab.\n\n"
         "Workflow: navigate (auto-includes snapshot with element refs) → click/fill/select by ref → snapshot to verify.\n\n"
         "Use snapshot as the primary way to read pages. Use screenshot + send to show key results to the user. "
         "For login/CAPTCHA/authorization etc., screenshot and ask the user for help. "
+        "A control missing from the snapshot can be clicked by x/y from a screenshot, which is "
+        "in the same CSS pixels; check results in the page (snapshot / get_text / evaluate) "
+        "rather than trusting what an image description says. "
         "Login state is persisted across sessions (cookies / localStorage are kept in a "
         "user profile directory), so once the user logs in to a site, the agent can keep "
         "using it without logging in again.\n\n"
@@ -72,13 +75,13 @@ class BrowserTool(BaseTool):
                 "description": (
                     "The browser action to perform. One of: "
                     "navigate, snapshot, click, fill, select, scroll, "
-                    "screenshot, wait, back, forward, get_text, press, evaluate, "
+                    "screenshot, wait, back, forward, get_text, press, evaluate, upload, "
                     "tabs, new_tab, switch_tab, close_tab"
                 ),
                 "enum": [
                     "navigate", "snapshot", "click", "fill", "select", "scroll",
                     "screenshot", "wait", "back", "forward", "get_text", "press",
-                    "evaluate", "tabs", "new_tab", "switch_tab", "close_tab"
+                    "evaluate", "upload", "tabs", "new_tab", "switch_tab", "close_tab"
                 ]
             },
             "url": {
@@ -103,7 +106,24 @@ class BrowserTool(BaseTool):
             },
             "text": {
                 "type": "string",
-                "description": "Text to type (for 'fill' action)"
+                "description": "Text to type (for 'fill'), or text to wait for on the page (for 'wait')"
+            },
+            "files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Local file paths to upload (for 'upload'). Target a file input or the "
+                    "button that opens the file picker by ref/selector; with neither, the "
+                    "page's only file input is used"
+                )
+            },
+            "x": {
+                "type": "number",
+                "description": "Viewport x in CSS pixels, as in a screenshot (for 'click' without ref/selector)"
+            },
+            "y": {
+                "type": "number",
+                "description": "Viewport y in CSS pixels, as in a screenshot (for 'click' without ref/selector)"
             },
             "value": {
                 "type": "string",
@@ -415,6 +435,8 @@ class BrowserTool(BaseTool):
         ref = args.get("ref")
         selector = args.get("selector")
         timeout = args.get("timeout", 5000)
+        if ref is None and not selector and (args.get("x") is not None or args.get("y") is not None):
+            return self._click_at(args.get("x"), args.get("y"))
         missing = self._missing_target(ref, selector)
         if missing is not None:
             return missing
@@ -422,6 +444,61 @@ class BrowserTool(BaseTool):
         if "error" in result:
             return ToolResult.fail(result["error"])
         return ToolResult.success("Clicked successfully. Use 'snapshot' to see updated page.")
+
+    def _click_at(self, x, y) -> ToolResult:
+        coords = []
+        for value in (x, y):
+            if isinstance(value, str):
+                try:
+                    value = float(value)
+                except ValueError:
+                    value = None
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+                return ToolResult.fail("Error: click by position needs numeric 'x' and 'y'")
+            coords.append(value)
+        result = self._get_service().click_at(*coords)
+        if "error" in result:
+            return ToolResult.fail(result["error"])
+        hit = result.get("tag")
+        if hit:
+            text = result.get("text")
+            hit = f" on <{hit}>" + (f" \"{text}\"" if text else "")
+        return ToolResult.success(
+            f"Clicked at ({coords[0]:g}, {coords[1]:g}){hit or ''}. Use 'snapshot' to see updated page."
+        )
+
+    def _resolve_upload_path(self, path: str) -> str:
+        path = expand_path(path)
+        if os.path.isabs(path):
+            return path
+        return os.path.abspath(os.path.join(self.cwd or os.getcwd(), path))
+
+    def _do_upload(self, args: Dict[str, Any]) -> ToolResult:
+        files = args.get("files")
+        if isinstance(files, str):
+            files = [files]
+        if not isinstance(files, list) or not files or not all(
+            isinstance(f, str) and f.strip() for f in files
+        ):
+            return ToolResult.fail("Error: 'files' (a list of local file paths) is required for upload")
+        resolved = []
+        for raw in files:
+            path = self._resolve_upload_path(raw.strip())
+            # The file goes to a website, so the same guard as send applies.
+            if is_credential_path(path):
+                return ToolResult.fail(DENIED_MESSAGE)
+            if not os.path.isfile(path):
+                return ToolResult.fail(f"Error: File not found: {raw}")
+            resolved.append(path)
+        result = self._get_service().upload(
+            resolved, ref=args.get("ref"), selector=args.get("selector"),
+            timeout=args.get("timeout", 10000),
+        )
+        if "error" in result:
+            return ToolResult.fail(result["error"])
+        return ToolResult.success(
+            f"Uploaded {', '.join(result['uploaded'])}. Use 'snapshot' to confirm the page accepted it."
+        )
 
     def _do_fill(self, args: Dict[str, Any]) -> ToolResult:
         text = args.get("text")
@@ -464,16 +541,38 @@ class BrowserTool(BaseTool):
 
     def _do_screenshot(self, args: Dict[str, Any]) -> ToolResult:
         full_page = args.get("full_page", False)
-        filepath = self._get_service().screenshot(full_page=full_page, cwd=self.cwd)
-        return ToolResult.success(f"Screenshot saved to: {filepath}")
+        shot = self._get_service().screenshot(full_page=full_page, cwd=self.cwd)
+        message = f"Screenshot saved to: {shot['path']}"
+        if shot.get("width"):
+            message += (
+                f"\nViewport {shot['width']}x{shot['height']} CSS px (devicePixelRatio "
+                f"{shot.get('dpr', 1):g}); image pixels are CSS pixels."
+            )
+            if full_page:
+                message += (
+                    f" The image starts at the page top; the viewport is scrolled to "
+                    f"y={shot.get('scrollY', 0):g}, so click y = image y - {shot.get('scrollY', 0):g}."
+                )
+            else:
+                message += " Click x/y can be read straight off the image."
+        return ToolResult.success(message)
 
     def _do_wait(self, args: Dict[str, Any]) -> ToolResult:
         selector = args.get("selector")
+        text = args.get("text")
+        text = text.strip() if isinstance(text, str) else None
         timeout = args.get("timeout", 5000)
-        result = self._get_service().wait(selector=selector, timeout=timeout)
+        result = self._get_service().wait(selector=selector, timeout=timeout, text=text or None)
+        page = ""
+        if result.get("url"):
+            page = f" Page: {result.get('title') or '(untitled)'} ({result['url']})"
         if "error" in result:
-            return ToolResult.fail(result["error"])
-        return ToolResult.success("Wait completed.")
+            return ToolResult.fail(result["error"] + page)
+        if text:
+            return ToolResult.success(f"Text \"{text}\" appeared.{page}")
+        if selector:
+            return ToolResult.success(f"Element {selector} is visible.{page}")
+        return ToolResult.success(f"Waited {result.get('timeout_ms')} ms.{page}")
 
     def _do_back(self, args: Dict[str, Any]) -> ToolResult:
         result = self._get_service().go_back()
@@ -572,6 +671,7 @@ class BrowserTool(BaseTool):
         "get_text": _do_get_text,
         "press": _do_press,
         "evaluate": _do_evaluate,
+        "upload": _do_upload,
         "tabs": _do_tabs,
         "new_tab": _do_new_tab,
         "switch_tab": _do_switch_tab,

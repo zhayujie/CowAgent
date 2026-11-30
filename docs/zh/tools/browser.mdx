@@ -70,16 +70,17 @@ Agent 使用浏览器的典型流程：
 | --- | --- | --- |
 | `navigate` | 打开 URL | `url` |
 | `snapshot` | 获取页面结构化文本（主要方式） | `selector`（可选） |
-| `click` | 点击元素 | `ref` 或 `selector` |
+| `click` | 点击元素，或按截图坐标点击 | `ref` 或 `selector`；或 `x`、`y`（CSS 像素） |
 | `fill` | 填入文本 | `ref` 或 `selector`，`text` |
 | `select` | 下拉选择 | `ref` 或 `selector`，`value` |
 | `scroll` | 滚动页面 | `direction`（up/down/left/right） |
-| `screenshot` | 截图保存到工作区 | `full_page` |
-| `wait` | 等待元素或超时 | `selector`，`timeout` |
+| `screenshot` | 截图保存到工作区，按 CSS 像素输出并返回视口尺寸，可直接用于坐标点击 | `full_page` |
+| `wait` | 等待文字、元素或超时，返回当前页面标题和地址 | `text` 或 `selector`，`timeout` |
 | `press` | 按键（Enter、Tab 等） | `key` |
 | `back` / `forward` | 浏览器前进/后退 | - |
 | `get_text` | 获取元素文本内容 | `selector` |
 | `evaluate` | 执行 JavaScript | `script` |
+| `upload` | 上传本地文件，目标可以是文件输入框或打开文件选择框的按钮 | `files`；`ref` 或 `selector`（页面只有一个文件输入框时可省略） |
 | `tabs` | 列出标签页 | - |
 | `new_tab` | 新开标签页（可同时打开 URL） | `url`（可选） |
 | `switch_tab` | 切换到指定标签页 | `tab_id` |
