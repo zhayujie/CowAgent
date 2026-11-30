@@ -1,5 +1,6 @@
-"""External agents: ACP programs joined to the team over the peer transport."""
+"""Agents on an external engine: ACP programs answering for roster Agents."""
 
+import json
 import os
 import sys
 import threading
@@ -7,8 +8,16 @@ import time
 
 import pytest
 
-from agent.external import permission
-from agent.external.spec import PRESETS, load_specs, parse_spec
+from agent.external import permission, probe
+from agent.external.spec import (
+    PRESETS,
+    keep_masked_env,
+    load_specs,
+    masked_engine,
+    normalise_engine,
+    parse_spec,
+    registry_specs,
+)
 from agent.external.transport import (
     ExternalAgentTransport,
     build_prompt,
@@ -94,7 +103,7 @@ def test_extra_without_primary_fails_unknown_ids(clean_transports):
 
 
 # ---------------------------------------------------------------------------
-# Config entries
+# Engine settings
 # ---------------------------------------------------------------------------
 
 def test_preset_falls_back_to_npx_when_adapter_not_installed(monkeypatch):
@@ -397,26 +406,251 @@ def test_explicit_mode_wins(fake):
     assert "mode=default" in transport.invoke(_request("fake")).content
 
 
-def test_team_panel_lists_and_offers_external_agents(tmp_path, monkeypatch, clean_transports):
-    import agent.external as external
+def test_team_panel_resolves_members_hosted_elsewhere(tmp_path, clean_transports):
     from agent.registry import AgentProfile, AgentRegistry, set_agent_registry
     from channel.web.api.sessions import _session_team_state
 
     set_agent_registry(AgentRegistry([AgentProfile("host", "Host", str(tmp_path / "h"))],
                                      default_agent_id="host"))
-    transport = ExternalAgentTransport(loader=lambda: load_specs([
-        {"id": "claude", "name": "Claude Code", "command": "x"},
-        {"id": "codex", "name": "Codex", "command": "x"}]))
-    monkeypatch.setattr(external, "_transport", transport)
-    add_transport("t-extra", transport)
+    add_transport("t-extra", _Stub("extra", peers=["remote"]))
     try:
-        state = _session_team_state({"members": ["claude"]}, "host")
-        assert state["members"] == [{"id": "claude", "name": "Claude Code", "avatar": "",
-                                     "available": True, "external": True}]
-        offered = {c["id"] for c in state["candidates"] if c.get("external")}
-        assert offered == {"claude", "codex"}
+        state = _session_team_state({"members": ["remote", "ghost"]}, "host")
+        assert state["members"] == [
+            {"id": "remote", "name": "remote", "avatar": "", "available": True},
+            {"id": "ghost", "name": "ghost", "available": False},
+        ]
     finally:
         set_agent_registry(None)
+
+
+# ---------------------------------------------------------------------------
+# Roster Agents with an engine
+# ---------------------------------------------------------------------------
+
+def _roster(tmp_path, *extra):
+    from agent.registry import AgentRegistry
+
+    return AgentRegistry.from_config({
+        "agent_workspace": str(tmp_path),
+        "default_agent_id": "host",
+        "agents": [{"id": "host", "name": "Host", "workspace": str(tmp_path / "host")}, *extra],
+    })
+
+
+def test_roster_profile_carries_its_engine(tmp_path):
+    from agent.registry import AgentRegistryError
+
+    engine = {"protocol": "acp", "preset": "claude-code"}
+    registry = _roster(tmp_path, {"id": "claude", "name": "Claude", "engine": engine})
+    profile = registry.get("claude")
+    assert profile.is_external and profile.to_dict()["engine"] == engine
+    assert not registry.get("host").is_external
+    assert "engine" not in registry.get("host").to_dict()
+    for bad in ({"protocol": "mcp", "preset": "x"}, {"protocol": "acp"}, "claude-code"):
+        with pytest.raises(AgentRegistryError):
+            _roster(tmp_path, {"id": "bad", "name": "Bad", "engine": bad})
+    with pytest.raises(AgentRegistryError):
+        registry.set_default("claude")
+
+
+def test_specs_come_from_the_roster(tmp_path, monkeypatch):
+    from agent.registry import set_agent_registry
+
+    registry = _roster(
+        tmp_path,
+        {"id": "claude", "name": "My Claude", "description": "reviews code",
+         "engine": {"protocol": "acp", "command": ["my-acp"], "permission_mode": "read-only"}},
+        {"id": "off", "name": "Off", "enabled": False, "engine": {"protocol": "acp", "command": "x"}},
+    )
+    set_agent_registry(registry)
+    try:
+        specs = registry_specs()
+        assert set(specs) == {"claude"}
+        spec = specs["claude"]
+        assert (spec.name, spec.description, spec.command) == ("My Claude", "reviews code", ["my-acp"])
+        assert spec.workspace == registry.get("claude").workspace
+        assert effective_mode(spec) == READ_ONLY
+    finally:
+        set_agent_registry(None)
+
+
+def test_default_cwd_falls_back_to_the_agent_workspace(tmp_path):
+    from agent.external.transport import default_cwd
+
+    spec = parse_spec({"id": "a", "command": "x", "workspace": str(tmp_path / "ws")})
+    assert default_cwd(spec, _request("a", root_session_id="")) == os.path.realpath(tmp_path / "ws")
+
+
+def test_engine_from_the_console_is_checked_and_trimmed():
+    engine = normalise_engine({"preset": "codex", "permission_mode": "Read-Only", "junk": 1,
+                               "env": {"K": "v", " ": "x"}, "cwd": " ~/code "})
+    assert engine == {"protocol": "acp", "preset": "codex", "permission_mode": "read-only",
+                      "env": {"K": "v"}, "cwd": "~/code"}
+    assert normalise_engine({"command": "goose acp"})["command"] == ["goose", "acp"]
+    for bad in ({}, {"preset": "nope"}, {"protocol": "x", "preset": "codex"},
+                {"command": "x", "permission_mode": "root"}, "codex"):
+        with pytest.raises(ValueError):
+            normalise_engine(bad)
+
+
+def test_env_values_are_masked_and_kept_on_save():
+    stored = {"protocol": "acp", "preset": "codex",
+              "env": {"OPENAI_API_KEY": "sk-abcdefgh12345678", "REF_TOKEN": "${MY_KEY}",
+                      "OPENAI_MODEL": "gpt-x"}}
+    shown = masked_engine(stored)
+    assert shown["env"]["OPENAI_API_KEY"] != stored["env"]["OPENAI_API_KEY"]
+    assert shown["env"]["REF_TOKEN"] == "${MY_KEY}"
+    assert shown["env"]["OPENAI_MODEL"] == "gpt-x"
+    assert stored["env"]["OPENAI_API_KEY"] == "sk-abcdefgh12345678"
+    back = keep_masked_env(normalise_engine(shown), stored)
+    assert back["env"] == stored["env"]
+    changed = keep_masked_env(normalise_engine({**shown, "env": {"OPENAI_API_KEY": "sk-new"}}), stored)
+    assert changed["env"] == {"OPENAI_API_KEY": "sk-new"}
+
+
+@pytest.fixture
+def admin(tmp_path):
+    from agent import team
+    from agent.admin import AgentAdminService
+    from agent.registry import AgentRegistry, set_agent_registry
+
+    (tmp_path / "primary").mkdir()
+    settings = {
+        "agent_workspace": str(tmp_path),
+        "default_agent_id": "primary",
+        "agents": [{"id": "primary", "name": "Primary", "workspace": str(tmp_path / "primary")}],
+        "channel_instances": [],
+    }
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(settings), encoding="utf-8")
+    set_agent_registry(AgentRegistry.from_config(team.resolve(settings)))
+    try:
+        yield AgentAdminService(str(config_path)), tmp_path
+    finally:
+        set_agent_registry(None)
+
+
+def test_admin_creates_and_edits_an_agent_on_an_engine(admin):
+    from agent import team
+    from agent.admin import AgentAdminError
+
+    service, root = admin
+    created = service.create_agent(
+        "claude", "Claude", engine={"preset": "claude-code", "env": {"ANTHROPIC_API_KEY": "sk-ant-1234567890"}},
+        clone_from="primary", knowledge_mode="own",
+    )
+    assert created["engine"]["preset"] == "claude-code"
+    assert created["engine"]["env"]["ANTHROPIC_API_KEY"] != "sk-ant-1234567890"
+    saved = {a["id"]: a for a in team.read({"agent_workspace": str(root)})["agents"]}
+    assert saved["claude"]["engine"]["env"]["ANTHROPIC_API_KEY"] == "sk-ant-1234567890"
+    # The engine brings its own prompt and knowledge: the workspace starts empty.
+    workspace = root / "agents" / "claude"
+    assert workspace.is_dir() and not any(workspace.iterdir())
+
+    shown = next(a for a in service.snapshot()["agents"] if a["id"] == "claude")["engine"]
+    service.update_agent("claude", engine={**shown, "cwd": "~/code"})
+    saved = {a["id"]: a for a in team.read({"agent_workspace": str(root)})["agents"]}
+    assert saved["claude"]["engine"]["cwd"] == "~/code"
+    assert saved["claude"]["engine"]["env"]["ANTHROPIC_API_KEY"] == "sk-ant-1234567890"
+    # A rename leaves the engine alone.
+    service.update_agent("claude", name="Claude Code")
+    saved = {a["id"]: a for a in team.read({"agent_workspace": str(root)})["agents"]}
+    assert saved["claude"]["engine"]["preset"] == "claude-code"
+
+    with pytest.raises(AgentAdminError):
+        service.update_agent("primary", engine={"preset": "codex"})
+    with pytest.raises(AgentAdminError):
+        service.update_agent("claude", engine=None)
+    with pytest.raises(AgentAdminError):
+        service.update_agent("claude", make_default=True)
+    with pytest.raises(AgentAdminError):
+        service.create_agent("bad", "Bad", engine={"preset": "nope"})
+
+
+def test_turns_for_an_engine_agent_go_to_its_peer(tmp_path, clean_transports, monkeypatch):
+    import agent.external as external
+    from agent.chat.service import ChatService
+    from agent.registry import set_agent_registry
+
+    monkeypatch.setattr(external, "_transport", None)
+    registry = _roster(tmp_path, {"id": "claude", "name": "Claude",
+                                  "engine": {"protocol": "acp", "command": "x"}},
+                       {"id": "local", "name": "Local", "workspace": str(tmp_path / "local")})
+    set_agent_registry(registry)
+
+    class Bridge:
+        agent_registry = registry
+
+    try:
+        service = ChatService(Bridge())
+        peer = service._peer_speaker("claude", "host")
+        assert peer is not None and peer.id == "claude"
+        assert service._peer_speaker("local", "host") is None
+        assert service._engine_peer("claude").id == "claude"
+        assert service._engine_peer("host") is None
+        # Reaching it installed the transport, which now answers for it.
+        from agent.multiagent import peer as peer_of
+
+        assert peer_of("claude") is not None and peer_of("local") is None
+    finally:
+        set_agent_registry(None)
+        remove_transport(external.TRANSPORT_NAME)
+
+
+def test_nothing_is_installed_without_engine_agents(tmp_path, clean_transports, monkeypatch):
+    import agent.external as external
+    from agent.registry import set_agent_registry
+
+    monkeypatch.setattr(external, "_transport", None)
+    set_agent_registry(_roster(tmp_path))
+    try:
+        assert external.install() is False
+        assert get_transport() is None
+    finally:
+        set_agent_registry(None)
+
+
+# ---------------------------------------------------------------------------
+# Checking an engine from the console
+# ---------------------------------------------------------------------------
+
+def test_check_reports_a_missing_program(monkeypatch):
+    monkeypatch.setattr("agent.external.probe.shutil.which", lambda name: None)
+    monkeypatch.setattr("agent.external.spec.shutil.which", lambda name: None)
+    result = probe.check({"protocol": "acp", "preset": "claude-code"})
+    assert result["status"] == probe.NOT_INSTALLED
+    assert result["program"] == "claude-agent-acp"
+    assert result["installable"] is False and result["npm"] is False
+    assert probe.check({"protocol": "acp", "command": "nope-acp"})["status"] == probe.NOT_INSTALLED
+
+
+def test_check_runs_a_prompt_and_reports_sign_in(monkeypatch):
+    monkeypatch.setattr("agent.security.sandbox.wrap", lambda *a, **k: None)
+    ready = probe.check({"protocol": "acp", "command": [sys.executable, FAKE_AGENT]})
+    assert ready["status"] == probe.READY, ready
+    assert "prompt 1" in ready["reply"]
+    login = probe.check({"protocol": "acp", "command": [sys.executable, FAKE_AGENT],
+                         "env": {"FAKE_ACP_AUTH": "1"}})
+    assert login["status"] == probe.NEEDS_LOGIN
+
+
+def test_install_only_runs_a_preset_installer():
+    with pytest.raises(ValueError):
+        probe.start_install("rm -rf /")
+    assert probe.install("nope")["status"] == probe.ERROR
+
+
+def test_jobs_run_in_the_background_and_dedupe():
+    gate = threading.Event()
+    first = probe.start("check", "k", lambda: gate.wait(5) and {"status": "ready"})
+    second = probe.start("check", "k", lambda: {"status": "other"})
+    assert second["id"] == first["id"] and first["state"] == "running"
+    gate.set()
+    deadline = time.monotonic() + 5
+    while probe.job(first["id"])["state"] != "done" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert probe.job(first["id"])["result"] == {"status": "ready"}
+    assert probe.job("missing") is None
 
 
 def test_idle_sessions_are_reaped(fake):

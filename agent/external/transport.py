@@ -1,10 +1,10 @@
-"""External agents as teammates on the multi-agent seam.
+"""Agents on an external engine, reached over the multi-agent seam.
 
-Each configured external agent is a peer: it shows on rosters, can be
-delegated to and addressed with @, and its turns render like any other
-teammate's. Behind the peer is one :class:`ExternalSession` per team
-conversation, started on first use and stopped when the conversation is
-cleared or has sat idle.
+Each roster Agent with an ``engine`` is answered here rather than by
+CowAgent's own runtime: delegated to, addressed with @, or talked to
+directly, its turns render like any other Agent's. Behind it is one
+:class:`ExternalSession` per conversation, started on first use and stopped
+when the conversation is cleared or has sat idle.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from common.log import logger
 
 from agent.external.acp import AcpError
 from agent.external.session import ExternalSession, Stopped, Turn
-from agent.external.spec import ExternalAgentSpec, load_specs
+from agent.external.spec import ExternalAgentSpec, registry_specs
 from agent.multiagent.transport import (
     MODE_CLEAR,
     MODE_SPEAK,
@@ -118,7 +118,7 @@ def child_env(spec: ExternalAgentSpec) -> Dict[str, str]:
 
 def default_cwd(spec: ExternalAgentSpec, request: InvokeRequest) -> str:
     """Where the agent works: its configured directory, else the project the
-    conversation is bound to, else a directory of its own."""
+    conversation is bound to, else its own workspace."""
     if spec.cwd:
         return os.path.realpath(spec.cwd)
     try:
@@ -129,9 +129,12 @@ def default_cwd(spec: ExternalAgentSpec, request: InvokeRequest) -> str:
             return os.path.realpath(bound)
     except Exception:
         pass
-    from common.state_dir import state_root_str
+    if spec.workspace:
+        path = spec.workspace
+    else:
+        from common.state_dir import state_root_str
 
-    path = os.path.join(state_root_str(), "external", spec.id)
+        path = os.path.join(state_root_str(), "external", spec.id)
     os.makedirs(path, exist_ok=True)
     return os.path.realpath(path)
 
@@ -163,7 +166,7 @@ def build_prompt(spec: ExternalAgentSpec, request: InvokeRequest, session: Exter
     if not lines:
         return request.task
     return (
-        "Recent messages in this team conversation, for context:\n\n"
+        "Recent messages in this conversation, for context:\n\n"
         + "\n\n".join(lines)
         + f"\n\nThe user now addresses you ({spec.name}):\n\n{request.task}"
     )
@@ -206,6 +209,13 @@ class _SessionPool:
         if session is not None:
             session.close()
 
+    def discard_agent(self, spec_id: str) -> None:
+        with self._lock:
+            keys = [k for k in self._sessions if k[0] == spec_id]
+            retired = [self._sessions.pop(k) for k in keys]
+        for session in retired:
+            session.close()
+
     def _ensure_reaper(self) -> None:
         if self._reaper is None or not self._reaper.is_alive():
             self._reaper = threading.Thread(target=self._reap_loop, name="ext-agent-reaper", daemon=True)
@@ -238,13 +248,13 @@ class _SessionPool:
 
 
 class ExternalAgentTransport(PeerTransport):
-    """Reaches the external agents listed in the config.
+    """Reaches the roster Agents that run on an external engine.
 
-    The list is read live, so an entry added or changed in the config is
-    picked up on the next turn without a restart.
+    The roster is read on every lookup, so an Agent created or edited in the
+    console is picked up on its next turn.
     """
 
-    def __init__(self, loader: Callable[[], Dict[str, ExternalAgentSpec]] = load_specs):
+    def __init__(self, loader: Callable[[], Dict[str, ExternalAgentSpec]] = registry_specs):
         super().__init__()
         self._loader = loader
         self.pool = _SessionPool()
@@ -254,7 +264,7 @@ class ExternalAgentTransport(PeerTransport):
         try:
             return self._loader()
         except Exception as e:
-            logger.warning(f"[ExternalAgent] config unreadable: {e}")
+            logger.warning(f"[ExternalAgent] roster unreadable: {e}")
             return {}
 
     def register_peers(self, peers) -> None:

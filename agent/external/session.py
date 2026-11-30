@@ -224,6 +224,7 @@ class ExternalSession:
         self._turn: Optional[Turn] = None
         self.prompts = 0
         self.last_used = time.monotonic()
+        self.agent_info: Dict[str, str] = {}
 
     @property
     def alive(self) -> bool:
@@ -242,7 +243,7 @@ class ExternalSession:
         argv = list(self.spec.command)
         exe = shutil.which(argv[0])
         if exe is None:
-            hint = " Install it or set \"command\" in its config entry." if self.spec.preset else ""
+            hint = " Install it from the Agent's engine settings." if self.spec.preset else ""
             raise AcpError(f"'{argv[0]}' was not found on PATH.{hint}")
         argv[0] = exe
         try:
@@ -280,6 +281,8 @@ class ExternalSession:
                 version = init.get("protocolVersion")
                 if version != PROTOCOL_VERSION:
                     raise AcpError(f"unsupported protocol version {version!r}")
+                info = init.get("agentInfo")
+                self.agent_info = dict(info) if isinstance(info, dict) else {}
                 try:
                     created = conn.request("session/new", {"cwd": self.cwd, "mcpServers": []},
                                            timeout=STARTUP_TIMEOUT) or {}
@@ -369,7 +372,7 @@ class ExternalSession:
     def _explain(self, error: AcpError) -> AcpError:
         if error.code == AUTH_REQUIRED or "authentication required" in str(error).lower():
             return AcpError(f"{self.spec.name} is not signed in; sign in with its own CLI "
-                            f"or set its API key under \"env\" in the entry", code=error.code)
+                            f"or set its API key in the Agent's engine settings", code=error.code)
         return error
 
     def _cancel(self, pending) -> None:

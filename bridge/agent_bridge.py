@@ -618,6 +618,8 @@ class AgentBridge:
         try:
             from agent.tools.scheduler.integration import init_scheduler
             for profile in self.agent_registry.list(include_disabled=False):
+                if profile.is_external:
+                    continue
                 if init_scheduler(self, profile.workspace, profile.id):
                     self.scheduler_agent_ids.add(profile.id)
             self.scheduler_initialized = bool(self.scheduler_agent_ids)
@@ -901,7 +903,8 @@ class AgentBridge:
         return profile.id
 
     def _peer_speaker(self, named: str, host_agent_id: str):
-        """The teammate a turn names when it is hosted in another process.
+        """The teammate a turn names when it is answered outside this runtime:
+        hosted in another process, or a roster Agent on an external engine.
 
         None for an id that is empty, the owner's, a local Agent's, or that no
         transport knows — every one of which the ordinary path already handles.
@@ -910,10 +913,14 @@ class AgentBridge:
         if not named or named == host_agent_id:
             return None
         try:
-            self.agent_registry.get_addressed(named, require_enabled=False)
-            return None  # local: answered here, as always
+            profile = self.agent_registry.get_addressed(named, require_enabled=False)
         except Exception:
             pass
+        else:
+            from agent import external
+
+            # Local unless an external engine answers for it.
+            return external.peer_for(profile)
         try:
             from agent.multiagent import get_transport, peer as peer_of
 
@@ -932,9 +939,16 @@ class AgentBridge:
         for. The teammate is given the conversation so far so it answers in
         context rather than cold.
         """
+        from agent import external
         from agent.multiagent import MODE_SPEAK, InvokeRequest, PeerAgent, get_transport, resolve_teammate
 
         owner = self.agent_registry.get(host_agent_id, require_enabled=False)
+        # An external engine is bound by this conversation's permission mode;
+        # a peer in another process keeps applying its own.
+        permission_mode = (
+            external.session_mode(session_id, owner.id)
+            if external.external_profile(peer.id) is not None else ""
+        )
 
         members = [owner.id]
         for member_id in self._session_members(session_id, host_agent_id):
@@ -961,6 +975,7 @@ class AgentBridge:
             timeout_seconds=self._delegation_timeout(),
             mode=MODE_SPEAK,
             history=tuple(self._shared_history(session_id, owner.id)),
+            permission_mode=permission_mode,
         )
         logger.info(
             f"[AgentBridge] Turn addressed to peer {peer.id}; "
@@ -1578,6 +1593,17 @@ class AgentBridge:
                     channel_type=(context.get("channel_type") or "") if context else "",
                 )
             speaker_agent_id = self._resolve_speaker(resolved_agent_id, context)
+            if speaker_agent_id == resolved_agent_id:
+                from agent import external
+
+                owner_engine = external.peer_for(
+                    self.agent_registry.get(resolved_agent_id, require_enabled=False)
+                )
+                if owner_engine is not None:
+                    return self._speak_on_peer(
+                        query, session_id, resolved_agent_id, owner_engine,
+                        channel_type=(context.get("channel_type") or "") if context else "",
+                    )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
             # was routed to. Emit one line naming the target Agent and, when

@@ -739,7 +739,6 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
     an unknown, unavailable row, and the agent behind it must not be offered
     again as somebody left to invite.
     """
-    from agent import external
     from agent.multiagent import peer as peer_of
     from agent.registry import get_agent_registry
 
@@ -756,7 +755,7 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
             if found is not None and found.id not in seen:
                 seen.add(found.id)
                 members.append({"id": found.id, "name": found.name, "avatar": "",
-                                "available": True, "external": True})
+                                "available": True})
             elif found is None:
                 members.append({"id": member_id, "name": member_id, "available": False})
             continue
@@ -776,20 +775,8 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
             _agent_badge(profile)
             for profile in registry.list(include_disabled=False)
             if profile.id != owner_id
-        ] + [
-            {"id": p.id, "name": p.name, "avatar": "", "external": True}
-            for p in external.peers()
-            if not _is_local_id(registry, p.id)
         ],
     }
-
-
-def _is_local_id(registry, agent_id: str) -> bool:
-    try:
-        registry.get_addressed(agent_id, require_enabled=False)
-        return True
-    except Exception:
-        return False
 
 
 class SessionSettingsHandler:

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional
 
 from agent import team
+from agent.external.spec import keep_masked_env, masked_engine, normalise_engine
 from agent.registry import AgentProfile, AgentRegistry
 from common.log import logger
 from common.utils import expand_path
@@ -202,7 +203,7 @@ class AgentAdminService:
             default_id = registry.default_agent_id
             agents = []
             for profile in registry.list():
-                data = profile.to_dict()
+                data = self._public(profile)
                 # Whether this Agent reads the shared knowledge base or its own,
                 # derived from the workspace so the UI can show the toggle state.
                 data["knowledge_mode"] = self._knowledge_mode_of(profile, default_id)
@@ -405,12 +406,21 @@ class AgentAdminService:
         knowledge: Optional[Iterable[str]] = None,
         knowledge_mode: str = None,
         skill_mode: str = None,
+        engine: Optional[Mapping] = None,
         revision: str = None,
     ) -> Dict:
         if knowledge_mode not in (None, "shared", "own"):
             raise AgentAdminError("knowledge mode must be 'shared' or 'own'")
         if skill_mode not in (None, "shared", "own"):
             raise AgentAdminError("skill mode must be 'shared' or 'own'")
+        if engine:
+            engine = self._engine(engine)
+            # The engine brings its own persona, tools and knowledge.
+            clone_from = None
+            skills = knowledge = None
+            knowledge_mode = skill_mode = None
+        else:
+            engine = None
         with self._lock:
             settings = self._load()
             registry = self._registry(settings)
@@ -465,15 +475,19 @@ class AgentAdminService:
 
             created_destination = not destination.exists()
             try:
-                self._bootstrap_workspace(workspace)
-                if source is not None:
-                    self._clone_persona(source, destination)
-                # USER.md describes the operator, not the persona, so it belongs
-                # to whoever runs the instance: seed every new Agent with the
-                # default's copy (unless a chosen template already supplied one),
-                # so the operator profile carries over rather than starting blank.
-                self._seed_user_profile(registry, destination, cloned=source is not None)
-                self._seed_name(workspace, name)
+                if engine:
+                    # The engine brings its own prompt and memory files.
+                    destination.mkdir(parents=True, exist_ok=True)
+                else:
+                    self._bootstrap_workspace(workspace)
+                    if source is not None:
+                        self._clone_persona(source, destination)
+                    # USER.md describes the operator, not the persona, so it belongs
+                    # to whoever runs the instance: seed every new Agent with the
+                    # default's copy (unless a chosen template already supplied one),
+                    # so the operator profile carries over rather than starting blank.
+                    self._seed_user_profile(registry, destination, cloned=source is not None)
+                    self._seed_name(workspace, name)
                 if knowledge_mode == "own":
                     if source_mode == "own":
                         self._clone_own_knowledge(source, destination)
@@ -496,6 +510,7 @@ class AgentAdminService:
                         if knowledge is None
                         else tuple(self._asset_list(list(knowledge), "knowledge"))
                     ),
+                    engine=engine,
                 )
                 registry.upsert(profile)
                 profiles = self._explicit_profiles(settings, self._registry(settings))
@@ -515,7 +530,21 @@ class AgentAdminService:
                 if created_destination and destination.exists():
                     shutil.rmtree(destination, ignore_errors=True)
                 raise
-            return profile.to_dict()
+            return self._public(profile)
+
+    @staticmethod
+    def _engine(raw) -> Dict:
+        try:
+            return normalise_engine(raw)
+        except ValueError as e:
+            raise AgentAdminError(str(e)) from None
+
+    @staticmethod
+    def _public(profile: AgentProfile) -> Dict:
+        data = profile.to_dict()
+        if profile.engine:
+            data["engine"] = masked_engine(profile.engine)
+        return data
 
     def update_agent(
         self,
@@ -530,12 +559,24 @@ class AgentAdminService:
         bot_type: str = None,
         skills=_UNSET,
         knowledge=_UNSET,
+        engine=_UNSET,
         revision: str = None,
     ) -> Dict:
         with self._lock:
             settings = self._load()
             registry = self._registry(settings)
             current = registry.get(agent_id, require_enabled=False)
+            # Which runtime answers an Agent is chosen when it is created: its
+            # workspace, memory and history are shaped by that choice.
+            new_engine = current.engine
+            if engine is not _UNSET:
+                if not current.is_external or not engine:
+                    raise AgentAdminError("an agent's engine is chosen when it is created")
+                new_engine = keep_masked_env(self._engine(engine), current.engine)
+            if current.is_external:
+                if make_default:
+                    raise AgentAdminError("an agent on an external engine cannot be the default")
+                model = bot_type = None
             new_enabled = current.enabled if enabled is None else enabled
             if not isinstance(new_enabled, bool):
                 raise AgentAdminError("enabled must be a boolean")
@@ -598,6 +639,7 @@ class AgentAdminService:
                 avatar=new_avatar,
                 skills=new_skills,
                 knowledge=new_knowledge,
+                engine=new_engine,
             )
             registry.upsert(updated)
             if not new_enabled:
@@ -616,7 +658,7 @@ class AgentAdminService:
                 {"agents": profiles, "default_agent_id": registry.default_agent_id},
                 revision,
             )
-            return updated.to_dict()
+            return self._public(updated)
 
     def archive_agent(self, agent_id: str, revision: str = None) -> Dict:
         return self.update_agent(agent_id, enabled=False, revision=revision)

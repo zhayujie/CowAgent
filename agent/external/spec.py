@@ -1,33 +1,40 @@
-"""What an external agent entry in the config describes.
+"""What an Agent running on an external engine is configured with.
 
-An entry names a program that speaks the Agent Client Protocol over stdio,
-either through a preset (``"preset": "claude-code"``) or a command of its own
-(``"command": "opencode", "args": ["acp"]``), plus how it joins the team:
-the id and name it is addressed by, where it works, and the most it may do.
+An Agent's ``engine`` (in the team roster) names a program that speaks the
+Agent Client Protocol over stdio, either through a preset
+(``{"protocol": "acp", "preset": "claude-code"}``) or a command of its own
+(``{"protocol": "acp", "command": ["opencode", "acp"]}``), plus where it
+works and the most it may do. The Agent keeps its id, name, avatar and
+workspace like any other.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shlex
 import shutil
+import threading
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from common.log import logger
 
-CONFIG_KEY = "external_agents"
-
+PROTOCOL = "acp"
 MAX_TIMEOUT = 4 * 3600.0
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_ENV_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 
 # ``command`` is tried first (an adapter installed on PATH starts instantly);
-# ``fallback`` fetches it on demand. ``writable`` is where the program keeps
-# its own state, which it must be able to write under the OS sandbox.
-# ``modes`` lists, per permission mode, the agent's own session modes that
-# still ask before acting, best first: left in a mode that approves on its
-# own, the agent would never send the requests the permission mode answers.
+# ``fallback`` fetches it on demand. ``install`` puts ``command`` on PATH.
+# ``writable`` is where the program keeps its own state, which it must be
+# able to write under the OS sandbox. ``modes`` lists, per permission mode,
+# the agent's own session modes that still ask before acting, best first:
+# left in a mode that approves on its own, the agent would never send the
+# requests the permission mode answers. ``login`` and ``env_keys`` tell the
+# user how to sign it in.
 _ASKING = ["default"]
 PRESETS: Dict[str, dict] = {
     "claude-code": {
@@ -35,33 +42,45 @@ PRESETS: Dict[str, dict] = {
         "description": "Coding agent: reads and edits code, runs commands, works through multi-step changes.",
         "command": ["claude-agent-acp"],
         "fallback": ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+        "install": ["npm", "install", "-g", "@agentclientprotocol/claude-agent-acp"],
         "writable": ["~/.claude", "~/.claude.json", "~/.npm", "~/.cache"],
         "modes": {"read-only": _ASKING, "workspace-write": _ASKING, "full-access": _ASKING},
+        "login": "claude",
+        "env_keys": ["ANTHROPIC_API_KEY"],
     },
     "codex": {
         "name": "Codex",
         "description": "Coding agent: reads and edits code, runs commands, reviews changes.",
         "command": ["codex-acp"],
         "fallback": ["npx", "-y", "@agentclientprotocol/codex-acp"],
+        "install": ["npm", "install", "-g", "@agentclientprotocol/codex-acp"],
         "writable": ["~/.codex", "~/.npm", "~/.cache"],
         "modes": {
             "read-only": ["read-only"],
             "workspace-write": ["auto", "agent"],
             "full-access": ["auto", "agent"],
         },
+        "login": "codex login",
+        "env_keys": ["OPENAI_API_KEY", "CODEX_API_KEY"],
     },
     "gemini": {
         "name": "Gemini CLI",
         "description": "Coding agent: reads and edits code, runs commands.",
         "command": ["gemini", "--acp"],
+        "install": ["npm", "install", "-g", "@google/gemini-cli"],
         "writable": ["~/.gemini", "~/.npm", "~/.cache"],
         "modes": {"read-only": _ASKING, "workspace-write": _ASKING, "full-access": _ASKING},
+        "login": "gemini",
+        "env_keys": ["GEMINI_API_KEY"],
     },
     "opencode": {
         "name": "OpenCode",
         "description": "Coding agent: reads and edits code, runs commands.",
         "command": ["opencode", "acp"],
+        "install": ["npm", "install", "-g", "opencode-ai"],
         "writable": ["~/.local/share/opencode", "~/.config/opencode", "~/.cache"],
+        "login": "opencode auth login",
+        "env_keys": [],
     },
 }
 
@@ -74,6 +93,7 @@ class ExternalAgentSpec:
     description: str = ""
     preset: str = ""
     cwd: str = ""
+    workspace: str = ""
     permission_mode: str = ""
     # 0 leaves the caller's budget (the delegation timeout) in force.
     timeout_seconds: float = 0.0
@@ -94,13 +114,13 @@ class ExternalAgentSpec:
 
 def _str_list(value) -> List[str]:
     if isinstance(value, str):
-        return [value] if value.strip() else []
+        return shlex.split(value) if value.strip() else []
     if isinstance(value, (list, tuple)):
         return [str(v) for v in value if str(v).strip()]
     return []
 
 
-def _resolve_command(raw: dict, preset: dict) -> List[str]:
+def _resolve_command(raw: Mapping, preset: dict) -> List[str]:
     command = _str_list(raw.get("command"))
     if command:
         return command + _str_list(raw.get("args"))
@@ -120,8 +140,8 @@ def _timeout(value) -> float:
 
 
 def parse_spec(raw) -> Optional[ExternalAgentSpec]:
-    """One config entry as a spec, or None (with a warning) when unusable."""
-    if not isinstance(raw, dict) or raw.get("enabled") is False:
+    """One engine configuration as a spec, or None (with a warning) when unusable."""
+    if not isinstance(raw, Mapping) or raw.get("enabled") is False:
         return None
     agent_id = str(raw.get("id") or "").strip()
     if not _ID_RE.match(agent_id):
@@ -136,7 +156,7 @@ def parse_spec(raw) -> Optional[ExternalAgentSpec]:
     if not command:
         logger.warning(f"[ExternalAgent] {agent_id}: no preset or command configured")
         return None
-    env = raw.get("env") if isinstance(raw.get("env"), dict) else {}
+    env = raw.get("env") if isinstance(raw.get("env"), Mapping) else {}
     return ExternalAgentSpec(
         id=agent_id,
         name=str(raw.get("name") or preset.get("name") or agent_id).strip() or agent_id,
@@ -144,6 +164,7 @@ def parse_spec(raw) -> Optional[ExternalAgentSpec]:
         command=command,
         preset=preset_name,
         cwd=os.path.expanduser(str(raw.get("cwd") or "").strip()),
+        workspace=str(raw.get("workspace") or ""),
         permission_mode=str(raw.get("permission_mode") or "").strip(),
         timeout_seconds=_timeout(raw.get("timeout_seconds")),
         env={str(k): str(v) for k, v in env.items()},
@@ -153,15 +174,8 @@ def parse_spec(raw) -> Optional[ExternalAgentSpec]:
     )
 
 
-def load_specs(raw_list=None) -> Dict[str, ExternalAgentSpec]:
-    """Configured external agents by id; later duplicates are dropped."""
-    if raw_list is None:
-        try:
-            from config import conf
-
-            raw_list = conf().get(CONFIG_KEY) or []
-        except Exception:
-            raw_list = []
+def load_specs(raw_list) -> Dict[str, ExternalAgentSpec]:
+    """Specs by id from a list of raw entries; later duplicates are dropped."""
     specs: Dict[str, ExternalAgentSpec] = {}
     for raw in raw_list if isinstance(raw_list, list) else []:
         spec = parse_spec(raw)
@@ -172,3 +186,155 @@ def load_specs(raw_list=None) -> Dict[str, ExternalAgentSpec]:
             continue
         specs[spec.id] = spec
     return specs
+
+
+_spec_cache: Dict[str, Optional[ExternalAgentSpec]] = {}
+_spec_cache_lock = threading.Lock()
+
+
+def spec_from_profile(profile) -> Optional[ExternalAgentSpec]:
+    """The spec for a roster Agent on an external engine, or None."""
+    engine = getattr(profile, "engine", None)
+    if not engine:
+        return None
+    raw = dict(engine)
+    raw.update(id=profile.id, name=profile.name, description=profile.description or "",
+               workspace=profile.workspace)
+    key = json.dumps(raw, sort_keys=True, default=str)
+    with _spec_cache_lock:
+        if key in _spec_cache:
+            return _spec_cache[key]
+    spec = parse_spec(raw)
+    with _spec_cache_lock:
+        if len(_spec_cache) > 256:
+            _spec_cache.clear()
+        _spec_cache[key] = spec
+    return spec
+
+
+def clear_cache() -> None:
+    """Forget resolved commands, e.g. after an adapter was installed."""
+    with _spec_cache_lock:
+        _spec_cache.clear()
+
+
+def registry_specs() -> Dict[str, ExternalAgentSpec]:
+    """Every enabled roster Agent on an external engine, by id."""
+    try:
+        from agent.registry import get_agent_registry
+
+        profiles = get_agent_registry().list(include_disabled=False)
+    except Exception as e:
+        logger.debug(f"[ExternalAgent] roster unavailable: {e}")
+        return {}
+    specs: Dict[str, ExternalAgentSpec] = {}
+    for profile in profiles:
+        spec = spec_from_profile(profile)
+        if spec is not None:
+            specs[spec.id] = spec
+    return specs
+
+
+# ---------------------------------------------------------------------------
+# Editing an engine from the console
+# ---------------------------------------------------------------------------
+
+def normalise_engine(raw: Any) -> Dict[str, Any]:
+    """An engine as the console submitted it, checked and trimmed to known keys.
+
+    Raises ValueError with a message meant for the user.
+    """
+    if not isinstance(raw, Mapping):
+        raise ValueError("engine must be an object")
+    protocol = str(raw.get("protocol") or PROTOCOL).strip()
+    if protocol != PROTOCOL:
+        raise ValueError(f"unsupported engine protocol: {protocol}")
+    out: Dict[str, Any] = {"protocol": PROTOCOL}
+    preset = str(raw.get("preset") or "").strip()
+    if preset:
+        if preset not in PRESETS:
+            raise ValueError(f"unknown engine preset: {preset}")
+        out["preset"] = preset
+    command = _str_list(raw.get("command"))
+    if command:
+        out["command"] = command
+    if not preset and not command:
+        raise ValueError("choose a preset or enter a command")
+    args = _str_list(raw.get("args"))
+    if args:
+        out["args"] = args
+    cwd = str(raw.get("cwd") or "").strip()
+    if cwd:
+        out["cwd"] = cwd
+    mode = str(raw.get("permission_mode") or "").strip().lower()
+    if mode:
+        from agent.permission import MODES
+
+        if mode not in MODES:
+            raise ValueError("permission_mode must be read-only, workspace-write or full-access")
+        out["permission_mode"] = mode
+    timeout = _timeout(raw.get("timeout_seconds"))
+    if timeout:
+        out["timeout_seconds"] = timeout
+    env = raw.get("env")
+    if env:
+        if not isinstance(env, Mapping):
+            raise ValueError("env must be an object")
+        out["env"] = {str(k).strip(): str(v) for k, v in env.items() if str(k).strip()}
+    for key in ("mode",):
+        value = str(raw.get(key) or "").strip()
+        if value:
+            out[key] = value
+    writable = _str_list(raw.get("writable"))
+    if writable:
+        out["writable"] = writable
+    return out
+
+
+_SECRET_NAME_RE = re.compile(r"key|token|secret|passw|credential|auth", re.IGNORECASE)
+
+
+def _mask(name: str, value: str) -> str:
+    if not _SECRET_NAME_RE.search(name or "") or _ENV_REF_RE.match(value or ""):
+        return value
+    from config import _mask_value
+
+    return _mask_value(value, full=False)
+
+
+def masked_engine(engine: Optional[Mapping]) -> Optional[Dict[str, Any]]:
+    """The engine with secret-looking env values masked, for showing in the console."""
+    if not engine:
+        return None
+    out = dict(engine)
+    if isinstance(out.get("env"), Mapping):
+        out["env"] = {k: _mask(k, str(v)) for k, v in out["env"].items()}
+    return out
+
+
+def keep_masked_env(new: Dict[str, Any], old: Optional[Mapping]) -> Dict[str, Any]:
+    """Keep the stored value for every env entry the console sent back masked."""
+    old_env = (old or {}).get("env") or {}
+    env = new.get("env")
+    if not isinstance(env, dict) or not old_env:
+        return new
+    for key, value in list(env.items()):
+        if key in old_env and value == _mask(key, str(old_env[key])) and value != old_env[key]:
+            env[key] = old_env[key]
+    return new
+
+
+def preset_catalog() -> List[dict]:
+    """What the console offers when choosing an engine."""
+    return [
+        {
+            "id": key,
+            "name": p["name"],
+            "description": p.get("description", ""),
+            "command": " ".join(p.get("command") or []),
+            "install": " ".join(p.get("install") or []),
+            "login": p.get("login", ""),
+            "env_keys": list(p.get("env_keys") or []),
+        }
+        for key, p in PRESETS.items()
+    ]
