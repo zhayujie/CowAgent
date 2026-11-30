@@ -501,6 +501,10 @@ class SearchFiles(BaseTool):
     # ------------------------------------------------------------- rg backend
     def _backend_rg(self, opts: "_SearchOptions") -> "_BackendResult":
         cmd = ["rg", "--null", "--line-number", "--no-heading", "--with-filename", "--color", "never"]
+        # The other backends search hidden files and dirs (e.g. .github/), and
+        # rg skips them by default, so opt in here. The globs below still keep
+        # .git, .venv and the other skipped dirs out unless no_ignore is set.
+        cmd.append("--hidden")
         # Exclude the same VCS/dependency dirs the other backends hardcode, so a
         # repo WITHOUT a .gitignore still gives identical results across backends
         # (rg alone would otherwise only skip what .gitignore lists).
