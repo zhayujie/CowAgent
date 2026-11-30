@@ -185,6 +185,7 @@ function refreshBoardDetail(taskId) {
         const task = data.task;
         const approvals = data.approvals || [];
         boardDetailTask = task;
+        if (typeof markTaskResultRead === 'function') markTaskResultRead(task);
         renderBoardDetailHead(task);
         renderBoardDetailPost(task);
         renderBoardDetailSide(task);

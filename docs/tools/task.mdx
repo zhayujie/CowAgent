@@ -105,6 +105,8 @@ A task created from an IM chat reports back there by default. When the target ch
 
 When something needs you, the inbox at the top right of the console shows a count; open it to handle items. Approval cards also appear in the task page's activity.
 
+When a task finishes or fails, including one a schedule started, its result also lands under **New results** in the inbox. Open one to go to its task page, which marks it read, or click **Mark all read**. Results from the last 7 days are listed; tasks set to the silent notify level stay out.
+
 - **Approve**: the agent goes on as planned. A note, if you add one, goes to the agent too.
 - **Reject** takes an optional reason. The agent receives it and changes course instead of going ahead as planned.
 
@@ -127,7 +129,8 @@ reject 3 don't push yet, let me check first
 ## Results and notices
 
 - Results of tasks created on the board are read on the board, and the browser shows a notification (task notifications must be on in the console). To follow up or ask for changes, add to the task from its detail.
-- A task created from a conversation sends its result back to that conversation and adds it to the conversation's context, so you can ask follow-up questions. In a console chat, click the task number in the result's heading to open the task's detail.
+- A task created from a conversation sends its result back to that conversation and adds it to the conversation's context, so you can ask follow-up questions. In a console chat, the result shows **Background task #N** at the top of the bubble; click it to open the task's detail.
+- When a schedule created in a console chat runs as a board task, its message in that chat shows **Scheduled task #N** at the top of the bubble; click it to open that run on the board.
 - A task set to notify an IM chat sends its result there and adds it to that chat's context.
 - On WeChat and Feishu you can also **quote** a task's done or failed message in your reply: the agent knows which task you mean and passes changes or additions on to it, and the task carries on with its full context and sends the new result back; a question about the result is simply answered.
 - With `notify_webhook` set, a JSON notice is posted for pending approvals (`approval_pending`), finished tasks (`task_done`) and failures (`task_failed`). Background runs of scheduled tasks only post the events that need you, plus failures.

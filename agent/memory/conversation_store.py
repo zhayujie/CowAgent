@@ -595,11 +595,11 @@ def _group_into_display_turns(
             if step.get("type") == "content":
                 step["content"] = _clean_display_text(step.get("content", ""))
 
+        run_id = (user_row[4] if user_row else "") or next(
+            (r[5] for r in reversed(rest) if r[5]), ""
+        )
         run_state = None
         if unfinished_runs and not _ends_with_answer(rest):
-            run_id = (user_row[4] if user_row else "") or next(
-                (r[5] for r in reversed(rest) if r[5]), ""
-            )
             run_state = unfinished_runs.get(run_id)
 
         if steps or final_text or run_state:
@@ -611,6 +611,8 @@ def _group_into_display_turns(
             }
             if run_state:
                 turn["run_state"] = run_state
+            if run_id:
+                turn["run_id"] = run_id
             if is_evolution:
                 turn["kind"] = "evolution"
             if merged_extras:
@@ -1604,6 +1606,28 @@ class ConversationStore:
             finally:
                 conn.close()
         return self._run_row_to_dict(row) if row else None
+
+    def get_runs(self, run_ids) -> Dict[str, Dict[str, Any]]:
+        """The runs among ``run_ids`` that exist, by id."""
+        ids = sorted({str(r) for r in (run_ids or ()) if r})
+        found: Dict[str, Dict[str, Any]] = {}
+        if not ids or not self._runs_ready:
+            return found
+        with self._lock:
+            conn = self._connect()
+            try:
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    rows = conn.execute(
+                        f"SELECT {self._RUN_COLUMNS} FROM runs WHERE run_id IN ({','.join('?' * len(chunk))})",
+                        chunk,
+                    ).fetchall()
+                    for row in rows:
+                        run = self._run_row_to_dict(row)
+                        found[run["run_id"]] = run
+            finally:
+                conn.close()
+        return found
 
     def list_runs(
         self,

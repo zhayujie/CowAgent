@@ -1060,6 +1060,37 @@ class SessionCompactContextHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+def _link_board_tasks(messages, store) -> None:
+    """Give a scheduled run's reply the background task it ran as
+    (``task_id``), while background tasks are on and that task still exists,
+    so the chat can open it."""
+    run_ids = {m.get("run_id") for m in messages if m.get("role") == "assistant" and m.get("run_id")}
+    if not run_ids:
+        return
+    try:
+        from agent.task.settings import is_enabled
+
+        if not is_enabled():
+            return
+        links = {}
+        for run_id, run in store.get_runs(run_ids).items():
+            task_id = (run.get("extras") or {}).get("background_task_id")
+            if run.get("task_source") == "scheduler" and task_id:
+                links[run_id] = int(task_id)
+        if not links:
+            return
+        from agent.task.store import get_task_store
+
+        tasks = get_task_store()
+        alive = {tid for tid in set(links.values()) if tasks.get_task(tid)}
+        for msg in messages:
+            task_id = links.get(msg.get("run_id"))
+            if task_id in alive:
+                msg["task_id"] = task_id
+    except Exception as e:
+        logger.debug(f"[WebChannel] history task links skipped: {e}")
+
+
 class HistoryHandler:
     def GET(self):
         _require_auth()
@@ -1125,6 +1156,7 @@ class HistoryHandler:
                 artifacts = _artifacts_from_steps(msg.get("steps"), session_id, agent_id)
                 if artifacts:
                     msg["artifacts"] = artifacts
+            _link_board_tasks(result.get("messages") or [], store)
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] History API error: {e}")
