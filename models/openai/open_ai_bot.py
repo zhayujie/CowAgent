@@ -130,9 +130,15 @@ class OpenAIBot(Bot, OpenAIImage, OpenAICompatibleBot):
             return self._handle_legacy_error(e, session, retry_count)
 
     def _handle_legacy_error(self, e, session, retry_count):
-        """Map exception -> reply for the legacy /completions endpoint."""
+        """Map exception -> reply for the legacy /completions endpoint.
+
+        The dict has to carry the same three keys as the success path:
+        ``reply()`` unpacks all of them unconditionally, so a key missing here
+        turned the mapped apology into a KeyError and the user got no reply at
+        all. The Claude and Baidu bots already return ``total_tokens: 0`` here.
+        """
         need_retry = retry_count < 2
-        result = {"completion_tokens": 0, "content": "我现在有点累了，等会再来吧"}
+        result = {"total_tokens": 0, "completion_tokens": 0, "content": "我现在有点累了，等会再来吧"}
         if isinstance(e, RateLimitError):
             logger.warn("[OPEN_AI] RateLimitError: {}".format(e))
             result["content"] = "提问太快啦，请休息一下再问我吧"
