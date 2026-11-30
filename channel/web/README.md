@@ -346,7 +346,7 @@ auth), see `tests/test_web_console_routing.py`.
 | `views/channels-feishu.js` | Feishu one-click app registration |
 | `views/tasks.js` | Scheduled tasks and run records |
 | `views/tasks-modal.js` | Scheduled task create/edit dialog |
-| `views/tasks-calendar.js` | Week view of scheduled tasks: hour rows with empty hours folded, a card per slot with its status, run now, create from a slot |
+| `views/tasks-calendar.js` | Week view of scheduled tasks: hour rows with empty hours folded, a line (or a card) per slot with its status, run now, create from a slot |
 | `views/task-board.js` | Background task board: lanes, create, all-tasks list, approval rules |
 | `views/task-detail.js` | Task detail: the run as a chat transcript with its live stream, the follow-up composer, facts and decisions |
 | `chat/approvals.js` | Header approval inbox, its polling and notices, the inline approval card in chat |

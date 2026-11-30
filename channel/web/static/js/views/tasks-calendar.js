@@ -7,6 +7,11 @@ const TASKS_VIEW_KEY = 'cow.tasks.view';
 let tasksViewMode = (() => {
     try { return localStorage.getItem(TASKS_VIEW_KEY) === 'list' ? 'list' : 'week'; } catch (_) { return 'week'; }
 })();
+// Slots draw as one-line entries unless the user asked for cards.
+const CAL_CARDS_KEY = 'cow.tasks.week_cards';
+let calCards = (() => {
+    try { return localStorage.getItem(CAL_CARDS_KEY) === '1'; } catch (_) { return false; }
+})();
 // Weeks away from the current one.
 let calWeekOffset = 0;
 let calLoadSeq = 0;
@@ -69,6 +74,24 @@ function applyTasksViewMode() {
     document.getElementById('tasks-week').classList.toggle('hidden', !week);
     syncTasksContainerWidth();
     if (week) startCalPoll(); else { stopCalPoll(); closeCalPop(); }
+}
+
+function toggleCalCards() {
+    calCards = !calCards;
+    try { localStorage.setItem(CAL_CARDS_KEY, calCards ? '1' : '0'); } catch (_) {}
+    applyCalCardsButton();
+    closeCalPop();
+    rerenderTasksCalendar();
+}
+
+// The button names the other layout, the one a click switches to.
+function applyCalCardsButton() {
+    const btn = document.getElementById('cal-cards-btn');
+    if (!btn) return;
+    const key = calCards ? 'cal_show_compact' : 'cal_show_cards';
+    btn.dataset.i18nTitle = key;
+    btn.title = t(key);
+    btn.innerHTML = `<i class="fas ${calCards ? 'fa-bars' : 'fa-table-cells-large'}"></i>`;
 }
 
 function shiftTasksWeek(step) {
@@ -178,7 +201,7 @@ function renderTasksCalendar(host, days, data) {
     const now = new Date();
 
     const cal = document.createElement('div');
-    cal.className = 'cal';
+    cal.className = calCards ? 'cal' : 'cal is-compact';
     const scroll = document.createElement('div');
     scroll.className = 'cal-scroll';
     const top = document.createElement('div');
@@ -213,7 +236,8 @@ function renderTasksCalendar(host, days, data) {
             row.setAttribute('role', 'button');
             row.tabIndex = 0;
             row.innerHTML = `<div class="cal-gutter cal-row-label">${calHourLabel(from)}</div>
-                <div class="cal-fold-body" title="${calHourLabel(from)} – ${calHourLabel(to)}"><i class="fas fa-chevron-down"></i>${escapeHtml(t('cal_fold_tip'))}</div>`;
+                <div class="cal-fold-body" title="${escapeHtml(t('cal_fold_tip'))} ${calHourLabel(from)} – ${calHourLabel(to)}"><i class="fas fa-chevron-down"></i></div>`;
+            row.setAttribute('aria-label', `${t('cal_fold_tip')} ${calHourLabel(from)} – ${calHourLabel(to)}`);
             const open = () => { for (let h = from; h < to; h += 1) calOpenHours.add(h); rerenderTasksCalendar(); };
             row.addEventListener('click', open);
             row.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
@@ -227,7 +251,7 @@ function renderTasksCalendar(host, days, data) {
             const cell = document.createElement('div');
             cell.className = 'cal-cell' + dayClass(day);
             const list = (cells[i][h] || []).sort((a, b) => a.at - b.at);
-            list.forEach(it => cell.appendChild(calCardEl(it, schedules[it.schedule_id])));
+            list.forEach(it => cell.appendChild((calCards ? calCardEl : calLineEl)(it, schedules[it.schedule_id])));
             if (day.getTime() === today.getTime() && now.getHours() === h) {
                 const line = document.createElement('div');
                 line.className = 'cal-now';
@@ -289,7 +313,23 @@ function calCardEl(item, schedule) {
         <div class="cal-card-name">${escapeHtml(item.name || item.schedule_id || '--')}</div>
         ${meta}`;
     el.title = calItemTitle(item);
+    bindCalItem(el, item, schedule);
+    return el;
+}
 
+// The compact entry: a status dot, the time and the name on one line.
+function calLineEl(item, schedule) {
+    const el = document.createElement('div');
+    el.className = `cal-line is-${item.status}`;
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
+    el.innerHTML = `<span class="cal-line-dot"></span><span class="cal-line-time">${calTime(item.at)}</span><span class="cal-line-name">${escapeHtml(item.name || item.schedule_id || '--')}</span>`;
+    el.title = calItemTitle(item, true);
+    bindCalItem(el, item, schedule);
+    return el;
+}
+
+function bindCalItem(el, item, schedule) {
     const open = () => {
         if (item.board_task_id) openBoardDetail(item.board_task_id, 'tasks');
         else if (item.run) openRunDetail(item.run, 'tasks');
@@ -297,11 +337,14 @@ function calCardEl(item, schedule) {
     };
     el.addEventListener('click', (e) => { e.stopPropagation(); open(); });
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
-    return el;
 }
 
-function calItemTitle(item) {
+// ``withAgent`` adds who runs it, which the compact entry does not show.
+function calItemTitle(item, withAgent) {
     const parts = [`${calTime(item.at)} ${item.name || ''}`, t('cal_status_' + item.status)];
+    const agent = withAgent && multiAgentMode() && item.agent_id ? findAgent(item.agent_id) : null;
+    if (agent) parts.push(agent.name || agent.id);
+    if (item.trigger === 'manual' && !item.made_up_at) parts.push(t('records_trigger_manual'));
     if (item.made_up_at) parts.push(`${t('cal_made_up')} ${calTime(item.made_up_at)}`);
     if (item.status === 'skipped') parts.push(t('cal_skipped_tip'));
     if (item.status === 'missed') parts.push(t('cal_missed_tip'));
@@ -406,4 +449,5 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCalPo
 window.addEventListener('resize', closeCalPop);
 document.addEventListener('scroll', closeCalPop, true);
 
+applyCalCardsButton();
 applyTasksViewMode();
