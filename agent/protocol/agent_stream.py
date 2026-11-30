@@ -21,6 +21,7 @@ from agent.protocol.message_utils import (
     find_first_user_text_block,
 )
 from agent.tools.base_tool import BaseTool, ToolResult, is_tool_available, renders_own_cards
+from agent.tools.utils.credentials import redact_secrets
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
 from common.i18n import t as _t
@@ -165,6 +166,18 @@ def _user_text(content) -> str:
         b.get("text", "") for b in content
         if isinstance(b, dict) and b.get("type") == "text"
     )
+
+
+def _is_silent_reply(msg) -> bool:
+    """An assistant message with no visible text and no tool call (at most thinking)."""
+    if not isinstance(msg, dict) or msg.get("role") != "assistant":
+        return False
+    content = msg.get("content")
+    if isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" for b in content
+    ):
+        return False
+    return not _user_text(content).strip()
 
 
 def _is_context_overflow(error_str_lower: str) -> bool:
@@ -1089,6 +1102,23 @@ class AgentStreamExecutor:
             return
         self.messages[:] = [msg for msg in self.messages if msg is not hint]
 
+    def _drop_superseded_reply(self, reply) -> None:
+        """Remove an empty reply that another assistant message now directly follows.
+
+        Claude merges adjacent assistant messages, and rejects the merge once
+        it becomes the latest one when the empty reply held signed thinking:
+        that thinking no longer matches the response it came from. The empty
+        reply showed the user nothing, so nothing is lost.
+        """
+        if reply is None:
+            return
+        for idx, msg in enumerate(self.messages):
+            if msg is reply:
+                following = self.messages[idx + 1] if idx + 1 < len(self.messages) else None
+                if isinstance(following, dict) and following.get("role") == "assistant":
+                    del self.messages[idx]
+                return
+
     def run_stream(self, user_message: str) -> str:
         """
         Execute streaming reasoning loop
@@ -1253,6 +1283,7 @@ class AgentStreamExecutor:
                                     "text": self._explicit_response_prompt()
                                 }]
                             }
+                            silent_reply = self.messages[-1] if self.messages and _is_silent_reply(self.messages[-1]) else None
                             self.messages.append(prompt_msg)
 
                             # The prompt must never reach persisted history, even
@@ -1263,6 +1294,7 @@ class AgentStreamExecutor:
                             finally:
                                 self.messages[:] = [m for m in self.messages if m is not prompt_msg]
                                 logger.debug("[Agent] Removed injected explicit-response prompt from message history")
+                                self._drop_superseded_reply(silent_reply)
                             final_response = assistant_msg
                             
                             # If LLM responded with tool_calls instead of text, fall through
@@ -1407,6 +1439,7 @@ class AgentStreamExecutor:
                             result_str = json.dumps(result_data, ensure_ascii=False)
                         else:
                             result_str = str(result_data)
+                        result_str = redact_secrets(result_str[:1000])
                         logger.info(f"  {status_emoji} {tool_call['name']} ({result.get('execution_time', 0):.2f}s): {result_str[:200]}{'...' if len(result_str) > 200 else ''}")
 
                         # Build tool result block (Claude format)
@@ -1425,6 +1458,8 @@ class AgentStreamExecutor:
                         else:
                             # Fallback to full JSON
                             result_content = json.dumps(result, ensure_ascii=False)
+
+                        result_content = redact_secrets(result_content)
 
                         # Truncate excessively large tool results for the current turn
                         # Historical turns will be further truncated in _trim_messages()

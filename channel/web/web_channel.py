@@ -65,7 +65,7 @@ from channel.web.api.pages import (  # noqa: F401
 )
 from channel.web.api.phone import PHONE_URLS, PhoneAnswerHandler, PhonePollHandler  # noqa: F401
 from channel.web.api.scheduler import (  # noqa: F401
-    SchedulerCreateHandler, SchedulerDeleteHandler, SchedulerHandler,
+    SchedulerCalendarHandler, SchedulerCreateHandler, SchedulerDeleteHandler, SchedulerHandler,
     SchedulerInstancesHandler, SchedulerRecipientsHandler,
     SchedulerRunDeleteHandler, SchedulerRunDetailHandler, SchedulerRunHandler,
     SchedulerRunsHandler, SchedulerToggleHandler, SchedulerUpcomingHandler, SchedulerUpdateHandler,
@@ -188,6 +188,7 @@ URLS = (
     '/api/scheduler/runs/delete', 'SchedulerRunDeleteHandler',
     '/api/scheduler/runs', 'SchedulerRunsHandler',
     '/api/scheduler/upcoming', 'SchedulerUpcomingHandler',
+    '/api/scheduler/calendar', 'SchedulerCalendarHandler',
     '/api/scheduler/run', 'SchedulerRunHandler',
     '/api/scheduler/toggle', 'SchedulerToggleHandler',
     '/api/scheduler/update', 'SchedulerUpdateHandler',

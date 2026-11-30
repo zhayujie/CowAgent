@@ -14,6 +14,11 @@
 // session history, so clicking the notification just jumps there and loads it.
 let schedulerNotifySince = Math.floor(Date.now() / 1000);  // ignore pre-load history
 let schedulerNotifyStarted = false;
+// Runs seen still going, by id -> started_at. The poll keeps looking back to
+// the oldest of them so it sees them finish (claimScheduledRunNotify dedupes
+// what it sees twice). One stuck for hours is let go.
+const schedulerPendingRuns = new Map();
+const SCHEDULER_PENDING_MAX_AGE = 2 * 3600;
 
 function startSchedulerNotifyPolling() {
     if (schedulerNotifyStarted) return;  // one loop process-wide
@@ -26,7 +31,13 @@ function startSchedulerNotifyPolling() {
         // that lacks agent_id=, which would wrongly scope this poll to whatever
         // Agent the user has selected and hide other Agents' runs. Pre-supplying
         // agent_id= (empty -> whole team on the backend) opts out of that.
-        fetch(`/api/scheduler/runs?since=${schedulerNotifySince}&limit=20&agent_id=`)
+        let since = schedulerNotifySince;
+        const now = Math.floor(Date.now() / 1000);
+        for (const [id, started] of schedulerPendingRuns) {
+            if (now - started > SCHEDULER_PENDING_MAX_AGE) schedulerPendingRuns.delete(id);
+            else since = Math.min(since, started - 1);
+        }
+        fetch(`/api/scheduler/runs?since=${since}&limit=20&agent_id=`)
             .then(r => r.json())
             .then(data => {
                 if (data && data.status === 'success' && Array.isArray(data.runs)) {
@@ -39,6 +50,11 @@ function startSchedulerNotifyPolling() {
                         if (run.started_at && run.started_at > schedulerNotifySince) {
                             schedulerNotifySince = run.started_at;
                         }
+                        if (run.status === 'running') {
+                            if (run.run_id) schedulerPendingRuns.set(run.run_id, run.started_at || now);
+                            continue;
+                        }
+                        schedulerPendingRuns.delete(run.run_id);
                         maybeNotifyScheduledRun(run);
                     }
                 }
@@ -79,7 +95,7 @@ function taskRunKey(text) {
 
 function rememberTaskRun(run) {
     const key = taskRunKey(run.output_preview);
-    if (!run.background_task_id || !run.session_id || !key) return;
+    if (!run.background_task_id || !run.background_task_exists || !run.session_id || !key) return;
     recentTaskRuns.push({ sid: run.session_id, taskId: run.background_task_id, key, at: Date.now() });
     linkTaskPushBubbles();
 }
@@ -110,11 +126,14 @@ function maybeNotifyScheduledRun(run) {
     // app, so re-notifying in the console would be noise.
     const channel = run.channel_type || '';
     if (channel && channel !== 'web') return;
+    const sid = run.session_id;
+    if (!sid) {
+        maybeNotifyConsoleRun(run);
+        return;
+    }
     // Skip failed runs — nothing was delivered to the session to jump to.
     if (run.status && run.status !== 'done') return;
     rememberTaskRun(run);
-    const sid = run.session_id;
-    if (!sid) return;
     markSessionUnread(sid, run.agent_id || '');
 
     // Manual "run now": route the notification back to the tab the user clicked
@@ -141,5 +160,27 @@ function maybeNotifyScheduledRun(run) {
     const title = run.task_name || sessionTitleOf(sid) || label;
     const body = snippet ? `${label}: ${snippet}` : label;
     forceScheduledNotification(title, body, sid, run.agent_id || '');
+}
+
+// A console-only task has no chat to jump to: its result opens on the task
+// page when it ran as a background task, else in the run history.
+function maybeNotifyConsoleRun(run) {
+    if (run.status !== 'done' && run.status !== 'error') return;
+    // A failed background task is announced by the task poll (approvals.js).
+    if (run.status === 'error' && run.background_task_id) return;
+    if (!claimScheduledRunNotify(run.run_id)) return;
+    const failed = run.status === 'error';
+    const label = t(failed ? 'notify_task_error' : 'notify_task_done');
+    const snippet = firstLineSnippet((failed ? run.error : run.output_preview) || '');
+    const open = () => {
+        if (run.background_task_exists && typeof openBoardDetail === 'function') {
+            openBoardDetail(run.background_task_id);
+            return;
+        }
+        navigateTo('tasks', 'records');
+        if (typeof showRunDetailModal === 'function') showRunDetailModal(run);
+    };
+    forceScheduledNotification(run.task_name || label, snippet ? `${label}: ${snippet}` : label,
+        null, run.agent_id || '', open);
 }
 

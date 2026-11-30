@@ -22,6 +22,11 @@ let loopActive = false
 // in the `since` window across two ticks) never double-fire a notification.
 const notifiedRunIds = new Set<string>()
 
+// Runs seen still going, by id -> started_at. The poll keeps looking back to
+// the oldest of them so it sees them finish; one stuck for hours is let go.
+const pendingRuns = new Map<string, number>()
+const PENDING_MAX_AGE = 2 * 3600
+
 export function useSchedulerNotifyPoll(ready: boolean): void {
   useEffect(() => {
     if (!ready || loopActive) return
@@ -40,7 +45,13 @@ export function useSchedulerNotifyPoll(ready: boolean): void {
     async function tick() {
       if (cancelled) return
       try {
-        const runs = await apiClient.getSchedulerRunsSince(since, 20)
+        const now = Math.floor(Date.now() / 1000)
+        let from = since
+        for (const [id, started] of pendingRuns) {
+          if (now - started > PENDING_MAX_AGE) pendingRuns.delete(id)
+          else from = Math.min(from, started - 1)
+        }
+        const runs = await apiClient.getSchedulerRunsSince(from, 20)
         if (cancelled) return
         // Oldest first so `since` advances monotonically and notifications
         // arrive in execution order.
@@ -49,6 +60,11 @@ export function useSchedulerNotifyPoll(ready: boolean): void {
           .sort((a, b) => (a.started_at || 0) - (b.started_at || 0))
         for (const run of ordered) {
           if (run.started_at && run.started_at > since) since = run.started_at
+          if (run.status === 'running') {
+            if (run.run_id) pendingRuns.set(run.run_id, run.started_at || now)
+            continue
+          }
+          if (run.run_id) pendingRuns.delete(run.run_id)
           maybeNotify(run)
         }
       } catch {
@@ -74,12 +90,14 @@ function maybeNotify(run: {
   task_name?: string
   output_preview?: string
 }): void {
-  const sid = run.session_id
-  if (!sid) return
+  // A Web task with no session keeps its result in the console; clicking its
+  // notification just brings the window forward.
+  const sid = run.session_id || ''
   // Only client-delivered tasks: WeChat/Feishu etc. already push into the IM
   // app, so re-notifying in the desktop client would be noise.
   const channel = run.channel_type || ''
   if (channel && channel !== 'web') return
+  if (!sid && channel !== 'web') return
   // Skip failed runs — nothing was delivered to jump to.
   if (run.status && run.status !== 'done') return
   // Dedupe: a run can appear in two overlapping poll windows.
@@ -103,5 +121,5 @@ function maybeNotify(run: {
   // user is. usePushPoll deliberately skips notifying for scheduler pushes so
   // this is the single source of scheduler notifications (no double-fire).
   notifyScheduledRun(sid, run.task_name || '', run.output_preview || '')
-  useUnreadStore.getState().mark(sid)
+  if (sid) useUnreadStore.getState().mark(sid)
 }

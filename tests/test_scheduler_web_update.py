@@ -99,9 +99,9 @@ def test_manual_run_is_exposed_by_explicit_web_and_desktop_controls():
     desktop_page = (root / "desktop/src/renderer/src/pages/TasksPage.tsx").read_text(encoding="utf-8")
 
     assert "'/api/scheduler/run', 'SchedulerRunHandler'" in web_source
-    assert "function runTaskNow(task, button)" in web_console
+    assert "function runTaskNow(task, button" in web_console
     assert "fetch('/api/scheduler/run'" in web_console
-    web_run = web_console[web_console.index("function runTaskNow(task, button)"):]
+    web_run = web_console[web_console.index("function runTaskNow(task, button"):]
     assert "showConfirmDialog({" in web_run[:2500]
     assert "async runTask(taskId: string" in desktop_client
     assert "'/api/scheduler/run'" in desktop_client

@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import unicodedata
-from typing import Dict
+from typing import Dict, Optional
 from config import conf
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
@@ -331,6 +331,13 @@ def _primary_channel_type(raw) -> str:
         return "unknown"
     first = str(raw).split(",")[0].strip()
     return first or "unknown"
+
+
+def is_console_only(action) -> bool:
+    """A Web task with no chat session to deliver to: its output stays in the
+    console (the board, the run history and a notification)."""
+    action = action if isinstance(action, dict) else {}
+    return action.get("channel_type") == "web" and not str(action.get("receiver") or "").strip()
 
 
 def _is_live_channel_instance(channel) -> bool:
@@ -737,7 +744,8 @@ def _remember_delivered_output(
 _OUTPUT_PREVIEW_LIMIT = 1000
 
 
-def _record_scheduler_run(task: dict, agent_id: str, trigger: str = "scheduled"):
+def _record_scheduler_run(task: dict, agent_id: str, trigger: str = "scheduled",
+                          started_at: Optional[float] = None):
     """Open a ``runs`` row for one scheduler execution, or ``None`` if runs
     tracking is unavailable.
 
@@ -750,7 +758,8 @@ def _record_scheduler_run(task: dict, agent_id: str, trigger: str = "scheduled")
 
     ``trigger`` records how the tick fired — ``"scheduled"`` for the timer,
     ``"manual"`` for a user-initiated "run now" — so history can tell an
-    automatic run apart from one a person kicked off.
+    automatic run apart from one a person kicked off. ``started_at`` is for a
+    run recorded after the fact, so its duration still reads right.
     """
     try:
         import uuid
@@ -776,6 +785,7 @@ def _record_scheduler_run(task: dict, agent_id: str, trigger: str = "scheduled")
                 "task_name": task.get("name", ""),
                 "trigger": trigger,
             },
+            started_at=started_at,
         )
         if not created:
             return None
@@ -991,7 +1001,8 @@ def _execute_agent_task(
             logger.error(f"[Scheduler] Task {task['id']}: No task_description specified")
             return True  # malformed task, don't loop forever
         
-        if not receiver:
+        console_only = is_console_only(action)
+        if not receiver and not console_only:
             logger.error(f"[Scheduler] Task {task['id']}: No receiver specified")
             return True
         
@@ -1017,11 +1028,11 @@ def _execute_agent_task(
 
         # Create a unique session_id for this scheduled task to avoid polluting user's conversation
         # Format: scheduler_<receiver>_<task_id> to ensure isolation
-        scheduler_session_id = f"scheduler_{receiver}_{task['id']}"
+        scheduler_session_id = f"scheduler_{receiver or 'console'}_{task['id']}"
         
         # Create context for Agent
         context = Context(ContextType.TEXT, execution_prompt)
-        context["receiver"] = receiver
+        context["receiver"] = receiver or scheduler_session_id
         context["isgroup"] = is_group
         context["session_id"] = scheduler_session_id
         context["agent_id"] = agent_id
@@ -1066,6 +1077,13 @@ def _execute_agent_task(
                 logger.info(
                     f"[Scheduler] Task {task['id']} executed successfully in silent mode"
                 )
+                return True
+
+            if console_only:
+                # No chat to send to: the result stays in the run record.
+                if output_sink is not None:
+                    output_sink["preview"] = str(reply.content)
+                logger.info(f"[Scheduler] Task {task['id']} executed successfully, result kept in the console")
                 return True
 
             channel = _resolve_delivery_channel(channel_type, action.get("instance_id") or "", receiver)
@@ -1115,6 +1133,14 @@ def _execute_send_message(
         is_group = action.get("is_group", False)
         channel_type = _primary_channel_type(action.get("channel_type"))
         
+        if is_console_only(action):
+            # Nothing to send: the run record carries the text, and the console
+            # turns it into a notification.
+            if output_sink is not None:
+                output_sink["preview"] = str(content)
+            logger.info(f"[Scheduler] Task {task['id']} executed: console reminder")
+            return True
+
         if not receiver:
             logger.error(f"[Scheduler] Task {task['id']}: No receiver specified")
             return True

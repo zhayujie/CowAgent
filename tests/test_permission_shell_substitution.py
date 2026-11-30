@@ -103,7 +103,8 @@ def test_unbalanced_substitution_does_not_crash_the_gate():
 # --- workspace-write --------------------------------------------------------
 #
 # Two things get in the way of using ``tmp_path`` here. ``_normalize_roots``
-# deliberately adds ``tempfile.gettempdir()`` to every writable set, and
+# deliberately adds the temp dirs (``tempfile.gettempdir()`` and ``/tmp``) to
+# every writable set, and
 # ``tests/conftest.py`` points ``HOME``/``USERPROFILE`` at a directory inside
 # it, so both ``tmp_path`` and ``Path.home()`` sit under temp and there is no
 # "outside" to escape to. The fixture below redirects the trusted temp root
@@ -121,6 +122,7 @@ def area(monkeypatch, tmp_path):
     fake_temp = tmp_path / "trusted"
     fake_temp.mkdir()
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(fake_temp))
+    monkeypatch.setattr(policy_module, "_temp_roots", lambda: [str(fake_temp)])
 
     base = tmp_path / "area"
     root = base / "ws"
@@ -128,7 +130,7 @@ def area(monkeypatch, tmp_path):
     (base / "outside").mkdir()
     # Guard the premise: if temp still covered the base, every case below would
     # pass for the wrong reason.
-    assert policy_module.tempfile.gettempdir() not in str(base)
+    assert not any(t in str(base) for t in policy_module._temp_roots())
     yield base, root
 
 

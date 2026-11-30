@@ -42,8 +42,9 @@
                     <!-- 调度类型 + 调度值 -->
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                            <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                                 <span data-i18n="task_schedule_type">调度类型</span>
+                                <span class="cfg-tip" data-tip-key="task_cron_hint" data-tip-wrap><i class="fas fa-circle-question"></i></span>
                             </label>
                             <div id="task-edit-schedule-type" class="cfg-dropdown" tabindex="0">
                                 <div class="cfg-dropdown-selected">
@@ -64,6 +65,7 @@
                                           bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
                                           focus:outline-none focus:border-primary-500 font-mono transition-colors"
                                    placeholder="0 9 * * *">
+                            <p id="task-edit-cron-desc" class="hidden mt-1.5 text-xs font-medium text-primary-600 dark:text-primary-400"></p>
                         </div>
 
                         <!-- 固定间隔 -->
@@ -76,6 +78,7 @@
                                           bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
                                           focus:outline-none focus:border-primary-500 transition-colors"
                                    placeholder="3600">
+                            <p class="mt-1.5 text-xs text-slate-400 dark:text-slate-500" data-i18n="task_interval_hint">最小 60 秒，例如 3600 表示每小时执行一次</p>
                         </div>
 
                         <!-- 一次性任务时间 -->
@@ -92,14 +95,6 @@
                         </div>
                     </div>
 
-                    <!-- Cron/Interval 提示 -->
-                    <p id="task-edit-cron-hint" class="text-xs text-slate-400 dark:text-slate-500">
-                        <span data-i18n="task_cron_hint">格式: 分 时 日 月 周，例如 "0 9 * * *" 表示每天 9:00</span>
-                    </p>
-                    <p id="task-edit-interval-hint" class="text-xs text-slate-400 dark:text-slate-500 hidden">
-                        <span data-i18n="task_interval_hint">最小 60 秒，例如 3600 表示每小时执行一次</span>
-                    </p>
-
                     <!-- 任务类型 + 通道 -->
                     <div class="grid grid-cols-2 gap-4">
                         <div>
@@ -114,7 +109,7 @@
                                 <div class="cfg-dropdown-menu"></div>
                             </div>
                         </div>
-                        <!-- 通道格子：新增任务时是可选的通道实例；编辑任务时是只读的通道类型 -->
+                        <!-- 通道格子：「仅控制台」或某个通道实例；对话里创建的 Web 任务编辑时是只读的通道类型 -->
                         <div>
                             <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                                 <span data-i18n="task_instance">通道</span>
@@ -155,6 +150,19 @@
                         </label>
                         <div id="task-edit-recipient" class="cfg-dropdown" tabindex="0">
                             <div class="cfg-dropdown-selected">
+                                <span class="cfg-dropdown-text">--</span>
+                                <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                            </div>
+                            <div class="cfg-dropdown-menu"></div>
+                        </div>
+                    </div>
+
+                    <!-- 执行的 Agent（仅控制台时显示：没有通道可以推出 Agent） -->
+                    <div id="task-edit-agent-wrap" class="hidden">
+                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_agent">执行的 Agent</label>
+                        <div id="task-edit-agent" class="cfg-dropdown cfg-dropdown-avatar" tabindex="0">
+                            <div class="cfg-dropdown-selected">
+                                <span class="cfg-dropdown-face"></span>
                                 <span class="cfg-dropdown-text">--</span>
                                 <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
                             </div>

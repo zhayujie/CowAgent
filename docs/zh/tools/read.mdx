@@ -39,6 +39,8 @@ description: "read 工具读取文件内容，支持文本、PDF、Word / Excel 
 
 存放 API Key 的 `~/.cow/.env` 不允许通过本工具读取，请使用 `env_config` 工具管理。
 
+其他文件可以正常读取，但所有工具的输出在交给模型前，都会把 `config.json`、`~/.cow/.env` 和环境变量中的 API Key 打码（如 `sk-*****b06`）。
+
 ## 使用场景
 
 - 查看配置文件、日志文件

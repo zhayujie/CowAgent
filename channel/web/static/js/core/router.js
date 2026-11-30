@@ -61,6 +61,14 @@ const ROUTE_DEFAULT_TABS = {
     knowledge: 'docs',
 };
 
+// With background tasks on, the tasks view lands on the board, so that is the
+// tab a bare /scheduler names; the task list then needs /scheduler/tasks, or
+// Back from a task page would land on the board instead of the list.
+function routeDefaultTab(view) {
+    if (view === 'tasks' && typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled) return 'board';
+    return ROUTE_DEFAULT_TABS[view];
+}
+
 // URL segment for a tab whose element id reads as an internal name. The path
 // should say what the UI says, and the "dreams" tab is labelled Self-Evolution
 // everywhere the user can see it. Only the segment differs -- the element id,
@@ -95,7 +103,7 @@ let _routeApplying = false;
 function _routePath(view, tab) {
     if (ROUTE_ITEM_VIEWS[view]) return '/' + ROUTE_ITEM_VIEWS[view] + '/' + encodeURIComponent(tab || '');
     const path = ROUTE_PATHS[view] || '';
-    if (!path || !tab || tab === ROUTE_DEFAULT_TABS[view]) return '/' + path;
+    if (!path || !tab || tab === routeDefaultTab(view)) return '/' + path;
     return '/' + path + '/' + _tabPath(view, tab);
 }
 
@@ -173,7 +181,7 @@ function routeApply() {
         // "leave the tab alone". Back out of /tasks/records lands on /tasks,
         // which has to put the tasks tab up again -- otherwise the page would
         // keep showing records and the settle below would undo the Back.
-        const wanted = parsed.tab || ROUTE_DEFAULT_TABS[parsed.view] || '';
+        const wanted = parsed.tab || routeDefaultTab(parsed.view) || '';
         if (wanted && wanted !== routeTab) {
             _routeApplying = true;
             try { _routeApplyTab(parsed.view, wanted); }

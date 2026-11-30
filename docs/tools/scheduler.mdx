@@ -35,11 +35,50 @@ Create and manage scheduled tasks with natural language:
 - "Remind me about the meeting tomorrow at 3 PM"
 - "Show all scheduled tasks"
 
+## Create a task in the console
+
+In the Web console or the Desktop app, open **Tasks → Scheduled** and click
+**New scheduled task**. The channel defaults to **Console only**: nothing is
+sent to a chat platform; the result shows up in the run history, and agent
+tasks land on the task board when background tasks are on. With **Task
+notifications** on in settings, a system notification pops up when a run
+finishes, and clicking it opens the result. In
+multi-agent mode you can also pick which agent runs the task. Pick a channel
+and receiver only when the result should go to Feishu, DingTalk and the like.
+
+## Week view
+
+At the top left of the scheduled tasks tab you can switch between **Week** (the
+default) and **List**. The week view has a column per day from Monday to Sunday and a row per hour, with a
+card for each run showing its time, name and status. Only hours with something
+scheduled get a row of their own; a stretch of empty hours folds into one line
+that opens on click.
+
+You can create tasks from the week view too: hover an empty cell, click **+**
+and pick **Every** that weekday, **Every weekday** or **Every day** at that
+hour (for a one-time task, switch the schedule type in the form); or click **+** on an hour in the time column for a task that runs
+every day at that hour. The create and edit dialog spells common cron
+expressions out in words (such as "Runs every Monday, Wednesday, Friday at
+08:30") so you can check them.
+
+Colours show the status:
+
+| Status | Meaning |
+| --- | --- |
+| Scheduled | Not yet due |
+| Running / Waiting / Done / Failed | What actually ran. A run handed to a background task (with the task board on) opens that task's page on the board, otherwise the run's details; cards in the run history do the same |
+| Skipped | The previous run was still going, so this one did not start |
+| Missed | The service was not running then. It is not run afterwards on its own; open it and click **Run now** to make it up |
+
+Tasks that run more than 6 times a day are not drawn slot by slot; they sit in
+the "Frequent" row above the grid with the day's run count.
+
 ## Test-run an existing task
 
 Open the task in the authenticated Web console or Desktop app and click **Run
-now**. After you confirm the delivery, CowAgent queues one immediate execution
-to the task's configured channel and receiver. This user-initiated action is not
+now**. After you confirm, CowAgent queues one immediate execution
+to the task's configured channel and receiver (a console-only task's result
+stays in the console). This user-initiated action is not
 exposed to the agent's scheduler tool.
 
 Manual execution works for disabled tasks and does not enable, delete, or

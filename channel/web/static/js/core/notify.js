@@ -61,7 +61,8 @@ function sessionTitleOf(sid) {
     return el ? el.textContent.trim() : '';
 }
 
-function popNotification(title, body, sid, agentId) {
+// ``onOpen`` replaces the default click action of opening session ``sid``.
+function popNotification(title, body, sid, agentId, onOpen) {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try {
         const n = new Notification(title, { body: body || title });
@@ -72,7 +73,8 @@ function popNotification(title, body, sid, agentId) {
             // session (broadcastOpenSession) — whichever tab ends up foregrounded
             // is then already on the right conversation. Also covers the case
             // where this tab was on another view (e.g. scheduler config).
-            if (sid) broadcastOpenSession(sid, agentId);
+            if (onOpen) onOpen();
+            else if (sid) broadcastOpenSession(sid, agentId);
             n.close();
         };
     } catch (_) {
@@ -248,7 +250,7 @@ function claimScheduledRunNotify(runId) {
 // while they're looking at another app/tab), so if we don't notify they have no
 // way to know it happened. This reuses the same popNotification() plumbing but
 // skips the focus gate. Still honours the user's "Task Notifications" toggle.
-function forceScheduledNotification(title, body, sid, agentId) {
+function forceScheduledNotification(title, body, sid, agentId, onOpen) {
     if (!taskNotifyEnabled) return;
     playNotifyBeep();
     if (document.hidden) {
@@ -259,7 +261,7 @@ function forceScheduledNotification(title, body, sid, agentId) {
     if (Notification.permission === 'default') {
         Notification.requestPermission()
             .then(function(perm) {
-                if (perm === 'granted') popNotification(title, body, sid, agentId);
+                if (perm === 'granted') popNotification(title, body, sid, agentId, onOpen);
                 else refreshNotifyBlockedHint();
             })
             .catch(function() {});
@@ -269,7 +271,7 @@ function forceScheduledNotification(title, body, sid, agentId) {
         refreshNotifyBlockedHint();
         return;
     }
-    popNotification(title, body, sid, agentId);
+    popNotification(title, body, sid, agentId, onOpen);
 }
 
 document.addEventListener('visibilitychange', function() {

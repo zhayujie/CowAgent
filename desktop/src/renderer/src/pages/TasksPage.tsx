@@ -761,10 +761,17 @@ interface PickerValue {
   recipient: TaskRecipient | null
 }
 
+// The "channel" for a task whose result stays in the console (board, run
+// history, notification); stored as a Web action with no receiver.
+const CONSOLE_TARGET = '__console__'
+
+const isConsoleOnly = (action: TaskAction): boolean =>
+  (action.channel_type || 'web') === 'web' && !String(action.receiver || '').trim()
+
 const useRecipientPicker = (initial: { instanceId?: string; receiver?: string }) => {
   const [instances, setInstances] = useState<SchedulerInstance[]>([])
   const [recipients, setRecipients] = useState<TaskRecipient[]>([])
-  const [instanceId, setInstanceId] = useState(initial.instanceId || '')
+  const [instanceId, setInstanceId] = useState(initial.instanceId || CONSOLE_TARGET)
   const [recipientId, setRecipientId] = useState('') // key form instance:receiver
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -788,10 +795,10 @@ const useRecipientPicker = (initial: { instanceId?: string; receiver?: string })
       setInstances(insts)
       setRecipients(recs)
       // Only keep a preselected instance we actually offer.
-      const wanted = initial.instanceId && insts.some((i) => i.instance_id === initial.instanceId)
-        ? initial.instanceId
-        : ''
-      setInstanceId(wanted)
+      const wanted = !initial.instanceId
+        ? CONSOLE_TARGET
+        : insts.some((i) => i.instance_id === initial.instanceId) ? initial.instanceId : ''
+      setInstanceId((current) => (current !== (initial.instanceId || CONSOLE_TARGET) ? current : wanted))
       if (wanted && initial.receiver) {
         const match = recs.find(
           (r) => (r.instance_id || r.channel_type) === wanted && r.receiver === initial.receiver
@@ -863,19 +870,21 @@ const useRecipientPicker = (initial: { instanceId?: string; receiver?: string })
 // so the two never blur into one string.
 const InstanceField: React.FC<{ picker: ReturnType<typeof useRecipientPicker> }> = ({ picker }) => {
   const { instances, instanceId, setInstanceId, loading } = picker
-  const instanceOptions: DropdownOption[] = instances.map((i) => ({
-    value: i.instance_id,
-    label: i.name || i.instance_id,
-    hint: i.channel_label || i.channel_type || '',
-  }))
+  const instanceOptions: DropdownOption[] = [
+    { value: CONSOLE_TARGET, label: t('task_console_only') },
+    ...instances.map((i) => ({
+      value: i.instance_id,
+      label: i.name || i.instance_id,
+      hint: i.channel_label || i.channel_type || '',
+    })),
+  ]
   return (
     <Field label={t('task_instance_label')} labelTip={t('task_channel_tip')}>
       <Dropdown
         value={instanceId}
         options={instanceOptions}
         hintAlign="inline"
-        placeholder={loading ? t('tasks_loading') : instanceOptions.length ? t('task_instance_placeholder') : t('task_instance_empty')}
-        disabled={loading || instanceOptions.length === 0}
+        placeholder={loading ? t('tasks_loading') : t('task_instance_placeholder')}
         onChange={setInstanceId}
       />
     </Field>
@@ -887,7 +896,7 @@ const InstanceField: React.FC<{ picker: ReturnType<typeof useRecipientPicker> }>
 // click always has visible feedback.
 const RecipientField: React.FC<{ picker: ReturnType<typeof useRecipientPicker> }> = ({ picker }) => {
   const { scoped, instanceId, recipientId, setRecipientId, refresh, refreshing, justRefreshed } = picker
-  if (!instanceId) return null
+  if (!instanceId || instanceId === CONSOLE_TARGET) return null
   const recipientOptions: DropdownOption[] = scoped.map((r) => ({
     value: recipientKey(r),
     label: r.name || r.receiver,
@@ -1091,16 +1100,20 @@ const TaskCreateModal: React.FC<{ onClose: () => void; onCreated: () => void }> 
     const invalid = validateForm(form)
     if (invalid) return setError(invalid)
     if (!picker.value.instanceId) return setError(t('task_instance_required'))
+    const consoleOnly = picker.value.instanceId === CONSOLE_TARGET
     const recipient = picker.value.recipient
-    if (!recipient) return setError(t('task_recipient_required'))
+    if (!consoleOnly && !recipient) return setError(t('task_recipient_required'))
     if (!form.content.trim()) return setError(t('task_content_required'))
 
-    const action: TaskAction = {
-      type: form.actionType,
-      channel_type: recipient.channel_type,
-      instance_id: recipient.instance_id || recipient.channel_type,
-      receiver: recipient.receiver,
-    }
+    // A console-only task runs on the Agent in view (the client sends its id).
+    const action: TaskAction = consoleOnly || !recipient
+      ? { type: form.actionType, channel_type: 'web', receiver: '' }
+      : {
+          type: form.actionType,
+          channel_type: recipient.channel_type,
+          instance_id: recipient.instance_id || recipient.channel_type,
+          receiver: recipient.receiver,
+        }
     if (form.actionType === 'send_message') action.content = form.content.trim()
     else action.task_description = form.content.trim()
 
@@ -1127,7 +1140,7 @@ const TaskCreateModal: React.FC<{ onClose: () => void; onCreated: () => void }> 
       open
       size="lg"
       title={t('task_add_title')}
-      headerRight={<OwnerChip instance={picker.selectedInstance} />}
+      headerRight={<OwnerChip instance={picker.selectedInstance} fallbackAgentId={apiClient.getActiveAgentId()} />}
       onClose={onClose}
       footer={
         <>
@@ -1166,7 +1179,8 @@ const TaskEditModal: React.FC<{
   onSaved: () => void
   onDeleted: () => void
 }> = ({ task, onClose, onSaved, onDeleted }) => {
-  const isWeb = (task.action.channel_type || 'web') === 'web'
+  // A task made in a Web chat; a console-only one is switchable like IM.
+  const isWeb = (task.action.channel_type || 'web') === 'web' && !isConsoleOnly(task.action)
 
   const [form, setForm] = useState<FormState>({
     name: task.name || '',
@@ -1183,8 +1197,11 @@ const TaskEditModal: React.FC<{
   // IM tasks drive a live picker preselected to the current target; Web tasks
   // never construct it (their channel/receiver are frozen).
   const picker = useRecipientPicker(
-    isWeb ? {} : { instanceId: task.action.instance_id || task.action.channel_type, receiver: task.action.receiver }
+    isWeb || isConsoleOnly(task.action)
+      ? {}
+      : { instanceId: task.action.instance_id || task.action.channel_type, receiver: task.action.receiver }
   )
+  const consoleOnly = !isWeb && picker.value.instanceId === CONSOLE_TARGET
 
   const [saving, setSaving] = useState(false)
   const [running, setRunning] = useState(false)
@@ -1202,7 +1219,10 @@ const TaskEditModal: React.FC<{
       a.task_description = form.content
       delete a.content
     }
-    if (!isWeb && picker.value.recipient) {
+    if (consoleOnly) {
+      a.channel_type = 'web'
+      a.receiver = ''
+    } else if (!isWeb && picker.value.recipient) {
       const r = picker.value.recipient
       a.channel_type = r.channel_type
       a.instance_id = r.instance_id || r.channel_type
@@ -1217,7 +1237,8 @@ const TaskEditModal: React.FC<{
   const save = async () => {
     const invalid = validateForm(form)
     if (invalid) return setError(invalid)
-    if (!isWeb && !picker.value.recipient) return setError(t('task_recipient_required'))
+    if (!isWeb && !consoleOnly && !picker.value.instanceId) return setError(t('task_instance_required'))
+    if (!isWeb && !consoleOnly && !picker.value.recipient) return setError(t('task_recipient_required'))
     if (!form.content.trim()) return setError(t('task_content_required'))
     setSaving(true)
     setError('')
@@ -1274,7 +1295,7 @@ const TaskEditModal: React.FC<{
       open
       size="lg"
       title={t('task_edit_title')}
-      headerRight={<OwnerChip instance={isWeb ? null : picker.selectedInstance} fallbackAgentId={task.agent_id} />}
+      headerRight={<OwnerChip instance={isWeb || consoleOnly ? null : picker.selectedInstance} fallbackAgentId={task.agent_id} />}
       onClose={onClose}
       footer={
         <>

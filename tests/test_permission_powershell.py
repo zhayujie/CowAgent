@@ -17,7 +17,7 @@ def check(tmp_path, monkeypatch):
     outside.mkdir()
     (outside / "mcp.json").touch()
     # Keep the sibling fixture outside both of the policy's default write roots.
-    monkeypatch.setattr(policy.tempfile, "gettempdir", lambda: str(workspace))
+    monkeypatch.setattr(policy, "_temp_roots", lambda: [str(workspace)])
 
     def decide(command, shell=None):
         native = os.path.join(outside.anchor, "cowagent-policy-outside")
@@ -427,7 +427,7 @@ def test_permission_check_uses_the_bash_tools_windows_shell(tmp_path, monkeypatc
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     outside = tmp_path / "outside"
-    monkeypatch.setattr(policy.tempfile, "gettempdir", lambda: str(workspace))
+    monkeypatch.setattr(policy, "_temp_roots", lambda: [str(workspace)])
     executor = SimpleNamespace(
         tools={"bash": SimpleNamespace(_IS_WIN=True, windows_shell="pwsh")},
         agent=SimpleNamespace(

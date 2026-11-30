@@ -224,6 +224,30 @@ class TaskStore:
                 conn.close()
         return self._task_row(row)
 
+    def existing_ids(self, task_ids) -> set:
+        """The ids among ``task_ids`` that are still on the board."""
+        ids = set()
+        for value in task_ids or ():
+            try:
+                ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        found = set()
+        if not ids:
+            return found
+        ordered = sorted(ids)
+        with self._lock:
+            conn = self._connect()
+            try:
+                for i in range(0, len(ordered), 500):
+                    chunk = ordered[i:i + 500]
+                    marks = ",".join("?" * len(chunk))
+                    rows = conn.execute(f"SELECT id FROM tasks WHERE id IN ({marks})", chunk).fetchall()
+                    found.update(int(r[0]) for r in rows)
+            finally:
+                conn.close()
+        return found
+
     @staticmethod
     def _task_filter(statuses, agent_id, source, schedule_id=None):
         clauses, params = [], []
@@ -253,6 +277,23 @@ class TaskStore:
         where, params = self._task_filter(statuses, agent_id, source)
         sql = f"SELECT * FROM tasks{where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
         params.extend([max(1, int(limit)), max(0, int(offset))])
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            finally:
+                conn.close()
+        return [self._task_row(r) for r in rows]
+
+    def list_schedule_runs(self, since: float, until: float, limit: int = 5000) -> List[Dict[str, Any]]:
+        """Tasks the scheduler started that overlap ``[since, until)``: created
+        in it, or created earlier and still going or finished within it."""
+        sql = (
+            "SELECT * FROM tasks WHERE source = ? AND created_at < ? "
+            "AND (created_at >= ? OR finished_at = 0 OR finished_at >= ?) "
+            "ORDER BY created_at LIMIT ?"
+        )
+        params = (SOURCE_SCHEDULE, float(until), float(since), float(since), max(1, int(limit)))
         with self._lock:
             conn = self._connect()
             try:
