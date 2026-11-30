@@ -32,6 +32,18 @@ _BOARD_STATUS = {
 _RUN_STATUS = {"done": "done", "error": "failed", "running": "running"}
 
 
+def _spec(task: dict) -> dict:
+    """The stored ``schedule`` spec, or an empty one when the store holds something else.
+
+    ``task.get("schedule") or {}`` only stands in for an empty value: a bare
+    string, a number or a list stays as it is and the chained ``.get`` then
+    raises AttributeError. ``time_utils`` already guards the same field, so a
+    task whose spec is not a mapping reads as legacy mode everywhere else.
+    """
+    spec = task.get("schedule") if isinstance(task, dict) else None
+    return spec if isinstance(spec, dict) else {}
+
+
 def _created_ts(schedule: dict) -> float:
     try:
         return datetime.fromisoformat(str(schedule.get("created_at") or "")).timestamp()
@@ -87,7 +99,7 @@ def executions_from_runs(runs: List[dict], board_task_ids) -> List[dict]:
 
 
 def _slots(schedule: dict, start: float, end: float, now: float) -> List[float]:
-    kind = (schedule.get("schedule") or {}).get("type")
+    kind = _spec(schedule).get("type")
     if kind == "interval":
         # Only ahead: an interval's past runs are listed as they happened.
         if not schedule.get("enabled", True) or end <= now:
@@ -214,7 +226,7 @@ def build_calendar(schedules: List[dict], executions: List[dict],
             "count": len(group),
             "counts": dict(counts),
             "first_at": first["at"],
-            "every_seconds": (schedule.get("schedule") or {}).get("seconds"),
+            "every_seconds": _spec(schedule).get("seconds"),
         })
     shown.sort(key=lambda it: it["at"])
     summaries.sort(key=lambda s: (s["day"], s["first_at"]))
