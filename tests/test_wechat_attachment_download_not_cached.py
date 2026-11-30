@@ -150,7 +150,7 @@ def test_a_weixin_video_download_failure_leaves_no_readable_path(tmp_path, monke
     message = wx_mod.WeixinMessage.__new__(wx_mod.WeixinMessage)
     message.msg_id = "wxmsg2"
     message.ctype = ContextType.FILE
-    message._download_media = lambda item, media_type, cdn: ""
+    message._download_media = lambda *a, **k: ""
     message._setup_media(item, wx_mod.ITEM_VIDEO, "https://cdn.example")
 
     message._prepare_fn()
