@@ -594,7 +594,7 @@ class MinimaxBot(Bot):
             finish_reason = None
             chunk_count = 0
             stream_usage = None  # Provider-reported token usage
-            last_data_at = time.time()
+            last_data_at = time.monotonic()
 
             # Process SSE stream
             for line in response.iter_lines():
@@ -603,7 +603,7 @@ class MinimaxBot(Bot):
 
                 line = line.decode('utf-8')
                 if line.startswith(":"):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[MINIMAX] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -617,7 +617,7 @@ class MinimaxBot(Bot):
                     # Empty chunk lets the caller check for cancel while the server is queueing
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
 
                 if not line.startswith('data: '):
                     continue

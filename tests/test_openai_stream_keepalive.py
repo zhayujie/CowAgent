@@ -38,7 +38,12 @@ def _stream(monkeypatch, chunks, tick_seconds=1, limit=None):
     response = FakeResponse(chunks)
     monkeypatch.setattr(client_module.requests, "post", lambda *a, **kw: response)
     clock = iter(range(0, tick_seconds * (len(chunks) + 10), tick_seconds))
-    monkeypatch.setattr(client_module, "time", SimpleNamespace(time=lambda: next(clock)), raising=False)
+    monkeypatch.setattr(
+        client_module,
+        "time",
+        SimpleNamespace(time=lambda: next(clock), monotonic=lambda: next(clock)),
+        raising=False,
+    )
     if limit is not None:
         monkeypatch.setattr(client_module, "STREAM_KEEPALIVE_MAX_SECONDS", limit, raising=False)
     client = OpenAIHTTPClient(api_key="k", api_base="http://stream.invalid/v1")

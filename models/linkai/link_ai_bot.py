@@ -809,7 +809,7 @@ def _handle_linkai_sync_response(self, base_url, headers, body):
 def _handle_linkai_stream_response(self, base_url, headers, body):
     """Handle streaming LinkAI API response"""
     try:
-        last_data_at = time.time()
+        last_data_at = time.monotonic()
         res = requests.post(
             url=base_url + "/v1/chat/completions",
             json=body,
@@ -839,7 +839,7 @@ def _handle_linkai_stream_response(self, base_url, headers, body):
             if line:
                 line = line.decode('utf-8')
                 if line.startswith(":"):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[LinkAI] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -853,7 +853,7 @@ def _handle_linkai_stream_response(self, base_url, headers, body):
                     # Empty chunk lets the caller check for cancel while the server is queueing
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
                 if line.startswith('data: '):
                     line = line[6:]  # Remove 'data: ' prefix
                     if line == '[DONE]':
