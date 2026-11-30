@@ -337,6 +337,36 @@ def self_restart():
     ))
 
 
+def _pip_step_is_fatal(step, root: str, python: str, what: str) -> bool:
+    """Whether a failed pip step left a service that can no longer start.
+
+    `run.sh` installs with the `--break-system-packages` / `--ignore-installed`
+    workarounds on PEP 668 and Debian systems and deliberately carries on past
+    pip errors, while `cow update` runs a plain `pip install`. On those hosts
+    the install fails on every update even though every dependency is already
+    present, and the service starts fine without it -- so the exit status is
+    not the question. Ask the one that matters: does `import app` still work?
+    """
+    if step.returncode == 0:
+        return False
+    if step.stdout:
+        click.echo(step.stdout, err=True)
+    from cli.update_service import self_check_app
+
+    check = self_check_app(root, python)
+    if check.returncode == 0:
+        click.echo(click.style(
+            f"Warning: {what} reported an error, but CowAgent still imports its "
+            f"dependencies; continuing.", fg="yellow"), err=True)
+        return False
+    if check.stderr:
+        click.echo(check.stderr, err=True)
+    click.echo(f"Error: {what} failed and CowAgent can no longer import.", err=True)
+    click.echo("Fix the error above and re-run `cow update`, or `cow start` to "
+               "start anyway.", err=True)
+    return True
+
+
 @click.command()
 @click.pass_context
 def update(ctx):
@@ -404,18 +434,21 @@ def update(ctx):
             "✓ Update script launched. Please follow the new window for progress.",
             fg="green"))
     else:
-        # 3. Install dependencies
+        # 3. Install dependencies. Same helpers the Web console updater uses, so
+        # both entry points read the exit status the same way; a bare
+        # `subprocess.call` dropped it and carried on to start a service that
+        # could no longer import its own dependencies.
+        from cli.update_service import install_editable, install_requirements
+
         if os.path.exists(req_file):
             click.echo("Installing dependencies...")
-            subprocess.call(
-                [python, "-m", "pip", "install", "-r", "requirements.txt", "-q"],
-                cwd=root,
-            )
+            deps = install_requirements(root, python, quiet=True)
+            if _pip_step_is_fatal(deps, root, python, "dependency install"):
+                sys.exit(1)
         click.echo("Reinstalling cow CLI...")
-        subprocess.call(
-            [python, "-m", "pip", "install", "-e", ".", "-q"],
-            cwd=root,
-        )
+        editable = install_editable(root, python, quiet=True)
+        if _pip_step_is_fatal(editable, root, python, "CLI reinstall"):
+            sys.exit(1)
 
         # 4. Start service
         click.echo("")
