@@ -307,6 +307,34 @@ _DESTINATION_ONLY_COMMANDS = frozenset({
     "cp", "copy", "rsync", "install", "ln", "unzip", "tar", "zip",
 })
 
+# These commands name their destination with `-t DIR`, so every operand is a
+# source and the write lands at DIR/basename(src). The value is the short
+# options that carry a value of their own, which end a cluster scan early.
+_TARGET_DIRECTORY_VALUE_LETTERS = {
+    "cp": "S",
+    "install": "Smog",
+    "ln": "S",
+    "mv": "S",
+}
+
+# A tar run writes the archive -f names when it creates one and the directory
+# -C names when it extracts one; listing and comparing write nothing.
+_TAR_MODE_LETTERS = {
+    "c": "f", "u": "f", "r": "f", "A": "f", "x": "C", "t": "", "d": "",
+}
+_TAR_LONG_MODES = {
+    "create": "f", "update": "f", "append": "f", "concatenate": "f",
+    "delete": "f", "extract": "C", "get": "C",
+    "list": "", "diff": "", "compare": "",
+}
+
+# The tar options that carry a value of their own; -f and -C are the two this
+# reads, and they are handled separately.
+_TAR_VALUE_LETTERS = "bTX"
+
+# unzip: -x takes a list to exclude and -P a password, so both swallow a value.
+_UNZIP_VALUE_LETTERS = "xP"
+
 # When their last operand is a directory, the sources land inside it by name.
 _INTO_DIRECTORY_COMMANDS = frozenset({
     "mv", "move", "cp", "copy", "rsync", "install", "ln",
@@ -981,6 +1009,247 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
     return ALLOW
 
 
+def _long_option_is(typed: str, full: str) -> bool:
+    """Whether ``typed`` reaches the long option ``full``.
+
+    ``getopt_long`` accepts any unambiguous prefix, so ``--target`` and
+    ``--target-dir`` both reach ``--target-directory``. The length check only
+    keeps the end-of-options marker ``--`` out, which is not an option at all.
+    """
+    return len(typed) > 2 and full.startswith(typed)
+
+
+def _no_static_cwd(path: str, shell_cwd: Optional[str]) -> bool:
+    """Whether a relative path cannot be resolved because the cwd is unknown."""
+    return shell_cwd is None and path not in _NULL_SINKS and (
+        not os.path.isabs(path)
+        or (os.name == "nt" and not os.path.splitdrive(path)[0])
+    )
+
+
+def _flag_value(args: Sequence[str], index: int) -> str:
+    """The argument after ``index``, or "" when the option ends the line."""
+    return str(args[index]) if index < len(args) else ""
+
+
+def _target_directory(name: str, args: Sequence[str]):
+    """The directory ``-t`` names, and the sources that land inside it.
+
+    ``cp -t DIR a b`` copies into DIR, so every operand is a source: the write
+    lands at ``DIR/basename(src)`` and the last operand is not a destination.
+    Returns ``None`` when no ``-t`` is present.
+    """
+    value_letters = _TARGET_DIRECTORY_VALUE_LETTERS.get(name)
+    if value_letters is None:
+        return None
+    directory = None
+    sources: List[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            sources.extend(args[index:])
+            break
+        if arg.startswith("--"):
+            key, sep, value = arg.partition("=")
+            if directory is None and _long_option_is(key, "--target-directory"):
+                if sep:
+                    directory = value
+                else:
+                    directory = _flag_value(args, index)
+                    index += 1
+            continue
+        if arg.startswith("-") and len(arg) > 1:
+            cluster = arg[1:]
+            position = 0
+            while position < len(cluster):
+                letter = cluster[position]
+                position += 1
+                if letter == "t":
+                    rest = cluster[position:]
+                    if rest:
+                        directory = rest
+                    else:
+                        directory = _flag_value(args, index)
+                        index += 1
+                    break
+                if letter in value_letters:
+                    # Takes a value of its own, so the cluster ends here.
+                    if not cluster[position:] and index < len(args):
+                        index += 1
+                    break
+            continue
+        sources.append(arg)
+    if not directory:
+        return None
+    return directory, sources
+
+
+def _into_destination_paths(directory: str, sources: Sequence[str]) -> List[str]:
+    """Where each source lands when the destination is a directory."""
+    landed = []
+    for source in sources:
+        base = os.path.basename(str(source).rstrip("/\\"))
+        landed.append(os.path.join(directory, base) if base else directory)
+    return landed or [directory]
+
+
+def _tar_destinations(args: Sequence[str]) -> List[str]:
+    """The paths a tar run writes: the archive it creates, or the -C directories.
+
+    Every ``-C`` counts, not just the last one: GNU tar applies them
+    positionally, so ``tar -xf p.tar -C /etc/ passwd -C sub/ x`` writes both
+    ``/etc/passwd`` and ``sub/x``.
+    """
+    args = _expand_tar_old_style(args)
+    mode = ""
+    archive = ""
+    directories: List[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            key, sep, value = arg.partition("=")
+            for long_name, letter in _TAR_LONG_MODES.items():
+                if _long_option_is(key, "--" + long_name):
+                    mode = letter
+                    break
+            else:
+                names = ""
+                if _long_option_is(key, "--file"):
+                    names = "file"
+                elif _long_option_is(key, "--directory"):
+                    names = "dir"
+                if names:
+                    if not sep:
+                        value = _flag_value(args, index)
+                        index += 1
+                    if value:
+                        if names == "file":
+                            archive = value
+                        else:
+                            directories.append(value)
+            continue
+        if arg.startswith("-") and len(arg) > 1:
+            cluster = arg[1:]
+            position = 0
+            while position < len(cluster):
+                letter = cluster[position]
+                position += 1
+                if letter in _TAR_MODE_LETTERS:
+                    mode = _TAR_MODE_LETTERS[letter]
+                    continue
+                if letter in "fC":
+                    rest = cluster[position:]
+                    if rest:
+                        value = rest
+                    else:
+                        value = _flag_value(args, index)
+                        index += 1
+                    if value:
+                        if letter == "f":
+                            archive = value
+                        else:
+                            directories.append(value)
+                    break
+                if letter in _TAR_VALUE_LETTERS:
+                    if not cluster[position:] and index < len(args):
+                        index += 1
+                    break
+            continue
+    if mode == "f":
+        return [archive] if archive else []
+    if mode == "C":
+        return directories
+    return []
+
+
+def _expand_tar_old_style(args: Sequence[str]) -> List[str]:
+    """Rewrite ``tar cf archive .`` into ``-c -f archive .``.
+
+    Without a leading dash the letters take their values from the *following
+    words*, in order, not from the rest of the word: ``tar Cxf /etc p.tar`` is
+    ``-C /etc`` then ``-f p.tar``, which extracts into ``/etc``. Reading ``-C``
+    as ``-Cxf`` missed that directory entirely.
+    """
+    args = list(args)
+    if not args or not args[0] or args[0].startswith("-"):
+        return args
+    letters = args[0]
+    following = list(args[1:])
+    expanded: List[str] = []
+    position = 0
+    for letter in letters:
+        if letter in _TAR_MODE_LETTERS:
+            expanded.append("-" + letter)
+            continue
+        if letter in "fC" or letter in _TAR_VALUE_LETTERS:
+            value = following[position] if position < len(following) else ""
+            position += 1
+            expanded.extend(["-" + letter, value])
+            continue
+        expanded.append("-" + letter)
+    return expanded + following[position:]
+
+
+def _unzip_destinations(args: Sequence[str]) -> List[str]:
+    """The directory ``unzip -d`` extracts into."""
+    directory = ""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            key, sep, value = arg.partition("=")
+            if not directory and _long_option_is(key, "--directory"):
+                if not sep:
+                    value = _flag_value(args, index)
+                    index += 1
+                directory = value
+            continue
+        if arg.startswith("-") and len(arg) > 1:
+            cluster = arg[1:]
+            position = 0
+            while position < len(cluster):
+                letter = cluster[position]
+                position += 1
+                if letter == "d":
+                    rest = cluster[position:]
+                    if rest:
+                        directory = rest
+                    else:
+                        directory = _flag_value(args, index)
+                        index += 1
+                    break
+                if letter in _UNZIP_VALUE_LETTERS:
+                    if not cluster[position:] and index < len(args):
+                        index += 1
+                    break
+            continue
+    return [directory] if directory else []
+
+
+def _flag_destination(name: str, args: Sequence[str]) -> List[str]:
+    """The paths a command writes when a flag names them instead of operands.
+
+    ``unzip -d DIR`` extracts into DIR, and ``tar`` writes the archive ``-f``
+    names when it creates one and the directory ``-C`` names when it extracts
+    one. The ``-t`` form of cp/mv/install/ln is read by
+    :func:`_target_directory`, because the names it writes are the sources'.
+    """
+    if name == "tar":
+        return _tar_destinations(args)
+    if name == "unzip":
+        return _unzip_destinations(args)
+    return []
+
+
 def _workspace_write_paths(name: str, args: Sequence[str]) -> List[str]:
     """Paths a path-mutating command writes, including flag-driven forms."""
     if name == "sort":
@@ -1110,13 +1379,37 @@ def _check_bash_workspace_write(
         if name == "sed" and _read_only_write_form(name, rest) is None:
             continue
 
+        target_directory = _target_directory(name, rest)
+        if target_directory:
+            # `-t` names the destination, so every operand is a source and the
+            # write lands at DIR/basename(src). Checking the operands instead
+            # both missed the destination and refused a source that happened to
+            # live outside the roots.
+            directory, sources = target_directory
+            if _no_static_cwd(directory, shell_cwd):
+                return _deny(f"'{name}' has no statically checkable destination path.", WORKSPACE_WRITE)
+            checks = _into_destination_paths(directory, sources)
+            if name not in _DESTINATION_ONLY_COMMANDS:
+                # `mv` removes its sources as well as writing the destination,
+                # so a source in a protected place still has to be refused.
+                checks = checks + list(sources)
+            for candidate in checks:
+                if not candidate or candidate in _NULL_SINKS:
+                    continue
+                if _is_protected(candidate, protected, shell_cwd):
+                    return _deny_protected(candidate)
+                if not _inside_roots(candidate, roots, shell_cwd):
+                    return _deny(
+                        f"'{name}' would change '{candidate}', outside the writable area "
+                        f"({_roots_hint(roots)}). Reading it is still allowed.",
+                        WORKSPACE_WRITE,
+                    )
+            continue
+
         paths = _workspace_write_paths(name, rest)
         if name == "dd":
             paths = [a.split("=", 1)[1] for a in rest if a.startswith("of=")]
-        if shell_cwd is None and any(
-            path not in _NULL_SINKS and (not os.path.isabs(path) or (os.name == "nt" and not os.path.splitdrive(path)[0]))
-            for path in paths
-        ):
+        if any(_no_static_cwd(path, shell_cwd) for path in paths):
             return _deny(f"'{name}' has no statically checkable destination path.", WORKSPACE_WRITE)
         hit = _protected_operand(name, paths, protected, shell_cwd)
         if hit:
@@ -1130,6 +1423,20 @@ def _check_bash_workspace_write(
             if not _inside_roots(path, roots, shell_cwd):
                 return _deny(
                     f"'{name}' would change '{path}', outside the writable area "
+                    f"({_roots_hint(roots)}). Reading it is still allowed.",
+                    WORKSPACE_WRITE,
+                )
+
+        for destination in _flag_destination(name, rest):
+            if not destination or destination in _NULL_SINKS:
+                continue
+            if _no_static_cwd(destination, shell_cwd):
+                return _deny(f"'{name}' has no statically checkable destination path.", WORKSPACE_WRITE)
+            if _is_protected(destination, protected, shell_cwd):
+                return _deny_protected(destination)
+            if not _inside_roots(destination, roots, shell_cwd):
+                return _deny(
+                    f"'{name}' would change '{destination}', outside the writable area "
                     f"({_roots_hint(roots)}). Reading it is still allowed.",
                     WORKSPACE_WRITE,
                 )
