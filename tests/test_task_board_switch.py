@@ -55,6 +55,8 @@ def test_task_tools_are_not_registered_without_the_feature():
     ("TaskTargetsHandler", "GET", ()),
     ("TaskSettingsHandler", "GET", ()),
     ("TaskSummaryHandler", "GET", ()),
+    ("TaskInboxHandler", "GET", ()),
+    ("TaskInboxHandler", "POST", ()),
     ("TaskDetailHandler", "GET", ("1",)),
     ("TaskActionHandler", "POST", ("1", "cancel")),
     ("ApprovalsHandler", "GET", ()),
