@@ -1,57 +1,71 @@
 ---
 title: 外部 Agent
-description: "把 Claude Code、Codex、Gemini CLI 等独立运行的编程 Agent 作为团队成员接入 CowAgent：可以被委派任务、在会话里被 @，权限由当前会话的权限模式统一把关。"
+description: "创建运行在 Claude Code、Codex、Gemini CLI 等外部引擎上的 Agent：可以直接对话、被委派任务、在会话里被 @，权限由当前会话的权限模式统一把关。"
 ---
 
-除了在 CowAgent 里创建的 Agent，团队还可以加入**外部 Agent**：在本机作为独立程序运行、支持 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 的 Agent，例如 Claude Code、Codex、Gemini CLI、OpenCode。
+创建 Agent 时，除了由 CowAgent 自己运行，还可以选择**外部 Agent** 作为引擎：在本机作为独立程序运行、支持 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 的 Agent，例如 Claude Code、Codex、Gemini CLI、OpenCode。这样的 Agent 由外部程序用它自己的模型和工具完成任务，在 CowAgent 里和其他成员一样使用：
 
-接入后，外部 Agent 和普通团队成员一样：
-
-- 可以被拉进会话，用 `@名称` 让它直接回答；
+- 可以直接和它对话，也可以把它拉进会话，用 `@名称` 让它回答；
 - 可以被其他 Agent 通过委派交付任务，它的过程（回复、工具步骤）会实时显示在会话里；
 - 在同一个会话里保留上下文，后续的追问和委派都能接着之前的工作继续。
 
-## 配置
+## 创建
 
-在 `config.json` 的 `external_agents` 中添加条目，每个条目是一个外部 Agent：
+在「智能体团队」中点击「创建智能体」，引擎选择「外部 Agent」：
+
+1. **Agent 类型**：选择 Claude Code、Codex、Gemini CLI、OpenCode，或「自定义命令」填写任意支持 ACP 的程序（例如 `goose acp`）；
+2. 点击 **检测**：CowAgent 会启动它并发送一条简短的测试消息，显示是否在线；
+   - **未安装**：点击「一键安装」通过 npm 安装对应的适配器（需要本机有 Node.js）；
+   - **未登录**：按提示在终端运行它自己的登录命令（如 `claude`、`codex login`），或在「环境变量」中填写它所需的 API Key；
+3. 按需填写工作目录、权限上限和环境变量，然后创建。
+
+外部 Agent 使用**它自己的账号**，CowAgent 不会替它登录。外部进程只会在会话第一次用到它时启动，会话被清空或闲置 30 分钟后自动停止。
+
+外部 Agent 不能作为默认 Agent，也不能单独绑定 IM 渠道，但可以作为渠道团队的成员。它的技能、知识库和核心文件由外部程序自己管理，因此这些设置不会出现在它的详情页中。
+
+## 配置项
+
+外部 Agent 和其他 Agent 一样保存在 `team.json` 中，引擎设置在 `engine` 字段里：
 
 ```json
-"external_agents": [
-  {"id": "claude", "preset": "claude-code", "cwd": "~/code/my-app"},
-  {"id": "codex", "preset": "codex", "permission_mode": "read-only"}
-]
+{
+  "id": "claude",
+  "name": "Claude Code",
+  "engine": {
+    "protocol": "acp",
+    "preset": "claude-code",
+    "cwd": "~/code/my-app",
+    "env": {"ANTHROPIC_API_KEY": "${CLAUDE_API_KEY}"}
+  }
+}
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `id` | 在团队中的标识，用于委派和 `@`。不能与已有 Agent 的 id 相同 |
+| `protocol` | 接入协议，目前为 `acp` |
 | `preset` | 内置预设：`claude-code`、`codex`、`gemini`、`opencode` |
-| `command` / `args` | 不用预设时，自行指定启动 ACP 服务的命令，例如 `"command": "goose", "args": ["acp"]` |
-| `name` / `description` | 显示名称与职责说明，预设已提供默认值 |
-| `cwd` | 工作目录。不填时使用会话绑定的项目目录，否则使用工作空间下的 `external/<id>` |
+| `command` / `args` | 不用预设时，自行指定启动 ACP 服务的命令，例如 `"command": ["goose", "acp"]` |
+| `cwd` | 工作目录。不填时使用会话绑定的项目目录，否则使用该 Agent 的工作空间 |
 | `permission_mode` | 该 Agent 的权限上限：`read-only`、`workspace-write`（默认）、`full-access` |
 | `timeout_seconds` | 单次任务的超时时间，不填则沿用委派的超时设置 |
-| `env` | 额外传给该进程的环境变量。值写成 `${变量名}` 时从 `~/.cow/.env` 或系统环境变量中读取，密钥无需明文写进配置 |
+| `env` | 额外传给该进程的环境变量。值写成 `${变量名}` 时从 `~/.cow/.env` 或系统环境变量中读取，密钥无需明文保存 |
 | `mode` | 手动指定 Agent 自身的会话模式 id，一般不需要 |
 | `writable` | 沙箱开启时，额外允许该进程写入的路径 |
-| `enabled` | 设为 `false` 可临时停用 |
 
-预设会优先使用已安装的适配器（如 `claude-agent-acp`、`codex-acp`），未安装时通过 `npx` 自动获取，因此需要本机有 Node.js。外部 Agent 使用**它自己的账号**：请先用它自己的命令行完成登录，或者在 `env` 中填写它所需的 API Key。
-
-修改配置后重启 CowAgent，在会话的成员菜单里就能看到这些外部 Agent，把它们邀请进会话即可开始协作。外部进程只会在会话第一次用到它时启动，会话被清空或闲置 30 分钟后自动停止。
+预设会优先使用已安装的适配器（如 `claude-agent-acp`、`codex-acp`），未安装时通过 `npx` 在首次使用时自动获取。
 
 ## 权限
 
 外部 Agent 修改文件或执行命令前会先请求许可，CowAgent 用与内置工具相同的规则来回答：
 
-- 实际生效的模式取「该 Agent 的 `permission_mode`」和「发起委派的会话模式」中更严格的一个；
+- 实际生效的模式取「该 Agent 的权限上限」和「当前会话的权限模式」中更严格的一个；
 - `workspace-write` 下只允许在工作目录内写入，配置文件、凭证等受保护文件始终拒绝；
 - `read-only` 下只允许读取和只读命令；
 - 无法判断的请求（没有给出路径、切换模式等）只在 `full-access` 下放行；
 - 每次放行只对当次操作有效，不会选择「始终允许」。
 
-被拒绝的操作会附在结果里返回给发起方。为保证请求能到达 CowAgent，启动时会把 Agent 切换到「需要询问」的会话模式（例如 Claude Code 的 `default`），无法切换时会拒绝启动。
+被拒绝的操作会附在结果里返回。为保证请求能到达 CowAgent，启动时会把 Agent 切换到「需要询问」的会话模式（例如 Claude Code 的 `default`），无法切换时会拒绝启动。
 
 开启 `agent_security.sandbox` 后，外部进程还会运行在系统沙箱中：只能写入工作目录和它自己的状态目录（如 `~/.claude`）。外部 Agent 需要访问自己的模型服务，因此不受 `sandbox_network` 限制。
 
-CowAgent 自己的凭证（`~/.cow/.env` 中的变量、配置中的 API Key）不会传给外部进程。
+CowAgent 自己的凭证（`~/.cow/.env` 中的变量、配置中的 API Key）不会传给外部进程，除非在 `env` 中通过 `${变量名}` 显式引用。控制台中显示的环境变量值会打码。
