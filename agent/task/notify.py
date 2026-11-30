@@ -1,0 +1,210 @@
+"""Notices about tasks and approvals: fixed text templates and their delivery.
+
+Notices are built from fixed templates around what the task wrote. Each one
+goes to the task's origin channel (filtered by the task's notify level) and,
+when one is configured, to a webhook. A channel that can show buttons gets an
+approval as an interactive card instead of the reply-command text. The Web
+console reads pending approvals straight from the store, so it needs nothing
+from this module.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any, Dict, Optional
+
+from common import i18n
+from common.log import logger
+
+from agent.task import store as st
+
+EVENT_APPROVAL_PENDING = "approval_pending"
+EVENT_TASK_DONE = "task_done"
+EVENT_TASK_FAILED = "task_failed"
+
+_ACTION_EVENTS = (EVENT_APPROVAL_PENDING, EVENT_TASK_FAILED)
+
+SUMMARY_LIMIT = 200
+DETAILS_LIMIT = 2500
+
+TASK_LINK_PREFIX = "#task-"
+# Channels that hand the text of a quoted message to the agent along with the
+# reply, so quoting a notice can address its task.
+QUOTE_REPLY_CHANNELS = ("weixin", "feishu")
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def action_summary(tool_name: str, tool_args: Any) -> str:
+    """One line saying what a tool call does."""
+    args = tool_args if isinstance(tool_args, dict) else {}
+    if tool_name == "bash" and args.get("command"):
+        body = str(args["command"])
+    elif tool_name in ("write", "edit") and args.get("path"):
+        body = str(args["path"])
+    else:
+        try:
+            body = json.dumps(args, ensure_ascii=False)
+        except Exception:
+            body = str(args)
+    return _clip(f"{tool_name}  {body}", SUMMARY_LIMIT)
+
+
+def _task_ref(task: Optional[dict]) -> str:
+    if not task:
+        return ""
+    title = task.get("title") or ""
+    return i18n.t(f"任务 #{task['id']}「{title}」", f"Task #{task['id']} \"{title}\"")
+
+
+def approval_card(approval: dict, task: Optional[dict] = None) -> str:
+    aid = approval["id"]
+    label = approval.get("label") or ""
+    ref = _task_ref(task)
+    reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
+                   f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
+    head = i18n.t(f"【待审批 #{aid}】{ref}请你确认：{label}",
+                  f"[Approval #{aid}] {ref} asks you: {label}")
+    details = str(approval.get("summary") or "").strip()
+    if len(details) > DETAILS_LIMIT:
+        details = details[:DETAILS_LIMIT].rstrip() + "…"
+    return "\n\n".join(p for p in (head, details, reply) if p)
+
+
+def task_link(task: dict) -> str:
+    """A Markdown link the Web console opens as the task's detail view."""
+    title = (task.get("title") or "").replace("[", "(").replace("]", ")")
+    return f"[#{task['id']} {title}]({TASK_LINK_PREFIX}{task['id']})"
+
+
+def done_heading(task_id: int, title: str, link: bool = False) -> str:
+    """The first line of a finished task's result. A reply quoting it names the
+    task by these words (see the ``task`` tool), so they must stay as they are."""
+    ref = i18n.t(f"任务 #{task_id}", f"Task #{task_id}")
+    if link:
+        ref = f"[{ref}]({TASK_LINK_PREFIX}{task_id})"
+    return i18n.t(f"【{ref} 已完成】{title or ''}", f"[{ref} done] {title or ''}")
+
+
+def done_text(task: dict, result: str, quote_hint: bool = False) -> str:
+    text = done_heading(task["id"], task.get("title") or "")
+    if result:
+        text = f"{text}\n\n{result}"
+    if quote_hint:
+        text += "\n\n" + i18n.t("（引用这条消息回复，可以让任务接着改）",
+                                "(Quote this message in a reply to have the task carry on)")
+    return text
+
+
+def failed_text(task: dict, error: str, quote_hint: bool = False) -> str:
+    lines = [
+        i18n.t(f"【任务 #{task['id']} 执行失败】{task.get('title') or ''}",
+               f"[Task #{task['id']} failed] {task.get('title') or ''}"),
+        i18n.t(f"原因：{_clip(error, SUMMARY_LIMIT)}", f"Reason: {_clip(error, SUMMARY_LIMIT)}"),
+    ]
+    if quote_hint:
+        lines.append(i18n.t("（引用这条消息回复补充信息，任务会接着处理）",
+                            "(Quote this message in a reply with more to go on, and the task carries on)"))
+    return "\n".join(lines)
+
+
+def can_quote_reply(task: Optional[dict]) -> bool:
+    """Whether quoting this task's notice in its conversation reaches the task:
+    the channel hands the quoted text to the agent, which passes the reply on,
+    and the task delivers its next result there (a scheduled run's follow-up
+    stays on the board)."""
+    task = task or {}
+    return (task.get("source") != st.SOURCE_SCHEDULE
+            and (task.get("origin") or {}).get("channel_type") in QUOTE_REPLY_CHANNELS)
+
+
+def _allowed(event: str, task: Optional[dict]) -> bool:
+    level = (task or {}).get("notify_level") or "all"
+    if level == "silent":
+        return False
+    if level == "action_only":
+        return event in _ACTION_EVENTS
+    return True
+
+
+def _post_webhook(payload: Dict[str, Any]) -> None:
+    from agent.task.settings import task_settings
+
+    url = task_settings().get("notify_webhook")
+    if not url:
+        return
+
+    def _send():
+        try:
+            import requests
+
+            resp = requests.post(url, json=payload, timeout=10)
+            if resp.status_code >= 400:
+                logger.warning(f"[Task] Webhook answered {resp.status_code} for {payload.get('event')}")
+        except Exception as e:
+            logger.warning(f"[Task] Webhook delivery failed: {e}")
+
+    threading.Thread(target=_send, daemon=True, name="task-webhook").start()
+
+
+def _emit(event: str, text: str, task: Optional[dict] = None,
+          approval: Optional[dict] = None, origin: Optional[dict] = None,
+          push_origin: bool = True) -> None:
+    from agent.task.origin import send_text_to_origin
+
+    if not _allowed(event, task):
+        return
+    target = origin if origin is not None else (task or {}).get("origin") or {}
+    # The Web console surfaces approvals in its own inbox; pushing the card
+    # into the chat as well would put a reply-command into a page with buttons.
+    if push_origin and target.get("channel_type") not in ("", "web", "task"):
+        send_text_to_origin(target, text)
+    payload = {
+        "event": event,
+        "task_id": (task or {}).get("id"),
+        "approval_id": (approval or {}).get("id"),
+        "title": (task or {}).get("title") or (approval or {}).get("label") or "",
+        "text": text,
+    }
+    _post_webhook(payload)
+
+
+def _send_approval_card(origin: dict, approval: dict, task: Optional[dict]) -> bool:
+    """Show the approval with buttons, on a channel that can. Never raises."""
+    from agent.task.origin import is_deliverable
+
+    if not is_deliverable(origin) or origin.get("channel_type") in ("web", "task"):
+        return False
+    try:
+        from agent.tools.scheduler.integration import _resolve_delivery_channel
+
+        channel = _resolve_delivery_channel(
+            origin.get("channel_type"), origin.get("instance_id") or "", origin.get("receiver") or ""
+        )
+        sender = getattr(channel, "send_approval_card", None)
+        return bool(sender and sender(approval, task, origin))
+    except Exception as e:
+        logger.warning(f"[Task] Approval card for #{approval.get('id')} failed, sending text: {e}")
+        return False
+
+
+def notify_approval_pending(approval: dict, task: Optional[dict] = None) -> None:
+    origin = approval.get("origin") or (task or {}).get("origin") or {}
+    if not _allowed(EVENT_APPROVAL_PENDING, task):
+        return
+    carded = _send_approval_card(origin, approval, task)
+    _emit(EVENT_APPROVAL_PENDING, approval_card(approval, task), task, approval, origin,
+          push_origin=not carded)
+
+
+def notify_task_failed(task: dict, error: str) -> None:
+    _emit(EVENT_TASK_FAILED, failed_text(task, error, quote_hint=can_quote_reply(task)), task)
+
+
+def notify_task_done(task: dict, result: str) -> None:
+    """Webhook only: the result itself is delivered by the runner."""
+    _emit(EVENT_TASK_DONE, done_text(task, result), task, push_origin=False)

@@ -1,0 +1,116 @@
+---
+title: Introduction
+description: "CowAgent is your own open-source personal AI agent: it plans tasks, uses tools, skills and MCP, and gets to know you through long-term memory, a knowledge base and self-evolution, across models, channels and agent teams."
+---
+
+<div align="center">
+  <img src="https://cdn.link-ai.tech/doc/78c5dd674e2c828642ecc0406669fed7.png" alt="CowAgent" width="400px"/>
+</div>
+
+**CowAgent** is your own open-source personal AI agent. It plans tasks proactively, uses tools, skills and MCP, and gets to know you over time through long-term memory, a knowledge base and self-evolution.
+
+CowAgent is multi-model, multi-channel and multi-agent. Plug in any major LLM provider, assemble a team of agents, and reach it from the Web and major IM platforms, running 24/7 on your computer or server. It's a ready-to-use assistant and an open, extensible Agent Harness.
+
+<Frame>
+  <video controls preload="metadata" playsInline className="w-full rounded-xl" src="https://cdn.cowagent.ai/desktop/video/cow-demo-en-v1.mp4" />
+</Frame>
+
+<CardGroup cols={2}>
+  <Card title="GitHub" icon="github" href="https://github.com/zhayujie/CowAgent">
+    Open-source repository — Star and contribute
+  </Card>
+  <Card title="Try Online" icon="cloud" href="https://cloud.cowagent.ai/?utm_source=docs">
+    Dedicated cloud instance with built-in models — no setup
+  </Card>
+</CardGroup>
+
+## Core Capabilities
+
+<CardGroup cols={2}>
+  <Card title="Autonomous Task Planning" icon="brain" href="/intro/architecture">
+    Decomposes complex tasks and executes them step by step, looping over tools and skills until the goal is reached.
+  </Card>
+  <Card title="Long-term Memory" icon="database" href="/memory/index">
+    Three-tier architecture (context → daily → core), automatic Deep Dream distillation, hybrid keyword + vector retrieval.
+  </Card>
+  <Card title="Personal Knowledge Base" icon="book" href="/knowledge/index">
+    Auto-curates structured knowledge into a Markdown wiki, builds an evolving knowledge graph with visual browsing.
+  </Card>
+  <Card title="Self-Evolution" icon="seedling" href="/memory/self-evolution">
+    Reviews conversations automatically to improve skills, follow up on unfinished tasks, and consolidate memory and knowledge, growing through everyday use.
+  </Card>
+  <Card title="Skills System" icon="puzzle-piece" href="/skills/index">
+    A complete skill creation and execution engine. Install from Skill Hub or generate custom skills via natural-language conversation.
+  </Card>
+  <Card title="Tool System" icon="wrench" href="/tools/index">
+    Built-in file I/O, terminal, browser, scheduler, memory retrieval, web search, and more — with native MCP integration.
+  </Card>
+  <Card title="Command System" icon="terminal" href="/cli/index">
+    Terminal CLI and in-chat commands for process management, skill installation, configuration, and context inspection.
+  </Card>
+  <Card title="Pluggable Models" icon="microchip" href="/models/index">
+    Claude, GPT, Gemini, DeepSeek, Qwen, GLM, Kimi, MiniMax, Doubao, and more — swap providers from the Web console with one click, or cover every capability with one key from the CowAgent model service.
+  </Card>
+  <Card title="Multi-channel Integration" icon="server" href="/channels/index">
+    A single Agent simultaneously serves Web, WeChat, Feishu, DingTalk, WeCom, QQ, and Official Accounts.
+  </Card>
+  <Card title="Multi-Agent Teams" icon="users" href="/multi-agent/team">
+    Create multiple Agents with distinct roles to form a team, with group-chat collaboration, task delegation, and sub-Agents — usable in the Web console, desktop client, and channel integrations.
+  </Card>
+</CardGroup>
+
+## Quick Start
+
+Run one of the commands below to install, configure, and start CowAgent in a single step:
+
+<Tabs>
+  <Tab title="Linux / macOS">
+    ```bash
+    bash <(curl -fsSL https://cdn.link-ai.tech/code/cow/run.sh)
+    ```
+  </Tab>
+  <Tab title="Windows (PowerShell)">
+    ```powershell
+    irm https://cdn.link-ai.tech/code/cow/run.ps1 | iex
+    ```
+  </Tab>
+  <Tab title="Docker">
+    ```bash
+    curl -O https://cdn.link-ai.tech/code/cow/docker-compose.yml
+    docker compose up -d
+    ```
+  </Tab>
+</Tabs>
+
+Once started, open `http://localhost:9899` to access the **Web console** — the unified place to chat, configure providers, connect channels, and install skills.
+
+You can also use the desktop client (macOS / Windows), which bundles the Agent runtime: [download it](https://cowagent.ai/download/) and it's ready to use.
+
+On your phone, use the CowAgent app (iOS / Android / HarmonyOS, public beta) to run the Agent directly on the phone, or scan a code to connect to CowAgent on a computer or server. See [Mobile App](/guide/mobile).
+
+If you'd rather not deploy anything or collect model keys, [try it online](https://cloud.cowagent.ai/?utm_source=docs): a dedicated instance in your browser with built-in models, online 24/7. See [CowAgent Cloud](/guide/cloud) for details.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/guide">
+    Choose the way that suits you
+  </Card>
+  <Card title="Architecture" icon="sitemap" href="/intro/architecture">
+    CowAgent system architecture
+  </Card>
+</CardGroup>
+
+## Disclaimer
+
+1. This project is licensed under the [MIT License](https://github.com/zhayujie/CowAgent/blob/master/LICENSE) and is intended for technical research and learning. You are responsible for complying with applicable laws and regulations in your jurisdiction; the maintainers assume no liability for any consequences arising from use of this project.
+2. **Cost & safety:** Agent mode consumes substantially more tokens than plain chat — pick models that balance quality and cost. The Agent has access to your local operating system; deploy only in trusted environments.
+3. CowAgent is a pure open-source project and does not participate in, authorize, or issue any cryptocurrency.
+
+## Community
+
+<Card title="Join our Discord" icon="discord" href="https://discord.gg/9U8eA8v9TR">
+  Ask questions, share skills, and follow development
+</Card>
+
+Or scan the WeChat QR code to join the open-source community group:
+
+<img width="140" src="https://img-1317903499.cos.ap-guangzhou.myqcloud.com/docs/open-community.png" />
