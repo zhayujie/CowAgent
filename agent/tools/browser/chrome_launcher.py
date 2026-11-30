@@ -103,6 +103,14 @@ class ChromeLauncher:
             return f'"{pid}"' in result.stdout
         try:
             os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # EPERM: the pid exists, we just may not signal it - a Chrome
+            # started by another user or an elevated one. Counting it as dead
+            # would report a kill we never performed and let the caller clear
+            # locks that are still held.
+            return True
         except OSError:
             return False
         try:
@@ -265,26 +273,49 @@ class ChromeLauncher:
         except Exception:
             return False
 
-    def _terminate_pid(self, pid: int):
-        """Stop a Chrome we cannot adopt, so the profile can be reused."""
+    def _wait_gone(self, pid: int, seconds: float) -> bool:
+        """Poll until the pid is gone, or the deadline passes."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if not self._pid_alive(pid):
+                return True
+            time.sleep(0.2)
+        return not self._pid_alive(pid)
+
+    def _terminate_pid(self, pid: int) -> bool:
+        """Stop a Chrome we cannot adopt; True once the pid is gone.
+
+        The POSIX caller clears the profile's singleton locks on the strength of
+        this answer -- ``_clear_stale_singleton_locks`` says "Only call this once
+        the owner is known to be gone" -- so both branches have to report, and
+        both have to wait. Windows does not use those ``Singleton*`` files (it
+        uses ``lockfile``, see ``_windows_profile_in_use``), so there the point
+        is just waiting for the kill to land: ``taskkill`` used to be fired once
+        with its exit status ignored, which made an "Access is denied" (a Chrome
+        another user started) indistinguishable from a successful kill, and the
+        spawn that followed then failed the readiness wait.
+        """
         if not self._pid_alive(pid):
-            return
+            return True
         logger.info(f"[Browser] stopping orphaned Chrome (pid {pid}) on our profile")
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
-                           capture_output=True, timeout=10)
-            return
+            try:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                               capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError) as e:
+                logger.warning(f"[Browser] taskkill failed for pid {pid}: {e}")
+            return self._wait_gone(pid, 8)
         import signal
-        for sig in (signal.SIGTERM, signal.SIGKILL):
+        for sig, deadline in ((signal.SIGTERM, 8), (signal.SIGKILL, 3)):
             try:
                 os.kill(pid, sig)
             except OSError:
-                return
-            deadline = time.time() + (8 if sig == signal.SIGTERM else 3)
-            while time.time() < deadline:
-                if not self._pid_alive(pid):
-                    return
-                time.sleep(0.2)
+                # ESRCH: already gone. EPERM: not ours to signal, so it is
+                # still running -- do not report a kill we did not perform.
+                return not self._pid_alive(pid)
+            if self._wait_gone(pid, deadline):
+                return True
+        return not self._pid_alive(pid)
 
     def launch(self, ready_timeout: float = 25.0, adopt: bool = True) -> str:
         """Spawn Chrome and block until its CDP endpoint answers.
@@ -310,10 +341,20 @@ class ChromeLauncher:
                     self._port = port
                     self._adopted_pid = pid
                     return self.endpoint
-        for pid, _ in occupants:
-            self._terminate_pid(pid)
-
-        self._clear_stale_singleton_locks()
+        survivors = [pid for pid, _ in occupants if not self._terminate_pid(pid)]
+        if survivors:
+            # `_clear_stale_singleton_locks` says its locks may only go once the
+            # owner is known to be gone, and deleting a live one puts two
+            # Chromes on one profile. The spawn below still runs: if the
+            # survivor really holds the profile it fails the readiness wait,
+            # which is what happened before this check existed.
+            logger.warning(
+                f"[Browser] Chrome (pid {', '.join(str(p) for p in survivors)}) is "
+                f"still holding the profile at {self._user_data_dir}; leaving its "
+                f"singleton locks alone"
+            )
+        else:
+            self._clear_stale_singleton_locks()
         self._spawn_and_wait(ready_timeout)
         return self.endpoint
 
