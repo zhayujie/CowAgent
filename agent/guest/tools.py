@@ -76,12 +76,62 @@ class GuestTool(BaseTool):
             args[key] = self.guard.resolve(str(value), write=self.write)
         return args
 
-    def _check_quota(self, args: Dict[str, Any]) -> Optional[str]:
-        if not self.write or not self.max_work_bytes:
+    _QUOTA_ERROR = "Error: this conversation's storage is full; no more files can be written."
+
+    def _quota_applies(self) -> bool:
+        return bool(self.write and self.max_work_bytes)
+
+    def _snapshot(self, path: str) -> Dict[str, Any]:
+        """What ``path`` holds before the call, so an over-quota change can be undone.
+
+        ``bytes`` is None when the file did not exist; ``dirs`` lists the missing
+        parent directories the inner tool may create. ``ok`` is False when an
+        existing file could not be read, so it could not be restored.
+        """
+        snap: Dict[str, Any] = {"path": path, "bytes": None, "dirs": [], "ok": True}
+        if not path:
+            return snap
+        if os.path.lexists(path):
+            try:
+                with open(path, "rb") as f:
+                    snap["bytes"] = f.read()
+            except OSError:
+                snap["ok"] = False
+            return snap
+        parent = os.path.dirname(path)
+        while parent and not os.path.exists(parent):
+            snap["dirs"].append(parent)
+            next_parent = os.path.dirname(parent)
+            if next_parent == parent:
+                break
+            parent = next_parent
+        return snap
+
+    def _restore(self, snap: Dict[str, Any]) -> None:
+        path = snap["path"]
+        try:
+            if snap["bytes"] is None:
+                if os.path.lexists(path):
+                    os.remove(path)
+                for directory in snap["dirs"]:
+                    try:
+                        os.rmdir(directory)
+                    except OSError:
+                        break
+            else:
+                with open(path, "wb") as f:
+                    f.write(snap["bytes"])
+        except OSError as e:
+            logger.warning(f"[GuestShare] Could not undo an over-quota {self.name} of {path}: {e}")
+
+    def _precheck_quota(self, args: Dict[str, Any], snap: Dict[str, Any]) -> Optional[str]:
+        # Only used when the target could not be snapshotted: without a way to
+        # undo the change, fall back to counting the whole new text.
+        if snap["ok"]:
             return None
         incoming = len(str(args.get("content") or args.get("newText") or "").encode("utf-8"))
         if self.guard.work_usage_bytes() + incoming > self.max_work_bytes:
-            return "Error: this conversation's storage is full; no more files can be written."
+            return self._QUOTA_ERROR
         return None
 
     def _rewrite(self, value: Any) -> Any:
@@ -98,9 +148,16 @@ class GuestTool(BaseTool):
             args = self._map_args(params)
         except GuestPathError as e:
             return ToolResult.fail(f"Error: {e}")
-        quota_error = self._check_quota(args)
-        if quota_error:
-            return ToolResult.fail(quota_error)
+        snap = None
+        if self._quota_applies():
+            # Run the change for real and measure it: the inner tool's matching
+            # (BOM, line endings, `12|` gutters, fuzzy matches) can't be
+            # predicted exactly from the arguments.
+            snap = self._snapshot(str(args.get("path") or ""))
+            quota_error = self._precheck_quota(args, snap)
+            if quota_error:
+                return ToolResult.fail(quota_error)
+            usage_before = self.guard.work_usage_bytes()
         self._forward_call_state()
         try:
             result = self.inner.execute_tool(args)
@@ -108,6 +165,11 @@ class GuestTool(BaseTool):
             for attr in _CALL_ATTRS:
                 if attr != "model":
                     setattr(self.inner, attr, None)
+        if snap is not None and snap["ok"]:
+            usage_after = self.guard.work_usage_bytes()
+            if usage_after > self.max_work_bytes and usage_after > usage_before:
+                self._restore(snap)
+                return ToolResult.fail(self._QUOTA_ERROR)
         return ToolResult(
             status=result.status,
             result=self._rewrite(result.result),
