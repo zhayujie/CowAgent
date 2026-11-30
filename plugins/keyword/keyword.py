@@ -10,6 +10,7 @@ import plugins
 from bridge.context import ContextType
 from bridge.reply import Reply, ReplyType
 from common import state_dir
+from common.atomic_write import write_json_atomic
 from common.log import logger
 from plugins import *
 
@@ -38,6 +39,31 @@ class Keyword(Plugin):
                 logger.debug(f"[keyword] loading config file: {config_path}")
                 with open(config_path, "r", encoding="utf-8-sig") as f:
                     conf = json.load(f)
+            # A config.json that exists but is empty or partial used to reach
+            # conf["keyword"] as {} and raise KeyError. `activate_plugins` answers
+            # a plugin that fails to initialise by disabling it and *persisting*
+            # enabled=false, so keyword replies stayed off across restarts even
+            # after the file was put right. Fill in the documented default and
+            # write the repaired config out instead. `self.keyword` is indexed
+            # and `content in self.keyword` is asked of it, so a non-mapping
+            # there is as broken as a missing one.
+            repaired = not isinstance(conf, dict)
+            if repaired:
+                conf = {}
+            if not isinstance(conf.get("keyword"), dict):
+                conf["keyword"] = {}
+                repaired = True
+            if repaired:
+                try:
+                    write_json_atomic(config_path, conf)
+                except OSError as e:
+                    # Repairing the file on disk is a convenience; the default
+                    # above is enough to run. Raising here would reach
+                    # activate_plugins, which persists enabled=false — the very
+                    # outcome this fallback exists to avoid — so a plugin
+                    # directory that is read-only (packaged builds) or a full
+                    # disk must not take the plugin down.
+                    logger.warning(f"[keyword] cannot write {config_path}: {e}")
             # 加载关键词
             self.keyword = conf["keyword"]
 
