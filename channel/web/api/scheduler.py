@@ -164,6 +164,7 @@ class SchedulerRunsHandler:
                     run["instance_id"] = extras.get("instance_id", "")
                     run["trigger"] = extras.get("trigger", "")
                     run["output_preview"] = extras.get("output_preview", "")
+                    run["background_task_id"] = extras.get("background_task_id")
                 return runs
 
             runs = read()

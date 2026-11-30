@@ -67,6 +67,44 @@ function isSchedulerRequest(requestId) {
     return typeof requestId === 'string' && requestId.startsWith('scheduler_');
 }
 
+// Scheduled replies a background task pushed into a chat, until matched with
+// their bubble on screen. The bubble (chat poll) and the run (runs poll) come
+// in either order, so each side tries the match; entries expire after minutes.
+const recentTaskRuns = [];
+const TASK_RUN_MATCH_MS = 5 * 60 * 1000;
+
+function taskRunKey(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+
+function rememberTaskRun(run) {
+    const key = taskRunKey(run.output_preview);
+    if (!run.background_task_id || !run.session_id || !key) return;
+    recentTaskRuns.push({ sid: run.session_id, taskId: run.background_task_id, key, at: Date.now() });
+    linkTaskPushBubbles();
+}
+
+// Also called once a pushed bubble lands (see startPolling).
+function linkTaskPushBubbles() {
+    const now = Date.now();
+    while (recentTaskRuns.length && now - recentTaskRuns[0].at > TASK_RUN_MATCH_MS) recentTaskRuns.shift();
+    if (!recentTaskRuns.length || typeof messagesDiv === 'undefined' || !messagesDiv) return;
+    const bubbles = [...messagesDiv.querySelectorAll('.bot-message-group[data-request-id^="task_push_"]')]
+        .filter(el => !el.querySelector('.msg-task-link'));
+    for (let i = recentTaskRuns.length - 1; i >= 0; i -= 1) {
+        const run = recentTaskRuns[i];
+        if (run.sid !== sessionId) continue;
+        const bubble = bubbles.find(el => {
+            const answer = el.querySelector('.answer-content');
+            return answer && taskRunKey(answer.dataset.rawMd) === run.key;
+        });
+        if (!bubble) continue;
+        attachMsgTaskLink(bubble, run.taskId);
+        bubbles.splice(bubbles.indexOf(bubble), 1);
+        recentTaskRuns.splice(i, 1);
+    }
+}
+
 function maybeNotifyScheduledRun(run) {
     // Only client-delivered tasks: WeChat/Feishu etc. already push into the IM
     // app, so re-notifying in the console would be noise.
@@ -74,6 +112,7 @@ function maybeNotifyScheduledRun(run) {
     if (channel && channel !== 'web') return;
     // Skip failed runs — nothing was delivered to the session to jump to.
     if (run.status && run.status !== 'done') return;
+    rememberTaskRun(run);
     const sid = run.session_id;
     if (!sid) return;
     markSessionUnread(sid, run.agent_id || '');
