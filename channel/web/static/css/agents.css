@@ -405,6 +405,37 @@
 .agent-btn-danger { color: #ef4444; background: transparent; }
 .agent-btn-danger:hover { color: #dc2626; }
 
+/* An Agent on an external engine: the program it runs on and whether it answers. */
+.agent-engine-panel {
+    border: 1px solid rgb(var(--cw-slate-200)); border-radius: 12px;
+    padding: 12px 14px 2px; margin-bottom: 14px; background: rgb(var(--cw-slate-50) / .6);
+}
+.dark .agent-engine-panel { border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.03); }
+.agent-engine-status-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.agent-engine-status-text { font-size: 12.5px; color: rgb(var(--cw-slate-600)); min-width: 0; flex: 1 1 auto; }
+.dark .agent-engine-status-text { color: rgb(var(--cw-slate-300)); }
+.agent-engine-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.agent-engine-actions .agent-btn { height: 28px; }
+.agent-engine-status-extra {
+    font-size: 11.5px; color: rgb(var(--cw-slate-500)); margin-top: 4px;
+    white-space: pre-wrap; word-break: break-word;
+}
+.agent-engine-dot {
+    width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0;
+    background: rgb(var(--cw-slate-300));
+}
+.agent-engine-dot.ok { background: #22c55e; }
+.agent-engine-dot.warn { background: #f59e0b; }
+.agent-engine-dot.bad { background: #ef4444; }
+.agent-engine-spin { font-size: 11px; color: rgb(var(--cw-slate-400)); flex-shrink: 0; }
+.agent-engine-tag {
+    display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; vertical-align: 1px;
+    font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 6px;
+    background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-500));
+}
+.dark .agent-engine-tag { background: rgba(255,255,255,.06); color: rgb(var(--cw-slate-400)); }
+.agent-engine-tag .agent-engine-dot { width: 6px; height: 6px; }
+
 .composer-identity-row { display: flex; align-items: flex-start; gap: 10px; }
 /* The identity chip lives in the toolbar's right group now, so it centers with
    the other chips instead of hanging from the top of the card. */
