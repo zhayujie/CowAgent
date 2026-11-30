@@ -69,11 +69,11 @@ Agent 使用浏览器的典型流程：
 | 操作 | 说明 | 关键参数 |
 | --- | --- | --- |
 | `navigate` | 打开 URL | `url` |
-| `snapshot` | 获取页面结构化文本（主要方式） | `selector`（可选） |
+| `snapshot` | 获取页面结构化文本（主要方式），包含 Shadow DOM 和同源 iframe 中的元素 | `selector`（可选） |
 | `click` | 点击元素，或按截图坐标点击 | `ref` 或 `selector`；或 `x`、`y`（CSS 像素） |
 | `fill` | 填入文本 | `ref` 或 `selector`，`text` |
 | `select` | 下拉选择 | `ref` 或 `selector`，`value` |
-| `scroll` | 滚动页面 | `direction`（up/down/left/right） |
+| `scroll` | 滚动屏幕中间的区域，或指定的列表、面板，并返回实际滚动的位置 | `direction`（up/down/left/right），`amount`，`ref` 或 `selector`（可选） |
 | `screenshot` | 截图保存到工作区，按 CSS 像素输出并返回视口尺寸，可直接用于坐标点击 | `full_page` |
 | `wait` | 等待文字、元素或超时，返回当前页面标题和地址 | `text` 或 `selector`，`timeout` |
 | `press` | 按键（Enter、Tab 等） | `key` |
