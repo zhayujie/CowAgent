@@ -244,7 +244,10 @@ def sync_tools_into_agent(agent) -> None:
             current = {t.name for t in tools if getattr(t, "_plugin_id", None)}
         else:
             return
-        wanted = set(host.tools)
+        from agent.tools.tool_manager import tool_allowlist
+
+        allowlist = tool_allowlist(agent)
+        wanted = {n for n in host.tools if allowlist is None or n in allowlist}
         if current == wanted:
             return
         added = [_plugin_tool(n, host.tools[n], host.tool_owner.get(n, "")) for n in wanted - current]
