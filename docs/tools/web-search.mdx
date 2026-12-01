@@ -6,8 +6,10 @@ description: "The web_search tool finds real-time information, news and research
 Search the internet for real-time information, news, research, and more. Supports eighteen backends: Bocha, ERNIE, GLM, CowAgent, LinkAI, DeepSeek, AnySearch, Serply, Tavily, Outcrawl, Firecrawl, Context.dev, SpecStream, Olostep, SearchApi, SearXNG, Keenable, and SerpApi. Keenable also has a keyless anonymous mode that you turn on explicitly; each backend is used once its credentials (or that opt-in) are configured.
 
 <Tip>
-  It is recommended to configure providers and routing strategy visually from the "Model Management → Search" panel in the [Web console](/channels/web), without manually editing the configuration file.
+  Open **Model Management → Web Search** in the web console, desktop app, or mobile app to manage accounts and routing.
 </Tip>
+
+Use **Add account** to add multiple API keys for the same provider. Each account has its own name and settings. Leave the name blank to have CowAgent assign a numbered name. For example, create separate Tavily accounts with `basic` and `advanced` search depth. In automatic mode, an exhausted quota or rate limit can trigger another enabled account from the same provider. Pin an account to use its key and settings for every search.
 
 ## Providers
 
@@ -38,7 +40,7 @@ Search and Extract send `api_key` in the request URL. HTTP client and proxy logs
 
 Context.dev requests query-relevant Highlights for snippets, marks unavailable Highlights as search descriptions, and rejects incomplete responses. It ignores `freshness` and `summary`. Calls consume the connected account's credits.
 
-Bocha, Serply, and Tavily require dedicated keys; Zhipu, ERNIE, CowAgent, LinkAI, and DeepSeek reuse the corresponding model's API key — configuring the model automatically grants search capability. SearXNG is self-hosted and only requires an instance URL. AnySearch is opt-in for keyless use: set `tools.web_search.anysearch_anonymous` to `true` (or save it with an empty key in the console's Search panel) to call it anonymously; configuring `tools.web_search.anysearch_api_key` (falling back to the `ANYSEARCH_API_KEY` environment variable when unset) needs no opt-in, and quota and permissions follow the AnySearch server. Keenable is opt-in: set `tools.web_search.keenable_anonymous` to `true` (or save it with an empty key in the console's Search panel) and it calls a public endpoint with per-IP rate limits (10 requests/s, 1000/hour); an optional `keenable_api_key` (or `KEENABLE_API_KEY`) lifts them and needs no opt-in.
+Bocha, Serply, and Tavily require dedicated keys; Zhipu, ERNIE, CowAgent, LinkAI, and DeepSeek reuse the corresponding model's API key — configuring the model automatically grants search capability. SearXNG is self-hosted and only requires an instance URL. AnySearch is opt-in for keyless use: set `tools.web_search.anysearch_anonymous` to `true` (or enable anonymous mode in the account editor) to call it anonymously; configuring `tools.web_search.anysearch_api_key` (falling back to the `ANYSEARCH_API_KEY` environment variable when unset) needs no opt-in, and quota and permissions follow the AnySearch server. Keenable is opt-in: set `tools.web_search.keenable_anonymous` to `true` (or enable anonymous mode in the account editor) and it calls a public endpoint with per-IP rate limits (10 requests/s, 1000/hour); an optional `keenable_api_key` (or `KEENABLE_API_KEY`) lifts them and needs no opt-in.
 
 ## Routing Strategy
 

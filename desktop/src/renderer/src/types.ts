@@ -796,6 +796,37 @@ export interface SearchProviderMeta {
   url_masked?: string
   // DeepSeek only: the model vendor's base URL, edited together with its key.
   api_base?: string
+  vendor?: string
+  fields?: WebProviderField[]
+  options?: Record<string, WebProviderValue>
+  custom_account?: boolean
+  disabled?: boolean
+  needs_key?: boolean
+  allows_anonymous?: boolean
+  allows_api_base?: boolean
+}
+
+export type WebProviderValue = string | boolean | number | string[]
+export interface WebProviderField {
+  key: string
+  label: LocalizedLabel
+  type: 'text' | 'list' | 'select' | 'boolean' | 'integer'
+  choices?: string[]
+  choice_labels?: Record<string, LocalizedLabel>
+  min?: number
+  max?: number
+}
+
+export type WebCapability = 'search' | 'fetch'
+export type WebAccountFields = {
+  id?: string
+  vendor?: string
+  name: string
+  api_key?: string
+  api_base?: string
+  url?: string
+  anonymous?: boolean
+  options: Record<string, WebProviderValue>
 }
 
 export interface CapabilityState {
@@ -853,6 +884,7 @@ export interface ChatFallbackCapabilityState {
 export interface SearchCapabilityState {
   editable?: boolean
   providers: SearchProviderMeta[]
+  catalog?: Omit<SearchProviderMeta, 'configured' | 'needs_dedicated_key'>[]
   strategy?: 'auto' | 'fixed' | string
   current_provider?: string
   fixed_provider?: string
@@ -873,6 +905,7 @@ export interface ModelsData {
     image: CapabilityState
     // search has a richer providers[] shape
     search: SearchCapabilityState
+    fetch?: SearchCapabilityState
   }
 }
 
@@ -890,13 +923,16 @@ export type ModelsAction =
   // `chat_fallback` is not a first-class CapabilityKey (it has no top-level
   // card), but it is persisted through the same set_capability action, so it
   // is accepted here alongside its opt-in fields.
-  | { action: 'set_capability'; capability: CapabilityKey | 'chat_fallback'; provider_id?: string; model?: string; voice?: string; strategy?: string; provider?: string; enabled?: boolean; chain?: ChatFallbackLink[] }
+  | { action: 'set_capability'; capability: CapabilityKey | 'chat_fallback' | 'fetch'; provider_id?: string; model?: string; voice?: string; strategy?: string; provider?: string; enabled?: boolean; chain?: ChatFallbackLink[] }
   | { action: 'set_voice_reply_mode'; mode: 'off' | 'voice_if_voice' | 'always' }
   // Dedicated search-provider credentials (bocha / anysearch / serply / tavily
   // use api_key; searxng uses url). The provider field defaults to bocha
   // server-side when omitted; anonymous is AnySearch-only (save with an empty
   // key to enable the anonymous tier).
   | { action: 'set_search_credential'; provider?: string; api_key?: string; url?: string; anonymous?: boolean }
+  | ({ action: 'set_web_account'; capability: WebCapability } & WebAccountFields)
+  | { action: 'set_web_account_enabled'; capability: WebCapability; id: string; enabled: boolean }
+  | { action: 'delete_web_account'; capability: WebCapability; id: string }
   // ChatGPT-subscription (Codex) device sign-in; every call returns the setup snapshot.
   | { action: 'codex_status' | 'codex_login' | 'codex_cancel' | 'codex_refresh' | 'codex_logout' }
 

@@ -15,6 +15,7 @@ import type {ModelsState, ProviderEntry, SearchProviderMeta} from '../protocol/r
 import {describeConnectError} from '../store/serverStore';
 import {makeStyles, useTheme} from '../theme/theme';
 import {searchAllowsAnonymous, searchEditor, searchHelp} from '../utils/capabilities';
+import {WebProviderSettings} from './WebProviderSettings';
 
 type Props = StackScreenProps<RootStackParamList, 'WebSearch'>;
 
@@ -31,7 +32,7 @@ function providerDetail(p: SearchProviderMeta): string {
   return p.api_key_masked ? compactMask(p.api_key_masked) : tr('settings_configured');
 }
 
-export function WebSearchScreen({navigation}: Props) {
+export function WebSearchScreen({navigation, route}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -54,11 +55,15 @@ export function WebSearchScreen({navigation}: Props) {
     load();
   }, [load]);
 
-  const search = data?.capabilities.search;
+  const capability = route.params?.capability ?? 'search';
+  const search = data?.capabilities[capability];
+  if (search?.catalog) {
+    return <WebProviderSettings capability={capability} state={search} onChanged={load} onBack={navigation.goBack} />;
+  }
   if (!data || !search) {
     return (
       <View style={styles.root}>
-        <PageHeader title={tr('settings_web_search')} onBack={navigation.goBack} />
+        <PageHeader title={tr(capability === 'fetch' ? 'settings_web_fetch' : 'settings_web_search')} onBack={navigation.goBack} />
         <EmptyState loading={!error} title={tr('common_load_failed')} hint={error ?? tr('settings_search_missing')} />
       </View>
     );
