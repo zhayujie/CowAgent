@@ -1,4 +1,4 @@
-﻿from agent.tools.utils.diff import generate_diff_string
+from agent.tools.utils.diff import generate_diff_string
 
 
 def test_first_changed_line_skips_leading_context():
