@@ -476,6 +476,45 @@ function splitTaskDoneHeading(text) {
     return { taskId: m[1] || m[2], body: text.slice(m[0].length) };
 }
 
+// What the task tool shows once it started a background task (_create in
+// agent/tools/task/task.py): the turn ends with a card for it, so it does not
+// stay hidden in a folded step.
+const TASK_CREATED_DISPLAY = /^(?:已转到后台执行：|Running in the background: )\[#(\d+) ?([^\]]*)\]\(#task-\1\)\s*$/;
+
+function taskCardHtml(display) {
+    const m = TASK_CREATED_DISPLAY.exec(String(display || ''));
+    if (!m) return '';
+    const ref = `${t('msg_open_bg_task')} #${m[1]}`;
+    return `<div class="msg-task-card" data-task-id="${m[1]}" role="button" tabindex="0" data-tip-float data-tooltip="${escapeHtml(t('msg_open_task_tip'))}">
+                <i class="fas fa-list-check msg-task-card-icon"></i>
+                <div class="msg-task-card-info">
+                    <div class="msg-task-card-name">${escapeHtml(m[2] || ref)}</div>
+                    ${m[2] ? `<div class="msg-task-card-sub">${escapeHtml(ref)}</div>` : ''}
+                </div>
+                <i class="fas fa-chevron-right msg-task-card-arrow"></i>
+            </div>`;
+}
+
+function stepTaskCardsHtml(steps) {
+    const seen = new Set();
+    return (steps || []).map(step => {
+        if (step.type !== 'tool' || step.name !== 'task' || step.is_error) return '';
+        const html = taskCardHtml(step.display);
+        const id = html && TASK_CREATED_DISPLAY.exec(step.display)[1];
+        if (!html || seen.has(id)) return '';
+        seen.add(id);
+        return html;
+    }).join('');
+}
+
+function appendTaskCard(container, display) {
+    const html = taskCardHtml(display);
+    if (!container || !html) return;
+    const id = TASK_CREATED_DISPLAY.exec(display)[1];
+    if (container.querySelector(`.msg-task-card[data-task-id="${id}"]`)) return;
+    container.insertAdjacentHTML('beforeend', html);
+}
+
 function attachMsgTaskLink(bubble, taskId) {
     const content = bubble && bubble.querySelector('.msg-content');
     if (!content || content.querySelector('.msg-task-link')) return;
@@ -484,10 +523,18 @@ function attachMsgTaskLink(bubble, taskId) {
 }
 
 document.addEventListener('click', (e) => {
-    const link = e.target.closest && e.target.closest('.msg-task-link');
+    const link = e.target.closest && e.target.closest('.msg-task-link, .msg-task-card');
     if (!link || typeof openBoardDetail !== 'function') return;
     e.preventDefault();
     openBoardDetail(parseInt(link.dataset.taskId, 10));
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest && e.target.closest('.msg-task-card');
+    if (!card || typeof openBoardDetail !== 'function') return;
+    e.preventDefault();
+    openBoardDetail(parseInt(card.dataset.taskId, 10));
 });
 
 function createBotMessageEl(content, timestamp, requestId, msg, peer) {
@@ -577,7 +624,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
                 ${taskLinkHtml}
                 ${stepsHtml ? `<div class="agent-steps">${stepsHtml}</div>` : ''}
                 <div class="answer-content">${renderMarkdown(displayContent)}</div>
-                <div class="media-content">${artifactsHtml}</div>
+                <div class="media-content">${artifactsHtml}${stepTaskCardsHtml(msg && msg.steps)}</div>
                 <div class="bot-audio-slot"></div>
             </div>
             <div class="bot-message-meta flex items-center gap-2 mt-1.5 flex-wrap">
