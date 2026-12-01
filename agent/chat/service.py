@@ -424,6 +424,7 @@ class ChatService:
             max_context_turns=max_context_turns,
             cancel_event=cancel_event,
             steer_inbox=steer_inbox,
+            show_output_limit_notice=True,
         )
         writer.bind(executor)
 

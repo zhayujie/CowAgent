@@ -1808,6 +1808,7 @@ class AgentBridge:
                     # the scheduler sends no message at all.
                     allow_empty_response=bool(context and context.get("is_scheduled_task")),
                     on_executor=writer.bind if writer is not None else None,
+                    show_output_limit_notice=not (background or (context and context.get("is_delegated_task"))),
                 )
             except Exception:
                 # Keep the steps finished before the failure.

@@ -418,6 +418,7 @@ class AgentStreamExecutor:
             cancel_event=None,
             steer_inbox=None,
             allow_empty_response: bool = False,
+            show_output_limit_notice: bool = False,
     ):
         """
         Initialize stream executor
@@ -441,6 +442,8 @@ class AgentStreamExecutor:
                 outcome and is returned as-is instead of being replaced with
                 fallback text. Set for runs with no human waiting on a reply
                 (scheduled tasks), where silence can be the intended result.
+            show_output_limit_notice: Add a notice to displayed chat replies
+                that were cut short by the model's output limit.
         """
         self.agent = agent
         self.model = model
@@ -453,6 +456,7 @@ class AgentStreamExecutor:
         self.cancel_event = cancel_event
         self.steer_inbox = steer_inbox
         self.allow_empty_response = allow_empty_response
+        self.show_output_limit_notice = show_output_limit_notice
 
         # Message history - use provided messages or create new list
         self.messages = messages if messages is not None else []
@@ -1221,6 +1225,7 @@ class AgentStreamExecutor:
         cancelled = False
         # An answer on the last allowed turn also leaves turn == max_turns.
         finished_with_answer = False
+        output_limited = False
         try:
             while turn < self.max_turns:
                 # Check at the very top of every turn so a cancel arriving
@@ -1341,6 +1346,9 @@ class AgentStreamExecutor:
                             "has_tool_calls": False,
                             "stop_reason": stop_reason
                         })
+                        output_limited = stop_reason in ("length", "max_tokens") and bool(
+                            assistant_msg and assistant_msg.strip()
+                        )
                         finished_with_answer = True
                         break
 
@@ -1567,9 +1575,14 @@ class AgentStreamExecutor:
                 
                 # Call LLM one more time to get summary (without retry to avoid loops)
                 try:
-                    summary_response, summary_tools, _ = self._call_llm_stream(retry_on_empty=False)
+                    summary_response, summary_tools, summary_stop_reason = self._call_llm_stream(
+                        retry_on_empty=False
+                    )
                     if summary_response:
                         final_response = summary_response
+                        output_limited = (
+                            bool(summary_response.strip()) and summary_stop_reason in ("length", "max_tokens")
+                        )
                         logger.info(f"💭 Summary: {summary_response[:150]}{'...' if len(summary_response) > 150 else ''}")
                     else:
                         # Fallback if model still doesn't respond
@@ -1594,6 +1607,14 @@ class AgentStreamExecutor:
                     # A hint injected by the last tool turn was consumed by this
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
+
+            if self.show_output_limit_notice and output_limited:
+                notice = "\n\n" + _t(
+                    "[回复达到模型输出上限，内容可能不完整。]",
+                    "[The reply was cut short by the model's output limit.]",
+                )
+                final_response = final_response.rstrip() + notice
+                self._emit_event("message_update", {"delta": notice})
 
         except AgentCancelledError:
             # User-initiated stop: wind down message history cleanly so the
