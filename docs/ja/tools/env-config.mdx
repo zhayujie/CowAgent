@@ -31,6 +31,8 @@ description: "env_config ツールはワークスペースの .env にある API
 
 設定されたキーは `bash` Toolの実行環境に自動的に注入されます。
 
+`workspace-write` モードでも API キーなどのシークレットは設定できますが、プロセス全体に影響する変数は変更できません：セキュリティ設定（`WEB_SECURITY_*`、権限モード）、プログラムやライブラリの検索パス（`PATH`、`LD_*`、`PYTHONPATH`）、プロキシと証明書の設定です。
+
 <Frame>
   <img src="https://cdn.link-ai.tech/doc/20260202234939.png" width="800" />
 </Frame>
