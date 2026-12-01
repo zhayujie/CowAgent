@@ -484,13 +484,10 @@ const TASK_CREATED_DISPLAY = /^(?:已转到后台执行：|Running in the backgr
 function taskCardHtml(display) {
     const m = TASK_CREATED_DISPLAY.exec(String(display || ''));
     if (!m) return '';
-    const ref = `${t('msg_open_bg_task')} #${m[1]}`;
-    return `<div class="msg-task-card" data-task-id="${m[1]}" role="button" tabindex="0" data-tip-float data-tooltip="${escapeHtml(t('msg_open_task_tip'))}">
+    return `<div class="msg-task-card" data-task-id="${m[1]}" role="button" tabindex="0" data-tip-float data-tooltip="${escapeHtml(t('msg_task_card_tip'))}">
                 <i class="fas fa-list-check msg-task-card-icon"></i>
-                <div class="msg-task-card-info">
-                    <div class="msg-task-card-name">${escapeHtml(m[2] || ref)}</div>
-                    ${m[2] ? `<div class="msg-task-card-sub">${escapeHtml(ref)}</div>` : ''}
-                </div>
+                <span class="msg-task-card-name">${escapeHtml(m[2] || t('msg_open_bg_task'))}</span>
+                <span class="msg-task-card-id">#${m[1]}</span>
                 <i class="fas fa-chevron-right msg-task-card-arrow"></i>
             </div>`;
 }

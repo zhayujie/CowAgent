@@ -1236,11 +1236,11 @@
 .msg-task-card {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     width: fit-content;
     max-width: 100%;
     margin: 10px 0;
-    padding: 9px 12px;
+    padding: 7px 12px;
     border-radius: 10px;
     border: 1px solid rgb(var(--cw-slate-200));
     background: #fff;
@@ -1255,9 +1255,9 @@
 }
 .dark .msg-task-card { background: #232323; border-color: rgba(255, 255, 255, 0.1); }
 .dark .msg-task-card:hover { border-color: rgb(var(--cw-primary-400)); }
-.msg-task-card-icon { font-size: 15px; flex-shrink: 0; color: rgb(var(--cw-primary-500)); }
-.msg-task-card-info { min-width: 0; }
+.msg-task-card-icon { font-size: 13px; flex-shrink: 0; color: rgb(var(--cw-primary-500)); }
 .msg-task-card-name {
+    min-width: 0;
     font-size: 13px;
     font-weight: 500;
     color: rgb(var(--cw-slate-700));
@@ -1266,6 +1266,6 @@
     text-overflow: ellipsis;
 }
 .dark .msg-task-card-name { color: rgb(var(--cw-slate-200)); }
-.msg-task-card-sub { font-size: 11px; color: rgb(var(--cw-slate-400)); }
-.msg-task-card-arrow { margin-left: 6px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
+.msg-task-card-id { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); }
+.msg-task-card-arrow { margin-left: 4px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
 .msg-task-card:hover .msg-task-card-arrow { color: rgb(var(--cw-primary-500)); }
