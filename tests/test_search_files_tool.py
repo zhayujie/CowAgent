@@ -642,6 +642,22 @@ def test_backend_parity_content_mode_alternation(backend_tool, tmp_path):
     assert hits == {("中文.py", 1), ("中文.py", 2)}
 
 
+def test_backend_parity_never_returns_the_credential_dir(backend_tool, tmp_path):
+    # ~/.cow holds the API keys. A search rooted above it, such as the home
+    # directory, must not return its files on any backend or in any mode.
+    _write(tmp_path, ".cow/.env", "OPENAI_API_KEY=MATCH\n")
+    _write(tmp_path, "a.py", "MATCH = 1\n")
+    backend_tool._cow_dir = os.path.realpath(tmp_path / ".cow").replace(os.sep, "/")
+
+    for extra in ({"output_mode": "files"}, {"output_mode": "content"},
+                  {"output_mode": "count"}, {"output_mode": "content", "no_ignore": True}):
+        result = backend_tool.execute({"pattern": "MATCH", **extra})
+        assert result.status == "success"
+        rows = result.result.get("files") or result.result.get("matches") or result.result.get("counts")
+        files = {row if isinstance(row, str) else row["file"] for row in rows}
+        assert files == {"a.py"}, extra
+
+
 def test_backend_parity_glob_filter(backend_tool, tmp_path):
     _fixture_tree(tmp_path)
     result = backend_tool.execute({"pattern": "MATCH", "file_glob": "*.py", "output_mode": "files"})
