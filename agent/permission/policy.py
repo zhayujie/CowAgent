@@ -20,11 +20,12 @@ falls back to the global ``agent_permission_mode`` setting.
 
 Scope, and honesty about it: these checks are argument-level, not an OS sandbox.
 ``write``/``edit`` are exact - the target path is a parameter we resolve. ``bash``
-is best effort: we parse the command line and refuse the recognizable
-out-of-scope cases (redirects, ``rm``/``mv`` outside the roots, privilege
-escalation) as well as a POSIX line we cannot parse, but a program the shell
-starts can still write wherever the OS lets it. The UI says as much; anyone
-who needs a hard boundary wants a container.
+is best effort: we parse the command line (following ``cd`` and the scripts
+handed to ``sh -c`` / ``eval``) and refuse the recognizable out-of-scope cases
+(redirects, ``rm``/``mv`` outside the roots, privilege escalation) as well as
+a POSIX line we cannot parse, but a program the shell starts can still write
+wherever the OS lets it. The UI says as much; anyone who needs a hard boundary
+wants a container.
 """
 
 from __future__ import annotations
@@ -352,9 +353,21 @@ _PATH_MUTATING_COMMANDS = frozenset({
 # those destinations.
 _FLAG_WRITE_COMMANDS = frozenset({"git", "tree", "less", "uniq", "yq"})
 
+# Shells whose `-c` script is checked like the outer line.
+_SHELL_COMMANDS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"})
+
+# Options of ln / cp that take the next word as their value.
+_LINK_VALUE_FLAGS = frozenset({"-S", "--suffix", "-t", "--target-directory"})
+# Their short option letters; a cluster with anything else is not theirs
+# (`cp -Destination x` is PowerShell's Copy-Item spelling).
+_LINK_SHORT_OPTIONS = {"cp": "abdfHilLnPpRrsStTuvxZ", "ln": "bdfFinLPrsStTv"}
+
 # A destination _workspace_write_paths cannot name: sed's `e` runs a command
 # the script builds.
 _RUNTIME_ONLY = "\x01"
+
+# Directories a line may be in after its `cd`s; more fails closed.
+_MAX_CWDS = 8
 
 # For these only the destination (last positional) is written; reading a source
 # from outside the workspace is fine.
@@ -518,15 +531,16 @@ def _split_words(text: str) -> List[str]:
         return [_SUBSTITUTION]
 
 
-def _skip_env_options(args: List[str]) -> List[str]:
-    """Drop ``env``'s own options.
+def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
+    """Drop ``env``'s own options, returning the rest and the ``-C`` directory.
 
     ``-S``/``--split-string`` holds the command itself, options included.
     """
+    chdir = None
     while args and args[0].startswith("-") and args[0] != "-":
         arg = args[0]
         if arg == "--":
-            return args[1:]
+            return args[1:], chdir
         option, value, taken = None, "", 1
         if arg.startswith("--"):
             name, eq, value = arg[2:].partition("=")
@@ -541,19 +555,23 @@ def _skip_env_options(args: List[str]) -> List[str]:
                         value, taken = (args[1] if len(args) > 1 else ""), 2
                     break
         args = args[taken:]
-        if option == "split-string":
+        if option == "chdir":
+            chdir = value
+        elif option == "split-string":
             args = _split_words(value) + args
-    return args
+    return args, chdir
 
 
 def _command_name(
     tokens: Sequence[str],
     assignments: Optional[List[str]] = None,
+    chdirs: Optional[List[str]] = None,
 ) -> Tuple[Optional[str], List[str]]:
     """Return ``(command, args)``, unwrapping ``VAR=x``/``env``/``nohup``/... .
 
     So ``env FOO=1 nohup rm -rf /`` is classified as ``rm``. The ``VAR=x``
-    words passed over are appended to ``assignments`` when it is given.
+    words passed over are appended to ``assignments``, and ``env -C`` targets
+    to ``chdirs``, when those lists are given.
     """
     args = list(tokens)
     while args:
@@ -570,7 +588,9 @@ def _command_name(
         if name.endswith(".exe"):
             name = name[:-4]
         if name == "env":
-            args = _skip_env_options(args[1:])
+            args, chdir = _skip_env_options(args[1:])
+            if chdir is not None and chdirs is not None:
+                chdirs.append(chdir)
             continue
         if name in _WRAPPER_COMMANDS:
             value_options = _WRAPPER_VALUE_OPTIONS.get(name, ())
@@ -1247,6 +1267,140 @@ def _workspace_write_paths(name: str, args: Sequence[str]) -> List[str]:
     return _positional_paths(args)
 
 
+def _is_absolute_path(path: str) -> bool:
+    expanded = os.path.expanduser(os.path.expandvars(path))
+    return os.path.isabs(expanded) and (os.name != "nt" or bool(os.path.splitdrive(expanded)[0]))
+
+
+def _change_dir(cwds: Sequence[Optional[str]], target: Optional[str]) -> List[Optional[str]]:
+    """Where each of ``cwds`` ends up after ``cd target``.
+
+    A target only known at run time (``cd "$(git rev-parse --show-toplevel)"``,
+    ``cd -``) leaves ``cwds`` as they are: like a ``$VAR`` path, it is out of
+    scope for a best-effort check.
+    """
+    if target is None:
+        return list(cwds)
+    expanded = os.path.expanduser(os.path.expandvars(target or "~"))
+    if target == "-" or "$" in expanded or _SUBSTITUTION in expanded or "`" in expanded:
+        return list(cwds)
+    return [None if c is None else os.path.realpath(os.path.join(c, expanded)) for c in cwds]
+
+
+def _cd_target(name: str, args: Sequence[str]) -> Optional[str]:
+    """The directory ``cd``/``pushd`` moves to: "" for home, None when unknown."""
+    operands = [a for a in args if not (a.startswith("-") and a not in ("-", "--")) and not _is_operator(a)]
+    operands = [a for a in operands if a != "--"]
+    if not operands:
+        return None if name == "pushd" else ""
+    target = operands[0]
+    if name == "pushd" and target[:1] in "+-":
+        return None
+    return target
+
+
+def _shell_script(args: Sequence[str]) -> Tuple[str, Optional[str]]:
+    """How a shell gets its commands: ``("c", script)``, ``("file", path)`` or
+    ``("stdin", None)``."""
+    words: List[str] = []
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+        elif _is_operator(arg):
+            # A redirect and its operand: `sh <<EOF`, `sh < script.sh`.
+            skip = True
+        elif not (arg.isdigit() and i + 1 < len(args) and _is_operator(args[i + 1])):
+            words.append(arg)
+    args = words
+    from_string = from_stdin = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            i += 1
+            break
+        if arg in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+            i += 2
+            continue
+        if arg.startswith("--"):
+            i += 1
+            continue
+        if len(arg) > 1 and arg[0] in "-+":
+            if arg[0] == "-":
+                from_string = from_string or "c" in arg[1:]
+                from_stdin = from_stdin or "s" in arg[1:]
+            i += 1
+            continue
+        break
+    rest = args[i:]
+    if from_string:
+        return "c", rest[0] if rest else ""
+    if from_stdin or not rest:
+        return "stdin", None
+    return "file", rest[0]
+
+
+def _link_sources(name: str, args: Sequence[str], cwd: str) -> List[Tuple[str, str, bool]]:
+    """``(operand, resolved, symbolic)`` for what a new link points at: ``ln``,
+    and ``cp -l`` / ``cp -s``. A write through the link lands there."""
+    valid = _LINK_SHORT_OPTIONS[name]
+
+    def short(letter: str) -> bool:
+        for arg in args:
+            if not _is_short_cluster(arg):
+                continue
+            letters = arg[1:]
+            for k, c in enumerate(letters):
+                if c in "St":
+                    letters = letters[:k + 1]
+                    break
+            if all(c in valid for c in letters) and letter in letters:
+                return True
+        return False
+
+    if name == "cp":
+        symbolic = short("s") or any(_abbreviates(a, ("symbolic-link",)) for a in args)
+        if not (symbolic or short("l") or any(_abbreviates(a, ("link",)) for a in args)):
+            return []
+        relative = False
+    else:
+        symbolic = short("s") or any(_abbreviates(a, ("symbolic",)) for a in args)
+        relative = short("r") or any(_abbreviates(a, ("relative",)) for a in args)
+    target_dirs = _option_values(args, "t", ("target-directory",))
+    operands = _operands(args, _LINK_VALUE_FLAGS)
+    if target_dirs:
+        link_dir, sources = target_dirs[-1], operands
+    elif len(operands) == 1:
+        link_dir, sources = ".", operands
+    elif operands:
+        dest, sources = operands[-1], operands[:-1]
+        into = len(sources) > 1 or os.path.isdir(_real(dest, cwd))
+        link_dir = dest if into else (os.path.dirname(dest) or ".")
+    else:
+        return []
+    resolved = []
+    for source in sources:
+        expanded = os.path.expanduser(source)
+        if symbolic and not relative and not os.path.isabs(expanded):
+            # A relative symlink target is relative to the link, not to cwd.
+            resolved.append((source, os.path.realpath(os.path.join(_real(link_dir, cwd), expanded)), True))
+        else:
+            resolved.append((source, _real(source, cwd), symbolic))
+    return resolved
+
+
+def _segment_writes(tokens: Sequence[str]) -> bool:
+    """Whether a segment writes in a way the checks below look at."""
+    if any(target not in _NULL_SINKS for target in _redirect_targets(tokens)):
+        return True
+    name, _ = _command_name(tokens)
+    return name is not None and (
+        name in _PATH_MUTATING_COMMANDS or name in _FLAG_WRITE_COMMANDS
+        or name in _SHELL_COMMANDS or name == "eval"
+    )
+
+
 def _check_bash_workspace_write(
     args: Dict[str, Any], cwd: Optional[str], roots: Sequence[str],
     protected: frozenset = frozenset(),
@@ -1255,7 +1409,15 @@ def _check_bash_workspace_write(
     command = str(args.get("command") or "").strip()
     if not command:
         return ALLOW
+    return _check_workspace_line(command, cwd, roots, protected, shell, 0)
 
+
+def _check_workspace_line(
+    command: str, cwd: Optional[str], roots: Sequence[str], protected: frozenset,
+    shell: Optional[str], depth: int,
+) -> Decision:
+    if depth > _MAX_NESTING:
+        return _deny("the command nests shells too deeply to be checked.", WORKSPACE_WRITE)
     if _PWSH_ELEVATION_RE.search(command):
         return _deny("'Start-Process -Verb RunAs' escalates privileges.", WORKSPACE_WRITE)
     # Check PowerShell paths before POSIX tokenization can alter backslashes
@@ -1307,24 +1469,67 @@ def _check_bash_workspace_write(
             "backslash, for example), so its writes cannot be checked. Nothing was run.",
             WORKSPACE_WRITE,
         )
+    # Every directory the line may be in by now. A `cd` is tracked rather than
+    # trusted: it may sit in a subshell, a pipeline or a failed `&&`, so the
+    # directory before it stays possible too. None is a directory that cannot
+    # be known statically.
+    cwds: List[Optional[str]] = [shell_cwd]
+    # A symlink to outside the roots made earlier in this line: a later write
+    # through it would be checked against the path, not where it lands.
+    outside_link: Optional[str] = None
     for tokens in segments:
+        if outside_link is not None and _segment_writes(tokens):
+            return _deny(
+                f"the command links to '{outside_link}', outside the writable area, and "
+                f"then writes in the same line, so where the write lands cannot be "
+                f"checked. Create the link in a separate command.",
+                WORKSPACE_WRITE,
+            )
         for target in _redirect_targets(tokens) if shell != "pwsh" else ():
             if target in _NULL_SINKS:
                 continue
-            if _is_protected(target, protected, cwd):
-                return _deny_protected(target)
-            if not _inside_roots(target, roots, cwd):
-                return _deny(
-                    f"the command writes to '{target}', outside the writable area "
-                    f"({_roots_hint(roots)}).",
-                    WORKSPACE_WRITE,
-                )
+            if None in cwds and not _is_absolute_path(target):
+                return _deny("the command redirects to a path that cannot be checked statically.", WORKSPACE_WRITE)
+            for base in cwds:
+                if _is_protected(target, protected, base):
+                    return _deny_protected(target)
+                if not _inside_roots(target, roots, base):
+                    return _deny(
+                        f"the command writes to '{target}', outside the writable area "
+                        f"({_roots_hint(roots)}).",
+                        WORKSPACE_WRITE,
+                    )
 
-        name, rest = _command_name(tokens)
+        chdirs: List[str] = []
+        name, rest = _command_name(tokens, chdirs=chdirs)
         if name is None:
             continue
+        here = cwds
+        for chdir in chdirs:
+            here = _change_dir(here, chdir)
         if name in _ESCALATION_COMMANDS:
             return _deny(f"'{name}' escalates privileges.", WORKSPACE_WRITE)
+        if shell is None and name in ("cd", "pushd"):
+            moved = _change_dir(cwds, _cd_target(name, rest))
+            cwds = list(dict.fromkeys(cwds + moved))
+            if len(cwds) > _MAX_CWDS:
+                return _deny("the command changes directory too often to be checked.", WORKSPACE_WRITE)
+            continue
+        if name in _SHELL_COMMANDS or name == "eval":
+            kind, script = ("c", " ".join(rest)) if name == "eval" else _shell_script(rest)
+            if kind == "c":
+                if None in here:
+                    return _deny(
+                        f"'{name}' runs in a directory that cannot be determined statically.",
+                        WORKSPACE_WRITE,
+                    )
+                for base in here:
+                    decision = _check_workspace_line(script or "", base, roots, protected, None, depth + 1)
+                    if not decision.allowed:
+                        return decision
+            # A script file or standard input (`curl ... | sh`) is a program the
+            # shell starts: out of scope, as for `python script.py`.
+            continue
         if name not in _PATH_MUTATING_COMMANDS and name not in _FLAG_WRITE_COMMANDS:
             continue
         if shell == "pwsh" and name in _PWSH_NATIVE_NAMES and tokens[0].lower() == name:
@@ -1346,24 +1551,42 @@ def _check_bash_workspace_write(
                 f"Run that command directly instead.",
                 WORKSPACE_WRITE,
             )
-        if shell_cwd is None and any(
-            path not in _NULL_SINKS and (not os.path.isabs(path) or (os.name == "nt" and not os.path.splitdrive(path)[0]))
-            for path in paths
+        links = _link_sources(name, rest, os.getcwd()) if name in ("ln", "cp") else []
+        if None in here and any(
+            path not in _NULL_SINKS and not _is_absolute_path(path)
+            for path in list(paths) + [source for source, _, _ in links]
+            if path
         ):
             return _deny(f"'{name}' has no statically checkable destination path.", WORKSPACE_WRITE)
-        hit = _protected_operand(name, paths, protected, shell_cwd)
-        if hit:
-            return _deny_protected(hit)
+        checked = paths
         if name in _DESTINATION_ONLY_COMMANDS:
-            paths = paths[-1:] if len(paths) > 1 else []
-
-        for path in paths:
-            if not path or path in _NULL_SINKS:
-                continue
-            if not _inside_roots(path, roots, shell_cwd):
+            checked = paths[-1:] if len(paths) > 1 else []
+        for base in here:
+            base = base or os.getcwd()
+            hit = _protected_operand(name, paths, protected, base)
+            if hit:
+                return _deny_protected(hit)
+            for path in checked:
+                if not path or path in _NULL_SINKS:
+                    continue
+                if not _inside_roots(path, roots, base):
+                    return _deny(
+                        f"'{name}' would change '{path}', outside the writable area "
+                        f"({_roots_hint(roots)}). Reading it is still allowed.",
+                        WORKSPACE_WRITE,
+                    )
+            for source, real, symbolic in _link_sources(name, rest, base) if links else ():
+                if _resolved_inside_roots(real, roots):
+                    continue
+                if symbolic:
+                    # A later command writing through the link resolves it and
+                    # is refused there; only this line needs watching.
+                    outside_link = source
+                    continue
                 return _deny(
-                    f"'{name}' would change '{path}', outside the writable area "
-                    f"({_roots_hint(roots)}). Reading it is still allowed.",
+                    f"'{name}' would hard-link '{source}', outside the writable area "
+                    f"({_roots_hint(roots)}); writes to the link would change that file. "
+                    f"Copy the file in instead.",
                     WORKSPACE_WRITE,
                 )
     return ALLOW

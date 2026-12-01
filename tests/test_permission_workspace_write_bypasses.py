@@ -65,6 +65,30 @@ ESCAPES = [
     "yq -i . ../outside/x.yaml",
     "less -o ../outside/log f",
     "sort $'-o' ../outside/x f",
+    # scripts handed to another shell
+    "sh -c 'printf hi > ../outside/b.txt'",
+    "bash -lc 'rm ../outside/x'",
+    "eval 'rm ../outside/x'",
+    "sh -c 'echo >> .env'",
+    "sh -c 'sh -c \"rm ../outside/x\"'",
+    # changing directory first
+    "cd ../outside && rm -f b.txt",
+    "cd ../outside && printf hi > c.txt",
+    "cd .. && rm -rf outside",
+    "pushd ../outside; rm -f b.txt",
+    "cd ..; cd outside; touch x",
+    "env -C ../outside rm x",
+    "env -u FOO -C ../outside rm x",
+    "nohup env --chdir=../outside rm x",
+    # a symlink out of the roots, written through in the same line
+    "ln -s ../outside l; printf hi > l/c.txt",
+    "ln -s ../outside l && rm -f l/x.txt",
+    "ln -s ../outside l && sh -c 'touch l/x'",
+    "cp -s ../outside/f h && printf x > h",
+    # hard links out of the roots: a later write changes the original
+    "ln ../outside/f h",
+    "ln -t sub ../outside/f",
+    "cp -l ../outside/f h",
 ]
 
 
