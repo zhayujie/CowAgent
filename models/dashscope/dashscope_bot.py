@@ -33,6 +33,22 @@ dashscope_models = {
 MULTIMODAL_MODEL_PREFIXES = ("qwen3.5-", "qwen3.6-", "qwen3.7-plus", "qwen3.8-")
 
 
+def _openai_usage(usage: dict) -> dict:
+    result = {
+        "prompt_tokens": usage.get("input_tokens", 0),
+        "completion_tokens": usage.get("output_tokens", 0),
+        "total_tokens": usage.get("total_tokens", 0),
+    }
+    details = usage.get("prompt_tokens_details")
+    cached = details.get("cached_tokens") if isinstance(details, dict) else None
+    if cached is None:
+        # Some multimodal endpoints report cache hits directly under usage.
+        cached = usage.get("cached_tokens")
+    if cached is not None:
+        result["prompt_tokens_details"] = {"cached_tokens": cached}
+    return result
+
+
 # Qwen对话模型API
 class DashscopeBot(Bot):
     def __init__(self):
@@ -224,11 +240,7 @@ class DashscopeBot(Bot):
             return {
                 "model": vision_model,
                 "content": content,
-                "usage": {
-                    "prompt_tokens": usage.get("input_tokens", 0),
-                    "completion_tokens": usage.get("output_tokens", 0),
-                    "total_tokens": usage.get("total_tokens", 0),
-                },
+                "usage": _openai_usage(usage),
             }
         except Exception as e:
             logger.error(f"[DASHSCOPE] call_vision error: {e}")
@@ -403,11 +415,7 @@ class DashscopeBot(Bot):
                         },
                         "finish_reason": choice.get("finish_reason")
                     }],
-                    "usage": {
-                        "prompt_tokens": usage.get("input_tokens", 0),
-                        "completion_tokens": usage.get("output_tokens", 0),
-                        "total_tokens": usage.get("total_tokens", 0)
-                    }
+                    "usage": _openai_usage(usage)
                 }
             else:
                 logger.error(f"[DASHSCOPE] API error: {response.code} - {response.message}")
@@ -516,11 +524,7 @@ class DashscopeBot(Bot):
                 # prompt_tokens count for the context indicator.
                 usage = resp_dict.get("usage")
                 if isinstance(usage, dict):
-                    openai_chunk["usage"] = {
-                        "prompt_tokens": usage.get("input_tokens", 0),
-                        "completion_tokens": usage.get("output_tokens", 0),
-                        "total_tokens": usage.get("total_tokens", 0),
-                    }
+                    openai_chunk["usage"] = _openai_usage(usage)
 
                 yield openai_chunk
 
