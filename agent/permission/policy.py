@@ -25,7 +25,8 @@ handed to ``sh -c`` / ``eval``) and refuse the recognizable out-of-scope cases
 (redirects, ``rm``/``mv`` outside the roots, privilege escalation) as well as
 a POSIX line we cannot parse, but a program the shell starts can still write
 wherever the OS lets it. The UI says as much; anyone who needs a hard boundary
-wants a container.
+turns on ``agent_security.sandbox`` (see ``agent.security.sandbox``) or uses a
+container.
 """
 
 from __future__ import annotations
