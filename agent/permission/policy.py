@@ -39,9 +39,15 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from agent.permission.powershell import POSIX_NAMED_ALIASES as _PWSH_NATIVE_NAMES
 from agent.permission.powershell import write_targets as _powershell_write_targets
+from agent.permission.sed_awk import awk_effects as _awk_effects
+from agent.permission.sed_awk import awk_invocation as _awk_invocation
+from agent.permission.sed_awk import sed_effects as _sed_effects
+from agent.permission.sed_awk import sed_invocation as _sed_invocation
 from agent.permission.shell_syntax import SUBSTITUTION as _SUBSTITUTION
+from agent.permission.shell_syntax import abbreviates as _abbreviates
 from agent.permission.shell_syntax import backticks_to_substitutions as _backticks_to_substitutions
 from agent.permission.shell_syntax import is_operator as _is_operator
+from agent.permission.shell_syntax import long_option as _long_option
 from agent.permission.shell_syntax import normalize_line as _normalize_line
 from agent.permission.shell_syntax import split_substitutions as _split_substitutions
 
@@ -198,47 +204,58 @@ _PWSH_READ_ONLY_COMMANDS = frozenset({
     "get-item", "test-path",
 })
 
-# Allowlisted read-only commands that write a file through a flag rather than
-# a shell redirect (which is refused separately).
+# Allowlisted read-only commands that write a file or start another program
+# through a flag rather than a shell redirect (which is refused separately).
 _READ_ONLY_WRITE_FORMS = {
     "find": ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls",
-             "-fprint", "-fprintf"),
+             "-fprint", "-fprint0", "-fprintf"),
     "fd": ("--exec", "--exec-batch"),
-    "sort": ("--output",),
     "xxd": ("-r", "-revert"),
-    "sed": ("--in-place",),
+}
+
+# The same through long options, which getopt_long accepts abbreviated
+# (`sort --out=f`), so any prefix of these counts.
+_READ_ONLY_WRITE_LONG = {
+    "sort": ("output", "compress-program"),
+    "yq": ("inplace", "in-place", "split-exp"),
+    "rg": ("pre", "hostname-bin"),
+    "ag": ("pager",),
+    "ack": ("pager",),
+    "less": ("log-file", "LOG-FILE"),
+    "file": ("compile",),
 }
 
 # Short write options, which may be clustered (`-uo`) or carry a value (`-i.bak`).
-_READ_ONLY_WRITE_SHORT = {"fd": "xX", "sort": "o", "sed": "i"}
+_READ_ONLY_WRITE_SHORT = {
+    "fd": "xX", "sort": "o", "yq": "is", "tree": "oR", "less": "oO", "file": "C",
+}
 
 _XXD_VALUE_FLAGS = frozenset({"-c", "-cols", "-g", "-groupsize", "-l", "-len",
                               "-n", "-name", "-o", "-offset", "-s", "-seek"})
 
-# `sed` also writes through its `w` command (`sed -e 'w out.txt' in.txt`), which
-# takes a bare path inside the script rather than a flag. The path may follow
-# `w` with or without whitespace (`w out.txt`, `wout.txt`) and is captured as
-# group 1 so workspace-write can root-check the real destination.
-_SED_WRITE_COMMAND_RE = re.compile(r"(?:^|[;{}])\s*w\s*(\S+)")
-# GNU sed's `s` command has a `w` flag with the same effect. The `w` sits after
-# the third delimiter of the substitution (`sed 's/a/b/w out.txt' in.txt`),
-# where the `w`-command pattern above cannot see it. Each s-command field may
-# contain escaped characters (including the delimiter, as in `s/http:\/\//x/`),
-# so the fields are matched as `(?:\\.|(?!\1)[^\\])*` rather than with lazy
-# dot-all — which crossed `;` and matched unrelated script parts like
-# `s/a/b/;s/x/w/`. The lookbehind admits address prefixes (`1,3s/...`) and
-# catches the empty-pattern form `s//b/w f` as well.
-_SED_S_WRITE_RE = re.compile(
-    r"(?<![A-Za-z])s([^\w\s\\])(?:\\.|(?!\1)[^\\])*\1(?:\\.|(?!\1)[^\\])*\1"
-    r"[gpiImMe0-9]*w\s*(\S+)"
-)
+# `uniq IN OUT` writes OUT.
+_UNIQ_VALUE_FLAGS = frozenset({"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"})
 
-# awk can hand a string to the shell, which makes any statement a write.
-# `printf` is included alongside `print`: it has the same `> "file"` redirect.
-_AWK_SHELL_RE = re.compile(r"\bsystem\s*\(|\bgetline\b[^\n]*\||\bprint[f]?\b[^\n]*>\s*\"")
-# An awk `> "dest"` redirect names its destination inside the quoted script, so
-# workspace-write has to pull it out of the script text rather than the argv.
-_AWK_REDIRECT_RE = re.compile(r">\s*\"([^\"]+)\"")
+# Where gawk's --profile, --pretty-print and --dump-variables write when
+# given no file name.
+_AWK_DEFAULT_OUTPUT = {"profile": "awkprof.out", "pretty-print": "awkprof.out",
+                       "dump-variables": "awkvars.out"}
+
+# Inline environment (`VAR=x cmd`) a read-only command may not be given: these
+# point a program at code to run, or at config that does (GIT_CONFIG_*,
+# LD_PRELOAD, RIPGREP_CONFIG_PATH, HOME for ~/.gitconfig, ...). Anything else,
+# such as `LC_ALL=C` or `NODE_ENV=production`, is passed through.
+_READ_ONLY_RISKY_ENV = frozenset({
+    "PATH", "HOME", "ENV", "BASH_ENV", "PROMPT_COMMAND", "PS4", "IFS", "SHELL",
+    "EDITOR", "VISUAL", "LESSOPEN", "LESSCLOSE", "ZDOTDIR", "PERL5LIB",
+    "PERL5OPT", "RUBYOPT",
+})
+_READ_ONLY_RISKY_ENV_PREFIXES = ("GIT_", "LD_", "DYLD_", "XDG_", "PYTHON")
+_READ_ONLY_RISKY_ENV_SUFFIXES = ("PATH", "_OPTIONS", "_OPTS", "_CONFIG")
+# git variables among those that cannot run anything.
+_READ_ONLY_GIT_ENV = frozenset({"GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS"})
+# `PAGER=cat`, `GIT_PAGER=less`: a pager variable is fine with these values.
+_SAFE_PAGERS = frozenset({"", "cat", "less", "more"})
 
 # git sub-commands that only read the repository.
 _GIT_READ_SUBCOMMANDS = frozenset({
@@ -264,6 +281,28 @@ _GIT_BRANCH_WRITE_FLAGS = frozenset({"-c", "-C", "--copy"})
 _GIT_GLOBAL_VALUE_OPTIONS = frozenset({
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
 })
+
+# Config a read-only `git -c KEY=VALUE` may set. Most other keys can name a
+# program git runs (core.fsmonitor, diff.external, core.sshCommand, ...).
+_GIT_SAFE_CONFIG_PREFIXES = (
+    "color.", "column.", "advice.", "i18n.", "log.", "pretty.", "grep.",
+    "blame.", "status.", "format.", "user.", "init.",
+)
+_GIT_SAFE_CONFIG_KEYS = frozenset({
+    "safe.directory", "core.quotepath", "core.abbrev", "core.autocrlf",
+    "core.safecrlf", "core.filemode", "core.ignorecase", "core.precomposeunicode",
+    "core.longpaths", "diff.renames", "diff.renamelimit",
+    "diff.algorithm", "diff.noprefix", "diff.mnemonicprefix", "diff.context",
+    "diff.interhunkcontext", "diff.indentheuristic", "diff.colormoved",
+    "diff.relative", "diff.statgraphwidth", "diff.submodule",
+    "diff.ignoresubmodules", "diff.suppressblankempty", "diff.wserrorhighlight",
+})
+
+# Long options of the read sub-commands that write a file (`diff --output`)
+# or run a program (`grep --open-files-in-pager`, `ls-remote --upload-pack`).
+_GIT_UNSAFE_LONG = ("output", "open-files-in-pager", "upload-pack")
+# Their short forms, per sub-command.
+_GIT_UNSAFE_SHORT = {"grep": "O", "ls-remote": "u"}
 
 # git sub-commands that only read in their "list" form.
 _GIT_LIST_ONLY = {"stash": "list", "worktree": "list", "notes": "list"}
@@ -307,6 +346,15 @@ _PATH_MUTATING_COMMANDS = frozenset({
     # Allowlisted text tools whose write form is a flag rather than a redirect.
     "find", "fd", "sort", "xxd", "awk",
 })
+
+# Read-only tools that also write through an option or operand (`git diff
+# --output`, `tree -o`, `uniq IN OUT`, `yq -i`); workspace-write checks only
+# those destinations.
+_FLAG_WRITE_COMMANDS = frozenset({"git", "tree", "less", "uniq", "yq"})
+
+# A destination _workspace_write_paths cannot name: sed's `e` runs a command
+# the script builds.
+_RUNTIME_ONLY = "\x01"
 
 # For these only the destination (last positional) is written; reading a source
 # from outside the workspace is fine.
@@ -366,10 +414,11 @@ _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "{", "}", "\
 _OPERATOR_RE = re.compile(r"&>>|;;&|&&|\|\||;;|;&|\|&|>>|<<<|<<|>&|<&|&>|<>|>\||[;&|()<>]")
 
 # Wrapper options whose value is a separate token; unskipped, the value would
-# be read as the wrapped command. ``env -S`` is left out: its value is the
-# command itself.
+# be read as the wrapped command. ``env`` has its own parser below: the value
+# of its ``-S`` is the command itself.
 _WRAPPER_VALUE_OPTIONS = {
-    "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
+    # `exec -a NAME cmd`: NAME is only argv[0], the program is cmd.
+    "exec": frozenset({"-a"}),
     "time": frozenset({"-f", "--format", "-o", "--output"}),
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
     "nice": frozenset({"-n", "--adjustment"}),
@@ -383,9 +432,21 @@ _WRAPPER_VALUE_OPTIONS = {
     "watch": frozenset({"-n", "--interval"}),
 }
 
+# GNU env's options; ``-S`` / ``--split-string`` carries the command line itself.
+_ENV_LONG_OPTIONS = (
+    "argv0", "block-signal", "chdir", "debug", "default-signal", "help",
+    "ignore-environment", "ignore-signal", "list-signal-handling", "null",
+    "split-string", "unset", "version",
+)
+_ENV_VALUE_LONG = frozenset({"argv0", "chdir", "split-string", "unset"})
+_ENV_SHORT_VALUE = {"a": "argv0", "C": "chdir", "S": "split-string", "u": "unset"}
+
+_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
 # ``timeout``'s mandatory duration operand, e.g. ``10`` or ``1.5h``.
 _TIMEOUT_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$", re.IGNORECASE)
-# Substitutions nested deeper than this fail closed.
+
+# Substitutions and `sh -c` scripts nested deeper than this fail closed.
 _MAX_NESTING = 8
 
 
@@ -450,10 +511,49 @@ def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[
     return segments
 
 
-def _command_name(tokens: Sequence[str]) -> Tuple[Optional[str], List[str]]:
+def _split_words(text: str) -> List[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return [_SUBSTITUTION]
+
+
+def _skip_env_options(args: List[str]) -> List[str]:
+    """Drop ``env``'s own options.
+
+    ``-S``/``--split-string`` holds the command itself, options included.
+    """
+    while args and args[0].startswith("-") and args[0] != "-":
+        arg = args[0]
+        if arg == "--":
+            return args[1:]
+        option, value, taken = None, "", 1
+        if arg.startswith("--"):
+            name, eq, value = arg[2:].partition("=")
+            option = _long_option(name, _ENV_LONG_OPTIONS)
+            if option in _ENV_VALUE_LONG and not eq:
+                value, taken = (args[1] if len(args) > 1 else ""), 2
+        else:
+            for j, letter in enumerate(arg[1:], 1):
+                if letter in _ENV_SHORT_VALUE:
+                    option, value = _ENV_SHORT_VALUE[letter], arg[j + 1:]
+                    if not value:
+                        value, taken = (args[1] if len(args) > 1 else ""), 2
+                    break
+        args = args[taken:]
+        if option == "split-string":
+            args = _split_words(value) + args
+    return args
+
+
+def _command_name(
+    tokens: Sequence[str],
+    assignments: Optional[List[str]] = None,
+) -> Tuple[Optional[str], List[str]]:
     """Return ``(command, args)``, unwrapping ``VAR=x``/``env``/``nohup``/... .
 
-    So ``env FOO=1 nohup rm -rf /`` is classified as ``rm``.
+    So ``env FOO=1 nohup rm -rf /`` is classified as ``rm``. The ``VAR=x``
+    words passed over are appended to ``assignments`` when it is given.
     """
     args = list(tokens)
     while args:
@@ -461,12 +561,17 @@ def _command_name(tokens: Sequence[str]) -> Tuple[Optional[str], List[str]]:
         if _is_operator(head):
             args = args[1:]
             continue
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", head):
+        if _ASSIGNMENT_RE.match(head):
+            if assignments is not None:
+                assignments.append(head)
             args = args[1:]
             continue
         name = os.path.basename(head).lower()
         if name.endswith(".exe"):
             name = name[:-4]
+        if name == "env":
+            args = _skip_env_options(args[1:])
+            continue
         if name in _WRAPPER_COMMANDS:
             value_options = _WRAPPER_VALUE_OPTIONS.get(name, ())
             args = args[1:]
@@ -800,30 +905,113 @@ def _xxd_output(args: Sequence[str]) -> List[str]:
     return _positional_paths(operands)[1:2]
 
 
+def _option_values(args: Sequence[str], letters: str = "", longs: Sequence[str] = ()) -> List[str]:
+    """Values given to the short options in ``letters`` or the long ``longs``
+    (abbreviations included), attached or as the next word."""
+    values: List[str] = []
+    for i, arg in enumerate(args):
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if arg.startswith("--"):
+            if _abbreviates(arg, longs):
+                values.append(arg.split("=", 1)[1] if "=" in arg else nxt)
+        elif letters and _is_short_cluster(arg):
+            for j, letter in enumerate(arg[1:], 1):
+                if letter in letters:
+                    values.append(arg[j + 1:] or nxt)
+                    break
+    return [value for value in values if value]
+
+
+def _operands(args: Sequence[str], value_flags: Iterable[str] = ()) -> List[str]:
+    """Operands, with ``-`` (stdin) kept and the values of ``value_flags`` dropped."""
+    out: List[str] = []
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if _is_operator(arg) or arg in value_flags:
+            skip = True
+            continue
+        if arg.startswith("-") and arg != "-":
+            continue
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        if arg.isdigit() and nxt and _is_operator(nxt):
+            continue
+        out.append(arg)
+    return out
+
+
+def _sed_write_form(args: Sequence[str]) -> Optional[str]:
+    scripts, in_place, script_file, _ = _sed_invocation(args)
+    if in_place or script_file:
+        return in_place or script_file
+    for script in scripts:
+        effects = _sed_effects(script)
+        if effects is None:
+            return f"'{script}' (a script it cannot read)"
+        if effects:
+            return effects[0][0]
+    return None
+
+
+def _awk_write_form(args: Sequence[str]) -> Optional[str]:
+    programs, options, _ = _awk_invocation(args)
+    if options:
+        return "--" + options[0][0] if len(options[0][0]) > 1 else "-" + options[0][0]
+    for program in programs:
+        for kind, target in _awk_effects(program):
+            if kind == ">" and target in _NULL_SINKS:
+                continue
+            return f'print > "{target}"' if kind == ">" and target else kind
+    return None
+
+
 def _read_only_write_form(
     name: str,
     args: Sequence[str],
 ) -> Optional[str]:
-    """The flag or script form through which *name* writes a file, or None."""
+    """The flag or script form through which *name* writes a file or runs a
+    program, or None."""
     forms = _READ_ONLY_WRITE_FORMS.get(name, ())
+    longs = _READ_ONLY_WRITE_LONG.get(name, ())
     letters = _READ_ONLY_WRITE_SHORT.get(name, "")
     for arg in args:
         if any(arg == form or arg.startswith(form + "=") for form in forms):
+            return arg
+        if longs and _abbreviates(arg, longs):
             return arg
         if letters and _is_short_cluster(arg) and any(c in letters for c in arg[1:]):
             return arg
 
     if name == "sed":
-        if any(
-            _SED_WRITE_COMMAND_RE.search(a) or _SED_S_WRITE_RE.search(a)
-            for a in args
-            if not a.startswith("-")
-        ):
-            return "w"
-    elif name == "xxd" and _xxd_output(args):
+        return _sed_write_form(args)
+    if name == "awk":
+        return _awk_write_form(args)
+    if name == "xxd" and _xxd_output(args):
         return _xxd_output(args)[0]
-    elif name == "awk" and any(_AWK_SHELL_RE.search(a) for a in args):
-        return "system()"
+    if name == "uniq":
+        operands = _operands(args, _UNIQ_VALUE_FLAGS)
+        return operands[1] if len(operands) > 1 else None
+    return None
+
+
+def _unsafe_read_only_assignment(assignments: Sequence[str]) -> Optional[str]:
+    """The first inline ``VAR=value`` that could make a read-only command run code."""
+    for assignment in assignments:
+        var, _, value = assignment.partition("=")
+        upper = var.upper()
+        if upper.endswith("PAGER"):
+            if value.strip().lower() not in _SAFE_PAGERS:
+                return var
+        elif upper in _READ_ONLY_GIT_ENV:
+            continue
+        elif (
+            upper in _READ_ONLY_RISKY_ENV
+            or upper.startswith(_READ_ONLY_RISKY_ENV_PREFIXES)
+            or upper.endswith(_READ_ONLY_RISKY_ENV_SUFFIXES)
+        ):
+            return var
     return None
 
 
@@ -852,7 +1040,15 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
                 READ_ONLY,
             )
 
-        name, rest = _command_name(tokens)
+        assignments: List[str] = []
+        name, rest = _command_name(tokens, assignments)
+        unsafe_var = _unsafe_read_only_assignment(assignments)
+        if unsafe_var:
+            return _deny(
+                f"setting '{unsafe_var}' can point a program at other code to run, so "
+                f"this session cannot set it. Run the command without it.",
+                READ_ONLY,
+            )
         if name is None:
             continue
         if name in _ESCALATION_COMMANDS:
@@ -865,8 +1061,8 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
         write_form = _read_only_write_form(name, rest)
         if write_form is not None:
             return _deny(
-                f"'{name} {write_form}' writes a file without redirecting, so this "
-                f"session cannot run it.",
+                f"'{name} {write_form}' writes a file or runs another program without "
+                f"a redirect, so this session cannot run it.",
                 READ_ONLY,
             )
         if shell == "pwsh" and tokens[0].lower() in _PWSH_READ_ONLY_COMMANDS:
@@ -889,14 +1085,62 @@ def _skip_git_global_options(args: Sequence[str]) -> Sequence[str]:
     return args[i:]
 
 
+def _git_config_overrides(args: Sequence[str]) -> List[Tuple[str, Optional[str]]]:
+    """``(key, value)`` for each leading ``-c`` / ``--config-env``; the value of
+    ``--config-env`` comes from the environment, so it is None."""
+    overrides: List[Tuple[str, Optional[str]]] = []
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        arg = args[i]
+        nxt = args[i + 1] if i + 1 < len(args) else ""
+        if arg == "-c":
+            key, _, value = nxt.partition("=")
+            overrides.append((key, value))
+        elif arg == "--config-env" or arg.startswith("--config-env="):
+            spec = arg.split("=", 1)[1] if "=" in arg else nxt
+            overrides.append((spec.split("=", 1)[0], None))
+        i += 2 if arg in _GIT_GLOBAL_VALUE_OPTIONS else 1
+    return overrides
+
+
+def _safe_git_config(key: str, value: Optional[str]) -> bool:
+    key = key.lower()
+    if key == "core.pager" or key.startswith("pager."):
+        return value is not None and value.strip().lower() in _SAFE_PAGERS | {"true", "false"}
+    return key in _GIT_SAFE_CONFIG_KEYS or key.startswith(_GIT_SAFE_CONFIG_PREFIXES)
+
+
+def _git_output_paths(args: Sequence[str]) -> List[str]:
+    """Files ``git ... --output=FILE`` writes."""
+    return _option_values(args, longs=("output",))
+
+
 def _check_git_read_only(args: Sequence[str]) -> Decision:
+    overrides = _git_config_overrides(args)
     args = _skip_git_global_options(args)
     positional = [a for a in args if not a.startswith("-") and not _is_operator(a)]
     sub = positional[0].lower() if positional else ""
+    if sub and sub not in _GIT_READ_SUBCOMMANDS:
+        return _deny(f"'git {sub}' can change the repository.", READ_ONLY)
+    for key, value in overrides:
+        if not _safe_git_config(key, value):
+            return _deny(
+                f"'git -c {key}=...' can make git run another program, so it was "
+                f"refused. Run the git command without that override.",
+                READ_ONLY,
+            )
     if not sub:
         return ALLOW
-    if sub not in _GIT_READ_SUBCOMMANDS:
-        return _deny(f"'git {sub}' can change the repository.", READ_ONLY)
+    letters = _GIT_UNSAFE_SHORT.get(sub, "")
+    for arg in args:
+        if _abbreviates(arg, _GIT_UNSAFE_LONG) or (
+            letters and _is_short_cluster(arg) and any(c in letters for c in arg[1:])
+        ):
+            return _deny(
+                f"'git {sub} {arg}' writes a file or runs another program, so this "
+                f"session cannot run it.",
+                READ_ONLY,
+            )
     if sub in _GIT_LIST_ONLY:
         second = positional[1].lower() if len(positional) > 1 else ""
         if second != _GIT_LIST_ONLY[sub]:
@@ -937,46 +1181,68 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
     return ALLOW
 
 
+def _awk_write_paths(args: Sequence[str]) -> List[str]:
+    programs, options, operands = _awk_invocation(args)
+    files = [operand for operand in operands if not _ASSIGNMENT_RE.match(operand)]
+    paths: List[str] = []
+    for option, value in options:
+        if option in _AWK_DEFAULT_OUTPUT:
+            paths.append(value or _AWK_DEFAULT_OUTPUT[option])
+        elif option == "include" and value in ("inplace", "inplace.awk"):
+            paths.extend(files)
+    for program in programs:
+        for kind, target in _awk_effects(program):
+            # A computed name (`print > $1".csv"`) is out of scope, as for `$VAR`.
+            if kind == ">" and target is not None:
+                paths.append(target)
+            elif kind == "@load":
+                paths.extend(files)
+    return paths
+
+
 def _workspace_write_paths(name: str, args: Sequence[str]) -> List[str]:
-    """Paths a path-mutating command writes, including flag-driven forms."""
+    """Paths a path-mutating command writes, including flag-driven forms.
+
+    A command run in place of a write comes back as ``_RUNTIME_ONLY``, which
+    the caller refuses.
+    """
     if name == "sort":
-        paths = []
-        for i, arg in enumerate(args):
-            nxt = args[i + 1] if i + 1 < len(args) else ""
-            if arg.startswith("--output"):
-                paths.append(arg.split("=", 1)[1] if "=" in arg else nxt)
-            elif _is_short_cluster(arg) and "o" in arg[1:]:
-                paths.append(arg[arg.index("o", 1) + 1:] or nxt)
-        return [p for p in paths if p]
+        return _option_values(args, "o", ("output",))
 
     if name == "sed":
-        # A `w` command (or GNU `s///w` flag) names its destination inside the
-        # script text. Both patterns capture the destination last, so
-        # ``lastindex`` picks it regardless of which one matched. The result is
-        # a list: callers iterate it.
-        found = [f.group(f.lastindex)
-                 for f in (_SED_WRITE_COMMAND_RE.search(a) or _SED_S_WRITE_RE.search(a)
-                           for a in args
-                           if not a.startswith("-")) if f]
-        return [found[0]] if found else _positional_paths(args)
+        scripts, in_place, _script_file, operands = _sed_invocation(args)
+        paths = list(operands) if in_place else []
+        for script in scripts:
+            # A script the scanner cannot read is left alone here; read-only
+            # refuses it.
+            effects = _sed_effects(script) or []
+            # `e` runs a command the script builds: nothing to check statically.
+            paths.extend(value if kind == "w" else _RUNTIME_ONLY for kind, value in effects)
+        return paths
+
+    if name == "awk":
+        return _awk_write_paths(args)
 
     if name == "xxd":
         return _xxd_output(args)
 
-    if name in ("find", "fd", "awk"):
+    if name in ("find", "fd"):
         # Their write forms act on whatever they match, so the search roots
-        # must stay inside the workspace. awk's `> "dest"` redirect hides the
-        # destination inside the script, so extract it from there too.
+        # must stay inside the workspace.
         if _read_only_write_form(name, args) is None:
             return []
-        paths = _positional_paths(args)
-        if name == "awk":
-            for a in args:
-                if a.startswith("-"):
-                    continue
-                for m in _AWK_REDIRECT_RE.finditer(a):
-                    paths.append(m.group(1))
-        return paths
+        return _positional_paths(args)
+
+    if name == "tree":
+        return _option_values(args, "o")
+    if name == "less":
+        return _option_values(args, "oO", ("log-file", "LOG-FILE"))
+    if name == "uniq":
+        return _operands(args, _UNIQ_VALUE_FLAGS)[1:2]
+    if name == "yq":
+        return _positional_paths(args) if _read_only_write_form(name, args) else []
+    if name == "git":
+        return _git_output_paths(args)
 
     return _positional_paths(args)
 
@@ -1059,7 +1325,7 @@ def _check_bash_workspace_write(
             continue
         if name in _ESCALATION_COMMANDS:
             return _deny(f"'{name}' escalates privileges.", WORKSPACE_WRITE)
-        if name not in _PATH_MUTATING_COMMANDS:
+        if name not in _PATH_MUTATING_COMMANDS and name not in _FLAG_WRITE_COMMANDS:
             continue
         if shell == "pwsh" and name in _PWSH_NATIVE_NAMES and tokens[0].lower() == name:
             # The PowerShell pass bound this alias as a cmdlet. Keep the
@@ -1070,12 +1336,16 @@ def _check_bash_workspace_write(
             attributes = _CMD_DELETE_ATTRIBUTES if name in {"del", "erase"} else None
             rest = [arg for arg in rest if arg.lower() not in switches
                     and not (attributes and attributes.fullmatch(arg.lower()))]
-        if name == "sed" and _read_only_write_form(name, rest) is None:
-            continue
 
         paths = _workspace_write_paths(name, rest)
         if name == "dd":
             paths = [a.split("=", 1)[1] for a in rest if a.startswith("of=")]
+        if _RUNTIME_ONLY in paths:
+            return _deny(
+                f"'{name}' runs a command its script builds, which cannot be checked. "
+                f"Run that command directly instead.",
+                WORKSPACE_WRITE,
+            )
         if shell_cwd is None and any(
             path not in _NULL_SINKS and (not os.path.isabs(path) or (os.name == "nt" and not os.path.splitdrive(path)[0]))
             for path in paths

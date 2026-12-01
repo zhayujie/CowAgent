@@ -105,3 +105,128 @@ def test_ansi_c_quoting_still_reads():
     assert _read_only("echo $'a\\nb'").allowed
     # A backslash-newline joins the lines, as in the shell.
     assert _read_only("echo x \\\nrm -rf y").allowed
+
+
+# --- tools that write or run a program through an option ----------------------
+
+FLAG_WRITES = [
+    # sed: `w`/`W`/`e` after any address, the `e` flag, abbreviated long options
+    "sed -n '1w F' in",
+    "sed -n '/x/w F' in",
+    "sed '$w F' in",
+    "sed '/a/,/b/w F' in",
+    "sed '\\%x%w F' in",
+    "sed 'W F' in",
+    "sed '1e touch P' in",
+    "sed 's/.*/CMD/e' in",
+    "sed -l 5 '1w F' in",
+    "sed -l '1w F' in",
+    "sed --expr='1w F' in",
+    "sed --in-pl s/a/b/ f",
+    "sed -I '' s/a/b/ f",
+    "sed -f script.sed in",
+    # awk: redirects to any target, pipes either way, in-place and profile files
+    "awk '{print > f}' f=F",
+    "awk 'BEGIN{printf(\"%s\", 1) > \"F\"}'",
+    "awk '{print | \"cmd\"}'",
+    "awk 'BEGIN{\"date\" | getline d}'",
+    "awk -i inplace '{}' f",
+    "awk '@include \"inplace\"; {}' f",
+    "awk -p '{}'",
+    "awk --profile=x '{}'",
+    "awk -f prog.awk f",
+    # the rest
+    "find . -fprint0 F",
+    "sort --compress-program=P f",
+    "sort --out=F f",
+    "yq -i . f",
+    "tree -o F",
+    "tree -R",
+    "rg --pre P x",
+    "rg --hostname-bin P x",
+    "uniq a b",
+    "uniq - b",
+    "less -o out file",
+    "file -C -m m",
+]
+
+
+@pytest.mark.parametrize("command", FLAG_WRITES)
+def test_read_only_refuses_a_write_or_exec_through_an_option(command):
+    decision = _read_only(command)
+    assert not decision.allowed, f"{command!r} was allowed"
+    assert command.split()[0] in decision.reason
+
+
+FLAG_READS = [
+    "sed -n '1,10p' f",
+    "sed 's/a/b/g;s/c/d/' f",
+    "sed ':a;N;$!ba;s/\\n/ /g' f",
+    "sed '/^$/d' f",
+    "sed -n '/foo/,/bar/p' f",
+    "sed 'y/abc/xyz/' f",
+    "sed -E 's/(a|b)/x/' f",
+    "sed -n '1~2p' f",
+    "sed 's#a#b#g' f",
+    "sed -n '/x/{s/a/b/;p}' f",
+    "sed -e 's/a/b/' -e 's/c/d/' f",
+    "sed 's/[/]/x/' f",
+    "sed '1i\\\nhello' f",
+    "sed '$a end' f",
+    "sed -n 's/x/y/gp' f",
+    "sed '0,/re/s//x/' f",
+    "awk '{print $1}' f",
+    "awk '/a|b/ {print}' f",
+    "awk -F: '{print $1 > \"/dev/stderr\"}' f",
+    "awk '{ if ($1 > 5) print }' f",
+    "awk '{print ($1 > 5)}' f",
+    "awk '$0 ~ /x|y/' f",
+    "awk '{printf \"%s|%s\\n\", $1, $2}' f",
+    "awk 'BEGIN{FS=\"|\"} {print $2}' f",
+    "tree -L 2",
+    "rg --pre-glob '*.gz' foo",
+    "uniq -c f",
+    "yq '.a' f.yaml",
+]
+
+
+@pytest.mark.parametrize("command", FLAG_READS)
+def test_read_only_still_allows_the_reading_forms(command):
+    assert _read_only(command).allowed
+
+
+# --- inline environment and wrappers ------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    "GIT_EXTERNAL_DIFF=x git diff",
+    "GIT_CONFIG_COUNT=1 git status",
+    "env GIT_CONFIG_COUNT=1 git status",
+    "LD_PRELOAD=x cat f",
+    "PAGER=vim git log",
+    "PATH=/tmp/x:$PATH; ls",
+    "HOME=/tmp/x git log",
+    "XDG_CONFIG_HOME=/tmp/x git log",
+    "RIPGREP_CONFIG_PATH=x rg foo",
+    "MANPAGER=vim git log",
+    "env -S'rm -rf x'",
+    "env -S 'rm -rf x'",
+    "exec -a cat rm x",
+])
+def test_environment_and_wrappers_cannot_smuggle_a_program(command):
+    assert not _read_only(command).allowed
+
+
+@pytest.mark.parametrize("command", [
+    "LC_ALL=C sort f",
+    "LANG=C grep x f",
+    "TZ=UTC date",
+    "GIT_PAGER=cat git log",
+    "GIT_TERMINAL_PROMPT=0 git ls-remote origin",
+    "MANPAGER=cat git log",
+    "NODE_ENV=production ls",
+    "DEBUG=1 cat f",
+    "env",
+    "nohup cat f",
+])
+def test_harmless_environment_still_runs(command):
+    assert _read_only(command).allowed

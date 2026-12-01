@@ -51,6 +51,20 @@ ESCAPES = [
     # a substituted part does not hide a destination spelled out around it
     'echo hi > ../outside/"$(date +%s)"',
     "touch ../outside/x_$(date +%s)",
+    # a command hidden in env's split string
+    "env -S 'rm -rf ../outside'",
+    # sed running a command its script builds
+    "sed '1e rm x' in",
+    "sed 's/a/b/e' in",
+    # tools that write through an option
+    "sed -n '1w ../outside/F' in",
+    "awk -i inplace '{}' ../outside/x",
+    "git diff --output=../outside/x",
+    "uniq a ../outside/x",
+    "tree -o ../outside/x",
+    "yq -i . ../outside/x.yaml",
+    "less -o ../outside/log f",
+    "sort $'-o' ../outside/x f",
 ]
 
 

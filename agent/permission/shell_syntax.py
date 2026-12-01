@@ -11,7 +11,7 @@ back as None, so callers fail closed.
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 _OPERATOR_CHARS = set("<>&|;()")
 
@@ -39,6 +39,20 @@ _ANSI_C_HEX_WIDTH = {"x": 2, "u": 4, "U": 8}
 
 def is_operator(token: str) -> bool:
     return bool(token) and all(ch in _OPERATOR_CHARS for ch in token)
+
+
+def long_option(name: str, options: Sequence[str]) -> Optional[str]:
+    """Resolve a long option as getopt_long does: exact, or a unique prefix."""
+    if name in options:
+        return name
+    matches = [option for option in options if option.startswith(name)]
+    return matches[0] if name and len(matches) == 1 else None
+
+
+def abbreviates(arg: str, options: Sequence[str]) -> bool:
+    """Whether ``--name[=value]`` could be any of ``options``, abbreviated or not."""
+    name = arg[2:].split("=", 1)[0] if arg.startswith("--") else ""
+    return bool(name) and any(option.startswith(name) for option in options)
 
 
 def backticks_to_substitutions(command: str) -> str:

@@ -115,3 +115,43 @@ def test_read_only_git_writes_are_refused(command):
 @pytest.mark.parametrize("command", ALREADY_REFUSED_GIT_COMMANDS)
 def test_read_only_still_refuses_the_rest_of_git(command):
     assert _verdict(command) == "deny"
+
+
+# --- options of the read sub-commands that write or run a program -----------
+
+GIT_FLAG_WRITES = [
+    "git diff --output=F",
+    "git diff --output F",
+    "git diff --out=F",
+    "git log --output=F",
+    "git show --output=F",
+    "git -C /tmp diff --output=F",
+    "git grep -Ovim foo",
+    "git grep --open-files-in-pager=vim foo",
+    "git ls-remote --upload-pack='touch x' .",
+    # config that names a program git runs
+    "git -c core.fsmonitor='touch x' status",
+    "git -c diff.external='touch x' diff",
+    "git -c core.pager=vim log",
+    "git --config-env=core.fsmonitor=X status",
+]
+
+
+@pytest.mark.parametrize("command", GIT_FLAG_WRITES)
+def test_read_only_git_refuses_writes_and_programs_behind_options(command):
+    assert _verdict(command) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git -c core.pager=cat log",
+    "git -c color.ui=always diff",
+    "git -c core.quotepath=off status",
+    "git -c safe.directory='*' status",
+    "git -c user.name=x log -1",
+    "git diff --stat",
+    "git diff --output-indicator-new=+ HEAD",
+    "git grep -n foo",
+    "git ls-remote origin",
+])
+def test_read_only_git_keeps_harmless_options(command):
+    assert _verdict(command) == "allow"
