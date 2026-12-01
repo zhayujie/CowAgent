@@ -22,8 +22,9 @@ Scope, and honesty about it: these checks are argument-level, not an OS sandbox.
 ``write``/``edit`` are exact - the target path is a parameter we resolve. ``bash``
 is best effort: we parse the command line and refuse the recognizable
 out-of-scope cases (redirects, ``rm``/``mv`` outside the roots, privilege
-escalation), but a program the shell starts can still write wherever the OS lets
-it. The UI says as much; anyone who needs a hard boundary wants a container.
+escalation) as well as a POSIX line we cannot parse, but a program the shell
+starts can still write wherever the OS lets it. The UI says as much; anyone
+who needs a hard boundary wants a container.
 """
 
 from __future__ import annotations
@@ -38,6 +39,11 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from agent.permission.powershell import POSIX_NAMED_ALIASES as _PWSH_NATIVE_NAMES
 from agent.permission.powershell import write_targets as _powershell_write_targets
+from agent.permission.shell_syntax import SUBSTITUTION as _SUBSTITUTION
+from agent.permission.shell_syntax import backticks_to_substitutions as _backticks_to_substitutions
+from agent.permission.shell_syntax import is_operator as _is_operator
+from agent.permission.shell_syntax import normalize_line as _normalize_line
+from agent.permission.shell_syntax import split_substitutions as _split_substitutions
 
 from common.deployment import is_desktop, is_mobile
 
@@ -354,16 +360,10 @@ _NULL_SINKS = frozenset({
 
 # Tokens that end one command and start the next. Redirect operators are absent
 # on purpose: they belong to the command they follow.
-_SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "{", "}", "\n"})
+_SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "{", "}", "\n", ";;", ";&", ";;&"})
 
-_OPERATOR_CHARS = set("<>&|;()")
-
-# shlex does not treat backquotes as quotes, so ``echo `cmd``` lexes as one
-# token; the substituted command has to become its own segment.
-_BACKTICK_RE = re.compile(r"(?<!\\)`([^`]*)`")
-
-# ``<(cmd)`` / ``>(cmd)``: shlex emits ``<(`` as a plain token.
-_PROCESS_SUBST_CHARS = frozenset({"<", ">"})
+# One shell operator, longest first, for splitting a glued operator token.
+_OPERATOR_RE = re.compile(r"&>>|;;&|&&|\|\||;;|;&|\|&|>>|<<<|<<|>&|<&|&>|<>|>\||[;&|()<>]")
 
 # Wrapper options whose value is a separate token; unskipped, the value would
 # be read as the wrapped command. ``env -S`` is left out: its value is the
@@ -385,85 +385,36 @@ _WRAPPER_VALUE_OPTIONS = {
 
 # ``timeout``'s mandatory duration operand, e.g. ``10`` or ``1.5h``.
 _TIMEOUT_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$", re.IGNORECASE)
-# Placeholder for a substitution passed as an argument; neither gate reads it.
-_SUBSTITUTION = "\x00"
+# Substitutions nested deeper than this fail closed.
+_MAX_NESTING = 8
 
 
-def _is_operator(token: str) -> bool:
-    return bool(token) and all(ch in _OPERATOR_CHARS for ch in token)
-
-
-def _split_process_substitutions(command: str) -> Tuple[str, List[str]]:
-    """Pull the bodies of ``<(...)`` / ``>(...)`` out of ``command``.
-
-    Returns the outer line with each substitution collapsed to a placeholder,
-    plus the bodies to classify on their own. Quoting is honoured so a ``(``
-    inside a string does not open a substitution.
-    """
-    bodies: List[str] = []
-    out: List[str] = []
-    quote = ""
-    i = 0
-    while i < len(command):
-        char = command[i]
-        if quote:
-            out.append(char)
-            if char == quote and (i == 0 or command[i - 1] != "\\"):
-                quote = ""
-            i += 1
-            continue
-        if char in "'\"":
-            quote = char
-            out.append(char)
-            i += 1
-            continue
-        if char == "\\" and i + 1 < len(command):
-            out.append(command[i : i + 2])
-            i += 2
-            continue
-        if char in _PROCESS_SUBST_CHARS and command[i + 1 : i + 2] == "(":
-            depth = 1
-            j = i + 2
-            body: List[str] = []
-            while j < len(command) and depth:
-                if command[j] == "(":
-                    depth += 1
-                elif command[j] == ")":
-                    depth -= 1
-                    if not depth:
-                        j += 1
-                        break
-                body.append(command[j])
-                j += 1
-            if depth:
-                # Unbalanced: leave the text alone rather than guess.
-                out.append(command[i:j])
-            else:
-                bodies.append("".join(body))
-                out.append(_SUBSTITUTION)
-            i = j
-            continue
-        out.append(char)
-        i += 1
-    return "".join(out), bodies
-
-
-def _collect_segments(command: str, segments: List[List[str]]) -> bool:
+def _collect_segments(
+    command: str, segments: List[List[str]], shell: Optional[str] = None, depth: int = 0,
+) -> bool:
     """Append the token lists of ``command`` and of anything it substitutes.
 
     Returns False when any part cannot be lexed, so the whole line fails closed.
     """
-    command = _BACKTICK_RE.sub(
-        lambda match: f"$({match.group(1).strip()})" if match.group(1).strip() else "",
-        command,
-    )
-    outer, bodies = _split_process_substitutions(command)
+    if depth > _MAX_NESTING:
+        return False
+    posix = shell not in _WINDOWS_SHELLS
+    normalized = _normalize_line(command, posix=posix, comments=shell != "cmd")
+    if normalized is None:
+        return False
+    command, expansions = normalized
+    split = _split_substitutions(_backticks_to_substitutions(command), posix=posix)
+    if split is None:
+        return False
+    outer, bodies = split
     # Classify substituted bodies first so the outer command cannot mask them.
-    for body in bodies:
-        if not _collect_segments(body, segments):
+    for body in expansions + bodies:
+        if not _collect_segments(body, segments, shell, depth + 1):
             return False
 
     lexer = shlex.shlex(outer, posix=True, punctuation_chars=True)
+    if shell == "cmd":
+        lexer.commenters = ""
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
@@ -472,18 +423,21 @@ def _collect_segments(command: str, segments: List[List[str]]) -> bool:
 
     current: List[str] = []
     for token in tokens:
-        if token in _SEPARATORS:
-            if current:
-                segments.append(current)
-                current = []
-            continue
-        current.append(token)
+        # The lexer glues adjacent operators into one token (`);`, `&&(`),
+        # which would hide the command after them inside this segment.
+        for part in _OPERATOR_RE.findall(token) if _is_operator(token) else (token,):
+            if part in _SEPARATORS:
+                if current:
+                    segments.append(current)
+                    current = []
+                continue
+            current.append(part)
     if current:
         segments.append(current)
     return True
 
 
-def _parse_segments(command: str) -> Optional[List[List[str]]]:
+def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[List[str]]]:
     """Split a command line into per-command token lists, honoring quotes.
 
     ``punctuation_chars`` makes the lexer emit ``&&``, ``|``, ``>`` and friends
@@ -491,7 +445,7 @@ def _parse_segments(command: str) -> Optional[List[List[str]]]:
     command and not two. Returns None when the line cannot be lexed at all.
     """
     segments: List[List[str]] = []
-    if not _collect_segments(command or "", segments):
+    if not _collect_segments(command or "", segments, shell):
         return None
     return segments
 
@@ -569,7 +523,8 @@ def _positional_paths(args: Sequence[str]) -> List[str]:
 # ---------------------------------------------------------------------------
 
 def _real(path: str, cwd: Optional[str]) -> str:
-    expanded = os.path.expanduser(os.path.expandvars(path))
+    # A substituted part (`out/"$(date)"`) stands for one path component.
+    expanded = os.path.expanduser(os.path.expandvars(path.replace(_SUBSTITUTION, "_")))
     # In Windows shells a rooted path without a drive uses the shell's drive.
     return os.path.realpath(os.path.join(cwd or os.getcwd(), expanded))
 
@@ -878,7 +833,7 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
         # Reading from or killing a background job the agent itself started.
         return ALLOW
 
-    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command)
+    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command, shell)
     if segments is None:
         return _deny(
             "this command could not be parsed, and an unparsable command cannot be "
@@ -1074,11 +1029,18 @@ def _check_bash_workspace_write(
 
     # A backslash is a path separator in cmd and pwsh, not an escape. Doubling
     # it keeps `del C:\x` from lexing as the drive-relative `C:x`.
-    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command)
+    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command, shell)
     if segments is None:
-        # This mode is explicitly best effort, so an unparsable line goes to the
-        # shell rather than blocking work that is probably fine.
-        return ALLOW
+        # cmd and PowerShell quote differently from the POSIX lexer (`echo
+        # don't`, `@'...'@`), so a line it cannot read is usually fine there,
+        # and PowerShell paths were checked above.
+        if shell in _WINDOWS_SHELLS:
+            return ALLOW
+        return _deny(
+            "this command could not be parsed (an unterminated quote or a trailing "
+            "backslash, for example), so its writes cannot be checked. Nothing was run.",
+            WORKSPACE_WRITE,
+        )
     for tokens in segments:
         for target in _redirect_targets(tokens) if shell != "pwsh" else ():
             if target in _NULL_SINKS:
