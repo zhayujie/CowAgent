@@ -11,6 +11,10 @@ let boardDetailStream = null;
 let boardDetailPollTimer = null;
 let boardDetailSending = false;
 let boardDetailRounds = 0;
+// The follow-up just sent, until the transcript has it: a scheduled task's
+// round stores its message only with the first step, after the run took it
+// off the task, so neither source shows it in between.
+let boardDetailSentReply = null;
 // Traces the user unfolded stay unfolded when the page redraws.
 const boardDetailOpenTraces = new Set();
 
@@ -297,8 +301,12 @@ function loadBoardTranscript(task, approvals, load) {
         const pendingText = boardUserText(task.pending_display);
         // History and pending_display can briefly both carry the same follow-up
         // when a round takes it; show it once.
+        let sent = boardDetailSentReply && boardDetailSentReply.taskId === task.id ? boardDetailSentReply : null;
+        if (sent && lastUserText.includes(sent.text)) sent = boardDetailSentReply = null;
         if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
             chat.appendChild(boardUserItem(pendingText, new Date(), true));
+        } else if (sent) {
+            chat.appendChild(boardUserItem(sent.text, sent.at));
         }
         if (task.status === 'done' && lastReply) markBoardResult(lastReply);
         renderBoardActivityTail(task, !!active);
@@ -973,6 +981,7 @@ function sendBoardDetailReply() {
             scrollBoardDetailToEnd(true);
             return;
         }
+        boardDetailSentReply = { taskId: task.id, text: boardUserText(message), at: new Date() };
         boardDetailTask = null;
         refreshBoardDetail(task.id).then(() => scrollBoardDetailToEnd(true));
         loadTaskBoard();
