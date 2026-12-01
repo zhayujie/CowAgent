@@ -13,7 +13,6 @@ import {
   Image,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -40,6 +39,7 @@ import {languageOf} from '../utils/highlight';
 import {copyText} from '../utils/clipboard';
 import {CodeText} from './CodeText';
 import {FileSheet} from './FileViews';
+import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 import {showToast} from './Toast';
 
@@ -225,12 +225,12 @@ class ChatRenderer extends Renderer {
       </View>
     );
     return (
-      <ScrollView key={this.getKey()} horizontal showsHorizontalScrollIndicator={false}>
+      <HorizontalScroll key={this.getKey()}>
         <View style={tableStyle}>
           {renderRow(header, 'h', true)}
           {rows.map((row, i) => renderRow(row, `r${i}`, false))}
         </View>
-      </ScrollView>
+      </HorizontalScroll>
     );
   }
 }
@@ -407,9 +407,9 @@ function CodeBlock({
           <Text style={[styles.codeCopyText, {color: t.t2}]}>{tr('common_copy')}</Text>
         </Pressable>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeScroll}>
+      <HorizontalScroll contentContainerStyle={styles.codeScroll}>
         <CodeText code={code} lang={lang} style={textStyle} selectable={selectable} />
-      </ScrollView>
+      </HorizontalScroll>
     </View>
   );
 }
