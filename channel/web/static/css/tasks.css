@@ -399,21 +399,21 @@
 /* ---- Header bell + inbox ------------------------------------------------- */
 .approval-bell-badge {
     position: absolute;
-    top: 3px;
-    right: 2px;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
+    top: 5px;
+    right: 4px;
+    min-width: 13px;
+    height: 13px;
+    padding: 0 3px;
     border-radius: 9999px;
     background: #EF4444;
     color: #fff;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 600;
-    line-height: 16px;
+    line-height: 13px;
     text-align: center;
-    box-shadow: 0 0 0 2px #fff;
+    box-shadow: 0 0 0 1.5px #fff;
 }
-.dark .approval-bell-badge { box-shadow: 0 0 0 2px rgb(var(--cw-panel)); }
+.dark .approval-bell-badge { box-shadow: 0 0 0 1.5px rgb(var(--cw-panel)); }
 #approval-bell-btn.has-pending i { animation: inboxNudge 2.4s ease-in-out 1; }
 @keyframes inboxNudge {
     0%, 70%, 100% { transform: translateY(0); }
@@ -484,6 +484,61 @@
     cursor: pointer;
 }
 .inbox-item-origin:hover { color: rgb(var(--cw-primary-500)); }
+.inbox-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 2px 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgb(var(--cw-slate-500));
+}
+.inbox-section-head + .inbox-item,
+.inbox-section-head + .inbox-result { margin-top: -2px; }
+.inbox-result {
+    display: flex;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: 1px solid rgb(var(--cw-slate-100));
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.inbox-result:hover,
+.inbox-result:focus-visible { background: rgb(var(--cw-slate-50)); outline: none; }
+.dark .inbox-result { border-color: rgba(255, 255, 255, 0.06); }
+.dark .inbox-result:hover,
+.dark .inbox-result:focus-visible { background: rgba(255, 255, 255, 0.04); }
+.inbox-result-icon { margin-top: 2px; font-size: 13px; color: rgb(var(--cw-primary-500)); }
+.inbox-result.is-failed .inbox-result-icon { color: #EF4444; }
+.inbox-result-body { flex: 1; min-width: 0; }
+.inbox-result-top { display: flex; align-items: baseline; gap: 8px; }
+.inbox-result-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgb(var(--cw-slate-800));
+}
+.dark .inbox-result-title { color: rgb(var(--cw-slate-100)); }
+.inbox-result-time { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); }
+.inbox-result-preview {
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: rgb(var(--cw-slate-500));
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+.dark .inbox-result-preview { color: rgb(var(--cw-slate-400)); }
+.inbox-result.is-failed .inbox-result-preview { color: #DC2626; }
+.dark .inbox-result.is-failed .inbox-result-preview { color: #FCA5A5; }
 
 /* ---- Tab badge ------------------------------------------------------------ */
 .board-count-badge {
@@ -943,6 +998,7 @@
 .cal-nav-btn:hover { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-800)); }
 .dark .cal-nav-btn { color: rgb(var(--cw-slate-400)); }
 .dark .cal-nav-btn:hover { background: rgba(255, 255, 255, 0.06); color: rgb(var(--cw-slate-100)); }
+.cal-cards-btn { margin-left: 6px; }
 .cal-range {
     min-width: 168px;
     text-align: center;
@@ -1065,13 +1121,14 @@
 }
 
 .cal-fold { cursor: pointer; }
-.cal-fold .cal-row-label { padding-top: 5px; }
+.cal-fold .cal-row-label { padding-top: 4px; }
+.cal.is-compact .cal-fold .cal-row-label { padding-top: 4px; }
 .cal-fold-body {
     grid-column: 2 / -1;
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 28px;
+    height: 24px;
     padding: 0 12px;
     border-left: 1px solid var(--cal-line);
     background: rgb(var(--cw-slate-50) / 0.8);
@@ -1084,17 +1141,17 @@
 .dark .cal-fold:hover .cal-fold-body { color: rgb(var(--cw-slate-300)); }
 
 /* Status colours: a tinted card with a bar down its left edge and the status in words. */
-:is(.cal-card, .cal-swatch).is-scheduled { --ev-bg: rgba(51, 112, 255, 0.08); --ev-bar: #3370FF; --ev-ink: #245BDB; }
-:is(.cal-card, .cal-swatch).is-running { --ev-bg: rgba(51, 112, 255, 0.16); --ev-bar: #3370FF; --ev-ink: #245BDB; }
-:is(.cal-card, .cal-swatch).is-waiting { --ev-bg: rgba(245, 158, 11, 0.12); --ev-bar: #F59E0B; --ev-ink: #B26A00; }
-:is(.cal-card, .cal-swatch).is-done { --ev-bg: rgba(34, 160, 107, 0.10); --ev-bar: #22A06B; --ev-ink: #1F845A; }
-:is(.cal-card, .cal-swatch).is-failed { --ev-bg: rgba(245, 74, 69, 0.10); --ev-bar: #F54A45; --ev-ink: #D83931; }
-:is(.cal-card, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgb(var(--cw-slate-100)); --ev-bar: rgb(var(--cw-slate-300)); --ev-ink: rgb(var(--cw-slate-400)); }
-:is(.cal-card, .cal-swatch).is-missed { --ev-bg: rgb(var(--cw-slate-50)); --ev-bar: #F7A09D; --ev-ink: #D83931; }
-.dark :is(.cal-card, .cal-swatch) { --ev-ink: rgb(var(--cw-slate-300)); }
-.dark :is(.cal-card, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgba(255, 255, 255, 0.05); --ev-bar: rgb(var(--cw-slate-600)); }
-.dark :is(.cal-card, .cal-swatch).is-missed { --ev-bg: rgba(255, 255, 255, 0.03); --ev-bar: rgba(245, 74, 69, 0.55); --ev-ink: #F98E8B; }
-.dark .cal-card.is-failed { --ev-ink: #F98E8B; }
+:is(.cal-card, .cal-line, .cal-swatch).is-scheduled { --ev-bg: rgba(51, 112, 255, 0.08); --ev-bar: #3370FF; --ev-ink: #245BDB; }
+:is(.cal-card, .cal-line, .cal-swatch).is-running { --ev-bg: rgba(51, 112, 255, 0.16); --ev-bar: #3370FF; --ev-ink: #245BDB; }
+:is(.cal-card, .cal-line, .cal-swatch).is-waiting { --ev-bg: rgba(245, 158, 11, 0.12); --ev-bar: #F59E0B; --ev-ink: #B26A00; }
+:is(.cal-card, .cal-line, .cal-swatch).is-done { --ev-bg: rgba(34, 160, 107, 0.10); --ev-bar: #22A06B; --ev-ink: #1F845A; }
+:is(.cal-card, .cal-line, .cal-swatch).is-failed { --ev-bg: rgba(245, 74, 69, 0.10); --ev-bar: #F54A45; --ev-ink: #D83931; }
+:is(.cal-card, .cal-line, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgb(var(--cw-slate-100)); --ev-bar: rgb(var(--cw-slate-300)); --ev-ink: rgb(var(--cw-slate-400)); }
+:is(.cal-card, .cal-line, .cal-swatch).is-missed { --ev-bg: rgb(var(--cw-slate-50)); --ev-bar: #F7A09D; --ev-ink: #D83931; }
+.dark :is(.cal-card, .cal-line, .cal-swatch) { --ev-ink: rgb(var(--cw-slate-300)); }
+.dark :is(.cal-card, .cal-line, .cal-swatch):is(.is-skipped, .is-cancelled) { --ev-bg: rgba(255, 255, 255, 0.05); --ev-bar: rgb(var(--cw-slate-600)); }
+.dark :is(.cal-card, .cal-line, .cal-swatch).is-missed { --ev-bg: rgba(255, 255, 255, 0.03); --ev-bar: rgba(245, 74, 69, 0.55); --ev-ink: #F98E8B; }
+.dark :is(.cal-card, .cal-line).is-failed { --ev-ink: #F98E8B; }
 :is(.cal-card, .cal-swatch) { background: var(--ev-bg); border-left: 3px solid var(--ev-bar); }
 
 .cal-card {
@@ -1142,6 +1199,36 @@
 }
 .cal-card-agent { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .cal-card-agent > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Compact layout: no tint, only a status dot, so a week of routine runs stays
+   quiet and the failed or missed ones stand out by their red name. */
+.cal.is-compact .cal-cell { gap: 1px; min-height: 30px; padding: 3px 4px; }
+.cal.is-compact .cal-hour-row.is-empty .cal-cell { min-height: 28px; }
+.cal.is-compact .cal-row-label { padding-top: 7px; }
+.cal-line {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.cal-line:hover,
+.cal-line:focus-visible { background: rgb(var(--cw-slate-100)); outline: none; }
+.dark .cal-line:hover,
+.dark .cal-line:focus-visible { background: rgba(255, 255, 255, 0.06); }
+.cal-line-dot { flex-shrink: 0; width: 6px; height: 6px; border-radius: 9999px; background: var(--ev-bar); }
+.cal-line-time { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); font-variant-numeric: tabular-nums; }
+.cal-line-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgb(var(--cw-slate-700)); }
+.dark .cal-line-name { color: rgb(var(--cw-slate-200)); }
+.cal-line:is(.is-failed, .is-missed) .cal-line-name { color: var(--ev-ink); }
+.cal-line:is(.is-skipped, .is-cancelled) .cal-line-name { color: rgb(var(--cw-slate-400)); text-decoration: line-through; }
 
 .cal-chip {
     display: flex;

@@ -187,3 +187,35 @@ def test_runs_only_point_at_board_tasks_that_still_exist(tmp_path):
     with patch.object(st, "_store", board), patch("agent.task.settings.is_enabled", return_value=False):
         _mark_board_tasks(runs)
     assert [r["background_task_exists"] for r in runs] == [False, False, False]
+
+
+def _execution(sid, at, status="done"):
+    return {
+        "schedule_id": sid, "at": at, "status": status, "trigger": "manual",
+        "name": sid, "agent_id": "main", "board_task_id": None, "until": None, "run": None,
+    }
+
+
+def test_a_schedule_that_is_not_a_mapping_still_renders_the_week():
+    """One record whose stored `schedule` is a bare string must not take the
+    whole week view down. `task.get("schedule") or {}` only stands in for an
+    empty value, so the chained `.get("type")` raised AttributeError and the
+    handler answered `{"status": "error"}` for every schedule. `time_utils`
+    already reads the same field through `isinstance(..., dict)` -- see
+    tests/test_scheduler_schedule_shape.py for the sibling read paths."""
+    for bad in ("daily", 3.5, True, [1]):
+        task = _schedule()
+        task["schedule"] = bad
+        assert build_calendar([task], [], BOUNDS, _ts(2026, 11, 23, 12)) == {
+            "items": [], "summaries": [],
+        }
+
+
+def test_a_dense_day_summary_survives_a_schedule_that_is_not_a_mapping():
+    """The summary row reads the interval from the same field."""
+    task = _schedule()
+    task["schedule"] = "daily"
+    executions = [_execution("daily", _ts(2026, 11, 24, 8) + i * 60) for i in range(7)]
+    result = build_calendar([task], executions, BOUNDS, _ts(2026, 11, 23, 12))
+    assert [s["count"] for s in result["summaries"]] == [7]
+    assert result["summaries"][0]["every_seconds"] is None

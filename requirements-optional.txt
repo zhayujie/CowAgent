@@ -2,6 +2,7 @@ tiktoken>=0.3.2 # openai calculate token
 
 #voice
 pydub>=0.25.1 # need ffmpeg
+pysilk-mod>=1.6.0 # silk voice codec (imported as pysilk), no ffmpeg needed
 gTTS>=2.3.1 # google text to speech
 # edge-tts: install on demand, see voice/edge/edge_voice.py
 # elevenlabs: install on demand, see voice/elevent/elevent_voice.py

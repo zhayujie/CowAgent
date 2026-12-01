@@ -261,6 +261,8 @@ class PluginManager:
                 if name in self.instances:
                     self.instances[name].handlers.clear()
                 self.instances[name] = instance
+                for event in self.listening_plugins:
+                    self.listening_plugins[event] = [plugin for plugin in self.listening_plugins[event] if plugin != name]
                 for event in instance.handlers:
                     if event not in self.listening_plugins:
                         self.listening_plugins[event] = []

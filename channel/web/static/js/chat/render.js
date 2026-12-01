@@ -453,6 +453,43 @@ function attachMessageUsage(botEl, usage) {
     else footer.insertAdjacentHTML('beforeend', html);
 }
 
+// A reply that came from a background task links to it on the board: a
+// scheduled run, or the result of a task started from this chat.
+function msgTaskLinkHtml(taskId, fromChat) {
+    const id = parseInt(taskId, 10);
+    if (!id) return '';
+    const icon = fromChat ? 'fa-list-check' : 'fa-clock';
+    const label = t(fromChat ? 'msg_open_bg_task' : 'msg_open_task');
+    return `<button class="msg-task-link" data-task-id="${id}" data-tip-float data-tooltip="${escapeHtml(t('msg_open_task_tip'))}">
+                <i class="fas ${icon}"></i><span>${escapeHtml(label)} #${id}</span><i class="fas fa-chevron-right msg-task-link-arrow"></i>
+            </button>`;
+}
+
+// The linked heading a chat-started task's result opens with (done_heading in
+// agent/task/notify.py). The stored text keeps it, since a quoted reply names
+// the task by it; the bubble shows it as the link above instead.
+const TASK_DONE_HEADING = /^(?:【\[任务 #(\d+)\]\(#task-\1\) 已完成】|\[\[Task #(\d+)\]\(#task-\2\) done\])[^\n]*(?:\n+|$)/;
+
+function splitTaskDoneHeading(text) {
+    const m = TASK_DONE_HEADING.exec(text || '');
+    if (!m) return null;
+    return { taskId: m[1] || m[2], body: text.slice(m[0].length) };
+}
+
+function attachMsgTaskLink(bubble, taskId) {
+    const content = bubble && bubble.querySelector('.msg-content');
+    if (!content || content.querySelector('.msg-task-link')) return;
+    const html = msgTaskLinkHtml(taskId);
+    if (html) content.insertAdjacentHTML('afterbegin', html);
+}
+
+document.addEventListener('click', (e) => {
+    const link = e.target.closest && e.target.closest('.msg-task-link');
+    if (!link || typeof openBoardDetail !== 'function') return;
+    e.preventDefault();
+    openBoardDetail(parseInt(link.dataset.taskId, 10));
+});
+
 function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     const el = document.createElement('div');
     el.className = 'flex gap-3 px-4 sm:px-6 py-3 bot-message-group';
@@ -488,6 +525,13 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
         const toolCalls = msg && msg.tool_calls;
         const reasoning = msg && msg.reasoning;
         stepsHtml = renderThinkingHtml(reasoning) + renderToolCallsHtml(toolCalls);
+    }
+
+    let taskLinkHtml = msg && msg.task_id ? msgTaskLinkHtml(msg.task_id) : '';
+    const taskHeading = splitTaskDoneHeading(displayContent);
+    if (taskHeading) {
+        displayContent = taskHeading.body;
+        taskLinkHtml = msgTaskLinkHtml(taskHeading.taskId, true);
     }
 
     // Self-evolution bubbles get a small badge so the user can feel the agent
@@ -530,6 +574,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
             ${speakerName}
             <div class="bg-panel border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 text-sm leading-relaxed msg-content text-slate-700 dark:text-slate-200">
                 ${evolutionBadge}
+                ${taskLinkHtml}
                 ${stepsHtml ? `<div class="agent-steps">${stepsHtml}</div>` : ''}
                 <div class="answer-content">${renderMarkdown(displayContent)}</div>
                 <div class="media-content">${artifactsHtml}</div>

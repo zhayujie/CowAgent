@@ -1081,6 +1081,7 @@ function startPolling() {
                     const welcomeScreen = document.getElementById('welcome-screen');
                     if (welcomeScreen) welcomeScreen.remove();
                     addBotMessage(data.content, new Date(data.timestamp * 1000), rid);
+                    if (typeof linkTaskPushBubbles === 'function') linkTaskPushBubbles();
                     scrollChatToBottom();
                     markSessionUnread(sessionId, activeAgentId);
                     // Scheduler executions are notified by the global runs poll

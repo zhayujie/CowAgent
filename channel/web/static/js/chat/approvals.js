@@ -1,11 +1,15 @@
-/* Approvals: the header bell and its inbox, the reject dialog, and the
-   light poll that keeps them (and the task board) current. These are classic scripts sharing
+/* Approvals and unread task results: the header bell and its inbox, the reject
+   dialog, and the light poll that keeps them (and the task board) current. These are classic scripts sharing
    one global scope; see channel/web/README.md before changing the load order. */
 
 const APPROVAL_POLL_MS = 10000;
 
 let approvalPending = [];
 let approvalPendingCount = -1;
+// Finished tasks the user has not opened yet, newest first.
+let inboxResults = [];
+let inboxUnreadCount = -1;
+let inboxBadgeCount = 0;
 let approvalSince = 0;
 let approvalPollTimer = null;
 let approvalDecideCtx = null;
@@ -137,11 +141,13 @@ function renderApprovalInbox(list) {
 
     const listEl = document.getElementById('approval-inbox-list');
     if (!listEl) return;
-    if (!approvalPending.length) {
+    if (!approvalPending.length && !inboxResults.length) {
         listEl.innerHTML = `<div class="approval-inbox-empty"><i class="fas fa-circle-check"></i>${escapeHtml(t('inbox_empty'))}</div>`;
         return;
     }
     listEl.innerHTML = '';
+    // Headings only matter once both kinds are there.
+    if (approvalPending.length && inboxResults.length) listEl.appendChild(inboxSectionHead('inbox_approvals'));
     approvalPending.forEach(appr => {
         const item = document.createElement('div');
         item.className = 'inbox-item';
@@ -156,35 +162,107 @@ function renderApprovalInbox(list) {
         }
         listEl.appendChild(item);
     });
+    if (inboxResults.length) {
+        const head = inboxSectionHead('inbox_results');
+        const readAll = document.createElement('button');
+        readAll.type = 'button';
+        readAll.className = 'approval-inbox-link';
+        readAll.textContent = t('inbox_mark_all_read');
+        readAll.addEventListener('click', (e) => { e.stopPropagation(); markAllResultsRead(); });
+        head.appendChild(readAll);
+        listEl.appendChild(head);
+        inboxResults.forEach(res => listEl.appendChild(inboxResultEl(res)));
+    }
 }
 
+function inboxSectionHead(key) {
+    const el = document.createElement('div');
+    el.className = 'inbox-section-head';
+    el.innerHTML = `<span>${escapeHtml(t(key))}</span>`;
+    return el;
+}
+
+function inboxResultEl(res) {
+    const failed = res.status === 'failed';
+    const el = document.createElement('div');
+    el.className = 'inbox-result' + (failed ? ' is-failed' : '');
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
+    el.innerHTML = `
+        <i class="fas ${failed ? 'fa-circle-xmark' : 'fa-circle-check'} inbox-result-icon"></i>
+        <div class="inbox-result-body">
+            <div class="inbox-result-top">
+                <span class="inbox-result-title">#${res.id} ${escapeHtml(res.title || '')}</span>
+                <span class="inbox-result-time">${escapeHtml(boardRelTime(res.finished_at))}</span>
+            </div>
+            ${res.preview ? `<div class="inbox-result-preview">${escapeHtml(res.preview)}</div>` : ''}
+        </div>`;
+    const open = () => { closeApprovalInbox(); openBoardDetail(res.id); };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    return el;
+}
+
+// The bell counts both what waits on the user and what finished unseen; the
+// board tab counts approvals only.
 function setApprovalCount(count) {
+    approvalPendingCount = count;
+    if (typeof updateBoardTabBadge === 'function') updateBoardTabBadge(count);
+    updateInboxBadge();
+}
+
+function updateInboxBadge() {
+    const total = Math.max(approvalPendingCount, 0) + Math.max(inboxUnreadCount, 0);
     const badge = document.getElementById('approval-bell-badge');
     const btn = document.getElementById('approval-bell-btn');
     if (badge) {
-        badge.textContent = count > 99 ? '99+' : String(count);
-        badge.classList.toggle('hidden', !count);
+        badge.textContent = total > 99 ? '99+' : String(total);
+        badge.classList.toggle('hidden', !total);
     }
     if (btn) {
         // Re-trigger the nudge only when something new arrives.
-        if (count > Math.max(approvalPendingCount, 0)) {
+        if (total > inboxBadgeCount) {
             btn.classList.remove('has-pending');
             void btn.offsetWidth;
             btn.classList.add('has-pending');
-        } else if (!count) {
+        } else if (!total) {
             btn.classList.remove('has-pending');
         }
     }
-    approvalPendingCount = count;
-    if (typeof updateBoardTabBadge === 'function') updateBoardTabBadge(count);
+    inboxBadgeCount = total;
 }
 
 function refreshApprovals() {
-    return fetch('/api/approvals?status=pending&agent_id=')
-        .then(r => r.json())
-        .then(data => {
-            if (data && data.status === 'success') renderApprovalInbox(data.approvals || []);
-        })
+    const read = (url) => fetch(url).then(r => r.json()).catch(() => null);
+    return Promise.all([read('/api/approvals?status=pending&agent_id='), read('/api/tasks/inbox?agent_id=')])
+        .then(([approvals, inbox]) => {
+            if (inbox && inbox.status === 'success') {
+                inboxResults = inbox.results || [];
+                inboxUnreadCount = inbox.unread || 0;
+            }
+            if (approvals && approvals.status === 'success') renderApprovalInbox(approvals.approvals || []);
+            else if (inbox && inbox.status === 'success') renderApprovalInbox(approvalPending);
+        });
+}
+
+// Opening a finished task reads its result. Only while the page is in view:
+// a detail left open in a background tab has not been seen.
+const taskReadMarked = new Set();
+function markTaskResultRead(task) {
+    if (!task || document.hidden) return;
+    if (task.status !== 'done' && task.status !== 'failed') return;
+    if ((task.read_at || 0) >= (task.finished_at || 0)) return;
+    const key = `${task.id}:${task.finished_at}`;
+    if (taskReadMarked.has(key)) return;
+    taskReadMarked.add(key);
+    fetch(`/api/tasks/${task.id}/read`, { method: 'POST' })
+        .then(() => refreshApprovals())
+        .catch(() => taskReadMarked.delete(key));
+}
+
+function markAllResultsRead() {
+    fetch('/api/tasks/inbox', { method: 'POST' })
+        .then(() => refreshApprovals())
         .catch(() => {});
 }
 
@@ -258,7 +336,8 @@ function pollTaskSummary() {
             }
             const events = data.events || [];
             events.forEach(notifyTaskEvent);
-            if (events.length || data.pending_approvals !== approvalPendingCount) {
+            if (events.length || data.pending_approvals !== approvalPendingCount
+                    || data.unread_results !== inboxUnreadCount) {
                 refreshApprovals();
                 if (currentView === 'tasks' && tasksActiveTab === 'board') loadTaskBoard();
             }
@@ -282,6 +361,8 @@ function pollTaskSummary() {
     });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && approvalSince && taskFeatureEnabled) pollTaskSummary();
+        if (!document.hidden && typeof boardDetailTask !== 'undefined' && boardDetailTask
+                && currentView === 'task') markTaskResultRead(boardDetailTask);
     });
     // The first poll waits for /config (see initConfigView): an instance
     // without the feature gets no task request at all.

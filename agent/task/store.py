@@ -37,6 +37,11 @@ SOURCE_SCHEDULE = "schedule"
 
 NOTIFY_LEVELS = ("all", "action_only", "silent")
 
+# How far back the inbox looks for results not yet read. Older ones stay on
+# the board; the window also keeps tasks finished before ``read_at`` existed
+# from all turning up unread at once.
+UNREAD_RESULT_DAYS = 7
+
 # Approvals: points where a task stopped to ask the user (``request_approval``)
 PENDING = "pending"
 APPROVED = "approved"
@@ -86,6 +91,7 @@ _SCHEMA = (
     """,
     "CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)",
     "CREATE INDEX IF NOT EXISTS idx_tasks_updated ON tasks(updated_at)",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_finished ON tasks(finished_at)",
     """
     CREATE TABLE IF NOT EXISTS approvals (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,7 +115,10 @@ _SCHEMA = (
 
 # Columns added after the first release, as (table, column, spec); each is
 # added once if missing. Columns are only ever added here, never changed.
-_ADDED_COLUMNS: tuple = ()
+_ADDED_COLUMNS: tuple = (
+    # When the user last opened the task; a result finished after it is unread.
+    ("tasks", "read_at", "REAL NOT NULL DEFAULT 0"),
+)
 
 _TASK_FIELDS = (
     "agent_id", "title", "prompt", "status", "source", "schedule_id",
@@ -440,6 +449,57 @@ class TaskStore:
                 conn.execute("DELETE FROM approvals WHERE task_id = ?", (int(task_id),))
                 conn.commit()
                 return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    # ---------------------------------------------------------- unread results
+
+    @staticmethod
+    def _unread_where():
+        """Finished (done or failed) within the window, after the user last
+        opened it, and not set to stay silent. A task that runs again finishes
+        later than it was read, so its new result counts as unread."""
+        return (
+            "status IN (?, ?) AND finished_at >= ? AND read_at < finished_at AND notify_level != ?",
+            [DONE, FAILED, time.time() - UNREAD_RESULT_DAYS * 86400, "silent"],
+        )
+
+    def list_unread_results(self, limit: int = 30) -> List[Dict[str, Any]]:
+        where, params = self._unread_where()
+        params.append(max(1, int(limit)))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    f"SELECT * FROM tasks WHERE {where} ORDER BY finished_at DESC, id DESC LIMIT ?", params
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._task_row(r) for r in rows]
+
+    def count_unread_results(self) -> int:
+        where, params = self._unread_where()
+        with self._lock:
+            conn = self._connect()
+            try:
+                return conn.execute(f"SELECT COUNT(*) FROM tasks WHERE {where}", params).fetchone()[0]
+            finally:
+                conn.close()
+
+    def mark_read(self, task_id: Optional[int] = None) -> int:
+        """Mark one task's result read, or every unread one when ``task_id`` is
+        None. Leaves ``updated_at`` alone so the board keeps its order."""
+        now = time.time()
+        if task_id is None:
+            where, params = self._unread_where()
+        else:
+            where, params = "id = ? AND read_at < finished_at", [int(task_id)]
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(f"UPDATE tasks SET read_at = ? WHERE {where}", [now, *params])
+                conn.commit()
+                return cur.rowcount
             finally:
                 conn.close()
 

@@ -448,14 +448,18 @@ class SlackChannel(ChatChannel):
     def send(self, reply: Reply, context: Context):
         """Called from cow's sync main thread; Slack Web client is sync-safe."""
         if self._client is None:
-            logger.warning("[Slack] client not ready, drop reply")
-            return
+            # Raise rather than return: a scheduled push routes through this same
+            # send(), and the scheduler treats a silent return as "delivered" and
+            # deletes a one-time task.
+            raise RuntimeError("[Slack] client not ready, cannot send")
 
-        channel_id = context.get("slack_channel")
+        # A scheduled push has no inbound event, so it only carries `receiver`
+        # -- see `agent/task/origin.delivery_context`. Our own inbound handler
+        # records the same channel id under both names.
+        channel_id = context.get("slack_channel") or context.get("receiver")
         thread_ts = context.get("slack_thread_ts")
         if not channel_id:
-            logger.warning("[Slack] no slack_channel in context, drop reply")
-            return
+            raise RuntimeError("[Slack] no channel to send to: slack_channel/receiver both empty")
 
         progress = {"sent": False}
         try:

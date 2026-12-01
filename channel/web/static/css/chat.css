@@ -1213,3 +1213,21 @@
 .dark .chat-scroll-to-bottom:hover {
     color: #4ade80;
 }
+
+/* A scheduled reply's link to the background task it ran as. */
+.msg-task-link {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    color: rgb(var(--cw-slate-400));
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+.msg-task-link i { font-size: 11px; }
+.msg-task-link .msg-task-link-arrow { font-size: 9px; opacity: 0; transition: opacity 0.15s ease; }
+.msg-task-link:hover { color: rgb(var(--cw-primary-500)); }
+.msg-task-link:hover .msg-task-link-arrow { opacity: 1; }
+.dark .msg-task-link { color: rgb(var(--cw-slate-500)); }
+.dark .msg-task-link:hover { color: rgb(var(--cw-primary-400)); }

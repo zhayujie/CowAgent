@@ -1,13 +1,15 @@
 """The task board's endpoints: /api/tasks/* and /api/approvals/*.
 
-Background tasks (list, create, cancel, retry, delete, reply, update), where
-they can report, the approvals they are waiting on, the feature's settings
-(read only; they live in the config file), and a light summary the console
-polls for its bell, plus the /task/<id> page. With ``task.enabled`` off none
+Background tasks (list, create, cancel, retry, delete, reply, update, read),
+where they can report, the approvals they are waiting on, the feature's
+settings (read only; they live in the config file), a light summary the
+console polls for its bell and the unread results its inbox lists, plus the
+/task/<id> page. With ``task.enabled`` off none
 of them exist, exactly as before the feature was added.
 """
 
 import json
+import re
 import time
 
 import web
@@ -70,6 +72,17 @@ def _task_card(task: dict) -> dict:
     card.pop("pending_input", None)
     card.pop("pending_display", None)
     return card
+
+
+def _plain_preview(text: str) -> str:
+    """A result's opening words as plain text: Markdown marks dropped, one line."""
+    lines = []
+    for line in str(text or "").splitlines():
+        line = re.sub(r"^\s*(#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)", "", line)
+        line = re.sub(r"\*\*|__|`+|!?\[([^\]]*)\]\([^)]*\)", lambda m: m.group(1) or "", line)
+        if line.strip():
+            lines.append(line.strip())
+    return " ".join(" ".join(lines).split())[:_RESULT_PREVIEW]
 
 
 def _approval_view(approval: dict, titles: dict = None) -> dict:
@@ -227,12 +240,52 @@ class TaskSummaryHandler:
             return _ok(
                 enabled=True,
                 pending_approvals=store.count_pending(),
+                unread_results=store.count_unread_results(),
                 counts=store.count_by_status(),
                 events=events,
                 now=time.time(),
             )
         except Exception as e:
             logger.error(f"[WebChannel] Task summary error: {e}")
+            return _error(str(e))
+
+
+class TaskInboxHandler:
+    """Results the user has not opened yet, for the inbox under the bell.
+    POST marks them all read."""
+
+    def GET(self):
+        _require_feature()
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task import store as st
+
+            store = st.get_task_store()
+            results = []
+            for task in store.list_unread_results(limit=30):
+                text = task.get("error") if task["status"] == st.FAILED else task.get("result")
+                results.append({
+                    "id": task["id"], "title": task.get("title") or "", "status": task["status"],
+                    "source": task.get("source") or "", "finished_at": task.get("finished_at") or 0,
+                    "agent_id": task.get("agent_id") or _default_agent_id(),
+                    "preview": _plain_preview(text),
+                })
+            return _ok(results=results, unread=store.count_unread_results())
+        except Exception as e:
+            logger.error(f"[WebChannel] Task inbox error: {e}")
+            return _error(str(e))
+
+    def POST(self):
+        _require_feature()
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task.store import get_task_store
+
+            return _ok(marked=get_task_store().mark_read())
+        except Exception as e:
+            logger.error(f"[WebChannel] Task inbox read error: {e}")
             return _error(str(e))
 
 
@@ -275,6 +328,12 @@ class TaskActionHandler:
                 ok = runner.retry_task(task_id)
             elif action == "delete":
                 ok = runner.delete_task(task_id)
+            elif action == "read":
+                from agent.task.store import get_task_store
+
+                # Already read (or not finished) is not an error.
+                get_task_store().mark_read(task_id)
+                return _ok()
             elif action == "update":
                 data = _body()
                 changes = {}
