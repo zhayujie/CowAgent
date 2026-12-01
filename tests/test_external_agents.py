@@ -641,6 +641,19 @@ def test_check_runs_a_prompt_and_reports_sign_in(monkeypatch):
     assert login["status"] == probe.NEEDS_LOGIN
 
 
+def test_tool_steps_are_named_by_what_they_do():
+    from agent.external.session import _step_name
+
+    assert _step_name({"kind": "execute", "title": "`python3 -m pytest tests -q`"}) == "bash · python3 -m pytest tests -q"
+    assert _step_name({"kind": "read", "title": "Read /repo/agent/tools/memory/memory_search.py"}) == "read · memory_search.py"
+    assert _step_name({"kind": "edit", "title": "Edit /repo/a.py"}) == "edit · a.py"
+    assert _step_name({"kind": "execute"}) == "bash"
+    assert _step_name({"kind": "think", "title": "think"}) == "think"
+    assert _step_name({}) == "tool"
+    long = _step_name({"kind": "execute", "title": "x" * 100})
+    assert len(long) == len("bash · ") + 60 and long.endswith("…")
+
+
 def test_check_does_not_take_an_api_error_reply_as_ready():
     assert probe._failed_reply("OK") is None
     assert probe._failed_reply("ok.") is None

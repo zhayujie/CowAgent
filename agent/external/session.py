@@ -104,7 +104,7 @@ class Turn:
         entry = self._tools.get(tool_id)
         if entry is None:
             entry = {
-                "name": str(update.get("kind") or "tool"),
+                "name": _step_name(update),
                 "arguments": _tool_arguments(update),
                 "started": time.monotonic(),
                 "content": update.get("content") or [],
@@ -160,6 +160,29 @@ class Turn:
     def content(self) -> str:
         with self._lock:
             return "".join(self._text).strip()
+
+
+_KIND_NAMES = {"execute": "bash", "fetch": "web_fetch"}
+_PATH_KINDS = {"read", "edit", "delete", "move"}
+_TITLE_CHARS = 60
+
+
+def _step_name(update: dict) -> str:
+    """What a tool step is called in the chat: the ACP kind alone says little
+    ("execute" for every command), so the agent's own title goes with it."""
+    kind = str(update.get("kind") or "").strip() or "tool"
+    name = _KIND_NAMES.get(kind, kind)
+    title = " ".join(str(update.get("title") or "").replace("`", "").split())
+    head, _, rest = title.partition(" ")
+    if rest and head.lower() in (kind, name):
+        title = rest
+    if kind in _PATH_KINDS:
+        title = " ".join(os.path.basename(w.rstrip("/")) or w if "/" in w else w for w in title.split())
+    if not title or title.lower() in (kind, name):
+        return name
+    if len(title) > _TITLE_CHARS:
+        title = title[:_TITLE_CHARS - 1] + "…"
+    return f"{name} · {title}"
 
 
 def _tool_arguments(update: dict) -> dict:
