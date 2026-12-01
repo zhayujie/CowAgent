@@ -143,6 +143,7 @@ _KNOWN_TOOLS = frozenset({
     # phone_open and phone_share only hand over to another app, where the user
     # finishes it, and phone_photos shares only what the user picks.
     "phone_open", "phone_location", "phone_contacts", "phone_photos", "phone_share", "phone_device",
+    "phone_health",
 })
 
 # MCP tools arrive with names we have never seen. Rather than guess "safe", read

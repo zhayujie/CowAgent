@@ -1,4 +1,5 @@
 import {Linking, NativeModules, Platform} from 'react-native';
+import {tr, type MessageKey} from '../i18n';
 import {cowNative, deviceModule} from '../media/cowNative';
 import {checkPermission, requestPermission, type AppPermission} from '../media/permissions';
 import {pickPhotos} from '../media/picker';
@@ -429,6 +430,140 @@ const share: Handler = {
   },
 };
 
+const HEALTH_TYPES = ['steps', 'sleep', 'heart_rate', 'oxygen', 'exercise'] as const;
+const HEALTH_LABEL: Record<(typeof HEALTH_TYPES)[number], MessageKey> = {
+  steps: 'phone_health_steps',
+  sleep: 'phone_health_sleep',
+  heart_rate: 'phone_health_heart_rate',
+  oxygen: 'phone_health_oxygen',
+  exercise: 'phone_health_exercise',
+};
+const MAX_HEALTH_DAYS = 31;
+
+interface NativeHealth {
+  available?: boolean;
+  read(types: string[], start: number, end: number): Promise<{
+    steps?: {day: number; count: number}[];
+    heartRate?: {day: number; avg?: number; min?: number; max?: number}[];
+    oxygen?: {day: number; avg: number; min: number}[];
+    sleep?: {start: number; end: number; stages?: Record<string, number>}[];
+    exercise?: {start: number; end: number; type: string; title?: string}[];
+    denied?: string[];
+    sources?: string[];
+  }>;
+}
+
+// Only when the store is actually there: Android without Health Connect never offers the tool.
+const healthModule = NativeModules.CowHealth as NativeHealth | undefined;
+const healthNative = healthModule?.available ? healthModule : undefined;
+
+function healthTypes(args: Args): (typeof HEALTH_TYPES)[number][] {
+  const asked = Array.isArray(args.types) ? args.types.map(String) : [];
+  const types = HEALTH_TYPES.filter(t => asked.includes(t));
+  return types.length ? types : [...HEALTH_TYPES];
+}
+
+/** Local midnights the request covers, its last day included: the last 7 days unless it says. */
+function healthSpan(args: Args) {
+  const day = (key: string) => {
+    const value = localTime(args, key);
+    if (value && !value.dateOnly) {
+      throw new PhoneError('invalid', `${key} must be a date, YYYY-MM-DD`);
+    }
+    return value?.ms;
+  };
+  const today = new Date();
+  const last = day('end') ?? new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const first = day('start') ?? new Date(new Date(last).setDate(new Date(last).getDate() - 6)).getTime();
+  const end = nextDay(last);
+  if (end <= first) {
+    throw new PhoneError('invalid', 'end must not come before start');
+  }
+  if (Math.round((end - first) / DAY_MS) > MAX_HEALTH_DAYS) {
+    throw new PhoneError('invalid', `Ask for at most ${MAX_HEALTH_DAYS} days at a time`);
+  }
+  return {start: first, end};
+}
+
+const round = (n: number | undefined, digits = 0) =>
+  n === undefined ? undefined : Math.round(n * 10 ** digits) / 10 ** digits;
+const minutes = (from: number, to: number) => Math.round((to - from) / 60000);
+
+const health: Handler = {
+  ask: args => {
+    const kinds = healthTypes(args)
+      .map(t => tr(HEALTH_LABEL[t]))
+      .join(tr('phone_list_sep'));
+    try {
+      const span = healthSpan(args);
+      return {action: 'health', target: `${kinds}\n${describeSpan(span.start, span.end, true)}`};
+    } catch {
+      return {action: 'health', target: kinds};
+    }
+  },
+  scope: () => 'phone_health',
+  run: async args => {
+    const types = healthTypes(args);
+    const span = healthSpan(args);
+    const data = await healthNative!.read([...types], span.start, span.end).catch(e => {
+      throw nativeFailure(e, ['permission_denied', 'app_inactive', 'health_unavailable', 'health_blocked']);
+    });
+    const day = (ms: number) => formatLocal(ms, true);
+    const result: Record<string, unknown> = {from: day(span.start), to: day(span.end - 1)};
+    if (data.steps) {
+      result.steps = data.steps.map(d => ({date: day(d.day), steps: Math.round(d.count)}));
+    }
+    if (data.sleep) {
+      result.sleep = data.sleep.map(s => ({
+        start: formatLocal(s.start),
+        end: formatLocal(s.end),
+        in_bed_minutes: minutes(s.start, s.end),
+        ...Object.fromEntries(Object.entries(s.stages ?? {}).map(([stage, m]) => [`${stage}_minutes`, Math.round(m)])),
+      }));
+    }
+    if (data.heartRate) {
+      result.heart_rate = data.heartRate.map(d => ({
+        date: day(d.day),
+        avg_bpm: round(d.avg),
+        min_bpm: round(d.min),
+        max_bpm: round(d.max),
+      }));
+    }
+    if (data.oxygen) {
+      result.oxygen = data.oxygen.map(d => ({
+        date: day(d.day),
+        avg_percent: round(d.avg, 1),
+        min_percent: round(d.min, 1),
+      }));
+    }
+    if (data.exercise) {
+      result.exercise = data.exercise.map(e => ({
+        start: formatLocal(e.start),
+        end: formatLocal(e.end),
+        minutes: minutes(e.start, e.end),
+        type: e.type,
+        ...(e.title && {title: e.title}),
+      }));
+    }
+    if (data.denied?.length) {
+      result.not_allowed = data.denied;
+    }
+    if (data.sources?.length) {
+      result.sources = data.sources;
+    }
+    const found = types.some(t => (result[t] as unknown[] | undefined)?.length);
+    if (!found && !data.denied?.length) {
+      result.note =
+        Platform.OS === 'android'
+          ? 'Health Connect holds none of this for these days. It only has what a health app is set to sync into it, ' +
+            "such as a smart band's companion app with Health Connect sync turned on in its settings."
+          : 'Apple Health returned none of this for these days. Either nothing recorded it, or read access is off ' +
+            'in Settings > Health > Data Access & Devices; iOS does not tell apps which.';
+    }
+    return result;
+  },
+};
+
 /** What this phone can do for the agent. */
 export const HANDLERS: Record<string, Handler> =
   Platform.OS === 'android' || Platform.OS === 'ios' || harmony
@@ -442,6 +577,7 @@ export const HANDLERS: Record<string, Handler> =
           phone_contacts: harmony ? pickedContacts : contacts,
           phone_device: device,
         }),
+        ...(healthNative && {phone_health: health}),
       }
     : {};
 

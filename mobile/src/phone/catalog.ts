@@ -3,6 +3,7 @@ import {
   faAddressBook,
   faArrowUpRightFromSquare,
   faCalendarDays,
+  faHeartPulse,
   faImages,
   faLocationDot,
   faMobileScreen,
@@ -22,4 +23,5 @@ export const PHONE_TOOLS: Record<string, {icon: IconDefinition; title: MessageKe
   phone_photos: {icon: faImages, title: 'phone_tool_photos', desc: 'phone_tool_photos_desc'},
   phone_share: {icon: faShareNodes, title: 'phone_tool_share', desc: 'phone_tool_share_desc'},
   phone_device: {icon: faMobileScreen, title: 'phone_tool_device', desc: 'phone_tool_device_desc'},
+  phone_health: {icon: faHeartPulse, title: 'phone_tool_health', desc: 'phone_tool_health_desc'},
 };
