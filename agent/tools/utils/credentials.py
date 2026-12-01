@@ -133,8 +133,27 @@ def known_secrets() -> List[str]:
         pass
     values += [v for k, v in _dotenv_pairs(expand_path("~/.cow/.env")) if _is_secret_name(k)]
     values += [v for k, v in os.environ.items() if _is_secret_name(k)]
-    unique = {v for v in values if isinstance(v, str) and len(v) >= _MIN_SECRET_LEN}
+    # A value that is part of the home or workspace path (a token set to the
+    # login name, say) is no secret, and masking it would break every file
+    # path a tool reports.
+    local_paths = _local_paths()
+    unique = {
+        v for v in values
+        if isinstance(v, str) and len(v) >= _MIN_SECRET_LEN
+        and not any(v in p for p in local_paths)
+    }
     return sorted(unique, key=len, reverse=True)
+
+
+def _local_paths() -> List[str]:
+    paths = [expand_path("~")]
+    try:
+        from common.state_dir import real_state_root
+
+        paths.append(real_state_root())
+    except Exception:
+        pass
+    return [p for p in paths if p]
 
 
 def redact_secrets(text: str) -> str:
