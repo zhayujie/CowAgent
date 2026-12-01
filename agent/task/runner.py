@@ -674,6 +674,14 @@ def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "sche
         return True
     origin = origin_from_scheduled_action(action, agent_id)
     origin["trigger"] = trigger
+    # A handed-off task runs on the task board, whose runner takes the
+    # delegation mode from origin.permission_mode (see _run_agent). Without it
+    # the run falls back to the instance-wide mode, letting a task created in a
+    # restricted conversation run with full-access. Resolve the same stricter
+    # mode the inline scheduler path uses, so a later downgrade still reaches
+    # the run. Imported here to keep the integration <-> runner cycle lazy.
+    from agent.tools.scheduler.integration import _task_permission_mode
+    origin["permission_mode"] = _task_permission_mode(sched_task, agent_id)
     receiver = action.get("receiver") or "console"
     create_task(
         session_id=f"scheduler_{receiver}_{sched_task.get('id')}",
