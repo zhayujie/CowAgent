@@ -28,6 +28,15 @@ _POLL = 0.25
 _RESULT_LIMIT = 2000
 
 
+def _client_version() -> str:
+    # Gemini CLI refuses an initialize whose clientInfo has no version.
+    try:
+        from cli import __version__
+        return str(__version__ or "0")
+    except Exception:
+        return "0"
+
+
 class Stopped(Exception):
     """The prompt was cut short: ``reason`` is "cancelled" or "timeout"."""
 
@@ -276,7 +285,7 @@ class ExternalSession:
                         "fs": {"readTextFile": False, "writeTextFile": False},
                         "terminal": False,
                     },
-                    "clientInfo": {"name": "cowagent", "title": "CowAgent"},
+                    "clientInfo": {"name": "cowagent", "title": "CowAgent", "version": _client_version()},
                 }, timeout=STARTUP_TIMEOUT) or {}
                 version = init.get("protocolVersion")
                 if version != PROTOCOL_VERSION:

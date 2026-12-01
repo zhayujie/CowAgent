@@ -120,6 +120,13 @@ def test_preset_prefers_installed_adapter(monkeypatch):
     assert spec.command == ["codex-acp"]
 
 
+def test_preset_env_is_overridden_by_engine_env():
+    spec = parse_spec({"id": "g", "preset": "gemini"})
+    assert spec.env["GEMINI_CLI_TRUST_WORKSPACE"] == "true"
+    spec = parse_spec({"id": "g", "preset": "gemini", "env": {"GEMINI_CLI_TRUST_WORKSPACE": "false", "A": "1"}})
+    assert spec.env == {"GEMINI_CLI_TRUST_WORKSPACE": "false", "A": "1"}
+
+
 def test_custom_command_and_bad_entries():
     spec = parse_spec({"id": "oc", "command": "opencode", "args": ["acp"], "timeout_seconds": 99999})
     assert spec.command == ["opencode", "acp"]
@@ -632,6 +639,16 @@ def test_check_runs_a_prompt_and_reports_sign_in(monkeypatch):
     login = probe.check({"protocol": "acp", "command": [sys.executable, FAKE_AGENT],
                          "env": {"FAKE_ACP_AUTH": "1"}})
     assert login["status"] == probe.NEEDS_LOGIN
+
+
+def test_check_does_not_take_an_api_error_reply_as_ready():
+    assert probe._failed_reply("OK") is None
+    assert probe._failed_reply("ok.") is None
+    assert probe._failed_reply("Hello there") is None
+    assert probe._failed_reply("") == "the agent finished without a reply"
+    message = probe._failed_reply('API Error: 404 {"error": "model_not_found"}\nmore')
+    assert message == 'API Error: 404 {"error": "model_not_found"}'
+    assert probe._failed_reply("unexpected status 401 Unauthorized") is not None
 
 
 def test_install_only_runs_a_preset_installer():

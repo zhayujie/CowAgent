@@ -6,6 +6,7 @@ The prompt text picks the behaviour:
   SLOW          stream nothing and wait for session/cancel
   anything else reply "echo: <text> (prompt N)"
 FAKE_ACP_AUTH=1 makes session/new fail as "not signed in".
+initialize fails without clientInfo.version, as Gemini CLI's does.
 FAKE_ACP_MODES=ask offers modes "auto" (current) and "default";
 FAKE_ACP_MODES=auto offers only "auto".
 """
@@ -122,6 +123,10 @@ def main():
         request_id = message.get("id")
         params = message.get("params") or {}
         if method == "initialize":
+            if not (params.get("clientInfo") or {}).get("version"):
+                send({"jsonrpc": "2.0", "id": request_id,
+                      "error": {"code": -32602, "message": "clientInfo.version is required"}})
+                continue
             send({"jsonrpc": "2.0", "id": request_id, "result": {
                 "protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
         elif method == "session/new":

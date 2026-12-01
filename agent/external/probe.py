@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -39,6 +40,11 @@ ERROR = "error"
 PROBE_TIMEOUT = 90.0
 INSTALL_TIMEOUT = 600.0
 _PROBE_PROMPT = "This is a connectivity check. Reply with the single word: OK"
+_OK_RE = re.compile(r"\bok\b", re.IGNORECASE)
+_ERROR_RE = re.compile(
+    r"error|unauthori[sz]ed|forbidden|not found|invalid|denied|quota|rate.?limit|\b[45]\d\d\b",
+    re.IGNORECASE,
+)
 _JOB_TTL = 3600.0
 _OUTPUT_CHARS = 4000
 
@@ -58,6 +64,22 @@ def _missing_program(spec) -> Optional[str]:
     if preset and exe != primary and not shutil.which(primary):
         return primary
     return None if shutil.which(exe) else exe
+
+
+def _failed_reply(reply: str) -> Optional[str]:
+    """Why a finished probe turn still did not answer, if it did not.
+
+    Some adapters end the turn normally and pass the model API's error on as
+    the reply text (a bad key, an unknown model), so a finished turn alone
+    is not an answer.
+    """
+    if not reply:
+        return "the agent finished without a reply"
+    if _OK_RE.search(reply):
+        return None
+    if _ERROR_RE.search(reply):
+        return reply.splitlines()[0][:300]
+    return None
 
 
 def check(engine: Mapping, agent_id: str = "probe") -> dict:
@@ -93,6 +115,9 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
         turn = Turn(speak=False)
         session.run(_PROBE_PROMPT, turn, PROBE_TIMEOUT)
         reply = turn.content().strip()
+        failure = _failed_reply(reply)
+        if failure:
+            return {"status": ERROR, "message": failure, "agent": session.agent_info}
         return {
             "status": READY,
             "agent": session.agent_info,

@@ -33,8 +33,9 @@ _ENV_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 # able to write under the OS sandbox. ``modes`` lists, per permission mode,
 # the agent's own session modes that still ask before acting, best first:
 # left in a mode that approves on its own, the agent would never send the
-# requests the permission mode answers. ``login`` and ``env_keys`` tell the
-# user how to sign it in.
+# requests the permission mode answers. ``env`` is what the program needs to
+# run unattended; the engine's own env overrides it. ``login`` and
+# ``env_keys`` tell the user how to sign it in.
 _ASKING = ["default"]
 PRESETS: Dict[str, dict] = {
     "claude-code": {
@@ -70,6 +71,8 @@ PRESETS: Dict[str, dict] = {
         "install": ["npm", "install", "-g", "@google/gemini-cli"],
         "writable": ["~/.gemini", "~/.npm", "~/.cache"],
         "modes": {"read-only": _ASKING, "workspace-write": _ASKING, "full-access": _ASKING},
+        # Without it Gemini CLI waits for an interactive trust prompt in a new folder.
+        "env": {"GEMINI_CLI_TRUST_WORKSPACE": "true"},
         "login": "gemini",
         "env_keys": ["GEMINI_API_KEY"],
     },
@@ -167,7 +170,7 @@ def parse_spec(raw) -> Optional[ExternalAgentSpec]:
         workspace=str(raw.get("workspace") or ""),
         permission_mode=str(raw.get("permission_mode") or "").strip(),
         timeout_seconds=_timeout(raw.get("timeout_seconds")),
-        env={str(k): str(v) for k, v in env.items()},
+        env={str(k): str(v) for k, v in {**(preset.get("env") or {}), **env}.items()},
         writable=_str_list(preset.get("writable")) + _str_list(raw.get("writable")),
         mode=str(raw.get("mode") or "").strip(),
         modes={k: list(v) for k, v in (preset.get("modes") or {}).items()},
