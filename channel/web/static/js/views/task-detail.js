@@ -470,7 +470,7 @@ function boardApprovalItem(appr, task) {
     const [cls, icon, key] = BOARD_APPROVAL_OUTCOME[appr.status] || BOARD_APPROVAL_OUTCOME.expired;
     const title = `<div class="td-event-title">${escapeHtml(appr.label || '')}</div>`;
     const summary = appr.summary ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : '';
-    const outcome = [t(key), boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
+    const outcome = [t(key), appr.choice || '', boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
         .filter(Boolean).map(escapeHtml).join(' · ');
     const note = appr.decision_note ? `<div class="td-event-note">${escapeHtml(appr.decision_note)}</div>` : '';
     wrap.innerHTML = boardEventHtml('fa-hand', cls, line, `

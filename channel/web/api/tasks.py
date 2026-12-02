@@ -234,6 +234,8 @@ class TaskSummaryHandler:
                             "type": "approval", "id": appr["id"],
                             "task_id": appr.get("task_id"), "label": appr.get("label") or "",
                             "summary": appr.get("summary") or "",
+                            "options": appr.get("options") or [],
+                            "note_hint": appr.get("note_hint") or "",
                         })
                 for task in store.list_tasks(statuses=(st.DONE, st.FAILED), limit=30):
                     if (task.get("finished_at") or 0) > since:
@@ -407,11 +409,18 @@ class ApprovalDecideHandler:
             decision = data.get("decision")
             if decision not in ("approve", "reject"):
                 return _error("decision must be approve or reject")
+            choice = data.get("choice")
+            if choice is not None:
+                try:
+                    choice = int(choice)
+                except (TypeError, ValueError):
+                    return _error("choice must be an option index")
             try:
                 outcome = decide(
                     int(approval_id), decision,
                     note=str(data.get("note") or "").strip(),
                     via="web",
+                    choice=choice,
                 )
             except DecisionError as e:
                 return _error(str(e))

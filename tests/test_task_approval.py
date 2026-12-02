@@ -98,14 +98,17 @@ def test_decision_settles_once(store):
 # --- chat replies --------------------------------------------------------------
 
 @pytest.mark.parametrize("text,expected", [
-    ("通过 5", ("approve", 5, "")),
-    ("通过#5", ("approve", 5, "")),
-    ("approve 12", ("approve", 12, "")),
-    ("通过", ("approve", None, "")),
-    ("同意 5", ("approve", 5, "")),
-    ("驳回 5 改成明天发", ("reject", 5, "改成明天发")),
-    ("reject 3", ("reject", 3, "")),
-    ("驳回", ("reject", None, "")),
+    ("通过 5", ("approve", 5, "", None)),
+    ("通过#5", ("approve", 5, "", None)),
+    ("approve 12", ("approve", 12, "", None)),
+    ("通过", ("approve", None, "", None)),
+    ("同意 5", ("approve", 5, "", None)),
+    ("驳回 5 改成明天发", ("reject", 5, "改成明天发", None)),
+    ("reject 3", ("reject", 3, "", None)),
+    ("驳回", ("reject", None, "", None)),
+    ("通过 5 选 2", ("approve", 5, "", 1)),
+    ("通过 选1", ("approve", None, "", 0)),
+    ("approve 3 option 2", ("approve", 3, "", 1)),
 ])
 def test_parse_decisions(text, expected):
     assert parse(text) == expected
@@ -161,6 +164,57 @@ def test_approve_requeues_with_the_note(store):
     task = store.get_task(task["id"])
     assert task["status"] == st.QUEUED
     assert "squash them" in task["pending_input"] and "squash them" in task["pending_display"]
+
+
+def test_picking_an_option_tells_the_task_which(store):
+    from agent.task.approval import DecisionError, decide
+
+    task = store.create_task("t", "p")
+    store.update_task(task["id"], status=st.WAITING)
+    appr = store.create_approval(task["id"], "PR #7?", session_id=task["session_id"],
+                                 options=["Merge", "Comment"], note_hint="Wording?")
+    assert appr["options"] == ["Merge", "Comment"] and appr["note_hint"] == "Wording?"
+    with pytest.raises(DecisionError):
+        decide(appr["id"], "approve", choice=2, background=False)
+    with patch("agent.task.runner.wake_runner"):
+        outcome = decide(appr["id"], "approve", note="be kind", choice=1, background=False)
+    assert outcome["approval"]["choice"] == "Comment"
+    task = store.get_task(task["id"])
+    assert "Comment" in task["pending_input"] and "be kind" in task["pending_input"]
+    assert "Comment" in task["pending_display"]
+
+
+def test_plain_approve_picks_the_first_option_and_reject_picks_none(store):
+    from agent.task.approval import decide
+
+    first = store.create_approval(0, "A?", session_id="s", options=["Merge", "Comment"])
+    second = store.create_approval(0, "B?", session_id="s", options=["Merge", "Comment"])
+    with patch("agent.task.approval._resume"):
+        assert decide(first["id"], "approve", background=False)["approval"]["choice"] == "Merge"
+        assert decide(second["id"], "reject", background=False)["approval"]["choice"] == ""
+
+
+def test_chat_reply_picks_an_option_and_the_card_lists_them(store):
+    from agent.task.commands import try_handle
+    from agent.task.notify import approval_card
+
+    appr = store.create_approval(0, "PR #7?", session_id="s", options=["Merge", "Comment"],
+                                 origin={"channel_type": "feishu", "receiver": "u1"})
+    text = approval_card(appr)
+    assert "1. Merge" in text and "2. Comment" in text
+    with patch("config.conf", return_value=_conf()), patch("agent.task.approval._resume"):
+        reply = try_handle("通过 %d 选 2" % appr["id"], "feishu", "u1")
+    assert "Comment" in reply
+    assert store.get_approval(appr["id"])["choice"] == "Comment"
+
+
+def test_chat_cards_point_local_screenshots_to_the_console():
+    from agent.task.notify import chat_details
+
+    text = "## Merge\n![PR 390x844](/Users/u/shots/a.png) ![](https://x.io/b.png)"
+    out = chat_details(text)
+    assert "/Users/u/shots" not in out and "PR 390x844" in out
+    assert "https://x.io/b.png" in out
 
 
 def test_changing_the_target_moves_open_approvals(store):

@@ -101,7 +101,7 @@ def test_rejecting_a_quoted_approval_card_carries_the_note(store):
     quoted = f"【待审批 #{appr['id']}】请你确认：推送前确认"
     with _on(), patch("agent.task.approval.decide") as decide:
         assert try_handle(f"[引用: {quoted}]\n驳回 先跑测试", "feishu", "u1", quoted=quoted)
-        decide.assert_called_once_with(appr["id"], "reject", note="先跑测试", via="feishu")
+        decide.assert_called_once_with(appr["id"], "reject", note="先跑测试", via="feishu", choice=None)
         # Under a quoted card, an everyday word is a decision too.
         assert try_handle(f"[引用: {quoted}]\n同意", "feishu", "u1", quoted=quoted)
 

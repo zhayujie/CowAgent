@@ -118,7 +118,10 @@ When something needs you, the inbox at the top right of the console shows a coun
 When a task finishes or fails, including one a schedule started, its result also lands under **New results** in the inbox. Open one to go to its task page, which marks it read, or click **Mark all read**. Results from the last 7 days are listed; tasks set to the silent notify level stay out.
 
 - **Approve**: the agent goes on as planned. A note, if you add one, goes to the agent too.
+- **Pick an option**: when there is more than one way to go on, the agent lists them as buttons, recommended first, in place of Approve. The agent goes on with the one you pick; a note goes along too.
 - **Reject** takes an optional reason. The agent receives it and changes course instead of going ahead as planned.
+
+The note box may also say what the agent would like to hear, e.g. "Anything to change in the comment?".
 
 **Feishu** receives an approval card with the task, what needs confirming and the agent's explanation. Add a note if you like and tap a button; the card then shows the outcome. Only the chat the card was sent to can use it.
 
@@ -133,6 +136,8 @@ WeChat, DingTalk and other channels receive a text notice; just reply:
 approve 3
 reject 3 don't push yet, let me check first
 ```
+
+When the approval has options, the text notice numbers them: reply "approve 3 option 2" for the second, while "approve 3" alone picks the first.
 
 "approve" and "reject" can leave out the number when only one item is pending. On WeChat and Feishu you can also quote the approval message and reply. An approval can only be handled from the chat it was sent to.
 

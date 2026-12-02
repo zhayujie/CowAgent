@@ -125,6 +125,12 @@ _ADDED_COLUMNS: tuple = (
     ("tasks", "dedupe_key", "TEXT NOT NULL DEFAULT ''"),
     # The task whose run split this one off, or 0.
     ("tasks", "parent_id", "INTEGER NOT NULL DEFAULT 0"),
+    # The ways on an approval offers instead of a plain approve (a JSON list
+    # of labels, recommended first), the hint for its note box, and the one
+    # the user picked.
+    ("approvals", "options", "TEXT NOT NULL DEFAULT '[]'"),
+    ("approvals", "note_hint", "TEXT NOT NULL DEFAULT ''"),
+    ("approvals", "choice", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Indexes on added columns, created once the columns exist.
@@ -596,6 +602,11 @@ class TaskStore:
             appr["origin"] = json.loads(appr.get("origin") or "{}")
         except Exception:
             appr["origin"] = {}
+        try:
+            options = json.loads(appr.get("options") or "[]")
+        except Exception:
+            options = []
+        appr["options"] = [str(o) for o in options] if isinstance(options, list) else []
         return appr
 
     def create_approval(
@@ -606,6 +617,8 @@ class TaskStore:
         agent_id: str = "",
         session_id: str = "",
         origin: Optional[dict] = None,
+        options: Optional[List[str]] = None,
+        note_hint: str = "",
     ) -> Dict[str, Any]:
         """Open an approval, or return the pending one asking the same thing.
 
@@ -629,13 +642,15 @@ class TaskStore:
                 cur = conn.execute(
                     """
                     INSERT INTO approvals (task_id, agent_id, session_id, origin, label, summary,
-                                           status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                           options, note_hint, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         int(task_id or 0), agent_id or "", session_id or "",
                         json.dumps(origin or {}, ensure_ascii=False),
-                        label or "", summary or "", PENDING, now,
+                        label or "", summary or "",
+                        json.dumps(list(options or []), ensure_ascii=False), note_hint or "",
+                        PENDING, now,
                     ),
                 )
                 conn.commit()
@@ -702,6 +717,7 @@ class TaskStore:
         status: str,
         note: str = "",
         via: str = "",
+        choice: str = "",
     ) -> bool:
         """Settle a pending approval. False when someone already settled it."""
         with self._lock:
@@ -709,10 +725,11 @@ class TaskStore:
             try:
                 cur = conn.execute(
                     """
-                    UPDATE approvals SET status = ?, decision_note = ?, decided_via = ?, decided_at = ?
+                    UPDATE approvals SET status = ?, decision_note = ?, decided_via = ?, choice = ?,
+                                         decided_at = ?
                     WHERE id = ? AND status = ?
                     """,
-                    (status, note or "", via or "", time.time(), int(approval_id), PENDING),
+                    (status, note or "", via or "", choice or "", time.time(), int(approval_id), PENDING),
                 )
                 conn.commit()
                 return cur.rowcount > 0
