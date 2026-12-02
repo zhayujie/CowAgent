@@ -599,9 +599,6 @@ function saveAgentConfig() {
     .then(r => r.json())
     .then(data => {
         if (data.status === 'success') {
-            // Reflect the merged map so a later model switch shows/uses the
-            // just-saved value instead of a stale in-memory one.
-            configReasoningByModel = mergedEffortByModel;
             showStatus('cfg-agent-status', 'config_saved', false);
         } else {
             showStatus('cfg-agent-status', 'config_save_error', true);
