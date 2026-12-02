@@ -709,6 +709,9 @@ def _remember_delivered_output(
         remember = getattr(agent_bridge, "remember_scheduled_output", None)
         if remember:
             task_desc = action.get("task_description") or action.get("content", "")
+            if task.get("id"):
+                # The id lets a follow-up in this chat change the schedule itself.
+                task_desc = f"(scheduled task id={task['id']}) {task_desc}"
             kwargs = {
                 "channel_type": channel_type,
                 "task_description": task_desc,
@@ -1061,8 +1064,8 @@ def _execute_agent_task(
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
         
         try:
-            # Don't clear history - scheduler tasks use isolated session_id so they won't pollute user conversations
-            reply = agent_bridge.agent_reply(execution_prompt, context=context, on_event=None, clear_history=False)
+            # Each run starts clean: earlier runs of the task are not its context.
+            reply = agent_bridge.agent_reply(execution_prompt, context=context, on_event=None, clear_history=True)
 
             if not reply or _is_empty_scheduled_content(reply.content):
                 # Empty is a valid outcome: the task ran and decided there was
@@ -1345,7 +1348,7 @@ def _execute_skill_call(
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
 
         try:
-            reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=False)
+            reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=True)
         except Exception as e:
             logger.error(f"[Scheduler] Failed to execute skill via Agent: {e}")
             import traceback

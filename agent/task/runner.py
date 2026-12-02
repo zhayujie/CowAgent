@@ -759,9 +759,9 @@ def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "sche
         return True
     origin = origin_from_scheduled_action(action, agent_id)
     origin["trigger"] = trigger
-    receiver = action.get("receiver") or "console"
+    # Every firing is a task of its own and starts clean: what a schedule
+    # carries from one run to the next lives in its description and files.
     create_task(
-        session_id=f"scheduler_{receiver}_{sched_task.get('id')}",
         title=sched_task.get("name") or description[:40],
         prompt=description,
         agent_id=agent_id,

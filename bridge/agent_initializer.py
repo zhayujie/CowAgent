@@ -288,9 +288,8 @@ class AgentInitializer:
             # without opening on a long run of replayed history. A shared
             # conversation is reread before every turn, so its window is the
             # live context each speaker gets and stays at half.
-            # Scheduler tasks run on a stable isolated session and can fire many
-            # times a day, so they keep a smaller window: enough to see the last
-            # few runs for trend / dedup logic while keeping prompt cost bounded.
+            # A scheduler session only holds earlier runs of one task, and each
+            # run starts without them, so it keeps a small window.
             if session_id.startswith("scheduler_"):
                 restore_turns = max(1, max_turns // 4)
             elif shared:

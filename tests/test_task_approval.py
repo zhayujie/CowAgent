@@ -306,6 +306,20 @@ def test_a_firing_is_skipped_while_the_last_one_is_active(store):
     assert store.count_tasks(schedule_id="job1") == 2
 
 
+def test_each_firing_runs_in_a_session_of_its_own(store):
+    from agent.task import runner
+
+    with patch("config.conf", return_value=_conf(enabled=True)), \
+            patch("agent.task.runner.wake_runner"):
+        runner.handoff_scheduled_task(_SCHEDULE, "a1", "scheduled")
+        first = store.list_tasks(limit=1)[0]
+        store.update_task(first["id"], status=st.DONE)
+        runner.handoff_scheduled_task(_SCHEDULE, "a1", "scheduled")
+    sessions = [t["session_id"] for t in store.list_tasks(limit=10)]
+    assert sorted(sessions) == sorted(st.task_session_id(t["id"]) for t in store.list_tasks(limit=10))
+    assert len(set(sessions)) == 2
+
+
 def test_scheduled_result_is_delivered_as_the_original_reply(store):
     from agent.task import runner
     from bridge.reply import Reply, ReplyType
