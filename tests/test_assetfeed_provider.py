@@ -62,3 +62,17 @@ def test_reranker_without_key_raises():
         except RuntimeError:
             return
     raise AssertionError("expected RuntimeError")
+
+
+def test_embedding_request_sends_dimensions_and_input_type():
+    values = {"embedding_provider": "assetfeed", "assetfeed_api_key": "af-test"}
+    with mock.patch.object(config, "conf", lambda: dict(values)):
+        provider = create_default_embedding_provider()
+    reply = _response({"data": [{"index": 0, "embedding": [0.1]}]})
+    with mock.patch("requests.post", return_value=reply) as post:
+        provider.embed_query("q")
+        provider.embed_batch(["d"])
+    assert post.call_args_list[0].kwargs["json"]["input_type"] == "query"
+    assert post.call_args_list[1].kwargs["json"]["input_type"] == "document"
+    assert post.call_args_list[1].kwargs["json"]["dimensions"] == 1024
+    assert post.call_args_list[1].args[0] == "https://api.assetfeed.com/api/v1/models/embeddings"

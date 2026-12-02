@@ -173,6 +173,7 @@ EMBEDDING_VENDORS = {
         "needs_client_normalize": False,
         "query_instruction": "",
         "max_batch_size": 64,  # API limit: 64 inputs per request
+        "supports_input_type": True,  # body field input_type: "query" | "document"
     },
     # Custom provider — any OpenAI-compatible /embeddings endpoint. The
     # user must supply api_key + api_base + model via the web console
@@ -223,6 +224,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         query_instruction: str = "",
         max_batch_size: int = 256,
         source_tagged: Optional[bool] = None,
+        supports_input_type: bool = False,
     ):
         """
         Args:
@@ -251,6 +253,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         self.needs_client_truncate = needs_client_truncate
         self.needs_client_normalize = needs_client_normalize
         self.query_instruction = query_instruction or ""
+        self.supports_input_type = supports_input_type
         self.max_batch_size = max(1, int(max_batch_size or 1))
 
         if not self.api_key or self.api_key in ["", "YOUR API KEY", "YOUR_API_KEY"]:
@@ -286,7 +289,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         cleaned = [BLANK_INPUT_PLACEHOLDER if _is_blank(t) else t for t in texts]
         return cleaned[0] if isinstance(input_data, str) else cleaned
 
-    def _call_api(self, input_data):
+    def _call_api(self, input_data, input_type: str = "document"):
         """Call OpenAI-compatible /embeddings endpoint"""
         import requests
 
@@ -302,6 +305,8 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         }
         if self.supports_dim_param and self._dimensions:
             data["dimensions"] = self._dimensions
+        if self.supports_input_type:
+            data["input_type"] = input_type
 
         try:
             response = requests.post(url, headers=headers, json=data, timeout=EMBEDDING_HTTP_TIMEOUT)
@@ -334,16 +339,16 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             vec = _l2_normalize(vec)
         return vec
 
-    def embed(self, text: str) -> List[float]:
+    def embed(self, text: str, input_type: str = "document") -> List[float]:
         """Generate embedding (treated as document by default)"""
-        result = self._call_api(text)
+        result = self._call_api(text, input_type)
         return self._post_process(result["data"][0]["embedding"])
 
     def embed_query(self, text: str) -> List[float]:
         """Generate embedding for a query (applies vendor instruction prefix if any)"""
         if self.query_instruction:
             text = f"{self.query_instruction}{text}"
-        return self.embed(text)
+        return self.embed(text, "query")
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
         """Generate embeddings for multiple documents.
@@ -589,4 +594,5 @@ def create_embedding_provider(
         query_instruction=meta["query_instruction"],
         max_batch_size=meta.get("max_batch_size", 256),
         source_tagged=source_tagged,
+        supports_input_type=meta.get("supports_input_type", False),
     )
