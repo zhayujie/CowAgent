@@ -21,6 +21,9 @@ hand; re-download from the official source if upgrading.
 | `highlightjs/styles/github{,-dark}.min.css`         | https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/                                | 11.9.0  |
 | `highlightjs/languages/{python,javascript,java,go,bash}.min.js` | https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/                  | 11.9.0  |
 | `d3/d3.min.js`                                      | https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js (loaded lazily for the knowledge graph view)     | 7.x     |
+| `katex/katex.min.js`                                | https://registry.npmjs.org/katex/-/katex-0.19.1.tgz (dist/katex.min.js)                           | 0.19.1  |
+| `katex/katex.min.css`                               | https://registry.npmjs.org/katex/-/katex-0.19.1.tgz (dist/katex.min.css)                          | 0.19.1  |
+| `katex/fonts/KaTeX_*.{woff2,woff,ttf}`              | https://registry.npmjs.org/katex/-/katex-0.19.1.tgz (dist/fonts/, all 60 files, MIT)              | 0.19.1  |
 
 ## Runtime-loaded assets (not vendored)
 
@@ -57,6 +60,16 @@ Notes:
   because message content is untrusted agent output. A failed load (offline,
   blocked CDN, integrity mismatch) falls back to the code view and is retried
   on the next Preview click.
+- `katex.min.css` is linked from `chat.html` and from the guest page, so the
+  stylesheet arrives with the page; the 273 KB script is injected on the first
+  formula (`ensureKatexLoaded()` in `static/js/core/markdown.js`). Fonts
+  download only once a formula is actually on screen.
+- KaTeX ships all three font formats (`woff2`, `woff`, `ttf`) and its CSS
+  references all of them. All 60 files are copied verbatim rather than pruning
+  the CSS to `woff2` only, so every file here stays byte-identical to the
+  upstream release. A browser downloads just the first format it supports.
+- Vendor URLs carry no `?v=` stamp, so these files are served `no-cache` and
+  revalidated on each load. An upgrade is picked up without a URL change.
 - One external script remains, in `channel/web/static/js/views/channels-wecom.js`:
   `wwcdn.weixin.qq.com/.../wecom-aibot-sdk` — Tencent requires the WeCom Bot
   SDK to be loaded from their CDN, and it is only fetched when the user opens

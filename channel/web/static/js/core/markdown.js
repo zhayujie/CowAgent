@@ -47,6 +47,317 @@ function patchCjkEmphasis(md) {
     State.prototype._cjkEmphasisPatched = true;
 }
 
+// =====================================================================
+// Math rendering (KaTeX)
+// =====================================================================
+// Formulas are cut out at the token layer, never by post-processing the HTML:
+// a `_` in `\mathcal{B}_0` would already be pairing as emphasis, and a `|` in a
+// table cell already split the row into columns. The plugin here is pure rules
+// plus a `getKatex` callback, so the Node tests can inject a stub and the
+// desktop port can share the same logic.
+//
+// A delimiter only becomes a token once its closing half is present. Half of
+// a formula arriving in a stream is therefore plain text, not a KaTeX error.
+const KATEX_SCRIPT_URL = '/assets/vendor/katex/katex.min.js';
+
+// Sentinel for a `|` inside a formula on a table row. The table rule splits
+// cells on unescaped pipes before any inline rule runs, so `$|x|$` would be cut
+// into three cells. Masking only the candidate table rows, and only until that
+// rule returns, keeps the sentinel out of fenced and indented code, which are
+// parsed outside it and have no restore point.
+const MATH_PIPE_MASK = String.fromCharCode(0xe000);
+
+let _katexLoadPromise = null;
+
+function ensureKatexLoaded() {
+    // Injected on the first formula, so a console with no formulas never
+    // parses the 273 KB build. The same-origin copy carries no SRI: its bytes
+    // are pinned by the repository, and an integrity hash would only break
+    // local edits.
+    if (window.katex) return Promise.resolve(window.katex);
+    if (_katexLoadPromise) return _katexLoadPromise;
+    _katexLoadPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = KATEX_SCRIPT_URL;
+        script.async = true;
+        script.onload = () => resolve(window.katex);
+        script.onerror = () => {
+            // Clear the memo so a later render can retry.
+            _katexLoadPromise = null;
+            reject(new Error('Failed to load KaTeX'));
+        };
+        document.head.appendChild(script);
+    }).then((katex) => {
+        _replacePendingMath(katex);
+        return katex;
+    }, () => {
+        // The formula stays a placeholder rather than throwing: the render it
+        // would fail is already on screen, and renderMarkdown() runs inside
+        // requestAnimationFrame where an unhandled rejection helps nobody.
+        return null;
+    });
+    return _katexLoadPromise;
+}
+
+// Formulas rendered before the script arrived carry their source, so they can
+// be rendered in place. This covers every renderMarkdown() caller at once,
+// including the streaming path, which rewrites the whole bubble each frame.
+function _replacePendingMath(katex) {
+    document.querySelectorAll('.math-pending').forEach((el) => {
+        if (!el.parentNode) return;
+        el.outerHTML = _mathHtml(el.dataset.mathSrc || '', el.dataset.mathDisplay === '1',
+            el.dataset.mathMarkup || '$', katex);
+    });
+}
+
+function _mathEscape(str) {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function _mathUnmask(tex) {
+    return tex.indexOf(MATH_PIPE_MASK) === -1 ? tex : tex.split(MATH_PIPE_MASK).join('|');
+}
+
+function _mathDelimiters(markup) {
+    if (markup === '\\(') return ['\\(', '\\)'];
+    if (markup === '\\[') return ['\\[', '\\]'];
+    if (markup === '$$') return ['$$', '$$'];
+    return ['$', '$'];
+}
+
+function _mathHtml(tex, display, markup, katex) {
+    tex = _mathUnmask(tex);
+    if (!katex) {
+        const wrap = _mathDelimiters(markup);
+        return '<span class="math-pending' + (display ? ' katex-display' : '') + '"' +
+            ' data-math-src="' + _mathEscape(tex) + '"' +
+            ' data-math-markup="' + _mathEscape(markup) + '"' +
+            ' data-math-display="' + (display ? '1' : '0') + '">' +
+            _mathEscape(wrap[0] + tex + wrap[1]) + '</span>';
+    }
+    try {
+        return katex.renderToString(tex, { displayMode: display, throwOnError: false, trust: false });
+    } catch (e) {
+        // throwOnError only silences ParseError; a RangeError from deep nesting
+        // can still escape, and its message may quote the raw LaTeX. Render the
+        // source we hold, escaped, never the error text.
+        return '<span class="math-error' + (display ? ' katex-display' : '') + '">' +
+            _mathEscape(tex) + '</span>';
+    }
+}
+
+function _isMathSpace(code) {
+    return code === 0x20 || code === 0x09 || code === 0x0A || code === 0x0D ||
+        code === 0x0B || code === 0x0C;
+}
+
+function _isMathDigit(code) {
+    return code >= 0x30 && code <= 0x39;
+}
+
+// Matches a formula spanning the half-open range [pos, max) and returns its
+// source, or null when either delimiter is missing. Shared by the inline rule
+// and the table masker so both agree on what a formula is.
+function _matchMath(src, pos, max) {
+    const code = src.charCodeAt(pos);
+    let markup, closer;
+    if (code === 0x24) {                     // $
+        if (src.charCodeAt(pos + 1) === 0x24) { markup = '$$'; closer = '$$'; }
+        else { markup = '$'; closer = '$'; }
+    } else if (code === 0x5C) {              // backslash
+        const next = src.charCodeAt(pos + 1);
+        if (next === 0x28) { markup = '\\('; closer = '\\)'; }
+        else if (next === 0x5B) { markup = '\\['; closer = '\\]'; }
+        else return null;
+    } else {
+        return null;
+    }
+    const bodyStart = pos + markup.length;
+    if (bodyStart >= max) return null;
+    // Pandoc's currency rule: `$ 100` is a stray symbol, not an opener.
+    if (markup === '$' && _isMathSpace(src.charCodeAt(bodyStart))) return null;
+    const closerIsBackslash = closer.charCodeAt(0) === 0x5C;
+    let braces = 0;
+    for (let i = bodyStart; i < max;) {
+        if (!closerIsBackslash && src.charCodeAt(i) === 0x5C) { i += 2; continue; }
+        if (markup === '$') {
+            const code = src.charCodeAt(i);
+            if (code === 0x60) return null;               // ` stays code
+            if (code === 0x0A || code === 0x0D) return null;   // one line only
+            if (code === 0x7B) braces++;
+            if (code === 0x7D && --braces < 0) return null;
+        }
+        if (src.startsWith(closer, i)) {
+            if (markup === '$') {
+                // The closer must follow text, not a space, not sit inside an
+                // open brace, and not start a number: `$100-$200` and `$5` stay
+                // literal. A `$` that fails ends the attempt instead of being
+                // skipped, so `$50 and $100` can never stretch into one span --
+                // the price pair stays text and the scan resumes at the next `$`.
+                if (i === bodyStart) return null;
+                if (_isMathSpace(src.charCodeAt(i - 1))) return null;
+                if (braces !== 0) return null;
+                if (i + 1 < max && _isMathDigit(src.charCodeAt(i + 1))) return null;
+            }
+            return { tex: src.slice(bodyStart, i), end: i + closer.length, markup };
+        }
+        i++;
+    }
+    return null;
+}
+
+function _mathInlineRule(state, silent) {
+    const start = state.pos;
+    if (start > 0 && state.src.charCodeAt(start - 1) === 0x5C) return false;
+    const match = _matchMath(state.src, start, state.posMax);
+    if (!match) return false;
+    if (!silent) {
+        const token = state.push('math_inline', 'math', 0);
+        token.content = match.tex;
+        token.markup = match.markup;
+        token.meta = { display: match.markup === '$$' };
+    }
+    state.pos = match.end;
+    return true;
+}
+
+function _mathLineContent(state, line) {
+    return state.src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]);
+}
+
+// `$$` and `\[` claim a line on their own. This must run before `table`, or
+// `$$\n|a|b|\n$$` is eaten by the table rule. A missing closer returns false
+// even in silent mode: claiming a block without advancing state.line leaves the
+// container terminator unreachable and hangs the whole render.
+function _mathBlockRule(state, startLine, endLine, silent) {
+    if (state.sCount[startLine] - state.blkIndent >= 4) return false;
+    const first = _mathLineContent(state, startLine).trim();
+    let markup;
+    if (first.slice(0, 2) === '$$') markup = '$$';
+    else if (first.slice(0, 2) === '\\[') markup = '\\[';
+    else return false;
+    const closer = markup === '$$' ? '$$' : '\\]';
+    const rest = first.slice(2);
+
+    let tex, nextLine;
+    if (rest.length >= 2 && rest.slice(-2) === closer) {
+        tex = rest.slice(0, -2);
+        nextLine = startLine;
+        if (!tex.trim()) return false;
+    } else if (rest.trim()) {
+        return false;
+    } else {
+        nextLine = -1;
+        for (let line = startLine + 1; line < endLine; line++) {
+            if (_mathLineContent(state, line).trim() === closer) { nextLine = line; break; }
+        }
+        if (nextLine < 0) return false;
+        tex = state.getLines(startLine + 1, nextLine, state.blkIndent, false);
+    }
+    if (silent) return true;
+
+    const token = state.push('math_block', 'math', 0);
+    token.content = tex;
+    token.markup = markup;
+    token.meta = { display: true };
+    token.map = [startLine, nextLine + 1];
+    state.line = nextLine + 1;
+    return true;
+}
+
+// Rewrites the `|` of every closed formula on one line to MATH_PIPE_MASK.
+// `out` is a character array covering the same line, so offsets are kept.
+function _maskMathPipesOnLine(src, from, to, out) {
+    for (let pos = from; pos < to;) {
+        const match = _matchMath(src, pos, to);
+        if (!match) {
+            pos++;
+            continue;
+        }
+        const bodyEnd = match.end - (match.markup === '$' ? 1 : 2);
+        for (let i = pos + match.markup.length; i < bodyEnd; i++) {
+            if (src.charCodeAt(i) !== 0x7C) continue;      // |
+            let escapes = 0;
+            for (let j = i - 1; j >= from && src.charCodeAt(j) === 0x5C; j--) escapes++;
+            if (escapes % 2 === 0) out[i] = MATH_PIPE_MASK;
+        }
+        pos = match.end;
+    }
+}
+
+function _maskMathPipes(segment) {
+    const out = segment.split('');
+    let lineStart = 0;
+    for (let i = 0; i <= segment.length; i++) {
+        if (i < segment.length && segment.charCodeAt(i) !== 0x0A) continue;
+        _maskMathPipesOnLine(segment, lineStart, i, out);
+        lineStart = i + 1;
+    }
+    return out.join('');
+}
+
+// Wraps the table rule so the mask lives exactly as long as that one call: the
+// source is rewritten on entry, restored on exit, and the tokens it produced
+// get their pipes back before the inline pass ever reads them.
+function _maskMathPipesInTables(md) {
+    const ruler = md.block.ruler;
+    const tableRule = (ruler.__rules__ || []).find((rule) => rule.name === 'table');
+    if (!tableRule) return;
+    const original = tableRule.fn;
+    ruler.at('table', function(state, startLine, endLine, silent) {
+        // The silent probe produces no tokens, so masking it buys nothing.
+        if (silent) return original(state, startLine, endLine, silent);
+        const limit = Math.min(endLine, state.lineMax);
+        let lastLine = startLine;
+        for (let line = startLine + 1; line < limit; line++) {
+            if (state.isEmpty(line)) break;
+            lastLine = line;
+        }
+        const from = state.bMarks[startLine];
+        const to = state.eMarks[lastLine];
+        const segment = state.src.slice(from, to);
+        if (segment.indexOf('|') === -1 ||
+            (segment.indexOf('$') === -1 && segment.indexOf('\\') === -1)) {
+            return original(state, startLine, endLine, silent);
+        }
+        const masked = _maskMathPipes(segment);
+        if (masked === segment) return original(state, startLine, endLine, silent);
+        const source = state.src;
+        const before = state.tokens.length;
+        state.src = source.slice(0, from) + masked + source.slice(to);
+        try {
+            return original(state, startLine, endLine, silent);
+        } finally {
+            state.src = source;
+            for (let i = before; i < state.tokens.length; i++) {
+                const token = state.tokens[i];
+                if (typeof token.content === 'string' && token.content.indexOf(MATH_PIPE_MASK) !== -1) {
+                    token.content = _mathUnmask(token.content);
+                }
+            }
+        }
+    }, { alt: tableRule.alt || [] });
+}
+
+function mathPlugin(md, options) {
+    const getKatex = (options && options.getKatex) || (() => null);
+    // Before `escape`, which would otherwise consume the backslash of `\(`.
+    md.inline.ruler.before('escape', 'math_inline', _mathInlineRule);
+    // Before `table`, which would otherwise take a `$$` block containing `|`.
+    md.block.ruler.before('table', 'math_block', _mathBlockRule,
+        { alt: ['paragraph', 'reference'] });
+    md.renderer.rules.math_inline = (tokens, idx) =>
+        _mathHtml(tokens[idx].content, !!(tokens[idx].meta && tokens[idx].meta.display),
+            tokens[idx].markup, getKatex());
+    md.renderer.rules.math_block = (tokens, idx) =>
+        _mathHtml(tokens[idx].content, true, tokens[idx].markup, getKatex());
+    _maskMathPipesInTables(md);
+}
+
 function createMd() {
     const hljsLib = getHljs();
     const mdFactory = window.markdownit;
@@ -69,6 +380,7 @@ function createMd() {
         }
     });
     patchCjkEmphasis(md);
+    md.use(mathPlugin, { getKatex: () => window.katex || null });
     // Fix greedy linkify: markdown-it's linkify swallows markdown emphasis (*)
     // and CJK full-width punctuation glued to a URL (common in LLM output like
     // "**https://x**，中文"), turning the whole tail into one broken link. Cut
@@ -286,14 +598,57 @@ function _rewriteLocalImgSrc(html) {
     });
 }
 
+// The media injectors below turn bare URLs in text nodes into <img>/<video>.
+// KaTeX's output is trusted HTML, and both it and the pending placeholder carry
+// the formula source as text, so `\text{see https://x/a.png}` would otherwise
+// have an image spliced into the middle of the formula. Run those passes only
+// on the stretches between math spans.
+function _mapOutsideMath(html, transform) {
+    const marker = /<span class="(?:katex|math-pending|math-error)/g;
+    let out = '';
+    let cursor = 0;
+    for (;;) {
+        marker.lastIndex = cursor;
+        const found = marker.exec(html);
+        if (!found) break;
+        const start = found.index;
+        let depth = 0;
+        let pos = start;
+        let end = -1;
+        while (pos < html.length) {
+            const open = html.indexOf('<span', pos);
+            const close = html.indexOf('</span>', pos);
+            if (close < 0) break;
+            if (open >= 0 && open < close) {
+                depth++;
+                pos = open + 5;
+            } else {
+                depth--;
+                pos = close + 7;
+                if (depth === 0) { end = pos; break; }
+            }
+        }
+        if (end < 0) break;      // unbalanced: leave the rest alone
+        out += transform(html.slice(cursor, start)) + html.slice(start, end);
+        cursor = end;
+    }
+    return out + transform(html.slice(cursor));
+}
+
 function renderMarkdown(text) {
     try {
-        let html = md.render(text);
-        html = _rewriteLocalImgSrc(html);
-        // Order matters: video first (more specific), then image.
-        html = injectImagePreviews(injectVideoPlayers(html));
-        // Fallback for files the agent only mentions by path (workspace.js).
-        if (typeof injectFileChips === 'function') html = injectFileChips(html);
+        const html = _mapOutsideMath(md.render(text), (segment) => {
+            let out = _rewriteLocalImgSrc(segment);
+            // Order matters: video first (more specific), then image.
+            out = injectImagePreviews(injectVideoPlayers(out));
+            // Fallback for files the agent only mentions by path (workspace.js).
+            if (typeof injectFileChips === 'function') out = injectFileChips(out);
+            return out;
+        });
+        // A formula rendered before KaTeX arrived is a placeholder holding its
+        // source; start the one-shot load so the next render, or the in-place
+        // swap once it resolves, shows the formula.
+        if (html.indexOf('math-pending') !== -1 && !window.katex) ensureKatexLoaded();
         // Note: Code block headers are added via DOM manipulation after insertion
         // See addCodeBlockHeadersToElement()
         return html;

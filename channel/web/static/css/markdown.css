@@ -59,6 +59,21 @@
 .msg-content a { color: rgb(var(--cw-primary-500)); text-decoration: underline; }
 .msg-content a:hover { color: rgb(var(--cw-primary-600)); }
 
+/* KaTeX formulas: color comes from the bubble, so only layout needs a rule.
+   Container-level selectors only: KaTeX's internal class names were renamed in
+   its 0.18 release and may move again, while `.katex` and `.katex-display` are
+   its public ones. A display formula is as wide as its content, so it scrolls
+   inside the bubble the way .table-wrap does rather than widening it. */
+.msg-content .katex { font-size: inherit; }
+.msg-content .katex-display {
+    display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+    margin: 0.8em 0; padding: 0.2em 0; scrollbar-width: thin;
+}
+.msg-content .math-error {
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    font-size: 0.9em; color: rgb(var(--cw-primary-700));
+}
+
 /* Links to workspace files: opened in the preview panel, not a new tab. */
 .msg-content a.ws-link {
     cursor: pointer;
