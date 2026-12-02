@@ -34,6 +34,8 @@ FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
 SOURCE_MANUAL = "manual"
 SOURCE_CHAT = "chat"
 SOURCE_SCHEDULE = "schedule"
+# Split off by another task's run, one per item it found (see ``parent_id``).
+SOURCE_TASK = "task"
 
 NOTIFY_LEVELS = ("all", "action_only", "silent")
 
@@ -118,6 +120,17 @@ _SCHEMA = (
 _ADDED_COLUMNS: tuple = (
     # When the user last opened the task; a result finished after it is unread.
     ("tasks", "read_at", "REAL NOT NULL DEFAULT 0"),
+    # What the task is about, e.g. "github:owner/repo#123": a task is only
+    # created once per key. Empty for tasks that name nothing.
+    ("tasks", "dedupe_key", "TEXT NOT NULL DEFAULT ''"),
+    # The task whose run split this one off, or 0.
+    ("tasks", "parent_id", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+# Indexes on added columns, created once the columns exist.
+_ADDED_INDEXES: tuple = (
+    "CREATE INDEX IF NOT EXISTS idx_tasks_dedupe_key ON tasks(dedupe_key)",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id)",
 )
 
 _TASK_FIELDS = (
@@ -146,6 +159,8 @@ class TaskStore:
                     have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
                     if column not in have:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+                for stmt in _ADDED_INDEXES:
+                    conn.execute(stmt)
                 conn.commit()
             finally:
                 conn.close()
@@ -184,25 +199,42 @@ class TaskStore:
         notify_level: str = "all",
         schedule_id: str = "",
         session_id: str = "",
+        dedupe_key: str = "",
+        parent_id: int = 0,
     ) -> Dict[str, Any]:
+        """Create a task. With ``dedupe_key``, a task already on the board for
+        that key is returned instead, marked ``deduped``; a deleted one no
+        longer counts, so deleting a task lets its key be handled again."""
         now = time.time()
         if notify_level not in NOTIFY_LEVELS:
             notify_level = "all"
+        dedupe_key = (dedupe_key or "").strip()
         with self._lock:
             conn = self._connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                if dedupe_key:
+                    row = conn.execute(
+                        "SELECT id FROM tasks WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (dedupe_key,)
+                    ).fetchone()
+                    if row is not None:
+                        conn.rollback()
+                        existing = self.get_task(row["id"])
+                        existing["deduped"] = True
+                        return existing
                 cur = conn.execute(
                     """
                     INSERT INTO tasks (agent_id, title, prompt, status, source, schedule_id,
-                                       origin, checkpoints, notify_level,
+                                       origin, checkpoints, notify_level, dedupe_key, parent_id,
                                        created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agent_id or "", (title or "").strip(), prompt or "", QUEUED,
                         source, schedule_id or "",
                         json.dumps(origin or {}, ensure_ascii=False),
-                        json.dumps(list(checkpoints or []), ensure_ascii=False), notify_level, now, now,
+                        json.dumps(list(checkpoints or []), ensure_ascii=False), notify_level,
+                        dedupe_key, int(parent_id or 0), now, now,
                     ),
                 )
                 task_id = cur.lastrowid
@@ -223,6 +255,42 @@ class TaskStore:
             finally:
                 conn.close()
         return self._task_row(row)
+
+    def find_by_key(self, dedupe_key: str) -> Optional[Dict[str, Any]]:
+        """The task created for ``dedupe_key``, if it is still on the board."""
+        if not (dedupe_key or "").strip():
+            return None
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT * FROM tasks WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (dedupe_key.strip(),)
+                ).fetchone()
+            finally:
+                conn.close()
+        return self._task_row(row)
+
+    def list_children(self, parent_id: int, limit: int = 200) -> List[Dict[str, Any]]:
+        """The tasks ``parent_id``'s runs split off, oldest first."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT * FROM tasks WHERE parent_id = ? ORDER BY id LIMIT ?",
+                    (int(parent_id), max(1, int(limit))),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [self._task_row(r) for r in rows]
+
+    def count_children(self, parent_id: int) -> int:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM tasks WHERE parent_id = ?", (int(parent_id),)).fetchone()
+            finally:
+                conn.close()
+        return int(row[0] if row else 0)
 
     def existing_ids(self, task_ids) -> set:
         """The ids among ``task_ids`` that are still on the board."""

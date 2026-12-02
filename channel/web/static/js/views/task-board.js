@@ -150,6 +150,7 @@ const BOARD_SOURCES = {
     manual:   ['fa-hand-pointer', 'board_source_manual'],
     chat:     ['fa-comment-dots', 'board_source_chat'],
     schedule: ['fa-clock', 'board_source_schedule'],
+    task:     ['fa-sitemap', 'board_source_task'],
 };
 
 function boardSourceChip(task) {

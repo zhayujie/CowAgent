@@ -881,6 +881,19 @@
 
 
 .bd-facts { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.bd-task-refs { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.bd-task-ref {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+    color: inherit;
+    text-decoration: none;
+}
+.bd-task-ref:hover .bd-task-ref-title { color: rgb(var(--cw-primary-600)); text-decoration: underline; }
+.bd-task-ref-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-task-ref .bd-status { flex-shrink: 0; }
 .bd-status {
     display: inline-flex;
     align-items: center;

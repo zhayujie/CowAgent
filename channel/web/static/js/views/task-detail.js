@@ -814,7 +814,16 @@ function boardDescOrigin(task) {
         const agent = boardTaskAgent(task);
         return t('task_desc_from_chat').replace('{agent}', agent ? (agent.name || agent.id) : 'Agent');
     }
+    if (task.source === 'task' && task.parent_id) {
+        return t('task_desc_from_task').replace('{id}', String(task.parent_id));
+    }
     return t(task.source === 'schedule' ? 'task_desc_from_schedule' : 'task_desc_from_manual');
+}
+
+// A related task (the one this was split from, or one split from this) as a
+// link to its page, with where it stands.
+function boardTaskRef(ref) {
+    return `<a href="#" class="bd-task-ref" data-task-id="${ref.id}"><span class="bd-task-ref-title">#${ref.id} ${escapeHtml(ref.title || '')}</span><span class="bd-status is-${ref.status}">${escapeHtml(boardStatusText(ref))}</span></a>`;
 }
 
 function renderBoardDetailPost(task) {
@@ -877,6 +886,11 @@ function renderBoardDetailSide(task) {
         rows.push([t('board_meta_duration'), escapeHtml(boardDuration(task.started_at, task.status === 'running' ? 0 : (task.finished_at || task.updated_at)))]);
     }
     if (task.run_count > 1) rows.push([t('board_meta_rounds'), String(task.run_count)]);
+    if (task.parent) rows.push([t('board_meta_parent'), boardTaskRef(task.parent)]);
+    if (task.children && task.children.length) {
+        rows.push([`${t('board_meta_children')} (${task.children.length})`,
+            `<div class="bd-task-refs">${task.children.map(boardTaskRef).join('')}</div>`]);
+    }
     const side = boardDetailEl('side');
     // The settings keep their own state (an open picker, a half-typed
     // approval point) across polls, so they are built once per task and
@@ -886,7 +900,12 @@ function renderBoardDetailSide(task) {
         side.innerHTML = '<div id="bd-side-facts" class="bd-section"></div><div id="bd-side-settings"></div>';
         renderBoardDetailSettings(task);
     }
-    document.getElementById('bd-side-facts').innerHTML = boardSideFacts(rows);
+    const facts = document.getElementById('bd-side-facts');
+    facts.innerHTML = boardSideFacts(rows);
+    facts.querySelectorAll('.bd-task-ref').forEach(link => link.addEventListener('click', e => {
+        e.preventDefault();
+        openBoardDetail(Number(link.dataset.taskId), taskPageReturnTab);
+    }));
 }
 
 // Where the task reports and where it stops to ask, changed in place and

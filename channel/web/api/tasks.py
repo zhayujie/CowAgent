@@ -74,6 +74,11 @@ def _task_card(task: dict) -> dict:
     return card
 
 
+def _task_ref(task: dict) -> dict:
+    """Enough of a related task to list and link it."""
+    return {"id": task["id"], "title": task.get("title") or "", "status": task["status"]}
+
+
 def _plain_preview(text: str) -> str:
     """A result's opening words as plain text: Markdown marks dropped, one line."""
     lines = []
@@ -169,8 +174,9 @@ class TasksHandler:
                 origin=apply_target({"agent_id": agent_id}, target),
                 checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
+                dedupe_key=str(data.get("key") or "").strip()[:200],
             )
-            return _ok(task=_task_card(task))
+            return _ok(task=_task_card(task), deduped=bool(task.get("deduped")))
         except Exception as e:
             logger.error(f"[WebChannel] Task create error: {e}")
             return _error(str(e))
@@ -307,6 +313,9 @@ class TaskDetailHandler:
             view["pending_display"] = task.get("pending_display") or ""
             view["origin"] = task.get("origin") or {}
             view["origin"].pop("context_summary", None)
+            parent = store.get_task(task["parent_id"]) if task.get("parent_id") else None
+            view["parent"] = _task_ref(parent) if parent else None
+            view["children"] = [_task_ref(t) for t in store.list_children(task["id"])]
             return _ok(task=view, approvals=[_approval_view(a) for a in reversed(approvals)])
         except Exception as e:
             logger.error(f"[WebChannel] Task detail error: {e}")

@@ -33,6 +33,12 @@ _POLL_SECONDS = 3.0
 # Scheduled runs started per dispatcher pass; they are not held back by the
 # concurrency limit, this only bounds a single pass.
 _SCHEDULED_BATCH = 20
+# How deep tasks may split (1: a task's run may split off tasks, those may
+# not split again) and how many tasks one task may split off in all.
+MAX_SPLIT_DEPTH = 1
+MAX_SPLIT_CHILDREN = 20
+# Origin fields that belong to the parent's own run, not to its split-offs.
+_PARENT_ONLY_ORIGIN = ("follow_up", "trigger", "context_summary", "silent")
 
 
 class TaskRunner:
@@ -505,16 +511,81 @@ def create_task(
     notify_level: str = "all",
     schedule_id: str = "",
     session_id: str = "",
+    dedupe_key: str = "",
+    parent_id: int = 0,
 ) -> dict:
+    """Create and queue a task. With ``dedupe_key`` the task already made for
+    that key is returned instead, marked ``deduped``."""
     title = (title or "").strip() or ((prompt or "").strip().splitlines() or [""])[0][:40]
     task = st.get_task_store().create_task(
         title=title, prompt=prompt, agent_id=agent_id, source=source, origin=origin,
         checkpoints=checkpoints, notify_level=notify_level, schedule_id=schedule_id,
-        session_id=session_id,
+        session_id=session_id, dedupe_key=dedupe_key, parent_id=parent_id,
     )
+    if task.get("deduped"):
+        logger.info(f"[Task] #{task['id']} already exists for key {dedupe_key!r}")
+        return task
     logger.info(f"[Task] #{task['id']} created ({source}): {title}")
     wake_runner()
     return task
+
+
+class SplitRefused(ValueError):
+    """A task may not split off another one; the message says why."""
+
+
+def task_depth(task: dict) -> int:
+    """How many tasks up the chain of ``parent_id`` this one sits."""
+    store = st.get_task_store()
+    depth, seen = 0, {task.get("id")}
+    parent_id = task.get("parent_id") or 0
+    while parent_id and parent_id not in seen and depth <= MAX_SPLIT_DEPTH:
+        seen.add(parent_id)
+        depth += 1
+        parent = store.get_task(parent_id)
+        parent_id = (parent or {}).get("parent_id") or 0
+    return depth
+
+
+def split_task(parent: dict, title: str, prompt: str, dedupe_key: str,
+               checkpoints: Optional[List[str]] = None) -> dict:
+    """Split one item of ``parent``'s work off into a task of its own.
+
+    The new task runs as the same Agent with the same permissions, reports
+    where the parent reports and is queued like any other. ``dedupe_key``
+    names the item, so splitting the same item off again (a schedule finding
+    it on its next run, a retried parent) returns the task made the first
+    time, marked ``deduped``.
+
+    Raises:
+        SplitRefused: the parent may not split (too deep, or too many already).
+    """
+    dedupe_key = (dedupe_key or "").strip()
+    if not dedupe_key:
+        raise SplitRefused("a key naming the item is required")
+    if task_depth(parent) + 1 > MAX_SPLIT_DEPTH:
+        raise SplitRefused("a task split off from another one cannot split again")
+    store = st.get_task_store()
+    origin = {k: v for k, v in (parent.get("origin") or {}).items() if k not in _PARENT_ONLY_ORIGIN}
+    if parent.get("source") == st.SOURCE_SCHEDULE:
+        # A schedule delivers its run's reply itself; each split-off item
+        # reports its own result, unless the schedule is set to stay quiet.
+        level = "silent" if (parent.get("origin") or {}).get("silent") else "all"
+    else:
+        level = parent.get("notify_level") or "all"
+    if store.count_children(parent["id"]) >= MAX_SPLIT_CHILDREN:
+        found = store.find_by_key(dedupe_key)
+        if found is not None:
+            found["deduped"] = True
+            return found
+        raise SplitRefused(
+            f"task #{parent['id']} has already split off {MAX_SPLIT_CHILDREN} tasks, the most one task may"
+        )
+    return create_task(
+        title=title, prompt=prompt, agent_id=parent.get("agent_id") or "",
+        source=st.SOURCE_TASK, origin=origin, checkpoints=checkpoints,
+        notify_level=level, dedupe_key=dedupe_key, parent_id=parent["id"],
+    )
 
 
 def cancel_task(task_id: int) -> bool:

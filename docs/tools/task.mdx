@@ -37,6 +37,16 @@ There are three ways in:
 - **From a schedule**: while the feature is on, scheduled tasks of the "Agent task" type run as background tasks when they fire and appear on the board. They start on time without taking a concurrency slot, and results still go to the receiver the schedule is configured with, images and files included. A firing is skipped while the previous run of the same schedule is still going. If the task says to check with you before a step, the run asks for approval there too.
 - **From a conversation**: say so explicitly, e.g. "do this in the background" or "let me know when it's done". The agent creates the task with the `task` tool, replies right away and leaves the conversation free. It only does this when you ask; ordinary requests are still handled in the conversation. You can add "show me the PR list before merging", "ask me before pushing" or "send the result to the Feishu product group" and the agent sets the task's approval points and target that way. The first few times, the reply adds a hint: reply "do it now" if you didn't need it in the background, and the agent stops the task and does the work in the chat.
 
+## Splitting a task
+
+When a task covers a batch of independent items (each pull request, each issue, each email), say so in its brief, e.g. "split each PR into a task of its own". While it runs, the Agent uses the `task` tool to create one task per item. Each runs, asks for approval and reports on its own, and can be followed up or rerun from its own detail page.
+
+- **No duplicates**: each item is split off with a key such as `github:owner/repo#123`. If that key already has a task, the existing task is returned instead of a new one, so a schedule going over the same PRs every time only creates tasks for new ones. To review a PR again after new commits, put the version in the key, e.g. `github:owner/repo#123@<commit sha>`. Once a task is deleted, its key can be used again.
+- **Each reports its own result**: split-off tasks keep the parent's Agent and notify target. Those split off by a scheduled task send their results to the schedule's receiver (and stay quiet if the schedule is quiet). They don't count as the schedule's previous run, so they never hold back its next firing.
+- **Limits**: one task can split off at most 20 tasks, and those cannot split again. Inside a background task, the `task` tool can only split; it cannot stop or change other tasks.
+
+On the board, split-off tasks show **Split** as their source and their detail page links back to the task they came from. The parent's detail page lists every task it split off with its status.
+
 ## Managing tasks from a conversation
 
 The conversation is where you talk; the tasks are where the work runs. The agent can look up this conversation's background tasks and their status at any time (unfinished ones, plus those finished in the last 6 hours), so just say what you want:

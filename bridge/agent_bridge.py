@@ -584,6 +584,20 @@ class AgentLLMModel(LLMModel):
         return chunk
 
 
+def excluded_tools_for(context) -> set:
+    """Tools a run may not use. Background runs must not schedule more
+    background work, and only a task's own run has a task to pause for
+    approval or to split (the task tool allows nothing but splitting there)."""
+    excluded = set()
+    if context and (context.get("is_scheduled_task") or context.get("is_task")):
+        excluded.add("scheduler")
+        if not (context.get("is_task") and context.get("task_id")):
+            excluded.add("task")
+    if not (context and context.get("is_task")):
+        excluded.add("request_approval")
+    return excluded
+
+
 class AgentBridge:
     """
     Bridge class that integrates super Agent with COW
@@ -1672,14 +1686,8 @@ class AgentBridge:
             original_tools = agent.tools
             filtered_tools = original_tools
             
-            # Background runs must not schedule or spawn more background work,
-            # and only a task's own run has a task to pause for approval.
-            excluded_tools = set()
+            excluded_tools = excluded_tools_for(context)
             background = bool(context and (context.get("is_scheduled_task") or context.get("is_task")))
-            if background:
-                excluded_tools.update(("scheduler", "task"))
-            if not (context and context.get("is_task")):
-                excluded_tools.add("request_approval")
             if excluded_tools and any(tool.name in excluded_tools for tool in agent.tools):
                 filtered_tools = [tool for tool in agent.tools if tool.name not in excluded_tools]
                 agent.tools = filtered_tools

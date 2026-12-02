@@ -2,6 +2,7 @@
 
 from typing import Any, Dict
 
+from agent.task.runner import MAX_SPLIT_CHILDREN
 from agent.tools.base_tool import BaseTool, ToolResult
 from common import i18n
 from common.log import logger
@@ -30,6 +31,16 @@ _CREATE = (
     "cannot see this chat, so `prompt` must be a complete, "
     "self-contained brief: goal, inputs (paths, links, names), constraints and the "
     "expected output.\n"
+)
+_SPLIT = (
+    "- create inside a background task (title, prompt, key): split the work into separate "
+    "tasks, one per item it is about (an issue, a pull request, an email), so each runs and "
+    "reports on its own. `key` names the item, e.g. \"github:owner/repo#123\": an item whose "
+    "key already has a task is not created again and its existing task is returned, so going "
+    "over the same list again is safe. Add a version to the key (\"github:owner/repo#123@<head "
+    "sha>\") when an item that changed should be handled again. Each `prompt` must stand on "
+    "its own. A task can split off at most {limit} tasks, and those cannot split further. "
+    "This is the only action available inside a background task.\n"
 )
 _MANAGE = (
     "- follow (task_id, message): pass the user's new instruction to an existing task, "
@@ -62,6 +73,13 @@ _CREATE_PARAMS = {
             "For create: points where the task must stop and check with the user before "
             "going on, in the user's words, e.g. [\"show me the PR summary before merging\"]. "
             "Only those the user asked for."
+        ),
+    },
+    "key": {
+        "type": "string",
+        "description": (
+            "For create inside a background task (required there): a stable name for the item "
+            "the new task handles, e.g. \"github:owner/repo#123\"."
         ),
     },
     "notify_to": {
@@ -114,7 +132,8 @@ def _shows_create_hint() -> bool:
 
 class TaskTool(BaseTool):
     name: str = "task"
-    description: str = _INTRO + _CREATE + _MANAGE.format(after="create or follow")
+    description: str = (_INTRO + _CREATE + _SPLIT.format(limit=MAX_SPLIT_CHILDREN)
+                        + _MANAGE.format(after="create or follow"))
     params: dict = {
         "type": "object",
         "properties": {
@@ -142,9 +161,11 @@ class TaskTool(BaseTool):
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         context = getattr(self.context, "_current_context", None)
-        if context is not None and (context.get("is_task") or context.get("is_scheduled_task")):
-            return ToolResult.fail("Error: a background run cannot manage background tasks")
         action = str(args.get("action") or "").strip()
+        if context is not None and (context.get("is_task") or context.get("is_scheduled_task")):
+            if action == "create" and context.get("task_id"):
+                return self._split(args, context)
+            return ToolResult.fail("Error: a background run can only split off tasks (create with a key)")
         if action not in ACTIONS:
             return ToolResult.fail(f"Error: action must be one of {', '.join(ACTIONS)}")
         if action == "list":
@@ -273,6 +294,41 @@ class TaskTool(BaseTool):
                 f"\"{CREATE_HINT_EN}\"",
             )
         return ToolResult.success(text, display=created_display(task))
+
+    def _split(self, args: Dict[str, Any], context) -> ToolResult:
+        from agent.task import store as st
+        from agent.task.checkpoints import normalize_checkpoints
+        from agent.task.runner import SplitRefused, split_task
+
+        prompt = str(args.get("prompt") or "").strip()
+        if not prompt:
+            return ToolResult.fail("Error: prompt is required for create")
+        try:
+            parent = st.get_task_store().get_task(int(context.get("task_id")))
+        except (TypeError, ValueError):
+            parent = None
+        if parent is None:
+            return ToolResult.fail("Error: the task this run belongs to is gone")
+        try:
+            task = split_task(
+                parent, title=str(args.get("title") or "").strip()[:60], prompt=prompt,
+                dedupe_key=str(args.get("key") or ""),
+                checkpoints=normalize_checkpoints(args.get("checkpoints")),
+            )
+        except SplitRefused as e:
+            return ToolResult.fail(f"Error: {e}")
+        if task.get("deduped"):
+            from agent.task.overview import task_line
+
+            return ToolResult.success(
+                f"Not created: this key already has task {task_line(task)}. Move on to the next item.",
+                display=created_display(task),
+            )
+        return ToolResult.success(
+            f"Created task #{task['id']} \"{task['title']}\"; it runs and reports on its own. "
+            "Do not do its work in this run.",
+            display=created_display(task),
+        )
 
     def _follow(self, task: dict, message: str) -> ToolResult:
         from agent.task import store as st
