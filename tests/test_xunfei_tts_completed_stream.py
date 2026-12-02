@@ -12,6 +12,8 @@ import socket
 import struct
 import threading
 
+import pytest
+
 from voice.xunfei import xunfei_tts as xtts
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -87,3 +89,23 @@ def test_completed_stream_returns_the_audio_file(tmp_path, monkeypatch):
     assert xtts.xunfei_tts("app", "key", "secret", {}, "hello", out_path) == out_path
     with open(out_path, "rb") as f:
         assert f.read() == b"ID3fake-mp3"
+
+
+def test_normal_close_before_final_frame_raises(tmp_path, monkeypatch):
+    class PartialStream:
+        def __init__(self, url, on_message, on_error, on_close):
+            self.on_message = on_message
+            self.on_close = on_close
+
+        def run_forever(self, **kwargs):
+            self.on_message(self, json.dumps({
+                "code": 0, "sid": "s",
+                "data": {"audio": base64.b64encode(b"partial").decode(), "status": 1},
+            }))
+            self.on_close(self, 1000, "")
+
+    monkeypatch.setattr(xtts.websocket, "WebSocketApp", PartialStream)
+    out_path = str(tmp_path / "reply.mp3")
+
+    with pytest.raises(RuntimeError, match="closed before the final audio frame"):
+        xtts.xunfei_tts("app", "key", "secret", {}, "hello", out_path)

@@ -95,6 +95,7 @@ class Ws_Param(object):
 def on_message(ws, message):
     #输出文件
     global outfile
+    global stream_completed
     try:
         message =json.loads(message)
         code = message["code"]
@@ -102,9 +103,6 @@ def on_message(ws, message):
         audio = message["data"]["audio"]
         audio = base64.b64decode(audio)
         status = message["data"]["status"]
-        if status == 2:
-            print("ws is closed")
-            ws.close()
         if code != 0:
             errMsg = message["message"]
             print("sid:%s call error:%s code is:%s" % (sid, errMsg, code))
@@ -112,6 +110,11 @@ def on_message(ws, message):
 
             with open(outfile, 'ab') as f:
                 f.write(audio)
+            if status == STATUS_LAST_FRAME:
+                stream_completed = True
+        if status == STATUS_LAST_FRAME:
+            print("ws is closed")
+            ws.close()
 
     except Exception as e:
         print("receive msg,but parse exception:", e)
@@ -163,6 +166,7 @@ WS_PING_TIMEOUT = 10
 # ``on_error`` and then simply returns, so without this a caller cannot tell a
 # stream that produced audio from one that gave up.
 stream_error = None
+stream_completed = False
 
 
 _call_lock = Lock()
@@ -172,10 +176,11 @@ def xunfei_tts(APPID, APIKey, APISecret,BusinessArgsTTS, Text, OutFile):
     global outfile
     global wsParam
     global stream_error
-    # outfile, wsParam and stream_error are module globals that the callbacks use, so a
-    # second call made while one is running would send its text into this call's file.
+    global stream_completed
+    # Serialize calls because the callbacks share module globals.
     with _call_lock:
         stream_error = None
+        stream_completed = False
         outfile = OutFile
         wsParam1 = Ws_Param(APPID,APIKey,APISecret,BusinessArgsTTS,Text)
         wsParam = wsParam1
@@ -190,5 +195,7 @@ def xunfei_tts(APPID, APIKey, APISecret,BusinessArgsTTS, Text, OutFile):
             # Hand the failure to the caller instead of returning a file that was
             # never written: XunfeiVoice.textToVoice turns it into an ERROR reply.
             raise RuntimeError("[Xunfei] text-to-speech stream failed: {}".format(stream_error))
+        if not stream_completed:
+            raise RuntimeError("[Xunfei] text-to-speech stream closed before the final audio frame")
         return outfile
      
