@@ -38,9 +38,11 @@ import type {Palette} from '../theme/palette';
 import {useTheme} from '../theme/theme';
 import {languageOf} from '../utils/highlight';
 import {copyText} from '../utils/clipboard';
+import {MathTokenizer} from '../utils/mathTokenizer';
 import {CodeText} from './CodeText';
 import {FileSheet} from './FileViews';
 import {Icon} from './Icon';
+import {MathSvg, type MathStyle} from './MathSvg';
 import {showToast} from './Toast';
 
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
@@ -79,6 +81,7 @@ class ChatRenderer extends Renderer {
   constructor(
     private contentWidth: number,
     private t: Palette,
+    private math: MathStyle,
     private onLink?: (href: string) => boolean,
     private canSelect = true,
   ) {
@@ -118,6 +121,21 @@ class ChatRenderer extends Renderer {
   }
 
   code(text: string, language?: string, containerStyle?: ViewStyle, textStyle?: TextStyle): ReactNode {
+    if (language === 'math-inline' || language === 'math-display') {
+      const display = language === 'math-display';
+      // A display block arrives as its own top-level token and may take the column
+      // width to center in. An inline formula rides inside a text run: it goes in a
+      // `Text` so the line lays it out, but must not claim a line of its own.
+      return display ? (
+        <View key={this.getKey()} style={styles.mathBlock}>
+          <MathSvg tex={text} display style={this.math} width={this.contentWidth} />
+        </View>
+      ) : (
+        <Text key={this.getKey()}>
+          <MathSvg tex={text} display={false} style={this.math} width={this.contentWidth} />
+        </Text>
+      );
+    }
     return (
       <CodeBlock
         key={this.getKey()}
@@ -350,18 +368,24 @@ function MarkdownImpl({
     cached = {styles: compact ? buildCompactStyles(t) : buildStyles(t), theme: buildTheme(t)};
     cache.set(t, cached);
   }
+  const math = useMemo<MathStyle>(
+    () => ({color: t.t1, fontSize: cached.styles.text?.fontSize ?? 15}),
+    [t, cached],
+  );
   // Element keys come from a counter that never resets, so a renderer reused
   // across streamed updates would give every element a new key and remount it.
   const renderer = useMemo(
-    () => new ChatRenderer(contentWidth, t, onLink, selectable),
+    () => new ChatRenderer(contentWidth, t, math, onLink, selectable),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [contentWidth, t, value, onLink, selectable],
+    [contentWidth, t, math, value, onLink, selectable],
   );
+  const tokenizer = useMemo(() => new MathTokenizer(), []);
   const elements = useMarkdown(value, {
     styles: cached.styles,
     theme: cached.theme,
     colorScheme: t.isDark ? 'dark' : 'light',
     renderer,
+    tokenizer,
   });
   return (
     <View style={styles.root}>
@@ -484,6 +508,7 @@ const styles = StyleSheet.create({
   imageMissing: {fontSize: 12, marginVertical: 4},
   fileChip: {fontWeight: '500', textDecorationLine: 'underline'},
   codeBox: {overflow: 'hidden'},
+  mathBlock: {alignSelf: 'stretch'},
   inlineCode: {
     paddingHorizontal: INLINE_BOX_PAD,
     paddingVertical: 1,

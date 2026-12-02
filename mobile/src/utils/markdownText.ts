@@ -1,10 +1,11 @@
 import {Lexer, type Token, type Tokens} from 'marked';
+import {MathTokenizer} from './mathTokenizer';
 
 /** What a reader sees of a markdown text, without its markup: lines, lists and code stay as they read. */
 export function markdownText(markdown: string): string {
   let tokens: Token[];
   try {
-    tokens = new Lexer({gfm: true}).lex(markdown);
+    tokens = new Lexer({gfm: true, tokenizer: new MathTokenizer()}).lex(markdown);
   } catch {
     return markdown.trim();
   }
@@ -60,8 +61,14 @@ function block(token: Token): string {
       const text = token as Tokens.Text;
       return text.tokens ? inline(text.tokens) : text.text;
     }
-    case 'code':
-      return (token as Tokens.Code).text;
+    case 'code': {
+      const code = token as Tokens.Code;
+      // A formula reads as the TeX that produced it, not as the delimiters around it.
+      if (code.lang?.startsWith('math-')) {
+        return code.text.trim();
+      }
+      return code.text;
+    }
     case 'blockquote':
       return blocks((token as Tokens.Blockquote).tokens, '\n\n');
     case 'list':

@@ -1,17 +1,44 @@
-import React, { useMemo, useRef, useCallback } from 'react'
+import React, { useMemo, useRef, useCallback, useEffect, useState } from 'react'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
 import { t } from '../i18n'
 import apiClient from '../api/client'
 import { workspaceHrefOf } from '../lib/fileKind'
+import mathPlugin, { type KatexLike } from '../lib/mathPlugin'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { useLightboxStore } from './Lightbox'
+// The stylesheet ships with the page (about 25 KB); only the 273 KB script is
+// loaded on demand. Fonts download once a formula is actually on screen.
+import 'katex/dist/katex.min.css'
 
 /**
  * Markdown renderer aligned 1:1 with the web console (markdown-it + highlight.js
  * + GitHub themes). Using the same engine guarantees identical line-break,
  * linkify and code-highlight behavior across web and desktop.
  */
+
+// KaTeX is loaded on the first formula and shared by every render. The module
+// memo doubles as the dedupe: concurrent bubbles all await this one promise.
+let katexLib: KatexLike | null = null
+let katexPromise: Promise<KatexLike | null> | null = null
+const katexListeners = new Set<() => void>()
+
+function ensureKatex(): Promise<KatexLike | null> {
+  if (katexLib) return Promise.resolve(katexLib)
+  if (katexPromise) return katexPromise
+  katexPromise = import('katex')
+    .then((module) => {
+      katexLib = (module.default || module) as KatexLike
+      katexListeners.forEach((listener) => listener())
+      return katexLib
+    })
+    .catch(() => {
+      // Clear the memo so a later message can retry.
+      katexPromise = null
+      return null
+    })
+  return katexPromise
+}
 
 const md: MarkdownIt = new MarkdownIt({
   html: false,
@@ -93,6 +120,10 @@ md.core.ruler.after('linkify', 'fix_greedy_linkify', (state) => {
     }
   }
 })
+
+// Formulas are cut out at the token layer, before emphasis sees a `_` and
+// before the table rule splits a cell on `|`; see lib/mathPlugin.ts.
+md.use(mathPlugin, { getKatex: () => katexLib })
 
 // Open links in a new tab safely.
 const defaultLinkOpen =
@@ -211,7 +242,11 @@ md.renderer.rules.fence = function (tokens, idx, options, env, self) {
 
 /** The HTML the renderer would show, for a picture of the text rather than a live view. */
 export function markdownToHtml(content: string): string {
-  return md.render(content || '')
+  const html = md.render(content || '')
+  // A caller taking a picture has no later render to pick the formulas up, so
+  // at least warm the shared load for the next one.
+  if (html.includes('math-pending')) ensureKatex()
+  return html
 }
 
 interface MarkdownProps {
@@ -234,7 +269,29 @@ interface MarkdownProps {
 const Markdown: React.FC<MarkdownProps> = ({ content, onInternalLink, imageBaseDir }) => {
   const rootRef = useRef<HTMLDivElement>(null)
 
-  const html = useMemo(() => md.render(content || '', { imageBaseDir }), [content, imageBaseDir])
+  // Bumped when KaTeX finishes loading, so the memo below renders the formulas
+  // this pass could only leave as placeholders.
+  const [katexVersion, setKatexVersion] = useState(0)
+  useEffect(() => {
+    let active = true
+    const listener = () => active && setKatexVersion((n) => n + 1)
+    katexListeners.add(listener)
+    return () => {
+      active = false
+      katexListeners.delete(listener)
+    }
+  }, [])
+
+  const html = useMemo(
+    () => md.render(content || '', { imageBaseDir }),
+    [content, imageBaseDir, katexVersion]
+  )
+
+  // A pass that produced a placeholder starts the shared load; whatever renders
+  // next rebuilds, and the listener above rebuilds this one.
+  useEffect(() => {
+    if (html.includes('math-pending')) ensureKatex()
+  }, [html])
 
   // Delegate clicks: images zoom, copy buttons on code blocks, internal doc links.
   const handleClick = useCallback(
