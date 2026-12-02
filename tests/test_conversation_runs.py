@@ -115,17 +115,17 @@ def test_delete_run_agent_scope_guards_cross_agent():
 
 
 def test_list_runs_since_returns_only_newer_runs():
-    """``since`` (epoch seconds) keeps only runs started strictly after it,
-    powering the client's cross-session scheduler poll ("anything new since I
-    last checked?")."""
+    """``since`` (epoch seconds) keeps only runs started strictly after it or
+    ended at or after it, powering the client's cross-session scheduler poll
+    ("anything new since I last checked?")."""
     with tempfile.TemporaryDirectory() as tmp:
         store = _store(tmp)
         store.create_run("old", task_source="scheduler", task_id="t1")
         store.finish_run("old", status="done")
-        # Force distinct start times so the boundary is unambiguous.
+        # Force distinct times so the boundary is unambiguous.
         conn = sqlite3.connect(str(Path(tmp) / "index.db"))
         try:
-            conn.execute("UPDATE runs SET started_at = 100 WHERE run_id = 'old'")
+            conn.execute("UPDATE runs SET started_at = 100, ended_at = 150 WHERE run_id = 'old'")
             conn.commit()
         finally:
             conn.close()
@@ -137,10 +137,12 @@ def test_list_runs_since_returns_only_newer_runs():
         finally:
             conn.close()
 
-        # since at the old run's time excludes it (strictly-after) and keeps new.
-        ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", since=100)}
+        # A run that ended at since still counts; one over before it does not.
+        ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", since=150)}
+        assert ids == {"old", "new"}
+        ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", since=160)}
         assert ids == {"new"}
-        # since past everything returns nothing.
+        # since past everything returns nothing; a running run has no end yet.
         assert store.list_runs(task_source="scheduler", since=200) == []
         # until keeps only runs started before it.
         ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", until=200)}
@@ -150,6 +152,19 @@ def test_list_runs_since_returns_only_newer_runs():
         # No since returns both.
         both = {r["run_id"] for r in store.list_runs(task_source="scheduler")}
         assert both == {"old", "new"}
+
+
+def test_list_runs_since_sees_a_run_recorded_once_it_is_over():
+    """A scheduled background task records its run when it finishes, with the
+    start it had; a poll that already moved past that start still sees it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        store = _store(tmp)
+        store.create_run("short", task_source="scheduler", task_id="t1", started_at=110)
+        store.finish_run("short", status="done")
+        store.create_run("long", task_source="scheduler", task_id="t2", started_at=100)
+        store.finish_run("long", status="done")
+        ids = {r["run_id"] for r in store.list_runs(task_source="scheduler", since=110)}
+        assert "long" in ids
 
 
 def test_get_run_detail_recovers_full_output_from_session():

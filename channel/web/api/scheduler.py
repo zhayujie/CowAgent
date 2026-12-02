@@ -140,8 +140,9 @@ class SchedulerRunsHandler:
                 offset = 0
             # ``since`` (epoch seconds) powers the client's cross-session
             # scheduler poll: return only executions started after the last one
-            # it saw, so a background window/tab can surface a notification for a
-            # task that fired in a session the user isn't currently viewing.
+            # it saw, or ended since (see list_runs), so a background window/tab
+            # can surface a notification for a task that fired in a session the
+            # user isn't currently viewing.
             since_raw = (getattr(params, 'since', '') or '').strip()
             try:
                 since = int(since_raw) if since_raw else None
