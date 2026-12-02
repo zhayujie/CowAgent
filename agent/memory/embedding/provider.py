@@ -7,6 +7,7 @@ Supports multiple OpenAI-compatible embedding vendors:
   - dashscope  (Aliyun Tongyi text-embedding-v4)
   - doubao     (ByteDance Doubao Seed1.5 / large-text on Volcengine Ark)
   - zhipu      (ZhipuAI embedding-3)
+  - assetfeed  (AssetFeed assetfeed-embed-v1)
   - custom     (any OpenAI-compatible endpoint)
 
 Vendor keys here intentionally match the project's bot_type constants in
@@ -161,6 +162,17 @@ EMBEDDING_VENDORS = {
         "needs_client_normalize": False,
         "query_instruction": "",
         "max_batch_size": 64,
+    },
+    "assetfeed": {
+        "default_base_url": "https://api.assetfeed.com/api/v1/models",
+        "default_model": "assetfeed/assetfeed-embed-v1",
+        # Native sizes are 1024 / 512 / 256.
+        "default_dimensions": 1024,
+        "supports_dim_param": True,
+        "needs_client_truncate": False,
+        "needs_client_normalize": False,
+        "query_instruction": "",
+        "max_batch_size": 64,  # API limit: 64 inputs per request
     },
     # Custom provider — any OpenAI-compatible /embeddings endpoint. The
     # user must supply api_key + api_base + model via the web console

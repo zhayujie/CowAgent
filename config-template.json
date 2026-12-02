@@ -11,6 +11,7 @@
   "ark_api_key": "",
   "moonshot_api_key": "",
   "dashscope_api_key": "",
+  "assetfeed_api_key": "",
   "claude_api_key": "",
   "claude_api_base": "https://api.anthropic.com/v1",
   "open_ai_api_key": "",

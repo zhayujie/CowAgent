@@ -140,11 +140,11 @@ available_setting = {
     # Google Gemini Api Key
     "gemini_api_key": "",
     # Embedding model config
-    "embedding_provider": "",  # explicitly set the provider: openai / linkai / dashscope / doubao / zhipu (aligned with bot_type naming)
+    "embedding_provider": "",  # explicitly set the provider: openai / linkai / dashscope / doubao / zhipu / assetfeed (aligned with bot_type naming)
     "embedding_model": "",     # leave empty to use the provider's default model
     "embedding_dimensions": 0, # leave empty/0 to use the provider's default dimension (1024 recommended for consistency)
     # Memory rerank config (optional, off by default)
-    "rerank_provider": "",  # leave empty to disable; "local" runs a cross-encoder via sentence-transformers (install it yourself)
+    "rerank_provider": "",  # leave empty to disable; "local" runs a cross-encoder via sentence-transformers (install it yourself); "assetfeed" calls the AssetFeed rerank API
     "rerank_model": "",     # leave empty to use the provider's default model (local: BAAI/bge-reranker-base)
     # voice config
     "speech_recognition": True,  # whether to enable speech recognition
@@ -258,6 +258,8 @@ available_setting = {
     "zhipu_ai_api_base": "https://open.bigmodel.cn/api/paas/v4",
     "moonshot_api_key": "",
     "moonshot_base_url": "https://api.moonshot.cn/v1",
+    # AssetFeed platform config (embeddings and rerank for memory)
+    "assetfeed_api_key": "",
     # Doubao (Volcano Ark) platform config
     "ark_api_key": "",
     "ark_base_url": "https://ark.cn-beijing.volces.com/api/v3",
@@ -585,6 +587,7 @@ CONFIG_TO_ENV = {
     "ark_api_key": "ARK_API_KEY",
     "ark_api_base": "ARK_API_BASE",
     "dashscope_api_key": "DASHSCOPE_API_KEY",
+    "assetfeed_api_key": "ASSETFEED_API_KEY",
     "dashscope_api_base": "DASHSCOPE_API_BASE",
     # Channel credentials (used by skills that check env vars)
     "feishu_app_id": "FEISHU_APP_ID",

@@ -87,6 +87,50 @@ class SentenceTransformerReranker(Reranker):
         return self._model
 
 
+class AssetFeedReranker(Reranker):
+    """Remote rerank through the AssetFeed API (Cohere-style request).
+
+    The key comes from ``assetfeed_api_key``. The endpoint accepts up to 100
+    documents per request, so longer candidate lists are sent in batches of 100.
+    """
+
+    URL = "https://api.assetfeed.com/api/v1/models/rerank"
+    DEFAULT_MODEL = "assetfeed/assetfeed-rerank-v1"
+    MAX_DOCUMENTS = 100
+    TIMEOUT = 30
+
+    def __init__(self, model: str = DEFAULT_MODEL):
+        self.model = model or self.DEFAULT_MODEL
+
+    def rerank(self, query: str, documents: List[str]) -> List[float]:
+        if not documents:
+            return []
+        from config import conf
+
+        api_key = conf().get("assetfeed_api_key", "")
+        if not api_key:
+            raise RuntimeError("assetfeed_api_key is not configured")
+        scores: List[float] = []
+        for i in range(0, len(documents), self.MAX_DOCUMENTS):
+            scores.extend(self._score(api_key, query, documents[i:i + self.MAX_DOCUMENTS]))
+        return scores
+
+    def _score(self, api_key: str, query: str, documents: List[str]) -> List[float]:
+        import requests
+
+        response = requests.post(
+            self.URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={"model": self.model, "query": query, "documents": documents},
+            timeout=self.TIMEOUT,
+        )
+        response.raise_for_status()
+        scores = [0.0] * len(documents)
+        for item in response.json()["results"]:
+            scores[item["index"]] = float(item["relevance_score"])
+        return scores
+
+
 def _sigmoid(value: float) -> float:
     """Squash a cross-encoder logit into [0, 1], overflow-safe."""
     if value >= 0:
@@ -100,6 +144,7 @@ def _sigmoid(value: float) -> float:
 # loading. A remote provider reads its own endpoint / key settings from config.
 _PROVIDERS: Dict[str, Callable[[str], Reranker]] = {
     "local": lambda model: SentenceTransformerReranker(model or DEFAULT_RERANK_MODEL),
+    "assetfeed": lambda model: AssetFeedReranker(model),
 }
 
 # One instance per (provider, model) for the whole process: every session's
