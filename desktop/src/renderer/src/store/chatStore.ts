@@ -563,6 +563,14 @@ export const useChatStore = create<ChatState>((set, get) => {
           }))
           break
 
+        case 'model_fallback':
+          if (!data.model) break
+          updateMsg(sid, speaking(), (m) => ({
+            ...m,
+            steps: [...(m.steps || []), { type: 'fallback', fallback: { model: data.model!, reason: data.reason } }],
+          }))
+          break
+
         case 'tool_start':
           updateMsg(sid, speaking(), (m) => {
             // commit any reasoning into a thinking step

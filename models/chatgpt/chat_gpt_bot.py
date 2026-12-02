@@ -85,6 +85,10 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                 self.args.pop(key, None)  # 如果键不存在，使用 None 来避免抛出错、
             if conf_model in [const.O1, const.O1_MINI]:  # o1系列模型不支持系统提示词，使用文心模型的session
                 self.sessions = SessionManager(BaiduWenxinSession, model=conf().get("model") or const.O1_MINI)
+        # Some compatible endpoints (e.g. Gemini's) reject penalty fields; 0 is the default anyway.
+        for key in ("frequency_penalty", "presence_penalty"):
+            if not self.args.get(key):
+                self.args.pop(key, None)
 
     def get_api_config(self):
         """Get API configuration for OpenAI-compatible base class"""

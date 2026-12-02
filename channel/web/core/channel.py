@@ -412,6 +412,15 @@ class WebChannel(ChatChannel):
                         payload[key] = data[key]
                 publish(payload)
 
+            elif event_type == "model_fallback":
+                # The selected model failed and the rest of the turn runs on a
+                # backup, so the reply must say which model actually answered.
+                publish({
+                    "type": "model_fallback",
+                    "model": data.get("model", ""),
+                    "reason": str(data.get("reason", ""))[:1000],
+                })
+
             elif event_type == "tool_execution_start":
                 tool_name = data.get("tool_name", "tool")
                 arguments = data.get("arguments", {})

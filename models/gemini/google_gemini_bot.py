@@ -719,11 +719,13 @@ class GoogleGeminiBot(Bot):
                 logger.warning(f"[Gemini] Skipping tool without name: {tool}")
                 continue
             
-            function_declarations.append({
-                "name": name,
-                "description": description,
-                "parameters": parameters
-            })
+            declaration = {"name": name, "description": description}
+            # `parameters` only takes Google's OpenAPI subset and rejects
+            # standard JSON Schema keys MCP servers emit (additionalProperties,
+            # $schema, $ref ...); `parametersJsonSchema` accepts full JSON Schema.
+            if parameters:
+                declaration["parametersJsonSchema"] = parameters
+            function_declarations.append(declaration)
         
         # All functionDeclarations must be in a single tools object (per Gemini REST API spec)
         return [{

@@ -135,10 +135,14 @@ class OpenAICompatibleBot:
                 "messages": messages,
                 "temperature": kwargs.get("temperature", api_config.get('default_temperature', 0.9)),
                 "top_p": kwargs.get("top_p", api_config.get('default_top_p', 1.0)),
-                "frequency_penalty": kwargs.get("frequency_penalty", api_config.get('default_frequency_penalty', 0.0)),
-                "presence_penalty": kwargs.get("presence_penalty", api_config.get('default_presence_penalty', 0.0)),
                 "stream": stream
             }
+            # 0 is the spec default, and some compatible endpoints (e.g. Gemini's)
+            # reject the penalty fields outright, so only send a real value.
+            for key in ("frequency_penalty", "presence_penalty"):
+                value = kwargs.get(key, api_config.get(f"default_{key}", 0.0))
+                if value:
+                    request_params[key] = value
             # Ask for a final usage chunk on streaming calls so the agent can
             # surface a real prompt_tokens count (context-usage indicator)
             # instead of the char-based estimate. Providers that don't support

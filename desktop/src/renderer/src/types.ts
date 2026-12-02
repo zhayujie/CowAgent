@@ -160,9 +160,11 @@ export interface ToolRetrievalMetadata {
 
 /** A single ordered step inside an assistant turn (matches backend history). */
 export interface MessageStep {
-  type: 'thinking' | 'content' | 'tool' | 'retrieval'
+  type: 'thinking' | 'content' | 'tool' | 'retrieval' | 'fallback'
   content?: string
   retrieval?: ToolRetrievalMetadata
+  /** `fallback`: the backup model the turn switched to, and why. */
+  fallback?: { model: string; reason?: string }
   // tool step fields
   id?: string
   name?: string
@@ -422,6 +424,7 @@ export type StreamEventType =
   | 'delta'
   | 'reasoning'
   | 'tool_retrieval'
+  | 'model_fallback'
   | 'tool_start'
   | 'tool_progress'
   | 'tool_end'
@@ -467,8 +470,11 @@ export interface StreamEvent {
   permission_denied?: boolean
   /** `tool_end`: the mode that refused the call. */
   permission_mode?: string
-  /** `error`: why the stream ended, e.g. `unknown_request` once the backend restarted. */
+  /** `error`: why the stream ended, e.g. `unknown_request` once the backend restarted.
+   *  `model_fallback`: the error that made the selected model give way. */
   reason?: string
+  /** `model_fallback`: the backup model now answering. */
+  model?: string
   /** `subagent_step` event fields: which step of which card, and how it went. */
   card_id?: string
   step_id?: string
