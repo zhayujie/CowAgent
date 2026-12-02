@@ -332,6 +332,8 @@ available_setting = {
     "agent_max_context_tokens": 200000,
     "agent_max_context_turns": 30,  # max context memory turns in Agent mode
     "agent_max_steps": 100,  # max decision steps per run in Agent mode
+    # Days of idle third-party channel history to keep; 0 disables pruning.
+    "conversation_max_age_days": 0,
     # Default permission mode for sessions that have not picked one of their own:
     # "read-only" | "workspace-write" | "full-access". Kept at full-access so an
     # existing install behaves exactly as before an upgrade. Only a fresh desktop

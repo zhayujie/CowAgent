@@ -73,6 +73,7 @@ Agent 会在对话中根据需要自动触发记忆检索，将相关历史信�
 | `agent_workspace` | 工作空间路径，记忆文件存储在此目录下 | `~/cow` |
 | `agent_max_context_tokens` | 最大上下文 token 数，超出时裁剪并总结写入记忆 | `200000` |
 | `agent_max_context_turns` | 最大上下文轮次，超出时裁剪并总结写入记忆 | `30` |
+| `conversation_max_age_days` | 第三方渠道（飞书 / QQ / 微信 / API）会话的保留天数，超过该天数未活跃的会话会被每日清理，其运行记录一并删除；`0` 表示关闭。Web 控制台会话始终保留。 | `0` |
 | `rerank_provider` | 记忆检索重排服务，留空表示关闭；`local` 为本地交叉编码器 | `""` |
 | `rerank_model` | 重排模型，留空使用默认模型 | `BAAI/bge-reranker-base` |
 | `memory.hit_boost` | 常被检索到的记忆排序略微靠前（一周不用逐渐回落）；关闭时排序不变、检索不写库 | `false` |

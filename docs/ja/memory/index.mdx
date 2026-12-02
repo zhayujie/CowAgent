@@ -60,6 +60,7 @@ Web コンソールの記憶管理ページで、記憶ファイルと夢日記�
 | `agent_workspace` | ワークスペースパス、記憶ファイルはこのディレクトリ配下に保存されます | `~/cow` |
 | `agent_max_context_tokens` | 最大コンテキストトークン数。超過時にトリミングされ、記憶として要約されます | `200000` |
 | `agent_max_context_turns` | 最大コンテキストターン数。超過時にトリミングされ、記憶として要約されます | `30` |
+| `conversation_max_age_days` | サードパーティチャネル（Feishu / QQ / WeChat / API）の会話の保持日数。この日数を超えて非アクティブなセッションは毎日削除され、その実行記録も一緒に削除されます。`0` は無効。Web コンソールの会話は常に保持されます。 | `0` |
 | `rerank_provider` | 記憶検索のリランクサービス。空の場合は無効、`local` はローカルのクロスエンコーダー（`pip install sentence-transformers` が必要） | `""` |
 | `rerank_model` | リランクモデル。空の場合はデフォルトモデルを使用 | `BAAI/bge-reranker-base` |
 | `memory.hit_boost` | よく検索される記憶の順位を少し上げる（1 週間ほど使われないと元に戻る）。オフなら順位は変わらず、検索時の書き込みもなし | `false` |
