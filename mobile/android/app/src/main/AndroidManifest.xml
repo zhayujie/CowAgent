@@ -15,6 +15,12 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- The device status tool reads which network the phone is on. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The health tool reads Health Connect, asked for through its own screen at first use. -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_OXYGEN_SATURATION" />
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
     <!-- Reminders of scheduled tasks while the app is closed, on time, and again after a restart. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -23,6 +29,12 @@
     <!-- Updates: the downloaded APK goes to the system installer, which the user confirms. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Health Connect's client says Android 8; the health tool calls into it only from Android 9 on. -->
+    <uses-sdk tools:overrideLibrary="androidx.health.connect.client" />
+    <!-- Before Android 14 Health Connect is an app, which this one has to be able to see. -->
+    <queries>
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
 
     <application
       android:name=".MainApplication"
@@ -98,6 +110,26 @@
             <action android:name="android.intent.action.BOOT_COMPLETED" />
         </intent-filter>
       </receiver>
+      <!-- How health data is used, which Health Connect requires before it asks for the app:
+           found by this action before Android 14, and through the alias from 14 on. -->
+      <activity
+        android:name=".health.HealthRationaleActivity"
+        android:theme="@style/TranslucentTheme"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+        </intent-filter>
+      </activity>
+      <activity-alias
+        android:name=".health.ViewPermissionUsageActivity"
+        android:targetActivity=".health.HealthRationaleActivity"
+        android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+            <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+        </intent-filter>
+      </activity-alias>
       <!-- The scanner ships landscape-only; follow the phone like the rest of the app. -->
       <activity
         android:name="com.journeyapps.barcodescanner.CaptureActivity"

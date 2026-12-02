@@ -2,7 +2,7 @@ import importlib
 import importlib.util
 import threading
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 from agent.tools.base_tool import BaseTool
 from agent.tools.phone.base import PhoneTool
 from common.deployment import is_mobile
@@ -46,6 +46,16 @@ def _normalize_mcp_configs(raw) -> list:
             result.append(entry)
         return result
     return []
+
+
+def tool_allowlist(agent) -> Optional[frozenset]:
+    """The tool names ``agent`` is limited to, or None. ``agent`` may be an
+    Agent or the stream executor wrapping one."""
+    for owner in (agent, getattr(agent, "agent", None)):
+        allowlist = getattr(owner, "tool_allowlist", None)
+        if isinstance(allowlist, (set, frozenset, list, tuple)):
+            return frozenset(allowlist)
+    return None
 
 
 class ToolManager:
@@ -712,6 +722,10 @@ class ToolManager:
 
         from agent.tools.mcp.mcp_tool import McpTool
         current = self._mcp_tool_instances
+        # A sub agent kept to a `tools` list only gets the MCP tools it names.
+        allowlist = tool_allowlist(agent)
+        if allowlist is not None:
+            current = {name: tool for name, tool in current.items() if name in allowlist}
         registry_names = set(current.keys())
 
         agent_tools = agent.tools

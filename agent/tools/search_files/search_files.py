@@ -487,6 +487,17 @@ class SearchFiles(BaseTool):
                 return True
         return any(c == self._cow_dir or c.startswith(self._cow_dir + "/") for c in candidates)
 
+    def _credential_filter(self):
+        """``_is_credential_path`` memoized per file, for parsing tool output."""
+        seen: Dict[str, bool] = {}
+
+        def blocked(path: str) -> bool:
+            if path not in seen:
+                seen[path] = self._is_credential_path(path)
+            return seen[path]
+
+        return blocked
+
     def _rel(self, file_path: str, root: str) -> str:
         # Always emit forward slashes so paths are consistent across platforms
         # (Windows os.path.relpath yields 'sub\\b.py') and safe to feed back
@@ -614,12 +625,16 @@ class SearchFiles(BaseTool):
         path (drive letter); line:content is split on the first ':' after it."""
         content_rows: List[dict] = []
         counts: Dict[str, int] = {}
+        blocked = self._credential_filter()
         for line in lines:
             if not line or "\t" not in line:
                 continue
             path_part, rest = line.split("\t", 1)
             head, sep, body = rest.partition(":")
             if not sep or not head.isdigit():
+                continue
+            # Get-ChildItem walks into ~/.cow when the root contains it.
+            if blocked(path_part):
                 continue
             rel = self._rel(path_part, opts.root)
             counts[rel] = counts.get(rel, 0) + 1
@@ -665,6 +680,9 @@ class SearchFiles(BaseTool):
         """Both external tools delimit filenames with NUL, never ':' or LF."""
         rows: List[dict] = []
         counts: Dict[str, int] = {}
+        # grep -r walks into ~/.cow when the root contains it; the python
+        # walker never yields those files, so their rows are dropped here.
+        blocked = self._credential_filter()
         offset = 0
         while offset < len(output):
             separator = output.find("\0", offset)
@@ -673,7 +691,8 @@ class SearchFiles(BaseTool):
             path = output[offset:separator]
             offset = separator + 1
             if opts.output_mode == "files":
-                rows.append({"file": self._rel(path, opts.root)})
+                if not blocked(path):
+                    rows.append({"file": self._rel(path, opts.root)})
                 continue
             end = output.find("\n", offset)
             if end < 0:
@@ -682,6 +701,8 @@ class SearchFiles(BaseTool):
             if body.endswith("\r"):
                 body = body[:-1]
             offset = end + 1
+            if blocked(path):
+                continue
             if opts.output_mode == "count" and not count_from_content:
                 if body.isdigit() and int(body) > 0:
                     rows.append({"file": self._rel(path, opts.root), "count": int(body)})

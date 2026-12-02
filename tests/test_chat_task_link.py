@@ -60,3 +60,37 @@ def test_no_links_while_background_tasks_are_off(tmp_path):
             patch.object(st, "get_task_store", side_effect=AssertionError("store opened")):
         _link_board_tasks(messages, convs)
     assert not any("task_id" in m for m in messages)
+
+
+def _task_steps():
+    def step(action, result, **extra):
+        return {"type": "tool", "name": "task", "arguments": {"action": action},
+                "result": result, **extra}
+    return [{"role": "assistant", "steps": [
+        step("create", "Background task #3 \"t\" is created; its result will be sent back."),
+        step("create", "已创建后台任务 #99「gone」，完成后结果会发回这个对话。"),
+        step("create", "Error: prompt is required for create", is_error=True),
+        step("follow", "Task #3 picks this up."),
+    ]}]
+
+
+def test_a_task_started_in_chat_gets_its_link_back_in_history(tmp_path):
+    from channel.web.api.sessions import _add_task_displays
+
+    tasks = _tasks(tmp_path)
+    messages = _task_steps()
+    with patch.object(st, "_store", tasks), patch("agent.task.settings.is_enabled", return_value=True), \
+            patch("common.i18n.t", side_effect=lambda zh, en: en):
+        _add_task_displays(messages)
+    displays = [s.get("display") for s in messages[0]["steps"]]
+    assert displays == ["Running in the background: [#3 t](#task-3)", None, None, None]
+
+
+def test_no_task_links_in_history_while_background_tasks_are_off():
+    from channel.web.api.sessions import _add_task_displays
+
+    messages = _task_steps()
+    with patch("agent.task.settings.is_enabled", return_value=False), \
+            patch.object(st, "get_task_store", side_effect=AssertionError("store opened")):
+        _add_task_displays(messages)
+    assert not any(s.get("display") for s in messages[0]["steps"])

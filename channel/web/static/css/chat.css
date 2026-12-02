@@ -1231,3 +1231,41 @@
 .msg-task-link:hover .msg-task-link-arrow { opacity: 1; }
 .dark .msg-task-link { color: rgb(var(--cw-slate-500)); }
 .dark .msg-task-link:hover { color: rgb(var(--cw-primary-400)); }
+
+/* A background task the turn started; looks like the file cards beside it. */
+.msg-task-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 10px 0;
+    padding: 7px 12px;
+    border-radius: 10px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.msg-task-card:hover,
+.msg-task-card:focus-visible {
+    outline: none;
+    border-color: rgb(var(--cw-primary-400));
+    box-shadow: 0 2px 10px -2px rgb(var(--cw-primary-400) / 0.25);
+}
+.dark .msg-task-card { background: #232323; border-color: rgba(255, 255, 255, 0.1); }
+.dark .msg-task-card:hover { border-color: rgb(var(--cw-primary-400)); }
+.msg-task-card-icon { font-size: 13px; flex-shrink: 0; color: rgb(var(--cw-primary-500)); }
+.msg-task-card-name {
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgb(var(--cw-slate-700));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dark .msg-task-card-name { color: rgb(var(--cw-slate-200)); }
+.msg-task-card-id { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); }
+.msg-task-card-arrow { margin-left: 4px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
+.msg-task-card:hover .msg-task-card-arrow { color: rgb(var(--cw-primary-500)); }

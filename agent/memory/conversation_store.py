@@ -1646,8 +1646,11 @@ class ConversationStore:
         dimensions. ``parent_run_id=''`` selects top-level runs only.
 
         ``since`` keeps only runs that *started strictly after* the given epoch
-        seconds; it powers the client's cross-session scheduler poll, which asks
-        "any new executions since I last checked?" without re-fetching history.
+        seconds, or ended at or after it; it powers the client's cross-session
+        scheduler poll, which asks "any new executions since I last checked?"
+        without re-fetching history. The end counts because a run can be
+        recorded only once it is over (a scheduled background task), with a
+        start the poll has already moved past; clients dedupe by ``run_id``.
         ``until`` keeps only runs that started before it.
 
         ``offset`` skips the first N rows for paging the history list ("load
@@ -1683,8 +1686,8 @@ class ConversationStore:
             clauses.append("status = ?")
             params.append(status)
         if since is not None:
-            clauses.append("started_at > ?")
-            params.append(since)
+            clauses.append("(started_at > ? OR ended_at >= ?)")
+            params.extend([since, since])
         if until is not None:
             clauses.append("started_at < ?")
             params.append(until)

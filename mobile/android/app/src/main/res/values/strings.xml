@@ -2,4 +2,6 @@
     <string name="app_name">CowAgent</string>
     <string name="reminder_channel">Reminders</string>
     <string name="reply_channel">Replies</string>
+    <string name="health_rationale_title">How health data is used</string>
+    <string name="health_rationale_body">Only when you ask the agent about your steps, sleep, heart rate, blood oxygen or workouts does the app read that data, for the days asked about, and pass it to the AI model you have set up to answer you. It is read-only: nothing is written to Health Connect, and the app keeps no copy of it outside that conversation. You can turn access off here at any time.</string>
 </resources>

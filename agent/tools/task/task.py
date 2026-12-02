@@ -92,6 +92,16 @@ def _follow_text(mode, tid: int):
     return None
 
 
+def created_display(task: Dict[str, Any]) -> str:
+    """What the chat shows for a started task; the web UI turns it into a card."""
+    from agent.task.notify import task_link
+
+    return i18n.t(
+        f"已转到后台执行：{task_link(task)}",
+        f"Running in the background: {task_link(task)}",
+    )
+
+
 def _shows_create_hint() -> bool:
     from agent.task import store as st
 
@@ -189,7 +199,6 @@ class TaskTool(BaseTool):
         from agent.task import store as st
         from agent.task.checkpoints import normalize_checkpoints
         from agent.task import targets
-        from agent.task.notify import task_link
         from agent.task.origin import origin_from_context
         from agent.task.runner import create_task, origin_context_summary
 
@@ -263,10 +272,7 @@ class TaskTool(BaseTool):
                 f"\nThe user is new to this: on a new line after that sentence, add exactly "
                 f"\"{CREATE_HINT_EN}\"",
             )
-        return ToolResult.success(text, display=i18n.t(
-            f"已转到后台执行：{task_link(task)}",
-            f"Running in the background: {task_link(task)}",
-        ))
+        return ToolResult.success(text, display=created_display(task))
 
     def _follow(self, task: dict, message: str) -> ToolResult:
         from agent.task import store as st

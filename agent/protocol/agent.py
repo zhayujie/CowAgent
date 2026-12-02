@@ -155,6 +155,10 @@ class Agent:
         # "follow the global setting", resolved at check time so a change to the
         # global default reaches sessions that never picked a mode themselves.
         self.permission_mode = None
+        # Names of the only tools this agent may be given, or None for no limit.
+        # Tools added while it runs (MCP servers that finish loading, newly
+        # enabled plugins) are filtered by it too.
+        self.tool_allowlist = None
         self.enable_skills = enable_skills  # Skills enabled flag
         self.runtime_info = runtime_info  # Runtime info for dynamic time update
         self.skip_context_files = skip_context_files

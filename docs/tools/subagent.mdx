@@ -53,7 +53,7 @@ Restricting `tools` is the most reliable constraint: a type that only has `read,
 The first time a workspace starts, `README.md` and `example.md.template` are generated under `subagents/`; copy the latter to a `.md` file to enable it. Templates are re-read every turn, so a new file takes effect on the next message with no restart needed.
 
 <Tip>
-  Tool names are matched exactly, and the `tools` allowlist does not include MCP tools. Omit the field when MCP tools are needed.
+  Tool names are matched exactly. MCP tools and plugin tools are not included unless the allowlist names them; omit the field to give the type every MCP tool.
 </Tip>
 
 ## Disabled Tools
