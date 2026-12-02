@@ -45,10 +45,11 @@ function setTaskFeatureEnabled(enabled) {
     if (!changed || typeof currentView === 'undefined' || currentView !== 'tasks') return;
     if (!enabled && tasksActiveTab === 'board') switchTasksTab('tasks');
     // Landed before we knew the board exists: on /scheduler/board, or on the
-    // view itself with no tab named, the board is where it should have opened.
+    // view itself with no tab named and the board picked last (or nothing
+    // picked yet), the board is where it should have opened.
     if (enabled && tasksActiveTab !== 'board') {
         const named = typeof _routeParse === 'function' ? _routeParse(location.pathname).tab : '';
-        if (!named || named === 'board') switchTasksTab('board');
+        if ((named || rememberedTasksTab() || 'board') === 'board') switchTasksTab('board');
     }
 }
 

@@ -231,8 +231,8 @@ function navigateTo(viewId, tab) {
     else if (viewId === 'knowledge') { loadKnowledgeView(); if (tab) switchKnowledgeTab(tab); }
     else if (viewId === 'channels') loadChannelsView();
     else if (viewId === 'tasks') {
-        // With background tasks on, the board is where the menu lands.
-        switchTasksTab(tab || routeDefaultTab('tasks'));
+        // The tab picked last; failing that, the board while background tasks are on.
+        switchTasksTab(tab || rememberedTasksTab() || routeDefaultTab('tasks'));
         loadTasksView();
     }
     else if (viewId === 'logs') startLogStream();

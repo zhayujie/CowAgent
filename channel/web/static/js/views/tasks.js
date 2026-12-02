@@ -9,11 +9,29 @@ let tasksLoaded = false;
 // Which sub-tab of the Tasks view is showing: 'board' | 'tasks' | 'records'.
 let tasksActiveTab = 'tasks';
 let runsLoaded = false;
+// The board or the list, whichever was picked last, is where the view opens
+// when nothing names a tab. Records is only passed through, mostly from a
+// notification, so it is not remembered.
+const TASKS_TAB_KEY = 'cow_tasks_tab';
+
+function rememberedTasksTab() {
+    try {
+        const tab = localStorage.getItem(TASKS_TAB_KEY);
+        return tab === 'board' || tab === 'tasks' ? tab : '';
+    } catch (_) {
+        return '';
+    }
+}
 
 // Switch between the background-task board, the scheduled-task list and the
 // execution-record history. The header's buttons and subtitle follow the
 // active tab so the panes share one chrome (mirrors the desktop client).
 function switchTasksTab(tab) {
+    // What was asked for, before the board falls back to the list while the
+    // feature is not known to be on yet.
+    if (tab === 'board' || tab === 'tasks') {
+        try { localStorage.setItem(TASKS_TAB_KEY, tab); } catch (_) { /* private mode */ }
+    }
     // The board only exists while background tasks are on.
     if (tab === 'board' && !(typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled)) tab = 'tasks';
     tasksActiveTab = tab;
