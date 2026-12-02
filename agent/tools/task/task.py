@@ -89,6 +89,10 @@ _CREATE_PARAMS = {
             "e.g. \"飞书\", \"产品群\", \"Feishu Alice\". Leave empty to report back here."
         ),
     },
+    "model": {
+        "type": "string",
+        "description": "For create: only when the user names a model to run the task on. Leave empty for the Agent's own.",
+    },
 }
 
 
@@ -108,6 +112,19 @@ def _follow_text(mode, tid: int):
         return i18n.t(f"任务 #{tid} 接着处理中，完成后结果会发回这个对话。",
                       f"Task #{tid} is carrying on; its result will be sent back to this conversation.")
     return None
+
+
+def _model_note(model: str) -> str:
+    """Tells the caller when the model it named cannot be used here."""
+    if not model:
+        return ""
+    from agent.task.model import available_models, resolve
+
+    if resolve(model):
+        return ""
+    names = ", ".join(n for g in available_models() for n in g.get("models") or [])[:300]
+    return (f"\nModel \"{model}\" is not available here, so the task runs on the Agent's own model."
+            + (f" Available: {names}." if names else ""))
 
 
 def created_display(task: Dict[str, Any]) -> str:
@@ -247,6 +264,7 @@ class TaskTool(BaseTool):
         checkpoints = normalize_checkpoints(args.get("checkpoints"))
 
         agent_id = str(getattr(agent, "_current_agent_id", "") or origin.get("agent_id") or "")
+        model = str(args.get("model") or "").strip()
         task = create_task(
             title=title[:60],
             prompt=prompt,
@@ -254,6 +272,7 @@ class TaskTool(BaseTool):
             source=st.SOURCE_CHAT,
             origin=origin,
             checkpoints=checkpoints,
+            model=model,
         )
         if target is not None:
             where = targets.describe(task.get("origin"))["label"]
@@ -274,6 +293,7 @@ class TaskTool(BaseTool):
             labels = i18n.t("；", "; ").join(checkpoints)
             text += i18n.t(f"\n这些地方会先请用户确认：{labels}。可以顺带告诉用户。",
                            f"\nIt will check with the user at: {labels}. You may mention this.")
+        text += _model_note(model)
         if notify_to and target is None:
             known = "、".join(targets.describe(targets.apply_target({}, t))["label"]
                              for t in targets.list_targets()[:8])
@@ -309,11 +329,13 @@ class TaskTool(BaseTool):
             parent = None
         if parent is None:
             return ToolResult.fail("Error: the task this run belongs to is gone")
+        model = str(args.get("model") or "").strip()
         try:
             task = split_task(
                 parent, title=str(args.get("title") or "").strip()[:60], prompt=prompt,
                 dedupe_key=str(args.get("key") or ""),
                 checkpoints=normalize_checkpoints(args.get("checkpoints")),
+                model=model,
             )
         except SplitRefused as e:
             return ToolResult.fail(f"Error: {e}")
@@ -326,7 +348,7 @@ class TaskTool(BaseTool):
             )
         return ToolResult.success(
             f"Created task #{task['id']} \"{task['title']}\"; it runs and reports on its own. "
-            "Do not do its work in this run.",
+            "Do not do its work in this run." + _model_note(model),
             display=created_display(task),
         )
 

@@ -84,7 +84,8 @@ from channel.web.api.skills import (  # noqa: F401
 )
 from channel.web.api.tasks import (  # noqa: F401
     ApprovalDecideHandler, ApprovalsHandler, TaskActionHandler, TaskDetailHandler, TaskInboxHandler,
-    TaskPageHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler, TasksHandler,
+    TaskModelsHandler, TaskPageHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler,
+    TasksHandler,
 )
 from channel.web.api.themes import (  # noqa: F401
     ThemeAssetHandler, ThemeImportHandler, ThemesHandler,
@@ -201,6 +202,7 @@ URLS = (
     '/api/tasks/summary', 'TaskSummaryHandler',
     '/api/tasks/inbox', 'TaskInboxHandler',
     '/api/tasks/targets', 'TaskTargetsHandler',
+    '/api/tasks/models', 'TaskModelsHandler',
     '/api/tasks/(\\d+)', 'TaskDetailHandler',
     '/api/tasks/(\\d+)/(cancel|retry|delete|reply|update|read)', 'TaskActionHandler',
     '/api/approvals', 'ApprovalsHandler',

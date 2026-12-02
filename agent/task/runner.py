@@ -299,6 +299,9 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict
     from common.runtime_identity import identity_scope
 
     session_id = task.get("session_id") or st.task_session_id(task["id"])
+    from agent.task.model import pin
+
+    pin(task, session_id, agent_id)
     context = Context(ContextType.TEXT, prompt)
     context["session_id"] = session_id
     context["receiver"] = session_id
@@ -527,14 +530,18 @@ def create_task(
     session_id: str = "",
     dedupe_key: str = "",
     parent_id: int = 0,
+    model: str = "",
+    provider: str = "",
 ) -> dict:
     """Create and queue a task. With ``dedupe_key`` the task already made for
-    that key is returned instead, marked ``deduped``."""
+    that key is returned instead, marked ``deduped``. ``model`` runs it on
+    that model instead of its Agent's own, while the model can be used."""
     title = (title or "").strip() or ((prompt or "").strip().splitlines() or [""])[0][:40]
     task = st.get_task_store().create_task(
         title=title, prompt=prompt, agent_id=agent_id, source=source, origin=origin,
         checkpoints=checkpoints, notify_level=notify_level, schedule_id=schedule_id,
         session_id=session_id, dedupe_key=dedupe_key, parent_id=parent_id,
+        model=model, provider=provider,
     )
     if task.get("deduped"):
         logger.info(f"[Task] #{task['id']} already exists for key {dedupe_key!r}")
@@ -562,14 +569,14 @@ def task_depth(task: dict) -> int:
 
 
 def split_task(parent: dict, title: str, prompt: str, dedupe_key: str,
-               checkpoints: Optional[List[str]] = None) -> dict:
+               checkpoints: Optional[List[str]] = None, model: str = "") -> dict:
     """Split one item of ``parent``'s work off into a task of its own.
 
-    The new task runs as the same Agent with the same permissions, reports
-    where the parent reports and is queued like any other. ``dedupe_key``
-    names the item, so splitting the same item off again (a schedule finding
-    it on its next run, a retried parent) returns the task made the first
-    time, marked ``deduped``.
+    The new task runs as the same Agent with the same permissions, on
+    ``model`` or else the parent's, reports where the parent reports and is
+    queued like any other. ``dedupe_key`` names the item, so splitting the
+    same item off again (a schedule finding it on its next run, a retried
+    parent) returns the task made the first time, marked ``deduped``.
 
     Raises:
         SplitRefused: the parent may not split (too deep, or too many already).
@@ -595,10 +602,13 @@ def split_task(parent: dict, title: str, prompt: str, dedupe_key: str,
         raise SplitRefused(
             f"task #{parent['id']} has already split off {MAX_SPLIT_CHILDREN} tasks, the most one task may"
         )
+    model = (model or "").strip()
     return create_task(
         title=title, prompt=prompt, agent_id=parent.get("agent_id") or "",
         source=st.SOURCE_TASK, origin=origin, checkpoints=checkpoints,
         notify_level=level, dedupe_key=dedupe_key, parent_id=parent["id"],
+        model=model or parent.get("model") or "",
+        provider="" if model else parent.get("provider") or "",
     )
 
 

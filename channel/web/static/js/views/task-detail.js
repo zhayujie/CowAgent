@@ -879,6 +879,7 @@ function renderBoardDetailSide(task) {
     const rows = [
         [t('board_meta_status'), `<span class="bd-status is-${task.status}">${escapeHtml(boardStatusText(task))}</span>`],
         [t('record_detail_agent'), boardOwner(task.agent_id)],
+        ...(task.model ? [[t('board_field_model'), escapeHtml(task.model)]] : []),
         [t('board_meta_source'), boardSourceChip(task)],
         [t('board_meta_created'), escapeHtml(new Date(task.created_at * 1000).toLocaleString())],
     ];

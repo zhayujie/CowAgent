@@ -46,6 +46,19 @@
                     </div>
                     <div>
                         <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                            <span data-i18n="board_field_model">模型</span>
+                            <span class="cfg-tip" data-tip-key="board_model_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                        </label>
+                        <div id="board-task-model" class="cfg-dropdown" tabindex="0">
+                            <div class="cfg-dropdown-selected">
+                                <span class="cfg-dropdown-text">--</span>
+                                <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                            </div>
+                            <div class="cfg-dropdown-menu"></div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                             <span data-i18n="board_field_target">通知到</span>
                             <span class="cfg-tip" data-tip-key="board_target_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
                             <button type="button" id="board-task-target-refresh" class="ml-auto text-slate-400 hover:text-primary-500 cursor-pointer transition-colors"

@@ -131,6 +131,9 @@ _ADDED_COLUMNS: tuple = (
     ("approvals", "options", "TEXT NOT NULL DEFAULT '[]'"),
     ("approvals", "note_hint", "TEXT NOT NULL DEFAULT ''"),
     ("approvals", "choice", "TEXT NOT NULL DEFAULT ''"),
+    # The model the task asked to run on; empty means its Agent's own.
+    ("tasks", "model", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "provider", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Indexes on added columns, created once the columns exist.
@@ -207,6 +210,8 @@ class TaskStore:
         session_id: str = "",
         dedupe_key: str = "",
         parent_id: int = 0,
+        model: str = "",
+        provider: str = "",
     ) -> Dict[str, Any]:
         """Create a task. With ``dedupe_key``, a task already on the board for
         that key is returned instead, marked ``deduped``; a deleted one no
@@ -232,15 +237,16 @@ class TaskStore:
                     """
                     INSERT INTO tasks (agent_id, title, prompt, status, source, schedule_id,
                                        origin, checkpoints, notify_level, dedupe_key, parent_id,
-                                       created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       model, provider, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agent_id or "", (title or "").strip(), prompt or "", QUEUED,
                         source, schedule_id or "",
                         json.dumps(origin or {}, ensure_ascii=False),
                         json.dumps(list(checkpoints or []), ensure_ascii=False), notify_level,
-                        dedupe_key, int(parent_id or 0), now, now,
+                        dedupe_key, int(parent_id or 0),
+                        (model or "").strip(), (provider or "").strip(), now, now,
                     ),
                 )
                 task_id = cur.lastrowid

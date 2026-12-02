@@ -316,6 +316,18 @@ class AgentLLMModel(LLMModel):
         self._bot_model = None
         self._bot_type = None
 
+    def drop_session_pin(self) -> bool:
+        """Leave the session's pinned model for the rest of this run and
+        answer on the one the conversation would use without it. The pin is
+        applied again when the next run fetches the agent. False when nothing
+        is pinned or a fallback link already took over."""
+        if not self._session_model or self._fallback_model:
+            return False
+        logger.warning(f"[AgentLLMModel] pinned model {self._session_model} failed; "
+                       "using the Agent's own model for the rest of this run")
+        self.set_session_override(None, None)
+        return True
+
     def catalog_model_meta(self) -> dict:
         """Model-catalog metadata for the effective provider+model, or {}.
 

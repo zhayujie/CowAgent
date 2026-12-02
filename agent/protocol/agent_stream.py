@@ -1835,6 +1835,15 @@ class AgentStreamExecutor:
         the recovery paths above already rewrite the history for them.
         """
         model = getattr(self, "model", None)
+        run_context = getattr(getattr(self, "agent", None), "_current_context", None)
+        drop_pin = getattr(model, "drop_session_pin", None)
+        if run_context is not None and run_context.get("is_task") and callable(drop_pin):
+            # A task that picked a model falls back to its Agent's own first.
+            try:
+                if drop_pin():
+                    return True
+            except Exception as e:
+                logger.warning(f"[Agent] could not leave the task's model: {e}")
         use_fallback = getattr(model, "use_fallback", None)
         if not callable(use_fallback):
             return False

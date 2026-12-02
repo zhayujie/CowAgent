@@ -175,6 +175,8 @@ class TasksHandler:
                 checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
                 dedupe_key=str(data.get("key") or "").strip()[:200],
+                model=str(data.get("model") or "").strip()[:100],
+                provider=str(data.get("provider") or "").strip()[:100],
             )
             return _ok(task=_task_card(task), deduped=bool(task.get("deduped")))
         except Exception as e:
@@ -196,6 +198,22 @@ class TaskTargetsHandler:
             return _ok(bots=list_bots())
         except Exception as e:
             logger.error(f"[WebChannel] Task targets error: {e}")
+            return _error(str(e))
+
+
+class TaskModelsHandler:
+    """The models a new task can be set to run on."""
+
+    def GET(self):
+        _require_feature()
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task.model import available_models
+
+            return _ok(providers=available_models())
+        except Exception as e:
+            logger.error(f"[WebChannel] Task models error: {e}")
             return _error(str(e))
 
 

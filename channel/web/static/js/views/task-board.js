@@ -469,6 +469,23 @@ function initBoardCreateFields() {
         const chats = [].concat(...cache.bots.map(b => b.chats));
         mount(chats.find(c => boardTargetKey(c) === remembered) || null);
     }).catch(() => mount(null));
+    mountBoardModelPicker(document.getElementById('board-task-model'));
+}
+
+// Empty runs the task on its Agent's own model; otherwise "<provider>\n<model>".
+function mountBoardModelPicker(el) {
+    if (!el) return;
+    const fallback = [{ value: '', label: t('board_model_agent'), hint: '' }];
+    initDropdown(el, fallback, '', () => {});
+    boardFetchJSON('/api/tasks/models').then(data => {
+        const options = fallback.slice();
+        (data.providers || []).forEach(p => (p.models || []).forEach(m => options.push({
+            value: `${p.id}\n${m}`,
+            label: (p.labels && p.labels[m]) || m,
+            hint: localizedLabel(p.label),
+        })));
+        initDropdown(el, options, '', () => {});
+    }).catch(() => {});
 }
 
 function boardDropdownHtml(cls) {
@@ -642,6 +659,7 @@ function submitBoardTask() {
     const btn = document.getElementById('board-task-submit');
     btn.disabled = true;
     const agentId = getDropdownValue(document.getElementById('board-task-agent')) || activeAgentId || defaultAgentId || '';
+    const [provider, model] = (getDropdownValue(document.getElementById('board-task-model')) || '').split('\n');
     boardFetchJSON('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -651,6 +669,8 @@ function submitBoardTask() {
             target: boardCreateTarget ? boardCreateTarget.target() : null,
             checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value() : [],
             agent_id: agentId,
+            model: model || '',
+            provider: model ? provider : '',
         }),
     }).then(() => {
         const target = boardCreateTarget ? boardCreateTarget.target() : null;
