@@ -161,6 +161,8 @@ def test_the_thinking_model_path_reports_the_timeout(monkeypatch):
 
     assert "超时" in result["content"], f"result was {result}"
     assert result["completion_tokens"] == 0
+    assert result["error"] is True
+    assert result["status_code"] == 504
 
 
 def test_the_thinking_model_path_still_parses_ordinary_data(monkeypatch):

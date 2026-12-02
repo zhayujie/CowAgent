@@ -51,6 +51,7 @@ def test_usage_trailer_does_not_discard_the_streamed_reply():
     """
     bot = ModelScopeBot.__new__(ModelScopeBot)
     bot.api_key, bot.base_url = "test-key", "http://localhost"
+    bot.args = {"model": "Qwen/Qwen3-8B"}
     session = MagicMock(messages=[{"role": "user", "content": "hi"}])
     response = MagicMock(status_code=200, text="")
     response.iter_lines.side_effect = _usage_trailer_lines
@@ -73,6 +74,7 @@ def _absent_choices_lines():
 def test_a_chunk_without_a_choices_key_is_still_tolerated():
     bot = ModelScopeBot.__new__(ModelScopeBot)
     bot.api_key, bot.base_url = "test-key", "http://localhost"
+    bot.args = {"model": "Qwen/Qwen3-8B"}
     session = MagicMock(messages=[{"role": "user", "content": "hi"}])
     response = MagicMock(status_code=200, text="")
     response.iter_lines.side_effect = _absent_choices_lines
@@ -167,7 +169,7 @@ def test_handle_stream_response_stops_at_done(monkeypatch):
     response.close.assert_called_once()
 
 
-@pytest.mark.parametrize("mode", ["success", "http_error", "keepalive_timeout", "read_error"])
+@pytest.mark.parametrize("mode", ["success", "http_error", "stream_error_chunk", "keepalive_timeout", "read_error"])
 def test_reply_text_stream_closes_on_every_exit(monkeypatch, mode):
     bot, session, response = _mock_stream(monkeypatch, mode)
     result = bot.reply_text_stream(session, args={"model": "Qwen/Qwen3-8B"})
@@ -175,11 +177,31 @@ def test_reply_text_stream_closes_on_every_exit(monkeypatch, mode):
     if mode == "success":
         assert result == {"content": "the full answer", "total_tokens": 42, "completion_tokens": 7}
     elif mode == "http_error":
-        assert result == {"completion_tokens": 0, "content": "请求失败"}
+        assert result == {
+            "total_tokens": 0,
+            "completion_tokens": 0,
+            "content": "提问太快啦，请休息一下再问我吧",
+            "error": True,
+            "status_code": 503,
+        }
+    elif mode == "stream_error_chunk":
+        assert result == {
+            "total_tokens": 0,
+            "completion_tokens": 0,
+            "content": "我现在有点累了，等会再来吧",
+            "error": True,
+            "status_code": 500,
+        }
     elif mode == "keepalive_timeout":
         assert result["total_tokens"] == result["completion_tokens"] == 0
         assert "请求超时" in result["content"]
         assert "keep-alive" in result["content"]
     elif mode == "read_error":
-        assert result == {"completion_tokens": 0, "content": "我现在有点累了，等会再来吧"}
+        assert result == {
+            "total_tokens": 0,
+            "completion_tokens": 0,
+            "content": "我现在有点累了，等会再来吧",
+            "error": True,
+            "status_code": 500,
+        }
     response.close.assert_called_once()
