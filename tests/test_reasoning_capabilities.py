@@ -117,6 +117,32 @@ def test_kimi_k3_exposes_low_high_max_effort_values(model):
     assert _values(cap) == ["low", "high", "max"]
 
 
+def test_modelscope_curated_models_expose_native_effort_values():
+    qwen35 = get_reasoning_capability("modelscope", "Qwen/Qwen3.5-27B")
+    qwen38 = get_reasoning_capability("modelscope", "Qwen/Qwen3.8-27B")
+    qwen4 = get_reasoning_capability("modelscope", "Qwen/Qwen4-35B-A3B")
+    deepseek_pro = get_reasoning_capability(
+        "modelscope", "deepseek-ai/DeepSeek-V4-Pro-0813"
+    )
+    deepseek = get_reasoning_capability(
+        "modelscope", "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    )
+
+    assert _values(qwen35) == ["minimal", "low", "medium", "high", "xhigh"]
+    assert _values(qwen38) == ["minimal", "low", "medium", "high", "xhigh", "max"]
+    assert _values(qwen4) == _values(qwen38)
+    assert _values(deepseek) == [
+        "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ]
+    assert _values(deepseek_pro) == [
+        "minimal", "low", "medium", "high", "xhigh", "max",
+    ]
+    assert all(
+        cap["default"] == "high"
+        for cap in (qwen35, qwen38, qwen4, deepseek_pro, deepseek)
+    )
+
+
 def test_kimi_k2_models_hide_effort_control():
     assert get_reasoning_capability("moonshot", "kimi-k2.7-code") == {"supported": False, "options": []}
     assert get_reasoning_capability("moonshot", "kimi-k2.6") == {"supported": False, "options": []}

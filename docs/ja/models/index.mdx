@@ -28,6 +28,7 @@ CowAgent は国内外の主要ベンダーの大規模言語モデルをサポ�
 | [Kimi](/ja/models/kimi) | kimi-k3.1-pro / kimi-k3 | ✅ | ✅ | | | | |
 | [Doubao](/ja/models/doubao) | doubao-seed-2.1 シリーズ | ✅ | ✅ | ✅ | | | ✅ |
 | [Baidu Qianfan](/ja/models/qianfan) | ernie-5.1 | ✅ | ✅ | | | | |
+| ModelScope | Qwen3.8-27B / DeepSeek-V4.1-Flash-1017 | ✅ | ✅ | ✅ | | | |
 | [CowAgent](/ja/models/cowagent) | 1 つの Key で GPT / Claude / Gemini など | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [LinkAI](/ja/models/linkai) | 複数ベンダー 100+ モデルを統一接続 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [カスタム](/ja/models/custom) | ローカルモデル / サードパーティプロキシ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -43,4 +44,4 @@ CowAgent は国内外の主要ベンダーの大規模言語モデルをサポ�
 
 <img width="900" src="https://cdn.link-ai.tech/doc/20260521212527.png" />
 
-**方法 2:** `config.json` を手動で編集し、選択したモデルに応じてモデル名と API Key を設定します。各モデルは OpenAI 互換方式での接続もサポートしており、`bot_type` を `openai` に設定し、`open_ai_api_base` と `open_ai_api_key` を設定すれば利用できます。
+**方法 2:** `config.json` を手動で編集し、選択したモデルに応じてモデル名と API Key を設定します。各モデルは OpenAI 互換方式での接続もサポートしており、`bot_type` を `openai` に設定し、`open_ai_api_base` と `open_ai_api_key` を設定すれば利用できます。モデル ID が `org/model` 形式の場合（例: ModelScope の `Qwen/Qwen3.8-27B`）は、`bot_type` も明示的に設定してください（例: `modelscope`）。設定しない場合、プレフィックス推論により別のプロバイダーへルーティングされる可能性があります。

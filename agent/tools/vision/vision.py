@@ -66,6 +66,7 @@ _DISCOVERABLE_MODELS = [
     ("minimax_api_key", const.MiniMax, const.MINIMAX_M3, "MiniMax"),
     ("mimo_api_key", const.MIMO, const.MIMO_V2_6_PRO, "MiMo"),
     ("deepseek_api_key", const.DEEPSEEK, const.DEEPSEEK_FLASH, "DeepSeek"),
+    ("modelscope_api_key", const.MODELSCOPE, const.MODELSCOPE_QWEN38_27B, "ModelScope"),
 ]
 
 # Model name prefix → discoverable provider display_name.
@@ -112,6 +113,7 @@ _PROVIDER_ID_TO_DISPLAY = {
     "minimax": "MiniMax",
     "mimo": "MiMo",
     "deepseek": "DeepSeek",
+    "modelscope": "ModelScope",
 }
 
 

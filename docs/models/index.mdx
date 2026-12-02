@@ -22,6 +22,7 @@ A snapshot of each provider's capabilities. "Text" refers to the main chat model
 | [Doubao](/models/doubao) | doubao-seed-2.1 series | ✅ | ✅ | ✅ | | | ✅ |
 | [ERNIE](/models/qianfan) | ernie-5.1 | ✅ | ✅ | | | | |
 | [MiMo](/models/mimo) | mimo-v2.6-pro / v2.6-flash | ✅ | ✅ | | ✅ | ✅ | |
+| ModelScope | Qwen3.8-27B / DeepSeek-V4.1-Flash-1017 | ✅ | ✅ | ✅ | | | |
 | [CowAgent](/models/cowagent) | GPT / Claude / Gemini and more with one key | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [LinkAI](/models/linkai) | Models via the LinkAI platform | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [Custom](/models/custom) | Local models / third-party proxies | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -36,4 +37,4 @@ A snapshot of each provider's capabilities. "Text" refers to the main chat model
 
 <img width="900" src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/web-console-models-config.png" />
 
-**Option 2:** Edit `config.json` manually and fill in the model name and API key for the selected provider. Every model also supports OpenAI-compatible access — just set `bot_type` to `openai` and configure `open_ai_api_base` and `open_ai_api_key`.
+**Option 2:** Edit `config.json` manually and fill in the model name and API key for the selected provider. Every model also supports OpenAI-compatible access — just set `bot_type` to `openai` and configure `open_ai_api_base` and `open_ai_api_key`. When the model ID uses the `org/model` form (e.g. ModelScope's `Qwen/Qwen3.8-27B`), also set `bot_type` explicitly (e.g. `modelscope`) — prefix-based inference may otherwise route it to a different vendor.

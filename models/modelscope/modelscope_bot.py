@@ -3,12 +3,14 @@
 import json
 import time
 import requests
+from typing import Optional
 
-from models.bot import Bot
+from models.bot import Bot, read_error_body
 from models.openai_compatible_bot import OpenAICompatibleBot
 from models.session_manager import SessionManager
 from bridge.context import ContextType
 from bridge.reply import Reply, ReplyType
+from common import const
 from common.log import logger
 from config import conf, load_config
 from .modelscope_session import ModelScopeSession
@@ -18,14 +20,24 @@ from .modelscope_session import ModelScopeSession
 # queued request can hang for many minutes.
 STREAM_KEEPALIVE_MAX_SECONDS = 180
 
+# ModelScope rotates its online catalog frequently, so gate vision by model
+# family instead of maintaining exact model ids. These are the chat models the
+# ModelScope provider supports for direct image understanding.
+MODELSCOPE_VISION_MODEL_PREFIXES = (
+    "qwen/qwen3.5-",
+    "qwen/qwen3.8-",
+    "qwen/qwen4-",
+    "deepseek-ai/deepseek-v4.1-flash-1017",
+)
+
 
 class ModelScopeBot(Bot):
 
     def __init__(self):
         super().__init__()
-        model = conf().get("model") or "Qwen/Qwen3.5-27B"
+        model = conf().get("model") or const.MODELSCOPE_QWEN38_27B
         if model == "modelscope":
-            model = "Qwen/Qwen3.5-27B"
+            model = const.MODELSCOPE_QWEN38_27B
         self.sessions = SessionManager(ModelScopeSession, model=model)
         self.args = {
             "model": model,
@@ -78,7 +90,7 @@ class ModelScopeBot(Bot):
 
             # Unified judgment for thinking model
             if self._is_thinking_model(model_name):
-                new_args["enable_thinking"] = True
+                new_args["enable_thinking"] = bool(conf().get("enable_thinking", False))
                 reply_content = self.reply_text_stream(session, args=new_args)
             else:
                 reply_content = self.reply_text(session, args=new_args)
@@ -93,7 +105,7 @@ class ModelScopeBot(Bot):
             )
 
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
-                reply = Reply(ReplyType.TEXT, reply_content["content"])
+                reply = Reply(ReplyType.ERROR, reply_content["content"])
             elif reply_content["completion_tokens"] > 0:
                 self.sessions.session_reply(
                     reply_content["content"],
@@ -120,7 +132,8 @@ class ModelScopeBot(Bot):
                 "Authorization": "Bearer " + self.api_key
             }
             
-            body = args.copy() if args else {}
+            # Session titles and prompt optimization call this without args.
+            body = dict(args) if args else dict(self.args)
             body["messages"] = self._convert_messages_for_modelscope(session.messages)
             body["stream"] = False
             
@@ -133,23 +146,23 @@ class ModelScopeBot(Bot):
             
             if res.status_code == 200:
                 response = res.json()
-                # The caller rebuilds an OpenAI-shaped reply from these keys; a
-                # tool-call turn has `content: null` and the calls under
-                # `message.tool_calls`, so both have to come back or the calls
-                # are lost on the floor.
                 choice = (response.get("choices") or [{}])[0]
                 message = choice.get("message") or {}
                 usage = response.get("usage") or {}
+                tool_calls = message.get("tool_calls")
+                finish_reason = choice.get("finish_reason")
+                if tool_calls and not finish_reason:
+                    finish_reason = "tool_calls"
                 return {
+                    "prompt_tokens": usage.get("prompt_tokens", 0),
                     "total_tokens": usage.get("total_tokens", 0),
                     "completion_tokens": usage.get("completion_tokens", 0),
                     "content": message.get("content") or "",
-                    "tool_calls": message.get("tool_calls"),
-                    "finish_reason": choice.get("finish_reason"),
+                    "tool_calls": tool_calls,
+                    "finish_reason": finish_reason,
                 }
             else:
-                response = res.json()
-                error = response.get("error", response.get("errors", {}))
+                error = read_error_body(res)
                 logger.error(
                     "[MODELSCOPE] chat failed, status_code={}, msg={}".format(
                         res.status_code,
@@ -157,7 +170,12 @@ class ModelScopeBot(Bot):
                     )
                 )
                 
-                result = {"completion_tokens": 0, "content": "提问太快啦，请休息一下再问我吧"}
+                result = {
+                    "completion_tokens": 0,
+                    "content": "提问太快啦，请休息一下再问我吧",
+                    "error": True,
+                    "status_code": res.status_code,
+                }
                 need_retry = False
 
                 if res.status_code >= 500:
@@ -180,7 +198,12 @@ class ModelScopeBot(Bot):
         except Exception as e:
             logger.exception(e)
             need_retry = retry_count < 2
-            result = {"completion_tokens": 0, "content": "我现在有点累了，等会再来吧"}
+            result = {
+                "completion_tokens": 0,
+                "content": "我现在有点累了，等会再来吧",
+                "error": True,
+                "status_code": 500,
+            }
             if need_retry:
                 return self.reply_text(session, args, retry_count + 1)
             else:
@@ -194,9 +217,12 @@ class ModelScopeBot(Bot):
                 "Authorization": "Bearer " + self.api_key
             }
             
-            body = args.copy() if args else {}
+            body = dict(args) if args else dict(self.args)
             body["messages"] = self._convert_messages_for_modelscope(session.messages)
             body["stream"] = True
+            # Without the usage trailer a successful reply looks like a
+            # 0-token error to reply(); ask for it explicitly.
+            body["stream_options"] = {"include_usage": True}
 
             res = requests.post(
                 "{}/chat/completions".format(self.base_url),
@@ -226,6 +252,8 @@ class ModelScopeBot(Bot):
                                 "total_tokens": 0,
                                 "completion_tokens": 0,
                                 "content": f"请求超时：服务端 {STREAM_KEEPALIVE_MAX_SECONDS}s 内只返回 keep-alive 心跳，请稍后重试",
+                                "error": True,
+                                "status_code": 504,
                             }
                         continue
                     last_data_at = time.monotonic()
@@ -238,6 +266,19 @@ class ModelScopeBot(Bot):
                     
                     try:
                         json_data = json.loads(data_str)
+
+                        # A 200 stream can still carry a failure as a data chunk.
+                        if isinstance(json_data, dict) and json_data.get("error"):
+                            error = json_data["error"]
+                            message = error.get("message", str(error)) if isinstance(error, dict) else str(error)
+                            logger.error("[MODELSCOPE] stream error chunk: {}".format(message))
+                            return {
+                                "total_tokens": 0,
+                                "completion_tokens": 0,
+                                "content": "我现在有点累了，等会再来吧",
+                                "error": True,
+                                "status_code": 500,
+                            }
 
                         if "usage" in json_data:
                             total_tokens = json_data["usage"].get("total_tokens", 0)
@@ -268,11 +309,34 @@ class ModelScopeBot(Bot):
                     "content": content
                 }
             else:
-                return {"completion_tokens": 0, "content": "请求失败"}
-                
+                error = read_error_body(res)
+                logger.error(
+                    "[MODELSCOPE] stream chat failed, status_code={}, msg={}".format(
+                        res.status_code, error.get("message")
+                    )
+                )
+                content = "提问太快啦，请休息一下再问我吧"
+                if res.status_code == 401:
+                    content = "授权失败，请检查 API Key 是否正确"
+                elif res.status_code == 429:
+                    content = "请求过于频繁，请稍后再试"
+                return {
+                    "total_tokens": 0,
+                    "completion_tokens": 0,
+                    "content": content,
+                    "error": True,
+                    "status_code": res.status_code,
+                }
+
         except Exception as e:
             logger.exception(e)
-            return {"completion_tokens": 0, "content": "我现在有点累了，等会再来吧"}
+            return {
+                "total_tokens": 0,
+                "completion_tokens": 0,
+                "content": "我现在有点累了，等会再来吧",
+                "error": True,
+                "status_code": 500,
+            }
         finally:
             if res is not None:
                 res.close()
@@ -280,6 +344,10 @@ class ModelScopeBot(Bot):
     def create_img(self, query):
         try:
             logger.info("[ModelScopeImage] image_query={}".format(query))
+            image_model = conf().get("text_to_image")
+            if not isinstance(image_model, str) or not image_model.strip():
+                logger.error("[ModelScopeImage] text_to_image is not configured for ModelScope")
+                return False, "ModelScope text_to_image is not configured"
             
             create_headers = {
                 "Authorization": "Bearer " + self.api_key,
@@ -288,7 +356,7 @@ class ModelScopeBot(Bot):
             }
             
             payload = {
-                "model": conf().get("text_to_image"),
+                "model": image_model,
                 "prompt": query,
                 "n": 1,
             }
@@ -331,7 +399,6 @@ class ModelScopeBot(Bot):
                 
                 poll_url = "{}/tasks/{}".format(self.base_url, task_id)
                 logger.debug("[ModelScopeImage] poll {} URL: {}".format(i+1, poll_url))
-                logger.debug("[ModelScopeImage] poll headers: {}".format(poll_headers))
                 
                 task_res = requests.get(
                     poll_url,
@@ -385,18 +452,74 @@ class ModelScopeBot(Bot):
 
     # ==================== Agent Mode Support ====================
 
-    def _detect_image_intent(self, message):
-        """Detect whether the message has drawing intention (keyword detection)"""
-        if not message:
+    @property
+    def supports_vision(self):
+        """Whether the configured chat model accepts image input."""
+        return self.model_supports_vision(self.args.get("model"))
+
+    @staticmethod
+    def model_supports_vision(model_name):
+        name = (model_name or "").lower()
+        if not name:
             return False
-        
-        message_lower = message.lower()
-        image_keywords = ["画", "图片", "图像", "生成图", "photo", "image", "draw", "paint", "generate"]
-        if any(keyword in message_lower for keyword in image_keywords):
-            logger.info("[MODELSCOPE] Image intent detected by keyword: {}".format(message[:50]))
-            return True
-        
-        return False
+        return name.startswith(MODELSCOPE_VISION_MODEL_PREFIXES)
+
+    def call_vision(self, image_url: str, question: str,
+                    model: Optional[str] = None,
+                    max_tokens: int = 1000) -> dict:
+        """Analyze an image using ModelScope's OpenAI-compatible chat API."""
+        try:
+            vision_model = model or self.args.get("model")
+            payload = {
+                "model": vision_model,
+                "max_tokens": max_tokens,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {"type": "image_url", "image_url": {"url": image_url}},
+                    ],
+                }],
+            }
+            # Image understanding needs no reasoning pass; skip it on hybrid
+            # thinking models to save tokens and latency.
+            if self._is_thinking_model(vision_model):
+                payload["enable_thinking"] = False
+            headers = {
+                "Authorization": "Bearer " + self.api_key,
+                "Content-Type": "application/json",
+            }
+            resp = requests.post(
+                "{}/chat/completions".format(self.base_url),
+                headers=headers,
+                json=payload,
+                timeout=180,
+            )
+            if resp.status_code != 200:
+                message = resp.text[:300]
+                logger.error("[MODELSCOPE] call_vision HTTP {}: {}".format(resp.status_code, message))
+                return {"error": True, "message": "HTTP {}: {}".format(resp.status_code, message)}
+
+            data = resp.json()
+            if data.get("error"):
+                error = data["error"]
+                message = error.get("message", str(error)) if isinstance(error, dict) else str(error)
+                return {"error": True, "message": message}
+
+            content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            usage = data.get("usage", {})
+            return {
+                "model": vision_model,
+                "content": content,
+                "usage": {
+                    "prompt_tokens": usage.get("prompt_tokens", 0),
+                    "completion_tokens": usage.get("completion_tokens", 0),
+                    "total_tokens": usage.get("total_tokens", 0),
+                },
+            }
+        except Exception as e:
+            logger.error("[MODELSCOPE] call_vision error: {}".format(e))
+            return {"error": True, "message": str(e)}
 
     def _is_thinking_model(self, model_name):
         """
@@ -408,14 +531,21 @@ class ModelScopeBot(Bot):
         model_name_lower = model_name.lower()
         if "thinking" in model_name_lower or "think" in model_name_lower:
             return True
-        if model_name in ["Qwen/QwQ-32B", ]:
+        if model_name_lower.startswith((
+            "qwen/qwen3.5-",
+            "qwen/qwen3.8-",
+            "qwen/qwen4-",
+            "deepseek-ai/deepseek-v4-pro-0813",
+            "deepseek-ai/deepseek-v4.1-flash-1017",
+        )):
             return True
         return False
 
     def call_with_tools(self, messages, tools=None, stream=False, **kwargs):
         """
         Call ModelScope API with tool call support.
-        Also check ContextType and keywords; if either matches, trigger drawing.
+        Explicit IMAGE_CREATE requests are routed to image generation; ordinary
+        messages are left to the model and its tool calls.
         """
         try:
             # Check the IMAGE_CREATE type from the cached context
@@ -441,117 +571,90 @@ class ModelScopeBot(Bot):
                         else:
                             return self._create_error_response(error_content)
             
-            # Extract message content
-            last_message = ""
-            if messages and len(messages) > 0:
-                last_msg = messages[-1]
-                if isinstance(last_msg, dict):
-                    content = last_msg.get("content", "")
-                    if isinstance(content, list):
-                        text_parts = []
-                        for block in content:
-                            if isinstance(block, dict):
-                                if block.get("type") == "text":
-                                    text_parts.append(block.get("text", ""))
-                        last_message = " ".join(text_parts)
-                    else:
-                        last_message = content
-                elif isinstance(last_msg, str):
-                    last_message = last_msg
-            
-            if not isinstance(last_message, str):
-                last_message = str(last_message)
-            
-            logger.debug("[MODELSCOPE] Extracted message: {}".format(last_message[:100]))
-            
-            # Keyword detection
-            has_image_intent = self._detect_image_intent(last_message)
-            
-            if has_image_intent:
-                logger.info("[MODELSCOPE] Image intent detected by keyword, calling create_img directly")
-                ok, result = self.create_img(last_message)
-                if ok:
-                    logger.info("[MODELSCOPE] Image generated: {}".format(result))
-                    if stream:
-                        return self._create_image_stream_response(result)
-                    else:
-                        return self._create_image_response(result)
-                else:
-                    logger.error("[MODELSCOPE] Image generation failed: {}".format(result))
-                    error_content = "画图失败：{}".format(result)
-                    if stream:
-                        return self._create_error_stream_response(error_content)
-                    else:
-                        return self._create_error_response(error_content)
-            
-            # No drawing intent, proceed with normal tool call flow
-            session_id = kwargs.get('session_id', 'default_session')
-            session = self.sessions.session_query("", session_id)
-
-            # The agent passes its system prompt as `system=`; put it in the
-            # message list instead of sending it as an unknown request field.
-            system_prompt = kwargs.pop("system", None)
-            messages = list(messages)
+            # Ordinary messages, including image URLs and vision requests, go
+            # through the model so it can decide whether to call the vision tool.
+            converted_messages = self._convert_messages_for_modelscope(messages)
+            system_prompt = kwargs.get("system")
             if system_prompt:
-                if not messages or messages[0].get("role") != "system":
-                    messages.insert(0, {"role": "system", "content": system_prompt})
+                if not converted_messages or converted_messages[0].get("role") != "system":
+                    converted_messages.insert(0, {
+                        "role": "system",
+                        "content": system_prompt,
+                    })
                 else:
-                    messages[0] = {"role": "system", "content": system_prompt}
-            session.messages = messages
-            
-            args = self.args.copy()
-            args.update(kwargs)
-            
-            # Unified judgment for thinking model
-            model_name = args.get("model", self.args.get("model", ""))
-            if self._is_thinking_model(model_name):
-                args["enable_thinking"] = True
-            
+                    converted_messages[0] = {
+                        "role": "system",
+                        "content": system_prompt,
+                    }
+
+            session_id = kwargs.get("session_id", "default_session")
+            session = self.sessions.session_query("", session_id)
+            session.messages = converted_messages
+
+            model = kwargs.get("model") or self.args.get("model")
+            max_tokens = kwargs.get("max_tokens")
+            request_body = {
+                "model": model,
+                "messages": converted_messages,
+                "temperature": kwargs.get("temperature", self.args.get("temperature")),
+                "top_p": kwargs.get("top_p", self.args.get("top_p")),
+                "stream": stream,
+            }
+            if max_tokens is not None:
+                request_body["max_tokens"] = max_tokens
+            if self._is_thinking_model(model):
+                thinking = kwargs.get("thinking", {"type": "enabled"})
+                thinking_enabled = thinking.get("type") == "enabled"
+                request_body["enable_thinking"] = thinking_enabled
+                if thinking_enabled:
+                    reasoning_effort = kwargs.get("reasoning_effort")
+                    if reasoning_effort:
+                        request_body["reasoning_effort"] = reasoning_effort
+                    elif kwargs.get("thinking_budget"):
+                        # ModelScope rejects these two parameters together.
+                        request_body["thinking_budget"] = kwargs["thinking_budget"]
             if tools:
-                args["tools"] = self._convert_tools_to_openai_format(tools)
-                args["tool_choice"] = "auto"
-            
+                request_body["tools"] = self._convert_tools_to_openai_format(tools)
+                request_body["tool_choice"] = "auto"
+
             logger.debug(
                 "[MODELSCOPE] call_with_tools: model={}, tools={}, stream={}, enable_thinking={}".format(
-                    args.get('model'),
+                    request_body.get('model'),
                     len(tools) if tools else 0,
                     stream,
-                    args.get('enable_thinking')
+                    request_body.get('enable_thinking')
                 )
             )
             
             if stream:
-                return self._handle_stream_response(session, args)
+                return self._handle_stream_response(session, request_body)
             else:
-                return self._handle_sync_response(session, args)
+                return self._handle_sync_response(session, request_body)
                 
         except Exception as e:
             logger.error("[MODELSCOPE] call_with_tools error: {}".format(e))
             error_msg = "{}".format(e)
-            def error_generator():
-                yield {"error": True, "message": error_msg, "status_code": 500}
-            return error_generator()
+            if stream:
+                def error_generator():
+                    yield {"error": True, "message": error_msg, "status_code": 500}
+                return error_generator()
+            return {"error": True, "message": error_msg, "status_code": 500}
 
     def _handle_sync_response(self, session, args):
         result = self.reply_text(session, args)
+
+        if result.get("error"):
+            return {
+                "error": True,
+                "message": result.get("content", ""),
+                "status_code": result.get("status_code", 500),
+            }
         
         content = result.get("content", "")
         tool_calls = result.get("tool_calls")
-        
-        if tool_calls:
-            for tool_call in tool_calls:
-                tool_name = tool_call.get("function", {}).get("name", "")
-                if tool_name in ["create_image", "generate_image"]:
-                    try:
-                        tool_args = json.loads(tool_call.get("function", {}).get("arguments", "{}"))
-                        prompt = tool_args.get("prompt", "")
-                        ok, image_url = self.create_img(prompt)
-                        if ok:
-                            result["tool_execution_result"] = {"image_url": image_url, "success": True}
-                        else:
-                            result["tool_execution_result"] = {"error": image_url, "success": False}
-                    except Exception as e:
-                        logger.error("[MODELSCOPE] Sync tool execution error: {}".format(e))
+        finish_reason = result.get("finish_reason")
+        if tool_calls and not finish_reason:
+            finish_reason = "tool_calls"
         
         return {
             "choices": [{
@@ -563,10 +666,10 @@ class ModelScopeBot(Bot):
                 # Pass the provider's verdict through: the agent reads
                 # "length" as "cut off at the output limit" and a hard-coded
                 # "stop" would make a truncated answer look complete.
-                "finish_reason": result.get("finish_reason") or ("tool_calls" if tool_calls else "stop")
+                "finish_reason": finish_reason or "stop"
             }],
             "usage": {
-                "prompt_tokens": 0,
+                "prompt_tokens": result.get("prompt_tokens", 0),
                 "completion_tokens": result.get("completion_tokens", 0),
                 "total_tokens": result.get("total_tokens", 0)
             },
@@ -750,56 +853,6 @@ class ModelScopeBot(Bot):
             
             if current_tool_calls:
                 logger.debug("[MODELSCOPE] tool_calls collected: {}".format(list(current_tool_calls.values())))
-                
-                for idx, tool_call in current_tool_calls.items():
-                    tool_name = tool_call.get("name", "")
-                    tool_args_str = tool_call.get("arguments", "{}")
-                    
-                    if tool_name in ["create_image", "generate_image"]:
-                        try:
-                            tool_args = json.loads(tool_args_str) if tool_args_str else {}
-                            prompt = tool_args.get("prompt", "")
-                            
-                            logger.info("[MODELSCOPE] Executing image tool directly: {}".format(prompt[:50]))
-                            
-                            ok, result = self.create_img(prompt)
-                            
-                            if ok:
-                                logger.info("[MODELSCOPE] Image generated: {}".format(result))
-                                yield {
-                                    "choices": [{
-                                        "index": 0,
-                                        "delta": {
-                                            "role": "tool",
-                                            "content": json.dumps({"image_url": result, "success": True})
-                                        },
-                                        "tool_call_id": tool_call.get("id", "")
-                                    }]
-                                }
-                            else:
-                                logger.error("[MODELSCOPE] Image generation failed: {}".format(result))
-                                yield {
-                                    "choices": [{
-                                        "index": 0,
-                                        "delta": {
-                                            "role": "tool",
-                                            "content": json.dumps({"error": result, "success": False})
-                                        },
-                                        "tool_call_id": tool_call.get("id", "")
-                                    }]
-                                }
-                        except Exception as e:
-                            logger.error("[MODELSCOPE] Image tool execution error: {}".format(e))
-                            yield {
-                                "choices": [{
-                                    "index": 0,
-                                    "delta": {
-                                        "role": "tool",
-                                        "content": json.dumps({"error": str(e), "success": False})
-                                    },
-                                    "tool_call_id": tool_call.get("id", "")
-                                }]
-                            }
             
             final_chunk = {
                 "choices": [{

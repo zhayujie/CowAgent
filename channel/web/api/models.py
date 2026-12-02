@@ -717,6 +717,14 @@ class ModelsHandler:
         "minimax":   [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3],
         # MiMo 原生全模态模型：v2.6-pro / v2.6-flash 支持图像/音频/视频输入
         "mimo":      [const.MIMO_V2_6_PRO, const.MIMO_V2_6_FLASH],
+        # One representative per vision family verified against the live API
+        # (image input + enable_thinking=false); the runtime gates by prefix.
+        "modelscope": [
+            const.MODELSCOPE_QWEN38_27B,
+            "Qwen/Qwen4-35B-A3B",
+            "Qwen/Qwen3.5-27B",
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        ],
         # Multimodal models of the CowAgent API; the first is the auto pick.
         "cowagent":  [
             "deepseek-v4.1-flash",
@@ -786,6 +794,11 @@ class ModelsHandler:
         "doubao":    ["seedream-5.0-lite", "seedream-4.5"],
         "dashscope": ["qwen-image-2.0-pro", "qwen-image-2.0"],
         "minimax":   ["image-01"],
+        "modelscope": [
+            "Qwen/Qwen-Image-2.1-Turbo",
+            "Qwen/Qwen-Image-Edit",
+            "Qwen/Qwen-Image-Edit-2511",
+        ],
         "cowagent": [
             "gpt-image-2.5-flare",
             "gpt-image-2.5-sunburst",
@@ -1172,6 +1185,7 @@ class ModelsHandler:
         ("zhipu",     "zhipu_ai_api_key",  const.GLM_5V_TURBO),
         ("minimax",   "minimax_api_key",   const.MINIMAX_M3),
         ("mimo",      "mimo_api_key",      const.MIMO_V2_6_PRO),
+        ("modelscope", "modelscope_api_key", const.MODELSCOPE_QWEN38_27B),
     ]
 
     @staticmethod
@@ -1439,7 +1453,7 @@ class ModelsHandler:
     # Auto-fallback order for image generation. Mirrors the global priority
     # used inside skills/image-generation/scripts/generate.py
     # (`_DEFAULT_PROVIDER_ORDER`): OpenAI → Gemini → Seedream(Ark/doubao) →
-    # Qwen(dashscope) → MiniMax → LinkAI. Each entry maps the
+    # Qwen(dashscope) → MiniMax → ModelScope → CowAgent → LinkAI. Each entry maps the
     # provider-card id to the script's per-provider DEFAULT_MODEL so the
     # hint matches what the runtime would actually request.
     _IMAGE_AUTO_ORDER = [
@@ -1448,6 +1462,7 @@ class ModelsHandler:
         ("doubao",    "seedream-5.0-lite"),
         ("dashscope", "qwen-image-2.0"),
         ("minimax",   "image-01"),
+        ("modelscope", "Qwen/Qwen-Image-2.1-Turbo"),
         ("cowagent",  "gpt-image-2.5-flare"),
         ("linkai",    "gpt-image-2.5-flare"),
     ]

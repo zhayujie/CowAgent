@@ -52,6 +52,10 @@ The specified model is **used first**, and the tool automatically routes to the 
 
 In most cases no configuration is needed — the tool works automatically as long as the main model supports multimodal input or any vision-capable API key is configured.
 
+<Note>
+  Model IDs in `org/model` form (e.g. ModelScope's `Qwen/Qwen3.8-27B`) are not matched to a vendor by prefix. Pin the provider explicitly via `tools.vision.provider` (e.g. `"modelscope"`); otherwise `Qwen/...` follows the Qwen/DashScope routing rule.
+</Note>
+
 ## Parameters
 
 | Parameter | Type | Required | Description |
