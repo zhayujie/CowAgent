@@ -70,7 +70,7 @@ The Tasks page gains a **Board** tab with five columns:
 | Running | In progress, with the time spent so far |
 | Needs you | Waiting for you to approve an action |
 | Done | The result can be read and copied on the task page |
-| Failed / stopped | Shows why it failed; run it again with one click |
+| Failed / stopped | Shows why it failed; run it again with one click. A run that uses up the step limit (`agent_max_steps`) before finishing counts as failed too; the reason includes where it stopped, and adding instructions carries it on |
 
 Click a card to open the task's page (at `/task/<id>`, so it can be bookmarked or shared with others using the same console). It reads like a ticket:
 

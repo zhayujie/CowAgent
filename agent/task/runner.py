@@ -136,8 +136,9 @@ class TaskRunner:
             task["pending_input"], task["pending_display"] = store.take_pending_input(task_id)
             prompt = _build_prompt(task)
             logger.info(f"[Task] #{task_id} running (round {task.get('run_count')})")
-            reply = _run_agent(task, agent_id, prompt, token)
-            self._finish(task_id, reply)
+            outcome = {}
+            reply = _run_agent(task, agent_id, prompt, token, outcome)
+            self._finish(task_id, reply, step_limit=outcome.get("step_limit", 0))
         except Exception as e:
             logger.error(f"[Task] #{task_id} crashed: {e}", exc_info=True)
             self._fail(task_id, str(e))
@@ -147,7 +148,7 @@ class TaskRunner:
                 self._scheduled.discard(task_id)
             self._wake.set()
 
-    def _finish(self, task_id: int, reply) -> None:
+    def _finish(self, task_id: int, reply, step_limit: int = 0) -> None:
         store = st.get_task_store()
         task = store.get_task(task_id)
         if task is None or task["status"] != st.RUNNING:
@@ -168,6 +169,16 @@ class TaskRunner:
             store.update_task(task_id, expect_status=[st.RUNNING], status=st.WAITING,
                               result=content)
             logger.info(f"[Task] #{task_id} waiting for approval")
+            return
+        if step_limit:
+            # A run cut off by the step limit has not done its work; the user
+            # decides whether it goes on (a reply to the failure carries it on).
+            self._fail(task_id, i18n.t(
+                f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。"
+                f"\n\n停下时的进展：\n{content}",
+                f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on."
+                f"\n\nWhere it stopped:\n{content}",
+            ))
             return
         if store.update_task(task_id, expect_status=[st.RUNNING], status=st.DONE,
                              result=content, error="", finished_at=time.time()):
@@ -282,7 +293,8 @@ def _recovery_note(task: dict) -> str:
     return f"{_build_prompt({**task, 'run_count': 1, 'pending_input': ''})}\n\n{note}"
 
 
-def _run_agent(task: dict, agent_id: str, prompt: str, token: str):
+def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict = None):
+    """Run one round. ``outcome`` gets ``step_limit`` when the run was cut off."""
     from bridge.context import Context, ContextType
     from common.runtime_identity import identity_scope
 
@@ -317,6 +329,8 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str):
     try:
         with identity_scope(agent_id=agent_id):
             reply = _get_bridge().agent_reply(prompt, context=context, on_event=on_event)
+        if outcome is not None:
+            outcome["step_limit"] = int(context.get("step_limit_reached") or 0)
         return reply
     finally:
         if web is not None:

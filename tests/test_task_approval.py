@@ -269,6 +269,29 @@ def test_scheduled_runs_skip_the_concurrency_limit(store):
     assert launched == [st.SOURCE_SCHEDULE]
 
 
+def test_a_run_cut_off_by_the_step_limit_fails_unless_it_is_waiting(store):
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    def reply(prompt, context=None, on_event=None):
+        context["step_limit_reached"] = 100
+        return Reply(ReplyType.TEXT, "half done")
+
+    cut = store.create_task("cut", "p")
+    asked = store.create_task("asked", "p")
+    store.claim_next(2)
+    store.create_approval(asked["id"], "Merge?", session_id=asked["session_id"])
+    with patch("agent.task.origin.serving_web_channel", return_value=None), \
+            patch.object(runner, "_bridge_ref", SimpleNamespace(agent_reply=reply)), \
+            patch("agent.task.notify.notify_task_failed") as notified:
+        for task in (cut, asked):
+            runner.TaskRunner()._run(store.get_task(task["id"]), "", "tok")
+    cut, asked = store.get_task(cut["id"]), store.get_task(asked["id"])
+    assert cut["status"] == st.FAILED and "100" in cut["error"] and "half done" in cut["error"]
+    assert notified.call_count == 1
+    assert asked["status"] == st.WAITING
+
+
 def test_a_firing_is_skipped_while_the_last_one_is_active(store):
     from agent.task import runner
 

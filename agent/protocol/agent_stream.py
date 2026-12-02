@@ -1549,6 +1549,13 @@ class AgentStreamExecutor:
             if turn >= self.max_turns and not finished_with_answer:
                 logger.warning(f"⚠️  Reached max decision step limit: {self.max_turns}")
                 self._drain_and_close_steering()
+                # Tells whoever started the run that it stopped short, not finished.
+                run_context = getattr(self.agent, "_current_context", None)
+                if run_context is not None:
+                    try:
+                        run_context["step_limit_reached"] = self.max_turns
+                    except Exception:
+                        pass
                 
                 # Force model to summarize without tool calls
                 logger.info("[Agent] Requesting summary from LLM after reaching max steps...")
