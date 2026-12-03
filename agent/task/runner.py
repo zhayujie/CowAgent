@@ -148,11 +148,6 @@ class TaskRunner:
             self._wake.set()
 
     def _finish(self, task_id: int, reply, step_limit: int = 0) -> None:
-        store = st.get_task_store()
-        task = store.get_task(task_id)
-        if task is None or task["status"] != st.RUNNING:
-            return  # cancelled or deleted while it ran
-
         from bridge.reply import ReplyType
 
         if reply is None or reply.type == ReplyType.ERROR:
@@ -160,44 +155,46 @@ class TaskRunner:
             return
         content = _reply_text(reply)
 
-        # Something decided while this run was going: run again with it.
-        if task.get("pending_input") and not store.pending_for_task(task_id):
-            store.update_task(task_id, expect_status=[st.RUNNING], status=st.QUEUED, result=content)
-            return
-        if store.pending_for_task(task_id):
-            store.update_task(task_id, expect_status=[st.RUNNING], status=st.WAITING,
-                              result=content)
-            logger.info(f"[Task] #{task_id} waiting for approval")
-            return
+        step_error, kind = "", ""
         if step_limit:
             # A run cut off by the step limit has not done its work; the user
             # decides whether it goes on (a reply to the failure carries it on).
             # Where it stopped is the run's last reply, kept as its result.
-            self._fail(task_id, i18n.t(
+            step_error = i18n.t(
                 f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。",
                 f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on.",
-            ), kind=st.ERROR_STEP_LIMIT, result=content)
-            return
-        if store.update_task(task_id, expect_status=[st.RUNNING], status=st.DONE,
-                             result=content, error="", error_kind="", finished_at=time.time()):
+            )
+            kind = st.ERROR_STEP_LIMIT
+        # Settled in the round's own transaction, so a follow-up or approval that
+        # lands while it finishes is seen: queued input goes to the next round.
+        task = st.get_task_store().complete_round(task_id, content, step_error, kind=kind)
+        if task is None:
+            return  # cancelled or deleted while the round was running
+        if task["status"] == st.DONE:
             logger.info(f"[Task] #{task_id} done")
-            deliver_result(store.get_task(task_id), reply=reply)
+            deliver_result(task, reply=reply)
+        elif task["status"] == st.WAITING:
+            logger.info(f"[Task] #{task_id} waiting for approval")
+        elif task["status"] == st.FAILED:
+            self._notify_failure(task, step_error)
 
     def _fail(self, task_id: int, error: str, kind: str = "", result: Optional[str] = None) -> None:
-        store = st.get_task_store()
-        extra = {} if result is None else {"result": result}
-        if store.update_task(task_id, expect_status=[st.RUNNING], status=st.FAILED,
-                             error=error[:2000], error_kind=kind, finished_at=time.time(), **extra):
-            store.expire_for_task(task_id)
-            task = store.get_task(task_id)
-            if task and task.get("source") == st.SOURCE_SCHEDULE:
-                _record_schedule_run(task, status="error", error=error)
-            try:
-                from agent.task.notify import notify_task_failed
+        # A failed run's approval cards are no longer actionable, so settle it
+        # through complete_round: it expires them, keeps ``result`` (where a
+        # step-limit cut stopped) and records ``error_kind`` in one transaction.
+        task = st.get_task_store().complete_round(task_id, result=result, error=error, kind=kind)
+        if task and task["status"] == st.FAILED:
+            self._notify_failure(task, error)
 
-                notify_task_failed(task, error)
-            except Exception as e:
-                logger.warning(f"[Task] Failure notice for #{task_id} failed: {e}")
+    def _notify_failure(self, task: dict, error: str) -> None:
+        if task.get("source") == st.SOURCE_SCHEDULE:
+            _record_schedule_run(task, status="error", error=error)
+        try:
+            from agent.task.notify import notify_task_failed
+
+            notify_task_failed(task, error)
+        except Exception as e:
+            logger.warning(f"[Task] Failure notice for #{task['id']} failed: {e}")
 
 
 _bridge_ref = None
@@ -643,23 +640,14 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
                 return "steer"
         except Exception as e:
             logger.debug(f"[Task] Steering #{task_id} failed, queueing instead: {e}")
-        store.append_pending_input(task_id, message)
-        return "queued"
-    if status == st.QUEUED:
-        store.append_pending_input(task_id, message)
-        return "queued"
-    if status == st.WAITING:
-        store.append_pending_input(task_id, message)
-        return "queued"
-    origin = dict(task.get("origin") or {})
-    origin["follow_up"] = True
-    store.append_pending_input(task_id, message)
-    if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", error_kind="", finished_at=0, origin=origin):
-        return None
-    wake_runner()
-    logger.info(f"[Task] #{task_id} reopened with a follow-up")
-    return "reopened"
+    # Steering can close just as the task becomes done, and any other status can
+    # settle meanwhile too. Resolve its current status in the same transaction
+    # that records the follow-up: a task that just finished reopens for it.
+    mode = store.append_pending_input(task_id, message, reopen_finished=True)
+    if mode == "reopened":
+        wake_runner()
+        logger.info(f"[Task] #{task_id} reopened with a follow-up")
+    return mode
 
 
 _UNSET: Any = object()
