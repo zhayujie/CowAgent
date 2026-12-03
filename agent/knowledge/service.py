@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Dict, Optional, Iterable
 from urllib.parse import quote, unquote
 
-from common.atomic_write import write_text_atomic
+from common.atomic_write import create_text_exclusive, write_text_atomic
 from common.log import logger
 from config import conf
 from agent.memory.config import MemoryConfig
@@ -430,44 +430,56 @@ class KnowledgeService:
             raise ValueError("document content is required")
         return bytes(content).decode("utf-8-sig", errors="replace")
 
-    def _resolve_import_destination(self, target_category: str, filename: str,
-                                    conflict_strategy: str) -> tuple:
+    def _import_document(self, target_category: str, filename: str, content,
+                         conflict_strategy: str) -> tuple:
         target_rel, target_full = self._resolve_path(target_category, kind="category")
         if not target_full.is_dir():
             raise FileNotFoundError(f"category not found: {target_rel}")
 
         safe_name = self._sanitize_document_name(filename)
-        destination = target_full / safe_name
-        rel_path = f"{target_rel}/{safe_name}"
-        _, destination = self._resolve_path(rel_path, kind="document")
+        stem, suffix = os.path.splitext(safe_name)
+        for index in range(1000):
+            name = safe_name if index == 0 else f"{stem}-{index}{suffix}"
+            occupied = os.path.lexists(target_full / name)
+            # An occupied suffix is never a candidate for publication.
+            if index and occupied:
+                continue
+            rel_path, destination = self._resolve_path(f"{target_rel}/{name}", kind="document")
+            if conflict_strategy == "overwrite":
+                existed = destination.exists()
+                write_text_atomic(destination, self._decode_document_content(content), newline="")
+                return rel_path, "overwritten" if existed else "created"
 
-        if destination.exists():
+            if not occupied:
+                try:
+                    # Preserve uploaded CRLF verbatim, including on Windows.
+                    create_text_exclusive(destination, self._decode_document_content(content), newline="")
+                    return rel_path, "created"
+                except FileExistsError:
+                    # Another publisher took this name after the existence check.
+                    pass
             if conflict_strategy == "skip":
-                return rel_path, destination, "skip"
-            if conflict_strategy == "rename":
-                stem = destination.stem
-                suffix = destination.suffix
-                for index in range(1, 1000):
-                    candidate = target_full / f"{stem}-{index}{suffix}"
-                    if not candidate.exists():
-                        candidate_rel = f"{target_rel}/{candidate.name}"
-                        _, candidate = self._resolve_path(candidate_rel, kind="document")
-                        return candidate_rel, candidate, "write"
-                raise FileExistsError(f"target already exists: {rel_path}")
-            if conflict_strategy != "overwrite":
+                return rel_path, "skipped"
+            if conflict_strategy != "rename":
                 raise ValueError("invalid conflict strategy")
-        return rel_path, destination, "write"
+        raise FileExistsError(f"target already exists: {target_rel}/{safe_name}")
 
     def create_document(self, path: str, content: str = "", overwrite: bool = False) -> dict:
         rel_path, full_path = self._resolve_path(path, kind="document")
         self._ensure_not_protected(rel_path)
         if len((content or "").encode("utf-8")) > self.MAX_IMPORT_FILE_SIZE:
             raise ValueError("file too large")
-        if full_path.exists() and not overwrite:
+        if not overwrite and os.path.lexists(full_path):
             raise FileExistsError(f"target already exists: {rel_path}")
-        old_paths = [rel_path] if full_path.exists() else []
+        old_paths = [rel_path] if overwrite and full_path.exists() else []
         full_path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(full_path, content or "")
+        if overwrite:
+            write_text_atomic(full_path, content or "")
+        else:
+            try:
+                create_text_exclusive(full_path, content or "")
+            except FileExistsError as exc:
+                raise FileExistsError(f"target already exists: {rel_path}") from exc
         # Keep index.md in sync before reindexing so it is indexed too.
         self.rebuild_index_md()
         self._reindex(old_paths, force=True)
@@ -527,26 +539,20 @@ class KnowledgeService:
                     raise ValueError("import batch too large")
                 if size > self.MAX_IMPORT_FILE_SIZE:
                     raise ValueError("file too large")
-                rel_path, destination, mode = self._resolve_import_destination(
-                    target_category, filename, conflict_strategy
+                rel_path, mode = self._import_document(
+                    target_category, filename, content_bytes, conflict_strategy
                 )
-                if mode == "skip":
+                if mode == "skipped":
                     skipped += 1
                     results.append({"filename": filename, "path": rel_path, "status": "skipped",
                                     "reason": "target_exists"})
                     continue
 
-                old_exists = destination.exists()
-                content = self._decode_document_content(content_bytes)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                # newline="" saves the file's line breaks as uploaded; on
-                # Windows, text mode turns each CRLF into CR CR LF.
-                write_text_atomic(destination, content, newline="")
-                if old_exists:
+                if mode == "overwritten":
                     old_paths.append(rel_path)
                 imported += 1
                 results.append({"filename": filename, "path": rel_path, "status": "imported",
-                                "overwritten": old_exists})
+                                "overwritten": mode == "overwritten"})
             except Exception as exc:
                 failed += 1
                 results.append({"filename": filename or "", "status": "failed", "reason": str(exc)})
