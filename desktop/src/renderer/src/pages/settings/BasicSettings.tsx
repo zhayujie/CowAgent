@@ -157,9 +157,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const [password, setPassword] = useState('')
   const [pwDirty, setPwDirty] = useState(false)
   const [pwVisible, setPwVisible] = useState(false)
-  const [pwStatus, setPwStatus] = useState('')
+  const [securityStatus, setSecurityStatus] = useState('')
   const [permissionMode, setPermissionMode] = useState('full-access')
-  const [permStatus, setPermStatus] = useState('')
+  const [savedPermissionMode, setSavedPermissionMode] = useState('full-access')
 
   useEffect(() => {
     apiClient.setBaseUrl(baseUrl)
@@ -213,6 +213,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
       setSubagent(data.subagent_enabled !== false)
       setEvolution(!!data.self_evolution_enabled)
       setPermissionMode(asPermissionMode(data.agent_permission_mode))
+      setSavedPermissionMode(asPermissionMode(data.agent_permission_mode))
       // Prefer the real password (desktop only) so it can be edited in place;
       // fall back to the masked value for browser access.
       setPassword(data.web_password ?? data.web_password_masked ?? '')
@@ -401,35 +402,41 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const hasRealPassword = config?.web_password !== undefined
   const pwStrength = pwDirty && password ? passwordStrength(password) : null
 
-  const savePassword = async () => {
-    if (!pwDirty) return
-    if (!hasRealPassword && MASK_RE.test(password)) return
-    if (pwStrength === 'short') {
-      setPwStatus(t('config_password_short'))
-      setTimeout(() => setPwStatus(''), 3000)
+  // Saves the default permission and the access password, whichever changed.
+  const saveSecurity = async () => {
+    const updates: Record<string, string> = {}
+    const permChanged = permissionMode !== savedPermissionMode
+    if (permChanged) updates.agent_permission_mode = permissionMode
+    const pwChanged = pwDirty && (hasRealPassword || !MASK_RE.test(password))
+    if (pwChanged) {
+      if (pwStrength === 'short') {
+        setSecurityStatus(t('config_password_short'))
+        setTimeout(() => setSecurityStatus(''), 3000)
+        return
+      }
+      updates.web_password = password
+    }
+    if (!Object.keys(updates).length) {
+      setSecurityStatus(t('config_saved'))
+      setTimeout(() => setSecurityStatus(''), 2000)
       return
     }
     try {
-      await apiClient.updateConfig({ web_password: password })
-      setPwStatus(password ? t('config_password_saved') : t('config_password_cleared'))
-      setPwDirty(false)
+      await apiClient.updateConfig(updates)
+      if (permChanged) {
+        setSavedPermissionMode(permissionMode)
+        // Sessions that never pinned their own follow the default.
+        const sid = useSessionStore.getState().activeId
+        if (sid) useSessionSettingsStore.getState().refresh(sid)
+      }
+      if (pwChanged) setPwDirty(false)
+      setSecurityStatus(
+        !pwChanged ? t('config_saved') : password ? t('config_password_saved') : t('config_password_cleared')
+      )
     } catch {
-      setPwStatus(t('config_save_error'))
+      setSecurityStatus(t('config_save_error'))
     }
-    setTimeout(() => setPwStatus(''), 3000)
-  }
-
-  const savePermission = async (mode: string) => {
-    setPermissionMode(mode)
-    try {
-      await apiClient.updateConfig({ agent_permission_mode: mode })
-      setPermStatus(t('config_saved'))
-      const sid = useSessionStore.getState().activeId
-      if (sid) useSessionSettingsStore.getState().refresh(sid)
-    } catch {
-      setPermStatus(t('config_save_error'))
-    }
-    setTimeout(() => setPermStatus(''), 2000)
+    setTimeout(() => setSecurityStatus(''), 3000)
   }
 
   const changeLanguage = async (lang: Lang) => {
@@ -675,9 +682,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
                 label: t(PERMISSION_META[m].key),
                 hint: t(PERMISSION_META[m].descKey),
               }))}
-              onChange={savePermission}
+              onChange={setPermissionMode}
             />
-            {permStatus && <p className="text-xs text-accent mt-1">{permStatus}</p>}
           </Field>
           <Field label={t('config_password')} hint={pwStrength ? undefined : t('config_password_hint')}>
             <div className="relative">
@@ -714,7 +720,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
               </p>
             )}
           </Field>
-          <SaveRow status={pwStatus} onSave={savePassword} />
+          <SaveRow status={securityStatus} onSave={saveSecurity} />
         </div>
       </Card>
 

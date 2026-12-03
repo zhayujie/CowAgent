@@ -13,6 +13,7 @@ let cfgProviderValue = '';
 let cfgModelValue = '';
 let cfgReasoningEffortValue = 'high';
 let configReasoningByModel = {};
+let cfgSavedPermission = '';
 // Remembers the custom model name the user typed per provider, so switching
 // away from a provider (which rebuilds its model dropdown) and back does not
 // lose an unsaved custom model. Keyed by provider id.
@@ -217,10 +218,7 @@ function initConfigView(data) {
         );
     }
 
-    // Default permission mode for new conversations. Applied on pick, like the
-    // language selector: the card's save button belongs to the password field,
-    // and a security default that silently waited for a save would be worse than
-    // one that takes effect immediately.
+    // Default permission mode for new conversations, saved with the card's button.
     const permEl = document.getElementById('cfg-permission');
     if (permEl) {
         const offered = data.permission_modes && data.permission_modes.length
@@ -229,7 +227,8 @@ function initConfigView(data) {
         const permOpts = Object.keys(PERMISSION_META)
             .filter(mode => offered.includes(mode))
             .map(mode => ({ value: mode, label: t(PERMISSION_META[mode].key) }));
-        initDropdown(permEl, permOpts, data.agent_permission_mode || 'full-access', saveGlobalPermission);
+        cfgSavedPermission = data.agent_permission_mode || 'full-access';
+        initDropdown(permEl, permOpts, cfgSavedPermission, null);
     }
 
     const pwdInput = document.getElementById('cfg-password');
@@ -608,26 +607,6 @@ function saveAgentConfig() {
     .finally(() => { btn.disabled = false; });
 }
 
-// Persist the instance-wide default permission mode. Sessions that never pinned
-// their own follow it, so the composer chip is refreshed afterwards.
-function saveGlobalPermission(mode) {
-    fetch('/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { agent_permission_mode: mode } })
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.status === 'success') {
-            showStatus('cfg-password-status', 'config_saved', false);
-            refreshSessionSettings();
-        } else {
-            showStatus('cfg-password-status', 'config_save_error', true);
-        }
-    })
-    .catch(() => showStatus('cfg-password-status', 'config_save_error', true));
-}
-
 const PASSWORD_MIN_LENGTH = 6;
 const COMMON_PASSWORDS = new Set([
     'password', 'passw0rd', 'password1', 'admin', 'admin123', 'administrator', 'root123',
@@ -663,60 +642,75 @@ function updatePasswordStrength(pwd) {
     el.textContent = t(`config_password_${level}`);
 }
 
-function savePasswordConfig() {
+// Saves the default permission and the access password, whichever changed.
+function saveSecurityConfig() {
+    const updates = {};
+    const permEl = document.getElementById('cfg-permission');
+    const mode = permEl ? getDropdownValue(permEl) : '';
+    if (mode && mode !== cfgSavedPermission) updates.agent_permission_mode = mode;
+
     const input = document.getElementById('cfg-password');
-    if (input.dataset.masked === '1') {
-        showStatus('cfg-password-status', 'config_saved', false);
-        return;
-    }
+    const pwdShown = !document.getElementById('cfg-password-row').classList.contains('hidden');
     const newPwd = input.value.trim();
-    if (newPwd && passwordStrength(newPwd) === 'short') {
-        showStatus('cfg-password-status', 'config_password_short', true);
+    // Edited: a new password typed, or the one set before cleared.
+    const pwdChanged = pwdShown && input.dataset.masked !== '1' && !!(newPwd || input.dataset.maskedVal);
+    if (pwdChanged) {
+        if (newPwd && passwordStrength(newPwd) === 'short') {
+            showStatus('cfg-security-status', 'config_password_short', true);
+            return;
+        }
+        updates.web_password = newPwd;
+    }
+    if (!Object.keys(updates).length) {
+        showStatus('cfg-security-status', 'config_saved', false);
         return;
     }
-    const btn = document.getElementById('cfg-password-save');
+    const btn = document.getElementById('cfg-security-save');
     btn.disabled = true;
     fetch('/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { web_password: newPwd } })
+        body: JSON.stringify({ updates })
     })
     .then(r => r.json())
     .then(data => {
-        console.log('[Password Config] Response:', data); // Debug
-        if (data.status === 'success') {
-            updatePasswordStrength('');
-            if (newPwd) {
-                showStatus('cfg-password-status', 'config_password_changed', false);
-                // Mark as masked so user needs to re-enter to change again
-                input.dataset.masked = '1';
-                input.dataset.maskedVal = newPwd;
-                input.value = '••••••••';
-                input.classList.add('cfg-key-masked');
-                
-                // Show logout button since password is now enabled
-                const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.remove('hidden');
-            } else {
-                input.dataset.masked = '';
-                input.dataset.maskedVal = '';
-                input.classList.remove('cfg-key-masked');
-                
-                // Show security warning if password was cleared with public host
-                if (data.warning === 'password_cleared_with_public_host') {
-                    showStatus('cfg-password-status', 'config_password_security_warning', true);
-                } else {
-                    showStatus('cfg-password-status', 'config_password_cleared', false);
-                }
-                
-                const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.add('hidden');
-            }
+        if (data.status !== 'success') {
+            showStatus('cfg-security-status', 'config_save_error', true);
+            return;
+        }
+        if (updates.agent_permission_mode) {
+            cfgSavedPermission = mode;
+            // Sessions that never pinned their own follow the default.
+            refreshSessionSettings();
+        }
+        if (!pwdChanged) {
+            showStatus('cfg-security-status', 'config_saved', false);
+            return;
+        }
+        updatePasswordStrength('');
+        const logoutBtn = document.getElementById('logout-btn-header');
+        if (newPwd) {
+            showStatus('cfg-security-status', 'config_password_changed', false);
+            // Mark as masked so user needs to re-enter to change again
+            input.dataset.masked = '1';
+            input.dataset.maskedVal = newPwd;
+            input.value = '••••••••';
+            input.classList.add('cfg-key-masked');
+            if (logoutBtn) logoutBtn.classList.remove('hidden');
         } else {
-            showStatus('cfg-password-status', 'config_save_error', true);
+            input.dataset.masked = '';
+            input.dataset.maskedVal = '';
+            input.classList.remove('cfg-key-masked');
+            // Show security warning if password was cleared with public host
+            if (data.warning === 'password_cleared_with_public_host') {
+                showStatus('cfg-security-status', 'config_password_security_warning', true);
+            } else {
+                showStatus('cfg-security-status', 'config_password_cleared', false);
+            }
+            if (logoutBtn) logoutBtn.classList.add('hidden');
         }
     })
-    .catch(() => showStatus('cfg-password-status', 'config_save_error', true))
+    .catch(() => showStatus('cfg-security-status', 'config_save_error', true))
     .finally(() => { btn.disabled = false; });
 }
 
