@@ -1379,7 +1379,7 @@ class ModelsHandler:
 
     @classmethod
     def _embedding_capability(cls, local_config: dict) -> dict:
-        # Embedding is "pick or empty" — runtime's legacy openai/linkai
+        # Embedding is "pick or empty" — runtime's legacy auto-init
         # fallback is a safety net, not a UX-visible auto mode.
         # `suggested_provider` is a UI-only hint (NOT persisted) that
         # preselects the dropdown to whichever configured vendor we'd
