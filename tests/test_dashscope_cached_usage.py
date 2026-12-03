@@ -28,12 +28,15 @@ def test_dashscope_cached_usage(mode, cache_usage, expected):
 
     with patch("models.dashscope.dashscope_bot.conf", return_value={}):
         if mode == "vision":
-            with patch("models.dashscope.dashscope_bot.MultiModalConversation.call", return_value=response):
+            with patch("models.dashscope.dashscope_bot.MultiModalConversation") as multimodal:
+                multimodal.call.return_value = response
                 result = bot.call_vision("https://example.com/image.png", "Describe this image")
         else:
             stream = mode == "stream"
-            with patch("models.dashscope.dashscope_bot.dashscope.Generation.call",
-                       return_value=iter([response]) if stream else response):
+            # Patch the module's own reference: other tests may replace
+            # sys.modules["dashscope"] with a stub that lacks Generation.call.
+            with patch("models.dashscope.dashscope_bot.dashscope") as sdk:
+                sdk.Generation.call.return_value = iter([response]) if stream else response
                 result = bot.call_with_tools(messages, stream=stream)
                 if stream:
                     result, = result
