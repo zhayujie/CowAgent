@@ -267,6 +267,22 @@ def test_a_step_limit_cut_keeps_its_reply_as_the_result(store):
     deliver.assert_not_called()
 
 
+def test_a_reopened_task_drops_the_step_limit_mark(store):
+    """Carrying a cut-off task on clears the mark that pointed at the setting."""
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    with patch.object(runner, "deliver_result"):
+        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "half done"), step_limit=5)
+    assert store.get_task(task_id)["error_kind"] == st.ERROR_STEP_LIMIT
+    assert runner.reply_to_task(task_id, "carry on") == "reopened"
+    task = store.get_task(task_id)
+    assert task["status"] == st.QUEUED
+    assert task["error"] == "" and task["error_kind"] == ""
+
+
 def test_a_crashed_round_leaves_the_earlier_result_alone(store):
     """A round that said nothing (result=None) does not wipe the last result."""
     from agent.task import runner

@@ -450,7 +450,8 @@ class TaskStore:
                     origin = self._task_row(row)["origin"]
                     origin["follow_up"] = True
                     conn.execute(
-                        "UPDATE tasks SET status = ?, error = '', finished_at = 0, origin = ? WHERE id = ?",
+                        "UPDATE tasks SET status = ?, error = '', error_kind = '', finished_at = 0, "
+                        "origin = ? WHERE id = ?",
                         (QUEUED, json.dumps(origin, ensure_ascii=False), task_id),
                     )
                     mode = "reopened"
