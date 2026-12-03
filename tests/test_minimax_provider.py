@@ -137,13 +137,14 @@ class TestMinimaxVoice(unittest.TestCase):
 
         # Build fake SSE stream bytes
         audio_hex = bytes([0x49, 0x44, 0x33]).hex()  # "ID3" MP3 magic bytes
-        sse_line = f'data: {{"data": {{"audio": "{audio_hex}", "status": 2}}}}\n\n'
+        sse_line = f'data: {{"data": {{"audio": "{audio_hex}", "status": 1}}}}\n\n'
+        final_line = 'data: {"data": {"status": 2}}\n\n'
         done_line = "data: [DONE]\n\n"
 
         mock_response = MagicMock()
         mock_response.raise_for_status = MagicMock()
         mock_response.iter_lines.return_value = [
-            line.encode("utf-8") for line in (sse_line + done_line).splitlines() if line
+            line.encode("utf-8") for line in (sse_line + final_line + done_line).splitlines() if line
         ]
 
         mock_conf = MagicMock()

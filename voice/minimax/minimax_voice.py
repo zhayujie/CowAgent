@@ -62,6 +62,7 @@ class MinimaxVoice(Voice):
             audio_chunks = []
             audio_size = 0
             event_count = 0
+            completed = False
             for raw in response.iter_lines():
                 if not raw:
                     continue
@@ -83,7 +84,12 @@ class MinimaxVoice(Voice):
                         f"status_msg={base_resp.get('status_msg')}, model={model}, voice_id={voice_id}"
                     )
                     return Reply(ReplyType.ERROR, "语音合成失败")
-                audio_hex = (event_data.get("data") or {}).get("audio")
+                data = event_data.get("data") or {}
+                if data.get("status") == 2:
+                    # The final frame may repeat the complete audio.
+                    completed = True
+                    break
+                audio_hex = data.get("audio")
                 if audio_hex:
                     try:
                         chunk = bytes.fromhex(audio_hex)
@@ -107,6 +113,10 @@ class MinimaxVoice(Voice):
                     f"url={url}, http={response.status_code}, content_type={ct!r}, events={event_count}"
                 )
                 return Reply(ReplyType.ERROR, "语音合成失败，未获取到音频数据")
+
+            if not completed:
+                logger.error(f"[MINIMAX] TTS stream ended before final status, model={model}, voice_id={voice_id}")
+                return Reply(ReplyType.ERROR, "语音合成失败")
 
             audio_data = b"".join(audio_chunks)
             file_name = TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S") + str(random.randint(0, 1000)) + ".mp3"

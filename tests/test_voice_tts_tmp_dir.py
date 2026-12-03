@@ -72,8 +72,9 @@ def test_mimo_tts_lands_in_the_managed_tmp_dir():
 
 
 def test_minimax_tts_lands_in_the_managed_tmp_dir():
-    chunk = b'data: {"data": {"audio": "%s"}}' % b"mp3".hex().encode()
-    response = Mock(raise_for_status=lambda: None, headers={}, iter_lines=lambda: [chunk])
+    chunk = b'data: {"data": {"status": 1, "audio": "%s"}}' % b"mp3".hex().encode()
+    final = b'data: {"data": {"status": 2}}'
+    response = Mock(raise_for_status=lambda: None, headers={}, iter_lines=lambda: [chunk, final])
     with patch.object(minimax_voice, "conf", lambda: {"minimax_api_key": "k"}), \
             patch.object(minimax_voice.requests, "post", return_value=response):
         reply = minimax_voice.MinimaxVoice().textToVoice("你好")
