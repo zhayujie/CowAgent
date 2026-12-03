@@ -239,18 +239,29 @@ CREATE TABLE IF NOT EXISTS _migration_meta (
 DEFAULT_MAX_AGE_DAYS: int = 30
 
 
+# The agent loop's one-call hint against repeating a tool. Earlier versions
+# stored it mid-run as a user turn; it was never the user's input.
+_LOOP_HINT_TEXTS = (
+    "工具已成功执行并返回结果。请基于这些信息向用户做出回复，不要重复调用相同的工具。",
+    "The tool already ran successfully and returned its result. Reply to the "
+    "user from that result; do not call the same tool with the same arguments again.",
+)
+
+
 def _is_visible_user_message(content: Any) -> bool:
     """
     Return True when a user-role message represents actual user input
     (not an internal tool_result injected by the agent loop).
     """
     if isinstance(content, str):
-        return bool(content.strip())
+        return bool(content.strip()) and content.strip() not in _LOOP_HINT_TEXTS
     if isinstance(content, list):
-        return any(
-            isinstance(b, dict) and b.get("type") == "text"
+        texts = [
+            (b.get("text") or "").strip()
             for b in content
-        )
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        return bool(texts) and not all(t in _LOOP_HINT_TEXTS for t in texts)
     return False
 
 
@@ -510,8 +521,14 @@ def _group_into_display_turns(
     # Pass 2: build display turns from each group
     # ------------------------------------------------------------------ #
     turns: List[Dict[str, Any]] = []
+    group_runs = [
+        (user_row[4] if user_row else "") or next((r[5] for r in reversed(rest) if r[5]), "")
+        for user_row, rest in groups
+    ]
+    # A run a steer split into several groups is still going only in its last.
+    last_group_of_run = {run_id: i for i, run_id in enumerate(group_runs) if run_id}
 
-    for user_row, rest in groups:
+    for group_index, (user_row, rest) in enumerate(groups):
         # User turn
         if user_row:
             content, created_at, u_extras, user_seq, _u_run = user_row
@@ -595,11 +612,10 @@ def _group_into_display_turns(
             if step.get("type") == "content":
                 step["content"] = _clean_display_text(step.get("content", ""))
 
-        run_id = (user_row[4] if user_row else "") or next(
-            (r[5] for r in reversed(rest) if r[5]), ""
-        )
+        run_id = group_runs[group_index]
         run_state = None
-        if unfinished_runs and not _ends_with_answer(rest):
+        if (unfinished_runs and last_group_of_run.get(run_id) == group_index
+                and not _ends_with_answer(rest)):
             run_state = unfinished_runs.get(run_id)
 
         if steps or final_text or run_state:

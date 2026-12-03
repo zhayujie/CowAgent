@@ -109,6 +109,32 @@ def test_only_the_unfinished_turn_is_tagged(store):
     assert [t.get("run_state") for t in turns if t["role"] == "assistant"] == [None, "interrupted"]
 
 
+def test_a_steered_run_is_running_only_in_its_last_part(store):
+    _open_run(store, "r1", [
+        _user("q"), _tool_use("t1"), _tool_result("t1"),
+        _user("also check t2"), _tool_use("t2"), _tool_result("t2"),
+    ])
+
+    replies = [t for t in _turns(store) if t["role"] == "assistant"]
+
+    assert [r.get("run_state") for r in replies] == [None, "running"]
+
+
+def test_a_stored_loop_hint_does_not_split_the_reply(store):
+    hint = {"role": "user", "content": [{"type": "text", "text": conversation_store._LOOP_HINT_TEXTS[0]}]}
+    _open_run(store, "r1", [
+        _user("q"), _tool_use("t1"), _tool_result("t1"), hint, _tool_use("t2"), _tool_result("t2"),
+        _answer("done"),
+    ])
+    store.finish_run("r1")
+
+    turns = _turns(store)
+
+    assert [t["role"] for t in turns] == ["user", "assistant"]
+    assert turns[-1]["content"] == "done"
+    assert [s.get("id") for s in turns[-1]["steps"] if s["type"] == "tool"] == ["t1", "t2"]
+
+
 def test_max_seq_shows_the_reply_as_of_a_stored_point(store):
     _open_run(store, "r1", [
         _user("q"), _tool_use("t1"), _tool_result("t1"), _tool_use("t2"), _tool_result("t2"),

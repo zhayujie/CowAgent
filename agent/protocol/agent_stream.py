@@ -1367,6 +1367,7 @@ class AgentStreamExecutor:
                 # Execute tools
                 tool_results = []
                 tool_result_blocks = []
+                loop_suspected = False
 
                 try:
                     already_run = self._run_parallel_calls(tool_calls)
@@ -1517,11 +1518,7 @@ class AgentStreamExecutor:
                                     f"⚠️  Detected potential loop: '{tool_name}' called {recent_success_count} times "
                                     f"with same args. Adding hint to LLM to provide final response."
                                 )
-                                # Add a gentle hint message to guide LLM to respond.
-                                # It is temporary: the next model call sees it and
-                                # then drops it, so it never becomes a user turn in
-                                # the persisted conversation.
-                                self._inject_loop_hint()
+                                loop_suspected = True
                     elif tool_calls:
                         # If we have tool_calls but no tool_result_blocks (unexpected error),
                         # create error results for all tool calls to maintain message integrity
@@ -1545,6 +1542,10 @@ class AgentStreamExecutor:
                     "tool_count": len(tool_calls),
                     "stop_reason": stop_reason
                 })
+                if loop_suspected:
+                    # Only after turn_end: the step stored there must not include
+                    # the hint, which the next model call reads and then drops.
+                    self._inject_loop_hint()
 
             if turn >= self.max_turns and not finished_with_answer:
                 logger.warning(f"⚠️  Reached max decision step limit: {self.max_turns}")
