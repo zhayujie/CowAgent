@@ -45,6 +45,10 @@ The Agent automatically triggers memory retrieval during conversation as needed,
   For more precise ranking, rerank can optionally be enabled: run `pip install sentence-transformers`, then set `"rerank_provider": "local"` in the config, and results are reordered by a local rerank model (default `BAAI/bge-reranker-base`). It is off by default and has no effect unless configured.
 </Tip>
 
+<Tip>
+  Embeddings and rerank are also available from [AssetFeed](https://assetfeed.com/models). Set `"assetfeed_api_key"` (or the `ASSETFEED_API_KEY` environment variable), then `"embedding_provider": "assetfeed"` (model `assetfeed/assetfeed-embed-v1`, 1024 dimensions by default; 512 and 256 are also supported) and/or `"rerank_provider": "assetfeed"` (model `assetfeed/assetfeed-rerank-v1`). Changing the embedding provider or dimensions requires rebuilding the memory index. See the [embeddings](https://assetfeed.com/models/embeddings) and [reranker](https://assetfeed.com/models/reranker) pages.
+</Tip>
+
 ## Related Files
 
 Files related to memory in the workspace (default `~/cow`):
