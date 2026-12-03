@@ -430,26 +430,75 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def append_pending_input(self, task_id: int, text: str, display: str = "") -> None:
-        """Queue a message for the task's next run, after any already queued.
-        ``display`` is how the message reads in the transcript, when that
-        differs from what the Agent is told."""
+    def append_pending_input(self, task_id: int, text: str, display: str = "",
+                             *, reopen_finished: bool = False) -> Optional[str]:
+        """Queue input and, for a user follow-up, reopen a task that just finished."""
         with self._lock:
             conn = self._connect()
             try:
-                row = conn.execute(
-                    "SELECT pending_input, pending_display FROM tasks WHERE id = ?", (int(task_id),)
-                ).fetchone()
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
                 if row is None:
-                    return
+                    return None
+                mode = "queued"
+                if reopen_finished and row["status"] in FINISHED_STATUSES:
+                    origin = self._task_row(row)["origin"]
+                    origin["follow_up"] = True
+                    conn.execute(
+                        "UPDATE tasks SET status = ?, error = '', finished_at = 0, origin = ? WHERE id = ?",
+                        (QUEUED, json.dumps(origin, ensure_ascii=False), task_id),
+                    )
+                    mode = "reopened"
                 join = lambda cur, new: f"{cur}\n\n{new}" if cur else new
                 conn.execute(
                     "UPDATE tasks SET pending_input = ?, pending_display = ?, updated_at = ? WHERE id = ?",
                     (join(row["pending_input"] or "", text),
                      join(row["pending_display"] or "", display or text),
-                     time.time(), int(task_id)),
+                     time.time(), task_id),
                 )
                 conn.commit()
+                return mode
+            finally:
+                conn.close()
+
+    def complete_round(self, task_id: int, result: Optional[str], error: str = "") -> Optional[dict]:
+        """Settle a round against the approvals and follow-ups present at commit time."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT pending_input FROM tasks WHERE id = ? AND status = ?", (task_id, RUNNING)
+                ).fetchone()
+                if row is None:
+                    return None
+                now = time.time()
+                if result is None:
+                    # A failed run's approval cards are no longer actionable.
+                    conn.execute(
+                        "UPDATE approvals SET status = ?, decided_at = ? WHERE task_id = ? AND status = ?",
+                        (EXPIRED, now, task_id, PENDING),
+                    )
+                approval = conn.execute(
+                    "SELECT 1 FROM approvals WHERE task_id = ? AND status = ? LIMIT 1", (task_id, PENDING)
+                ).fetchone()
+                if approval:
+                    status = WAITING
+                elif row["pending_input"]:
+                    status = QUEUED
+                elif error or result is None:
+                    status = FAILED
+                else:
+                    status = DONE
+                conn.execute(
+                    "UPDATE tasks SET status = ?, result = COALESCE(?, result), error = ?, "
+                    "updated_at = ?, finished_at = ? WHERE id = ?",
+                    (status, None if status == FAILED else result, error[:2000] if status == FAILED else "",
+                     now, now if status in FINISHED_STATUSES else 0, task_id),
+                )
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                conn.commit()
+                return self._task_row(row)
             finally:
                 conn.close()
 

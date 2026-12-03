@@ -191,3 +191,61 @@ def test_web_results_link_the_task_heading():
 
     assert "(#task-3)" in done_heading(3, "t", link=True)
     assert "#task-" not in done_heading(3, "t")
+
+
+@pytest.mark.parametrize("step_limit", [0, 5])
+def test_reply_as_the_result_is_prepared_runs_another_round(store, monkeypatch, step_limit):
+    from agent.protocol.steer import SteerResult, SteerStatus
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    bridge = SimpleNamespace(steer_session=lambda *args: SteerResult(SteerStatus.INACTIVE))
+    monkeypatch.setattr(runner, "_bridge_ref", bridge)
+    original = runner._reply_text
+
+    def reply_arrives(reply):
+        assert runner.reply_to_task(task_id, "include totals") == "queued"
+        return original(reply)
+
+    monkeypatch.setattr(runner, "_reply_text", reply_arrives)
+    with patch.object(runner, "deliver_result") as deliver:
+        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "first draft"), step_limit=step_limit)
+    assert [task["id"] for task in store.claim_next(1)] == [task_id]
+    assert store.take_pending_input(task_id) == ("include totals", "include totals")
+    assert store.take_pending_input(task_id) == ("", "")
+    deliver.assert_not_called()
+
+
+def test_task_finishing_during_steering_reopens_for_follow_up(store, monkeypatch):
+    from agent.protocol.steer import SteerResult, SteerStatus
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+
+    def finish_before_append(*args):
+        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "first draft"))
+        return SteerResult(SteerStatus.INACTIVE)
+
+    monkeypatch.setattr(runner, "_bridge_ref", SimpleNamespace(steer_session=finish_before_append))
+    with patch.object(runner, "deliver_result"), patch.object(runner, "wake_runner"):
+        assert runner.reply_to_task(task_id, "include totals") == "reopened"
+    assert [task["id"] for task in store.claim_next(1)] == [task_id]
+    assert store.take_pending_input(task_id) == ("include totals", "include totals")
+
+
+def test_queued_follow_up_survives_a_failed_round(store):
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    approval = store.create_approval(task_id, "old question", session_id=st.task_session_id(task_id))
+    store.append_pending_input(task_id, "include totals")
+    runner.TaskRunner()._finish(task_id, Reply(ReplyType.ERROR, "provider unavailable"))
+    assert store.get_approval(approval["id"])["status"] == st.EXPIRED
+    assert [task["id"] for task in store.claim_next(1)] == [task_id]
+    assert store.take_pending_input(task_id) == ("include totals", "include totals")
