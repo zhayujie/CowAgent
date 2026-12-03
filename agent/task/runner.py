@@ -229,14 +229,9 @@ def _build_prompt(task: dict) -> str:
     if task.get("run_count", 1) > 1 and pending:
         return pending
     if task.get("source") == st.SOURCE_SCHEDULE:
-        # The scheduler's directive, as a stored description often reads like a
-        # rule ("every day at 8 send ...") rather than a job to do now, plus how
-        # to stop for the user's approval.
-        brief = (
-            "这是一个定时任务的立即执行请求，当前已到执行时刻。"
-            "请直接完成下面描述的任务并产出最终交付内容，"
-            "无需复述、确认或讨论任务规则，不要输出任务指令或调试信息。"
-            "若执行失败，返回简洁明确的失败说明。"
+        from agent.tools.scheduler.integration import SCHEDULED_TASK_DIRECTIVE
+
+        brief = SCHEDULED_TASK_DIRECTIVE + (
             "若任务描述要求某一步先征得用户同意，到那一步时调用 request_approval 请用户确认，然后结束本轮；"
             "请用户确认只能用 request_approval，不要通过发消息、邮件、命令行工具或其他机器人联系用户、等待回复。"
         )
@@ -459,9 +454,13 @@ def _deliver_scheduled(task: dict, result: str, reply=None) -> None:
     reply itself, plus a record in the scheduler's run history."""
     from agent.task.origin import send_text_to_origin, send_to_origin
     from agent.tools.scheduler import integration as sched
+    from bridge.reply import ReplyType
 
     origin = task.get("origin") or {}
     sched_task = _schedule_of(task)
+    text_reply = reply is None or reply.type in (ReplyType.TEXT, ReplyType.TEXT_)
+    if text_reply and sched._is_empty_scheduled_content(result):
+        result = ""
     # No chat to send to: the result is read on the board and in the run history.
     kept = sched.is_console_only(sched_task.get("action"))
     delivered = False
