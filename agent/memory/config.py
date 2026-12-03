@@ -43,8 +43,8 @@ class MemoryConfig:
     min_score: float = 0.1
     
     # Hybrid search weights
-    vector_weight: float = 0.7
-    keyword_weight: float = 0.3
+    vector_weight: float = 0.5
+    keyword_weight: float = 0.5
 
     # Hit-popularity boost: frequently retrieved chunks get a ranking nudge of
     # 1 + hit_boost_weight * log2(1 + hit_count), plus a same-sized recency
