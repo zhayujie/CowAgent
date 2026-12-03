@@ -10,20 +10,19 @@ Backward-compatible CLI entry (must run from project root):
 What it does:
   1. Probes the embedding endpoint with a tiny call to fail fast on
      bad provider/model/key — before touching the index.
-  2. Clears the SQLite chunks/files tables (workspace markdown stays intact).
-  3. Runs a fresh sync, regenerating embeddings with the currently configured
-     provider/model/dimensions.
+  2. Re-reads the workspace files and generates their embeddings.
+  3. Publishes the replacement search index after the batch succeeds.
 
 This is the only safe way to switch embedding_provider after the existing
 index has been populated by a different-dim model.
 """
 
 from __future__ import annotations
-import asyncio
 import sys
 from dataclasses import dataclass
 from typing import Optional
 
+from agent.memory.embedding.state import cleanup_legacy_state_file
 from common.log import logger
 
 @dataclass
@@ -54,7 +53,6 @@ def clear_index(db_path, storage=None) -> int:
 
     Returns number of chunks removed.
     """
-    from agent.memory.embedding.state import cleanup_legacy_state_file
     from agent.memory.storage import MemoryStorage
 
     owns_storage = storage is None
@@ -81,12 +79,7 @@ def rebuild_in_process(memory_manager) -> RebuildResult:
 
     Used by the in-chat /memory rebuild-index command. The caller already has
     config loaded, embedding_provider built, and (optionally) the agent
-    running, so we only need to:
-      1. Clear chunks/files + state on the manager's storage.
-      2. Re-sync (force=True).
-
-    NOTE: caller must ensure memory_manager.embedding_provider is set, otherwise
-    sync() will silently skip embedding generation.
+    running. Prepare all embeddings before replacing the searchable rows.
     """
     if memory_manager is None:
         return RebuildResult(ok=False, error="memory_manager is None")
@@ -102,49 +95,18 @@ def rebuild_in_process(memory_manager) -> RebuildResult:
         logger.error(f"[RebuildIndex] embedding probe failed, aborting rebuild: {e}")
         return RebuildResult(ok=False, error=f"embedding endpoint not reachable: {e}")
 
-    db_path = memory_manager.config.get_db_path()
     try:
-        removed = clear_index(db_path, storage=memory_manager.storage)
+        removed = memory_manager.sync_files(force=True)
     except Exception as e:
-        logger.exception("[RebuildIndex] clear_index failed")
-        return RebuildResult(ok=False, error=f"clear failed: {e}")
+        logger.exception("[RebuildIndex] rebuild failed")
+        return RebuildResult(ok=False, error=f"re-embed failed: {e}")
 
-    try:
-        asyncio.run(memory_manager.sync(force=True))
-    except RuntimeError:
-        # Already inside a running event loop (rare in chat handler thread).
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(memory_manager.sync(force=True))
-        finally:
-            loop.close()
-    except Exception as e:
-        logger.exception("[RebuildIndex] sync failed")
-        return RebuildResult(ok=False, removed=removed, error=f"re-embed failed: {e}")
-
+    cleanup_legacy_state_file(memory_manager.config.get_db_path())
     stats = memory_manager.storage.get_stats()
-    chunks = int(stats.get("chunks", 0))
-    embedded = int(stats.get("embedded", 0))
-
-    # sync() degrades to "no embeddings" on batch failure so keyword search
-    # still works at startup — but in a /rebuild-index request the user
-    # explicitly asked for vectors. Surface that as a failure.
-    if chunks > 0 and embedded == 0:
-        return RebuildResult(
-            ok=False,
-            removed=removed,
-            chunks=chunks,
-            files=int(stats.get("files", 0)),
-            error=(
-                "embedding API failed during sync; index now has chunks but no "
-                "vectors. Check embedding provider/model/key and retry."
-            ),
-        )
-
     return RebuildResult(
         ok=True,
         removed=removed,
-        chunks=chunks,
+        chunks=int(stats.get("chunks", 0)),
         files=int(stats.get("files", 0)),
     )
 

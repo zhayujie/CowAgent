@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import threading
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -770,6 +771,11 @@ class MemoryStorage:
 
         See save_chunk for why UPSERT is used instead of INSERT OR REPLACE.
         """
+        with self._lock, self.conn:
+            self._upsert_chunks(self.conn, self.vector_backend, chunks)
+
+    @classmethod
+    def _upsert_chunks(cls, conn, vector_backend, chunks: List[MemoryChunk]):
         if _HAS_UPSERT:
             _SQL = """
                 INSERT INTO chunks
@@ -806,17 +812,35 @@ class MemoryStorage:
             )
             for c in chunks
         ]
-        with self._lock:
-            try:
-                self.conn.executemany(_SQL, params_list)
-                self.vector_backend.upsert([
-                    self._to_vector_record(chunk) for chunk in chunks
-                ])
-                self.conn.commit()
-            except Exception:
-                self.conn.rollback()
-                raise
-    
+        conn.executemany(_SQL, params_list)
+        vector_backend.upsert([cls._to_vector_record(chunk) for chunk in chunks])
+
+    def replace_index(self, chunks, files, chunker_version: int) -> int:
+        """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
+        # A separate SQLite writer lets readers see the previous rows until commit.
+        # An injected backend can be tied to the storage's original connection.
+        builtin = type(self.vector_backend) is SQLiteVectorBackend
+        writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
+        with self._lock, writer as conn, conn:
+            backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
+            conn.execute("BEGIN IMMEDIATE")
+            removed = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            if self.fts5_available:
+                self._drop_fts5_objects(conn)
+            conn.execute("DELETE FROM chunks")
+            conn.execute("DELETE FROM files")
+            if self.fts5_available:
+                self._create_fts5_objects(conn)
+            self._upsert_chunks(conn, backend, chunks)
+            conn.executemany(
+                "INSERT INTO files (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)", files
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO _meta(key, value) VALUES('chunker_version', ?)",
+                (str(chunker_version),),
+            )
+        return removed
+
     def get_chunk(self, chunk_id: str) -> Optional[MemoryChunk]:
         """Get a chunk by ID"""
         row = self.conn.execute("""

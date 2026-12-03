@@ -366,6 +366,9 @@ class MemoryManager:
         )
     
     async def sync(self, force: bool = False):
+        self.sync_files(force=force)
+
+    def sync_files(self, force: bool = False) -> Optional[int]:
         """
         Synchronize memory from files.
 
@@ -379,7 +382,7 @@ class MemoryManager:
         cuts ~100 HTTP calls down to ~ceil(total_chunks / vendor_cap).
 
         Args:
-            force: Force full reindex
+            force: Rebuild every file and return the number of replaced chunks.
         """
         memory_dir = self.config.get_memory_dir()
         workspace_dir = self.config.get_workspace()
@@ -487,11 +490,13 @@ class MemoryManager:
             try:
                 content = file_path.read_text(encoding='utf-8')
             except Exception as e:
+                if force:
+                    raise
                 # Was silent, which made a half-indexed workspace look healthy.
                 logger.warning(f"[MemoryManager] Skipping {file_path}: cannot read it ({e})")
                 continue
             file_hash = MemoryStorage.compute_hash(content)
-            previous_hash = self.storage.get_file_hash(rel_path)
+            previous_hash = None if force else self.storage.get_file_hash(rel_path)
             if previous_hash == file_hash:
                 continue
             # Markdown files (memory + knowledge) get structure-aware chunking;
@@ -525,9 +530,9 @@ class MemoryManager:
         # scan set then means the files are genuinely gone, rather than that the
         # root was momentarily unresolvable, which must not cost a whole index.
         reconcilable = []
-        if memory_dir.exists():
+        if not force and memory_dir.exists():
             reconcilable.append("memory")
-        if knowledge_dir is not None and knowledge_dir.exists():
+        if not force and knowledge_dir is not None and knowledge_dir.exists():
             reconcilable.append("knowledge")
         for source in reconcilable:
             try:
@@ -548,7 +553,7 @@ class MemoryManager:
                     f"entries that are no longer on disk"
                 )
 
-        if not pending:
+        if not pending and not force:
             self._dirty = False
             return
 
@@ -569,7 +574,12 @@ class MemoryManager:
         else:
             try:
                 all_embeddings = self.embedding_provider.embed_batch(all_texts)
+                if force and (len(all_embeddings) != len(all_texts)
+                              or any(vector is None or len(vector) == 0 for vector in all_embeddings)):
+                    raise ValueError("Rebuild needs one nonempty embedding per chunk")
             except Exception as e:
+                if force:
+                    raise
                 from common.log import logger
                 logger.error(
                     f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
@@ -581,6 +591,8 @@ class MemoryManager:
                 return
 
         # Pass 3: inline persist — same self-contained reasoning as Pass 1.
+        replacement_chunks = []
+        replacement_files = []
         cursor = 0
         for entry in pending:
             n = len(entry["texts"])
@@ -588,13 +600,6 @@ class MemoryManager:
             cursor += n
 
             rel_path = entry["rel_path"]
-            self.storage.delete_by_path(rel_path)
-            if os.sep != "/":
-                # Keys used to be spelled with the platform separator. Drop that
-                # row too, so a Windows index carried over from an older build
-                # does not keep a second copy of the same file under
-                # "knowledge\note.md" and return it twice.
-                self.storage.delete_by_path(rel_path.replace("/", os.sep))
             memory_chunks = []
             for chunk, embedding in zip(entry["chunks"], entry_embeddings):
                 chunk_id = self._generate_chunk_id(rel_path, chunk.start_line, chunk.end_line, chunk.part)
@@ -612,8 +617,22 @@ class MemoryManager:
                     hash=chunk_hash,
                     metadata=None,
                 ))
-            self.storage.save_chunks_batch(memory_chunks)
             stat = entry["file_path"].stat()
+            if force:
+                replacement_chunks.extend(memory_chunks)
+                replacement_files.append(
+                    (rel_path, entry["source"], entry["file_hash"], int(stat.st_mtime), stat.st_size)
+                )
+                continue
+
+            self.storage.delete_by_path(rel_path)
+            if os.sep != "/":
+                # Keys used to be spelled with the platform separator. Drop that
+                # row too, so a Windows index carried over from an older build
+                # does not keep a second copy of the same file under
+                # "knowledge\note.md" and return it twice.
+                self.storage.delete_by_path(rel_path.replace("/", os.sep))
+            self.storage.save_chunks_batch(memory_chunks)
             self.storage.update_file_metadata(
                 path=rel_path,
                 source=entry["source"],
@@ -621,6 +640,13 @@ class MemoryManager:
                 mtime=int(stat.st_mtime),
                 size=stat.st_size,
             )
+
+        if force:
+            removed = self.storage.replace_index(
+                replacement_chunks, replacement_files, TextChunker.CHUNKER_VERSION
+            )
+            self._dirty = False
+            return removed
 
         # Stamp the chunker version only when we rebuilt from an empty index,
         # i.e. every chunk in it was produced by the current algorithm. An
