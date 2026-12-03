@@ -200,6 +200,13 @@ export async function sendMessage(
   });
 }
 
+/** Steering gets an inline reply while the original request keeps streaming. */
+export function steerSession(sessionId: string, message: string, agentId?: string) {
+  return http.request<{steered: boolean; inline_reply: string}>('/message', {
+    body: {session_id: sessionId, agent_id: agentId, message, steer: true, stream: false, lang: getLang()},
+  });
+}
+
 /** The agent travels in the query string: a form field would break the multipart parser. */
 export async function uploadAttachment(file: PickedFile, sessionId: string, agentId?: string) {
   const form = new FormData();

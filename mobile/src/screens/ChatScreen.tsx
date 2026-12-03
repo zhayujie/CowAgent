@@ -22,7 +22,7 @@ import {Gesture, GestureDetector} from 'react-native-gesture-handler';
 import Animated, {FadeIn, FadeOut, useSharedValue} from 'react-native-reanimated';
 import {scheduleOnRN} from 'react-native-worklets';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {getModels, newSessionId, optimizePrompt, searchWorkspace, serverUrl, transcribeVoice} from '../api/cowApi';
+import {getModels, newSessionId, optimizePrompt, searchWorkspace, serverUrl, steerSession, transcribeVoice} from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
 import {AgentSheet} from '../components/AgentSheet';
 import {
@@ -121,7 +121,9 @@ export function ChatScreen({route, navigation}: Props) {
   const insets = useSafeAreaInsets();
   const messages = useChatStore(s => s.messages[sessionId] ?? EMPTY);
   const loading = useChatStore(s => !!s.loading[sessionId]);
-  const busy = useChatStore(s => !!s.active[sessionId]);
+  const active = useChatStore(s => s.active[sessionId]);
+  const busy = !!active;
+  const [steering, setSteering] = useState(false);
   const replying = useChatStore(s => Object.keys(s.active).sort().join('\n'));
   const pinned = useSessionStore(s => !!s.sessions.find(x => x.session_id === sessionId)?.pinned);
   const agent = useCurrentAgent();
@@ -601,6 +603,26 @@ export function ChatScreen({route, navigation}: Props) {
     [sessionId, toBottom],
   );
   const sendText = useCallback((text: string) => send(text), [send]);
+
+  const steer = async () => {
+    if (steering || !useChatStore.getState().active[sessionId]?.requestId) {
+      return;
+    }
+    setSteering(true);
+    try {
+      const result = await steerSession(sessionId, draft.trim(), agentParam(currentAgentId));
+      if (useChatStore.getState().currentSessionId === sessionId && useServerStore.getState().activeId === serverId) {
+        showToast(result.inline_reply);
+        if (result.steered) {
+          setDraft(current => current === draft ? '' : current);
+        }
+      }
+    } catch (e) {
+      showToast(trf('chat_action_failed', {error: errorText(e)}));
+    } finally {
+      setSteering(false);
+    }
+  };
 
   const pickExample = useCallback((text: string) => {
     setDraft(text);
@@ -1107,6 +1129,8 @@ export function ChatScreen({route, navigation}: Props) {
                 placeholder={shared ? tr('composer_placeholder_team') : tr('composer_placeholder')}
                 busy={busy}
                 onSend={sendText}
+                onSteer={active?.requestId ? steer : undefined}
+                steering={steering}
                 onStop={() => {
                   useChatStore.getState().cancel(sessionId).catch(() => undefined);
                 }}
