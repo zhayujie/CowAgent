@@ -18,7 +18,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import {Gesture, GestureDetector} from 'react-native-gesture-handler';
+import {Gesture, GestureDetector, type GestureType} from 'react-native-gesture-handler';
 import Animated, {FadeIn, FadeOut, useSharedValue} from 'react-native-reanimated';
 import {scheduleOnRN} from 'react-native-worklets';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -34,6 +34,7 @@ import {
 } from '../components/ComposerSheets';
 import {Dock, type DockHandle} from '../components/Dock';
 import {DrawerMenu, type DrawerRoute, type DrawerView} from '../components/DrawerMenu';
+import {DrawerSwipeContext} from '../components/HorizontalScroll';
 import {Icon} from '../components/Icon';
 import {Intro} from '../components/Intro';
 import {LinkBanner} from '../components/LinkBanner';
@@ -879,24 +880,18 @@ export function ChatScreen({route, navigation}: Props) {
 
   // Swiping right anywhere pulls the features drawer out under the finger.
   // It runs as a native gesture so the message list cannot steal a sideways
-  // drag; sideways scrollers such as code blocks still win their own drags.
+  // drag; sideways scrollers such as code blocks keep their own drags instead,
+  // claiming them over the shared ref in `HorizontalScroll`, which is why that
+  // ref is handed down and why this gesture covers the whole screen.
   // Built once: a detector handed a new gesture can stop answering touches, so
   // what decides a touch lives in shared values instead of toggling `enabled`.
   // The callbacks are worklets: only there can a touch be failed outright.
   const drawerRef = useRef<SlideDrawerHandle>(null);
+  const swipeGesture = useRef<GestureType | undefined>(undefined);
   const swipeBlocked = useSharedValue(false);
-  const bandTop = useSharedValue(-1);
-  const bandBottom = useSharedValue(-1);
   useEffect(() => {
     swipeBlocked.value = drawerOpen || wide;
   }, [drawerOpen, wide, swipeBlocked]);
-  const onCardsBand = useCallback(
-    (band: {top: number; bottom: number} | null) => {
-      bandTop.value = band ? band.top : -1;
-      bandBottom.value = band ? band.bottom : -1;
-    },
-    [bandTop, bandBottom],
-  );
   const swipeStart = useCallback(() => {
     dock.current?.blur();
     setDrawerView('menu');
@@ -912,13 +907,13 @@ export function ChatScreen({route, navigation}: Props) {
   const drawerSwipe = useMemo(
     () =>
       Gesture.Pan()
+        .withRef(swipeGesture)
         .activeOffsetX(12)
         .failOffsetX(-12)
         .failOffsetY([-14, 14])
-        .onTouchesDown((e, manager) => {
+        .onTouchesDown((_e, manager) => {
           'worklet';
-          const y = e.allTouches[0]?.absoluteY ?? -1;
-          if (swipeBlocked.value || (y >= bandTop.value && y <= bandBottom.value)) {
+          if (swipeBlocked.value) {
             manager.fail();
           }
         })
@@ -934,7 +929,7 @@ export function ChatScreen({route, navigation}: Props) {
           'worklet';
           scheduleOnRN(swipeEnd, success, e.translationX, e.velocityX);
         }),
-    [swipeBlocked, bandTop, bandBottom, swipeStart, swipeMove, swipeEnd],
+    [swipeBlocked, swipeStart, swipeMove, swipeEnd],
   );
 
   // Inverted list keeps the newest message pinned to the bottom while streaming.
@@ -1010,6 +1005,7 @@ export function ChatScreen({route, navigation}: Props) {
   const crew = team && teamSize > 0 ? [team.owner, ...team.members] : null;
 
   return (
+    <DrawerSwipeContext.Provider value={swipeGesture}>
     <GestureDetector gesture={drawerSwipe}>
       <View style={styles.root}>
         <View style={[styles.top, {paddingTop: insets.top + 6}]}>
@@ -1069,7 +1065,6 @@ export function ChatScreen({route, navigation}: Props) {
                     agent={agent}
                     isDefault={!agent || agent.id === defaultAgentId}
                     onPick={pickExample}
-                    onCardsBand={onCardsBand}
                     onSetupModel={modelMissing ? () => navigation.navigate('Models') : undefined}
                   />
                 </View>
@@ -1295,6 +1290,7 @@ export function ChatScreen({route, navigation}: Props) {
         />
       </View>
     </GestureDetector>
+    </DrawerSwipeContext.Provider>
   );
 }
 

@@ -8,7 +8,7 @@ import {
   faTerminal,
 } from '@fortawesome/free-solid-svg-icons';
 import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
-import React, {useEffect, useRef} from 'react';
+import React from 'react';
 import {Pressable, ScrollView, Text, useWindowDimensions, View} from 'react-native';
 import {tr, trf, type MessageKey} from '../i18n';
 import {LOCAL_SERVER_ID} from '../kernel/localKernel';
@@ -20,6 +20,7 @@ import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {greeting} from '../utils/format';
 import {AgentAvatar} from './AgentAvatar';
+import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 
 const CARD_GAP = 10;
@@ -53,7 +54,6 @@ export function Intro({
   isDefault,
   onPick,
   onSetupModel,
-  onCardsBand,
 }: {
   agent?: AgentProfile;
   isDefault: boolean;
@@ -61,15 +61,9 @@ export function Intro({
   onPick: (text: string) => void;
   /** Set while chat has no usable model; shows the card leading to model setup. */
   onSetupModel?: () => void;
-  /** Where the sideways cards sit on screen, so a swipe over them scrolls them instead of opening the drawer. */
-  onCardsBand?: (band: {top: number; bottom: number} | null) => void;
 }) {
   const t = useTheme();
   const styles = useStyles();
-  const cardsRef = useRef<View>(null);
-  const measureCards = () =>
-    cardsRef.current?.measureInWindow((_x, y, _w, h) => onCardsBand?.({top: y, bottom: y + h}));
-  useEffect(() => () => onCardsBand?.(null), [onCardsBand]);
   const custom = !isDefault && agent?.description?.trim();
   const onPhone = useServerStore(s => s.activeId === LOCAL_SERVER_ID);
   // With room for them, the cards sit in three columns as on the web console instead of one sideways row.
@@ -131,18 +125,16 @@ export function Intro({
         )}
       </ScrollView>
 
-      <View ref={cardsRef} onLayout={measureCards} collapsable={false}>
+      <View>
         {grid ? (
           <View style={[styles.cards, styles.grid]}>{cards}</View>
         ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
+          <HorizontalScroll
             keyboardShouldPersistTaps="handled"
             style={styles.cardsScroll}
             contentContainerStyle={styles.cards}>
             {cards}
-          </ScrollView>
+          </HorizontalScroll>
         )}
       </View>
     </View>
