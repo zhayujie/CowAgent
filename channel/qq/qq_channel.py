@@ -732,7 +732,12 @@ class QQChannel(ChatChannel):
     # ------------------------------------------------------------------
 
     def _active_send_text(self, content: str, receiver: str, is_group: bool):
-        """Send text without an original message (active push). QQ limits active messages to 4/month per user."""
+        """Send text without an original message (active push). QQ limits active messages to 4/month per user.
+
+        Raises when the platform refuses the push: the scheduler decides
+        delivery by catching an exception from ``send()``, so returning
+        silently here would mark a one-shot task as delivered and delete it.
+        """
         if not receiver:
             logger.warning("[QQ] No receiver for active send")
             return
@@ -745,7 +750,10 @@ class QQChannel(ChatChannel):
             "msg_type": 0,
         }
         event_label = "GROUP_ACTIVE" if is_group else "C2C_ACTIVE"
-        self._post_message(url, body, event_label)
+        if not self._post_message(url, body, event_label):
+            raise RuntimeError(
+                f"[QQ] Active {event_label} push refused for receiver={receiver}"
+            )
 
     # ------------------------------------------------------------------
     # Send text
