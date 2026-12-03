@@ -48,8 +48,8 @@ class LogsHandler:
                         yield f"data: {payload}\n\n".encode('utf-8')
                         return
 
-                    deadline = time.time() + 600  # 10 min max
-                    while time.time() < deadline:
+                    deadline = time.monotonic() + 600  # 10 min max
+                    while time.monotonic() < deadline:
                         if os.fstat(f.fileno()).st_size < f.tell():
                             f.seek(0)
                         line = f.readline()
