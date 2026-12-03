@@ -110,10 +110,10 @@ def on_message(ws, message):
 
             with open(outfile, 'ab') as f:
                 f.write(audio)
-            if status == STATUS_LAST_FRAME:
-                stream_completed = True
         if status == STATUS_LAST_FRAME:
-            print("ws is closed")
+            # Only a successful last frame completes the stream.
+            if code == 0:
+                stream_completed = True
             ws.close()
 
     except Exception as e:
