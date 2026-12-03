@@ -550,7 +550,8 @@ class AgentStreamExecutor:
         Called at safe points (turn start, between tool calls, between LLM
         chunks). Cheap to call: just an Event.is_set() probe.
         """
-        if self.cancel_event is not None and self.cancel_event.is_set():
+        cancel_event = getattr(self, "cancel_event", None)
+        if cancel_event is not None and cancel_event.is_set():
             raise AgentCancelledError("agent cancelled by user")
 
     def _drain_steering(self) -> List[str]:
@@ -2153,6 +2154,9 @@ class AgentStreamExecutor:
             raise
 
         except Exception as e:
+            # A run the user stopped winds down as cancelled rather than
+            # retrying, falling back or failing on whatever error came last.
+            self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
 
@@ -2287,7 +2291,12 @@ class AgentStreamExecutor:
                 
                 logger.warning(f"⚠️ LLM API error (attempt {retry_count + 1}/{link_retries}): {e}")
                 logger.info(f"Retrying in {wait_time}s...")
-                time.sleep(wait_time)
+                cancel_event = getattr(self, "cancel_event", None)
+                if cancel_event is not None:
+                    cancel_event.wait(wait_time)
+                else:
+                    time.sleep(wait_time)
+                self._check_cancelled()
                 return self._call_llm_stream(
                     retry_on_empty=retry_on_empty, 
                     retry_count=retry_count + 1,
