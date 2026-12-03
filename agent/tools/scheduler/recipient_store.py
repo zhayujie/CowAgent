@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from common.log import logger
+
 
 class RecipientStore:
     """Remember recipient identities learned from accepted inbound messages.
@@ -48,30 +50,77 @@ class RecipientStore:
 
         return f"{escape(instance_id)}:{escape(receiver)}"
 
-    def _load_unlocked(self) -> Dict[str, dict]:
+    def _load_unlocked(self) -> Optional[Dict[str, dict]]:
+        """Read the directory; ``None`` means "exists but must not be rewritten".
+
+        The distinction matters: ``remember`` writes the whole file back, so a
+        read that came back as an empty dict would be saved as a directory
+        holding a single contact, erasing every other one. ``task_store``
+        guards the same write with ``load_tasks(strict=True)`` and says why:
+        "Strict: saving over a store that failed to load would erase it."
+
+        The two failures are not the same, though. An ``OSError`` is transient
+        -- a rename in flight, a locked file, a full disk -- so the file is left
+        alone and the next message tries again. Content that cannot be parsed,
+        or that has the wrong shape, never becomes readable on its own: leaving
+        it in place froze the directory for good (every inbound message logged
+        the warning, ``get()``/``list()`` returned nothing, and no new contact
+        could be learned until someone edited the file by hand). It is moved
+        aside once so the data stays recoverable, and the store starts fresh.
+        """
         if not self.store_path.exists():
             return {}
         try:
             with self.store_path.open("r", encoding="utf-8") as handle:
                 value = json.load(handle)
-            recipients = value.get("recipients", {})
-            if not isinstance(recipients, dict):
-                return {}
-            # Legacy keys joined unescaped components. Rebuild from the stored
-            # structured identity, so an ambiguous old key never routes a lookup
-            # to another instance. Persist the normalized keys on the next save.
-            normalized = {}
-            for key, entry in recipients.items():
-                if isinstance(entry, dict):
-                    identity = self._normalize(entry)
-                    instance_id = identity.get("instance_id")
-                    receiver = identity.get("receiver")
-                    if isinstance(instance_id, str) and isinstance(receiver, str):
-                        key = self._key(instance_id, receiver)
-                normalized[key] = entry
-            return normalized
-        except (OSError, ValueError, TypeError):
-            return {}
+        except OSError:
+            return None
+        except (ValueError, TypeError):
+            return self._set_aside()
+        # A hand-edited or truncated file can parse into anything; `[]` is the
+        # one that used to raise AttributeError out of `get()` and `list()`.
+        recipients = value.get("recipients", {}) if isinstance(value, dict) else None
+        if not isinstance(recipients, dict):
+            return self._set_aside()
+        # Legacy keys joined unescaped components. Rebuild from the stored
+        # structured identity, so an ambiguous old key never routes a lookup
+        # to another instance. Persist the normalized keys on the next save.
+        normalized = {}
+        for key, entry in recipients.items():
+            if isinstance(entry, dict):
+                identity = self._normalize(entry)
+                instance_id = identity.get("instance_id")
+                receiver = identity.get("receiver")
+                if isinstance(instance_id, str) and isinstance(receiver, str):
+                    key = self._key(instance_id, receiver)
+            normalized[key] = entry
+        return normalized
+
+    def _set_aside(self) -> Optional[Dict[str, dict]]:
+        """Move a file that cannot be parsed out of the way and start empty.
+
+        ``None`` when the move itself fails: a file we could neither read nor
+        rename must not be replaced by a fresh one.
+        """
+        aside = Path(str(self.store_path) + ".unreadable")
+        try:
+            os.replace(self.store_path, aside)
+        except OSError as exc:
+            logger.warning(
+                f"[Scheduler] recipient directory {self.store_path} cannot be "
+                f"parsed and could not be moved aside ({exc}); leaving it untouched"
+            )
+            return None
+        logger.warning(
+            f"[Scheduler] recipient directory {self.store_path} cannot be parsed; "
+            f"moved it to {aside} and started a fresh one"
+        )
+        return {}
+
+    def _load_for_read(self) -> Dict[str, dict]:
+        """The directory as a caller that cannot rewrite it should see it."""
+        store = self._load_unlocked()
+        return {} if store is None else store
 
     def _save_unlocked(self, recipients: Dict[str, dict]) -> None:
         payload = {"version": 1, "recipients": recipients}
@@ -123,6 +172,18 @@ class RecipientStore:
         }
         with self._lock:
             recipients = self._load_unlocked()
+            if recipients is None:
+                # Every inbound message calls this. Falling back to an empty
+                # directory here would write a one-entry file over whatever the
+                # existing one holds (a locked file mid-replace, or a partially
+                # written one after a crash is enough). A contact that was not
+                # recorded is re-added by that channel's next message; a
+                # directory that was erased is not recoverable.
+                logger.warning(
+                    f"[Scheduler] recipient directory could not be read, not "
+                    f"overwriting: {self.store_path}"
+                )
+                return dict(entry)
             key = self._key(instance_id, receiver)
             previous = recipients.get(key)
             if previous:
@@ -154,12 +215,12 @@ class RecipientStore:
         """
         instance_id = str(instance_id or "").strip()
         with self._lock:
-            entry = self._load_unlocked().get(self._key(instance_id, receiver))
+            entry = self._load_for_read().get(self._key(instance_id, receiver))
         return self._normalize(entry) if entry else None
 
     def list(self) -> List[dict]:
         with self._lock:
-            entries = [self._normalize(item) for item in self._load_unlocked().values()]
+            entries = [self._normalize(item) for item in self._load_for_read().values()]
         return sorted(
             entries,
             key=lambda item: (item["channel_type"], item["name"], item["receiver"]),
