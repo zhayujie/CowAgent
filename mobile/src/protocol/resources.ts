@@ -669,7 +669,7 @@ export interface TaskRun {
   background_task_exists?: boolean;
 }
 
-export type BoardStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled';
+export type BoardStatus = 'queued' | 'running' | 'stopping' | 'waiting' | 'done' | 'failed' | 'cancelled';
 export type BoardSource = 'manual' | 'chat' | 'schedule';
 
 /** Where a background task reports, as the server words it. */
@@ -708,6 +708,8 @@ export interface BoardTask {
   model?: string;
   provider?: string;
   result_preview?: string;
+  /** On a waiting task: an approval is open. False means the user stopped its reply. */
+  awaiting_approval?: boolean;
   /** Only `GET /api/tasks/<id>` carries these. */
   result?: string;
   pending_display?: string;

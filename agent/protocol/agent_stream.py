@@ -445,6 +445,9 @@ class AgentStreamExecutor:
     4. Repeat until no more tool calls
     """
 
+    # Set per run in __init__; the default covers executors built without it.
+    cancel_event = None
+
     def __init__(
             self,
             agent,  # Agent instance
@@ -2185,6 +2188,9 @@ class AgentStreamExecutor:
             raise
 
         except Exception as e:
+            # A run the user stopped winds down as cancelled rather than
+            # retrying, falling back or failing on whatever error came last.
+            self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
 
@@ -2319,7 +2325,11 @@ class AgentStreamExecutor:
                 
                 logger.warning(f"⚠️ LLM API error (attempt {retry_count + 1}/{link_retries}): {e}")
                 logger.info(f"Retrying in {wait_time}s...")
-                time.sleep(wait_time)
+                if self.cancel_event is not None:
+                    self.cancel_event.wait(wait_time)
+                else:
+                    time.sleep(wait_time)
+                self._check_cancelled()
                 return self._call_llm_stream(
                     retry_on_empty=retry_on_empty, 
                     retry_count=retry_count + 1,
