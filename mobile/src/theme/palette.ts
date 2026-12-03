@@ -40,7 +40,6 @@ export interface Palette {
   /** A code block's title strip, a step deeper than its body as on the web console. */
   codeHeadBg: string;
   codeLine: string;
-  inlineCodeBg: string;
   inlineCodeText: string;
   /** Tints for artifact kinds: [background, foreground]. */
   kind: Record<'web' | 'doc' | 'image' | 'media' | 'other', [string, string]>;
@@ -74,8 +73,7 @@ export const dark: Palette = {
   codeBg: '#1E1E22',
   codeHeadBg: '#151518',
   codeLine: 'rgba(255,255,255,0.12)',
-  inlineCodeBg: 'rgba(53,168,91,0.16)',
-  inlineCodeText: '#7DD69A',
+  inlineCodeText: '#5CC97F',
   kind: {
     web: ['rgba(76,141,255,0.12)', '#82AEFF'],
     doc: ['rgba(53,168,91,0.13)', '#5CC97F'],
@@ -113,8 +111,7 @@ export const light: Palette = {
   codeBg: '#F7F8FA',
   codeHeadBg: '#EEF0F3',
   codeLine: 'rgba(15,15,20,0.10)',
-  inlineCodeBg: 'rgba(53,168,91,0.10)',
-  inlineCodeText: '#1C6B3B',
+  inlineCodeText: '#228547',
   kind: {
     web: ['rgba(59,118,230,0.10)', '#2F6BD8'],
     doc: ['rgba(53,168,91,0.10)', '#228547'],

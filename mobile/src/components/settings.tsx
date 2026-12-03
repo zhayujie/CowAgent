@@ -99,6 +99,7 @@ export function TileButtons({
 /** One line of a settings list: title, optional detail below, value and chevron on the right. */
 export function SettingRow({
   icon,
+  leading,
   title,
   detail,
   fullDetail,
@@ -113,6 +114,8 @@ export function SettingRow({
   last,
 }: {
   icon?: IconDefinition;
+  /** Drawn in place of `icon`, e.g. an avatar; 30pt square lines up with the icon tiles in a card. */
+  leading?: ReactNode;
   title: string;
   detail?: string;
   /** Show the whole detail instead of cutting it at two lines. */
@@ -134,11 +137,12 @@ export function SettingRow({
   const inCard = useContext(InCard);
   const head = (
     <>
-      {icon && (
-        <View style={inCard ? styles.rowTile : styles.rowIcon}>
-          <Icon icon={icon} size={inCard ? 13 : 15} color={inCard ? t.t1 : t.t2} />
-        </View>
-      )}
+      {leading ??
+        (icon && (
+          <View style={inCard ? styles.rowTile : styles.rowIcon}>
+            <Icon icon={icon} size={inCard ? 13 : 15} color={inCard ? t.t1 : t.t2} />
+          </View>
+        ))}
       <View style={styles.rowText}>
         <Text style={[styles.rowTitle, dim && styles.dim, mono && !value && styles.mono]} numberOfLines={1}>
           {title}
@@ -472,6 +476,8 @@ export interface Choice<K extends string> {
   label: string;
   desc?: string;
   icon?: IconDefinition;
+  /** Drawn in place of `icon`, e.g. an avatar; about 34pt square to line up with icons. */
+  leading?: ReactNode;
 }
 
 export function ChoiceSheet<K extends string>({
@@ -505,11 +511,12 @@ export function ChoiceSheet<K extends string>({
               accessibilityState={{selected: active}}
               onPress={() => onSelect(o.key)}
               style={({pressed}) => [styles.choice, pressed && styles.rowPressed]}>
-              {o.icon && (
-                <View style={[styles.choiceIcon, active && styles.choiceIconActive]}>
-                  <Icon icon={o.icon} size={13} color={active ? t.accent : t.t2} />
-                </View>
-              )}
+              {o.leading ??
+                (o.icon && (
+                  <View style={[styles.choiceIcon, active && styles.choiceIconActive]}>
+                    <Icon icon={o.icon} size={13} color={active ? t.accent : t.t2} />
+                  </View>
+                ))}
               <View style={styles.rowText}>
                 <Text style={styles.choiceName}>{o.label}</Text>
                 {!!o.desc && <Text style={styles.choiceDesc}>{o.desc}</Text>}

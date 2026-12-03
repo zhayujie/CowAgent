@@ -330,6 +330,13 @@ export async function updateAgent(agentId: string, patch: AgentPatch, revision?:
   });
 }
 
+/** Removes the Agent for good: its workspace and conversations go with it. */
+export async function deleteAgent(agentId: string, revision?: string) {
+  return http.request<{revision?: string}>('/api/agents', {
+    body: {action: 'delete', id: agentId, revision},
+  });
+}
+
 /** Symlink vs own knowledge directory; not a roster revision edit. */
 export async function setAgentKnowledgeMode(agentId: string, mode: 'shared' | 'own') {
   return http.request<{status?: string}>('/api/agents', {
