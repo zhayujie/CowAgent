@@ -797,17 +797,18 @@ class KnowledgeService:
         # utf-8-sig: the same BOM that would hide the H1 in _extract_title
         # would otherwise stay in the editor body and break heading render.
         with open(full_path, "r", encoding="utf-8-sig") as f:
+            # The editor's save baseline must describe the same revision it displays.
+            snapshot = os.fstat(f.fileno())
             content = f.read()
-        stat = full_path.stat()
         return {
             "content": content,
             "path": rel_path,
-            "mtime": stat.st_mtime,
+            "mtime": snapshot.st_mtime,
             # index.md is regenerated from the tree and log.md is the Agent's
             # own journal, so neither is offered for editing. The size bound is
             # the one update_document would enforce on the way back in.
             "editable": (rel_path not in self.PROTECTED_FILES
-                         and stat.st_size <= MAX_TEXT_BYTES),
+                         and snapshot.st_size <= MAX_TEXT_BYTES),
         }
 
     # ------------------------------------------------------------------
