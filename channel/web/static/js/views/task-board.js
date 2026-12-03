@@ -28,6 +28,7 @@ let boardCounts = {};
 let boardApprovals = [];
 let boardSettings = null;
 let boardLoading = false;
+let boardLoaded = false;
 let boardRefreshTimer = null;
 
 function setTaskFeatureEnabled(enabled) {
@@ -93,12 +94,20 @@ function boardFetchJSON(url, options) {
 function loadTaskBoard() {
     if (!taskFeatureEnabled || boardLoading) return;
     boardLoading = true;
-    const rosterReady = agentCatalog.length ? Promise.resolve() : loadAgentCatalog();
-    rosterReady.then(() => Promise.all([
+    const lanes = document.getElementById('board-lanes');
+    if (lanes && !boardLoaded) {
+        lanes.classList.add('is-loading');
+        lanes.innerHTML = `<div class="board-loading"><i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_loading'))}</div>`;
+    }
+    Promise.all([
         boardFetchJSON('/api/tasks?agent_id=&limit=300'),
         boardFetchJSON('/api/approvals?status=pending&agent_id='),
         boardSettings ? Promise.resolve({ settings: boardSettings }) : boardFetchJSON('/api/tasks/settings?agent_id=').catch(() => ({ settings: null })),
-    ])).then(([taskData, apprData, settingsData]) => {
+        // Cards fall back to the default face without the roster.
+        agentCatalog.length ? Promise.resolve() : loadAgentCatalog().catch(() => {}),
+    ]).then(([taskData, apprData, settingsData]) => {
+        boardLoaded = true;
+        if (lanes) lanes.classList.remove('is-loading');
         boardTasks = taskData.tasks || [];
         boardCounts = taskData.counts || {};
         boardApprovals = apprData.approvals || [];
@@ -107,9 +116,8 @@ function loadTaskBoard() {
         renderTaskBoard();
         if (typeof renderApprovalInbox === 'function') renderApprovalInbox(boardApprovals);
     }).catch(() => {
-        const lanes = document.getElementById('board-lanes');
-        if (lanes && !lanes.children.length) {
-            lanes.innerHTML = `<div class="board-lane-empty">${escapeHtml(t('board_load_failed'))}</div>`;
+        if (lanes && !boardLoaded) {
+            lanes.innerHTML = `<div class="board-loading">${escapeHtml(t('board_load_failed'))}</div>`;
         }
     }).finally(() => {
         boardLoading = false;

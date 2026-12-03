@@ -92,6 +92,14 @@
     text-align: center;
 }
 .dark .board-lane-empty { border-color: rgba(255, 255, 255, 0.07); color: rgb(var(--cw-slate-600)); }
+/* Before the first load the lanes hold one notice, centred on what shows. */
+.board-lanes.is-loading { display: flex; justify-content: center; align-items: flex-start; }
+.board-loading {
+    display: flex; align-items: center; gap: 8px;
+    padding: 96px 0;
+    font-size: 13px;
+    color: rgb(var(--cw-slate-400));
+}
 .board-lane-more {
     flex-shrink: 0;
     display: inline-flex;
