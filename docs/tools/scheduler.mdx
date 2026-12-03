@@ -41,7 +41,7 @@ Create and manage scheduled tasks with natural language:
 In the Web console or the Desktop app, open **Tasks → Scheduled** and click
 **New scheduled task**. The channel defaults to **Console only**: nothing is
 sent to a chat platform; the result shows up in the run history, and agent
-tasks land on the task board when background tasks are on. With **Task
+tasks also land on the task board. With **Task
 notifications** on in settings, a system notification pops up when a run
 finishes, and clicking it opens the result. In
 multi-agent mode you can also pick which agent runs the task. Pick a channel
@@ -69,7 +69,7 @@ Colours show the status:
 | Status | Meaning |
 | --- | --- |
 | Scheduled | Not yet due |
-| Running / Waiting / Done / Failed | What actually ran. A run handed to a background task (with the task board on) opens that task's page on the board, otherwise the run's details; cards in the run history do the same |
+| Running / Waiting / Done / Failed | What actually ran. A run handed to a background task opens that task's page on the board, otherwise the run's details; cards in the run history do the same |
 | Skipped | The previous run was still going, so this one did not start |
 | Missed | The service was not running then. It is not run afterwards on its own; open it and click **Run now** to make it up |
 
@@ -122,9 +122,8 @@ Scheduled tasks run inside an isolated session (so internal planning and tool ca
 
 Every run starts with a clean context: it sees neither the conversation that
 created the task nor earlier runs, only the task description (long-term memory
-and workspace files are available as usual). With the task board on, each run
-is a task of its own on the board, and a follow-up on its page affects only
-that run.
+and workspace files are available as usual). An agent task's run is a task of
+its own on the board, and a follow-up on its page affects only that run.
 
 So write the description in full: the file paths, accounts and output format
 it needs, and any requirement mentioned in the conversation. For anything

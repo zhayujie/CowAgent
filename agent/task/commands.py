@@ -4,7 +4,7 @@ typed out or sent quoting the approval's card.
 Any other reply, including one quoting a task's notice, goes to the agent,
 which acts on the task with the ``task`` tool.
 
-Checked only when tasks are on. A decision counts only for approvals whose
+A decision counts only for approvals whose
 notices were sent to the same conversation, so one chat cannot act on
 another's.
 """
@@ -18,7 +18,6 @@ from common import i18n
 from common.log import logger
 
 from agent.task import store as st
-from agent.task.settings import is_enabled
 
 _APPROVE_RE = re.compile(
     r"^(通过|批准|同意|approve)\s*#?(\d+)?(?:\s*(?:选项?|option)\s*(\d+))?\s*$", re.IGNORECASE)
@@ -94,8 +93,6 @@ def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "") ->
     """Handle a decision reply; return the confirmation to send, or None to let
     the message through to the agent as usual. ``quoted`` is the text of the
     message the reply quotes, if any: quoting a card stands in for its number."""
-    if not is_enabled():
-        return None
     quoted = (quoted or "").strip()
     quoted_id = quoted_approval(quoted)
     parsed = parse(own_text(text, quoted), quoted=quoted_id is not None)

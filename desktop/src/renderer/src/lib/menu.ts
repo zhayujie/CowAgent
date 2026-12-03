@@ -63,8 +63,8 @@ export const MENU_BUILTINS: Record<string, { path: string; labelKey: string; ico
 // The document is shared with the web console, so it keeps every page the
 // console has, footer ones included.
 export const MENU_DEFAULT: { id: string; views: string[] }[] = [
-  { id: 'chat', views: ['chat', 'artifacts'] },
-  { id: 'manage', views: ['agents', 'knowledge', 'memory', 'skills', 'channels', 'tasks', 'config'] },
+  { id: 'chat', views: ['chat', 'tasks', 'artifacts'] },
+  { id: 'manage', views: ['agents', 'knowledge', 'memory', 'skills', 'channels', 'config'] },
   { id: 'monitor', views: ['logs'] },
 ]
 

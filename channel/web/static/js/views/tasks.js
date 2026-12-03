@@ -46,6 +46,8 @@ function switchTasksTab(tab) {
     if (addBtn) addBtn.classList.toggle('hidden', !isTasks);
     const boardAdd = document.getElementById('board-add-btn');
     if (boardAdd) boardAdd.classList.toggle('hidden', !isBoard);
+    const boardSettingsBtn = document.getElementById('board-settings-btn');
+    if (boardSettingsBtn) boardSettingsBtn.classList.toggle('hidden', !isBoard);
     syncTasksContainerWidth();
     const subtitle = document.getElementById('tasks-subtitle');
     if (subtitle) subtitle.textContent = t(isBoard ? 'board_desc' : (isTasks ? 'tasks_desc' : 'records_desc'));

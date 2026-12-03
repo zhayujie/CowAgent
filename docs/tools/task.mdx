@@ -5,19 +5,22 @@ description: "Hand work to an agent in the background and follow it on a board. 
 
 Background tasks free the agent from working step by step inside a conversation. Once the goal is clear it works on its own in the background, while you keep chatting about something else or close the page, and it tells you when it is done or needs a decision. Each task can have **approval points**: write in one sentence where it should check with you, and the agent stops there to ask.
 
-<Note>
-This feature is in Beta and off by default. While it is off, no board or inbox is shown and scheduled tasks run exactly as before, so existing setups are unaffected.
-</Note>
+## Settings
 
-## Turning it on
+The board, tasks added on it and scheduled runs handed to it need nothing turned on. The settings button at the right end of the tabs under Tasks → Board adjusts two things, applied as soon as they are saved:
 
-Add this to `config.json` and restart (for now it can only be turned on and tuned in the config file):
+| Setting | Default | Description |
+| --- | --- | --- |
+| Create tasks from chat (`chat_create`) | on | Off, conversations can no longer create background tasks but can still check, follow up and stop existing ones; tasks added on the board and scheduled runs are unaffected |
+| Tasks running at once (`max_concurrency`) | `5` | Background tasks that run at the same time (1–99); the rest wait in the queue. Scheduled tasks don't count |
+
+Both can also be set in `config.json`, along with one setting that lives only there:
 
 ```json
 {
   "task": {
-    "enabled": true,
-    "max_concurrency": 2,
+    "chat_create": true,
+    "max_concurrency": 5,
     "notify_webhook": ""
   }
 }
@@ -25,8 +28,6 @@ Add this to `config.json` and restart (for now it can only be turned on and tune
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `enabled` | `false` | Master switch. When on, the board, approvals and the `task` tool in conversations all take effect; while off, the console and conversations stay exactly as they are and no task data is created |
-| `max_concurrency` | `2` | Background tasks that run at the same time (1–10); the rest wait in the queue. Scheduled tasks don't count |
 | `notify_webhook` | empty | Optional. A JSON notice is POSTed here when something awaits approval, or a task finishes or fails |
 
 ## Creating tasks
@@ -34,7 +35,7 @@ Add this to `config.json` and restart (for now it can only be turned on and tune
 There are three ways in:
 
 - **From the board**: click **New task** under Tasks → Board and describe the work. You can pick the agent, the model, the chat to notify, and the approval points (see below).
-- **From a schedule**: while the feature is on, scheduled tasks of the "Agent task" type run as background tasks when they fire and appear on the board. They start on time without taking a concurrency slot, and results still go to the receiver the schedule is configured with, images and files included. A firing is skipped while the previous run of the same schedule is still going. If the task says to check with you before a step, the run asks for approval there too.
+- **From a schedule**: scheduled tasks of the "Agent task" type run as background tasks when they fire and appear on the board. They start on time without taking a concurrency slot, and results still go to the receiver the schedule is configured with, images and files included. A firing is skipped while the previous run of the same schedule is still going. If the task says to check with you before a step, the run asks for approval there too.
 - **From a conversation**: say so explicitly, e.g. "do this in the background" or "let me know when it's done". The agent creates the task with the `task` tool, replies right away and leaves the conversation free. It only does this when you ask; ordinary requests are still handled in the conversation. You can add "show me the PR list before merging", "ask me before pushing", "send the result to the Feishu product group" or "run it on claude-sonnet-5" and the agent sets the task's approval points, target and model that way. The first few times, the reply adds a hint: reply "do it now" if you didn't need it in the background, and the agent stops the task and does the work in the chat.
 
 ## Splitting a task
@@ -63,7 +64,7 @@ The agent does not redo a task's work in the chat or create a second task for th
 
 ## The board
 
-The Tasks page gains a **Board** tab with five columns:
+The **Board** tab of the Tasks page has five columns:
 
 | Column | Meaning |
 | --- | --- |
@@ -71,7 +72,7 @@ The Tasks page gains a **Board** tab with five columns:
 | Running | In progress, with the time spent so far |
 | Needs you | Waiting for you to approve an action |
 | Done | The result can be read and copied on the task page |
-| Failed / stopped | Shows why it failed; run it again with one click. A run that uses up the step limit (`agent_max_steps`) before finishing counts as failed too; the reason includes where it stopped, and adding instructions carries it on |
+| Failed / stopped | Shows why it failed; run it again with one click. A run that uses up the step limit (`agent_max_steps`) before finishing counts as failed too; where it stopped is its last reply, adding instructions carries it on, and a link under the reason opens the Max Steps setting |
 
 Click a card to open the task's page (at `/task/<id>`, so it can be bookmarked or shared with others using the same console). It reads like a ticket:
 

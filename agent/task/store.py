@@ -4,7 +4,6 @@ One database for the whole instance (``system/tasks.db``), each row tagged
 with the Agent it runs as, like the scheduler's single task file. Schema
 changes are limited to adding columns and plain indexes; de-duplication is
 done in code inside the same write transaction, never with table constraints.
-The file only exists once the feature is on (see ``settings.is_enabled``).
 """
 
 from __future__ import annotations
@@ -29,6 +28,9 @@ CANCELLED = "cancelled"
 TASK_STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, CANCELLED)
 ACTIVE_STATUSES = (QUEUED, RUNNING, WAITING)
 FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
+
+# ``error_kind`` of a run that used up the per-run step limit (``agent_max_steps``)
+ERROR_STEP_LIMIT = "step_limit"
 
 # Where a task came from
 SOURCE_MANUAL = "manual"
@@ -134,6 +136,9 @@ _ADDED_COLUMNS: tuple = (
     # The model the task asked to run on; empty means its Agent's own.
     ("tasks", "model", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "provider", "TEXT NOT NULL DEFAULT ''"),
+    # Why the last run failed when the console can point somewhere about it
+    # (ERROR_STEP_LIMIT); empty otherwise.
+    ("tasks", "error_kind", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Indexes on added columns, created once the columns exist.
@@ -145,8 +150,8 @@ _ADDED_INDEXES: tuple = (
 _TASK_FIELDS = (
     "agent_id", "title", "prompt", "status", "source", "schedule_id",
     "origin", "session_id", "checkpoints", "notify_level", "pending_input",
-    "pending_display", "result", "error", "run_count", "created_at", "updated_at", "started_at",
-    "finished_at",
+    "pending_display", "result", "error", "error_kind", "run_count", "created_at", "updated_at",
+    "started_at", "finished_at",
 )
 
 

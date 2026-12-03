@@ -64,11 +64,6 @@ class RequestApprovalTool(BaseTool):
     def __init__(self, config: dict = None):
         self.config = config or {}
 
-    def is_available(self) -> bool:
-        from agent.task.settings import is_enabled
-
-        return is_enabled()
-
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         from agent.task import store as st
         from agent.task.approval import _task_id_of, checkpoint_message

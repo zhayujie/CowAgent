@@ -180,13 +180,9 @@ def test_runs_only_point_at_board_tasks_that_still_exist(tmp_path):
     gone = board.create_task("gone", "p", source=st.SOURCE_SCHEDULE)
     board.delete_task(gone["id"])
     runs = [{"background_task_id": kept["id"]}, {"background_task_id": gone["id"]}, {"background_task_id": None}]
-    with patch.object(st, "_store", board), patch("agent.task.settings.is_enabled", return_value=True):
+    with patch.object(st, "_store", board):
         _mark_board_tasks(runs)
     assert [r["background_task_exists"] for r in runs] == [True, False, False]
-
-    with patch.object(st, "_store", board), patch("agent.task.settings.is_enabled", return_value=False):
-        _mark_board_tasks(runs)
-    assert [r["background_task_exists"] for r in runs] == [False, False, False]
 
 
 def _execution(sid, at, status="done"):

@@ -308,15 +308,18 @@ def _cut_off_message(cause: str, tool_name: Optional[str]) -> str:
     return message
 
 
-def build_tools_schema(tools: list) -> list:
+def build_tools_schema(tools: list, agent=None) -> list:
     """Build the tool definitions handed to the LLM.
 
     Prefer get_json_schema() when it yields real properties (lets tools augment
     schema at runtime), otherwise fall back to the static `tool.params` (MCP
-    tools rely on this).
+    tools rely on this). With ``agent``, each tool is bound to it first, so a
+    tool that describes itself per run sees the run before it is ever called.
     """
     tools_schema = []
     for tool in tools or []:
+        if agent is not None:
+            tool.context = agent
         if tool.name == "bash" and callable(getattr(tool, "refresh_runtime_config", None)):
             tool.refresh_runtime_config()
         input_schema = tool.params
@@ -1912,7 +1915,7 @@ class AgentStreamExecutor:
         # has no tools at all, which is what LLMRequest expects.
         tools_schema = None
         if self.tools:
-            tools_schema = build_tools_schema(self._select_tools_for_injection())
+            tools_schema = build_tools_schema(self._select_tools_for_injection(), agent=self.agent)
 
         # Debug: dump the full system prompt and messages sent to the LLM.
         # Gated behind `debug` config to avoid flooding normal logs.

@@ -24,7 +24,7 @@ from common import i18n
 from common.log import logger
 
 from agent.task import store as st
-from agent.task.settings import is_enabled, task_settings
+from agent.task.settings import task_settings
 
 ORIGIN_CONTEXT_LIMIT = 1500
 RESULT_MEMORY_LIMIT = 4000
@@ -100,15 +100,14 @@ class TaskRunner:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                if is_enabled():
-                    store = st.get_task_store()
-                    for task in store.claim_next(_SCHEDULED_BATCH, scheduled=True):
-                        self._launch(task)
-                    with self._lock:
-                        busy = len(self._active) - len(self._scheduled)
-                    free = task_settings()["max_concurrency"] - busy
-                    for task in store.claim_next(free, scheduled=False):
-                        self._launch(task)
+                store = st.get_task_store()
+                for task in store.claim_next(_SCHEDULED_BATCH, scheduled=True):
+                    self._launch(task)
+                with self._lock:
+                    busy = len(self._active) - len(self._scheduled)
+                free = task_settings()["max_concurrency"] - busy
+                for task in store.claim_next(free, scheduled=False):
+                    self._launch(task)
             except Exception as e:
                 logger.error(f"[Task] Dispatcher error: {e}")
             self._wake.wait(_POLL_SECONDS)
@@ -173,22 +172,22 @@ class TaskRunner:
         if step_limit:
             # A run cut off by the step limit has not done its work; the user
             # decides whether it goes on (a reply to the failure carries it on).
+            # Where it stopped is the run's last reply, kept as its result.
             self._fail(task_id, i18n.t(
-                f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。"
-                f"\n\n停下时的进展：\n{content}",
-                f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on."
-                f"\n\nWhere it stopped:\n{content}",
-            ))
+                f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。",
+                f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on.",
+            ), kind=st.ERROR_STEP_LIMIT, result=content)
             return
         if store.update_task(task_id, expect_status=[st.RUNNING], status=st.DONE,
-                             result=content, error="", finished_at=time.time()):
+                             result=content, error="", error_kind="", finished_at=time.time()):
             logger.info(f"[Task] #{task_id} done")
             deliver_result(store.get_task(task_id), reply=reply)
 
-    def _fail(self, task_id: int, error: str) -> None:
+    def _fail(self, task_id: int, error: str, kind: str = "", result: Optional[str] = None) -> None:
         store = st.get_task_store()
+        extra = {} if result is None else {"result": result}
         if store.update_task(task_id, expect_status=[st.RUNNING], status=st.FAILED,
-                             error=error[:2000], finished_at=time.time()):
+                             error=error[:2000], error_kind=kind, finished_at=time.time(), **extra):
             store.expire_for_task(task_id)
             task = store.get_task(task_id)
             if task and task.get("source") == st.SOURCE_SCHEDULE:
@@ -656,7 +655,7 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     origin["follow_up"] = True
     store.append_pending_input(task_id, message)
     if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", finished_at=0, origin=origin):
+                             error="", error_kind="", finished_at=0, origin=origin):
         return None
     wake_runner()
     logger.info(f"[Task] #{task_id} reopened with a follow-up")
@@ -718,7 +717,7 @@ def retry_task(task_id: int) -> bool:
     origin = dict(task.get("origin") or {})
     origin.pop("follow_up", None)
     if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", result="", pending_input="", pending_display="",
+                             error="", error_kind="", result="", pending_input="", pending_display="",
                              run_count=0, finished_at=0, origin=origin):
         return False
     _clear_task_session(task)
@@ -750,10 +749,8 @@ def _clear_task_session(task: dict) -> None:
 
 
 def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "scheduled") -> bool:
-    """Turn one firing of an ``agent_task`` schedule into a task, when tasks
-    are on. Returns False to leave the scheduler on its old path."""
-    if not is_enabled():
-        return False
+    """Turn one firing of an ``agent_task`` schedule into a task. Returns
+    False to leave the scheduler on its old path."""
     from agent.task.origin import origin_from_scheduled_action
 
     action = sched_task.get("action") or {}

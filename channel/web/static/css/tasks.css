@@ -857,6 +857,13 @@
 .dark .bd-box { border-color: rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: rgb(var(--cw-slate-100)); }
 .bd-box.is-error { border-color: #FECACA; background: #FEF2F2; color: #DC2626; white-space: pre-wrap; }
 .dark .bd-box.is-error { border-color: rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); color: #FCA5A5; }
+.td-error-action {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+    font-size: 12.5px; font-weight: 500; color: rgb(var(--cw-primary-600));
+}
+.td-error-action:hover { text-decoration: underline; }
+.td-error-action i { font-size: 11px; }
+.dark .td-error-action { color: rgb(var(--cw-primary-400)); }
 .bd-head-btn {
     display: inline-flex;
     align-items: center;

@@ -26,6 +26,24 @@ let capabilityCustomModelMemory = {};
 // Keyed by capabilityId -> provider id active before the current switch.
 let capabilityLastProviderId = {};
 
+// Open the settings page at one field: its whole card scrolled into view (so
+// the heading shows, not just the field), then the field focused and
+// briefly highlighted.
+function openConfigField(cardId, fieldId) {
+    if (typeof navigateTo === 'function') navigateTo('config');
+    setTimeout(() => {
+        const card = document.getElementById(cardId);
+        const el = document.getElementById(fieldId);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (el) {
+            el.focus({ preventScroll: true });
+            el.classList.add('cfg-field-highlight');
+            setTimeout(() => el.classList.remove('cfg-field-highlight'), 2000);
+        }
+    }, 250);
+}
+
 // --- Custom dropdown helper ---
 function initDropdown(el, options, selectedValue, onChange, opts) {
     // opts.placeholder: when set AND selectedValue is empty, render that text

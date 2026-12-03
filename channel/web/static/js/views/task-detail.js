@@ -330,8 +330,13 @@ function renderBoardActivityTail(task, streaming) {
     } else if (task.status === 'running' && !streaming) {
         chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_detail_running'))}`));
     } else if (task.status === 'failed') {
+        const reason = task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '';
+        const fix = task.error_kind === 'step_limit'
+            ? `<button type="button" class="td-error-action" onclick="openConfigField('config-agent-card', 'cfg-max-steps')">
+                   <i class="fas fa-sliders"></i>${escapeHtml(t('board_adjust_max_steps'))}</button>`
+            : '';
         chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-circle-xmark', 'is-rejected',
-            escapeHtml(t('task_event_failed')), task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '', task.finished_at || task.updated_at));
+            escapeHtml(t('task_event_failed')), reason + fix, task.finished_at || task.updated_at));
     } else if (task.status === 'cancelled') {
         chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-ban', 'is-expired',
             escapeHtml(t('task_event_cancelled')), '', task.finished_at || task.updated_at));
