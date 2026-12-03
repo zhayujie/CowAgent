@@ -1007,25 +1007,32 @@ class WeixinChannel(ChatChannel):
         # splits their text off before we get here, and doing it again would
         # duplicate the bubble.
         text_content = getattr(reply, "text_content", "") or ""
+        caption_sent = False
         if text_content and reply.type not in (ReplyType.TEXT, ReplyType.IMAGE_URL, ReplyType.IMAGE):
             self._send_text(text_content, receiver, context_token)
+            caption_sent = True
             time.sleep(0.3)
 
         if reply.type == ReplyType.TEXT:
             self._send_text(reply.content, receiver, context_token)
         elif reply.type in (ReplyType.IMAGE_URL, ReplyType.IMAGE):
-            self._send_image(reply.content, receiver, context_token)
+            self._send_image(reply.content, receiver, context_token,
+                             caption_sent=caption_sent)
         elif reply.type == ReplyType.FILE:
             if getattr(reply, "file_type", "") == "video":
-                self._send_video(reply.content, receiver, context_token)
+                self._send_video(reply.content, receiver, context_token,
+                                 caption_sent=caption_sent)
             else:
                 self._send_file(reply.content, receiver, context_token,
-                                file_name=getattr(reply, "file_name", ""))
+                                file_name=getattr(reply, "file_name", ""),
+                                caption_sent=caption_sent)
         elif reply.type in (ReplyType.VIDEO, ReplyType.VIDEO_URL):
-            self._send_video(reply.content, receiver, context_token)
+            self._send_video(reply.content, receiver, context_token,
+                             caption_sent=caption_sent)
         elif reply.type == ReplyType.VOICE:
             # ilink has no outbound voice item; deliver TTS as a file attachment.
-            self._send_file(reply.content, receiver, context_token)
+            self._send_file(reply.content, receiver, context_token,
+                            caption_sent=caption_sent)
         else:
             logger.warning(f"[Weixin] Unsupported reply type: {reply.type}, fallback to text")
             self._send_text(str(reply.content), receiver, context_token)
@@ -1067,6 +1074,36 @@ class WeixinChannel(ChatChannel):
             )
             return False
         return True
+
+    def _raise_if_refused(self, resp, receiver: str, kind: str,
+                          caption_sent: bool = False):
+        """Raise when the platform refused a media bubble.
+
+        ``_check_send_response`` reports a rejection as ``ret``/``errcode`` in an
+        HTTP 200 body, so calling it and dropping the verdict is what tells the
+        scheduler an image, file or video went out when it did not -- and the
+        scheduler deletes a one-time task on that word. A refusal surfaces the
+        same way a rejected text chunk does inside ``_send_text``.
+
+        ``caption_sent`` marks the one case where raising is wrong: the text
+        bubble that accompanies the media has already reached the user, so a
+        retry of ``send()`` -- ``ChatChannel._send`` and the scheduler's
+        ``_deliver_result`` both do that -- would deliver the caption again.
+        #4129/#4130 settled the same trade-off for text chunks: log a partial
+        delivery, raise only when nothing went out.
+        """
+        if self._check_send_response(resp, receiver):
+            return
+        reason = "ret={} errcode={}".format(resp.get("ret"), resp.get("errcode"))
+        if caption_sent:
+            logger.error(
+                f"[Weixin] {kind} refused for receiver={receiver}: {reason}; the "
+                f"caption already went out, so not raising -- a retry would repeat it"
+            )
+            return
+        raise RuntimeError(
+            "[Weixin] {} refused for receiver={}: {}".format(kind, receiver, reason)
+        )
 
     def _send_text(self, text: str, receiver: str, context_token: str):
         """Send ``text`` in chunks, raising when the platform refused all of them.
@@ -1133,7 +1170,8 @@ class WeixinChannel(ChatChannel):
             text = text[cut:].lstrip("\n")
         return chunks
 
-    def _send_image(self, img_path_or_url: str, receiver: str, context_token: str):
+    def _send_image(self, img_path_or_url: str, receiver: str, context_token: str,
+                    caption_sent: bool = False):
         local_path, downloaded = self._resolve_media(img_path_or_url)
         if not local_path:
             self._send_text("[Image send failed: file not found]", receiver, context_token)
@@ -1147,17 +1185,18 @@ class WeixinChannel(ChatChannel):
                 aes_key_b64=result["aes_key_b64"],
                 ciphertext_size=result["ciphertext_size"],
             )
-            self._check_send_response(resp, receiver)
-            logger.info(f"[Weixin] Image sent to {receiver}")
         except Exception as e:
             logger.error(f"[Weixin] Image send failed: {e}")
             self._send_text("[Image send failed]", receiver, context_token)
+            return
         finally:
             if downloaded:
                 remove_download(local_path)
+        self._raise_if_refused(resp, receiver, "image", caption_sent)
+        logger.info(f"[Weixin] Image sent to {receiver}")
 
     def _send_file(self, file_path_or_url: str, receiver: str, context_token: str,
-                   file_name: str = ""):
+                   file_name: str = "", caption_sent: bool = False):
         local_path, downloaded = self._resolve_media(file_path_or_url)
         if not local_path:
             self._send_text("[File send failed: file not found]", receiver, context_token)
@@ -1172,16 +1211,18 @@ class WeixinChannel(ChatChannel):
                 file_name=file_name or os.path.basename(local_path),
                 file_size=result["raw_size"],
             )
-            self._check_send_response(resp, receiver)
-            logger.info(f"[Weixin] File sent to {receiver}")
         except Exception as e:
             logger.error(f"[Weixin] File send failed: {e}")
             self._send_text("[File send failed]", receiver, context_token)
+            return
         finally:
             if downloaded:
                 remove_download(local_path)
+        self._raise_if_refused(resp, receiver, "file", caption_sent)
+        logger.info(f"[Weixin] File sent to {receiver}")
 
-    def _send_video(self, video_path_or_url: str, receiver: str, context_token: str):
+    def _send_video(self, video_path_or_url: str, receiver: str, context_token: str,
+                    caption_sent: bool = False):
         local_path, downloaded = self._resolve_media(video_path_or_url)
         if not local_path:
             self._send_text("[Video send failed: file not found]", receiver, context_token)
@@ -1195,14 +1236,15 @@ class WeixinChannel(ChatChannel):
                 aes_key_b64=result["aes_key_b64"],
                 ciphertext_size=result["ciphertext_size"],
             )
-            self._check_send_response(resp, receiver)
-            logger.info(f"[Weixin] Video sent to {receiver}")
         except Exception as e:
             logger.error(f"[Weixin] Video send failed: {e}")
             self._send_text("[Video send failed]", receiver, context_token)
+            return
         finally:
             if downloaded:
                 remove_download(local_path)
+        self._raise_if_refused(resp, receiver, "video", caption_sent)
+        logger.info(f"[Weixin] Video sent to {receiver}")
 
     @staticmethod
     def _resolve_media_path(path_or_url: str) -> str:
