@@ -1063,16 +1063,11 @@ class SessionCompactContextHandler:
 
 def _link_board_tasks(messages, store) -> None:
     """Give a scheduled run's reply the background task it ran as
-    (``task_id``), while background tasks are on and that task still exists,
-    so the chat can open it."""
+    (``task_id``), while that task still exists, so the chat can open it."""
     run_ids = {m.get("run_id") for m in messages if m.get("role") == "assistant" and m.get("run_id")}
     if not run_ids:
         return
     try:
-        from agent.task.settings import is_enabled
-
-        if not is_enabled():
-            return
         links = {}
         for run_id, run in store.get_runs(run_ids).items():
             task_id = (run.get("extras") or {}).get("background_task_id")
@@ -1100,7 +1095,7 @@ def _add_task_displays(messages) -> None:
 
     Same story as `_add_subagent_displays`; the link is what the chat turns
     into the task card at the end of the reply. Only for tasks that still
-    exist while background tasks are on, so the card never opens nothing.
+    exist, so the card never opens nothing.
     """
     created = []
     for msg in messages:
@@ -1117,10 +1112,6 @@ def _add_task_displays(messages) -> None:
     if not created:
         return
     try:
-        from agent.task.settings import is_enabled
-
-        if not is_enabled():
-            return
         from agent.task.store import get_task_store
         from agent.tools.task.task import created_display
 

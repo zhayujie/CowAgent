@@ -147,39 +147,58 @@ def _shows_create_hint() -> bool:
     return len(made) <= CREATE_HINT_LIMIT
 
 
+def _is_background(context) -> bool:
+    return context is not None and bool(context.get("is_task") or context.get("is_scheduled_task"))
+
+
 class TaskTool(BaseTool):
+    """With chat creation off a conversation still reads and acts on existing
+    tasks; ``create`` just drops out of what the model is shown there."""
+
     name: str = "task"
-    description: str = (_INTRO + _CREATE + _SPLIT.format(limit=MAX_SPLIT_CHILDREN)
-                        + _MANAGE.format(after="create or follow"))
-    params: dict = {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": list(ACTIONS)},
-            "task_id": {
-                "type": "integer",
-                "description": "The task number, e.g. 3 for #3. For get, follow, cancel and delete.",
-            },
-            **_CREATE_PARAMS,
-            "message": {
-                "type": "string",
-                "description": "For follow: the user's instruction for the task, in full.",
-            },
-        },
-        "required": ["action"],
-    }
 
     def __init__(self, config: dict = None):
         self.config = config or {}
 
-    def is_available(self) -> bool:
-        from agent.task.settings import is_enabled
+    def _offers_create(self) -> bool:
+        agent = getattr(self, "context", None)
+        if _is_background(getattr(agent, "_current_context", None)):
+            return True
+        from agent.task.settings import chat_create_enabled
 
-        return is_enabled()
+        return chat_create_enabled()
+
+    @property
+    def description(self) -> str:
+        if self._offers_create():
+            return (_INTRO + _CREATE + _SPLIT.format(limit=MAX_SPLIT_CHILDREN)
+                    + _MANAGE.format(after="create or follow"))
+        return _INTRO + _MANAGE.format(after="follow")
+
+    @property
+    def params(self) -> dict:
+        can_create = self._offers_create()
+        return {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": [a for a in ACTIONS if can_create or a != "create"]},
+                "task_id": {
+                    "type": "integer",
+                    "description": "The task number, e.g. 3 for #3. For get, follow, cancel and delete.",
+                },
+                **(_CREATE_PARAMS if can_create else {}),
+                "message": {
+                    "type": "string",
+                    "description": "For follow: the user's instruction for the task, in full.",
+                },
+            },
+            "required": ["action"],
+        }
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         context = getattr(self.context, "_current_context", None)
         action = str(args.get("action") or "").strip()
-        if context is not None and (context.get("is_task") or context.get("is_scheduled_task")):
+        if _is_background(context):
             if action == "create" and context.get("task_id"):
                 return self._split(args, context)
             return ToolResult.fail("Error: a background run can only split off tasks (create with a key)")
@@ -188,6 +207,11 @@ class TaskTool(BaseTool):
         if action == "list":
             return self._list(context)
         if action == "create":
+            if not self._offers_create():
+                return ToolResult.fail(i18n.t(
+                    "对话中创建后台任务已关闭，请直接在这次回复里完成。",
+                    "Creating background tasks from a conversation is turned off; do the work in this reply.",
+                ))
             return self._create(args, context)
         task = self._own_task(args.get("task_id"), context)
         if isinstance(task, ToolResult):

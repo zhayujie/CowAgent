@@ -249,3 +249,33 @@ def test_queued_follow_up_survives_a_failed_round(store):
     assert store.get_approval(approval["id"])["status"] == st.EXPIRED
     assert [task["id"] for task in store.claim_next(1)] == [task_id]
     assert store.take_pending_input(task_id) == ("include totals", "include totals")
+
+
+def test_a_step_limit_cut_keeps_its_reply_as_the_result(store):
+    """Master keeps where a cut-off run stopped as its result (see _fail)."""
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    with patch.object(runner, "deliver_result") as deliver:
+        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "half done"), step_limit=5)
+    task = store.get_task(task_id)
+    assert task["status"] == st.FAILED and task["error_kind"] == st.ERROR_STEP_LIMIT
+    assert "half done" not in task["error"]
+    assert task["result"] == "half done"
+    deliver.assert_not_called()
+
+
+def test_a_crashed_round_leaves_the_earlier_result_alone(store):
+    """A round that said nothing (result=None) does not wipe the last result."""
+    from agent.task import runner
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    store.update_task(task_id, status=st.QUEUED, run_count=1, result="first draft")
+    store.claim_next(1)
+    runner.TaskRunner()._fail(task_id, "provider unavailable")
+    task = store.get_task(task_id)
+    assert task["status"] == st.FAILED and task["error"] == "provider unavailable"
+    assert task["result"] == "first draft" and task["error_kind"] == ""

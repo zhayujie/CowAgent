@@ -19,6 +19,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import stat
 import uuid
 
@@ -28,6 +29,51 @@ _IN_PLACE_ERRNOS = (errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM)
 def write_text_atomic(path, text: str, encoding: str = "utf-8", newline=None) -> None:
     """``newline`` is passed to ``open``; ``''`` writes ``text`` verbatim."""
     _replace(path, lambda f: f.write(text), encoding, newline)
+
+
+def create_text_exclusive(path, text: str, encoding: str = "utf-8", newline=None) -> None:
+    """Publish a new text file, raising FileExistsError if its name was taken.
+
+    On a POSIX filesystem without hard links, readers can see the exclusive copy
+    in progress. A collision still preserves the existing file.
+    """
+    directory, name = os.path.split(path)
+    staged = os.path.join(directory, f".{name}.{uuid.uuid4().hex[:12]}.tmp")
+    stream = open(staged, "x", encoding=encoding, newline=newline)
+    try:
+        with stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name == "nt":
+            # On Windows rename refuses an existing destination.
+            os.rename(staged, path)
+        else:
+            try:
+                os.link(staged, path)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM):
+                    raise
+                _copy_exclusive(staged, path)
+    finally:
+        _remove_quietly(staged)
+
+
+def _copy_exclusive(staged, path) -> None:
+    """Filesystems without hard links can still claim the destination with O_EXCL."""
+    with open(staged, "rb") as source, open(path, "xb") as dest:
+        try:
+            shutil.copyfileobj(source, dest)
+            dest.flush()
+            os.fsync(dest.fileno())
+        except BaseException:
+            # A later replacement at the same path belongs to its writer.
+            try:
+                if os.path.samestat(os.fstat(dest.fileno()), os.lstat(path)):
+                    os.unlink(path)
+            except FileNotFoundError:
+                pass
+            raise
 
 
 def write_json_atomic(path, data, indent: int = 4, ensure_ascii: bool = False) -> None:

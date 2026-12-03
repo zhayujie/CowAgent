@@ -130,8 +130,6 @@ def test_reply_only_reaches_own_approvals(store):
         assert try_handle("通过 %d" % mine["id"], "feishu", "u1")
         decide.assert_called_once()
         assert try_handle("通过 %d" % mine["id"], "feishu", "u1") is not None
-    with patch("config.conf", return_value=_conf(enabled=False)):
-        assert try_handle("通过 %d" % mine["id"], "feishu", "u1") is None
 
 
 # --- decisions -------------------------------------------------------------------
@@ -237,12 +235,10 @@ def test_changing_the_target_moves_open_approvals(store):
 
 # --- tool and api ------------------------------------------------------------------
 
-def test_task_tool_follows_the_master_switch():
+def test_task_tool_needs_no_switch():
     from agent.tools.task.task import TaskTool
 
-    with patch("config.conf", return_value=_conf(enabled=False)):
-        assert not TaskTool().is_available()
-    with patch("config.conf", return_value=_conf(enabled=True)):
+    with patch("config.conf", return_value={}):
         assert TaskTool().is_available()
 
 
@@ -287,7 +283,10 @@ def test_a_run_cut_off_by_the_step_limit_fails_unless_it_is_waiting(store):
         for task in (cut, asked):
             runner.TaskRunner()._run(store.get_task(task["id"]), "", "tok")
     cut, asked = store.get_task(cut["id"]), store.get_task(asked["id"])
-    assert cut["status"] == st.FAILED and "100" in cut["error"] and "half done" in cut["error"]
+    assert cut["status"] == st.FAILED and "100" in cut["error"]
+    # The reason stays short; where it stopped is the run's reply, kept as the result.
+    assert "half done" not in cut["error"] and cut["result"] == "half done"
+    assert cut["error_kind"] == st.ERROR_STEP_LIMIT
     assert notified.call_count == 1
     assert asked["status"] == st.WAITING
 

@@ -1,11 +1,9 @@
 """The task board's endpoints: /api/tasks/* and /api/approvals/*.
 
 Background tasks (list, create, cancel, retry, delete, reply, update, read),
-where they can report, the approvals they are waiting on, the feature's
-settings (read only; they live in the config file), a light summary the
-console polls for its bell and the unread results its inbox lists, plus the
-/task/<id> page. With ``task.enabled`` off none
-of them exist, exactly as before the feature was added.
+where they can report, the approvals they are waiting on, the settings the
+board edits, a light summary the console polls for its bell and the unread
+results its inbox lists.
 """
 
 import json
@@ -14,7 +12,6 @@ import time
 
 import web
 
-from channel.web.api.pages import ChatHandler
 from channel.web.core._common import _request_agent_id, _require_auth
 from common.log import logger
 
@@ -31,13 +28,6 @@ def _ok(**fields) -> str:
 
 def _error(message: str) -> str:
     return _json({"status": "error", "message": message})
-
-
-def _require_feature() -> None:
-    from agent.task.settings import is_enabled
-
-    if not is_enabled():
-        raise web.notfound()
 
 
 def _body() -> dict:
@@ -121,7 +111,6 @@ def _settings_view() -> dict:
 
 class TasksHandler:
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -147,7 +136,6 @@ class TasksHandler:
             return _error(str(e))
 
     def POST(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -189,7 +177,6 @@ class TaskTargetsHandler:
     two steps."""
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -205,7 +192,6 @@ class TaskModelsHandler:
     """The models a new task can be set to run on."""
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -219,7 +205,6 @@ class TaskModelsHandler:
 
 class TaskSettingsHandler:
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -227,12 +212,40 @@ class TaskSettingsHandler:
         except Exception as e:
             return _error(str(e))
 
+    def POST(self):
+        """What the board edits: whether chat may create tasks and how many run at once."""
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task.runner import wake_runner
+            from agent.task.settings import save_task_settings
+
+            data = _body()
+            updates = {}
+            if "chat_create" in data:
+                if not isinstance(data["chat_create"], bool):
+                    return _error("chat_create must be true or false")
+                updates["chat_create"] = data["chat_create"]
+            if "max_concurrency" in data:
+                value = data["max_concurrency"]
+                if isinstance(value, bool) or not isinstance(value, int):
+                    return _error("max_concurrency must be an integer")
+                updates["max_concurrency"] = value
+            if not updates:
+                return _error("nothing to update")
+            settings = save_task_settings(updates)
+            # A higher limit lets queued tasks start now rather than on the next poll.
+            wake_runner()
+            return _ok(settings=settings)
+        except Exception as e:
+            logger.error(f"[WebChannel] Task settings save error: {e}")
+            return _error(str(e))
+
 
 class TaskSummaryHandler:
     """What the bell needs: the pending count and anything new since ``since``."""
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -281,7 +294,6 @@ class TaskInboxHandler:
     POST marks them all read."""
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -303,7 +315,6 @@ class TaskInboxHandler:
             return _error(str(e))
 
     def POST(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -317,7 +328,6 @@ class TaskInboxHandler:
 
 class TaskDetailHandler:
     def GET(self, task_id):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -344,7 +354,6 @@ class TaskDetailHandler:
 
 class TaskActionHandler:
     def POST(self, task_id, action):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -394,7 +403,6 @@ class TaskActionHandler:
 
 class ApprovalsHandler:
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -417,7 +425,6 @@ class ApprovalsHandler:
 
 class ApprovalDecideHandler:
     def POST(self, approval_id):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -446,11 +453,3 @@ class ApprovalDecideHandler:
         except Exception as e:
             logger.error(f"[WebChannel] Approval decide error: {e}")
             return _error(str(e))
-
-
-class TaskPageHandler(ChatHandler):
-    """The console shell at /task/<id>; absent without the feature."""
-
-    def GET(self):
-        _require_feature()
-        return super().GET()

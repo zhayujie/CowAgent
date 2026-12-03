@@ -15,9 +15,9 @@ const VIEW_META = {
     memory:   { group: 'nav_manage',  page: 'menu_memory' },
     knowledge:{ group: 'nav_manage',  page: 'menu_knowledge' },
     channels: { group: 'nav_manage',  page: 'menu_channels' },
-    tasks:    { group: 'nav_manage',  page: 'menu_tasks' },
+    tasks:    { group: 'nav_chat',    page: 'menu_tasks_all' },
     // One background task, opened from the board.
-    task:     { group: 'nav_manage',  page: 'task_page_crumb', nav: 'tasks' },
+    task:     { group: 'nav_chat',    page: 'task_page_crumb', nav: 'tasks' },
     logs:     { group: 'nav_monitor', page: 'menu_logs' },
     // An artifact or link the user put in the menu; menu.js names it in the breadcrumb.
     custom:   { group: 'nav_chat',    page: 'menu_chat' },

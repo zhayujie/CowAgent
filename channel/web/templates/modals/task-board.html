@@ -113,6 +113,58 @@
         </div>
     </div>
 
+    <!-- Background tasks: the board's settings -->
+    <div id="board-settings-modal-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="p-6">
+                <div class="flex items-center gap-3 mb-5">
+                    <div class="w-10 h-10 rounded-xl bg-primary-50 dark:bg-primary-900/20 flex items-center justify-center flex-shrink-0">
+                        <i class="fas fa-gear text-primary-500"></i>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <h3 class="font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="board_settings_title">任务设置</h3>
+                    </div>
+                    <button class="board-modal-close text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer text-xl leading-none px-1 flex-shrink-0">&times;</button>
+                </div>
+                <div class="space-y-5">
+                    <div class="flex items-center justify-between gap-4">
+                        <label for="board-setting-chat-create" class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400">
+                            <span data-i18n="board_setting_chat_create">通过对话创建任务</span>
+                            <span class="cfg-tip" data-tip-key="board_setting_chat_create_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                        </label>
+                        <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                            <input id="board-setting-chat-create" type="checkbox" class="sr-only peer">
+                            <div class="w-9 h-5 bg-slate-200 dark:bg-slate-700 peer-checked:bg-primary-400 rounded-full
+                                        after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white
+                                        after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"></div>
+                        </label>
+                    </div>
+                    <div class="flex items-center justify-between gap-4">
+                        <label for="board-setting-concurrency" class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400">
+                            <span data-i18n="board_setting_concurrency">同时执行的任务数</span>
+                            <span class="cfg-tip" data-tip-key="board_setting_concurrency_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                        </label>
+                        <input id="board-setting-concurrency" type="number" min="1" max="99" step="1"
+                               class="w-20 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600
+                                      bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100 text-center
+                                      focus:outline-none focus:border-primary-500 transition-colors flex-shrink-0">
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5 rounded-b-2xl">
+                <span id="board-settings-status" class="flex-1 text-xs text-red-500"></span>
+                <button class="board-modal-close px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10
+                               text-slate-600 dark:text-slate-300 text-sm font-medium hover:bg-slate-50 dark:hover:bg-white/5
+                               cursor-pointer transition-colors duration-150" data-i18n="cancel">取消</button>
+                <button id="board-settings-save"
+                        class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium
+                               cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                        data-i18n="save">保存</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Approval: reject with a note -->
     <div id="approval-decide-modal-overlay" class="fixed inset-0 bg-black/50 z-[110] hidden flex items-center justify-center">
         <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl

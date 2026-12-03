@@ -24,7 +24,7 @@ from common import i18n
 from common.log import logger
 
 from agent.task import store as st
-from agent.task.settings import is_enabled, task_settings
+from agent.task.settings import task_settings
 
 ORIGIN_CONTEXT_LIMIT = 1500
 RESULT_MEMORY_LIMIT = 4000
@@ -100,15 +100,14 @@ class TaskRunner:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                if is_enabled():
-                    store = st.get_task_store()
-                    for task in store.claim_next(_SCHEDULED_BATCH, scheduled=True):
-                        self._launch(task)
-                    with self._lock:
-                        busy = len(self._active) - len(self._scheduled)
-                    free = task_settings()["max_concurrency"] - busy
-                    for task in store.claim_next(free, scheduled=False):
-                        self._launch(task)
+                store = st.get_task_store()
+                for task in store.claim_next(_SCHEDULED_BATCH, scheduled=True):
+                    self._launch(task)
+                with self._lock:
+                    busy = len(self._active) - len(self._scheduled)
+                free = task_settings()["max_concurrency"] - busy
+                for task in store.claim_next(free, scheduled=False):
+                    self._launch(task)
             except Exception as e:
                 logger.error(f"[Task] Dispatcher error: {e}")
             self._wake.wait(_POLL_SECONDS)
@@ -156,17 +155,19 @@ class TaskRunner:
             return
         content = _reply_text(reply)
 
-        step_error = ""
+        step_error, kind = "", ""
         if step_limit:
             # A run cut off by the step limit has not done its work; the user
             # decides whether it goes on (a reply to the failure carries it on).
+            # Where it stopped is the run's last reply, kept as its result.
             step_error = i18n.t(
-                f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。"
-                f"\n\n停下时的进展：\n{content}",
-                f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on."
-                f"\n\nWhere it stopped:\n{content}",
+                f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。",
+                f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on.",
             )
-        task = st.get_task_store().complete_round(task_id, content, step_error)
+            kind = st.ERROR_STEP_LIMIT
+        # Settled in the round's own transaction, so a follow-up or approval that
+        # lands while it finishes is seen: queued input goes to the next round.
+        task = st.get_task_store().complete_round(task_id, content, step_error, kind=kind)
         if task is None:
             return  # cancelled or deleted while the round was running
         if task["status"] == st.DONE:
@@ -177,8 +178,11 @@ class TaskRunner:
         elif task["status"] == st.FAILED:
             self._notify_failure(task, step_error)
 
-    def _fail(self, task_id: int, error: str) -> None:
-        task = st.get_task_store().complete_round(task_id, result=None, error=error)
+    def _fail(self, task_id: int, error: str, kind: str = "", result: Optional[str] = None) -> None:
+        # A failed run's approval cards are no longer actionable, so settle it
+        # through complete_round: it expires them, keeps ``result`` (where a
+        # step-limit cut stopped) and records ``error_kind`` in one transaction.
+        task = st.get_task_store().complete_round(task_id, result=result, error=error, kind=kind)
         if task and task["status"] == st.FAILED:
             self._notify_failure(task, error)
 
@@ -636,8 +640,9 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
                 return "steer"
         except Exception as e:
             logger.debug(f"[Task] Steering #{task_id} failed, queueing instead: {e}")
-    # Steering can close just as the task becomes done. Resolve its current
-    # status in the same transaction that records the follow-up.
+    # Steering can close just as the task becomes done, and any other status can
+    # settle meanwhile too. Resolve its current status in the same transaction
+    # that records the follow-up: a task that just finished reopens for it.
     mode = store.append_pending_input(task_id, message, reopen_finished=True)
     if mode == "reopened":
         wake_runner()
@@ -700,7 +705,7 @@ def retry_task(task_id: int) -> bool:
     origin = dict(task.get("origin") or {})
     origin.pop("follow_up", None)
     if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", result="", pending_input="", pending_display="",
+                             error="", error_kind="", result="", pending_input="", pending_display="",
                              run_count=0, finished_at=0, origin=origin):
         return False
     _clear_task_session(task)
@@ -732,10 +737,8 @@ def _clear_task_session(task: dict) -> None:
 
 
 def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "scheduled") -> bool:
-    """Turn one firing of an ``agent_task`` schedule into a task, when tasks
-    are on. Returns False to leave the scheduler on its old path."""
-    if not is_enabled():
-        return False
+    """Turn one firing of an ``agent_task`` schedule into a task. Returns
+    False to leave the scheduler on its old path."""
     from agent.task.origin import origin_from_scheduled_action
 
     action = sched_task.get("action") or {}

@@ -658,10 +658,8 @@ class AgentBridge:
             logger.warning(f"[AgentBridge] Evolution trigger init failed: {e}")
 
         try:
-            from agent.task.settings import is_enabled as task_enabled
-            if task_enabled():
-                from agent.task.runner import ensure_runner
-                ensure_runner(self)
+            from agent.task.runner import ensure_runner
+            ensure_runner(self)
         except Exception as e:
             logger.warning(f"[AgentBridge] Task runner init failed: {e}")
 
