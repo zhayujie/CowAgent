@@ -26,8 +26,10 @@ DONE = "done"
 FAILED = "failed"
 CANCELLED = "cancelled"
 
-TASK_STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, CANCELLED)
-ACTIVE_STATUSES = (QUEUED, RUNNING, WAITING)
+# Asked to stop while running; becomes cancelled once the run has ended.
+STOPPING = "stopping"
+TASK_STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, CANCELLED, STOPPING)
+ACTIVE_STATUSES = (QUEUED, RUNNING, WAITING, STOPPING)
 FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
 
 # Where a task came from
@@ -353,8 +355,9 @@ class TaskStore:
         limit: int = 200,
         source: Optional[str] = None,
         offset: int = 0,
+        schedule_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        where, params = self._task_filter(statuses, agent_id, source)
+        where, params = self._task_filter(statuses, agent_id, source, schedule_id)
         sql = f"SELECT * FROM tasks{where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
         params.extend([max(1, int(limit)), max(0, int(offset))])
         with self._lock:
@@ -508,13 +511,19 @@ class TaskStore:
         return [t for t in (self.get_task(tid) for tid in claimed) if t]
 
     def requeue_interrupted(self) -> int:
-        """Tasks left running by a previous process go back to the queue."""
+        """Tasks left running by a previous process go back to the queue; one
+        it was stopping has stopped with it."""
         with self._lock:
             conn = self._connect()
             try:
+                now = time.time()
                 cur = conn.execute(
                     "UPDATE tasks SET status = ?, updated_at = ? WHERE status = ?",
-                    (QUEUED, time.time(), RUNNING),
+                    (QUEUED, now, RUNNING),
+                )
+                conn.execute(
+                    "UPDATE tasks SET status = ?, updated_at = ?, finished_at = ? WHERE status = ?",
+                    (CANCELLED, now, now, STOPPING),
                 )
                 conn.commit()
                 return cur.rowcount

@@ -143,6 +143,10 @@ class TaskRunner:
             logger.error(f"[Task] #{task_id} crashed: {e}", exc_info=True)
             self._fail(task_id, str(e))
         finally:
+            # However the run ended, a stop asked for while it ran is now done.
+            if store.update_task(task_id, expect_status=[st.STOPPING],
+                                 status=st.CANCELLED, finished_at=time.time()):
+                logger.info(f"[Task] #{task_id} cancelled")
             with self._lock:
                 self._active.pop(task_id, None)
                 self._scheduled.discard(task_id)
@@ -160,6 +164,13 @@ class TaskRunner:
             self._fail(task_id, str(getattr(reply, "content", "") or "no reply"))
             return
         content = _reply_text(reply)
+
+        # The user stopped this reply, not the task: nothing is delivered and
+        # the task waits for them to carry on (reply_to_task requeues it).
+        if getattr(reply, "cancelled", False):
+            store.update_task(task_id, expect_status=[st.RUNNING], status=st.WAITING, result=content)
+            logger.info(f"[Task] #{task_id} reply stopped, waiting for the user")
+            return
 
         # Something decided while this run was going: run again with it.
         if task.get("pending_input") and not store.pending_for_task(task_id):
@@ -613,12 +624,23 @@ def split_task(parent: dict, title: str, prompt: str, dedupe_key: str,
 
 
 def cancel_task(task_id: int) -> bool:
+    """Stop a task. A run in flight here is told to stop and the task shows
+    as stopping until it has (``TaskRunner._run`` then marks it cancelled);
+    one with nothing running is cancelled at once."""
     store = st.get_task_store()
-    if not store.update_task(task_id, expect_status=st.ACTIVE_STATUSES,
+    runner = get_runner()
+    if runner.is_active(task_id) and store.update_task(
+            task_id, expect_status=[st.RUNNING], status=st.STOPPING):
+        store.expire_for_task(task_id)
+        runner.cancel(task_id)
+        logger.info(f"[Task] #{task_id} stopping")
+        return True
+    if not store.update_task(task_id, expect_status=[st.QUEUED, st.RUNNING, st.WAITING],
                              status=st.CANCELLED, finished_at=time.time()):
-        return False
+        task = store.get_task(task_id)
+        return bool(task and task["status"] == st.STOPPING)
     store.expire_for_task(task_id)
-    get_runner().cancel(task_id)
+    runner.cancel(task_id)
     logger.info(f"[Task] #{task_id} cancelled")
     return True
 
@@ -635,6 +657,8 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     if not message or task is None:
         return None
     status = task["status"]
+    if status == st.STOPPING:
+        return None  # it is ending; once stopped, a reply reopens it
     if status == st.RUNNING:
         try:
             from agent.protocol.steer import SteerStatus
@@ -651,6 +675,10 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
         return "queued"
     if status == st.WAITING:
         store.append_pending_input(task_id, message)
+        # Waiting on the user rather than an approval: this carries it on.
+        if not store.pending_for_task(task_id) and store.update_task(
+                task_id, expect_status=[st.WAITING], status=st.QUEUED):
+            wake_runner()
         return "queued"
     origin = dict(task.get("origin") or {})
     origin["follow_up"] = True
@@ -749,6 +777,16 @@ def _clear_task_session(task: dict) -> None:
         logger.debug(f"[Task] Could not clear session of #{task.get('id')}: {e}")
 
 
+def _schedule_busy(store, schedule_id: str) -> bool:
+    """Whether an earlier firing of the schedule is still going. One whose
+    reply the user stopped is not: it waits only on them, in a session of its
+    own, and can be carried on while later firings run."""
+    for prev in store.list_tasks(statuses=st.ACTIVE_STATUSES, schedule_id=schedule_id, limit=50):
+        if prev["status"] != st.WAITING or store.pending_for_task(prev["id"]):
+            return True
+    return False
+
+
 def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "scheduled") -> bool:
     """Turn one firing of an ``agent_task`` schedule into a task, when tasks
     are on. Returns False to leave the scheduler on its old path."""
@@ -762,7 +800,7 @@ def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "sche
         return False
     schedule_id = str(sched_task.get("id") or "")
     store = st.get_task_store()
-    if schedule_id and store.count_tasks(statuses=st.ACTIVE_STATUSES, schedule_id=schedule_id):
+    if schedule_id and _schedule_busy(store, schedule_id):
         # The scheduler never overlapped two runs of one schedule; a firing
         # that lands while the last one is still going is skipped.
         logger.info(f"[Task] Schedule {schedule_id}: previous run still in progress, skipping this firing")

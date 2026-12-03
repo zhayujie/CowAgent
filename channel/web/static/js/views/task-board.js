@@ -9,7 +9,7 @@ var taskFeatureEnabled = localStorage.getItem('cow_task_enabled') === '1';
 
 const BOARD_LANES = [
     { key: 'queued',  statuses: ['queued'],              label: 'board_lane_queued',  dot: 'dot-queued' },
-    { key: 'running', statuses: ['running'],             label: 'board_lane_running', dot: 'dot-running' },
+    { key: 'running', statuses: ['running', 'stopping'], label: 'board_lane_running', dot: 'dot-running' },
     { key: 'waiting', statuses: ['waiting'],             label: 'board_lane_waiting', dot: 'dot-waiting' },
     { key: 'done',    statuses: ['done'],                label: 'board_lane_done',    dot: 'dot-done',   days: 7 },
     { key: 'failed',  statuses: ['failed', 'cancelled'], label: 'board_lane_failed',  dot: 'dot-failed', days: 30 },
@@ -119,7 +119,7 @@ function loadTaskBoard() {
 function scheduleBoardRefresh() {
     clearTimeout(boardRefreshTimer);
     if (typeof currentView === 'undefined' || currentView !== 'tasks' || tasksActiveTab !== 'board') return;
-    const busy = boardTasks.some(task => task.status === 'running' || task.status === 'queued');
+    const busy = boardTasks.some(task => ['running', 'queued', 'stopping'].includes(task.status));
     boardRefreshTimer = setTimeout(() => {
         if (currentView === 'tasks' && tasksActiveTab === 'board' && !document.hidden) loadTaskBoard();
         else scheduleBoardRefresh();
@@ -254,7 +254,7 @@ function boardCardSub(task) {
 function renderBoardCard(task, approvals) {
     const card = document.createElement('article');
     const status = task.status;
-    const active = status === 'queued' || status === 'running' || status === 'waiting';
+    const active = ['queued', 'running', 'waiting', 'stopping'].includes(status);
     card.className = 'board-card'
         + (status === 'running' ? ' is-running' : '')
         + (status === 'cancelled' ? ' is-muted' : '');
@@ -264,7 +264,11 @@ function renderBoardCard(task, approvals) {
     const sub = boardCardSub(task);
 
     let callout = '';
-    if (status === 'waiting') {
+    if (status === 'stopping') {
+        callout = `<div class="board-card-callout is-stopping"><i class="fas fa-spinner fa-spin"></i><span>${escapeHtml(t('board_status_stopping'))}</span></div>`;
+    } else if (status === 'waiting' && !approvals.length) {
+        callout = `<div class="board-card-callout is-wait"><i class="fas fa-hand"></i><span>${escapeHtml(t('board_status_stopped'))}</span></div>`;
+    } else if (status === 'waiting') {
         const what = approvals.map(a => a.label).filter(Boolean).join('、');
         const label = t('board_wait_approval') + (what ? ` · ${what}` : '');
         callout = `<div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${escapeHtml(label)}</span></div>`;
@@ -283,7 +287,7 @@ function renderBoardCard(task, approvals) {
     }
 
     card.innerHTML = `
-        <button class="board-card-action" title="${escapeHtml(t(active ? 'board_cancel_task' : 'board_delete'))}">
+        <button class="board-card-action${status === 'stopping' ? ' hidden' : ''}" title="${escapeHtml(t(active ? 'board_cancel_task' : 'board_delete'))}">
             <i class="fas ${active ? 'fa-xmark' : 'fa-trash-can'}"></i>
         </button>
         <div class="board-card-head">${marker}<div class="board-card-title">${escapeHtml(task.title || '')}</div></div>
@@ -369,7 +373,7 @@ function renderBoardHistoryList() {
     }
     list.innerHTML = '';
     boardHistory.items.forEach(task => {
-        const active = ['queued', 'running', 'waiting'].includes(task.status);
+        const active = ['queued', 'running', 'waiting', 'stopping'].includes(task.status);
         const when = active ? (task.started_at || task.created_at) : (task.finished_at || task.updated_at);
         const took = !active && task.started_at ? boardDuration(task.started_at, task.finished_at || task.updated_at) : '';
         const row = document.createElement('div');
@@ -688,6 +692,7 @@ function boardTaskAction(action, target) {
     const run = () => boardFetchJSON(`/api/tasks/${task.id}/${action}`, { method: 'POST' })
         .then(() => {
             const showing = boardDetailShowing(task.id);
+            if (showing && action === 'cancel') haltBoardDetailStream();
             if (showing && action === 'delete') navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
             else if (showing) refreshBoardDetail(task.id);
             loadTaskBoard();
