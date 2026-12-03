@@ -53,8 +53,9 @@ def test_default_and_saved_models_reach_http_and_keep_chat_thinking(monkeypatch,
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_tool_roundtrip_preserves_thinking_images_and_tool_ids(monkeypatch, transport, stream):
-    monkeypatch.setattr(minimax_bot, "conf", lambda: {})
+@pytest.mark.parametrize("model", [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4])
+def test_tool_roundtrip_preserves_thinking_images_and_tool_ids(monkeypatch, transport, stream, model):
+    monkeypatch.setattr(minimax_bot, "conf", lambda: {"model": model})
     bot = minimax_bot.MinimaxBot()
     sent, replies = transport
     tool_call = {"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"q":"test"}'}}
@@ -70,7 +71,7 @@ def test_tool_roundtrip_preserves_thinking_images_and_tool_ids(monkeypatch, tran
     original = deepcopy(history)
     result = list(bot.call_with_tools(history, tools=tools, stream=stream, reasoning_effort="high"))
     payload = sent[-1][1]
-    assert payload["model"] == const.MINIMAX_M3_1_FLASH
+    assert payload["model"] == model
     assert payload["messages"][0] == image
     assert payload["messages"][1]["reasoning_content"] == "Need a lookup."
     replayed = payload["messages"][1]["tool_calls"][0]
@@ -104,16 +105,18 @@ def test_native_history_keeps_api_fields_and_drops_internal_fields(monkeypatch, 
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-def test_flash_efforts(monkeypatch, transport, effort):
-    monkeypatch.setattr(minimax_bot, "conf", lambda: {})
+@pytest.mark.parametrize("model", [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4])
+def test_adaptive_models_forward_effort(monkeypatch, transport, effort, model):
+    monkeypatch.setattr(minimax_bot, "conf", lambda: {"model": model})
     list(minimax_bot.MinimaxBot().call_with_tools([], thinking={"type": "adaptive"}, reasoning_effort=effort))
     assert transport[0][0][1]["thinking"] == {"type": "adaptive"}
     assert transport[0][0][1]["reasoning_effort"] == effort
 
 
 @pytest.mark.parametrize("kwargs", [{"thinking": {"type": "disabled"}}, {"reasoning_effort": "none"}])
-def test_flash_normalizes_or_drops_incompatible_options(monkeypatch, transport, kwargs):
-    monkeypatch.setattr(minimax_bot, "conf", lambda: {})
+@pytest.mark.parametrize("model", [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4])
+def test_adaptive_models_normalize_or_drop_incompatible_options(monkeypatch, transport, kwargs, model):
+    monkeypatch.setattr(minimax_bot, "conf", lambda: {"model": model})
     list(minimax_bot.MinimaxBot().call_with_tools([], **kwargs))
     payload = transport[0][0][1]
     if "thinking" in kwargs:
@@ -182,15 +185,18 @@ def test_picker_defaults_and_saved_catalog_overrides(monkeypatch):
     from channel.web.core.providers import PROVIDER_MODELS
 
     assert PROVIDER_MODELS["minimax"]["models"] == [
-        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED,
+        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED,
     ]
     assert [m for m in PROVIDER_MODELS["linkai"]["models"] if m.startswith("MiniMax")] == [
         const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7_HIGHSPEED, const.MINIMAX_M2_7,
     ]
     catalog = ModelsHandler._merged_catalog("minimax", catalog_map={}, hidden_map={})
     assert [e["name"] for e in catalog if "text" in e["capabilities"]] == [
-        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED,
+        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED,
     ]
+    m4 = next(entry for entry in catalog if entry["name"] == const.MINIMAX_M4)
+    assert "vision" in m4["capabilities"]
+    assert (m4["context_window"], m4["max_output_tokens"]) == (1000000, 262144)
     assert catalog[0]["context_window"] == 1000000
     assert catalog[0]["max_output_tokens"] == 524288
     saved = {"name": "MiniMax-M2.7", "capabilities": ["text"], "context_window": 12345}
@@ -200,3 +206,24 @@ def test_picker_defaults_and_saved_catalog_overrides(monkeypatch):
     # MODEL_LIST is the explicit #model command validator, not the UI preset list.
     assert const.MINIMAX_M2_7 in const.MODEL_LIST
     assert const.MINIMAX_M3_1_FLASH in const.MODEL_LIST
+    assert const.MINIMAX_M4 in const.MODEL_LIST
+
+
+@pytest.mark.parametrize("saved,expected", [({}, "max"), ({"minimax:minimax-m4": "low"}, "low")])
+def test_m4_uses_its_selected_effort_for_agent_chat_and_vision(monkeypatch, transport, saved, expected):
+    from agent.protocol.agent import resolve_family_spec
+    from models.reasoning_capabilities import get_reasoning_capability, resolve_reasoning_effort
+
+    settings = {"model": const.MINIMAX_M4, "reasoning_effort_by_model": saved, "reasoning_effort": "high"}
+    monkeypatch.setattr(minimax_bot, "conf", lambda: settings)
+    capability = get_reasoning_capability("minimax", const.MINIMAX_M4)
+    assert [opt["value"] for opt in capability["options"]] == ["low", "medium", "high", "xhigh", "max"]
+    assert capability["thinking_only"] and capability["default"] == "max"
+    assert resolve_reasoning_effort("minimax", const.MINIMAX_M4, saved, "high") == expected
+    assert resolve_family_spec(const.MINIMAX_M4) == (1000000, 262144)
+    bot = minimax_bot.MinimaxBot()
+    assert bot.supports_vision
+    list(bot.call_with_tools([{"role": "user", "content": "hello"}]))
+    assert bot.reply("hello", Context(ContextType.TEXT, "hello", {"session_id": "chat"})).content == "ok"
+    assert bot.call_vision("https://example.invalid/image.png", "Describe")["content"] == "ok"
+    assert [body["reasoning_effort"] for _, body in transport[0]] == [expected] * 3
