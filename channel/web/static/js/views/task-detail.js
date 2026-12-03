@@ -274,7 +274,7 @@ function loadBoardTranscript(task, approvals, load) {
         });
         boardDetailRounds = rounds.length;
 
-        let resumeEl = null;
+        let liveEl = null;
         let lastReply = null;
         let lastShownUser = '';
         rounds.forEach((r, ri) => {
@@ -289,7 +289,7 @@ function loadBoardTranscript(task, approvals, load) {
                     const isLast = i === parts.length - 1;
                     const partMsg = msg.run_state && !isLast ? Object.assign({}, part.msg, { run_state: null }) : part.msg;
                     const el = boardAgentItem(partMsg, ts, part.peer, task, rounds.length > 1 ? ri + 1 : 0, `${task.id}:${ri}:${msg.id || msg.created_at}:${i}`);
-                    if (active && msg.run_state === 'running' && isLast && !part.peer) resumeEl = el;
+                    if (msg.run_state === 'running' && isLast && !part.peer) liveEl = el;
                     if (!part.peer) lastReply = el;
                     chat.appendChild(el);
                 });
@@ -309,10 +309,19 @@ function loadBoardTranscript(task, approvals, load) {
             chat.appendChild(boardUserItem(sent.text, sent.at));
         }
         if (task.status === 'done' && lastReply) markBoardResult(lastReply);
-        renderBoardActivityTail(task, !!active);
+        // The run in progress reads as in a chat: its reply so far with dots
+        // at the end, or the Agent's face with dots until it has one.
+        const going = task.status === 'queued' || task.status === 'running';
+        if (liveEl) {
+            liveEl.querySelectorAll('.agent-status-step').forEach(s => s.remove());
+            if (going) liveEl.querySelector('.msg-content').insertAdjacentHTML('beforeend', boardTypingDots());
+        } else if (going) {
+            chat.appendChild(boardPendingItem(task));
+        }
+        renderBoardActivityTail(task);
         if (sameTask) scroller.scrollTop = scrollTop;
         if (active && active.request_id) {
-            boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, resumeEl);
+            boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, liveEl);
         } else {
             scheduleBoardDetailPoll(task);
         }
@@ -322,14 +331,28 @@ function loadBoardTranscript(task, approvals, load) {
     });
 }
 
-// Where the run stands now, after the last entry.
-function renderBoardActivityTail(task, streaming) {
+function boardTypingDots() {
+    return `<div class="td-typing">${'<span class="w-2 h-2 rounded-full bg-primary-400 animate-pulse-dot"></span>'.repeat(3)}</div>`;
+}
+
+// The Agent about to reply: its face and the typing dots, as in a chat.
+function boardPendingItem(task) {
+    const agent = boardTaskAgent(task);
+    const el = document.createElement('div');
+    el.className = 'td-item is-agent td-pending';
+    el.innerHTML = `
+        <div class="td-avatar">${agentAvatarHTML(agent, 32)}</div>
+        <div class="td-item-main">
+            ${boardItemHead(agent ? (agent.name || agent.id) : 'Agent', '', '')}
+            <div class="td-card msg-content">${boardTypingDots()}</div>
+        </div>`;
+    return el;
+}
+
+// How a finished run ended, after the last entry.
+function renderBoardActivityTail(task) {
     const chat = boardDetailEl('chat');
-    if (task.status === 'queued' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-hourglass-half"></i>${escapeHtml(t('board_detail_queued'))}`));
-    } else if (task.status === 'running' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_detail_running'))}`));
-    } else if (task.status === 'failed') {
+    if (task.status === 'failed') {
         const reason = task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '';
         const fix = task.error_kind === 'step_limit'
             ? `<button type="button" class="td-error-action" onclick="openConfigField('config-agent-card', 'cfg-max-steps')">
@@ -559,7 +582,7 @@ function boardStreamView(task, resumeEl) {
 
     const ensure = () => {
         if (botEl) return;
-        chat.querySelectorAll('.td-notice').forEach(el => el.remove());
+        chat.querySelectorAll('.td-notice, .td-pending').forEach(el => el.remove());
         const roundNo = boardDetailRounds > 1 ? boardDetailRounds : 0;
         adopt(boardAgentItem({ content: '' }, new Date(), null, task, roundNo, ''));
         chat.appendChild(botEl);
@@ -575,7 +598,7 @@ function boardStreamView(task, resumeEl) {
             stepsEl.className = 'agent-steps';
             box.insertBefore(stepsEl, contentEl);
         }
-        box.querySelectorAll('.agent-status-step').forEach(s => s.remove());
+        box.querySelectorAll('.agent-status-step, .td-typing').forEach(s => s.remove());
         contentEl.classList.add('sse-streaming');
         // Watching it work is the point while it runs.
         el.classList.add('show-trace');
@@ -990,6 +1013,15 @@ function sendBoardDetailReply() {
     if (!task || !message || boardDetailSending) return;
     boardDetailSending = true;
     updateBoardDetailSend();
+    // A reply that starts a round shows at once with the Agent's dots under
+    // it, as in a chat; the refresh after the send redraws both for real.
+    const shown = [];
+    if (task.status !== 'running') {
+        const chat = boardDetailEl('chat');
+        chat.querySelectorAll('.td-pending').forEach(el => el.remove());
+        shown.push(chat.appendChild(boardUserItem(message, new Date())), chat.appendChild(boardPendingItem(task)));
+        scrollBoardDetailToEnd(true);
+    }
     boardFetchJSON(`/api/tasks/${task.id}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -998,6 +1030,7 @@ function sendBoardDetailReply() {
         input.value = '';
         input.style.height = '';
         if (data.mode === 'steer') {
+            boardDetailEl('chat').querySelectorAll('.td-pending').forEach(el => el.remove());
             // The round may already show this follow-up above the live reply
             // (queued just as the run took it); don't add a second copy below.
             if (boardLastUserText() !== message) {
@@ -1011,6 +1044,7 @@ function sendBoardDetailReply() {
         refreshBoardDetail(task.id).then(() => scrollBoardDetailToEnd(true));
         loadTaskBoard();
     }).catch(err => {
+        shown.forEach(el => el.remove());
         boardDetailEl('hint').textContent = err.message || t('board_action_failed');
     }).finally(() => {
         boardDetailSending = false;
