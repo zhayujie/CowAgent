@@ -41,6 +41,9 @@ class MemoryConfig:
     # Search config
     max_results: int = 10
     min_score: float = 0.1
+    # Characters of chunk text returned per search hit; larger values put more
+    # of each chunk into the agent's context.
+    snippet_max_chars: int = 500
     
     # Hybrid search weights
     vector_weight: float = 0.7

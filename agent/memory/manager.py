@@ -94,7 +94,7 @@ class MemoryManager:
         
         # Initialize storage
         db_path = self.config.get_db_path()
-        self.storage = MemoryStorage(db_path)
+        self.storage = MemoryStorage(db_path, snippet_max_chars=self.config.snippet_max_chars)
         
         # Initialize chunker
         self.chunker = TextChunker(

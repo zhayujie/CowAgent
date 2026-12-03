@@ -142,10 +142,12 @@ class MemoryStorage:
         self,
         db_path: Path,
         vector_backend: Optional[VectorBackend] = None,
+        snippet_max_chars: int = 500,
     ):
         self.db_path = db_path
         self.conn: Optional[sqlite3.Connection] = None
         self.vector_backend = vector_backend
+        self.snippet_max_chars = snippet_max_chars
         self.fts5_available = False  # Track FTS5 availability
         # RLock protects concurrent writes from the same process.
         # SQLite WAL mode handles read/write concurrency at the file level,
@@ -939,7 +941,7 @@ class MemoryStorage:
                 start_line=match.metadata["start_line"],
                 end_line=match.metadata["end_line"],
                 score=match.score,
-                snippet=self._truncate_text(match.metadata["text"], 500),
+                snippet=self._truncate_text(match.metadata["text"], self.snippet_max_chars),
                 source=match.metadata["source"],
                 user_id=match.metadata.get("user_id"),
                 chunk_id=match.id,
@@ -1049,7 +1051,7 @@ class MemoryStorage:
                     start_line=row['start_line'],
                     end_line=row['end_line'],
                     score=self._bm25_rank_to_score(row['rank']),
-                    snippet=self._truncate_text(row['text'], 500),
+                    snippet=self._truncate_text(row['text'], self.snippet_max_chars),
                     source=row['source'],
                     user_id=row['user_id'],
                     chunk_id=row['id'],
@@ -1156,7 +1158,7 @@ class MemoryStorage:
                     start_line=row['start_line'],
                     end_line=row['end_line'],
                     score=score,
-                    snippet=self._truncate_text(row['text'], 500),
+                    snippet=self._truncate_text(row['text'], self.snippet_max_chars),
                     source=row['source'],
                     user_id=row['user_id'],
                     chunk_id=row['id'],
@@ -1396,7 +1398,7 @@ class MemoryStorage:
                     start_line=row['start_line'],
                     end_line=row['end_line'],
                     score=self._bm25_rank_to_score(row['rank']),
-                    snippet=self._truncate_text(row['text'], 500),
+                    snippet=self._truncate_text(row['text'], self.snippet_max_chars),
                     source=row['source'],
                     user_id=row['user_id'],
                     chunk_id=row['id'],

@@ -76,3 +76,4 @@ Agent 会在对话中根据需要自动触发记忆检索，将相关历史信�
 | `rerank_provider` | 记忆检索重排服务，留空表示关闭；`local` 为本地交叉编码器 | `""` |
 | `rerank_model` | 重排模型，留空使用默认模型 | `BAAI/bge-reranker-base` |
 | `memory.hit_boost` | 常被检索到的记忆排序略微靠前（一周不用逐渐回落）；关闭时排序不变、检索不写库 | `false` |
+| `memory.snippet_max_chars` | 每条检索结果返回给 Agent 的字符数；调大后每条结果的上下文更完整，token 消耗也更多 | `500` |
