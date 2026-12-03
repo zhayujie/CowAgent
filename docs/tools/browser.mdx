@@ -182,6 +182,24 @@ Then point the Agent at the endpoint in `config.json`:
 }
 ```
 
+Hosted browser services can provide a complete browser-level `wss://` URL with
+its own path and authentication query. Use that URL unchanged in the same
+`cdp_endpoint` setting:
+
+```json
+{
+  "tools": {
+    "browser": {
+      "cdp_endpoint": "<provider-issued-wss-url>"
+    }
+  }
+}
+```
+
+For a reproducible setup, [Cloudbrowser's connection guide](https://cloudbrowser.tv/docs/connections)
+explains how to create this kind of endpoint. Treat `config.json` as a secret
+file when it contains a token-bearing URL.
+
 <Note>
   Chrome 137+ requires `--remote-debugging-port` to be paired with a dedicated `--user-data-dir`. As a result, the CDP-launched Chrome **cannot directly reuse the login state of your daily Chrome**; you'll need to log in once inside this dedicated profile.
 </Note>
