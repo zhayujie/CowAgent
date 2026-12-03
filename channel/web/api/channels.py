@@ -365,6 +365,8 @@ class ChannelsHandler:
                 view = instance_views.get(ch["name"], {})
                 ch["project_dir"] = view.get("project_dir", "")
                 ch["session_namespace"] = view.get("session_namespace", False)
+            self._attach_access(channels, "name")
+            self._attach_access(instance_cards, "instance_id")
             multi_agent = self._multi_agent_mode()
             payload = {
                 "status": "success",
@@ -389,6 +391,8 @@ class ChannelsHandler:
             action = body.get("action")
             channel_name = body.get("channel")
 
+            if action == "contacts_list":
+                return self._handle_contacts_list(body)
             if not action or not channel_name:
                 return json.dumps({"status": "error", "message": "action and channel required"})
 
@@ -403,6 +407,8 @@ class ChannelsHandler:
             instance_id = (body.get("instance_id") or "").strip()
             if action == "set_project":
                 return self._handle_set_project(channel_name, instance_id, body.get("project_dir", ""))
+            if action.startswith("access_"):
+                return self._handle_access(action, channel_name, instance_id or channel_name, body)
             # A multi-instance-ready type (feishu) is only an *instance* when it
             # carries an instance_id (connect with an empty id creates one). But
             # the same type can still be active the legacy way — enabled in
@@ -583,6 +589,7 @@ class ChannelsHandler:
                              exc_info=True)
 
         threading.Thread(target=_do_start, daemon=True).start()
+        self._bind_setup_owner(channel_name, channel_name, applied)
 
         return json.dumps({
             "status": "success",
@@ -705,6 +712,7 @@ class ChannelsHandler:
                 )
 
         threading.Thread(target=_do_start, daemon=True).start()
+        self._bind_setup_owner(channel_name, inst.instance_id, creds)
         return json.dumps({
             "status": "success",
             "instance_id": inst.instance_id,
@@ -789,6 +797,57 @@ class ChannelsHandler:
         except ValueError as e:
             return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
         return json.dumps({"status": "success", "project_dir": inst.project_dir}, ensure_ascii=False)
+
+    @staticmethod
+    def _attach_access(cards: list, key: str) -> None:
+        """Mark cards whose other senders are not answered by the bound Agent."""
+        try:
+            from agent.guest import store
+            for card in cards:
+                card["access_others"] = store.channel_access(card.get(key) or "")["others"]
+        except Exception as e:
+            logger.warning(f"[WebChannel] Channel access lookup failed: {e}")
+
+    def _handle_access(self, action: str, channel_name: str, instance_id: str, body: dict):
+        """Who may talk to one channel's bot: its admins, and everyone else."""
+        from agent.guest import contacts
+
+        try:
+            if action == "access_claim":
+                return json.dumps({"status": "success", **contacts.new_claim(instance_id)})
+            if action == "access_claim_status":
+                return json.dumps({"status": "success", **contacts.claim_status(instance_id)}, ensure_ascii=False)
+            if action == "access_set_admin":
+                contacts.set_admin(channel_name, instance_id, body.get("id"), bool(body.get("admin")),
+                                   name=body.get("name", ""))
+            elif action == "access_set_others":
+                contacts.set_others(instance_id, body.get("others", ""), body.get("guest_profile", ""))
+            elif action != "access_get":
+                return json.dumps({"status": "error", "message": f"unknown action: {action}"})
+        except ValueError as e:
+            return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        mgr = self._channel_mgr()
+        live = mgr.get_channel(instance_id) if mgr else None
+        return json.dumps({"status": "success", **contacts.channel_view(instance_id, live)}, ensure_ascii=False)
+
+    @staticmethod
+    def _handle_contacts_list(body: dict):
+        from agent.guest import contacts
+
+        people = contacts.directory(str(body.get("source") or ""), str(body.get("query") or ""))
+        return json.dumps({"status": "success", "contacts": people, "profiles": contacts.guest_profiles()},
+                          ensure_ascii=False)
+
+    @staticmethod
+    def _bind_setup_owner(channel_name: str, instance_id: str, updates: dict) -> None:
+        app_id = str((updates or {}).get("feishu_app_id") or "")
+        if channel_name != "feishu" or not app_id:
+            return
+        try:
+            from agent.guest import contacts
+            contacts.bind_setup_owner(channel_name, instance_id, app_id)
+        except Exception as e:
+            logger.warning(f"[WebChannel] Could not bind the setup owner of {instance_id}: {e}")
 
     def _handle_instance_disconnect(self, channel_name: str, instance_id: str):
         """Remove one instance record from team.json and stop its channel."""
@@ -1164,6 +1223,10 @@ class FeishuRegisterHandler:
                     cls._state["status"] = "done"
                     cls._state["app_id"] = result.get("client_id", "")
                     cls._state["app_secret"] = result.get("client_secret", "")
+                scanner = (result.get("user_info") or {}).get("open_id") or ""
+                if isinstance(scanner, str) and scanner.startswith("ou_"):
+                    from agent.guest import contacts
+                    contacts.remember_setup_owner("feishu", result.get("client_id", ""), scanner)
                 logger.info(f"[FeishuRegister] App created: app_id={result.get('client_id')}")
             except Exception as e:
                 err_msg = str(e)

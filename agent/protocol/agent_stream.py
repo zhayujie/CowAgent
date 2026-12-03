@@ -1637,7 +1637,7 @@ class AgentStreamExecutor:
             logger.info(f"[Agent] 🏁 Done ({turn} turns)" + (" [cancelled]" if cancelled else ""))
             self._emit_event("agent_end", {"final_response": final_response, "cancelled": cancelled})
             from agent import plugin
-            plugin.turn_end(final_response=final_response, cancelled=cancelled)
+            plugin.turn_end(agent=self.agent, final_response=final_response, cancelled=cancelled)
 
         return final_response
 
@@ -2647,6 +2647,19 @@ class AgentStreamExecutor:
             # Deliberately not recorded as a tool failure: a refusal is not the
             # tool misbehaving, and it must not count toward the consecutive
             # failure limit that aborts the conversation.
+            return result
+
+        # Plugins may refuse a call the kernel allowed, never allow one it refused.
+        from agent import plugin
+        refusal = plugin.before_tool(tool_name, arguments, agent=self.agent)
+        if refusal:
+            result = {"status": "error", "result": refusal, "execution_time": 0}
+            self._emit_event("tool_execution_start", {
+                "tool_call_id": tool_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+            })
+            self._emit_event("tool_execution_end", {"tool_call_id": tool_id, "tool_name": tool_name, **result})
             return result
 
         # Check for consecutive failures (retry protection)

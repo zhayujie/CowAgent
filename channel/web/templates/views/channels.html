@@ -16,8 +16,30 @@
                                     <span data-i18n="channels_add">接入通道</span>
                                 </button>
                             </div>
-                            <div id="channels-content" class="grid gap-4"></div>
-                            <div id="channels-add-panel" class="hidden mt-4"></div>
+                            <div id="channels-tabs" class="board-seg mb-4">
+                                <button class="board-seg-btn is-active" data-tab="channels" onclick="setChannelsTab('channels')" data-i18n="channels_tab_channels">通道</button>
+                                <button class="board-seg-btn" data-tab="contacts" onclick="setChannelsTab('contacts')" data-i18n="channels_tab_contacts">联系人</button>
+                            </div>
+                            <div id="channels-pane">
+                                <div id="channels-content" class="grid gap-4"></div>
+                                <div id="channels-add-panel" class="hidden mt-4"></div>
+                            </div>
+                            <div id="contacts-pane" class="hidden">
+                                <div class="flex items-center gap-3 mb-3">
+                                    <div id="contacts-source" class="cfg-dropdown cfg-dropdown-sm" tabindex="0" style="width: 180px;">
+                                        <div class="cfg-dropdown-selected">
+                                            <span class="cfg-dropdown-text"></span>
+                                            <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                        </div>
+                                        <div class="cfg-dropdown-menu"></div>
+                                    </div>
+                                    <input id="contacts-query" type="text" data-i18n-placeholder="contacts_search" placeholder="搜索名称或 ID"
+                                           class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600
+                                                  bg-slate-50 dark:bg-[#1A1A1A] text-sm text-slate-800 dark:text-slate-100
+                                                  focus:outline-none focus:border-primary-500 transition-colors">
+                                </div>
+                                <div id="contacts-list" class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5"></div>
+                            </div>
                         </div>
                     </div>
                 </div>

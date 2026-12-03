@@ -44,3 +44,17 @@ The table below summarizes the inbound message types, bot reply types, and group
 - [Telegram](/channels/telegram) — global IM, 5-minute setup, no public IP needed
 - [Slack](/channels/slack) — team collaboration IM, Socket Mode integration, no public IP needed
 - [Discord](/channels/discord) — community IM, Gateway connection, no public IP needed
+
+## Access
+
+By default the bound Agent answers everyone on a channel, as before. Click the shield icon on a channel card to choose who can use it:
+
+1. **Bind an admin**: click "Bind an admin" to get a code, then send `/claim 123456` to the bot in a private chat. The code is valid for 10 minutes and works once. You can also pick someone who has messaged the bot, or enter a user ID. A Feishu app created by QR code makes the scanner its admin automatically; for a Feishu app connected by hand, the app owner is suggested.
+2. **Everyone else**: once there is an admin, choose what happens to everyone else's messages:
+   - **Answered by the bound Agent** (default): as before.
+   - **Answered by a guest page**: they chat in a separate guest space, with the tools, skills, references and limits of the chosen [guest page](/extensions/guest-share).
+   - **No reply**: only admins are answered.
+
+Binding an admin on its own changes nothing. Removing the last admin keeps the "Everyone else" setting, and it then applies to everyone; you can bind again with a code at any time. A message whose sender can't be identified counts as everyone else, and a restricted channel stays silent if its settings can't be read.
+
+People and groups who have messaged the bot, along with guest page visitors, are recorded in `~/cow/guests/data/guest.db`. You can browse them all on the **Contacts** tab of the **Channels** menu, and scheduled tasks find their recipients there too. Names and avatars depend on the channel: Feishu needs the `contact:user.base:readonly` scope; DingTalk, Slack, Discord and WeChat Customer Service provide them directly; other channels show IDs only.

@@ -126,6 +126,14 @@ function renderActiveChannels() {
                     <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono">${escapeHtml(isInstance ? `${label} · ${iid}` : iid)}</p>
                 </div>
                 <div class="flex items-center gap-2 flex-shrink-0">
+                    <button type="button" onclick="openChannelAccess('${ch.name}', '${escapeHtml(iid)}')" data-tip-float data-tooltip-pos="bottom"
+                        data-tooltip="${escapeHtml(t('channel_access_title'))}"
+                        class="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors
+                               ${ch.access_others
+                                   ? 'text-primary-500 bg-primary-50 dark:bg-primary-900/20 hover:bg-primary-100 dark:hover:bg-primary-900/40'
+                                   : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5'}">
+                        <i class="fas fa-user-shield text-sm"></i>
+                    </button>
                     ${projectEditable ? `<button type="button" data-project-open data-tip-float data-tooltip-pos="bottom"
                         data-tooltip="${escapeHtml(ch.project_dir ? t('channels_project_current').replace('{path}', ch.project_dir) : t('channels_project_set'))}"
                         class="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors
@@ -211,6 +219,268 @@ async function saveChannelProject(ch, path) {
     } catch (e) {
         _wsToast(e.message || t('channels_save_error'));
     }
+}
+
+// Access: who the channel's bot answers. Admins are bound with a one-time code
+// sent privately to the bot, or picked from people who have messaged it; the
+// "others" setting only applies once there is an admin.
+let _chAccess = null;  // {chName, iid, data, poll}
+
+async function _channelAccessCall(action, extra) {
+    const res = await fetch('/api/channels', { method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(Object.assign({action, channel: _chAccess.chName, instance_id: _chAccess.iid}, extra || {})) });
+    const data = await res.json();
+    if (data.status !== 'success') throw new Error(data.message || t('channels_save_error'));
+    return data;
+}
+
+function openChannelAccess(chName, iid) {
+    const overlay = document.getElementById('channel-access-overlay');
+    if (!overlay) return;
+    _chAccess = {chName, iid, data: null, poll: null};
+    document.getElementById('channel-access-claim-box').classList.add('hidden');
+    if (!overlay._bound) {
+        overlay._bound = true;
+        document.getElementById('channel-access-done').onclick = closeChannelAccess;
+        document.getElementById('channel-access-claim').onclick = startChannelClaim;
+        document.getElementById('channel-access-manual').onclick = () => showRenameDialog({
+            title: t('channel_access_manual_title'), value: '', maxLength: 128,
+            okText: t('channels_save'), cancelText: t('channels_cancel'),
+            onConfirm: id => { if (id) setChannelAdmin(id, true); },
+        });
+        overlay.addEventListener('click', e => { if (e.target === overlay) closeChannelAccess(); });
+    }
+    overlay.classList.remove('hidden');
+    _channelAccessCall('access_get').then(renderChannelAccess).catch(e => _wsToast(e.message));
+}
+
+function closeChannelAccess() {
+    document.getElementById('channel-access-overlay').classList.add('hidden');
+    if (_chAccess && _chAccess.poll) clearInterval(_chAccess.poll);
+    _chAccess = null;
+    loadChannelsView();
+}
+
+function _contactLabel(c) {
+    return c.name ? `${c.name} · ${c.id}` : c.id;
+}
+
+// A contact's avatar, or its initial when the channel gave none.
+function contactAvatarHTML(c, size) {
+    const px = `width:${size}px;height:${size}px`;
+    const initial = escapeHtml(((c.name || c.id || '?').trim()[0] || '?').toUpperCase());
+    const fallback = `<span class="rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300 flex items-center justify-center flex-shrink-0 text-xs font-medium" style="${px}">${initial}</span>`;
+    if (!c.avatar) return fallback;
+    return `<img src="${escapeHtml(c.avatar)}" alt="" referrerpolicy="no-referrer" class="rounded-full object-cover flex-shrink-0" style="${px}"
+        onerror="this.outerHTML=this.dataset.fallback" data-fallback="${escapeHtml(fallback)}">`;
+}
+
+function renderChannelAccess(data) {
+    if (!_chAccess) return;
+    _chAccess.data = data;
+    const admins = data.admins || [];
+    document.getElementById('channel-access-admins').innerHTML = admins.length
+        ? admins.map((a, i) => `<div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-white/10 px-3 py-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    ${contactAvatarHTML(a, 28)}
+                    <div class="min-w-0">
+                        <div class="text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(a.name || a.id)}</div>
+                        ${a.name ? `<div class="text-xs text-slate-400 font-mono truncate">${escapeHtml(a.id)}</div>` : ''}
+                    </div>
+                </div>
+                <button type="button" onclick="removeChannelAdmin(${i})" title="${escapeHtml(t('channel_access_remove'))}"
+                    class="text-slate-400 hover:text-red-500 cursor-pointer transition-colors flex-shrink-0">
+                    <i class="fas fa-xmark text-sm"></i>
+                </button>
+            </div>`).join('')
+        : `<p class="text-xs text-slate-400 dark:text-slate-500">${escapeHtml(t('channel_access_no_admin'))}</p>`;
+
+    const suggest = document.getElementById('channel-access-suggest');
+    const s = data.suggested;
+    suggest.classList.toggle('hidden', !s);
+    suggest.innerHTML = s ? `<span class="truncate">${escapeHtml(t('channel_access_suggested').replace('{name}', s.name || s.id))}</span>
+        <button type="button" onclick="setChannelAdmin('${escapeHtml(s.id)}', true, ${escapeHtml(JSON.stringify(s.name || ''))})"
+            class="text-primary-500 hover:text-primary-600 font-medium cursor-pointer whitespace-nowrap">${escapeHtml(t('channel_access_use_suggested'))}</button>` : '';
+
+    const people = data.contacts || [];
+    const pick = document.getElementById('channel-access-pick');
+    initDropdown(pick, people.map(c => ({value: c.id, label: _contactLabel(c)})), '',
+        id => setChannelAdmin(id, true, (people.find(c => c.id === id) || {}).name || ''),
+        {placeholder: t(people.length ? 'channel_access_pick' : 'channel_access_no_contacts')});
+    pick.classList.toggle('opacity-50', !people.length);
+    pick.classList.toggle('pointer-events-none', !people.length);
+
+    const usable = (data.profiles || []).filter(p => p.usable);
+    const options = [{value: '', label: t('channel_access_others_agent')}]
+        .concat(usable.map(p => ({value: 'guest:' + p.slug, label: t('channel_access_others_guest').replace('{name}', p.name)})))
+        .concat([{value: 'blocked', label: t('channel_access_others_blocked')}]);
+    const current = data.others === 'guest' ? 'guest:' + data.guest_profile : data.others;
+    const others = document.getElementById('channel-access-others');
+    initDropdown(others, options, current, setChannelOthers);
+    const locked = !admins.length && !data.others;
+    others.classList.toggle('opacity-50', locked);
+    others.classList.toggle('pointer-events-none', locked);
+
+    let hint;
+    if (locked) hint = t('channel_access_others_locked');
+    else if (data.others === 'guest') hint = t('channel_access_others_guest_hint');
+    else if (data.others === 'blocked') hint = t('channel_access_others_blocked_hint');
+    else hint = t('channel_access_others_agent_hint') + (usable.length ? '' : ' ' + t('channel_access_no_profiles'));
+    document.getElementById('channel-access-others-hint').textContent = hint;
+}
+
+function setChannelAdmin(id, admin, name) {
+    _channelAccessCall('access_set_admin', {id, admin, name: name || ''})
+        .then(renderChannelAccess).catch(e => _wsToast(e.message));
+}
+
+function removeChannelAdmin(index) {
+    const a = ((_chAccess && _chAccess.data && _chAccess.data.admins) || [])[index];
+    if (!a) return;
+    const last = _chAccess.data.admins.length === 1 && _chAccess.data.others;
+    if (!last) return setChannelAdmin(a.id, false);
+    showConfirmDialog({
+        title: t('channel_access_remove'), message: t('channel_access_remove_last'),
+        okText: t('channel_access_remove'), cancelText: t('channels_cancel'),
+        onConfirm: () => setChannelAdmin(a.id, false),
+    });
+}
+
+function setChannelOthers(value) {
+    const guest = value.startsWith('guest:');
+    _channelAccessCall('access_set_others', {others: guest ? 'guest' : value, guest_profile: guest ? value.slice(6) : ''})
+        .then(renderChannelAccess).catch(e => { _wsToast(e.message); _channelAccessCall('access_get').then(renderChannelAccess); });
+}
+
+async function startChannelClaim() {
+    const box = document.getElementById('channel-access-claim-box');
+    try {
+        const claim = await _channelAccessCall('access_claim');
+        box.innerHTML = t('channel_access_claim_tip')
+            .replace('{code}', `<code class="font-mono font-semibold text-primary-500">/claim ${escapeHtml(claim.code)}</code>`)
+            .replace('{minutes}', String(Math.round(claim.expires_in / 60)));
+        box.classList.remove('hidden');
+        if (_chAccess.poll) clearInterval(_chAccess.poll);
+        _chAccess.poll = setInterval(async () => {
+            if (!_chAccess) return;
+            try {
+                const s = await _channelAccessCall('access_claim_status');
+                if (s.claimed_by) {
+                    clearInterval(_chAccess.poll);
+                    box.classList.add('hidden');
+                    _wsToast(t('channel_access_claimed').replace('{name}', s.claimed_by.name || s.claimed_by.id));
+                    renderChannelAccess(await _channelAccessCall('access_get'));
+                } else if (!s.pending) {
+                    clearInterval(_chAccess.poll);
+                    box.textContent = t('channel_access_claim_expired');
+                }
+            } catch (e) { /* keep polling */ }
+        }, 2000);
+    } catch (e) {
+        _wsToast(e.message);
+    }
+}
+
+// Contacts: everyone the instance has met, across channels and guest pages.
+let _contactsState = {source: '', query: '', rows: [], profiles: [], timer: null};
+
+function setChannelsTab(tab) {
+    document.querySelectorAll('#channels-tabs .board-seg-btn').forEach(b => b.classList.toggle('is-active', b.dataset.tab === tab));
+    document.getElementById('channels-pane').classList.toggle('hidden', tab !== 'channels');
+    document.getElementById('contacts-pane').classList.toggle('hidden', tab !== 'contacts');
+    document.getElementById('add-channel-btn').classList.toggle('invisible', tab !== 'channels');
+    if (tab === 'contacts') loadContactsView();
+}
+
+function _contactSourceLabel(source) {
+    if (source === 'web') return t('contacts_source_web');
+    const ch = channelsData.find(c => c.name === source);
+    if (!ch) return source;
+    return (typeof ch.label === 'object') ? (ch.label[currentLang] || ch.label.en) : ch.label;
+}
+
+function loadContactsView() {
+    const query = document.getElementById('contacts-query');
+    if (!query._bound) {
+        query._bound = true;
+        query.addEventListener('input', () => {
+            clearTimeout(_contactsState.timer);
+            _contactsState.timer = setTimeout(() => { _contactsState.query = query.value; fetchContacts(); }, 300);
+        });
+    }
+    fetchContacts();
+}
+
+async function fetchContacts() {
+    try {
+        const res = await fetch('/api/channels', { method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: 'contacts_list', source: _contactsState.source, query: _contactsState.query}) });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.message);
+        _contactsState.rows = data.contacts || [];
+        _contactsState.profiles = data.profiles || [];
+        renderContacts();
+    } catch (e) {
+        _wsToast(e.message || t('channels_save_error'));
+    }
+}
+
+function renderContacts() {
+    const sources = Array.from(new Set(channelsData.filter(c => c.active).map(c => c.name).concat(
+        _contactsState.rows.map(r => r.channel_type), _contactsState.source ? [_contactsState.source] : [])));
+    initDropdown(document.getElementById('contacts-source'),
+        [{value: '', label: t('contacts_source_all')}].concat(sources.map(s => ({value: s, label: _contactSourceLabel(s)}))),
+        _contactsState.source, v => { _contactsState.source = v; fetchContacts(); });
+
+    const list = document.getElementById('contacts-list');
+    const rows = _contactsState.rows;
+    if (!rows.length) {
+        list.innerHTML = `<p class="text-sm text-slate-400 dark:text-slate-500 py-10 text-center">${escapeHtml(t('contacts_empty'))}</p>`;
+        return;
+    }
+    list.innerHTML = rows.map((c, i) => {
+        const isWeb = c.channel_type === 'web';
+        const page = isWeb ? _contactsState.profiles.find(p => p.slug === c.instance_id) : null;
+        const name = c.name || (isWeb ? t('contacts_web_visitor').replace('{id}', c.id.slice(-6)) : c.id);
+        const where = isWeb ? `${t('contacts_source_web')} · ${page ? page.name : c.instance_id}`
+            : (c.instance_id && c.instance_id !== c.channel_type ? `${_contactSourceLabel(c.channel_type)} · ${c.instance_id}` : _contactSourceLabel(c.channel_type));
+        const tag = text => `<span class="flex-shrink-0 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-400">${escapeHtml(text)}</span>`;
+        const badge = c.role === 'admin' ? tag(t('channel_access_admins')) : (c.kind === 'group' ? tag(t('contacts_group')) : '');
+        const canAdmin = !isWeb && c.kind === 'user';
+        return `<div class="flex items-center gap-3 px-4 py-3">
+            ${contactAvatarHTML(Object.assign({}, c, {name}), 32)}
+            <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(name)}</span>${badge}
+                </div>
+                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(where)} · <span class="font-mono">${escapeHtml(c.id)}</span></div>
+            </div>
+            <div class="text-xs text-slate-400 dark:text-slate-500 text-right whitespace-nowrap">
+                <div>${c.messages ? escapeHtml(t('contacts_messages').replace('{n}', c.messages)) : ''}</div>
+                <div>${escapeHtml(boardRelTime(c.last_seen))}</div>
+            </div>
+            ${canAdmin ? `<button type="button" onclick="toggleContactAdmin(${i})"
+                class="text-xs ${c.role === 'admin' ? 'text-slate-400 hover:text-red-500' : 'text-primary-500 hover:text-primary-600'} cursor-pointer whitespace-nowrap w-16 text-right">
+                ${escapeHtml(t(c.role === 'admin' ? 'contacts_unset_admin' : 'contacts_set_admin'))}</button>` : '<span class="w-16"></span>'}
+        </div>`;
+    }).join('');
+}
+
+function toggleContactAdmin(index) {
+    const c = _contactsState.rows[index];
+    if (!c) return;
+    const admin = c.role !== 'admin';
+    const apply = () => fetch('/api/channels', { method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action: 'access_set_admin', channel: c.channel_type, instance_id: c.instance_id,
+            id: c.id, admin, name: c.name || ''}) })
+        .then(r => r.json()).then(d => { if (d.status !== 'success') throw new Error(d.message); fetchContacts(); })
+        .catch(e => _wsToast(e.message || t('channels_save_error')));
+    const lastAdmin = !admin && _contactsState.rows.filter(r => r.instance_id === c.instance_id && r.role === 'admin').length === 1;
+    if (!lastAdmin) return apply();
+    showConfirmDialog({
+        title: t('channel_access_remove'), message: t('channel_access_remove_last'),
+        okText: t('channel_access_remove'), cancelText: t('channels_cancel'), onConfirm: apply,
+    });
 }
 
 // One multi-select per channel card, same idea as creating a team in the chat
@@ -405,7 +675,7 @@ function saveChannelConfig(chName, instanceId) {
 
 // A minimal single-input dialog, used for renaming a channel instance. Mirrors
 // showConfirmDialog's lifecycle so it themes and closes the same way.
-function showRenameDialog({ title, value, okText, cancelText, onConfirm }) {
+function showRenameDialog({ title, value, okText, cancelText, onConfirm, maxLength = 40 }) {
     const overlay = document.getElementById('rename-dialog-overlay');
     if (!overlay) return;
     const titleEl = overlay.querySelector('h3');
@@ -415,6 +685,7 @@ function showRenameDialog({ title, value, okText, cancelText, onConfirm }) {
     if (titleEl && title) titleEl.textContent = title;
     if (okText) okBtn.textContent = okText;
     if (cancelText) cancelBtn.textContent = cancelText;
+    input.maxLength = maxLength;
     input.value = value || '';
 
     function cleanup() {

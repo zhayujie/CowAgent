@@ -411,6 +411,7 @@ class GuestService:
             },
             work_dir=guard.work_dir,
         )
+        agent.guest_slug = state.slug
         if session.agent is not None:
             agent.messages = list(session.agent.messages)
         else:

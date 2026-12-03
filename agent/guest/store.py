@@ -17,6 +17,11 @@ plain indexes, so the schema only ever grows by ADD COLUMN and CREATE INDEX.
 - ``guest_sessions``  per conversation: visitor, title, activity, deletion
 - ``guest_messages``  transcript records in order
 - ``guest_usage``     questions and tokens per profile, day and visitor
+- ``guest_contacts``  everyone who reached the instance from outside the
+                      console: people and groups on IM channels, API callers
+                      and guest page visitors, with their role on that channel
+- ``guest_channel_access``  per channel instance: who answers people that are
+                      not its admins
 
 Visitor tokens are stateless and signed over the profile's share token,
 password hash and epoch, so resetting the link or changing the password
@@ -41,6 +46,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -106,6 +112,34 @@ CREATE TABLE IF NOT EXISTS guest_usage (
     tokens     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_guest_usage_key ON guest_usage(slug, day, visitor_id);
+
+CREATE TABLE IF NOT EXISTS guest_contacts (
+    id          INTEGER PRIMARY KEY,
+    source      TEXT NOT NULL,
+    instance_id TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL DEFAULT 'user',
+    external_id TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    avatar      TEXT NOT NULL DEFAULT '',
+    role        TEXT NOT NULL DEFAULT '',
+    receiver    TEXT NOT NULL DEFAULT '',
+    session_id  TEXT NOT NULL DEFAULT '',
+    messages    INTEGER NOT NULL DEFAULT 0,
+    first_seen  REAL NOT NULL DEFAULT 0,
+    last_seen   REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_guest_contacts_key ON guest_contacts(instance_id, external_id);
+CREATE INDEX IF NOT EXISTS idx_guest_contacts_receiver ON guest_contacts(instance_id, receiver);
+CREATE INDEX IF NOT EXISTS idx_guest_contacts_seen ON guest_contacts(last_seen);
+
+CREATE TABLE IF NOT EXISTS guest_channel_access (
+    id          INTEGER PRIMARY KEY,
+    instance_id TEXT NOT NULL,
+    others      TEXT NOT NULL DEFAULT '',
+    slug        TEXT NOT NULL DEFAULT '',
+    updated_at  REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_guest_channel_access_instance ON guest_channel_access(instance_id);
 """
 
 
@@ -133,17 +167,35 @@ def _db_path() -> str:
     return os.path.join(data_dir(), DB_FILE)
 
 
+DB_WAIT = 10.0
+_deadline: ContextVar[Optional[float]] = ContextVar("guest_db_deadline", default=None)
+
+
+@contextmanager
+def short_wait(seconds: float) -> Iterator[None]:
+    """Cap how long all guest.db calls in this block together wait for a busy database."""
+    token = _deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
 @contextmanager
 def _db(write: bool = False) -> Iterator[sqlite3.Connection]:
     """A connection to guest.db; with ``write`` the block is one immediate
     transaction, so a read-then-write inside it cannot interleave."""
     global _ready_path
     path = _db_path()
-    with _lock:
+    deadline = _deadline.get()
+    wait = DB_WAIT if deadline is None else max(0.0, deadline - time.monotonic())
+    if not _lock.acquire(timeout=wait):
+        raise sqlite3.OperationalError("guest.db is busy")
+    try:
         fresh = _ready_path != path or not os.path.exists(path)
         if fresh:
             _ensure_dir(data_dir())
-        conn = sqlite3.connect(path, timeout=10, isolation_level=None)
+        conn = sqlite3.connect(path, timeout=wait, isolation_level=None)
         try:
             conn.row_factory = sqlite3.Row
             if fresh:
@@ -163,6 +215,8 @@ def _db(write: bool = False) -> Iterator[sqlite3.Connection]:
             conn.execute("COMMIT")
         finally:
             conn.close()
+    finally:
+        _lock.release()
 
 
 def _loads(text: str) -> Any:
@@ -613,3 +667,171 @@ def list_sessions(slug: str, limit: int = 200) -> List[Dict[str, Any]]:
     return [{"session_id": r["session_id"], "last": r["last_question"][:120], "questions": r["questions"],
              "created_at": r["created_at"], "updated_at": r["updated_at"], "deleted": bool(r["deleted_at"])}
             for r in rows]
+
+
+# --- contacts ----------------------------------------------------------------
+
+# A contact is one row per (instance_id, kind, external_id). ``kind`` is
+# "user" or "group"; ``receiver`` is where a push reaches the contact, empty
+# for someone only ever seen inside a group.
+
+def _contact_row(conn: sqlite3.Connection, instance_id: str, kind: str, column: str,
+                 value: str) -> Optional[sqlite3.Row]:
+    return conn.execute(
+        f"SELECT * FROM guest_contacts WHERE instance_id = ? AND {column} = ? AND kind = ? ORDER BY id LIMIT 1",
+        (instance_id, value, kind),
+    ).fetchone()
+
+
+def touch_contact(source: str, instance_id: str, *, external_id: str = "", kind: str = "user",
+                  name: str = "", avatar: str = "", receiver: str = "", session_id: str = "",
+                  count: bool = False) -> Optional[Dict[str, Any]]:
+    """Record that a contact was seen and return its row.
+
+    Without ``external_id`` the contact is found by ``receiver`` (falling back
+    to a row whose id is that receiver) and created with it as its id. Empty
+    values never overwrite stored ones; ``count`` adds one message.
+    """
+    external_id = str(external_id or "").strip()
+    receiver = str(receiver or "").strip()
+    if not (external_id or receiver):
+        return None
+    now = time.time()
+    with _db(write=True) as conn:
+        if external_id:
+            row = _contact_row(conn, instance_id, kind, "external_id", external_id)
+        else:
+            row = (_contact_row(conn, instance_id, kind, "receiver", receiver)
+                   or _contact_row(conn, instance_id, kind, "external_id", receiver))
+        if row is None:
+            cur = conn.execute(
+                "INSERT INTO guest_contacts (source, instance_id, kind, external_id, name, avatar, receiver,"
+                " session_id, messages, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (source, instance_id, kind, external_id or receiver, name, avatar, receiver, session_id,
+                 1 if count else 0, now, now),
+            )
+            row_id = cur.lastrowid
+        else:
+            row_id = row["id"]
+            conn.execute(
+                "UPDATE guest_contacts SET name = CASE WHEN ? = '' THEN name ELSE ? END,"
+                " avatar = CASE WHEN ? = '' THEN avatar ELSE ? END,"
+                " receiver = CASE WHEN ? = '' THEN receiver ELSE ? END,"
+                " session_id = CASE WHEN ? = '' THEN session_id ELSE ? END,"
+                " messages = messages + ?, last_seen = ? WHERE id = ?",
+                (name, name, avatar, avatar, receiver, receiver, session_id, session_id,
+                 1 if count else 0, now, row_id),
+            )
+        out = conn.execute("SELECT * FROM guest_contacts WHERE id = ?", (row_id,)).fetchone()
+    return dict(out)
+
+
+def update_contact_profile(contact_id: int, *, name: str = "", avatar: str = "") -> None:
+    """Fill in a looked-up name or avatar; empty values keep what is stored."""
+    with _db(write=True) as conn:
+        conn.execute(
+            "UPDATE guest_contacts SET name = CASE WHEN ? = '' THEN name ELSE ? END,"
+            " avatar = CASE WHEN ? = '' THEN avatar ELSE ? END WHERE id = ?",
+            (name, name, avatar, avatar, int(contact_id)),
+        )
+
+
+def get_contact(instance_id: str, external_id: str, kind: str = "user") -> Optional[Dict[str, Any]]:
+    with _db() as conn:
+        row = _contact_row(conn, instance_id, kind, "external_id", external_id)
+    return dict(row) if row else None
+
+
+def contact_by_receiver(instance_id: str, receiver: str) -> Optional[Dict[str, Any]]:
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT * FROM guest_contacts WHERE instance_id = ? AND receiver = ? ORDER BY id LIMIT 1",
+            (instance_id, receiver),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_contacts(instance_id: Optional[str] = None, *, source: str = "", reachable: bool = False,
+                  limit: int = 1000) -> List[Dict[str, Any]]:
+    """Contacts, most recently seen first; ``reachable`` keeps those a push can reach."""
+    sql, args = "SELECT * FROM guest_contacts WHERE 1 = 1", []
+    if instance_id is not None:
+        sql += " AND instance_id = ?"
+        args.append(instance_id)
+    if source:
+        sql += " AND source = ?"
+        args.append(source)
+    if reachable:
+        sql += " AND receiver != ''"
+    sql += " ORDER BY last_seen DESC LIMIT ?"
+    args.append(int(limit))
+    with _db() as conn:
+        rows = conn.execute(sql, args).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_contact_role(source: str, instance_id: str, external_id: str, role: str,
+                     name: str = "") -> Dict[str, Any]:
+    """Give a person a role on one channel instance, adding them if unseen."""
+    external_id = str(external_id or "").strip()
+    now = time.time()
+    with _db(write=True) as conn:
+        row = _contact_row(conn, instance_id, "user", "external_id", external_id)
+        if row is None:
+            cur = conn.execute(
+                "INSERT INTO guest_contacts (source, instance_id, kind, external_id, name, role, first_seen,"
+                " last_seen) VALUES (?, ?, 'user', ?, ?, ?, ?, ?)",
+                (source, instance_id, external_id, name, role, now, now),
+            )
+            row_id = cur.lastrowid
+        else:
+            row_id = row["id"]
+            conn.execute("UPDATE guest_contacts SET role = ? WHERE id = ?", (role, row_id))
+        out = conn.execute("SELECT * FROM guest_contacts WHERE id = ?", (row_id,)).fetchone()
+    return dict(out)
+
+
+def contacts_with_role(instance_id: str, role: str) -> List[Dict[str, Any]]:
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM guest_contacts WHERE instance_id = ? AND role = ? AND kind = 'user' ORDER BY id",
+            (instance_id, role),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# --- channel access ----------------------------------------------------------
+
+def channel_access(instance_id: str) -> Dict[str, str]:
+    """``others`` is "" (as before), "guest" (answered with profile ``slug``) or "blocked"."""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT others, slug FROM guest_channel_access WHERE instance_id = ? ORDER BY id LIMIT 1",
+            (instance_id,),
+        ).fetchone()
+    return {"others": row["others"], "slug": row["slug"]} if row else {"others": "", "slug": ""}
+
+
+def all_channel_access() -> Dict[str, Dict[str, str]]:
+    out: Dict[str, Dict[str, str]] = {}
+    with _db() as conn:
+        for row in conn.execute("SELECT instance_id, others, slug FROM guest_channel_access ORDER BY id"):
+            out.setdefault(row["instance_id"], {"others": row["others"], "slug": row["slug"]})
+    return out
+
+
+def set_channel_access(instance_id: str, others: str, slug: str = "") -> Dict[str, str]:
+    now = time.time()
+    with _db(write=True) as conn:
+        row = conn.execute(
+            "SELECT id FROM guest_channel_access WHERE instance_id = ? ORDER BY id LIMIT 1", (instance_id,),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO guest_channel_access (instance_id, others, slug, updated_at) VALUES (?, ?, ?, ?)",
+                (instance_id, others, slug, now),
+            )
+        else:
+            conn.execute("UPDATE guest_channel_access SET others = ?, slug = ?, updated_at = ? WHERE id = ?",
+                         (others, slug, now, row["id"]))
+    return {"others": others, "slug": slug}

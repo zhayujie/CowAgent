@@ -534,6 +534,17 @@ class WechatKfChannel(ChatChannel):
             return None
         return resp
 
+    def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
+        """A customer's WeChat nickname and avatar (kf/customer/batchget)."""
+        if kind != "user":
+            return None
+        url = f"{KF_API_BASE}/customer/batchget?access_token={self.client.access_token}"
+        resp = requests.post(url, json={"external_userid_list": [external_id]}, timeout=10).json()
+        customers = resp.get("customer_list") or [] if resp.get("errcode") == 0 else []
+        if not customers:
+            return None
+        return {"name": customers[0].get("nickname") or "", "avatar": customers[0].get("avatar") or ""}
+
     # ------------------------------------------------------------------
     # Outbound HTTP wrappers (kf/send_msg)
     # ------------------------------------------------------------------

@@ -341,6 +341,10 @@ class GuestMessageHandler:
             )
         except GuestError as e:
             _fail(e.code, e.message, e.reason)
+        try:
+            store.touch_contact("web", state.slug, external_id=visitor_id, count=True)
+        except Exception as e:
+            logger.warning(f"[GuestShare] Could not record a visitor: {e}")
         return _json({"status": "success", "request_id": request_id})
 
 

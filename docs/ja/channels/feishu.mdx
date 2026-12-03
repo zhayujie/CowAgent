@@ -17,6 +17,8 @@ description: "Feishu（Lark）のカスタムアプリに CowAgent を接続し�
 
 <Note>
   作成されたアプリには必要な権限（メッセージ送受信、カード読み書き、グループイベントなど）とイベント購読がすべて事前設定されています。現在は Feishu 中国版のみ対応で、Lark 国際版は未対応です。
+
+  QR コードをスキャンした人は自動的にこのチャネルの [管理者](/ja/channels#アクセス権限) になります。コンソールで連絡先の名前とアバターを表示するには `contact:user.base:readonly` 権限が必要ですが、作成されたアプリには既定で含まれません。必要な場合は開発者コンソールの **権限管理** で追加して新しいバージョンを公開し、連絡先の権限範囲に対象メンバーを含めてください。
 </Note>
 
 CLI から `feishu_app_id` 未設定で起動した場合は、ターミナルにも QR コードが表示されます。
@@ -38,8 +40,10 @@ Feishu 開発者プラットフォームで自分でアプリを作成し、Web 
 3. **権限管理** で以下の権限を貼り付け、全選択して **一括有効化**:
 
 ```
-im:message,im:message.group_at_msg,im:message.group_at_msg:readonly,im:message.p2p_msg,im:message.p2p_msg:readonly,im:message:send_as_bot,im:resource,cardkit:card:write
+im:message,im:message.group_at_msg,im:message.group_at_msg:readonly,im:message.p2p_msg,im:message.p2p_msg:readonly,im:message:send_as_bot,im:resource,cardkit:card:write,contact:user.base:readonly
 ```
+
+`contact:user.base:readonly` はコンソールで連絡先の名前とアバターを表示するためのもので、連絡先の権限範囲に対象メンバーを含める必要があります。
 
 <img src="https://cdn.link-ai.tech/doc/feishu-hosting-add-auth2.png" width="800"/>
 

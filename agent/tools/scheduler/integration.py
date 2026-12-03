@@ -36,16 +36,17 @@ _legacy_stores_migrated = False
 def _get_shared_recipient_store():
     """The one recipient directory every Agent reads and writes.
 
-    Lives beside the global tasks.json at ``scheduler/recipients.json``; shared,
-    not per Agent, so any Agent's console can target anyone the instance has met.
+    Kept in the instance's contact directory; shared, not per Agent, so any
+    Agent's console can target anyone the instance has met. Entries learned
+    earlier in ``scheduler/recipients.json`` are still read from there.
     """
     global _recipient_store
     if _recipient_store is None:
         with _init_lock:
             if _recipient_store is None:
-                from agent.tools.scheduler.recipient_store import RecipientStore
+                from agent.guest.contacts import ContactRecipients
                 from common.state_dir import scheduler_recipients_file
-                _recipient_store = RecipientStore(str(scheduler_recipients_file()))
+                _recipient_store = ContactRecipients(str(scheduler_recipients_file()))
     return _recipient_store
 
 
