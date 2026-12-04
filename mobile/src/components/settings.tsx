@@ -296,23 +296,6 @@ export function Footnote({children, flush}: {children: ReactNode; flush?: boolea
   return <Text style={[styles.footnote, flush && styles.footnoteFlush]}>{children}</Text>;
 }
 
-export function Kpis({items}: {items: {value: string; unit?: string; label: string}[]}) {
-  const styles = useStyles();
-  return (
-    <View style={styles.kpis}>
-      {items.map(k => (
-        <View key={k.label} style={styles.kpi}>
-          <Text style={styles.kpiValue} numberOfLines={1}>
-            {k.value}
-            {!!k.unit && <Text style={styles.kpiUnit}> {k.unit}</Text>}
-          </Text>
-          <Text style={styles.kpiLabel}>{k.label}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 export function CodeBlock({text, style}: {text: string; style?: StyleProp<ViewStyle>}) {
   const styles = useStyles();
   return (
@@ -657,19 +640,6 @@ const useStyles = makeStyles(t => ({
   noticeText: {fontSize: 13, lineHeight: 20, color: t.t2},
   footnote: {fontSize: 12, lineHeight: 19, color: t.t3, paddingHorizontal: 18, paddingTop: 12},
   footnoteFlush: {paddingHorizontal: 0},
-  kpis: {flexDirection: 'row', gap: 10, paddingHorizontal: 18, marginBottom: 8},
-  kpi: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    borderRadius: radius.md,
-    backgroundColor: t.bg1,
-    borderWidth: 1,
-    borderColor: t.line1,
-  },
-  kpiValue: {fontSize: 22, fontWeight: '600', letterSpacing: -0.6, color: t.t1, fontVariant: ['tabular-nums']},
-  kpiUnit: {fontSize: 13, fontWeight: '500', color: t.t3, letterSpacing: 0},
-  kpiLabel: {fontSize: 12, color: t.t3, marginTop: 4},
   code: {
     marginHorizontal: 18,
     paddingHorizontal: 13,

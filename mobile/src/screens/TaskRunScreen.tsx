@@ -4,16 +4,16 @@ import {ActivityIndicator, Pressable, ScrollView, Text, View} from 'react-native
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {deleteTaskRun, getChannels, getTaskRun} from '../api/cowApi';
 import {Markdown} from '../components/Markdown';
-import {runDuration, runStatus, triggerLabel} from '../components/RunList';
-import {ActionButton, ConfirmSheet, Kpis, SettingRow} from '../components/settings';
+import {runDuration, runSlot, runStatus, triggerLabel} from '../components/RunList';
+import {ActionButton, CardLabel, ConfirmSheet, SettingCard, SettingRow} from '../components/settings';
+import {StatusPill} from '../components/TaskParts';
 import {showToast, ToastHost} from '../components/Toast';
-import {EmptyState, GroupLabel, PageHeader} from '../components/ui';
+import {EmptyState, PageHeader} from '../components/ui';
 import {localizedLabel, tr, trf} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {TaskRun} from '../protocol/resources';
 import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
-import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {copyText} from '../utils/clipboard';
 import {fullTime} from '../utils/format';
@@ -58,60 +58,58 @@ export function TaskRunScreen({route, navigation}: Props) {
   if (!run) {
     return (
       <View style={styles.root}>
-        <PageHeader title={tr('task_run_detail')} onBack={navigation.goBack} />
+        <PageHeader title={tr('task_run_detail')} onBack={navigation.goBack} background={t.grouped} />
         <EmptyState loading={!error} title={tr('common_load_failed')} hint={error ?? undefined} />
       </View>
     );
   }
 
   const status = runStatus(run);
-  const duration = runDuration(run);
+  // A fixed message is sent at once; its time taken says nothing.
+  const duration = run.action_type === 'send_message' ? '' : runDuration(run);
   const output = run.full_output || run.output_preview || '';
   const agent = agents.length > 1 ? agents.find(a => a.id === run.agent_id) : undefined;
   const failed = status.tone === 'bad';
 
   return (
     <View style={styles.root}>
-      <PageHeader title={run.task_name || tr('task_run_detail')} onBack={navigation.goBack} />
-      <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}}>
-        <View style={styles.kpis}>
-          <Kpis
-            items={[
-              {value: status.label, label: tr('task_run_status')},
-              {value: duration || '-', label: tr('task_run_elapsed')},
-            ]}
-          />
-        </View>
-
-        <SettingRow title={tr('task_run_started_at')} value={fullTime(run.started_at)} />
-        <SettingRow title={tr('task_run_trigger')} value={triggerLabel(run)} />
-        {!!run.channel_type && <SettingRow title={tr('task_channel')} value={channelName ?? run.channel_type} />}
-        {!!agent && <SettingRow title={tr('task_run_agent')} value={agent.name || agent.id} />}
-        <SettingRow title={tr('task_run_id')} value={run.run_id.slice(0, 12)} mono last />
+      <PageHeader title={run.task_name || tr('task_run_detail')} onBack={navigation.goBack} background={t.grouped} />
+      <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 28}]}>
+        <SettingCard>
+          <SettingRow title={tr('task_run_status')} right={<StatusPill status={runSlot(run)} label={status.label} />} />
+          {!!duration && <SettingRow title={tr('task_run_elapsed')} value={duration} />}
+          <SettingRow title={tr('task_run_started_at')} value={fullTime(run.started_at)} />
+          <SettingRow title={tr('task_run_trigger')} value={triggerLabel(run)} />
+          {!!run.channel_type && <SettingRow title={tr('task_channel')} value={channelName ?? run.channel_type} />}
+          {!!agent && <SettingRow title={tr('task_run_agent')} value={agent.name || agent.id} />}
+          <SettingRow title={tr('task_run_id')} value={run.run_id.slice(0, 12)} mono last />
+        </SettingCard>
 
         {failed && !!run.error && (
           <>
-            <GroupLabel style={styles.group}>{tr('task_run_error')}</GroupLabel>
-            <View style={styles.errorBox}>
+            <CardLabel>{tr('task_run_error')}</CardLabel>
+            <SettingCard style={styles.text}>
               <Text style={styles.errorText} selectable>
                 {run.error}
               </Text>
-            </View>
+            </SettingCard>
           </>
         )}
 
-        <View style={styles.outputHead}>
-          <GroupLabel style={styles.outputLabel}>{tr('task_run_output')}</GroupLabel>
-          {!!output && (
-            <Pressable
-              hitSlop={8}
-              onPress={async () => showToast((await copyText(output)) ? tr('common_copied') : tr('task_copy_failed'))}
-              style={styles.copy}>
-              <Text style={styles.link}>{tr('common_copy')}</Text>
-            </Pressable>
-          )}
-        </View>
-        <View style={styles.output}>
+        <CardLabel
+          action={
+            output ? (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={async () => showToast((await copyText(output)) ? tr('common_copied') : tr('task_copy_failed'))}>
+                <Text style={styles.link}>{tr('common_copy')}</Text>
+              </Pressable>
+            ) : undefined
+          }>
+          {tr('task_run_output')}
+        </CardLabel>
+        <SettingCard style={styles.text}>
           {output ? (
             <Markdown value={output} />
           ) : detailLoaded ? (
@@ -119,11 +117,9 @@ export function TaskRunScreen({route, navigation}: Props) {
           ) : (
             <ActivityIndicator color={t.t3} />
           )}
-        </View>
+        </SettingCard>
 
-        <View style={styles.danger}>
-          <ActionButton label={tr('task_run_delete')} tone="danger" onPress={() => setConfirmDelete(true)} />
-        </View>
+        <ActionButton label={tr('task_run_delete')} tone="danger" onPress={() => setConfirmDelete(true)} style={styles.delete} />
       </ScrollView>
 
       <ConfirmSheet
@@ -150,21 +146,11 @@ export function TaskRunScreen({route, navigation}: Props) {
 }
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
-  kpis: {paddingTop: 8, paddingBottom: 6},
-  group: {marginTop: 26},
-  errorBox: {
-    marginHorizontal: 18,
-    padding: 14,
-    borderRadius: radius.sm,
-    backgroundColor: t.dangerSoft,
-  },
-  errorText: {fontSize: 13, lineHeight: 20, color: t.danger},
-  outputHead: {flexDirection: 'row', alignItems: 'center', marginTop: 26},
-  outputLabel: {flex: 1, marginBottom: 0},
-  copy: {paddingRight: 18, paddingLeft: 4},
+  root: {flex: 1, backgroundColor: t.grouped},
+  body: {paddingTop: 8},
+  text: {paddingHorizontal: 16, paddingVertical: 12},
+  errorText: {fontSize: 14, lineHeight: 21, color: t.danger},
   link: {fontSize: 13, color: t.accent},
-  output: {paddingHorizontal: 18, paddingTop: 12},
-  none: {fontSize: 14, color: t.t4},
-  danger: {paddingHorizontal: 18, marginTop: 36},
+  none: {fontSize: 14, color: t.t3},
+  delete: {marginHorizontal: 16, marginTop: 28},
 }));
