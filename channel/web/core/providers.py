@@ -97,7 +97,7 @@ PROVIDER_MODELS = OrderedDict([
         "api_base_key": None,
         "api_base_default": "https://api.minimaxi.com/v1",
         "api_base_placeholder": "",
-        "models": [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED],
+        "models": [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED],
     }),
     ("zhipu", {
         "label": {"zh": "智谱AI", "en": "GLM"},

@@ -7,6 +7,7 @@ from typing import Optional
 import requests
 
 from models.bot import Bot
+from models.reasoning_capabilities import MINIMAX_EFFORT_MODELS, MINIMAX_EFFORT_VALUES, resolve_reasoning_effort
 from models.minimax.minimax_session import MinimaxSession
 from models.session_manager import SessionManager
 from bridge.context import Context, ContextType
@@ -22,7 +23,7 @@ from agent.protocol.message_utils import drop_orphaned_tool_results_openai
 STREAM_KEEPALIVE_MAX_SECONDS = 180
 
 
-NATIVE_VISION_MODELS = frozenset({const.MINIMAX_M3_1_FLASH.lower(), const.MINIMAX_M3.lower()})
+NATIVE_VISION_MODELS = frozenset({const.MINIMAX_M4.lower(), const.MINIMAX_M3_1_FLASH.lower(), const.MINIMAX_M3.lower()})
 
 
 # MiniMax对话模型API
@@ -55,6 +56,19 @@ class MinimaxBot(Bot):
     @staticmethod
     def model_supports_vision(model_name: str) -> bool:
         return str(model_name or "").strip().lower() in NATIVE_VISION_MODELS
+
+    @staticmethod
+    def _apply_reasoning(payload, thinking=None, effort=None):
+        model = str(payload["model"] or "").lower()
+        if model in MINIMAX_EFFORT_MODELS:
+            if thinking is not None:
+                payload["thinking"] = {"type": "adaptive"}
+            if model == const.MINIMAX_M4.lower() and effort is None:
+                effort = resolve_reasoning_effort(const.MiniMax, model, conf().get("reasoning_effort_by_model", {}), None)
+            if effort in MINIMAX_EFFORT_VALUES:
+                payload["reasoning_effort"] = effort
+        elif model == const.MINIMAX_M3.lower() and thinking is not None:
+            payload["thinking"] = {"type": "adaptive"} if thinking.get("type") == "enabled" else thinking
 
     def reply(self, query, context: Context = None) -> Reply:
         # acquire reply content
@@ -131,6 +145,7 @@ class MinimaxBot(Bot):
                 "top_p": args.get("top_p", self.args["top_p"]),
             }
 
+            self._apply_reasoning(request_body)
             url = f"{self.api_base}/chat/completions"
             logger.debug(f"[MINIMAX] Calling {url} with model={request_body['model']}")
 
@@ -219,6 +234,7 @@ class MinimaxBot(Bot):
                     ],
                 }],
             }
+            self._apply_reasoning(payload)
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
@@ -297,21 +313,9 @@ class MinimaxBot(Bot):
             if converted_tools:
                 request_body["tools"] = converted_tools
 
-            # Keep thinking separate from user-visible text and replay it on
-            # subsequent tool turns. Flash always uses adaptive thinking.
+            # Keep thinking separate from user-visible text and replay it on subsequent tool turns.
             request_body["reasoning_split"] = True
-            thinking = kwargs.get("thinking")
-            effort = kwargs.get("reasoning_effort")
-            is_flash = model.lower() == const.MINIMAX_M3_1_FLASH.lower()
-            if is_flash and thinking is not None:
-                thinking = {"type": "adaptive"}
-            elif model.lower() == const.MINIMAX_M3.lower() and thinking and thinking.get("type") == "enabled":
-                thinking = {"type": "adaptive"}
-            if model.lower() in NATIVE_VISION_MODELS:
-                if thinking is not None:
-                    request_body["thinking"] = thinking
-                if is_flash and effort in ("low", "medium", "high", "xhigh", "max"):
-                    request_body["reasoning_effort"] = effort
+            self._apply_reasoning(request_body, kwargs.get("thinking"), kwargs.get("reasoning_effort"))
 
             logger.debug(f"[MINIMAX] API call: model={model}, tools={len(converted_tools) if converted_tools else 0}, stream={stream}")
 
