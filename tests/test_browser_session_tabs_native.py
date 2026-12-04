@@ -186,7 +186,7 @@ def test_single_tab_mode_refuses_refs_from_another_conversation(tmp_path, make_t
 
 
 BUSY_PAGE = """<html><body><script>
-window.__log = [];
+localStorage.removeItem('popup');
 const churn = setInterval(() => {
   for (let i = 0; i < 20; i++) {
     const f = document.createElement('iframe'); f.src = 'about:blank#' + Math.random();
@@ -199,7 +199,7 @@ setTimeout(() => {
   const poll = setInterval(() => {
     try {
       if (w.document.body.innerText.includes('child')) {
-        window.__log.push(Date.now() - opened); clearInterval(poll);
+        localStorage.setItem('popup', String(Date.now() - opened)); clearInterval(poll);
       }
     } catch (e) {}
   }, 20);
@@ -222,8 +222,9 @@ def test_a_busy_page_does_not_stall_new_tabs_between_actions(tmp_path, make_tool
         opened = tool.execute({"action": "navigate", "url": f"http://127.0.0.1:{server.server_port}/busy.html"})
         assert opened.status == "success", opened.result
         time.sleep(9)
-        log = tool.execute({"action": "evaluate", "script": "JSON.stringify(window.__log)"}).result
-        loaded = re.search(r"\[(\d+)\]", log)
+        # The new tab became the current one, so read what both tabs share.
+        log = tool.execute({"action": "evaluate", "script": "localStorage.getItem('popup')"}).result
+        loaded = re.search(r"^(\d+)$", log, re.M)
         assert loaded, log
         assert int(loaded.group(1)) < 3000, log
     finally:
