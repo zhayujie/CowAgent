@@ -4,6 +4,7 @@ Memory search tool
 Allows agents to search their memory using semantic and keyword search
 """
 
+from datetime import date
 from typing import Dict, Any, Optional
 from agent.tools.base_tool import BaseTool
 
@@ -32,6 +33,14 @@ class MemorySearchTool(BaseTool):
                 "type": "number",
                 "description": "Minimum relevance score (0-1, default: 0.1)",
                 "default": 0.1
+            },
+            "date_from": {
+                "type": "string",
+                "description": "Optional, YYYY-MM-DD. Only search daily memory files on or after this date; use when the question refers to a time period"
+            },
+            "date_to": {
+                "type": "string",
+                "description": "Optional, YYYY-MM-DD. Only search daily memory files on or before this date"
             }
         },
         "required": ["query"]
@@ -75,16 +84,34 @@ class MemorySearchTool(BaseTool):
         
         if not query:
             return ToolResult.fail("Error: query parameter is required")
+
+        try:
+            date_from = self._parse_date(args.get("date_from"))
+            date_to = self._parse_date(args.get("date_to"))
+        except ValueError as e:
+            return ToolResult.fail(f"Error: {e}")
+        if date_from and date_to and date_from > date_to:
+            date_from, date_to = date_to, date_from
         
         try:
-            # Run async search in sync context
-            results = asyncio.run(self.memory_manager.search(
-                query=query,
-                user_id=self.user_id,
-                max_results=max_results,
-                min_score=min_score,
-                include_shared=True
-            ))
+            def run(start, end):
+                return asyncio.run(self.memory_manager.search(
+                    query=query,
+                    user_id=self.user_id,
+                    max_results=max_results,
+                    min_score=min_score,
+                    include_shared=True,
+                    date_from=start,
+                    date_to=end,
+                ))
+
+            notice = ""
+            results = run(date_from, date_to)
+            if (date_from or date_to) and not self._has_diary_hit(results):
+                # A wrong or too narrow range must not hide what an unfiltered
+                # search would have found.
+                results = run(None, None)
+                notice = "No daily memory found in the given date range; showing results from all dates.\n"
             
             if not results:
                 # Return clear message that no memories exist yet
@@ -96,7 +123,7 @@ class MemorySearchTool(BaseTool):
                 )
             
             # Format results
-            output = [f"Found {len(results)} relevant memories:\n"]
+            output = [f"{notice}Found {len(results)} relevant memories:\n"]
 
             # The knowledge section of the prompt names this root too, but it is
             # skipped entirely when there is no index.md, and these paths are
@@ -114,6 +141,20 @@ class MemorySearchTool(BaseTool):
             
         except Exception as e:
             return ToolResult.fail(f"Error searching memory: {str(e)}")
+
+    @staticmethod
+    def _parse_date(value) -> Optional[date]:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        try:
+            return date.fromisoformat(str(value).strip()[:10])
+        except ValueError:
+            raise ValueError(f"invalid date '{value}', expected YYYY-MM-DD") from None
+
+    @staticmethod
+    def _has_diary_hit(results) -> bool:
+        from agent.memory.manager import _diary_date
+        return any(_diary_date(str(r.path)) is not None for r in results)
 
     def _knowledge_root_hint(self, results) -> Optional[str]:
         """Where the "knowledge/..." paths below actually live, when that is not
