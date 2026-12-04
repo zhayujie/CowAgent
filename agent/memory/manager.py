@@ -21,7 +21,7 @@ from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
 
 # Lowest multiplier temporal decay can reach for an old daily file.
-_TEMPORAL_DECAY_FLOOR = 0.85
+_TEMPORAL_DECAY_FLOOR = 0.7
 # Reciprocal-rank fusion constant (the usual value from the RRF literature).
 _RRF_K = 60
 # Daily diary files: memory/YYYY-MM-DD.md, the per-user
