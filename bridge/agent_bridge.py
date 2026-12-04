@@ -1927,9 +1927,14 @@ class AgentBridge:
                     ]
                     if extras:
                         reply.extra_replies = extras
+                    reply.cancelled = run_status == "cancelled"
                     return reply
-            
-            return Reply(ReplyType.TEXT, response)
+
+            reply = Reply(ReplyType.TEXT, response)
+            # Callers that act on a finished run (the task runner) tell a stop
+            # from a completed answer by this.
+            reply.cancelled = run_status == "cancelled"
+            return reply
             
         except Exception as e:
             logger.error(f"Agent reply error: {e}")

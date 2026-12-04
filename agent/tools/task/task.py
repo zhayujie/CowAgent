@@ -412,6 +412,12 @@ class TaskTool(BaseTool):
             ))
         if not cancel_task(task["id"]):
             return ToolResult.fail(i18n.t(f"没能停止任务 #{task['id']}。", f"Could not stop task #{task['id']}."))
+        current = st.get_task_store().get_task(task["id"])
+        if current and current["status"] == st.STOPPING:
+            return ToolResult.success(i18n.t(
+                f"任务 #{task['id']} 正在停止，当前这一步结束后会完全停止。",
+                f"Task #{task['id']} is stopping; it stops fully once its current step ends.",
+            ))
         return ToolResult.success(i18n.t(f"已停止任务 #{task['id']}。", f"Task #{task['id']} is stopped."))
 
     def _delete(self, task: dict) -> ToolResult:

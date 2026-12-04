@@ -114,6 +114,7 @@ class TasksHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
+            from agent.task import store as st
             from agent.task.store import get_task_store
 
             params = web.input(agent_id='', limit='200', status='', source='', offset='0')
@@ -124,9 +125,14 @@ class TasksHandler:
                 "source": params.source or None,
             }
             tasks = store.list_tasks(limit=int(params.limit or 200), offset=int(params.offset or 0), **filters)
+            awaiting = store.tasks_awaiting_approval(t["id"] for t in tasks if t["status"] == st.WAITING)
+            cards = [_task_card(t) for t in tasks]
+            for card in cards:
+                if card["status"] == st.WAITING:
+                    card["awaiting_approval"] = card["id"] in awaiting
             return _ok(
                 enabled=True,
-                tasks=[_task_card(t) for t in tasks],
+                tasks=cards,
                 total=store.count_tasks(**filters),
                 counts=store.count_by_status(),
                 pending_approvals=store.count_pending(),
