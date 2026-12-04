@@ -666,6 +666,65 @@ def page_window(page: Any, page_size: Any, default_page_size: int,
     return max(1, page), min(page_size, cap) if cap else page_size
 
 
+class _ReusableConnection:
+    """A thread's cached connection, handed out by ``ConversationStore._connect``.
+
+    Behaves like the ``sqlite3.Connection`` it wraps, except that ``close()``
+    ends one operation instead of the connection: it rolls back whatever the
+    caller left uncommitted (what closing would have discarded) and returns the
+    connection for the thread's next call. Only the thread that opened it ever
+    uses it.
+    """
+
+    __slots__ = ("_conn", "identity", "in_use")
+
+    def __init__(self, conn: sqlite3.Connection, identity: tuple):
+        self._conn = conn
+        self.identity = identity
+        self.in_use = False
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def __enter__(self):
+        self._conn.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return self._conn.__exit__(exc_type, exc, tb)
+
+    def close(self) -> None:
+        if not self.in_use:
+            return
+        try:
+            if self._conn.in_transaction:
+                self._conn.rollback()
+        except sqlite3.Error:
+            # A connection that cannot even roll back is not worth keeping.
+            self.discard()
+            return
+        self.in_use = False
+
+    def discard(self) -> None:
+        """Really close the connection; the next call opens a new one."""
+        self.in_use = False
+        self.identity = ()
+        try:
+            self._conn.close()
+        except sqlite3.Error:
+            pass
+
+    def __del__(self):
+        # A sqlite3.Connection sits in a reference cycle with its statement
+        # cache, so dropping it only closes the file once the cyclic GC runs.
+        # This wrapper is freed as soon as its thread or store lets go of it,
+        # so close here instead of keeping the database open until then.
+        try:
+            self._conn.close()
+        except Exception:
+            pass
+
+
 class ConversationStore:
     """
     SQLite-backed store for per-session conversation history.
@@ -2821,12 +2880,69 @@ class ConversationStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
+        """A connection for one operation; the caller closes it when done.
+
+        Each thread keeps one connection per store and gets it back on its next
+        call, so a query no longer pays for opening a database (and the schema
+        probe on a second connection) every time. Closing a reused connection
+        only ends the operation: it rolls back anything left uncommitted, as a
+        real close would, and keeps the connection for the next call.
+
+        A reused connection is dropped once the file behind ``_db_path`` is no
+        longer the one it was opened on, or the cached schema identity was
+        reset. While the connection holds the old file open its inode cannot
+        be handed out again, so the stat check alone tells the files apart; a
+        fresh connection still gets the full ``_ensure_schema`` probe.
+        """
+        local = self._thread_connections()
+        cached = getattr(local, "conn", None)
+        if cached is not None and not cached.in_use:
+            identity = self._db_identity()
+            if identity and identity == cached.identity == self._schema_identity:
+                cached.in_use = True
+                return cached
+            local.conn = None
+            cached.discard()
         with self._lock:
             self._ensure_schema()
-        return self._raw_connect()
+        if cached is not None and cached.in_use:
+            # A call made while this thread's connection is checked out (the
+            # store lock is reentrant). Sharing it would let the inner close
+            # roll back the outer operation, so this one gets its own.
+            return self._raw_connect()
+        # Only this thread uses the connection, but the wrapper may be freed
+        # (and so close it) on another thread, e.g. when the store is dropped.
+        conn = self._raw_connect(check_same_thread=False)
+        pooled = _ReusableConnection(conn, self._schema_identity)
+        local.conn = pooled
+        pooled.in_use = True
+        return pooled
 
-    def _raw_connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=10)
+    def _thread_connections(self) -> threading.local:
+        local = getattr(self, "_thread_local", None)
+        if local is None:
+            with self._lock:
+                local = getattr(self, "_thread_local", None)
+                if local is None:
+                    local = self._thread_local = threading.local()
+        return local
+
+    def close_thread_connection(self) -> None:
+        """Close the calling thread's cached connection, if it has one.
+
+        Other threads' connections close when those threads end or the store
+        is discarded.
+        """
+        local = self._thread_connections()
+        cached = getattr(local, "conn", None)
+        local.conn = None
+        if cached is not None:
+            cached.discard()
+
+    def _raw_connect(self, check_same_thread: bool = True) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            str(self._db_path), timeout=10, check_same_thread=check_same_thread
+        )
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
