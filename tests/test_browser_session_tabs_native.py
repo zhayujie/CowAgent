@@ -4,8 +4,12 @@ Run with COW_BROWSER_NATIVE_TEST=1 and an installed system Chrome/Edge plus
 Playwright. This never installs a browser or opens the user's existing profile.
 """
 
+import functools
+import http.server
 import os
 import re
+import threading
+import time
 
 import pytest
 
@@ -179,3 +183,48 @@ def test_single_tab_mode_refuses_refs_from_another_conversation(tmp_path, make_t
     assert tool._service.is_running()
     closed = _as("b", tool, {"action": "close_tab"})
     assert "browser was closed" in closed.result, closed.result
+
+
+BUSY_PAGE = """<html><body><script>
+window.__log = [];
+const churn = setInterval(() => {
+  for (let i = 0; i < 20; i++) {
+    const f = document.createElement('iframe'); f.src = 'about:blank#' + Math.random();
+    document.body.appendChild(f); f.remove();
+  }
+}, 10);
+setTimeout(() => {
+  const opened = Date.now();
+  const w = window.open('/child.html');
+  const poll = setInterval(() => {
+    try {
+      if (w.document.body.innerText.includes('child')) {
+        window.__log.push(Date.now() - opened); clearInterval(poll);
+      }
+    } catch (e) {}
+  }, 20);
+}, 3000);
+setTimeout(() => clearInterval(churn), 8000);
+</script></body></html>"""
+
+
+def test_a_busy_page_does_not_stall_new_tabs_between_actions(tmp_path, make_tool):
+    # Someone working in the window between agent actions: the page keeps the
+    # driver busy, then opens a tab. It must load without waiting for the agent.
+    (tmp_path / "busy.html").write_text(BUSY_PAGE, encoding="utf-8")
+    (tmp_path / "child.html").write_text("<html><body>child</body></html>", encoding="utf-8")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
+    handler.log_message = lambda *a, **k: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        tool = make_tool(max_tabs=5)
+        opened = tool.execute({"action": "navigate", "url": f"http://127.0.0.1:{server.server_port}/busy.html"})
+        assert opened.status == "success", opened.result
+        time.sleep(9)
+        log = tool.execute({"action": "evaluate", "script": "JSON.stringify(window.__log)"}).result
+        loaded = re.search(r"\[(\d+)\]", log)
+        assert loaded, log
+        assert int(loaded.group(1)) < 3000, log
+    finally:
+        server.shutdown()
