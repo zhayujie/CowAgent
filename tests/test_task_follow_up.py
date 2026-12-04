@@ -200,7 +200,7 @@ def test_reply_as_the_result_is_prepared_runs_another_round(store, monkeypatch, 
     from bridge.reply import Reply, ReplyType
 
     task_id = store.create_task("report", "write it")["id"]
-    store.claim_next(1)
+    task, = store.claim_next(1)
     bridge = SimpleNamespace(steer_session=lambda *args: SteerResult(SteerStatus.INACTIVE))
     monkeypatch.setattr(runner, "_bridge_ref", bridge)
     original = runner._reply_text
@@ -211,7 +211,7 @@ def test_reply_as_the_result_is_prepared_runs_another_round(store, monkeypatch, 
 
     monkeypatch.setattr(runner, "_reply_text", reply_arrives)
     with patch.object(runner, "deliver_result") as deliver:
-        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "first draft"), step_limit=step_limit)
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "first draft"), step_limit=step_limit)
     assert [task["id"] for task in store.claim_next(1)] == [task_id]
     assert store.take_pending_input(task_id) == ("include totals", "include totals")
     assert store.take_pending_input(task_id) == ("", "")
@@ -224,10 +224,10 @@ def test_task_finishing_during_steering_reopens_for_follow_up(store, monkeypatch
     from bridge.reply import Reply, ReplyType
 
     task_id = store.create_task("report", "write it")["id"]
-    store.claim_next(1)
+    task, = store.claim_next(1)
 
     def finish_before_append(*args):
-        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "first draft"))
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "first draft"))
         return SteerResult(SteerStatus.INACTIVE)
 
     monkeypatch.setattr(runner, "_bridge_ref", SimpleNamespace(steer_session=finish_before_append))
@@ -242,10 +242,10 @@ def test_queued_follow_up_survives_a_failed_round(store):
     from bridge.reply import Reply, ReplyType
 
     task_id = store.create_task("report", "write it")["id"]
-    store.claim_next(1)
+    task, = store.claim_next(1)
     approval = store.create_approval(task_id, "old question", session_id=st.task_session_id(task_id))
     store.append_pending_input(task_id, "include totals")
-    runner.TaskRunner()._finish(task_id, Reply(ReplyType.ERROR, "provider unavailable"))
+    runner.TaskRunner()._finish(task, Reply(ReplyType.ERROR, "provider unavailable"))
     assert store.get_approval(approval["id"])["status"] == st.EXPIRED
     assert [task["id"] for task in store.claim_next(1)] == [task_id]
     assert store.take_pending_input(task_id) == ("include totals", "include totals")
@@ -257,9 +257,9 @@ def test_a_step_limit_cut_keeps_its_reply_as_the_result(store):
     from bridge.reply import Reply, ReplyType
 
     task_id = store.create_task("report", "write it")["id"]
-    store.claim_next(1)
+    task, = store.claim_next(1)
     with patch.object(runner, "deliver_result") as deliver:
-        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "half done"), step_limit=5)
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "half done"), step_limit=5)
     task = store.get_task(task_id)
     assert task["status"] == st.FAILED and task["error_kind"] == st.ERROR_STEP_LIMIT
     assert "half done" not in task["error"]
@@ -273,9 +273,9 @@ def test_a_reopened_task_drops_the_step_limit_mark(store):
     from bridge.reply import Reply, ReplyType
 
     task_id = store.create_task("report", "write it")["id"]
-    store.claim_next(1)
+    task, = store.claim_next(1)
     with patch.object(runner, "deliver_result"):
-        runner.TaskRunner()._finish(task_id, Reply(ReplyType.TEXT, "half done"), step_limit=5)
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "half done"), step_limit=5)
     assert store.get_task(task_id)["error_kind"] == st.ERROR_STEP_LIMIT
     assert runner.reply_to_task(task_id, "carry on") == "reopened"
     task = store.get_task(task_id)

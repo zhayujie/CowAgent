@@ -468,7 +468,7 @@ class TaskStore:
                 conn.close()
 
     def complete_round(self, task_id: int, result: Optional[str], error: str = "",
-                       kind: str = "") -> Optional[dict]:
+                       kind: str = "", *, read_on_done: bool = False) -> Optional[dict]:
         """Settle a round against the approvals and follow-ups present at commit time."""
         with self._lock:
             conn = self._connect()
@@ -503,10 +503,10 @@ class TaskStore:
                 finished = status in FINISHED_STATUSES
                 conn.execute(
                     "UPDATE tasks SET status = ?, result = COALESCE(?, result), error = ?, "
-                    "error_kind = ?, updated_at = ?, finished_at = ? WHERE id = ?",
+                    "error_kind = ?, updated_at = ?, finished_at = ?, read_at = COALESCE(?, read_at) WHERE id = ?",
                     (status, result, error[:2000] if status == FAILED else "",
                      kind[:40] if status == FAILED else "",
-                     now, now if finished else 0, task_id),
+                     now, now if finished else 0, now if read_on_done and status == DONE else None, task_id),
                 )
                 row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
                 conn.commit()
