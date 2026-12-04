@@ -17,8 +17,7 @@ class Response:
         if self.mode == 'iterator':
             raise RuntimeError('broken stream')
         if self.mode == 'success':
-            yield b'data:{"data":{"status":1,"audio":"616263"}}'
-            yield b'data:{"data":{"status":2}}'
+            yield b'data:{"data":{"audio":"616263"}}'
 
 @pytest.mark.parametrize('mode', ['success', 'empty', 'status', 'iterator', 'oversize'])
 def test_synthesis_response_closes_on_every_exit(tmp_path, monkeypatch, mode):
