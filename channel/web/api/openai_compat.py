@@ -718,6 +718,23 @@ def handle_chat_completions(
     return _non_stream_completion(run_chat, values, agent_id, completion_id, created)
 
 
+def _ignored_tools_warning(payload: dict) -> str:
+    """The warning to send back when a caller supplies `tools`.
+
+    The Agent runs the turn with its own tools, so a caller's `tools` never
+    reach the model. Answering with plain text and no signal at all makes that
+    look like "this model cannot call tools", so the reason travels with the
+    response instead.
+    """
+    tools = payload.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return ""
+    return (
+        "This endpoint runs the Agent with its own tools, so the 'tools' in the "
+        "request were ignored. See the Chat API docs for supported parameters."
+    )
+
+
 def handle_list_models(authorization: str, external_api_token: str) -> dict:
     """Every configured chat model a request may name."""
     _authenticate(authorization, external_api_token)
@@ -829,6 +846,10 @@ class OpenAIChatCompletionsHandler(_OpenAIHandler):
             _raise_http_error(error)
 
         _cors()
+        ignored_tools = _ignored_tools_warning(payload)
+        if ignored_tools:
+            logger.warning(f"[ChatAPI] {ignored_tools}")
+            web.header("X-CowAgent-Warning", ignored_tools)
         if isinstance(result, dict):
             web.header("Content-Type", "application/json; charset=utf-8")
             return json.dumps(result, ensure_ascii=False)

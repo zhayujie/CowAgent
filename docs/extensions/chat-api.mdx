@@ -303,5 +303,5 @@ The default Agent answers requests from these apps.
 The API allows cross-origin requests (CORS), so browser apps can call it directly.
 
 <Note>
-  Only text input is supported for now; images and other multimodal content are not. Caller-supplied `tools` for function calling are not supported either: the Agent finishes the task with its own tools.
+  Only text input is supported for now; images and other multimodal content are not. Caller-supplied `tools` for function calling are not supported either: the Agent finishes the task with its own tools, and the response says so in an `X-CowAgent-Warning` header rather than dropping the field silently.
 </Note>
