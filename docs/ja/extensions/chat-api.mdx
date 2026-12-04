@@ -37,6 +37,7 @@ API は初期状態では無効です。有効にした後は、リクエスト�
 | --- | --- |
 | `external_api_enabled` | API を有効にするかどうか。デフォルトは `false` |
 | `external_api_token` | API キー。十分に長いランダムな文字列を推奨します。API を無効にしても保持されます |
+| `external_api_default_stream` | `stream` を省略したリクエストの応答方式。デフォルトは `false`。リクエスト本文を固定していて項目を追加できない呼び出し元は `true` にします |
 
 <Note>
   API は Web コンソールと同じアドレスとポートを使います。デフォルトでは `127.0.0.1` のみで待ち受けるため、このマシンからしかアクセスできません。他のマシンから呼び出す場合は、「設定 → 連携設定 → アクセスアドレス」でリスンアドレスを `0.0.0.0` に変更し（[Web コンソール](/ja/channels/web) を参照）、ポートを開放してください。API キーはコンソールのパスワード `web_password` とは独立しています。
@@ -101,7 +102,7 @@ Authorization: Bearer <API キー>
 | `messages` | array | はい | 会話メッセージ。`system`、`developer`、`user`、`assistant` ロールに対応。`content` は文字列、または `type` が `text` のパーツ配列 |
 | `model` | string | いいえ | 回答に使うモデル。省略時は Agent のデフォルトモデル。[モデル一覧](#モデル一覧) を参照 |
 | `agent_id` | string | いいえ | CowAgent 拡張パラメータ。回答する Agent を指定します。省略時はデフォルト Agent。[Agent の指定](#agent-の指定) を参照 |
-| `stream` | boolean | いいえ | ストリーミング出力するかどうか。デフォルトは `false` |
+| `stream` | boolean | いいえ | ストリーミング出力するかどうか。デフォルトは `external_api_default_stream`（未設定時は `false`） |
 | `stream_options` | object | いいえ | `{"include_usage": true}` を指定すると、ストリームの最後にトークン使用量を返します |
 | `conversation_id` | string | いいえ | CowAgent 拡張パラメータ。指定するとサーバーが会話履歴を保持します。[会話の管理](#会話の管理) を参照 |
 

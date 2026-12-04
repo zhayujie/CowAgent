@@ -299,6 +299,7 @@ available_setting = {
     "web_ssl_keyfile": "",  # PEM private key file for direct HTTPS
     "external_api_enabled": False,  # serve the OpenAI-compatible /v1 chat API
     "external_api_token": "",  # API key for the /v1 chat API; kept while the API is off
+    "external_api_default_stream": False,  # response mode when a request omits "stream"
     "web_session_expire_days": 30,  # Auth session expiry in days
     "web_file_serve_root": "~",  # Root dir the /api/file endpoint may serve; "/" allows the whole filesystem
     # Guest share: public chat pages (/share/<token>) backed by guest profiles in

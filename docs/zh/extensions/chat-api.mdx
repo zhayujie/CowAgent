@@ -37,6 +37,7 @@ description: "开启 OpenAI 兼容的 /v1/chat/completions 接口，让任意应
 | --- | --- |
 | `external_api_enabled` | 是否开启接口，默认 `false` |
 | `external_api_token` | API Key，建议使用足够长的随机字符串。关闭接口时会保留 |
+| `external_api_default_stream` | 请求未携带 `stream` 时的响应方式，默认 `false`。请求体固定、无法追加字段的调用方可以设为 `true` |
 
 <Note>
   接口与 Web 控制台使用同一地址和端口。默认只监听 `127.0.0.1`，仅本机可以访问；如需其他机器调用，可在「配置 → 集成配置 → 访问地址」中把监听地址改为 `0.0.0.0`（详见 [Web 控制台](/zh/channels/web)），并放行端口。API Key 与控制台访问密码 `web_password` 相互独立。
@@ -101,7 +102,7 @@ Authorization: Bearer <API Key>
 | `messages` | array | 是 | 对话消息，支持 `system`、`developer`、`user`、`assistant` 角色；`content` 可以是字符串，或 `type` 为 `text` 的内容数组 |
 | `model` | string | 否 | 本次回答使用的模型，不传时使用智能体的默认模型。可用值见 [模型列表](#模型列表) |
 | `agent_id` | string | 否 | CowAgent 扩展参数，指定由哪个智能体回答，不传时使用默认智能体，见 [指定智能体](#指定智能体) |
-| `stream` | boolean | 否 | 是否流式输出，默认 `false` |
+| `stream` | boolean | 否 | 是否流式输出，默认取 `external_api_default_stream`，未配置时为 `false` |
 | `stream_options` | object | 否 | 设置 `{"include_usage": true}` 后，流式输出会在最后返回 Token 用量 |
 | `conversation_id` | string | 否 | CowAgent 扩展参数，指定后由服务端保存会话历史，见 [会话管理](#会话管理) |
 

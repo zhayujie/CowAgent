@@ -242,7 +242,11 @@ def _request_values(payload: dict, completion_id: str) -> dict:
             for role, text in turns[:last_user]
         ]
 
-    stream = payload.get("stream", False)
+    # A caller whose body is fixed (a workflow node, a wrapped SDK) cannot add
+    # `stream` to it, so the operator picks the default. An explicit value in
+    # the request always wins.
+    default_stream = bool(conf().get("external_api_default_stream", False))
+    stream = payload.get("stream", default_stream)
     if not isinstance(stream, bool):
         raise OpenAIAPIError(400, "'stream' must be a boolean.", "invalid_request")
     stream_options = payload.get("stream_options")
