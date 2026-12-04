@@ -138,6 +138,25 @@ def _unreachable_message(error_str: str) -> str:
     )
 
 
+def format_tool_calls_for_log(tool_calls, tools) -> str:
+    """One log line for a turn's tool calls: long values cut short, credentials left out."""
+    rendered = []
+    for tc in tool_calls:
+        args = tc.get('arguments') or {}
+        if not isinstance(args, dict):
+            rendered.append(tc['name'])
+            continue
+        secret = getattr((tools or {}).get(tc['name']), "secret_params", ())
+        parts = []
+        for k, v in args.items():
+            v_str = "***" if k in secret else str(v)
+            if len(v_str) > 200:
+                v_str = v_str[:200] + f"...({len(v_str)} chars)"
+            parts.append(f"{k}={v_str}")
+        rendered.append(f"{tc['name']}({', '.join(parts)})" if parts else tc['name'])
+    return ', '.join(rendered)
+
+
 # Image references the channels append to the user query, e.g. "[图片: tmp/a.png]".
 _IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]")
 _IMAGE_ATTACHED = (
@@ -1347,25 +1366,7 @@ class AgentStreamExecutor:
                         finished_with_answer = True
                         break
 
-                # Log tool calls with arguments (truncate long values like base64)
-                tool_calls_str = []
-                for tc in tool_calls:
-                    args = tc.get('arguments') or {}
-                    if isinstance(args, dict):
-                        parts = []
-                        for k, v in args.items():
-                            v_str = str(v)
-                            if len(v_str) > 200:
-                                v_str = v_str[:200] + f"...({len(v_str)} chars)"
-                            parts.append(f"{k}={v_str}")
-                        args_str = ', '.join(parts)
-                        if args_str:
-                            tool_calls_str.append(f"{tc['name']}({args_str})")
-                        else:
-                            tool_calls_str.append(tc['name'])
-                    else:
-                        tool_calls_str.append(tc['name'])
-                logger.info(f"🔧 {', '.join(tool_calls_str)}")
+                logger.info(f"🔧 {format_tool_calls_for_log(tool_calls, self.tools)}")
 
                 # Execute tools
                 tool_results = []
