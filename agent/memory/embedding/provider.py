@@ -274,7 +274,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         cleaned = [BLANK_INPUT_PLACEHOLDER if _is_blank(t) else t for t in texts]
         return cleaned[0] if isinstance(input_data, str) else cleaned
 
-    def _call_api(self, input_data):
+    def _call_api(self, input_data, timeout: float = EMBEDDING_HTTP_TIMEOUT):
         """Call OpenAI-compatible /embeddings endpoint"""
         import requests
 
@@ -292,7 +292,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             data["dimensions"] = self._dimensions
 
         try:
-            response = requests.post(url, headers=headers, json=data, timeout=EMBEDDING_HTTP_TIMEOUT)
+            response = requests.post(url, headers=headers, json=data, timeout=timeout)
             response.raise_for_status()
             return response.json()
         except requests.exceptions.ConnectionError as e:
@@ -332,6 +332,12 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if self.query_instruction:
             text = f"{self.query_instruction}{text}"
         return self.embed(text)
+
+    def probe(self, timeout: float = 10) -> None:
+        """Raise unless the endpoint returns a usable embedding for a tiny input."""
+        result = self._call_api("ping", timeout=timeout)
+        if not result["data"][0]["embedding"]:
+            raise ValueError("Embedding API returned an empty vector")
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
         """Generate embeddings for multiple documents.
