@@ -855,10 +855,15 @@ class AgentInitializer:
             except (TypeError, ValueError):
                 logger.warning("[AgentInitializer] Invalid memory.hit_boost_* values, boost disabled")
                 weight, cap = 0.0, 1.25
+            snippet_chars = memory_settings.get("snippet_max_chars", 500)
+            if not isinstance(snippet_chars, int) or isinstance(snippet_chars, bool) or snippet_chars < 1:
+                logger.warning("[AgentInitializer] Invalid memory.snippet_max_chars, using 500")
+                snippet_chars = 500
             memory_config = MemoryConfig(
                 workspace_root=workspace_root,
                 hit_boost_weight=weight,
                 hit_boost_max=cap,
+                snippet_max_chars=snippet_chars,
             )
             # Publish per workspace, not process-wide: this runs once per Agent,
             # and a single global slot would leave the last one to initialize

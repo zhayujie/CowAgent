@@ -76,3 +76,4 @@ The memory management page in the Web console allows browsing memory files and d
 | `rerank_provider` | Rerank service for memory retrieval; empty disables it, `local` uses a local cross-encoder | `""` |
 | `rerank_model` | Rerank model; empty uses the provider's default | `BAAI/bge-reranker-base` |
 | `memory.hit_boost` | Nudge frequently retrieved memories up the ranking (fading after about a week idle); off keeps ranking unchanged and searches write nothing | `false` |
+| `memory.snippet_max_chars` | Characters of each search hit returned to the agent; larger values give more context per hit at a higher token cost | `500` |
