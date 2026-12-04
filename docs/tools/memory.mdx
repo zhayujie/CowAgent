@@ -20,6 +20,8 @@ Search historical memory and knowledge base content with hybrid keyword and vect
 | `query` | string | Yes | Search query |
 | `max_results` | integer | No | Maximum number of results to return, default `10` |
 | `min_score` | number | No | Minimum relevance score (0-1), default `0.1` |
+| `date_from` | string | No | `YYYY-MM-DD`; only daily memory files on or after this date are searched. `MEMORY.md` and knowledge pages are not filtered |
+| `date_to` | string | No | `YYYY-MM-DD`; only daily memory files on or before this date are searched. If the range contains no daily memory, results from all dates are returned |
 
 ## memory_get
 

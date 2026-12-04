@@ -20,6 +20,8 @@ description: "memory 工具包含 memory_search 和 memory_get：通过关键词
 | `query` | string | 是 | 搜索查询 |
 | `max_results` | integer | 否 | 最多返回的结果数，默认 `10` |
 | `min_score` | number | 否 | 最低相关性分数（0-1），默认 `0.1` |
+| `date_from` | string | 否 | `YYYY-MM-DD`，只检索该日期及之后的天级记忆文件；`MEMORY.md` 和知识页不受影响 |
+| `date_to` | string | 否 | `YYYY-MM-DD`，只检索该日期及之前的天级记忆文件；范围内没有天级记忆时返回全部日期的结果 |
 
 ## memory_get
 
