@@ -35,7 +35,7 @@ import type { LucideIcon } from 'lucide-react'
 import { t } from '../i18n'
 import apiClient from '../api/client'
 import type { ApiResult } from '../api/client'
-import type { ToolInfo, SkillInfo, SkillContent, SkillFileEntry, McpServerConfig } from '../types'
+import type { ToolInfo, SkillInfo, SkillContent, SkillFileEntry, McpServerConfig, BrowserSettings } from '../types'
 import { Toggle } from './settings/primitives'
 import Markdown from '../components/Markdown'
 import { DocActions, DocEditor, DocNotice, DocView } from '../components/DocEditor'
@@ -43,6 +43,7 @@ import { createDocEditorStore, docRefusal } from '../store/docEditorStore'
 import { askConfirm } from '../store/confirmStore'
 import McpEditorModal from './skills/McpEditorModal'
 import SkillAddModal from './skills/SkillAddModal'
+import BrowserSettingsModal, { browserSummary } from './skills/BrowserSettingsModal'
 import { formatSkillFileSize } from './skills/SkillCreateForm'
 import { parseSkillFrontmatter } from './skills/frontmatter'
 import { skillLabel } from './skills/skillLabel'
@@ -388,6 +389,8 @@ const SkillsPage: React.FC<SkillsPageProps> = ({ baseUrl }) => {
   const [editing, setEditing] = useState<McpServerConfig | null | undefined>(undefined)
   const [addingSkill, setAddingSkill] = useState(false)
   const [freshSkills, setFreshSkills] = useState<Set<string>>(new Set())
+  const [browserSettings, setBrowserSettings] = useState<BrowserSettings | null>(null)
+  const [browserEditing, setBrowserEditing] = useState(false)
   const [mcpError, setMcpError] = useState('')
   const [skillError, setSkillError] = useState('')
   const [notice, setNotice] = useState('')
@@ -455,6 +458,11 @@ const SkillsPage: React.FC<SkillsPageProps> = ({ baseUrl }) => {
       setTools(toolsData || [])
       setSkills(skillsData || [])
       setServers(mcpData.servers || [])
+      // Optional extra: an older backend without the endpoint just shows no settings link.
+      apiClient
+        .getBrowserSettings()
+        .then((res) => setBrowserSettings(res.status === 'success' ? res : null))
+        .catch(() => setBrowserSettings(null))
     } catch (err) {
       console.error('Failed to load skills:', err)
     } finally {
@@ -747,6 +755,18 @@ const SkillsPage: React.FC<SkillsPageProps> = ({ baseUrl }) => {
                               <div className="flex-1 min-w-0">
                                 <span className="block text-sm font-medium text-content font-mono truncate">{tool.name}</span>
                                 <p className="text-xs text-content-tertiary leading-relaxed mt-1 line-clamp-2">{tool.description || '--'}</p>
+                                {tool.name === 'browser' && browserSettings && (
+                                  <div className="flex items-center justify-between gap-2 mt-3 text-xs text-content-tertiary">
+                                    <span className="truncate">{browserSummary(browserSettings)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setBrowserEditing(true)}
+                                      className="flex-shrink-0 text-accent hover:underline cursor-pointer"
+                                    >
+                                      {t('browser_settings_title')}
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           )
@@ -933,6 +953,15 @@ const SkillsPage: React.FC<SkillsPageProps> = ({ baseUrl }) => {
         existing={servers}
         onClose={() => setEditing(undefined)}
         onSave={saveFromEditor}
+      />
+      <BrowserSettingsModal
+        settings={browserEditing ? browserSettings : null}
+        onClose={() => setBrowserEditing(false)}
+        onSaved={(saved) => {
+          setBrowserSettings(saved)
+          setBrowserEditing(false)
+          flash(t('browser_settings_saved'))
+        }}
       />
       <SkillAddModal
         open={addingSkill}
