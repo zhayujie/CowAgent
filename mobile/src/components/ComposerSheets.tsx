@@ -158,7 +158,7 @@ export function ModelSheet({
 }: {
   visible: boolean;
   onClose: () => void;
-  settings?: SessionSettings;
+  settings?: Pick<SessionSettings, 'model'>;
   onSelect: (pick: {provider: string; model: string} | null) => void;
 }) {
   const t = useTheme();
