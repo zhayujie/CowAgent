@@ -167,3 +167,22 @@ def resolve_custom_headers(bot_type=None):
     if not is_custom or not provider_id:
         return {}
     return get_provider_headers(_find_provider_by_id(get_custom_providers(), provider_id))
+
+
+def resolve_custom_send_sampling_params(bot_type=None) -> bool:
+    """Whether the custom provider ``bot_type`` routes to wants sampling params.
+
+    True unless that entry sets ``"send_sampling_params": false``, which keeps
+    ``temperature`` / ``top_p`` / the two penalties out of the request — some
+    models accept one fixed value only and reject anything else. The legacy
+    flat ``custom`` mode has no per-provider field, so it stays on the default.
+    """
+    if bot_type is None:
+        bot_type = conf().get("bot_type", "")
+    is_custom, provider_id = parse_custom_bot_type(bot_type)
+    if not is_custom or not provider_id:
+        return True
+    provider = _find_provider_by_id(get_custom_providers(), provider_id)
+    if not isinstance(provider, dict):
+        return True
+    return provider.get("send_sampling_params") is not False
