@@ -22,6 +22,7 @@ description: "短期记忆即对话上下文，包含用户消息、Agent 回复
 | `agent_max_context_tokens` | 上下文最大 token 预算 | `200000` |
 | `agent_max_context_turns` | 上下文最大对话轮次 | `30` |
 | `agent_max_steps` | 单轮对话最大决策步数（工具调用次数） | `100` |
+| `agent_session_idle_hours` | 会话的内存运行时闲置多少小时后释放（下一条消息到达时从已保存的历史重建）。小于 `24` 时闲置会话可能错过当晚的每日记忆总结；`0` 表示从不释放 | `25` |
 
 可通过 `config.json` 或对话中的 `/config` 命令修改。
 
