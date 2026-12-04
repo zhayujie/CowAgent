@@ -1,5 +1,5 @@
 import {faComments} from '@fortawesome/free-regular-svg-icons';
-import {faArrowDown, faChevronDown, faPlus} from '@fortawesome/free-solid-svg-icons';
+import {faArrowDown, faChevronDown, faInbox, faPlus} from '@fortawesome/free-solid-svg-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -74,6 +74,7 @@ import {useProjectStore} from '../store/projectStore';
 import {useSessionSettingsStore} from '../store/sessionSettingsStore';
 import {useServerStore} from '../store/serverStore';
 import {useSessionStore} from '../store/sessionStore';
+import {useTaskInboxStore} from '../store/taskInboxStore';
 import {takeIncomingShare, useIncomingShare} from '../share/incoming';
 import {CHAT_WIDTH, PaneWidthProvider, usePaneWidth, useSidebarLayout} from '../theme/layout';
 import {radius} from '../theme/palette';
@@ -1045,6 +1046,7 @@ export function ChatScreen({route, navigation}: Props) {
             <Icon icon={faChevronDown} size={8} color={t.t3} />
           </Pressable>
           <View style={styles.topRight}>
+            <InboxBell onPress={() => navigation.navigate('Inbox')} />
             {!empty && (
               <IconButton icon={faPlus} label={tr('session_new')} onPress={startNewChat} size={18} />
             )}
@@ -1374,7 +1376,43 @@ const useStyles = makeStyles(t => ({
     borderWidth: 1.5,
     borderColor: t.isDark ? t.bg2 : t.bg0,
   },
+  bellCount: {
+    position: 'absolute',
+    top: 1,
+    right: 0,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.danger,
+    borderWidth: 1.5,
+    borderColor: t.bg0,
+  },
+  bellCountText: {fontSize: 9, lineHeight: 11, fontWeight: '700', color: '#FFFFFF', fontVariant: ['tabular-nums']},
 }));
+
+/** Only with background tasks on, as on the console: one count for approvals waiting and results not yet seen. */
+function InboxBell({onPress}: {onPress: () => void}) {
+  const t = useTheme();
+  const styles = useStyles();
+  const enabled = useTaskInboxStore(s => s.enabled);
+  const total = useTaskInboxStore(s => s.pending + s.unread);
+  if (!enabled) {
+    return null;
+  }
+  return (
+    <IconButton label={trf('inbox_a11y', {n: total})} onPress={onPress}>
+      <Icon icon={faInbox} size={16} color={t.t2} />
+      {total > 0 && (
+        <View style={styles.bellCount}>
+          <Text style={styles.bellCountText}>{total > 99 ? '99+' : total}</Text>
+        </View>
+      )}
+    </IconButton>
+  );
+}
 
 const STACK_MAX = 3;
 

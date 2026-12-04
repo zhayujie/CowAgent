@@ -1,12 +1,6 @@
 const zh = {
   // Task list
   task_title: '定时任务',
-  task_local_note:
-    '手机内置 Agent 运行在 App 里：App 被关闭时（iOS 切到后台也是），到点只会发通知提醒，需要 AI 执行的任务要在 10 分钟内打开 App 才会执行',
-  task_tab_tasks: '任务',
-  task_next_short: '下次 {time}',
-  task_run_now_note: '立即执行会马上向已配置的通道和接收者发送内容，不影响原来的执行计划。',
-  task_recipient_refresh: '刷新接收人',
   task_reminder_fallback: '定时任务',
   task_delivered: '{name}：{text}',
   task_reminder_open: '到时间了，打开 App 执行：{text}',
@@ -231,12 +225,6 @@ const zh = {
 const en: Record<keyof typeof zh, string> = {
   // Task list
   task_title: 'Scheduled tasks',
-  task_local_note:
-    'The built-in phone agent runs inside the app. While the app is closed (on iOS, also in the background), a due task only sends a reminder, and a task for the AI runs once you open the app within 10 minutes',
-  task_tab_tasks: 'Tasks',
-  task_next_short: 'next {time}',
-  task_run_now_note: 'Run now sends to the configured channel and receiver right away. The schedule is not affected.',
-  task_recipient_refresh: 'Refresh recipients',
   task_reminder_fallback: 'Scheduled task',
   task_delivered: '{name}: {text}',
   task_reminder_open: "It's time. Open the app to run: {text}",
