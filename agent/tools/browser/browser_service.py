@@ -542,6 +542,10 @@ def _flatten_tree(node, indent=0) -> List[str]:
     return lines
 
 
+# How often the idle browser thread lets Playwright read driver events (see
+# _pump_events); each turn is one cheap round trip to the driver.
+_IDLE_PUMP_S = 0.2
+
 # How long _submit() waits for one action. Model-supplied timeouts stay a bit
 # below it so Playwright gives up before the caller does; to Playwright,
 # timeout=0 means "no timeout".
@@ -757,8 +761,9 @@ class BrowserService:
         # up on from resuming once a replacement thread sets _alive again.
         while self._alive and self._thread is me:
             try:
-                task = task_queue.get(timeout=1.0)
+                task = task_queue.get(timeout=_IDLE_PUMP_S)
             except queue.Empty:
+                self._pump_events()
                 continue
             if task is None:
                 break
@@ -772,6 +777,31 @@ class BrowserService:
             logger.info("[Browser] Abandoned thread skipped browser shutdown")
         self._drain_queue(RuntimeError("Browser thread stopped"), task_queue)
         logger.info("[Browser] Background thread exited")
+
+    def _pump_events(self) -> None:
+        """Let Playwright read what the driver has queued while no action runs.
+
+        The sync API reads the driver's pipe only inside a call. A busy page that
+        someone is using fills the pipe between actions, the driver then blocks
+        writing to it, and every new tab hangs blank (it waits for the driver
+        before it may run) until the agent's next action.
+        """
+        if getattr(self, "_needs_restart", False):
+            return
+        page = getattr(self, "_page", None)
+        if page is None or _page_closed(page):
+            context = getattr(self, "_context", None)
+            try:
+                page = next((p for p in context.pages if not _page_closed(p)), None) if context else None
+            except Exception:
+                page = None
+        if page is None:
+            return
+        try:
+            page.wait_for_timeout(0)
+        except Exception as e:
+            if _is_browser_dead_error(e):
+                self._needs_restart = True
 
     def _run_task(self, task) -> None:
         """Run one queued task and publish its outcome on the caller's slot."""
