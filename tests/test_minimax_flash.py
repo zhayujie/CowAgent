@@ -188,7 +188,10 @@ def test_picker_defaults_and_saved_catalog_overrides(monkeypatch):
         const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED,
     ]
     assert [m for m in PROVIDER_MODELS["linkai"]["models"] if m.startswith("MiniMax")] == [
-        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7_HIGHSPEED, const.MINIMAX_M2_7,
+        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7_HIGHSPEED, const.MINIMAX_M2_7,
+    ]
+    assert [m for m in PROVIDER_MODELS["cowagent"]["models"] if m.startswith("MiniMax")] == [
+        const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3,
     ]
     catalog = ModelsHandler._merged_catalog("minimax", catalog_map={}, hidden_map={})
     assert [e["name"] for e in catalog if "text" in e["capabilities"]] == [
