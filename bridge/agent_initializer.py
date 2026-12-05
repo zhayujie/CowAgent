@@ -97,7 +97,14 @@ class AgentInitializer:
     - Tool loading
     - System prompt building
     """
-    
+
+    # One daily-flush loop per process. ``reset_bot()`` builds a new bridge and
+    # a new initializer, so the guard cannot live on the instance: the previous
+    # loop would keep sleeping and fire alongside the new one.
+    _daily_flush_lock = threading.Lock()
+    _daily_flush_thread = None
+    _daily_flush_stop_event = None
+
     def __init__(self, bridge, agent_bridge):
         """
         Initialize agent initializer
@@ -1287,39 +1294,56 @@ class AgentInitializer:
                 logger.warning(f"[AgentInitializer] Failed to sync API keys: {e}")
 
     def _start_daily_flush_timer(self):
-        """Start a background thread that flushes all agents' memory daily at 23:55."""
-        if getattr(self.agent_bridge, '_daily_flush_started', False):
-            return
-        self.agent_bridge._daily_flush_started = True
+        """Start one background thread that flushes memory daily at 23:5x."""
+        with AgentInitializer._daily_flush_lock:
+            previous = AgentInitializer._daily_flush_thread
+            if previous is not None and previous.is_alive():
+                stop_event = AgentInitializer._daily_flush_stop_event
+                if stop_event is not None:
+                    stop_event.set()
+                previous.join(timeout=2)
 
-        import threading
+            stop_event = threading.Event()
+            AgentInitializer._daily_flush_stop_event = stop_event
 
-        def _daily_flush_loop():
-            import random
-            last_run_date = None  # Track last successful run date to prevent same-day re-trigger
-            while True:
-                try:
-                    now = datetime.datetime.now()
-                    jitter_min = random.randint(50, 55)
-                    jitter_sec = random.randint(0, 59)
-                    target = now.replace(hour=23, minute=jitter_min, second=jitter_sec, microsecond=0)
-                    # Always schedule for tomorrow if we already ran today, or if target time has passed
-                    if target <= now or (last_run_date == now.date()):
-                        target += datetime.timedelta(days=1)
-                    wait_seconds = (target - now).total_seconds()
-                    logger.info(f"[DailyFlush] Next flush at {target.strftime('%Y-%m-%d %H:%M:%S')} (in {wait_seconds/3600:.1f}h)")
-                    time.sleep(wait_seconds)
+            def _daily_flush_loop():
+                import random
 
-                    self._flush_all_agents()
-                    # Record the scheduled date: a run that crosses midnight must
-                    # not mark the new day as already done.
-                    last_run_date = target.date()
-                except Exception as e:
-                    logger.warning(f"[DailyFlush] Error in daily flush loop: {e}")
-                    time.sleep(3600)
+                last_run_date = None
+                while not stop_event.is_set():
+                    try:
+                        now = datetime.datetime.now()
+                        jitter_min = random.randint(50, 55)
+                        jitter_sec = random.randint(0, 59)
+                        target = now.replace(
+                            hour=23,
+                            minute=jitter_min,
+                            second=jitter_sec,
+                            microsecond=0,
+                        )
+                        if target <= now or (last_run_date == now.date()):
+                            target += datetime.timedelta(days=1)
+                        wait_seconds = (target - now).total_seconds()
+                        logger.info(
+                            f"[DailyFlush] Next flush at "
+                            f"{target.strftime('%Y-%m-%d %H:%M:%S')} "
+                            f"(in {wait_seconds / 3600:.1f}h)"
+                        )
+                        if stop_event.wait(wait_seconds):
+                            break
 
-        t = threading.Thread(target=_daily_flush_loop, daemon=True)
-        t.start()
+                        self._flush_all_agents()
+                        last_run_date = target.date()
+                    except Exception as e:
+                        logger.warning(
+                            f"[DailyFlush] Error in daily flush loop: {e}"
+                        )
+                        if stop_event.wait(3600):
+                            break
+
+            thread = threading.Thread(target=_daily_flush_loop, daemon=True)
+            AgentInitializer._daily_flush_thread = thread
+            thread.start()
 
     def _flush_all_agents(self):
         """Flush memory for all active agent sessions, then run Deep Dream."""
