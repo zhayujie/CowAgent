@@ -16,7 +16,7 @@ promoted to the front of the queue):
     - nano-banana / gemini-*-image-*               → Gemini
     - doubao-seedream-* / seedream-*               → Seedream (Volcengine Ark)
     - qwen-image-2.0 / qwen-image-2.0-pro / etc.   → Qwen (DashScope)
-    - image-01 / minimax-image                     → MiniMax
+    - image-01 / MiniMax-H3-Image families         → MiniMax
     - models served by the CowAgent API            → CowAgent (OpenAI-compatible)
     - any model                                    → LinkAI (universal proxy)
 
@@ -38,6 +38,7 @@ import time
 import uuid
 import re
 from abc import ABC, abstractmethod
+from urllib.error import HTTPError
 from urllib.request import urlopen, Request
 
 try:
@@ -984,21 +985,24 @@ class QwenProvider(ImageProvider):
 
 
 # ---------------------------------------------------------------------------
-# MiniMax provider (image-01 family)
+# MiniMax provider
 # ---------------------------------------------------------------------------
+
+_MINIMAX_H3_MODELS = ("MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed")
 
 # Friendly aliases → real MiniMax model id
 _MINIMAX_MODEL_ALIASES = {
     "minimax": "image-01",
     "minimax-image": "image-01",
     "minimax-image-01": "image-01",
+    **{model.lower(): model for model in _MINIMAX_H3_MODELS},
 }
 
 _MINIMAX_SUPPORTED_RATIOS = {"1:1", "16:9", "4:3", "3:2", "2:3", "3:4", "9:16", "21:9"}
 
 
 class MinimaxProvider(ImageProvider):
-    """Provider for MiniMax image generation API (image-01)."""
+    """Provider for MiniMax image generation APIs."""
 
     DEFAULT_MODEL = "image-01"
 
@@ -1017,6 +1021,11 @@ class MinimaxProvider(ImageProvider):
         aspect_ratio: str | None = None,
         output_dir: str = ".",
     ) -> list[str]:
+        if self.model in _MINIMAX_H3_MODELS:
+            if image_url:
+                raise ValueError(f"{self.model} supports text-to-image generation only")
+            return self._generate_h3(prompt, size, aspect_ratio, output_dir)
+
         url = f"{self.api_base}/v1/image_generation"
         payload: dict = {
             "model": self.model,
@@ -1082,6 +1091,53 @@ class MinimaxProvider(ImageProvider):
             paths.append(_save_image(_load_image(u), output_dir))
         if not paths:
             raise RuntimeError(f"MiniMax returned no image: {result}")
+        return paths
+
+    def _generate_h3(self, prompt, size, aspect_ratio, output_dir):
+        base = self.api_base
+        if base.endswith("/v1"):
+            base = base[:-3]
+        if base == "https://api.minimaxi.com":
+            base = "https://api.minimax.cn"
+        payload = {"model": self.model, "prompt": prompt, "response_format": "b64_json"}
+        if size and re.fullmatch(r"[0-9]+x[0-9]+", size.lower()):
+            payload["size"] = size.lower()
+        else:
+            if size and size.lower() != "auto":
+                if size.upper() not in ("1K", "2K", "4K"):
+                    raise ValueError("H3 size must be auto, WIDTHxHEIGHT, 1K, 2K, or 4K")
+                payload["area"] = size.upper()
+            if aspect_ratio:
+                payload["aspect_ratio"] = aspect_ratio
+
+        req = Request(
+            f"{base}/v1/images/generations",
+            data=json.dumps(payload).encode(),
+            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        # A retry after a timeout would start and charge for another generation.
+        try:
+            with urlopen(req, timeout=600) as response:
+                result = json.load(response)
+        except HTTPError as exc:
+            try:
+                message = json.load(exc)["error"]["message"]
+            except (ValueError, KeyError, TypeError):
+                message = exc.reason
+            raise RuntimeError(f"MiniMax HTTP {exc.code}: {message}") from exc
+
+        paths = []
+        errors = []
+        for item in result.get("data", []):
+            if item.get("error"):
+                errors.append(item["error"].get("message") or item["error"].get("code") or "generation failed")
+            elif item.get("b64_json") or (item.get("url") or "").startswith(("http://", "https://")):
+                image = _decode_image_item(item)
+                if image:
+                    paths.append(_save_image(image, output_dir))
+        if not paths:
+            raise RuntimeError("MiniMax returned no image: " + ("; ".join(errors) or "empty response"))
         return paths
 
 
