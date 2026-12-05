@@ -792,6 +792,7 @@ _CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Expose-Headers": "X-CowAgent-Warning",
 }
 
 
@@ -848,7 +849,7 @@ class OpenAIChatCompletionsHandler(_OpenAIHandler):
         _cors()
         ignored_tools = _ignored_tools_warning(payload)
         if ignored_tools:
-            logger.warning(f"[ChatAPI] {ignored_tools}")
+            logger.info(f"[ChatAPI] {ignored_tools}")
             web.header("X-CowAgent-Warning", ignored_tools)
         if isinstance(result, dict):
             web.header("Content-Type", "application/json; charset=utf-8")
