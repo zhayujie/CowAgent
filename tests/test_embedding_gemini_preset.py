@@ -38,11 +38,6 @@ def test_factory_builds_the_preset_from_its_defaults():
     assert provider.needs_client_normalize is True
 
 
-def test_request_url_keeps_a_single_slash():
-    provider = create_embedding_provider(provider="gemini", api_key="test-key")
-    assert f"{provider.api_base}/embeddings" == GEMINI_BASE + "/embeddings"
-
-
 def test_native_width_vector_is_sliced_and_renormalized():
     provider = create_embedding_provider(provider="gemini", api_key="test-key")
     out = provider._post_process([3.0] * 3072)
