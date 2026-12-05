@@ -12,9 +12,12 @@ from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 import json
 import os
+from uuid import uuid4
 
 import requests
 import web
+
+from agent.tools.utils import web_providers
 
 from channel.web.core._common import (
     _config_write_guard,
@@ -1536,6 +1539,10 @@ class ModelsHandler:
     # Canonical search provider order. Mirrors PROVIDER_ORDER in
     # agent/tools/web_search/web_search.py — keep them in sync.
     _SEARCH_PROVIDERS = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi")
+    _DEDICATED_SEARCH_PROVIDERS = frozenset((
+        "bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context",
+        "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi",
+    ))
 
     _SEARCH_PROVIDER_LABELS = {
         "bocha":   {"zh": "博查", "en": "Bocha"},
@@ -1561,6 +1568,11 @@ class ModelsHandler:
     @classmethod
     def _search_provider_key(cls, provider: str, local_config: dict) -> str:
         """Resolve the (raw) key for a given search provider."""
+        override = web_providers.provider_defaults(web_providers.config_block(local_config, "web_search"), provider)
+        if provider in web_providers.ANONYMOUS_PROVIDERS and override.get("anonymous") is True:
+            return ""
+        if key := web_providers.string(override.get("api_key")):
+            return key
         if provider == "serpapi":
             from agent.tools.utils.serpapi import api_key
             return api_key(local_config)
@@ -1634,84 +1646,91 @@ class ModelsHandler:
 
     @classmethod
     def _search_capability(cls, local_config: dict) -> dict:
-        """Search is editable: pick auto (default) or pin a specific backend.
-        Providers reuse model-vendor keys (zhipu/qianfan/linkai/deepseek) so
-        they show up as configured once the user adds those vendors; bocha
-        keeps its own key under tools.web_search."""
-        tools_cfg = local_config.get("tools") or {}
-        ws_cfg = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-        if not isinstance(ws_cfg, dict):
-            ws_cfg = {}
+        return cls._web_capability(local_config, "web_search")
 
-        from agent.tools.web_search.web_search import anonymous_opt_in, parse_provider_list
+    @classmethod
+    def _web_capability(cls, local_config: dict, namespace: str) -> dict:
+        from agent.tools.web_fetch.web_fetch import legacy_fetch_key
+        from agent.tools.web_search.web_search import anonymous_opt_in
 
-        disabled = set(parse_provider_list(ws_cfg.get("disabled_providers")))
-        anonymous_on = anonymous_opt_in(ws_cfg.get("anysearch_anonymous"))
-        keenable_anonymous_on = anonymous_opt_in(ws_cfg.get("keenable_anonymous"))
-        searxng_url = (ws_cfg.get("searxng_url") or "").strip() if isinstance(ws_cfg, dict) else ""
-        providers = []
-        configured_ids = []
-        for pid in cls._SEARCH_PROVIDERS:
-            raw_key = cls._search_provider_key(pid, local_config)
-            if pid == "anysearch":
-                # AnySearch: real key, or an explicit anonymous opt-in.
-                ok = is_real_key(raw_key) or anonymous_on
-            elif pid == "keenable":
-                # Keenable: real key, or an explicit anonymous opt-in.
-                ok = is_real_key(raw_key) or keenable_anonymous_on
-            elif pid == "searxng":
-                # SearXNG: self-hosted, no auth — available when instance URL is set.
-                ok = bool(searxng_url)
-            else:
-                ok = is_real_key(raw_key)
-            is_disabled = ok and pid in disabled
-            providers.append({
-                "id": pid,
-                "label": cls._SEARCH_PROVIDER_LABELS.get(pid, pid),
-                # configured = usable for search; disabled = credential kept
-                # but switched off by the user.
-                "configured": ok and not is_disabled,
-                "disabled": is_disabled,
-                # bocha owns its key under tools.web_search; zhipu/qianfan/
-                # linkai/deepseek piggy-back on a model-vendor credential.
-                # Frontend uses this hint to decide which credential editor
-                # to surface.
-                # Lets the frontend badge "匿名/anonymous" only in anonymous mode.
-                "anonymous": pid in ("anysearch", "keenable") and ok and not raw_key,
-                "needs_dedicated_key": pid in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "keenable", "serpapi"),
-                "needs_url": pid == "searxng",
-                # SearXNG stores an instance URL (not a secret), so echo it back
-                # verbatim to prefill/edit; other providers mask their key.
-                "url_masked": searxng_url if pid == "searxng" else "",
-                # DeepSeek is edited as base + key in the search card; the
-                # base is a plain URL, echoed back to prefill the field.
-                "api_base": (
-                    local_config.get("deepseek_api_base") or PROVIDER_MODELS["deepseek"].get("api_base_default", "")
-                ) if pid == "deepseek" else "",
-                "api_key_masked": mask_key(raw_key) if raw_key else "",
-            })
-            if ok and not is_disabled:
-                configured_ids.append(pid)
+        search = namespace == "web_search"
+        vendors = cls._SEARCH_PROVIDERS if search else web_providers.FETCH_PROVIDERS
+        block = web_providers.config_block(local_config, namespace)
+        accounts = web_providers.accounts(block, vendors)
+        disabled = set(web_providers.provider_list(block.get("disabled_providers")))
+        rows = []
+        catalog = []
+        for vendor in vendors:
+            label = cls._SEARCH_PROVIDER_LABELS.get(vendor, {"zh": "直接获取", "en": "Direct"})
+            template = {
+                "id": vendor, "label": label, "vendor": vendor,
+                "fields": web_providers.fields(namespace, vendor),
+                "needs_url": vendor == "searxng",
+                "allows_anonymous": vendor in web_providers.ANONYMOUS_PROVIDERS,
+                "allows_api_base": vendor in web_providers.BASE_URL_PROVIDERS,
+                "needs_key": vendor not in ("direct", "searxng"),
+            }
+            if vendor != "direct":
+                catalog.append(template)
+            default = web_providers.provider_defaults(block, vendor)
+            raw_key = cls._search_provider_key(vendor, local_config) if search else legacy_fetch_key(local_config, vendor)
+            url = ""
+            if vendor == "searxng":
+                url = (web_providers.string(default.get("url")) or web_providers.string(block.get("searxng_url"))
+                       or web_providers.string(os.environ.get("SEARXNG_URL")))
+            legacy_anonymous = template["allows_anonymous"] and anonymous_opt_in(
+                default.get("anonymous", block.get(f"{vendor}_anonymous"))
+            )
+            legacy_base = ""
+            if template["allows_api_base"]:
+                base_key = "zhipu_ai_api_base" if vendor == "zhipu" else f"{vendor}_api_base"
+                legacy_base = local_config.get(base_key) or PROVIDER_MODELS.get(vendor, {}).get("api_base_default", "")
+            records = [(vendor, default, raw_key, url, legacy_anonymous, legacy_base)]
+            records.extend(
+                (account_id, record, record.get("api_key"), record.get("url"), record.get("anonymous") is True, "")
+                for account_id, record in accounts.items() if record["provider"] == vendor
+            )
+            for account_id, record, key, url, anonymous, base in records:
+                legacy = account_id == vendor
+                key = web_providers.string(key)
+                url = web_providers.string(url)
+                available = vendor == "direct" or bool(url if template["needs_url"] else is_real_key(key) or anonymous)
+                is_disabled = vendor != "direct" and account_id in disabled
+                rows.append({
+                    **template, "id": account_id,
+                    "label": web_providers.string(record.get("name")) or label,
+                    "custom_account": not legacy,
+                    "configured": available and not is_disabled,
+                    "disabled": available and is_disabled,
+                    "anonymous": bool(anonymous and not key),
+                    "needs_dedicated_key": (not legacy or vendor in cls._DEDICATED_SEARCH_PROVIDERS) and vendor != "searxng",
+                    "url_masked": web_providers.display_http_url(url) if template["needs_url"] else "",
+                    "api_base": web_providers.string(record.get("api_base")) or base,
+                    "api_key_masked": ("********" if len(key) <= 12 else mask_key(key)) if key else "",
+                    "options": web_providers.settings_options(namespace, block, vendor, record, legacy=legacy),
+                })
 
-        strategy = (ws_cfg.get("strategy") or "auto").strip().lower()
+        configured = [row["id"] for row in rows if row["configured"]]
+        strategy = web_providers.string(block.get("strategy")).lower()
         if strategy not in ("auto", "fixed"):
-            strategy = "auto"
-        fixed_provider = (ws_cfg.get("provider") or "").strip().lower()
-        if fixed_provider and fixed_provider not in configured_ids:
-            fixed_provider = ""
-
-        # current_provider drives the chip in the header — show the actually
-        # active backend (pinned or first auto-picked).
+            strategy = "auto" if search else "fixed"
+        fixed_provider = web_providers.string(block.get("provider")).lower() or ("" if search else "direct")
+        if fixed_provider not in configured:
+            fixed_provider = next(
+                (row["id"] for row in rows if row["configured"] and row["vendor"] == fixed_provider), ""
+            ) if search else "direct"
         if strategy == "fixed" and fixed_provider:
             current = fixed_provider
+        elif search:
+            current = configured[0] if configured else ""
         else:
-            current = configured_ids[0] if configured_ids else ""
-
+            current = next((item for item in configured if item != "direct"), "direct")
         return {
             "editable": True,
+            "catalog": catalog,
             "strategy": strategy,
-            "providers": providers,
-            "configured_providers": configured_ids,
+            "providers": rows,
+            "configured_providers": configured,
             "current_provider": current,
             "fixed_provider": fixed_provider,
             "available": bool(current),
@@ -1728,6 +1747,7 @@ class ModelsHandler:
             "embedding": cls._embedding_capability(local_config),
             "image":     cls._image_capability(local_config),
             "search":    cls._search_capability(local_config),
+            "fetch":     cls._web_capability(local_config, "web_fetch"),
         }
 
     @classmethod
@@ -2002,6 +2022,8 @@ class ModelsHandler:
             return self._handle_set_search_credential(data)
         if action == "set_search_provider_enabled":
             return self._handle_set_search_provider_enabled(data)
+        if action in ("set_web_account", "delete_web_account", "set_web_account_enabled"):
+            return self._handle_web_account(action, data)
         return json.dumps({"status": "error", "message": f"unknown action: {action!r}"})
 
     def _handle_discover_models(self, data: dict) -> str:
@@ -2424,10 +2446,10 @@ class ModelsHandler:
             return self._set_embedding(provider_id, model)
         if capability == "image":
             return self._set_image(provider_id, model)
-        if capability == "search":
-            return self._set_search(
-                (data.get("strategy") or "").strip().lower(),
-                (data.get("provider") or "").strip().lower(),
+        if capability in ("search", "fetch"):
+            return self._set_web_strategy(
+                f"web_{capability}", web_providers.string(data.get("strategy")).lower(),
+                web_providers.string(data.get("provider")).lower(),
             )
         return json.dumps({"status": "error", "message": f"capability not editable: {capability}"})
 
@@ -2887,90 +2909,188 @@ class ModelsHandler:
         return json.dumps({"status": "success", "provider": provider_id, "model": model})
 
     def _set_search(self, strategy: str, provider: str) -> str:
-        """Persist search routing under tools.web_search.{strategy,provider}.
+        return self._set_web_strategy("web_search", strategy, provider)
 
-        strategy 'auto'  -> provider field is cleared (auto picks at call time)
-        strategy 'fixed' -> provider must be in the canonical list; runtime
-                            silently falls back to auto if its key is missing.
-        """
+    def _save_web_settings(self, namespace, values, file_cfg, local_config):
+        """Publish settings to the running server after the disk write succeeds."""
+        file_tools = web_providers.as_dict(file_cfg.get("tools"))
+        local_tools = web_providers.as_dict(local_config.get("tools"))
+        file_cfg["tools"] = {**file_tools, namespace: {**web_providers.config_block(file_cfg, namespace), **values}}
+        self._write_file_config(file_cfg)
+        local_config["tools"] = {**local_tools, namespace: {**web_providers.config_block(local_config, namespace), **values}}
+
+    def _set_web_strategy(self, namespace, strategy, provider):
         if strategy not in ("auto", "fixed"):
-            return json.dumps({"status": "error", "message": f"invalid strategy: {strategy!r}"})
+            return json.dumps({"status": "error", "message": "Invalid strategy."})
+        local_config = conf()
+        file_cfg = self._read_file_config()
+        vendors = self._SEARCH_PROVIDERS if namespace == "web_search" else web_providers.FETCH_PROVIDERS
+        block = web_providers.config_block(local_config, namespace)
         if strategy == "fixed":
-            if provider not in self._SEARCH_PROVIDERS:
-                return json.dumps({"status": "error", "message": f"unknown provider: {provider!r}"})
+            if provider not in vendors and provider not in web_providers.accounts(block, vendors):
+                return json.dumps({"status": "error", "message": "Unknown provider."})
+            if namespace == "web_fetch" and provider not in self._web_capability(local_config, namespace)["configured_providers"]:
+                return json.dumps({"status": "error", "message": "Configure and enable this provider first."})
         else:
             provider = ""
+        self._save_web_settings(namespace, {"strategy": strategy, "provider": provider}, file_cfg, local_config)
+        return json.dumps({"status": "success", "strategy": strategy, "provider": provider})
+
+    def _handle_web_account(self, action, data):
+        capability = data.get("capability")
+        if capability not in ("search", "fetch"):
+            return json.dumps({"status": "error", "message": "Unknown web capability."})
+        namespace = f"web_{capability}"
+        local_config = conf()
+        file_cfg = self._read_file_config()
+        block = web_providers.config_block(local_config, namespace)
+        vendors = self._SEARCH_PROVIDERS if capability == "search" else web_providers.FETCH_PROVIDERS
+        stored_accounts = dict(web_providers.as_dict(block.get("accounts")))
+        accounts = web_providers.accounts(block, vendors)
+        account_id = web_providers.string(data.get("id")).lower()
+        exists = account_id in vendors or account_id in accounts
+        if account_id and not exists:
+            return json.dumps({"status": "error", "message": "Unknown account."})
+        disabled = web_providers.provider_list(block.get("disabled_providers"))
+        values = {}
+        try:
+            if action == "set_web_account":
+                vendor = accounts[account_id]["provider"] if account_id in accounts else account_id or data.get("vendor")
+                if vendor not in vendors:
+                    raise ValueError("Unknown provider.")
+                legacy = account_id == vendor
+                default = web_providers.provider_defaults(block, vendor)
+                record = dict(default if legacy else accounts.get(account_id, {}))
+                credentials = self._update_web_account(namespace, vendor, legacy, account_id, record, data, local_config)
+                if legacy:
+                    if namespace == "web_search" and vendor in self._DEDICATED_SEARCH_PROVIDERS:
+                        values.update(self._search_credential_values(vendor, record, credentials))
+                    else:
+                        record.update(credentials)
+                    values["provider_settings"] = {**web_providers.as_dict(block.get("provider_settings")), vendor: record}
+                else:
+                    account_id = account_id or f"account:{uuid4().hex}"
+                    stored_accounts[account_id] = {**record, **credentials, "provider": vendor}
+                    values["accounts"] = stored_accounts
+            else:
+                if not exists or account_id == "direct":
+                    raise ValueError("This provider cannot be removed or disabled.")
+                if action == "delete_web_account":
+                    if account_id not in accounts:
+                        raise ValueError("Only additional accounts can be deleted.")
+                    stored_accounts.pop(account_id)
+                    values["accounts"] = stored_accounts
+                    values["disabled_providers"] = [item for item in disabled if item != account_id]
+                else:
+                    enabled = data.get("enabled")
+                    if not isinstance(enabled, bool):
+                        raise ValueError("Enabled must be a boolean.")
+                    disabled = [item for item in disabled if item != account_id]
+                    values["disabled_providers"] = disabled if enabled else [*disabled, account_id]
+                removes_active = action == "delete_web_account" or not data.get("enabled")
+                if removes_active and web_providers.string(block.get("provider")).lower() == account_id:
+                    values["provider"] = "direct" if capability == "fetch" else ""
+                    if capability == "search":
+                        values["strategy"] = "auto"
+        except ValueError as exc:
+            return json.dumps({"status": "error", "message": str(exc)})
+        self._save_web_settings(namespace, values, file_cfg, local_config)
+        return json.dumps({"status": "success", "id": account_id})
+
+    def _update_web_account(self, namespace, vendor, legacy, account_id, record, data, local_config):
+        cap = self._web_capability(local_config, namespace)
+        vendor_rows = [row for row in cap["providers"] if row["vendor"] == vendor]
+        current = next((row for row in vendor_rows if row["id"] == account_id), {})
+        names = set()
+        for row in vendor_rows:
+            if row["id"] == account_id or not (row["configured"] or row["disabled"] or row["custom_account"]):
+                continue
+            label = row["label"]
+            names.update(value.casefold() for value in (label.values() if isinstance(label, dict) else [label]))
+        if "name" in data or not legacy:
+            name = web_providers.string(data.get("name", record.get("name")))
+            if len(name) > 80 or any(ord(char) < 32 for char in name):
+                raise ValueError("Display name must be at most 80 characters.")
+            if not name and not legacy:
+                label = self._SEARCH_PROVIDER_LABELS[vendor]["en"]
+                number = 2 if label.casefold() in names else 1
+                while f"{label} {number}".casefold() in names:
+                    number += 1
+                name = f"{label} {number}"
+            if name and name.casefold() in names:
+                raise ValueError("This provider already has an account with that display name.")
+            record["name"] = name
+        if "options" in data:
+            record["options"] = web_providers.clean_options(namespace, vendor, data["options"], strict=True)
+        credentials = {}
+        if "api_base" in data:
+            base = web_providers.string(data["api_base"])
+            if vendor not in web_providers.BASE_URL_PROVIDERS or (base and not web_providers.http_url(base)):
+                raise ValueError("Enter a valid HTTP(S) API base URL.")
+            if base != current.get("api_base"):
+                credentials["api_base"] = base
+        if vendor == "direct":
+            return credentials
+        if vendor == "searxng":
+            url = web_providers.string(data.get("url", current.get("url_masked")))
+            # An echoed display URL may have had authentication stripped.
+            if url == current.get("url_masked") and (url or current.get("configured") or current.get("disabled")):
+                return credentials
+            if not web_providers.http_url(url):
+                raise ValueError("Enter a valid HTTP(S) SearXNG instance URL.")
+            return {"url": url}
+
+        key = web_providers.string(data.get("api_key"))
+        if key and (not is_real_key(key) or "*" in key or any(char.isspace() for char in key)):
+            raise ValueError("Enter an unmasked API key.")
+        anonymous = vendor in web_providers.ANONYMOUS_PROVIDERS and data.get("anonymous") is True
+        if key:
+            credentials["api_key"] = key
+        elif anonymous and not current.get("anonymous"):
+            credentials["api_key"] = ""
+        if vendor in web_providers.ANONYMOUS_PROVIDERS and (key or (
+            "anonymous" in data and anonymous != bool(current.get("anonymous"))
+        )):
+            credentials["anonymous"] = anonymous and not key
+        has_existing = bool(current.get("api_key_masked") or (current.get("anonymous") and "anonymous" not in data))
+        if not (key or anonymous or has_existing):
+            raise ValueError("An API key is required.")
+        return credentials
+
+    @staticmethod
+    def _search_credential_values(provider, record, credentials):
+        """Use the existing fields and retire any prior override on an explicit edit."""
+        for key in credentials:
+            record.pop(key, None)
+        return {f"{provider}_{key}": value for key, value in credentials.items()}
+
+    def _handle_set_search_credential(self, data: dict) -> str:
+        """Save or clear a dedicated search credential from the legacy editor."""
+        provider = (web_providers.string(data.get("provider")) or "bocha").lower()
+        if provider not in self._DEDICATED_SEARCH_PROVIDERS:
+            return json.dumps({"status": "error", "message": f"unsupported search provider: {provider!r}"})
+
+        field = "url" if provider == "searxng" else "api_key"
+        value = web_providers.string(data.get(field))
+        credentials = {field: value}
+        if provider in web_providers.ANONYMOUS_PROVIDERS:
+            credentials["anonymous"] = bool(data.get("anonymous") and not value)
 
         local_config = conf()
         file_cfg = self._read_file_config()
-        self._set_nested_namespace_value(local_config, "tools", "web_search", "strategy", strategy)
-        self._set_nested_namespace_value(file_cfg,     "tools", "web_search", "strategy", strategy)
-        self._set_nested_namespace_value(local_config, "tools", "web_search", "provider", provider)
-        self._set_nested_namespace_value(file_cfg,     "tools", "web_search", "provider", provider)
-        self._write_file_config(file_cfg)
-        logger.info(f"[ModelsHandler] search updated: strategy={strategy!r} provider={provider!r}")
-        return json.dumps({"status": "success", "strategy": strategy, "provider": provider})
-
-    def _handle_set_search_credential(self, data: dict) -> str:
-        """Persist a dedicated search-provider key under tools.web_search.
-
-        bocha, anysearch, serply and keenable own their keys here; anysearch
-        and keenable also take an ``anonymous`` flag that, with an empty key,
-        turns on their keyless tier (``<provider>_anonymous``). zhipu/qianfan/
-        linkai reuse model-vendor credentials and go through set_provider
-        instead.
-        """
-        provider = (data.get("provider") or "bocha").strip().lower()
-        if provider not in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi"):
-            return json.dumps({"status": "error", "message": f"unsupported search provider: {provider!r}"})
-
-        if provider in ("anysearch", "keenable"):
-            anonymous = data.get("anonymous", False)
-
-            api_key = (data.get("api_key") or "").strip() if isinstance(data.get("api_key"), str) else ""
-            key_field = f"{provider}_api_key"
-            anonymous_field = f"{provider}_anonymous"
-            anonymous_on = bool(anonymous and not api_key)
-
-            local_config = conf()
-            file_cfg = self._read_file_config()
-
-            self._set_nested_namespace_value(local_config, "tools", "web_search", key_field, api_key)
-            self._set_nested_namespace_value(file_cfg, "tools", "web_search", key_field, api_key)
-
-            self._set_nested_namespace_value(local_config, "tools", "web_search", anonymous_field, anonymous_on)
-            self._set_nested_namespace_value(file_cfg, "tools", "web_search", anonymous_field, anonymous_on)
-            if api_key or anonymous_on:
-                self._set_search_provider_disabled(local_config, file_cfg, provider, False)
-
-            self._write_file_config(file_cfg)
-            logger.info(
-                f"[ModelsHandler] search credential set: {key_field}={'***' if api_key else ''}, {anonymous_field}={anonymous_on}")
-            return json.dumps({"status": "success", "provider": provider})
-        if provider == "searxng":
-            # SearXNG uses an instance URL, not an API key.
-            instance_url = (data.get("url") or "").strip() if isinstance(data.get("url"), str) else ""
-            local_config = conf()
-            file_cfg = self._read_file_config()
-            self._set_nested_namespace_value(local_config, "tools", "web_search", "searxng_url", instance_url)
-            self._set_nested_namespace_value(file_cfg, "tools", "web_search", "searxng_url", instance_url)
-            if instance_url:
-                self._set_search_provider_disabled(local_config, file_cfg, provider, False)
-            self._write_file_config(file_cfg)
-            logger.info(f"[ModelsHandler] search credential set: searxng_url={'***' if instance_url else ''}")
-            return json.dumps({"status": "success", "provider": provider})
-        else:
-            key_field = f"{provider}_api_key"
-            api_key = (data.get("api_key") or "").strip() if isinstance(data.get("api_key"), str) else ""
-            local_config = conf()
-            file_cfg = self._read_file_config()
-            self._set_nested_namespace_value(local_config, "tools", "web_search", key_field, api_key)
-            self._set_nested_namespace_value(file_cfg, "tools", "web_search", key_field, api_key)
-            if api_key:
-                self._set_search_provider_disabled(local_config, file_cfg, provider, False)
-            self._write_file_config(file_cfg)
-            logger.info(f"[ModelsHandler] search credential set: {key_field}={'***' if api_key else ''}")
-            return json.dumps({"status": "success", "provider": provider})
+        block = web_providers.config_block(file_cfg, "web_search")
+        default = web_providers.provider_defaults(block, provider)
+        record = dict(default)
+        values = self._search_credential_values(provider, record, credentials)
+        if record != default:
+            values["provider_settings"] = {**web_providers.as_dict(block.get("provider_settings")), provider: record}
+        if any(credentials.values()):
+            disabled = web_providers.provider_list(block.get("disabled_providers"))
+            if provider in disabled:
+                values["disabled_providers"] = [item for item in disabled if item != provider]
+        self._save_web_settings("web_search", values, file_cfg, local_config)
+        logger.info(f"[ModelsHandler] search credential updated: {provider}")
+        return json.dumps({"status": "success", "provider": provider})
 
     def _handle_set_search_provider_enabled(self, data: dict) -> str:
         """Switch a search provider on/off without touching its credential.
