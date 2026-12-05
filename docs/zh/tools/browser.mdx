@@ -70,16 +70,47 @@ Agent 使用浏览器的典型流程：
 | --- | --- | --- |
 | `navigate` | 打开 URL | `url` |
 | `snapshot` | 获取页面结构化文本（主要方式） | `selector`（可选） |
-| `click` | 点击元素 | `ref` 或 `selector` |
+| `click` | 点击元素，或按截图坐标点击 | `ref` 或 `selector`；或 `x`、`y`（CSS 像素） |
 | `fill` | 填入文本 | `ref` 或 `selector`，`text` |
 | `select` | 下拉选择 | `ref` 或 `selector`，`value` |
 | `scroll` | 滚动页面 | `direction`（up/down/left/right） |
-| `screenshot` | 截图保存到工作区 | `full_page` |
-| `wait` | 等待元素或超时 | `selector`，`timeout` |
+| `screenshot` | 截图保存到工作区，按 CSS 像素输出并返回视口尺寸，可直接用于坐标点击 | `full_page` |
+| `wait` | 等待文字、元素或超时，返回当前页面标题和地址 | `text` 或 `selector`，`timeout` |
 | `press` | 按键（Enter、Tab 等） | `key` |
 | `back` / `forward` | 浏览器前进/后退 | - |
 | `get_text` | 获取元素文本内容 | `selector` |
 | `evaluate` | 执行 JavaScript | `script` |
+| `upload` | 上传本地文件，目标可以是文件输入框或打开文件选择框的按钮 | `files`；`ref` 或 `selector`（页面只有一个文件输入框时可省略） |
+| `tabs` | 列出标签页 | - |
+| `new_tab` | 新开标签页（可同时打开 URL） | `url`（可选） |
+| `switch_tab` | 切换到指定标签页 | `tab_id` |
+| `close_tab` | 关闭自己的标签页 | `tab_id`（可选，默认当前标签页） |
+
+`navigate` 传 `new_tab: true` 时在新标签页打开，原页面保留。
+
+## 标签页与自动关闭
+
+所有会话共用一个浏览器窗口（登录态共享），每个会话只操作自己打开的标签页，互不干扰；页面弹出的新标签页归属打开它的会话。Agent 用完会关闭自己的标签页，最后一个标签页关闭时浏览器随之关闭。
+
+Agent 和人都没有操作浏览器超过空闲时间后，浏览器自动关闭。人在窗口里点击、输入、滚动都会重新计时，所以人工接管期间不会被关掉。
+
+| 配置项 | 说明 | 本地默认 | 容器默认 |
+| --- | --- | --- | --- |
+| `max_tabs` | Agent 标签页总数上限（1-50），设为 1 时所有会话共用一个标签页 | 10 | 1 |
+| `idle_timeout` | 空闲多少秒后关闭浏览器，0 表示不自动关闭 | 1800 | 300 |
+
+容器指云托管和 Docker 部署：没有界面、无法人工接管，内存也更紧张，所以默认单标签页、较快释放。这两项也可以在控制台「能力」页的浏览器工具卡片里点「浏览器设置」修改，保存后立即生效。
+
+```json
+{
+  "tools": {
+    "browser": {
+      "max_tabs": 5,
+      "idle_timeout": 900
+    }
+  }
+}
+```
 
 ## 使用场景
 
