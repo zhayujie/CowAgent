@@ -37,6 +37,7 @@ Set these two keys in `config.json`, then restart the service:
 | --- | --- |
 | `external_api_enabled` | Whether the API is on. Defaults to `false` |
 | `external_api_token` | The API key; use a long random string. It is kept while the API is off |
+| `external_api_default_stream` | Response mode for a request that omits `stream`. Defaults to `false`. Set it to `true` for callers whose body is fixed and cannot add the field |
 
 <Note>
   The API shares the Web Console's address and port. By default it listens on `127.0.0.1`, so only this machine can reach it. To call it from other machines, change the listen address to `0.0.0.0` under **Config → Integrations → Addresses** (see [Web Console](/channels/web)) and open the port. The API key is independent from the console password `web_password`.
@@ -101,7 +102,7 @@ Authorization: Bearer <API key>
 | `messages` | array | Yes | The conversation. Roles `system`, `developer`, `user` and `assistant` are accepted; `content` is a string or an array of `text` parts |
 | `model` | string | No | The model to answer on. Without it the Agent uses its own model. See [List models](#list-models) |
 | `agent_id` | string | No | CowAgent extension: the Agent that answers. Without it the default Agent answers. See [Choose an Agent](#choose-an-agent) |
-| `stream` | boolean | No | Stream the response. Defaults to `false` |
+| `stream` | boolean | No | Stream the response. Defaults to `external_api_default_stream`, `false` unless configured |
 | `stream_options` | object | No | With `{"include_usage": true}`, the stream ends with the token usage |
 | `conversation_id` | string | No | CowAgent extension: the server keeps this conversation's history. See [Conversations](#conversations) |
 
