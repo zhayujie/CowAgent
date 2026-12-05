@@ -37,6 +37,23 @@ _RUNTIME_SWEEP_INTERVAL_SECONDS = 300
 _EVOLUTION_SCAN_MARGIN_SECONDS = 120
 
 
+class _RuntimeBuild:
+    """One runtime being built outside ``_agents_lock``.
+
+    Callers asking for the same key while it is built wait on ``done`` instead
+    of building a second copy. ``stale`` is set when the runtime is cleared or
+    retired mid-build: the result then serves the caller that built it but is
+    not cached, as if it had been cleared right after being built.
+    """
+
+    __slots__ = ("done", "agent", "stale")
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.agent = None
+        self.stale = False
+
+
 def add_openai_compatible_support(bot_instance):
     """
     Dynamically add OpenAI-compatible tool calling support to a bot instance.
@@ -870,6 +887,7 @@ class AgentBridge:
         the next turn; the transcript is reloaded from the store either way.
         """
         with self._agents_lock:
+            self._mark_builds_stale(lambda key: key[1] == session_id)
             retired = [key for key in self._agent_instances if key[1] == session_id]
             for key in retired:
                 self._agent_instances.pop(key, None)
@@ -1416,49 +1434,131 @@ class AgentBridge:
             Agent instance for this session
         """
         resolved_agent_id = self._resolve_agent_id(agent_id)
-        with self._agents_lock:
-            if session_id is None:
-                agent = self._default_agents.get(resolved_agent_id)
-                if agent is None:
-                    agent = self.initializer.initialize_agent(
-                        session_id=None, agent_id=resolved_agent_id
-                    )
-                    self._default_agents[resolved_agent_id] = agent
-                if resolved_agent_id == self.agent_registry.default_agent_id:
+        is_default_agent = resolved_agent_id == self.agent_registry.default_agent_id
+        if session_id is None:
+            # Default runtimes are keyed (agent_id, None): session keys always
+            # carry a session id, so the two never collide in _runtime_builds.
+            agent = self._get_or_build_runtime(
+                (resolved_agent_id, None),
+                self._default_agents,
+                resolved_agent_id,
+                lambda: self.initializer.initialize_agent(
+                    session_id=None, agent_id=resolved_agent_id
+                ),
+            )
+            with self._agents_lock:
+                if is_default_agent and self._default_agents.get(resolved_agent_id) is agent:
                     self.default_agent = agent
-                return agent
+            return agent
 
-            host_id = self._resolve_agent_id(host_agent_id or resolved_agent_id)
-            key = self._runtime_key(resolved_agent_id, session_id)
+        host_id = self._resolve_agent_id(host_agent_id or resolved_agent_id)
+        key = self._runtime_key(resolved_agent_id, session_id)
+        with self._agents_lock:
             self._maybe_evict_idle_runtimes(keep=key)
             self._touch_runtime(key)
-            agent = self._agent_instances.get(key)
-            if agent is None:
-                agent = self.initializer.initialize_agent(
-                    session_id=session_id,
-                    agent_id=resolved_agent_id,
-                    host_agent_id=host_id,
-                )
-                self._agent_instances[key] = agent
-                if resolved_agent_id == self.agent_registry.default_agent_id:
-                    self.agents[session_id] = agent
-            # Point the working directory at the session's project (if any).
-            # Applied on every fetch, so switching projects — or back to the
-            # default — takes effect on the next message without rebuilding the
-            # agent. Memory/skills stay anchored to the workspace regardless.
-            # Project and per-session settings belong to the conversation, so a
-            # guest follows the host's, not its own unrelated ones.
-            self._apply_session_project(agent, session_id, host_id)
-            # Same idea for the session's permission mode, a per-conversation
-            # override that falls back to the global config. The model is not
-            # shared with a guest — see apply_session_prefs.
-            self.apply_session_prefs(
-                agent,
-                session_id,
-                host_id,
-                owns_conversation=resolved_agent_id == host_id,
-                permission_mode=permission_mode,
-            )
+
+        def publish_session(agent):
+            self._touch_runtime(key)
+            if is_default_agent:
+                self.agents[session_id] = agent
+
+        agent = self._get_or_build_runtime(
+            key,
+            self._agent_instances,
+            key,
+            lambda: self.initializer.initialize_agent(
+                session_id=session_id,
+                agent_id=resolved_agent_id,
+                host_agent_id=host_id,
+            ),
+            publish_session,
+        )
+        # Point the working directory at the session's project (if any).
+        # Applied on every fetch, so switching projects — or back to the
+        # default — takes effect on the next message without rebuilding the
+        # agent. Memory/skills stay anchored to the workspace regardless.
+        # Project and per-session settings belong to the conversation, so a
+        # guest follows the host's, not its own unrelated ones. Both act on
+        # this one runtime only, so they run without the bridge-wide lock.
+        self._apply_session_project(agent, session_id, host_id)
+        # Same idea for the session's permission mode, a per-conversation
+        # override that falls back to the global config. The model is not
+        # shared with a guest — see apply_session_prefs.
+        self.apply_session_prefs(
+            agent,
+            session_id,
+            host_id,
+            owns_conversation=resolved_agent_id == host_id,
+            permission_mode=permission_mode,
+        )
+        return agent
+
+    def _runtime_builds_map(self) -> Dict[tuple, "_RuntimeBuild"]:
+        """Runtimes being built right now. Caller must hold ``_agents_lock``."""
+        builds = getattr(self, "_runtime_builds", None)
+        if builds is None:
+            builds = self._runtime_builds = {}
+        return builds
+
+    def _mark_builds_stale(self, matches) -> None:
+        """Keep in-flight builds whose key *matches* out of the cache.
+
+        Called by every path that drops cached runtimes, with ``_agents_lock``
+        held, so a runtime that was still being built when its session was
+        cleared or its roster changed is not cached afterwards.
+        """
+        for build_key, build in self._runtime_builds_map().items():
+            if matches(build_key):
+                build.stale = True
+
+    def _get_or_build_runtime(self, build_key, cache: dict, cache_key, build, publish=None):
+        """Return ``cache[cache_key]``, building it with ``build()`` if missing.
+
+        Building a runtime loads tools, skills, memory and the stored transcript,
+        so it runs without ``_agents_lock``: a new conversation must not stall
+        every other conversation's turn while it starts. Concurrent callers for
+        the same key wait for the one build instead of making their own. If the
+        build raises, the error goes to the caller that ran it and a waiting
+        caller tries again. *publish* runs under the lock when the result is
+        cached.
+        """
+        while True:
+            with self._agents_lock:
+                agent = cache.get(cache_key)
+                if agent is not None:
+                    return agent
+                builds = self._runtime_builds_map()
+                pending = builds.get(build_key)
+                if pending is None:
+                    pending = builds[build_key] = _RuntimeBuild()
+                    owner = True
+                else:
+                    owner = False
+
+            if not owner:
+                pending.done.wait()
+                if pending.agent is not None:
+                    return pending.agent
+                continue  # the build failed; try (and possibly own) the next one
+
+            try:
+                agent = build()
+            except BaseException:
+                with self._agents_lock:
+                    if builds.get(build_key) is pending:
+                        builds.pop(build_key, None)
+                pending.done.set()
+                raise
+
+            with self._agents_lock:
+                if builds.get(build_key) is pending:
+                    builds.pop(build_key, None)
+                if not pending.stale:
+                    cache[cache_key] = agent
+                    if publish is not None:
+                        publish(agent)
+            pending.agent = agent
+            pending.done.set()
             return agent
 
     def _sync_shared_transcript(self, agent, session_id: str, host_agent_id: str) -> None:
@@ -2712,6 +2812,7 @@ class AgentBridge:
         resolved_agent_id = self._resolve_agent_id(agent_id)
         key = self._runtime_key(resolved_agent_id, session_id)
         with self._agents_lock:
+            self._mark_builds_stale(lambda build_key: build_key == key)
             removed = self._agent_instances.pop(key, None)
             if resolved_agent_id == self.agent_registry.default_agent_id:
                 self.agents.pop(session_id, None)
@@ -2725,6 +2826,8 @@ class AgentBridge:
         """Evict every live runtime instance for one agent workspace."""
         resolved_agent_id = self._resolve_agent_id(agent_id)
         with self._agents_lock:
+            # Matches both its session runtimes and its default (agent_id, None).
+            self._mark_builds_stale(lambda key: key[0] == resolved_agent_id)
             keys = [key for key in self._agent_instances if key[0] == resolved_agent_id]
             for key in keys:
                 self._agent_instances.pop(key, None)
@@ -2739,6 +2842,7 @@ class AgentBridge:
         with self._agents_lock:
             count = len(self._agent_instances)
             logger.info(f"[AgentBridge] Clearing all sessions ({count} total)")
+            self._mark_builds_stale(lambda key: True)
             self._agent_instances.clear()
             self._default_agents.clear()
             self.agents.clear()
