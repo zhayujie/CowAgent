@@ -1142,7 +1142,12 @@ class HistoryHandler:
                 _get_workspace_root(agent_id=agent_id)
             )
             until_seq = params.until_seq.strip()
-            page = int(params.page)
+            # Both come from the URL: a stale bookmark or a hand-edited `?page=`
+            # used to raise ValueError here, and the view showed the Python
+            # message instead of the first page. `page_window` is the helper the
+            # list endpoint and the memory view already clamp through.
+            from agent.memory.conversation_store import page_window
+            page, page_size = page_window(params.page, params.page_size, 20)
             # A reply still streaming is shown as of its last stored point and
             # followed live from there, so nothing appears twice or goes missing.
             live = None
@@ -1154,7 +1159,7 @@ class HistoryHandler:
             result = store.load_history_page(
                 session_id=session_id,
                 page=page,
-                page_size=int(params.page_size),
+                page_size=page_size,
                 until_seq=int(until_seq) if until_seq.lstrip('-').isdigit() else None,
                 max_seq=live["stored_seq"] if live else None,
             )
