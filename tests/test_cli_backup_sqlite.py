@@ -52,6 +52,31 @@ def test_backup_survives_checkpoint_while_archiving(tmp_path, monkeypatch, db_na
         assert manifest["contents"]["workspace_bytes"] == bundle.getinfo(member).file_size
 
 
+def test_live_database_is_copied_in_a_single_step(tmp_path, monkeypatch):
+    # A stepped copy restarts on every concurrent write, so a busy database
+    # might never finish backing up.
+    calls = []
+
+    class RecordingConnection(sqlite3.Connection):
+        def backup(self, target, **kwargs):
+            calls.append(kwargs)
+            return super().backup(target, **kwargs)
+
+    workspace = tmp_path / "source"
+    db = workspace / "memory/long-term/index.db"
+    db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE notes (value)")
+        conn.commit()
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: connect(*a, factory=RecordingConnection, **k))
+
+    create_backup_archive(tmp_path / "backup.zip", tmp_path / "data", workspace)
+
+    assert len(calls) == 1
+    assert calls[0].get("pages", -1) <= 0
+
+
 def test_restoring_snapshot_over_a_stopped_database_with_an_old_wal(tmp_path):
     relative = "memory/long-term/index.db"
     workspace, target = tmp_path / "source", tmp_path / "target"

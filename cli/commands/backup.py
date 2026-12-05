@@ -66,7 +66,9 @@ def _archive_database(archive, path: Path, member: str, staging: Path):
         snapshot = Path(directory) / "snapshot.db"
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
             with closing(sqlite3.connect(str(snapshot))) as target:
-                source.backup(target, pages=256)
+                # A stepped copy restarts whenever another connection writes
+                # between steps, so it may never finish while CowAgent runs.
+                source.backup(target)
                 target.execute("PRAGMA journal_mode=DELETE")
         shutil.copymode(path, snapshot)
         archive.write(str(snapshot), member)
