@@ -1102,6 +1102,18 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                                                 "finish_reason": stop_reason
                                             }]
                                         }
+                                elif stop_reason:
+                                    yield {
+                                        "id": event.get("id", ""),
+                                        "object": "chat.completion.chunk",
+                                        "created": int(time.time()),
+                                        "model": request_params["model"],
+                                        "choices": [{
+                                            "index": 0,
+                                            "delta": {},
+                                            "finish_reason": stop_reason
+                                        }]
+                                    }
                             
                             elif event_type == "error":
                                 # Anthropic can fail a stream after the 200
