@@ -53,6 +53,11 @@ class WebChannel(ChatChannel):
     SSE_POST_DONE_TAIL_SECONDS = 60
     SSE_COMPLETED_TTL_SECONDS = 60
     SSE_IDLE_TIMEOUT_SECONDS = 1800
+    # Requests without an SSE log (``stream: false`` polling, scheduler pushes)
+    # never reach _drop_sse_request; the janitor forgets them this long after
+    # it first sees them. A reply that comes later still reaches its session
+    # through the context, so this only bounds the bookkeeping.
+    UNTRACKED_REQUEST_TTL_SECONDS = 3600
     # Two parts (file + relative path) per file of a folder upload.
     MAX_UPLOAD_PARTS = 20000
 
@@ -178,7 +183,9 @@ class WebChannel(ChatChannel):
                 logger.error("No request_id found in context, cannot send message")
                 return
 
-            session_id = self.request_to_session.get(request_id)
+            # The context's receiver is the session for both chat turns and
+            # scheduler pushes; it covers a request the janitor already forgot.
+            session_id = self.request_to_session.get(request_id) or context.get("receiver")
             if not session_id:
                 logger.error(f"No session_id found for request {request_id}")
                 return
@@ -1300,6 +1307,36 @@ class WebChannel(ChatChannel):
             self._drop_sse_request(request_id)
         return len(stale)
 
+    def _sweep_untracked_requests(self, now: Optional[float] = None) -> int:
+        """Forget request ids that have no SSE log once they are old enough.
+
+        ``_drop_sse_request`` only runs for requests with an SSE log, so the
+        ``request_to_session`` / ``request_to_agent`` entries of polling-mode
+        and scheduler requests used to stay for the life of the process.
+        """
+        now = time.time() if now is None else now
+        ttl = self.UNTRACKED_REQUEST_TTL_SECONDS
+        with self._sse_streams_lock:
+            first_seen = getattr(self, "_untracked_request_seen", None)
+            if first_seen is None:
+                first_seen = self._untracked_request_seen = {}
+            known = set(self.request_to_session) | set(self.request_to_agent)
+            for request_id in [r for r in first_seen if r not in known]:
+                first_seen.pop(request_id, None)
+            expired = []
+            for request_id in known:
+                if request_id in self.sse_streams:
+                    # Reclaimed with its log by _sweep_sse_streams.
+                    first_seen.pop(request_id, None)
+                    continue
+                if now - first_seen.setdefault(request_id, now) >= ttl:
+                    expired.append(request_id)
+            for request_id in expired:
+                self.request_to_session.pop(request_id, None)
+                self.request_to_agent.pop(request_id, None)
+                first_seen.pop(request_id, None)
+        return len(expired)
+
     def _start_sse_janitor(self):
         """Start a background thread that reclaims orphaned SSE logs.
 
@@ -1324,6 +1361,15 @@ class WebChannel(ChatChannel):
                         )
                 except Exception as e:
                     logger.warning(f"[WebChannel] SSE janitor error: {e}")
+                try:
+                    forgotten = self._sweep_untracked_requests()
+                    if forgotten:
+                        logger.debug(
+                            f"[WebChannel] SSE janitor forgot {forgotten} "
+                            f"non-streaming request(s)"
+                        )
+                except Exception as e:
+                    logger.warning(f"[WebChannel] request janitor error: {e}")
 
         t = threading.Thread(target=_sweep, name="sse-janitor", daemon=True)
         t.start()
