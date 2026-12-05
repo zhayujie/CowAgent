@@ -143,12 +143,20 @@ function loadToolsSection() {
                 card.querySelector('.flex-1').appendChild(footer);
                 footer.querySelector('button').addEventListener('click', openBashSettings);
             }
+            if (tool.name === 'browser') {
+                const footer = document.createElement('div');
+                footer.className = 'flex items-center justify-between gap-2 mt-3 text-xs text-slate-500';
+                footer.innerHTML = `<span id="browser-settings-label" class="truncate"></span><button type="button" class="text-blue-500 flex-shrink-0" id="browser-open-settings">${escapeHtml(t('browser_settings_title'))}</button>`;
+                card.querySelector('.flex-1').appendChild(footer);
+                footer.querySelector('button').addEventListener('click', openBrowserSettings);
+            }
             listEl.appendChild(card);
         });
         listEl.classList.remove('hidden');
         applyToolsCollapse();
         toolsLoaded = true;
         loadBashEnvironment().catch(() => {});
+        if (tools.some(tool => tool.name === 'browser')) loadBrowserSettings().catch(() => {});
     }).catch(() => showEmpty('tools_load_failed'));
 }
 
@@ -240,6 +248,119 @@ async function saveBashSettings() {
         await loadBashEnvironment();
     } catch (error) { errorEl.textContent = error.message; }
     finally { bashSettingsBusy = false; updateBashSaveState(); }
+}
+
+// Browser tab limit and idle timeout. Empty fields fall back to the deployment default.
+let browserSettingsState = null;
+let browserSettingsBusy = false;
+let browserSettingsFocus = null;
+
+function browserIdleText(seconds) {
+    if (!seconds) return t('browser_settings_never');
+    return t('browser_settings_idle_after').replace('{n}', +(seconds / 60).toFixed(1));
+}
+
+async function loadBrowserSettings() {
+    const label = document.getElementById('browser-settings-label');
+    try {
+        const response = await fetch('/api/tools/browser/settings');
+        const data = await response.json();
+        if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+        browserSettingsState = data;
+        if (label) label.textContent = t('browser_settings_summary').replace('{tabs}', data.max_tabs).replace('{idle}', browserIdleText(data.idle_timeout));
+        return data;
+    } catch (error) {
+        if (label) label.textContent = t('tools_load_failed');
+        throw error;
+    }
+}
+
+function readBrowserSettingsForm() {
+    const state = browserSettingsState;
+    const tabsRaw = document.getElementById('browser-settings-max-tabs').value.trim();
+    const idleRaw = document.getElementById('browser-settings-idle').value.trim();
+    const maxTabs = tabsRaw === '' ? null : Number(tabsRaw);
+    const idleMinutes = idleRaw === '' ? null : Number(idleRaw);
+    const valid = state
+        && (maxTabs === null || (Number.isInteger(maxTabs) && maxTabs >= 1 && maxTabs <= state.limits.max_tabs))
+        && (idleMinutes === null || (Number.isFinite(idleMinutes) && idleMinutes >= 0 && idleMinutes * 60 <= state.limits.idle_timeout));
+    return { valid, maxTabs, idleSeconds: idleMinutes === null ? null : Math.round(idleMinutes * 60) };
+}
+
+function updateBrowserSaveState() {
+    const state = browserSettingsState;
+    const form = readBrowserSettingsForm();
+    const errorEl = document.getElementById('browser-settings-error');
+    if (state && !form.valid) {
+        errorEl.textContent = t('browser_settings_invalid').replace('{tabs}', state.limits.max_tabs).replace('{idle}', state.limits.idle_timeout / 60);
+    } else if (state && state.runtime === 'container' && (form.maxTabs || state.defaults.max_tabs) > 1) {
+        errorEl.textContent = t('browser_settings_container_warn');
+    } else {
+        errorEl.textContent = '';
+    }
+    document.getElementById('browser-settings-save').disabled = browserSettingsBusy || !state || !form.valid;
+}
+
+function closeBrowserSettings() {
+    if (browserSettingsBusy) return;
+    document.getElementById('browser-settings-overlay').classList.add('hidden');
+    if (browserSettingsFocus) browserSettingsFocus.focus();
+}
+
+async function openBrowserSettings() {
+    browserSettingsFocus = document.activeElement;
+    const overlay = document.getElementById('browser-settings-overlay');
+    overlay.classList.remove('hidden');
+    const errorEl = document.getElementById('browser-settings-error');
+    errorEl.textContent = '';
+    browserSettingsState = null;
+    const tabsInput = document.getElementById('browser-settings-max-tabs');
+    const idleInput = document.getElementById('browser-settings-idle');
+    updateBrowserSaveState();
+    document.getElementById('browser-settings-close').onclick = closeBrowserSettings;
+    document.getElementById('browser-settings-cancel').onclick = closeBrowserSettings;
+    document.getElementById('browser-settings-save').onclick = saveBrowserSettings;
+    overlay.onclick = event => { if (event.target === overlay) closeBrowserSettings(); };
+    overlay.onkeydown = event => {
+        if (event.key === 'Escape') closeBrowserSettings();
+        if (event.key === 'Tab') {
+            const nodes = [...overlay.querySelectorAll('button:not(:disabled), input:not(:disabled)')];
+            const first = nodes[0], last = nodes[nodes.length - 1];
+            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        }
+    };
+    tabsInput.oninput = updateBrowserSaveState;
+    idleInput.oninput = updateBrowserSaveState;
+    document.getElementById('browser-settings-close').focus();
+    try {
+        const data = await loadBrowserSettings();
+        document.getElementById('browser-settings-runtime').textContent = t(data.runtime === 'container' ? 'browser_settings_runtime_container' : 'browser_settings_runtime_local');
+        tabsInput.max = data.limits.max_tabs;
+        idleInput.max = data.limits.idle_timeout / 60;
+        tabsInput.placeholder = t('browser_settings_default').replace('{n}', data.defaults.max_tabs);
+        idleInput.placeholder = t('browser_settings_default').replace('{n}', data.defaults.idle_timeout / 60);
+        tabsInput.value = data.configured.max_tabs ? data.max_tabs : '';
+        idleInput.value = data.configured.idle_timeout ? +(data.idle_timeout / 60).toFixed(1) : '';
+        updateBrowserSaveState();
+    } catch (error) { errorEl.textContent = error.message; }
+}
+
+async function saveBrowserSettings() {
+    const form = readBrowserSettingsForm();
+    if (!form.valid || browserSettingsBusy) return;
+    browserSettingsBusy = true;
+    updateBrowserSaveState();
+    const errorEl = document.getElementById('browser-settings-error');
+    try {
+        const response = await fetch('/api/tools/browser/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({max_tabs: form.maxTabs, idle_timeout: form.idleSeconds}) });
+        const data = await response.json();
+        if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+        browserSettingsBusy = false;
+        closeBrowserSettings();
+        await loadBrowserSettings();
+    } catch (error) { errorEl.textContent = error.message; }
+    finally { browserSettingsBusy = false; updateBrowserSaveState(); }
 }
 
 // ---------------------------------------------------------------------

@@ -23,8 +23,8 @@ from typing import Dict, Any, Optional
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from agent.tools.base_tool import BaseTool, ToolResult
-from agent.tools.browser.browser_service import BrowserService
+from agent.tools.base_tool import BaseTool, ToolResult, _as_int
+from agent.tools.browser.browser_service import BrowserService, BrowserTabError
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from common.log import logger
 from common.utils import is_cloud_deployment, memory_headroom_mb
@@ -50,13 +50,18 @@ class BrowserTool(BaseTool):
     description: str = (
         "Control a browser to navigate web pages, interact with elements, and extract content. "
         "Actions: navigate, snapshot, click, fill, select, scroll, screenshot, wait, back, forward, "
-        "get_text, press, evaluate.\n\n"
+        "get_text, press, evaluate, tabs, new_tab, switch_tab, close_tab.\n\n"
         "Workflow: navigate (auto-includes snapshot with element refs) → click/fill/select by ref → snapshot to verify.\n\n"
         "Use snapshot as the primary way to read pages. Use screenshot + send to show key results to the user. "
         "For login/CAPTCHA/authorization etc., screenshot and ask the user for help. "
         "Login state is persisted across sessions (cookies / localStorage are kept in a "
         "user profile directory), so once the user logs in to a site, the agent can keep "
-        "using it without logging in again."
+        "using it without logging in again.\n\n"
+        "Tabs: each conversation works in its own tab(s). navigate replaces the current page, so "
+        "to keep a page you still need (e.g. a half-filled form), open the next one with "
+        "new_tab or navigate with new_tab=true. When the task is done and the user does not "
+        "need the page, close_tab; leave it open when the user has to take over (log in, "
+        "review, confirm) and say so."
     )
 
     params: dict = {
@@ -67,17 +72,26 @@ class BrowserTool(BaseTool):
                 "description": (
                     "The browser action to perform. One of: "
                     "navigate, snapshot, click, fill, select, scroll, "
-                    "screenshot, wait, back, forward, get_text, press, evaluate"
+                    "screenshot, wait, back, forward, get_text, press, evaluate, "
+                    "tabs, new_tab, switch_tab, close_tab"
                 ),
                 "enum": [
                     "navigate", "snapshot", "click", "fill", "select", "scroll",
                     "screenshot", "wait", "back", "forward", "get_text", "press",
-                    "evaluate"
+                    "evaluate", "tabs", "new_tab", "switch_tab", "close_tab"
                 ]
             },
             "url": {
                 "type": "string",
-                "description": "URL to navigate to (for 'navigate' action)"
+                "description": "URL to navigate to (for 'navigate', optional for 'new_tab')"
+            },
+            "new_tab": {
+                "type": "boolean",
+                "description": "Open the URL in a new tab instead of replacing the current page (for 'navigate')"
+            },
+            "tab_id": {
+                "type": "integer",
+                "description": "Tab id from the 'tabs' action (for 'switch_tab'; optional for 'close_tab', default: current tab)"
             },
             "ref": {
                 "type": "integer",
@@ -302,21 +316,33 @@ class BrowserTool(BaseTool):
         # Preflight: on desktop the playwright package is bundled but the browser
         # binary may be missing; return actionable onboarding instead of a cryptic
         # launch failure.
-        not_ready = self._check_engine_ready()
-        if not_ready is not None:
-            return not_ready
+        if action != "close_tab":
+            not_ready = self._check_engine_ready()
+            if not_ready is not None:
+                return not_ready
 
-        # An engine being installed is not enough: launching it without room to
-        # spare degrades everything else in the runtime, so check that too.
-        no_budget = self._check_memory_budget()
-        if no_budget is not None:
-            return no_budget
+            # An engine being installed is not enough: launching it without room to
+            # spare degrades everything else in the runtime, so check that too.
+            no_budget = self._check_memory_budget()
+            if no_budget is not None:
+                return no_budget
 
         try:
-            return handler(self, args)
+            result = handler(self, args)
+        except BrowserTabError as e:
+            result = ToolResult.fail(f"Error: {e}")
         except Exception as e:
             logger.error(f"[Browser] Action '{action}' error: {e}")
-            return ToolResult.fail(f"Browser error ({action}): {e}")
+            result = ToolResult.fail(f"Browser error ({action}): {e}")
+        return self._with_notices(result)
+
+    def _with_notices(self, result: ToolResult) -> ToolResult:
+        """Prefix what happened to this conversation's tabs since its last action."""
+        service = self._service
+        notices = service.take_notices() if service is not None else []
+        if notices and isinstance(result.result, str):
+            result.result = "\n".join(f"Note: {n}" for n in notices) + "\n\n" + result.result
+        return result
 
     # ------------------------------------------------------------------
     # Action handlers
@@ -343,9 +369,12 @@ class BrowserTool(BaseTool):
             return ToolResult.fail(DENIED_MESSAGE)
         timeout = args.get("timeout", 30000)
         service = self._get_service()
+        opened = ""
+        if args.get("new_tab") is True:
+            opened = f"Opened new tab [{service.new_tab()['tab_id']}].\n"
         result = service.navigate(url, timeout=timeout)
         if "error" in result:
-            return ToolResult.fail(result["error"])
+            return ToolResult.fail(opened + result["error"])
         # page.goto follows redirects, so the page it landed on is checked too.
         # On a refusal the browser leaves it, or the next snapshot would read it.
         final_url = result.get("url") or ""
@@ -366,7 +395,7 @@ class BrowserTool(BaseTool):
         # Auto-snapshot after navigation so the agent gets page content in one call
         snapshot_text = service.snapshot()
         return ToolResult.success(
-            f"Navigated to: {result['url']}\nTitle: {result['title']}\nStatus: {result['status']}\n\n"
+            f"{opened}Navigated to: {result['url']}\nTitle: {result['title']}\nStatus: {result['status']}\n\n"
             f"--- Page Snapshot ---\n{snapshot_text}"
         )
 
@@ -488,6 +517,46 @@ class BrowserTool(BaseTool):
             return ToolResult.success(json.dumps(val, ensure_ascii=False, indent=2))
         return ToolResult.success(str(val) if val is not None else "(no return value)")
 
+    def _do_tabs(self, args: Dict[str, Any]) -> ToolResult:
+        return ToolResult.success(self._get_service().list_tabs())
+
+    def _do_new_tab(self, args: Dict[str, Any]) -> ToolResult:
+        if (args.get("url") or "").strip():
+            return self._do_navigate({**args, "new_tab": True})
+        tab_id = self._get_service().new_tab()["tab_id"]
+        return ToolResult.success(f"Opened new tab [{tab_id}]; it is now your current tab.")
+
+    def _do_switch_tab(self, args: Dict[str, Any]) -> ToolResult:
+        tab_id = _as_int(args.get("tab_id"))
+        if tab_id is None:
+            return ToolResult.fail("Error: 'tab_id' is required for switch_tab (see the tabs action)")
+        result = self._get_service().switch_tab(tab_id)
+        return ToolResult.success(
+            f"Switched to tab [{tab_id}]: {result['title']} ({result['url']}). "
+            "Take a snapshot before using element refs."
+        )
+
+    def _do_close_tab(self, args: Dict[str, Any]) -> ToolResult:
+        tab_id = None
+        if args.get("tab_id") not in (None, ""):
+            tab_id = _as_int(args.get("tab_id"))
+            if tab_id is None:
+                return ToolResult.fail("Error: 'tab_id' must be an integer")
+        service = self._service or BrowserTool._shared_service
+        if service is None:
+            return ToolResult.success("No browser is open.")
+        self._service = service
+        result = service.close_tab(tab_id)
+        if result.get("shared"):
+            return ToolResult.success(
+                "Left the tab open: another conversation is using it as well."
+            )
+        if result.get("closed") is None:
+            return ToolResult.success("You have no open tab." if not result.get("last") else "No browser is open.")
+        if result.get("last"):
+            return ToolResult.success(f"Closed tab [{result['closed']}]; it was the last tab, so the browser was closed.")
+        return ToolResult.success(f"Closed tab [{result['closed']}].")
+
     # Action dispatch table
     _ACTION_MAP = {
         "navigate": _do_navigate,
@@ -503,6 +572,10 @@ class BrowserTool(BaseTool):
         "get_text": _do_get_text,
         "press": _do_press,
         "evaluate": _do_evaluate,
+        "tabs": _do_tabs,
+        "new_tab": _do_new_tab,
+        "switch_tab": _do_switch_tab,
+        "close_tab": _do_close_tab,
     }
 
     # ------------------------------------------------------------------
