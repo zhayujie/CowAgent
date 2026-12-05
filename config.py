@@ -361,10 +361,14 @@ available_setting = {
     # an OS sandbox (macOS Seatbelt, Linux bubblewrap) that enforces the same
     # write boundary. Where no sandbox is available commands run as before and
     # the reason is logged. sandbox_network: false also blocks outbound network.
+    # The sandbox also hides the credential files the file tools refuse (the
+    # API key file, the device directory); sandbox_hidden_paths adds more, such
+    # as "~/.ssh" or "~/.aws", which sandboxed commands can neither read nor write.
     "agent_security": {
         "mark_external_content": False,
         "sandbox": False,
         "sandbox_network": True,
+        "sandbox_hidden_paths": [],
     },
     # In-process sub agents: the Agent hands a self-contained task to a
     # short-lived worker with its own context, and gets back only the result.
