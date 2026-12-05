@@ -22,8 +22,9 @@ A single turn may include multiple tool calls (controlled by `agent_max_steps`).
 | `agent_max_context_tokens` | Maximum context token budget | `200000` |
 | `agent_max_context_turns` | Maximum conversation turns in context | `30` |
 | `agent_max_steps` | Maximum decision steps per turn (tool call count) | `100` |
-| `agent_session_idle_hours` | Hours a conversation's in-memory runtime may sit unused before it is released (rebuilt from saved history on the next message). Values under `24` can let an idle conversation skip the nightly daily-memory summary; `0` never releases | `25` |
-Configurable via `config.json` or the `/config` chat command.
+| `agent_session_idle_hours` | Hours a conversation's in-memory runtime may sit unused before it is released (rebuilt on the next message from only the recent saved turns, so earlier context is lost). Values under `24` can let an idle conversation skip the nightly daily-memory summary; `0` never releases | `0` |
+
+Configurable via `config.json`; all but `agent_session_idle_hours` can also be changed with the `/config` chat command.
 
 ## Compression Strategy
 

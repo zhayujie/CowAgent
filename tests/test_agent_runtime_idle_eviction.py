@@ -157,10 +157,22 @@ def test_zero_hours_disables_eviction(tmp_path, clock, settings):
     assert bridge.get_cached_agent("a") is not None
 
 
-def test_invalid_setting_falls_back_to_default(settings):
+def test_eviction_is_off_by_default(tmp_path, clock, settings):
+    from config import available_setting
+
+    assert available_setting["agent_session_idle_hours"] == 0
+    del settings.cfg["agent_session_idle_hours"]
+    bridge = _bridge(tmp_path)
+    bridge.get_agent(session_id="a")
+    clock["t"] += 30 * 86400
+    bridge.get_agent(session_id="b")
+
+    assert bridge.get_cached_agent("a") is not None
+
+
+def test_invalid_setting_falls_back_to_disabled(settings):
     settings.cfg["agent_session_idle_hours"] = "soon"
-    expected = agent_bridge_module.DEFAULT_SESSION_IDLE_HOURS * 3600
-    assert AgentBridge._runtime_idle_ttl_seconds() == expected
+    assert AgentBridge._runtime_idle_ttl_seconds() == 0
 
 
 def test_ttl_never_undercuts_the_self_evolution_window(settings):

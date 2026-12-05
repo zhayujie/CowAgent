@@ -29,9 +29,8 @@ from config import conf
 from models.openai_compatible_bot import OpenAICompatibleBot
 
 # Session runtimes unused for this long are evicted (``agent_session_idle_hours``).
-# A little over a day, so every idle session still passes through one nightly
-# daily-memory flush, which reads the live runtimes, before it is dropped.
-DEFAULT_SESSION_IDLE_HOURS = 25
+# Off by default: a rebuilt runtime restores only part of the earlier context.
+DEFAULT_SESSION_IDLE_HOURS = 0
 # The idle sweep runs on the request path at most this often.
 _RUNTIME_SWEEP_INTERVAL_SECONDS = 300
 # Slack added to the self-evolution idle window: its trigger scans once a minute.

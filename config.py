@@ -341,9 +341,10 @@ available_setting = {
     "agent_max_steps": 100,  # max decision steps per run in Agent mode
     # Agent mode keeps one in-memory runtime per conversation. A runtime unused
     # for this many hours is released and rebuilt from the saved history on the
-    # conversation's next message. Values under 24 can let an idle conversation
-    # skip the nightly daily-memory summary. Set 0 to never release them.
-    "agent_session_idle_hours": 25,
+    # conversation's next message, which restores only the recent turns. Values
+    # under 24 can let an idle conversation skip the nightly daily-memory
+    # summary. 0 (default) never releases them.
+    "agent_session_idle_hours": 0,
     # Default permission mode for sessions that have not picked one of their own:
     # "read-only" | "workspace-write" | "full-access". Kept at full-access so an
     # existing install behaves exactly as before an upgrade. Only a fresh desktop
