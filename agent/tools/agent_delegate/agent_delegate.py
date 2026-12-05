@@ -478,6 +478,8 @@ class AgentDelegateTool(BaseTool):
         # two alike, so the guards below apply to both.
         from agent.multiagent import get_transport, peer as peer_of
 
+        from agent import external
+
         target = None
         peer_target = None
         try:
@@ -486,6 +488,11 @@ class AgentDelegateTool(BaseTool):
             peer_target = peer_of(target_agent_id)
             if peer_target is None or get_transport() is None:
                 return ToolResult.fail(f"Target Agent '{target_agent_id}' is not available")
+        else:
+            # A roster Agent on an external engine runs its turns over there.
+            peer_target = external.peer_for(target)
+            if peer_target is not None:
+                target = None
         target_id = target.id if target is not None else peer_target.id
 
         raw_trace = context_values.get("delegation_trace") or (source.id,)
@@ -676,6 +683,7 @@ class AgentDelegateTool(BaseTool):
             peers=tuple(p for p in peers if p is not None),
             timeout_seconds=policy.timeout_seconds,
             permission_mode=self._inherited_permission_mode(source.id) or "",
+            cancel=self.cancel_event,
         )
         started_at = time.monotonic()
         try:

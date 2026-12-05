@@ -6,16 +6,19 @@ whole team machinery — roster, prompt, delegation card, result shape — is th
 same whether the teammate shares this process or not.
 
 This module is deliberately inert: it defines the contract and keeps a
-reference to the one transport an integration chose to install. The default
-is no transport at all.
+reference to the transports integrations chose to install. The default is no
+transport at all. One transport is the primary (``set_transport``); others
+may be added by name (``add_transport``), each owning the peers it lists, and
+callers still see a single transport that routes a request to whichever one
+knows the target.
 """
 
 from __future__ import annotations
 
 import threading
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from common.log import logger
 
@@ -75,6 +78,9 @@ class InvokeRequest:
 
     ``permission_mode`` is the calling Agent's mode; the far side may only
     narrow its own mode with it. Empty leaves the far side's default.
+
+    ``cancel`` is set when the caller's own turn is cancelled; a transport
+    that can stop the teammate early should watch it.
     """
 
     request_id: str
@@ -91,6 +97,7 @@ class InvokeRequest:
     mode: str = MODE_DELEGATE
     history: Tuple[dict, ...] = ()
     permission_mode: str = ""
+    cancel: Any = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -170,12 +177,57 @@ class PeerTransport(ABC):
         """
 
 
+class _RoutedTransport(PeerTransport):
+    """Several transports seen as one.
+
+    Each added transport answers for the peers it lists; the primary answers
+    for its own and for anything nobody else claims, as it would alone. Peers
+    learned from a conversation are recorded with the primary, the only one
+    that learns its directory that way.
+    """
+
+    def __init__(self, primary: Optional[PeerTransport], extras: List[PeerTransport]):
+        super().__init__()
+        self._primary = primary
+        self._extras = extras
+
+    def _owner(self, agent_id: Optional[str]) -> Optional[PeerTransport]:
+        for transport in self._extras:
+            if transport.get_peer(agent_id) is not None:
+                return transport
+        return self._primary
+
+    def register_peers(self, peers: Optional[Iterable]) -> None:
+        if self._primary is not None:
+            self._primary.register_peers(peers)
+
+    def get_peer(self, agent_id: Optional[str]) -> Optional[PeerAgent]:
+        for transport in self._extras:
+            found = transport.get_peer(agent_id)
+            if found is not None:
+                return found
+        return self._primary.get_peer(agent_id) if self._primary is not None else None
+
+    def peers(self) -> Dict[str, PeerAgent]:
+        merged = dict(self._primary.peers()) if self._primary is not None else {}
+        for transport in reversed(self._extras):
+            merged.update(transport.peers())
+        return merged
+
+    def invoke(self, request: InvokeRequest, on_event: Optional[Callable[[dict], None]] = None) -> InvokeResult:
+        owner = self._owner(request.target_id)
+        if owner is None:
+            return InvokeResult.failed(f"Agent '{request.target_id}' is not reachable", request.target_id)
+        return owner.invoke(request, on_event=on_event)
+
+
 _transport: Optional[PeerTransport] = None
+_extra_transports: Dict[str, PeerTransport] = {}
 _transport_lock = threading.Lock()
 
 
 def set_transport(transport: Optional[PeerTransport]) -> None:
-    """Install (or, with None, remove) the process-wide transport."""
+    """Install (or, with None, remove) the primary process-wide transport."""
     global _transport
     with _transport_lock:
         _transport = transport
@@ -183,9 +235,25 @@ def set_transport(transport: Optional[PeerTransport]) -> None:
         logger.info(f"[MultiAgent] peer transport installed: {type(transport).__name__}")
 
 
+def add_transport(name: str, transport: PeerTransport) -> None:
+    """Install a transport alongside the primary, replacing any under ``name``."""
+    with _transport_lock:
+        _extra_transports[name] = transport
+    logger.info(f"[MultiAgent] peer transport added: {name} ({type(transport).__name__})")
+
+
+def remove_transport(name: str) -> Optional[PeerTransport]:
+    with _transport_lock:
+        return _extra_transports.pop(name, None)
+
+
 def get_transport() -> Optional[PeerTransport]:
     with _transport_lock:
-        return _transport
+        primary = _transport
+        extras = list(_extra_transports.values())
+    if not extras:
+        return primary
+    return _RoutedTransport(primary, extras)
 
 
 def peer(agent_id: Optional[str]) -> Optional[PeerAgent]:

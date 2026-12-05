@@ -850,6 +850,12 @@ def run():
         from agent.plugin import load_plugins
         load_plugins()
 
+        try:
+            from agent.external import install as install_external_agents
+            install_external_agents()
+        except Exception as e:
+            logger.warning(f"[App] external agents unavailable: {e}")
+
         # Kick off MCP server loading in the background so first-message
         # latency isn't dominated by npx package downloads. Skipped in the app
         # shells (MCP relies on external npx/uvx runtimes that aren't bundled).

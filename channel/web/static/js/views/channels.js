@@ -245,7 +245,7 @@ function renderChannelTeam(iid) {
     const box = document.getElementById(`ch-members-${iid}`);
     if (!box) return;
     const team = _channelTeam[iid] || [];
-    const ownerId = team[0] || '';
+    const ownerId = team.find(id => !(findAgent(id) || {}).engine) || '';
     const agents = enabledAgents();
     const chosen = team.map(id => findAgent(id)).filter(Boolean);
 
@@ -297,11 +297,15 @@ function toggleChannelTeam(iid, agentId) {
     const i = team.indexOf(agentId);
     if (i === -1) team.push(agentId);       // append: order = pick order
     else team.splice(i, 1);                 // remove; if it was owner, next becomes owner
+    // An Agent on an external engine can answer in the team but not own the
+    // channel: the first CowAgent pick leads, or the default Agent when none.
+    const lead = team.findIndex(id => !(findAgent(id) || {}).engine);
+    if (lead > 0) team.unshift(team.splice(lead, 1)[0]);
     _channelTeam[iid] = team;
     renderChannelTeam(iid);
     // Persist: first pick is the owner (empty -> default Agent), rest members.
-    const ownerId = team[0] || '';
-    const members = team.slice(1);
+    const ownerId = lead === -1 ? '' : (team[0] || '');
+    const members = ownerId ? team.slice(1) : team.slice();
     bindChannelAgent(chName, ownerId, iid, members);
 }
 

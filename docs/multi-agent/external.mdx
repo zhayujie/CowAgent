@@ -1,0 +1,71 @@
+---
+title: External Agents
+description: "Create agents that run on an external engine such as Claude Code, Codex or Gemini CLI: chat with them, delegate to them, @ them in a conversation, and keep them within the session's permission mode."
+---
+
+When you create an agent, it can run on CowAgent itself or on an **external agent**: a program on this machine that speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com), such as Claude Code, Codex, Gemini CLI or OpenCode. The external program does the work with its own model and tools, and in CowAgent the agent is used like any other:
+
+- chat with it directly, or invite it into a conversation and address it with `@name`;
+- other agents can delegate tasks to it, and its progress (replies and tool steps) shows live in the conversation;
+- it keeps its context within a conversation, so follow-ups and later delegations pick up where it left off.
+
+## Creating one
+
+In **Agent Team**, click **Create agent** and choose **External agent** as the engine:
+
+1. **Agent type**: Claude Code, Codex, Gemini CLI or OpenCode, or **Custom command** for any ACP program (for example `goose acp`);
+2. Click **Check**: CowAgent starts it and sends a short test message to show whether it answers;
+   - **Not installed**: click **Install** to install its adapter with npm (Node.js required);
+   - **Not signed in**: run its own sign-in command in a terminal (such as `claude` or `codex login`), or set the API key it needs under environment variables;
+3. Fill in the working directory, permission ceiling and environment variables as needed, then create it.
+
+An external agent uses **its own account**; CowAgent does not sign in for it. The process starts the first time a conversation turns to it, and stops when the conversation is cleared or has sat idle for 30 minutes.
+
+An external agent cannot be the default agent or own an IM channel on its own, but it can be a member of a channel's team. Its skills, knowledge and core files are managed by the external program, so those settings are not shown on its detail page.
+
+## Settings
+
+External agents are stored in `team.json` with the rest of the team; the engine is under `engine`:
+
+```json
+{
+  "id": "claude",
+  "name": "Claude Code",
+  "engine": {
+    "protocol": "acp",
+    "preset": "claude-code",
+    "cwd": "~/code/my-app",
+    "env": {"ANTHROPIC_API_KEY": "${CLAUDE_API_KEY}"}
+  }
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `protocol` | How it is connected; currently `acp` |
+| `preset` | Built-in preset: `claude-code`, `codex`, `gemini`, `opencode` |
+| `command` / `args` | The command that starts an ACP server, when not using a preset, e.g. `"command": ["goose", "acp"]` |
+| `cwd` | Working directory. Defaults to the project bound to the conversation, else the agent's workspace |
+| `permission_mode` | The most this agent may do: `read-only`, `workspace-write` (default), `full-access` |
+| `timeout_seconds` | Time limit for one task; defaults to the delegation timeout |
+| `env` | Extra environment variables for the process. A value written as `${NAME}` is read from `~/.cow/.env` or the environment, so keys need not be stored in plain text |
+| `mode` | The agent's own session mode id, set by hand; rarely needed |
+| `writable` | Extra paths the process may write when the sandbox is on |
+
+A preset uses its adapter (such as `claude-agent-acp` or `codex-acp`) when it is installed, and otherwise fetches it with `npx` on first use.
+
+## Permissions
+
+An external agent asks before it edits files or runs commands, and CowAgent answers with the same rules as its built-in tools:
+
+- the mode in force is the stricter of the agent's permission ceiling and the conversation's permission mode;
+- under `workspace-write`, writes are allowed only inside the working directory, and protected files such as config and credentials are always refused;
+- under `read-only`, only reads and read-only commands are allowed;
+- a request that cannot be judged (no path given, a mode switch, ...) is allowed only under `full-access`;
+- each approval covers that one action; "always allow" is never chosen.
+
+Refused actions are reported in the result. So that its requests reach CowAgent, the agent is switched to a session mode that asks (for Claude Code, `default`) when it starts, and it does not start if no such mode is available.
+
+With `agent_security.sandbox` on, the process also runs in the OS sandbox: it can write only to its working directory and its own state directories (such as `~/.claude`). An external agent has to reach its own model service, so `sandbox_network` does not apply to it.
+
+CowAgent's own credentials (variables in `~/.cow/.env`, API keys in the config) are not passed to the process unless referenced explicitly as `${NAME}` in `env`. Environment values are masked when shown in the console.

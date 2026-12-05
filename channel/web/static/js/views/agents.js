@@ -177,7 +177,9 @@ function renderAgentsGrid() {
             <div class="agent-card-top">
                 ${agentAvatarHTML(agent, 32)}
                 <div class="min-w-0 flex-1">
-                    <div class="agent-card-name truncate">${escapeHtml(agent.name)}</div>
+                    <div class="agent-card-name truncate">${escapeHtml(agent.name)}${agent.engine
+                        ? `<span class="agent-engine-tag" data-tooltip="${escapeHtml(t('agents_engine_external'))}">${engineCardDot(agent.id)}${escapeHtml(engineLabel(agent.engine))}</span>`
+                        : ''}</div>
                     <div class="agent-card-desc">${desc ? escapeHtml(desc) : `<span class="agent-card-desc-empty">${escapeHtml(t('agents_no_desc'))}</span>`}</div>
             </div>
             </div>
@@ -332,21 +334,20 @@ function renderAgentDetail() {
             </div>
         </div>`;
     const isDefault = agent.id === defaultAgentId;
-    profile.innerHTML = `
+    const external = !!agent.engine;
+    // Skills and core files shape CowAgent's own runtime; an external engine
+    // brings its own.
+    document.querySelectorAll('.agent-detail-tab').forEach(tab => {
+        if (tab.dataset.tab !== 'profile') tab.classList.toggle('hidden', external);
+    });
+    if (external && document.querySelector('.agent-detail-tab.active:not([data-tab="profile"])')) {
+        selectAgentDetailTab('profile');
+    }
+    const runtimeFields = external ? `
         <div class="agent-field">
-            <label class="agent-field-label">${escapeHtml(t('agents_avatar'))}</label>
-            <div id="agent-edit-avatar" class="agent-avatar-picker"></div>
-        </div>
-        <div class="agent-field">
-            <label class="agent-field-label">${escapeHtml(t('agents_name'))}</label>
-            <input id="agent-edit-name" value="${escapeHtml(agent.name)}" class="agent-input">
-        </div>
-        <div class="agent-field">
-            ${fieldLabelWithTip(t('agents_description'), t('agents_description_hint'))}
-            <textarea id="agent-edit-description" rows="4"
-                   placeholder="${escapeHtml(t('agents_description_placeholder'))}"
-                   class="agent-input agent-textarea">${escapeHtml(agent.description || '')}</textarea>
-        </div>
+            ${fieldLabelWithTip(t('agents_engine'), t('agents_engine_hint'))}
+            <div class="agent-engine-panel">${engineFormHTML('agent-edit', agent.engine)}</div>
+        </div>` : `
         <div class="agent-field">
             <label class="agent-field-label">${escapeHtml(t('agents_model'))}</label>
             ${isDefault
@@ -374,7 +375,23 @@ function renderAgentDetail() {
                 </div>
                 <span id="agent-knowledge-status" class="agent-field-hint" style="margin-top:0"></span>
             </div>
-        </div>`}
+        </div>`}`;
+    profile.innerHTML = `
+        <div class="agent-field">
+            <label class="agent-field-label">${escapeHtml(t('agents_avatar'))}</label>
+            <div id="agent-edit-avatar" class="agent-avatar-picker"></div>
+        </div>
+        <div class="agent-field">
+            <label class="agent-field-label">${escapeHtml(t('agents_name'))}</label>
+            <input id="agent-edit-name" value="${escapeHtml(agent.name)}" class="agent-input">
+        </div>
+        <div class="agent-field">
+            ${fieldLabelWithTip(t('agents_description'), t('agents_description_hint'))}
+            <textarea id="agent-edit-description" rows="4"
+                   placeholder="${escapeHtml(t('agents_description_placeholder'))}"
+                   class="agent-input agent-textarea">${escapeHtml(agent.description || '')}</textarea>
+        </div>
+        ${runtimeFields}
         <div class="agent-detail-actions">
             <button type="button" onclick="saveAgentProfile()" class="agent-btn agent-btn-primary">${escapeHtml(t('save'))}</button>
             <button type="button" onclick="startChatWithAgent('${escapeHtml(agent.id)}')" class="agent-btn agent-btn-ghost">${escapeHtml(t('agents_chat'))}</button>
@@ -384,7 +401,9 @@ function renderAgentDetail() {
 
     renderAvatarPicker('agent-edit-avatar', agent, (file) => uploadAgentAvatar(agent.id, file));
 
-    if (!isDefault) {
+    if (external) {
+        initEngineForm('agent-edit', agent.engine, agent.id);
+    } else if (!isDefault) {
         const dd = document.getElementById('agent-edit-model');
         const opts = agentModelDropdownOptions();
         const current = agent.model ? `${agent.bot_type || ''}|${agent.model}` : '';
@@ -557,8 +576,267 @@ function renderAgentSkillsPane() {
 // Held between opening the create modal and a successful create: the chosen
 // avatar has nowhere to live server-side until the Agent exists, so we keep the
 // File and its preview URL client-side and upload once creation returns.
+// =====================================================================
+// External engines
+// =====================================================================
+// An Agent may run on an external engine: a program on this machine speaking
+// ACP (Claude Code, Codex, ...). Its turns are answered there; the console
+// picks the program, checks that it answers and installs it when missing.
+let engineCatalog = null;
+// Last check per Agent id ('' is the create form): {state, result}.
+const engineChecks = {};
+const ENGINE_CUSTOM = '__custom';
+const ENGINE_PERMISSIONS = ['workspace-write', 'read-only', 'full-access'];
+const ENGINE_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode' };
+
+function engineApi(body) {
+    return fetch('/api/agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    }).then(r => r.json()).then(data => {
+        if (data.status !== 'success') throw new Error(data.message || 'Request failed');
+        return data.result;
+    });
+}
+
+function loadEngineCatalog(force) {
+    if (engineCatalog && !force) return Promise.resolve(engineCatalog);
+    return engineApi({ action: 'list_engines' }).then(result => { engineCatalog = result; return result; });
+}
+
+function engineLabel(engine) {
+    if (!engine) return '';
+    if (engine.preset) return ENGINE_NAMES[engine.preset] || engine.preset;
+    return (engine.command || [])[0] || t('agents_engine_external');
+}
+
+function enginePermissionLabel(mode) {
+    return t('perm_' + mode.replace(/-/g, '_'));
+}
+
+function engineFormHTML(prefix, engine) {
+    engine = engine || {};
+    const env = Object.entries(engine.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+    const command = (engine.command || []).concat(engine.args || []).join(' ');
+    const dropdown = id => `<div id="${id}" class="cfg-dropdown" tabindex="0">
+            <div class="cfg-dropdown-selected">
+                <span class="cfg-dropdown-text">--</span>
+                <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+            </div>
+            <div class="cfg-dropdown-menu"></div>
+        </div>`;
+    return `
+        <div class="agent-field">
+            ${fieldLabelWithTip(t('agents_engine_preset'), t('agents_engine_preset_hint'))}
+            ${dropdown(`${prefix}-engine-preset`)}
+        </div>
+        <div id="${prefix}-engine-command-field" class="agent-field${engine.preset || !engine.command ? ' hidden' : ''}">
+            ${fieldLabelWithTip(t('agents_engine_command'), t('agents_engine_command_hint'))}
+            <input id="${prefix}-engine-command" value="${escapeHtml(command)}"
+                   placeholder="${escapeHtml(t('agents_engine_command_placeholder'))}" class="agent-input font-mono">
+        </div>
+        <div class="agent-field"><div id="${prefix}-engine-status"></div></div>
+        <div class="agent-field">
+            ${fieldLabelWithTip(t('agents_engine_cwd'), t('agents_engine_cwd_hint'))}
+            <input id="${prefix}-engine-cwd" value="${escapeHtml(engine.cwd || '')}"
+                   placeholder="${escapeHtml(t('agents_engine_cwd_placeholder'))}" class="agent-input font-mono">
+        </div>
+        <div class="agent-field">
+            ${fieldLabelWithTip(t('agents_engine_permission'), t('agents_engine_permission_hint'))}
+            ${dropdown(`${prefix}-engine-permission`)}
+        </div>
+        <div class="agent-field">
+            ${fieldLabelWithTip(t('agents_engine_env'), t('agents_engine_env_hint'))}
+            <textarea id="${prefix}-engine-env" rows="3" spellcheck="false"
+                      placeholder="${escapeHtml(t('agents_engine_env_placeholder'))}"
+                      class="agent-input agent-textarea font-mono">${escapeHtml(env)}</textarea>
+        </div>`;
+}
+
+// Fill the dropdowns of a form drawn by engineFormHTML. ``key`` is the Agent
+// id the checks are kept under ('' for an Agent not created yet).
+function initEngineForm(prefix, engine, key, onPresetChange) {
+    engine = engine || {};
+    renderEngineStatus(prefix, key);
+    return loadEngineCatalog().then(catalog => {
+        const presetEl = document.getElementById(`${prefix}-engine-preset`);
+        if (!presetEl) return;
+        const opts = (catalog.presets || []).map(p => ({
+            value: p.id,
+            label: p.name,
+            hint: p.installed ? '' : t('agents_engine_not_installed_short'),
+        })).concat([{ value: ENGINE_CUSTOM, label: t('agents_engine_custom') }]);
+        const current = engine.preset || (engine.command ? ENGINE_CUSTOM : (opts[0] && opts[0].value));
+        initDropdown(presetEl, opts, current, value => {
+            document.getElementById(`${prefix}-engine-command-field`)?.classList.toggle('hidden', value !== ENGINE_CUSTOM);
+            delete engineChecks[key];
+            renderEngineStatus(prefix, key);
+            if (onPresetChange) onPresetChange(value);
+        });
+        const permEl = document.getElementById(`${prefix}-engine-permission`);
+        if (permEl) {
+            initDropdown(permEl, ENGINE_PERMISSIONS.map(m => ({ value: m, label: enginePermissionLabel(m) })),
+                engine.permission_mode || 'workspace-write', () => {});
+        }
+    }).catch(err => {
+        const box = document.getElementById(`${prefix}-engine-status`);
+        if (box) box.textContent = err.message;
+    });
+}
+
+function parseEngineEnv(text) {
+    const env = {};
+    String(text || '').split('\n').forEach(line => {
+        line = line.trim();
+        if (!line || line.startsWith('#')) return;
+        const i = line.indexOf('=');
+        if (i <= 0) return;
+        env[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    });
+    return env;
+}
+
+// The engine a form describes, on top of ``base`` so settings the form does
+// not show (timeouts, the agent's own mode, ...) survive an edit.
+function readEngineForm(prefix, base) {
+    const engine = Object.assign({}, base || {}, { protocol: 'acp' });
+    const preset = getDropdownValue(document.getElementById(`${prefix}-engine-preset`));
+    delete engine.preset;
+    delete engine.command;
+    delete engine.args;
+    if (preset === ENGINE_CUSTOM) {
+        engine.command = (document.getElementById(`${prefix}-engine-command`)?.value || '').trim();
+    } else {
+        engine.preset = preset || (base && base.preset) || 'claude-code';
+    }
+    const cwd = (document.getElementById(`${prefix}-engine-cwd`)?.value || '').trim();
+    if (cwd) engine.cwd = cwd; else delete engine.cwd;
+    const perm = getDropdownValue(document.getElementById(`${prefix}-engine-permission`));
+    if (perm && perm !== 'workspace-write') engine.permission_mode = perm; else delete engine.permission_mode;
+    const env = parseEngineEnv(document.getElementById(`${prefix}-engine-env`)?.value);
+    if (Object.keys(env).length) engine.env = env; else delete engine.env;
+    return engine;
+}
+
+function waitEngineJob(job) {
+    if (!job || job.state === 'done') return Promise.resolve(job ? job.result : null);
+    return new Promise(resolve => setTimeout(resolve, 1500))
+        .then(() => engineApi({ action: 'engine_job', job_id: job.id }))
+        .then(waitEngineJob);
+}
+
+function engineLoginHint(result) {
+    const keys = (result.env_keys || []).join(' / ');
+    if (result.login && keys) {
+        return t('agents_engine_login_hint').replace('{login}', result.login).replace('{keys}', keys);
+    }
+    if (result.login) return t('agents_engine_login_hint_cmd').replace('{login}', result.login);
+    return result.message || '';
+}
+
+function renderEngineStatus(prefix, key) {
+    const box = document.getElementById(`${prefix}-engine-status`);
+    if (!box) return;
+    const button = (fn, label, icon, primary) =>
+        `<button type="button" class="agent-btn ${primary ? 'agent-btn-primary' : 'agent-btn-ghost'} agent-btn-sm"
+                 onclick="${fn}('${prefix}','${escapeHtml(key)}')"><i class="fas ${icon} mr-1"></i>${escapeHtml(label)}</button>`;
+    const checkBtn = button('checkEngine', t('agents_engine_check'), 'fa-stethoscope');
+    const entry = engineChecks[key];
+    let dot = '', text = t('agents_engine_status_unknown'), extra = '', actions = checkBtn;
+    if (entry && entry.state === 'checking') {
+        text = t('agents_engine_checking'); actions = '';
+    } else if (entry && entry.state === 'installing') {
+        text = t('agents_engine_installing'); actions = '';
+    } else if (entry && entry.result) {
+        const r = entry.result;
+        if (r.status === 'ready') {
+            const info = r.agent || {};
+            const who = [info.title || info.name, info.version].filter(Boolean).join(' ');
+            dot = 'ok'; text = t('agents_engine_ready') + (who ? ` · ${who}` : '');
+        } else if (r.status === 'not_installed') {
+            dot = 'bad'; text = t('agents_engine_not_installed').replace('{program}', r.program || '');
+            if (r.installable) actions = button('installEngine', t('agents_engine_install'), 'fa-download', true) + checkBtn;
+            else extra = r.npm ? t('agents_engine_not_on_path') : t('agents_engine_need_npm');
+            if (r.fallback) { dot = 'warn'; extra = t('agents_engine_fallback'); }
+        } else if (r.status === 'needs_login') {
+            dot = 'warn'; text = t('agents_engine_needs_login'); extra = engineLoginHint(r);
+        } else {
+            dot = 'bad'; text = r.title || t('agents_engine_error'); extra = r.message || '';
+        }
+    }
+    const busy = entry && (entry.state === 'checking' || entry.state === 'installing');
+    const mark = busy
+        ? '<i class="fas fa-circle-notch fa-spin agent-engine-spin"></i>'
+        : `<span class="agent-engine-dot ${dot}"></span>`;
+    box.innerHTML = `<div class="agent-engine-status-row">${mark}
+            <span class="agent-engine-status-text">${escapeHtml(text)}</span>
+            <span class="agent-engine-actions">${actions}</span>
+        </div>${extra ? `<div class="agent-engine-status-extra">${escapeHtml(extra)}</div>` : ''}`;
+}
+
+function _engineCheckDone(prefix, key, result) {
+    engineChecks[key] = { state: 'done', result };
+    renderEngineStatus(prefix, key);
+    renderAgentsGrid();
+}
+
+function checkEngine(prefix, key) {
+    const agent = key ? findAgent(key) : null;
+    const engine = readEngineForm(prefix, agent && agent.engine);
+    if (engine.command === '') {
+        _engineCheckDone(prefix, key, { status: 'error', message: t('agents_engine_command_required') });
+        return;
+    }
+    engineChecks[key] = { state: 'checking' };
+    renderEngineStatus(prefix, key);
+    const body = { action: 'check_engine', engine };
+    if (key) body.id = key;
+    engineApi(body)
+        .then(waitEngineJob)
+        .then(result => _engineCheckDone(prefix, key, result || { status: 'error' }))
+        .catch(err => _engineCheckDone(prefix, key, { status: 'error', message: err.message }));
+}
+
+function installEngine(prefix, key) {
+    const preset = getDropdownValue(document.getElementById(`${prefix}-engine-preset`));
+    engineChecks[key] = { state: 'installing' };
+    renderEngineStatus(prefix, key);
+    engineApi({ action: 'install_engine', preset })
+        .then(waitEngineJob)
+        .then(result => {
+            if (result && result.status === 'installed') {
+                // Refresh the "not installed" marks, then confirm it answers.
+                return loadEngineCatalog(true).then(() => checkEngine(prefix, key));
+            }
+            const r = result || {};
+            _engineCheckDone(prefix, key, {
+                status: 'error',
+                title: t('agents_engine_install_failed'),
+                message: [r.message, r.output].filter(Boolean).join('\n'),
+            });
+        })
+        .catch(err => _engineCheckDone(prefix, key, {
+            status: 'error', title: t('agents_engine_install_failed'), message: err.message,
+        }));
+}
+
+// The status dot a roster card shows for an Agent checked in this page view.
+function engineCardDot(agentId) {
+    const entry = engineChecks[agentId];
+    if (!entry || !entry.result) return '';
+    const status = entry.result.status;
+    const usable = status === 'needs_login' || (status === 'not_installed' && entry.result.fallback);
+    const cls = status === 'ready' ? 'ok' : (usable ? 'warn' : 'bad');
+    return `<span class="agent-engine-dot ${cls}"></span>`;
+}
+
 let _pendingCreateAvatar = null;
 let _createKnowledgeMode = 'shared';
+let _createEngineKind = 'builtin';
+// The name the form filled in from the chosen preset, replaced again on the
+// next pick as long as the user has not typed over it.
+let _createAutoName = '';
 
 // What the Agent being filled in would look like: no id yet, so the disc is the
 // neutral tone and only the initial follows the name.
@@ -643,9 +921,10 @@ function openAgentCreateForm() {
     const clone = document.getElementById('agent-create-clone');
     if (clone) {
         // Options carry the agent so both the row and the trigger show its
-        // avatar + name; "blank" (no clone) has no face.
+        // avatar + name; "blank" (no clone) has no face. An Agent on an
+        // external engine has no persona or skills here to copy.
         const opts = [{ value: '', label: t('agents_clone_none') }].concat(
-            enabledAgents().map(a => ({
+            enabledAgents().filter(a => !a.engine).map(a => ({
                 value: a.id,
                 label: a.name || a.id,
                 agent: a,
@@ -653,6 +932,46 @@ function openAgentCreateForm() {
         );
         initDropdown(clone, opts, '', () => {});
     }
+
+    document.querySelectorAll('#agent-create-engine-kind .agent-seg-btn').forEach(b => {
+        if (!b.dataset.bound) {
+            b.dataset.bound = '1';
+            b.addEventListener('click', () => setCreateEngineKind(b.dataset.kind));
+        }
+    });
+    const panel = document.getElementById('agent-create-engine');
+    if (panel) { panel.innerHTML = ''; panel.dataset.ready = ''; }
+    delete engineChecks[''];
+    _createAutoName = '';
+    setCreateEngineKind('builtin');
+}
+
+function setCreateEngineKind(kind) {
+    _createEngineKind = kind;
+    document.querySelectorAll('#agent-create-engine-kind .agent-seg-btn')
+        .forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+    document.querySelectorAll('#agent-create-form [data-builtin-only]')
+        .forEach(el => el.classList.toggle('hidden', kind !== 'builtin'));
+    const panel = document.getElementById('agent-create-engine');
+    if (!panel) return;
+    panel.classList.toggle('hidden', kind !== 'external');
+    if (kind === 'external' && !panel.dataset.ready) {
+        panel.dataset.ready = '1';
+        panel.innerHTML = engineFormHTML('agent-create', null);
+        initEngineForm('agent-create', null, '', fillCreateNameFromPreset).then(() => {
+            fillCreateNameFromPreset(getDropdownValue(document.getElementById('agent-create-engine-preset')));
+        });
+    }
+}
+
+function fillCreateNameFromPreset(preset) {
+    const name = document.getElementById('agent-create-name');
+    if (!name) return;
+    const current = name.value.trim();
+    if (current && current !== _createAutoName) return;
+    _createAutoName = preset && preset !== ENGINE_CUSTOM ? (ENGINE_NAMES[preset] || '') : '';
+    name.value = _createAutoName;
+    refreshCreateAvatarPreview();
 }
 
 function closeAgentCreateForm() {
@@ -700,23 +1019,35 @@ function createAgentWorkspace() {
         status.textContent = t('agents_id_invalid');
         return;
     }
+    const body = {
+        action: 'create',
+        id,
+        name,
+        description: document.getElementById('agent-create-description')?.value.trim() || '',
+        revision: rosterRevision,
+    };
+    if (_createEngineKind === 'external') {
+        body.engine = readEngineForm('agent-create');
+        if (body.engine.command === '') {
+            status.textContent = t('agents_engine_command_required');
+            return;
+        }
+    } else {
+        body.clone_from = getDropdownValue(document.getElementById('agent-create-clone')) || null;
+        body.knowledge_mode = _createKnowledgeMode;
+    }
+    // A check run in the form belongs to the Agent once it exists.
+    const formCheck = engineChecks[''];
     fetch('/api/agents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            action: 'create',
-            id,
-            name,
-            description: document.getElementById('agent-create-description')?.value.trim() || '',
-            clone_from: getDropdownValue(document.getElementById('agent-create-clone')) || null,
-            knowledge_mode: _createKnowledgeMode,
-            revision: rosterRevision,
-        }),
+        body: JSON.stringify(body),
     }).then(r => r.json()).then(data => {
         if (data.status !== 'success') {
             throw new Error(data.code === 'stale_roster' ? t('agents_stale') : (data.message || 'Create failed'));
         }
         if (data.revision) rosterRevision = data.revision;
+        if (body.engine && formCheck && formCheck.result) engineChecks[id] = formCheck;
         // Now that the workspace exists, push the staged avatar (if any) before
         // reloading, so the roster arrives already carrying the new image.
         const avatarStep = _pendingCreateAvatar
@@ -734,6 +1065,14 @@ function saveAgentProfile() {
         name: document.getElementById('agent-edit-name')?.value.trim(),
         description: document.getElementById('agent-edit-description')?.value.trim() || '',
     };
+    if (agent.engine) {
+        payload.engine = readEngineForm('agent-edit', agent.engine);
+        if (payload.engine.command === '') {
+            const status = document.getElementById('agent-profile-status');
+            if (status) status.textContent = t('agents_engine_command_required');
+            return;
+        }
+    }
     // Absent for the default Agent, which follows the configured model.
     const picker = document.getElementById('agent-edit-model');
     if (picker) {

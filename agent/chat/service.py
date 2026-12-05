@@ -79,7 +79,8 @@ class ChatService:
         model_query = query
         is_team = False
         cached = False
-        if speaker_agent_id or members is not None:
+        team_turn = bool(speaker_agent_id) or members is not None
+        if team_turn:
             if members is not None:
                 context["members"] = list(members)
             if speaker_agent_id:
@@ -89,10 +90,19 @@ class ChatService:
             if peer_speaker is not None:
                 self._run_on_peer(
                     query, session_id, channel_type, resolved_agent_id,
-                    peer_speaker, send_chunk_fn,
+                    peer_speaker, send_chunk_fn, persist=persist, request_id=request_id,
                 )
                 return
             speaker_id = self.agent_bridge._resolve_speaker(resolved_agent_id, context)
+        # An owner on an external engine answers its own conversation there.
+        owner_engine = self._engine_peer(resolved_agent_id) if speaker_id == resolved_agent_id else None
+        if owner_engine is not None:
+            self._run_on_peer(
+                query, session_id, channel_type, resolved_agent_id,
+                owner_engine, send_chunk_fn, persist=persist, request_id=request_id,
+            )
+            return
+        if team_turn:
             is_team = speaker_id != resolved_agent_id or self._has_team(session_id, resolved_agent_id)
             if speaker_agent_id:
                 # What the model is asked once the address has been acted on
@@ -598,10 +608,13 @@ class ChatService:
         if not addressed_id or addressed_id == owner_agent_id:
             return None
         try:
-            self.agent_bridge.agent_registry.get_addressed(addressed_id, require_enabled=False)
-            return None
+            profile = self.agent_bridge.agent_registry.get_addressed(addressed_id, require_enabled=False)
         except Exception:
             pass
+        else:
+            from agent import external
+
+            return external.peer_for(profile)
         try:
             from agent.multiagent import get_transport, peer as peer_of
         except Exception:
@@ -609,6 +622,16 @@ class ChatService:
         if get_transport() is None:
             return None
         return peer_of(addressed_id)
+
+    def _engine_peer(self, agent_id: str):
+        """The peer that answers for ``agent_id`` when it runs on an external engine."""
+        try:
+            profile = self.agent_bridge.agent_registry.get(agent_id, require_enabled=False)
+        except Exception:
+            return None
+        from agent import external
+
+        return external.peer_for(profile)
 
     def _run_on_peer(
         self,
@@ -618,14 +641,22 @@ class ChatService:
         owner_agent_id: str,
         peer,
         send_chunk_fn: Callable[[dict], None],
+        persist: bool = True,
+        request_id: str = None,
     ) -> None:
         """The addressed peer answers this turn; its reply streams under its
-        name and is stored in the owner's transcript, like a local guest."""
+        name and is stored in the owner's transcript, like a local guest.
+
+        Also how an owner on an external engine answers its own conversation:
+        ``peer`` is then the owner itself.
+        """
+        from agent import external
         from agent.multiagent import MODE_SPEAK, InvokeRequest, get_transport
 
         transport = get_transport()
         owner = self.agent_bridge.agent_registry.get(owner_agent_id, require_enabled=False)
         roster = self._roster(session_id, owner_agent_id)
+        engine_profile = external.external_profile(peer.id)
 
         members = [owner.id, *(m for m in roster if m not in (owner.id, peer.id))]
         peers = []
@@ -633,6 +664,17 @@ class ChatService:
             profile = self._teammate_profile(member_id)
             if profile is not None:
                 peers.append(profile)
+
+        # Same token as a local run, so the console's stop button reaches it.
+        from agent.protocol import get_cancel_registry
+
+        cancels = get_cancel_registry()
+        default_id = self.agent_bridge.agent_registry.default_agent_id
+        scoped_key = self.agent_bridge._cancel_key(owner.id, session_id, default_id) if session_id else None
+        cancel_key = (
+            self.agent_bridge._cancel_key(owner.id, request_id, default_id) if request_id else scoped_key
+        )
+        cancel_event = cancels.register(cancel_key, session_id=scoped_key) if cancel_key else None
 
         request = InvokeRequest(
             request_id=uuid.uuid4().hex,
@@ -648,13 +690,19 @@ class ChatService:
             timeout_seconds=self._speak_timeout(),
             mode=MODE_SPEAK,
             history=tuple(self._shared_history(session_id, owner)),
+            # An external engine is bound by this conversation's permission
+            # mode; a peer in another process keeps applying its own.
+            permission_mode=(
+                external.session_mode(session_id, owner.id) if engine_profile is not None else ""
+            ),
+            cancel=cancel_event,
         )
 
         send_chunk_fn({
             "chunk_type": "speaker",
             "agent_id": peer.id,
             "name": peer.name,
-            "avatar": "",
+            "avatar": (engine_profile.avatar or "") if engine_profile is not None else "",
         })
         logger.info(
             f"[ChatService] Turn addressed to peer {peer.id}; "
@@ -676,14 +724,26 @@ class ChatService:
                 spoken.append(str(chunk.get("delta") or ""))
             send_chunk_fn(chunk)
 
-        result = transport.invoke(request, on_event=forward)
+        try:
+            result = transport.invoke(request, on_event=forward)
+        finally:
+            if cancel_key:
+                try:
+                    cancels.unregister(cancel_key)
+                except Exception:
+                    pass
         if not result.ok:
+            if cancel_event is not None and cancel_event.is_set():
+                logger.info(f"[ChatService] Turn on {peer.id} cancelled, session={session_id}")
+                return
             raise RuntimeError(f"{peer.name} could not answer: {result.error}")
 
         content = result.content or "".join(spoken)
         if content and not spoken:
             # nothing was streamed: deliver the reply in one piece
             send_chunk_fn({"chunk_type": "content", "delta": content, "segment_id": 0})
+        if not persist:
+            return
         turn = [
             {"role": "user", "content": [{"type": "text", "text": query}]},
             {"role": "assistant", "content": [{"type": "text", "text": content}]},
