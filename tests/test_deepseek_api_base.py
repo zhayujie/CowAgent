@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from agent.tools.web_search.web_search import deepseek_tools_url
 from models.deepseek import deepseek_bot
 
 
@@ -36,3 +37,14 @@ def _base(**values):
 ])
 def test_api_base(values, expected):
     assert _base(**values) == expected
+
+
+@pytest.mark.parametrize("name", ["search", "fetch"])
+@pytest.mark.parametrize("api_base", [
+    "https://api.deepseek.com/v1/chat/completions",
+    "https://api.deepseek.com/v1/chat/completions/",
+    "https://api.deepseek.com/v1",
+    "https://api.deepseek.com",
+])
+def test_deepseek_tools_url(api_base, name):
+    assert deepseek_tools_url(api_base, name) == f"https://api.deepseek.com/v1/tools/{name}"
