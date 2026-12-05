@@ -304,5 +304,5 @@ for line in resp.iter_lines(decode_unicode=True):
 接口支持跨域访问（CORS），也可以在浏览器端的应用中直接调用。
 
 <Note>
-  目前仅支持文本输入，暂不支持图片等多模态内容；也不支持由调用方传入 `tools` 进行函数调用，Agent 会使用自己的工具完成任务。
+  目前仅支持文本输入，暂不支持图片等多模态内容；也不支持由调用方传入 `tools` 进行函数调用，Agent 会使用自己的工具完成任务，并在 `X-CowAgent-Warning` 响应头中说明这一点，而不是静默丢弃。
 </Note>
