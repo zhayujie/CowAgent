@@ -89,7 +89,10 @@ class DeepSeekBot(Bot, OpenAICompatibleBot):
         url = conf().get("deepseek_api_base")
         if not url and not conf().get("deepseek_api_key"):
             url = conf().get("open_ai_api_base")
-        return (url or DEFAULT_API_BASE).rstrip("/")
+        url = (url or DEFAULT_API_BASE).rstrip("/")
+        if url.endswith("/chat/completions"):
+            url = url[: -len("/chat/completions")].rstrip("/")
+        return url
 
     def get_api_config(self):
         """OpenAICompatibleBot interface — used by call_with_tools()."""
