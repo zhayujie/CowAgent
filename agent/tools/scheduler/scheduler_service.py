@@ -141,33 +141,19 @@ class SchedulerService:
         # follows a blocking run may rescue the occurrences it swallowed.
         blocked_from = self._blocked_from
         self._blocked_from = None
-        tasks = []
-        for raw_task in self.task_store.list_tasks(enabled_only=True):
+        for candidate in self.task_store.list_tasks(enabled_only=True):
             try:
-                tasks.append((_migrate_naive_timestamps(raw_task), raw_task))
-            except Exception as e:
-                logger.error(
-                    f"[Scheduler] Failed to normalize timestamps for task "
-                    f"{raw_task.get('id')}: {e}"
-                )
-        
-        for task, observed_task in tasks:
-            try:
-                if self._is_task_due(task, now, blocked_from):
+                claimed = self._claim_due_task(candidate, now, blocked_from)
+                if claimed is None:
+                    continue
+                task, observed_task = claimed
+                try:
                     logger.info(f"[Scheduler] Executing task: {task['id']} - {task['name']}")
-                    if not self._claim_task(task['id']):
-                        logger.info(
-                            f"[Scheduler] Task {task['id']} is already running; skipping this tick"
-                        )
-                        continue
                     # Tasks run inline, so this call holds the loop until it
                     # returns; note when, for the next tick's catch-up.
                     if self._blocked_from is None:
                         self._blocked_from = datetime.now()
-                    try:
-                        ok = self._execute_task(task)
-                    finally:
-                        self._release_task(task['id'])
+                    ok = self._execute_task(task)
                     if not ok:
                         # Leave next_run_at as-is so the next loop retries.
                         # Cron tasks within the catch-up window will keep
@@ -191,8 +177,30 @@ class SchedulerService:
                         )
                         if removed:
                             logger.info(f"[Scheduler] One-time task completed and removed: {task['id']}")
+                finally:
+                    self._release_task(task['id'])
             except Exception as e:
-                logger.error(f"[Scheduler] Error processing task {task.get('id')}: {e}")
+                logger.error(f"[Scheduler] Error processing task {candidate.get('id')}: {e}")
+
+    def _claim_due_task(self, candidate, now, blocked_from):
+        """Use the tick snapshot to skip future tasks, then claim against live state."""
+        next_run = candidate.get("next_run_at")
+        if next_run:
+            scheduled_at = parse_scheduled_time(next_run, task_timezone(candidate))
+            if scheduled_at > scheduled_reference_time(candidate, now):
+                return None
+
+        # An earlier inline callback may have held the loop while this task
+        # was edited. Expiry, rescheduling and claiming all depend on seeing
+        # the same state as a concurrent editor of this store.
+        with self.task_store.lock:
+            current = self.task_store.get_task(candidate["id"])
+            if current is None or not current.get("enabled", True):
+                return None
+            task = _migrate_naive_timestamps(current)
+            if self._is_task_due(task, now, blocked_from) and self._claim_task(task["id"]):
+                return task, current
+            return None
 
     def run_task_now(self, task_id: str) -> None:
         """Queue one immediate execution without changing the task schedule.
