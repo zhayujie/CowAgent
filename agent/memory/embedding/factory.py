@@ -262,6 +262,7 @@ def _resolve_api_key(provider_key: str) -> str:
         "dashscope": "dashscope_api_key",
         "doubao":    "ark_api_key",
         "zhipu":     "zhipu_ai_api_key",
+        "gemini":    "gemini_api_key",
     }
     field = key_map.get(provider_key)
     if not field:

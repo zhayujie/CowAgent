@@ -7,6 +7,7 @@ Supports multiple OpenAI-compatible embedding vendors:
   - dashscope  (Aliyun Tongyi text-embedding-v4)
   - doubao     (ByteDance Doubao Seed1.5 / large-text on Volcengine Ark)
   - zhipu      (ZhipuAI embedding-3)
+  - gemini     (Google Gemini via its OpenAI-compatible endpoint)
   - custom     (any OpenAI-compatible endpoint)
 
 Vendor keys here intentionally match the project's bot_type constants in
@@ -159,6 +160,24 @@ EMBEDDING_VENDORS = {
         "supports_dim_param": True,
         "needs_client_truncate": False,
         "needs_client_normalize": False,
+        "query_instruction": "",
+        "max_batch_size": 64,
+    },
+    # Google Gemini. Google's OpenAI-compatible surface already serves
+    # /embeddings, so this entry is only the preset for the two values the
+    # compatibility docs ask users to copy by hand: the base URL and the model.
+    # No `dimensions` param is assumed (supports_dim_param is False), so a
+    # reduced size is produced the documented way for these models — slice the
+    # returned vector and re-normalize — which is why truncation is on here.
+    # The 1024 default matches dashscope/zhipu to keep one index size across
+    # vendors; override with `embedding_dimensions` for the native width.
+    "gemini": {
+        "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "default_model": "gemini-embedding-2",
+        "default_dimensions": 1024,
+        "supports_dim_param": False,
+        "needs_client_truncate": True,
+        "needs_client_normalize": True,
         "query_instruction": "",
         "max_batch_size": 64,
     },

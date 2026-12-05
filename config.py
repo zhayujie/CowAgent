@@ -142,7 +142,7 @@ available_setting = {
     # Google Gemini Api Key
     "gemini_api_key": "",
     # Embedding model config
-    "embedding_provider": "",  # explicitly set the provider: openai / linkai / dashscope / doubao / zhipu (aligned with bot_type naming)
+    "embedding_provider": "",  # explicitly set the provider: openai / linkai / dashscope / doubao / zhipu / gemini (aligned with bot_type naming)
     "embedding_model": "",     # leave empty to use the provider's default model
     "embedding_dimensions": 0, # leave empty/0 to use the provider's default dimension (1024 recommended for consistency)
     # Memory rerank config (optional, off by default)
