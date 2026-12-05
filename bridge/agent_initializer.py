@@ -98,6 +98,10 @@ class AgentInitializer:
     - System prompt building
     """
     
+    _daily_flush_lock = threading.Lock()
+    _daily_flush_started = False
+    _daily_flush_initializer = None
+
     def __init__(self, bridge, agent_bridge):
         """
         Initialize agent initializer
@@ -1288,9 +1292,13 @@ class AgentInitializer:
 
     def _start_daily_flush_timer(self):
         """Start a background thread that flushes all agents' memory daily at 23:55."""
-        if getattr(self.agent_bridge, '_daily_flush_started', False):
-            return
-        self.agent_bridge._daily_flush_started = True
+        # One loop per process: reset_bot() creates a new initializer, and the
+        # running loop must flush through it instead of a second loop starting.
+        with AgentInitializer._daily_flush_lock:
+            AgentInitializer._daily_flush_initializer = self
+            if AgentInitializer._daily_flush_started:
+                return
+            AgentInitializer._daily_flush_started = True
 
         import threading
 
@@ -1310,7 +1318,7 @@ class AgentInitializer:
                     logger.info(f"[DailyFlush] Next flush at {target.strftime('%Y-%m-%d %H:%M:%S')} (in {wait_seconds/3600:.1f}h)")
                     time.sleep(wait_seconds)
 
-                    self._flush_all_agents()
+                    AgentInitializer._daily_flush_initializer._flush_all_agents()
                     # Record the scheduled date: a run that crosses midnight must
                     # not mark the new day as already done.
                     last_run_date = target.date()
