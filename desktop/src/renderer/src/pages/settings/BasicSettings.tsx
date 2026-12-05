@@ -10,6 +10,7 @@ import { useSessionSettingsStore } from '../../store/sessionSettingsStore'
 import { Card, Field, Dropdown, Toggle, TextInput, SaveRow, MASK_RE } from './primitives'
 import { PERMISSION_META, PERMISSION_MODE_ORDER, asPermissionMode } from '../../lib/permission'
 import { passwordStrength, type PasswordStrength } from '../../lib/passwordStrength'
+import { CONFIG_FIELD_MAX_STEPS, CONFIG_FIELD_MAX_TOKENS, FOCUS_FIELD_KEY } from '../../lib/configFocus'
 
 const PW_STRENGTH_COLOR: Record<PasswordStrength, string> = {
   short: 'text-danger',
@@ -55,22 +56,25 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
 }) => {
   const [config, setConfig] = useState<ConfigData | null>(null)
   const [loading, setLoading] = useState(true)
-  // When arriving from the context pie's "Config" action, scroll to and briefly
-  // highlight the max-context-tokens field (signal set in sessionStorage).
-  // Fields only exist once the config has loaded, so wait for that.
-  const [highlightBudget, setHighlightBudget] = useState(false)
+  // When arriving from a "Config" action elsewhere (the context pie, a task
+  // that hit its step limit), scroll to and briefly highlight the field it
+  // names (see focusConfigField). Fields only exist once the config has
+  // loaded, so wait for that.
+  const [highlightField, setHighlightField] = useState('')
   useEffect(() => {
-    if (loading || sessionStorage.getItem('cow_focus_max_tokens') !== '1') return
-    sessionStorage.removeItem('cow_focus_max_tokens')
-    const el = document.getElementById('cfg-max-tokens')
+    const id = sessionStorage.getItem(FOCUS_FIELD_KEY)
+    if (loading || !id) return
+    sessionStorage.removeItem(FOCUS_FIELD_KEY)
+    const el = document.getElementById(id)
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' })
       ;(el as HTMLInputElement).focus?.({ preventScroll: true })
     }
-    setHighlightBudget(true)
-    const timer = setTimeout(() => setHighlightBudget(false), 2000)
+    setHighlightField(id)
+    const timer = setTimeout(() => setHighlightField(''), 2000)
     return () => clearTimeout(timer)
   }, [loading])
+  const highlightRing = (id: string) => (highlightField === id ? 'ring-2 ring-accent/50 border-accent' : '')
 
   useEffect(() => {
     if (loading || !focusPassword) return
@@ -610,11 +614,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
         <div className="space-y-4">
           <Field label={t('config_max_tokens')} hint={t('config_max_tokens_hint')}>
             <TextInput
-              id="cfg-max-tokens"
+              id={CONFIG_FIELD_MAX_TOKENS}
               type="number"
-              className={`font-mono transition-shadow ${
-                highlightBudget ? 'ring-2 ring-accent/50 border-accent' : ''
-              }`}
+              className={`font-mono transition-shadow ${highlightRing(CONFIG_FIELD_MAX_TOKENS)}`}
               value={maxTokens}
               onChange={(e) => setMaxTokens(digitsOnly(e.target.value))}
             />
@@ -629,8 +631,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
           </Field>
           <Field label={t('config_max_steps')} hint={t('config_max_steps_hint')}>
             <TextInput
+              id={CONFIG_FIELD_MAX_STEPS}
               type="number"
-              className="font-mono"
+              className={`font-mono transition-shadow ${highlightRing(CONFIG_FIELD_MAX_STEPS)}`}
               value={maxSteps}
               onChange={(e) => setMaxSteps(digitsOnly(e.target.value))}
             />
