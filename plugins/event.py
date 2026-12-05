@@ -42,6 +42,15 @@ class EventContext:
     def __getitem__(self, key):
         return self.econtext[key]
 
+    def __contains__(self, key):
+        """``key in e_context``, which a plugin naturally writes before indexing.
+
+        Without this, Python falls back to the legacy iteration protocol —
+        ``__getitem__(0)``, ``__getitem__(1)``, … — and a context that only has
+        named keys raises ``KeyError: 0`` instead of answering False.
+        """
+        return key in self.econtext
+
     def __setitem__(self, key, value):
         self.econtext[key] = value
 
