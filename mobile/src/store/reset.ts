@@ -15,6 +15,11 @@ export function resetOnSignOut<S>(store: StoreApi<S>, before?: (state: S) => voi
   });
 }
 
+/** For data kept outside a store, dropped along with the stores'. */
+export function onServerDataReset(reset: () => void) {
+  resets.push(reset);
+}
+
 export function resetServerData() {
   resets.forEach(reset => reset());
 }

@@ -13,7 +13,7 @@ import os
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from common.log import logger
 
@@ -334,8 +334,11 @@ class TaskStore:
         return found
 
     @staticmethod
-    def _task_filter(statuses, agent_id, source, schedule_id=None):
+    def _task_filter(statuses, agent_id, source, schedule_id=None, finished_after=None):
         clauses, params = [], []
+        if finished_after:
+            clauses.append("finished_at >= ?")
+            params.append(float(finished_after))
         if statuses:
             statuses = list(statuses)
             clauses.append(f"status IN ({','.join('?' * len(statuses))})")
@@ -358,8 +361,15 @@ class TaskStore:
         limit: int = 200,
         source: Optional[str] = None,
         offset: int = 0,
+        before: Optional[Tuple[float, int]] = None,
+        finished_after: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
-        where, params = self._task_filter(statuses, agent_id, source)
+        """Most recently updated first. ``before`` (an ``updated_at, id`` pair from
+        the last row seen) pages without the gaps an offset leaves when rows move."""
+        where, params = self._task_filter(statuses, agent_id, source, finished_after=finished_after)
+        if before is not None:
+            where += (" AND " if where else " WHERE ") + "(updated_at < ? OR (updated_at = ? AND id < ?))"
+            params.extend([float(before[0]), float(before[0]), int(before[1])])
         sql = f"SELECT * FROM tasks{where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
         params.extend([max(1, int(limit)), max(0, int(offset))])
         with self._lock:
@@ -393,8 +403,9 @@ class TaskStore:
         agent_id: Optional[str] = None,
         source: Optional[str] = None,
         schedule_id: Optional[str] = None,
+        finished_after: Optional[float] = None,
     ) -> int:
-        where, params = self._task_filter(statuses, agent_id, source, schedule_id)
+        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after)
         with self._lock:
             conn = self._connect()
             try:
@@ -605,8 +616,13 @@ class TaskStore:
             [DONE, FAILED, time.time() - UNREAD_RESULT_DAYS * 86400, "silent"],
         )
 
-    def list_unread_results(self, limit: int = 30) -> List[Dict[str, Any]]:
+    def list_unread_results(self, limit: int = 30,
+                            before: Optional[Tuple[float, int]] = None) -> List[Dict[str, Any]]:
+        """Latest finished first; ``before`` is the ``finished_at, id`` of the last one seen."""
         where, params = self._unread_where()
+        if before is not None:
+            where += " AND (finished_at < ? OR (finished_at = ? AND id < ?))"
+            params.extend([float(before[0]), float(before[0]), int(before[1])])
         params.append(max(1, int(limit)))
         with self._lock:
             conn = self._connect()
@@ -744,7 +760,9 @@ class TaskStore:
         status: Optional[str] = None,
         task_id: Optional[int] = None,
         limit: int = 200,
+        before_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
+        """Newest first; ``before_id`` is the id of the last one seen."""
         sql = "SELECT * FROM approvals"
         clauses, params = [], []
         if status:
@@ -753,6 +771,9 @@ class TaskStore:
         if task_id is not None:
             clauses.append("task_id = ?")
             params.append(int(task_id))
+        if before_id is not None:
+            clauses.append("id < ?")
+            params.append(int(before_id))
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY id DESC LIMIT ?"

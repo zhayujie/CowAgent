@@ -11,6 +11,8 @@ import type {
   AgentProfile,
   AgentsResponse,
   ArtifactsPage,
+  BoardTask,
+  BoardTasksPage,
   CapabilityKey,
   CatalogModel,
   ChannelsResponse,
@@ -25,6 +27,7 @@ import type {
   GuestShare,
   GuestShareConfig,
   GuestSharesOverview,
+  InboxPage,
   IntegrationsState,
   KnowledgeAction,
   KnowledgeDoc,
@@ -37,11 +40,13 @@ import type {
   MemoryContent,
   MemoryPage,
   MenuDoc,
+  ModelProvider,
   ModelsState,
   PairedDevice,
   PairingCode,
   ProjectState,
   QrPayload,
+  ScheduleCalendar,
   ScheduledTask,
   SessionSettings,
   Skill,
@@ -50,10 +55,12 @@ import type {
   SkillMarketSource,
   SkillPreview,
   TaskAction,
+  TaskApproval,
   TaskInstance,
   TaskRecipient,
   TaskRun,
   TaskSchedule,
+  TaskSummary,
   ToolInfo,
   UploadedFile,
   VersionInfo,
@@ -62,6 +69,7 @@ import type {
   WorkspaceListing,
   WorkspaceText,
 } from '../protocol/resources';
+import {HTTP_TIMEOUT_MS} from '../config/defaults';
 import {appendFile, type PickedFile} from '../media/types';
 import {omit} from '../utils/object';
 import {ApiError, http, normalizeBaseUrl} from './http';
@@ -738,6 +746,8 @@ export interface TaskDraft {
   enabled: boolean;
   schedule: TaskSchedule;
   action: TaskAction;
+  /** Who runs a console-only task; a channel task follows its bot's Agent instead. */
+  agent_id?: string;
 }
 
 /** The recipient must already be in the trusted directory; the server fills in who they are. */
@@ -763,6 +773,105 @@ export async function getTaskInstances() {
 
 export async function getTaskRecipients() {
   return http.request<{recipients: TaskRecipient[]}>('/api/scheduler/recipients');
+}
+
+/** `bounds` are the local midnights around the days shown, at most 15 of them. */
+export async function getScheduleCalendar(bounds: number[]) {
+  return http.request<ScheduleCalendar>(`/api/scheduler/calendar?${query({bounds: bounds.join(',')})}`);
+}
+
+/** `finishedAfter` (epoch seconds) keeps to tasks finished since then, `total` included; older servers ignore it. */
+export async function getBoardTasks(
+  opts: {status?: string; source?: string; limit?: number; offset?: number; before?: string; finishedAfter?: number} = {},
+) {
+  return http.request<BoardTasksPage>(
+    `/api/tasks?${query({
+      limit: opts.limit ?? 300,
+      offset: opts.offset,
+      before: opts.before,
+      finished_after: opts.finishedAfter,
+      status: opts.status,
+      source: opts.source,
+    })}`,
+  );
+}
+
+export async function getBoardTask(taskId: number) {
+  return http.request<{task: BoardTask; approvals: TaskApproval[]}>(`/api/tasks/${taskId}`);
+}
+
+/** `target` null reports to the console only; `agentId` empty runs it as the default Agent. */
+export async function createBoardTask(fields: {
+  prompt: string;
+  title?: string;
+  agentId?: string;
+  target: {instance_id: string; receiver: string} | null;
+  checkpoints: string[];
+  /** Absent runs it on its Agent's own model. */
+  model?: {provider: string; model: string} | null;
+}) {
+  return http.request<{task: BoardTask}>('/api/tasks', {
+    body: {
+      prompt: fields.prompt,
+      title: fields.title,
+      agent_id: fields.agentId,
+      target: fields.target,
+      checkpoints: fields.checkpoints,
+      model: fields.model?.model ?? '',
+      provider: fields.model?.provider ?? '',
+    },
+  });
+}
+
+/** The models a new task can run on, as the chat's model switcher lists them. */
+export async function getTaskModels() {
+  return http.request<{providers: ModelProvider[]}>('/api/tasks/models');
+}
+
+export async function boardTaskAction(taskId: number, action: 'cancel' | 'retry' | 'delete' | 'read') {
+  return http.request<{status: string}>(`/api/tasks/${taskId}/${action}`, {body: {}});
+}
+
+export async function updateBoardTask(
+  taskId: number,
+  changes: {target?: {instance_id: string; receiver: string} | null; checkpoints?: string[]},
+) {
+  return http.request<{task: BoardTask}>(`/api/tasks/${taskId}/update`, {body: changes});
+}
+
+/** `steer`: the running round takes it after its current step; otherwise it queues or starts a round. */
+export async function replyBoardTask(taskId: number, message: string) {
+  return http.request<{mode: string}>(`/api/tasks/${taskId}/reply`, {body: {message}});
+}
+
+/** With `etag` from the last answer, the server holds the request up to `wait` seconds until the counts move. */
+export async function getTaskSummary(since: number, wait?: {seconds: number; etag: string}) {
+  return http.request<TaskSummary>(
+    `/api/tasks/summary?${query({since, wait: wait?.seconds, etag: wait?.etag})}`,
+    wait ? {timeoutMs: wait.seconds * 1000 + HTTP_TIMEOUT_MS} : undefined,
+  );
+}
+
+export async function getTaskInbox(opts: {before?: string; limit?: number} = {}) {
+  return http.request<InboxPage>(`/api/tasks/inbox?${query({limit: opts.limit, before: opts.before})}`);
+}
+
+export async function markInboxRead() {
+  return http.request<{marked: number}>('/api/tasks/inbox', {body: {}});
+}
+
+/** `cursor` (null on the last page) is absent on a server that returns one page only. */
+export async function getApprovals(status = 'pending', opts: {limit?: number; before?: string} = {}) {
+  return http.request<{approvals: TaskApproval[]; cursor?: string | null}>(
+    `/api/approvals?${query({status, limit: opts.limit, before: opts.before})}`,
+  );
+}
+
+/** `choice` is the index of the option picked, on an approval that offers some. */
+export async function decideApproval(approvalId: number, decision: 'approve' | 'reject', note = '', choice?: number) {
+  return http.request<{approval: TaskApproval}>(`/api/approvals/${approvalId}/decide`, {
+    body: {decision, note: note || undefined, choice},
+  });
 }
 
 export async function getMemoryFiles(opts: {

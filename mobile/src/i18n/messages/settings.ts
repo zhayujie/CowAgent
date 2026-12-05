@@ -306,7 +306,7 @@ const zh = {
   menu_memory: '记忆',
   menu_knowledge: '知识',
   menu_channels: '通道',
-  menu_tasks: '定时',
+  menu_tasks: '任务',
   menu_load_failed: '菜单加载失败：{error}',
   menu_required: '必须保留',
   menu_web: '网页',

@@ -1,14 +1,7 @@
-import {faCheck, faPlay, faRotateRight} from '@fortawesome/free-solid-svg-icons';
+import {faClockRotateLeft, faDesktop, faPlay} from '@fortawesome/free-solid-svg-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useEffect, useMemo, useState} from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import {Platform, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   createScheduledTask,
@@ -19,24 +12,40 @@ import {
   type TaskDraft,
   updateScheduledTask,
 } from '../api/cowApi';
-import {Icon} from '../components/Icon';
-import {ActionButton, ChoiceSheet, ConfirmSheet, MONO, SettingRow, Toggle} from '../components/settings';
+import {AgentAvatar} from '../components/AgentAvatar';
+import {ChannelIcon} from '../components/ChannelIcon';
+import {
+  ActionButton,
+  CardLabel,
+  ChoiceSheet,
+  ConfirmSheet,
+  Footnote,
+  MONO,
+  SettingCard,
+  SettingRow,
+  SwitchRow,
+} from '../components/settings';
 import {Sheet} from '../components/Sheet';
 import {showToast, ToastHost} from '../components/Toast';
-import {PageHeader} from '../components/ui';
+import {IconButton, PageHeader} from '../components/ui';
 import {WheelColumn, WheelGroup} from '../components/WheelPicker';
 import {tr, trf, type MessageKey} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {ScheduleType, TaskAction, TaskActionType, TaskInstance, TaskRecipient, TaskSchedule} from '../protocol/resources';
+import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
-import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {dateVars, daysAgo, fullTime, pad, startOfDay, toDate} from '../utils/format';
 import {AvoidKeyboard} from '../components/AvoidKeyboard';
 import {syncReminders} from '../scheduler/reminders';
+import {describeCron} from '../utils/schedule';
+import {webContentHeight} from '../utils/webTextarea';
 
 type Props = StackScreenProps<RootStackParamList, 'TaskEdit'>;
-type OpenSheet = 'schedule' | 'action' | 'instance' | 'recipient' | 'once' | 'delete' | 'run' | null;
+type OpenSheet = 'schedule' | 'action' | 'instance' | 'recipient' | 'agent' | 'once' | 'delete' | 'run' | null;
+
+/** The instance choice that keeps a task's result in the console. */
+const CONSOLE = '__console__';
 
 const WEEKDAY: MessageKey[] = [
   'task_weekday_0',
@@ -119,8 +128,15 @@ export function TaskEditScreen({navigation, route}: Props) {
   const task = route.params?.task;
   const original = task?.schedule ?? {};
   const origAction: TaskAction = task?.action ?? {};
-  const isWebTask = !!task && (origAction.channel_type || 'web') === 'web';
+  const webChannel = (origAction.channel_type || 'web') === 'web';
+  // A task made in a chat goes back to that chat for good; one for the console alone can move.
+  const isWebTask = !!task && webChannel && !!origAction.receiver;
+  const agents = useAgentStore(s => s.agents);
+  const defaultId = useAgentStore(s => s.defaultId);
+  const currentId = useAgentStore(s => s.currentId);
+  const [consoleAgent, setConsoleAgent] = useState(task?.agent_id || currentId || defaultId || '');
 
+  const [multiHeight, setMultiHeight] = useState(0);
   const [name, setName] = useState(task?.name ?? '');
   const [enabled, setEnabled] = useState(task?.enabled ?? true);
   const [schedType, setSchedType] = useState<ScheduleType>(
@@ -138,12 +154,12 @@ export function TaskEditScreen({navigation, route}: Props) {
 
   const [instances, setInstances] = useState<TaskInstance[] | null>(isWebTask ? [] : null);
   const [recipients, setRecipients] = useState<TaskRecipient[]>([]);
-  const [instanceId, setInstanceId] = useState(origAction.instance_id || origAction.channel_type || '');
+  const [instanceId, setInstanceId] = useState(
+    task && webChannel && !origAction.receiver ? CONSOLE : origAction.instance_id || origAction.channel_type || '',
+  );
+  const consoleOnly = instanceId === CONSOLE;
   const [receiver, setReceiver] = useState(origAction.receiver ?? '');
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshed, setRefreshed] = useState(false);
-
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [busy, setBusy] = useState<'save' | 'delete' | 'run' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -177,13 +193,13 @@ export function TaskEditScreen({navigation, route}: Props) {
   const recipient = scoped.find(r => r.receiver === receiver);
 
   useEffect(() => {
-    if (!instanceId || isWebTask) {
+    if (!instanceId || isWebTask || consoleOnly) {
       return;
     }
     if (!scoped.some(r => r.receiver === receiver)) {
       setReceiver(scoped[0]?.receiver ?? '');
     }
-  }, [instanceId, scoped, receiver, isWebTask]);
+  }, [instanceId, scoped, receiver, isWebTask, consoleOnly]);
 
   const pickInstance = (id: string) => {
     setSheet(null);
@@ -193,20 +209,6 @@ export function TaskEditScreen({navigation, route}: Props) {
     }
     setInstanceId(id);
     setReceiver(recipients.find(r => recipientInstance(r) === id)?.receiver ?? '');
-  };
-
-  const refreshRecipients = async () => {
-    setRefreshing(true);
-    try {
-      const list = await getTaskRecipients();
-      setRecipients(list.recipients ?? []);
-      setRefreshed(true);
-      setTimeout(() => setRefreshed(false), 1200);
-    } catch (e) {
-      setError(explain(e));
-    } finally {
-      setRefreshing(false);
-    }
   };
 
   const buildSchedule = (): TaskSchedule | string => {
@@ -239,6 +241,17 @@ export function TaskEditScreen({navigation, route}: Props) {
     }
     if (!instanceId) {
       return tr('task_instance_required');
+    }
+    if (consoleOnly) {
+      return {
+        ...body,
+        channel_type: 'web',
+        instance_id: '',
+        receiver: '',
+        receiver_name: '',
+        is_group: false,
+        notify_session_id: '',
+      };
     }
     if (!recipient) {
       return tr('task_recipient_required');
@@ -274,7 +287,13 @@ export function TaskEditScreen({navigation, route}: Props) {
       setError(action);
       return;
     }
-    const draft: TaskDraft = {name: name.trim(), enabled, schedule, action};
+    const draft: TaskDraft = {
+      name: name.trim(),
+      enabled,
+      schedule,
+      action,
+      ...(consoleOnly && consoleAgent ? {agent_id: consoleAgent} : {}),
+    };
     setBusy('save');
     setError(null);
     try {
@@ -329,6 +348,14 @@ export function TaskEditScreen({navigation, route}: Props) {
     }
   };
 
+  // Native fields grow with their text; a web textarea is held at its first height unless told.
+  // Its reported height already counts the padding, and a box at least that tall reports its own
+  // height back, so the value settles; anything added on top would grow it without end.
+  const multiGrow = multiHeight ? {height: multiHeight} : null;
+  const growTo = (h: number) => {
+    const next = Math.ceil(h);
+    setMultiHeight(prev => (Math.abs(prev - next) <= 1 ? prev : next));
+  };
   const field = (
     value: string,
     onChange: (v: string) => void,
@@ -349,137 +376,143 @@ export function TaskEditScreen({navigation, route}: Props) {
       multiline={!!opts.lines}
       keyboardType={opts.numeric ? 'number-pad' : 'default'}
       accessibilityLabel={opts.label}
-      style={[styles.field, opts.mono && styles.mono, !!opts.lines && styles.multi]}
+      onContentSizeChange={opts.lines && Platform.OS === 'web' ? e => growTo(e.nativeEvent.contentSize.height) : undefined}
+      onChange={opts.lines && Platform.OS === 'web' ? e => growTo(webContentHeight(e) ?? multiHeight) : undefined}
+      style={opts.lines ? [styles.multi, multiGrow] : [styles.input, opts.mono && styles.mono]}
     />
   );
+  /** A field as one row of a card: its name on the left, what is typed on the right. */
+  const inputRow = (
+    title: string,
+    value: string,
+    onChange: (v: string) => void,
+    opts: {placeholder: string; mono?: boolean; numeric?: boolean; last?: boolean},
+  ) => (
+    <View style={[styles.inRow, opts.last && styles.inRowLast]}>
+      <Text style={styles.inTitle}>{title}</Text>
+      {field(value, onChange, {...opts, label: title})}
+    </View>
+  );
   const contentLabel = actionType === 'send_message' ? tr('task_fixed_content') : tr('task_description');
+  const cronWords = describeCron(cron);
 
   return (
     <View style={styles.root}>
-      <PageHeader title={task ? tr('task_edit_title') : tr('task_add_title')} onBack={navigation.goBack} />
+      <PageHeader
+        title={task ? tr('task_edit_title') : tr('task_add_title')}
+        onBack={navigation.goBack}
+        background={t.grouped}
+        right={
+          task ? (
+            <IconButton
+              icon={faClockRotateLeft}
+              label={tr('task_runs')}
+              size={13}
+              color={t.t2}
+              onPress={() => navigation.navigate('TaskRuns', {taskId: task.id, title: task.name || tr('task_runs')})}
+            />
+          ) : undefined
+        }
+      />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]} keyboardShouldPersistTaps="handled">
-          <Text style={styles.label}>{tr('task_name')}</Text>
-          {field(name, setName, {placeholder: tr('task_name'), label: tr('task_name')})}
+        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <SettingCard>
+            {inputRow(tr('task_name'), name, setName, {placeholder: tr('task_untitled')})}
+            <SwitchRow title={tr('task_enabled')} value={enabled} onValueChange={setEnabled} last />
+          </SettingCard>
 
-          <View style={styles.switchRow}>
-            <Text style={styles.switchTitle}>{tr('task_enabled')}</Text>
-            <Toggle value={enabled} onValueChange={setEnabled} label={tr('task_enabled')} />
-          </View>
-
-          <SettingRow
-            title={tr('task_schedule_type')}
-            value={schedLabel(schedType)}
-            onPress={() => setSheet('schedule')}
-            last
-          />
+          <CardLabel>{tr('task_group_schedule')}</CardLabel>
+          <SettingCard>
+            <SettingRow title={tr('task_schedule_type')} value={schedLabel(schedType)} onPress={() => setSheet('schedule')} />
+            {schedType === 'cron' && inputRow(tr('task_sched_cron'), cron, setCron, {placeholder: '0 9 * * *', mono: true, last: true})}
+            {schedType === 'interval' &&
+              inputRow(tr('task_interval_seconds'), interval, setInterval, {placeholder: '3600', numeric: true, last: true})}
+            {schedType === 'once' && (
+              <SettingRow
+                title={tr('task_once_time')}
+                value={runAt ? fullTime(runAt) : tr('task_pick')}
+                onPress={() => {
+                  if (!runAt) {
+                    setRunAt(formatOnce(defaultOnce()));
+                  }
+                  setSheet('once');
+                }}
+                last
+              />
+            )}
+          </SettingCard>
           {schedType === 'cron' && (
             <>
-              <Text style={styles.label}>{tr('task_sched_cron')}</Text>
-              {field(cron, setCron, {placeholder: '0 9 * * *', mono: true, label: tr('task_sched_cron')})}
-              <Text style={styles.hint}>{tr('task_cron_hint')}</Text>
+              {!!cronWords && <Text style={styles.cronWords}>{cronWords}</Text>}
+              <Footnote>{tr('task_cron_hint')}</Footnote>
             </>
           )}
-          {schedType === 'interval' && (
-            <>
-              <Text style={styles.label}>{tr('task_interval_seconds')}</Text>
-              {field(interval, setInterval, {placeholder: '3600', numeric: true, label: tr('task_interval_seconds')})}
-              <Text style={styles.hint}>{tr('task_interval_hint')}</Text>
-            </>
-          )}
-          {schedType === 'once' && (
-            <SettingRow
-              title={tr('task_once_time')}
-              value={runAt ? fullTime(runAt) : tr('task_pick')}
-              onPress={() => {
-                if (!runAt) {
-                  setRunAt(formatOnce(defaultOnce()));
-                }
-                setSheet('once');
-              }}
-              last
-            />
-          )}
+          {schedType === 'interval' && <Footnote>{tr('task_interval_hint')}</Footnote>}
 
-          <SettingRow
-            title={tr('task_action_type')}
-            value={actionLabel(actionType)}
-            onPress={() => setSheet('action')}
-            last
-          />
-          {isWebTask ? (
-            <>
-              <SettingRow title={tr('task_channel')} value={origAction.channel_type || 'web'} last />
-              <SettingRow
-                title={tr('task_receiver')}
-                value={origAction.receiver_name || origAction.receiver || '--'}
-                last
-              />
-              <Text style={styles.hint}>{tr('task_channel_locked')}</Text>
-            </>
-          ) : (
-            <>
-              <SettingRow
-                title={tr('task_channel')}
-                value={instance ? instance.name : instances ? tr('task_instance_placeholder') : tr('common_loading')}
-                detail={loadError || undefined}
-                onPress={instances?.length ? () => setSheet('instance') : undefined}
-                last
-              />
-              {!!instanceId && (
-                <View style={styles.recipientHead}>
-                  <Text style={styles.recipientLabel}>{tr('task_recipient')}</Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={tr('task_recipient_refresh')}
-                    disabled={refreshing}
-                    onPress={refreshRecipients}
-                    hitSlop={8}
-                    style={({pressed}) => pressed && styles.pressed}>
-                    {refreshing ? (
-                      <ActivityIndicator size="small" color={t.t3} />
-                    ) : (
-                      <Icon icon={refreshed ? faCheck : faRotateRight} size={12} color={refreshed ? t.accent : t.t3} />
-                    )}
-                  </Pressable>
-                </View>
-              )}
-              {!!instanceId && (
+          <CardLabel>{tr('task_group_delivery')}</CardLabel>
+          <SettingCard>
+            <SettingRow title={tr('task_action_type')} value={actionLabel(actionType)} onPress={() => setSheet('action')} />
+            {isWebTask ? (
+              <>
+                <SettingRow title={tr('task_channel')} value={origAction.channel_type || 'web'} />
+                <SettingRow title={tr('task_receiver')} value={origAction.receiver_name || origAction.receiver || '--'} last />
+              </>
+            ) : (
+              <>
                 <SettingRow
-                  title={
-                    recipient
-                      ? recipient.name || recipient.receiver
-                      : scoped.length
+                  title={tr('task_channel')}
+                  value={
+                    consoleOnly
+                      ? tr('task_console_only')
+                      : instance
+                      ? instance.name
+                      : instances
+                      ? tr('task_instance_placeholder')
+                      : tr('common_loading')
+                  }
+                  detail={loadError || undefined}
+                  onPress={instances ? () => setSheet('instance') : undefined}
+                  last={!(consoleOnly && agents.length > 1) && !(instanceId && !consoleOnly)}
+                />
+                {consoleOnly && agents.length > 1 && (
+                  <SettingRow
+                    title={tr('task_console_agent')}
+                    value={agents.find(a => a.id === consoleAgent)?.name || consoleAgent}
+                    onPress={() => setSheet('agent')}
+                    last
+                  />
+                )}
+                {!!instanceId && !consoleOnly && (
+                  <SettingRow
+                    title={tr('task_recipient')}
+                    value={
+                      recipient
+                        ? recipient.name || recipient.receiver
+                        : scoped.length
                         ? tr('task_recipient_placeholder')
                         : tr('task_recipient_none')
-                  }
-                  detail={recipient ? recipient.receiver : undefined}
-                  onPress={scoped.length ? () => setSheet('recipient') : undefined}
-                  last
-                />
-              )}
-              {!!instanceId && !scoped.length && (
-                <Text style={styles.hint}>{tr('task_recipient_empty_hint')}</Text>
-              )}
-              {!instances?.length && instances && (
-                <Text style={styles.hint}>{tr('task_instance_empty')}</Text>
-              )}
-            </>
-          )}
+                    }
+                    onPress={scoped.length ? () => setSheet('recipient') : undefined}
+                    last
+                  />
+                )}
+              </>
+            )}
+          </SettingCard>
+          {isWebTask && <Footnote>{tr('task_channel_locked')}</Footnote>}
+          {!isWebTask && consoleOnly && <Footnote>{tr('task_console_hint')}</Footnote>}
+          {!isWebTask && !!instanceId && !consoleOnly && !scoped.length && <Footnote>{tr('task_recipient_empty_hint')}</Footnote>}
+          {!isWebTask && !instances?.length && !!instances && !consoleOnly && <Footnote>{tr('task_instance_empty')}</Footnote>}
 
-          <Text style={styles.label}>{contentLabel}</Text>
-          {field(content, setContent, {placeholder: contentLabel, lines: 3, label: contentLabel})}
+          <CardLabel>{contentLabel}</CardLabel>
+          <SettingCard>{field(content, setContent, {placeholder: contentLabel, lines: 3, label: contentLabel})}</SettingCard>
 
+          {!!task && <ActionButton label={tr('common_delete')} tone="danger" onPress={() => setSheet('delete')} style={styles.delete} />}
+        </ScrollView>
+        <View style={[styles.footer, {paddingBottom: insets.bottom + 10}]}>
           {!!error && <Text style={styles.error}>{error}</Text>}
-          <ActionButton
-            label={tr('common_save')}
-            tone="primary"
-            loading={busy === 'save'}
-            onPress={save}
-            style={styles.submit}
-          />
-          {!!task && (
-            <View style={styles.rowActions}>
+          <View style={styles.footerRow}>
+            {!!task && (
               <ActionButton
                 label={tr('task_run_now')}
                 icon={faPlay}
@@ -487,10 +520,10 @@ export function TaskEditScreen({navigation, route}: Props) {
                 onPress={() => setSheet('run')}
                 style={styles.flex}
               />
-              <ActionButton label={tr('common_delete')} tone="danger" onPress={() => setSheet('delete')} style={styles.flex} />
-            </View>
-          )}
-        </ScrollView>
+            )}
+            <ActionButton label={tr('common_save')} tone="primary" loading={busy === 'save'} onPress={save} style={styles.save} />
+          </View>
+        </View>
       </AvoidKeyboard>
 
       <ChoiceSheet
@@ -523,13 +556,33 @@ export function TaskEditScreen({navigation, route}: Props) {
       <ChoiceSheet
         visible={sheet === 'instance'}
         title={tr('task_channel')}
-        options={(instances ?? []).map(i => ({
-          key: i.instance_id,
-          label: i.name,
-          desc: i.channel_label || i.channel_type,
-        }))}
+        options={[
+          {key: CONSOLE, label: tr('task_console_only'), desc: tr('task_console_only_desc'), icon: faDesktop},
+          ...(instances ?? []).map(i => ({
+            key: i.instance_id,
+            label: i.name,
+            desc: i.channel_label || i.channel_type,
+            leading: <ChannelIcon name={i.channel_type} size={34} />,
+          })),
+        ]}
         selected={instanceId || undefined}
         onSelect={pickInstance}
+        onClose={() => setSheet(null)}
+      />
+      <ChoiceSheet
+        visible={sheet === 'agent'}
+        title={tr('task_console_agent')}
+        options={agents.map(a => ({
+          key: a.id,
+          label: a.name || a.id,
+          desc: a.description || undefined,
+          leading: <AgentAvatar agent={a} isDefault={a.id === defaultId} size={34} />,
+        }))}
+        selected={consoleAgent || undefined}
+        onSelect={id => {
+          setConsoleAgent(id);
+          setSheet(null);
+        }}
         onClose={() => setSheet(null)}
       />
       <OnceTimeSheet
@@ -638,47 +691,35 @@ function OnceWheels({value, onDone, onCancel}: {value: string; onDone: (value: s
 }
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
+  root: {flex: 1, backgroundColor: t.grouped},
   flex: {flex: 1},
-  body: {paddingTop: 4},
-  label: {fontSize: 12, color: t.t3, marginTop: 18, marginBottom: 7, paddingHorizontal: 18},
-  field: {
-    marginHorizontal: 18,
-    minHeight: 46,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: radius.sm,
-    backgroundColor: t.bg1,
-    borderWidth: 1,
-    borderColor: t.line1,
-    fontSize: 15,
-    color: t.t1,
-  },
-  mono: {fontFamily: MONO, fontSize: 13, lineHeight: 20},
-  multi: {minHeight: 110, maxHeight: 240, textAlignVertical: 'top'},
-  hint: {fontSize: 12, lineHeight: 18, color: t.t4, paddingHorizontal: 18, paddingTop: 8},
-  switchRow: {
+  body: {paddingTop: 8, paddingBottom: 28},
+  inRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginHorizontal: 18,
-    marginTop: 18,
-    minHeight: 44,
+    gap: 12,
+    minHeight: 54,
+    marginHorizontal: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: t.line1,
   },
-  switchTitle: {fontSize: 15, color: t.t1},
-  recipientHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 2,
+  inRowLast: {borderBottomWidth: 0},
+  inTitle: {fontSize: 16, color: t.t1, letterSpacing: -0.2},
+  input: {flex: 1, minWidth: 0, paddingVertical: 14, fontSize: 15, color: t.t1, textAlign: 'right'},
+  mono: {fontFamily: MONO, fontSize: 14},
+  multi: {minHeight: 140, paddingHorizontal: 14, paddingVertical: 13, fontSize: 15, lineHeight: 22, color: t.t1, textAlignVertical: 'top'},
+  cronWords: {fontSize: 13, lineHeight: 19, color: t.accent, paddingHorizontal: 18, paddingTop: 12},
+  error: {fontSize: 13, lineHeight: 19, color: t.danger, paddingBottom: 8},
+  delete: {marginHorizontal: 16, marginTop: 28},
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: t.line1,
+    backgroundColor: t.grouped,
   },
-  recipientLabel: {fontSize: 12, color: t.t3},
-  pressed: {opacity: 0.6},
-  error: {fontSize: 13, lineHeight: 19, color: t.danger, paddingHorizontal: 18, paddingTop: 18},
-  submit: {marginHorizontal: 18, marginTop: 22},
-  rowActions: {flexDirection: 'row', gap: 10, marginHorizontal: 18, marginTop: 12},
+  footerRow: {flexDirection: 'row', gap: 10},
+  save: {flex: 1.6},
   sheetBody: {paddingHorizontal: 12, paddingTop: 4},
   sheetActions: {flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 4},
 }));
