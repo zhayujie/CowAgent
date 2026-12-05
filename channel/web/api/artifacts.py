@@ -29,6 +29,20 @@ KIND_GROUPS = {
 }
 
 
+def _int_value(value, default=None):
+    """An integer from a query string or a request body, or ``default``.
+
+    These handlers take their numbers from a form field or a body the caller
+    built. A cleared field or a hand-written request used to reach ``int()``
+    directly, so the response carried Python's own wording
+    (``invalid literal for int() with base 10: 'abc'``) instead of the view's.
+    """
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _display_path(path: str, workspace: str) -> str:
     """Path as the user thinks of it: inside the Agent's workspace, relative to
     it; elsewhere, absolute with the home directory folded to ``~``."""
@@ -123,8 +137,8 @@ class ArtifactsHandler:
                 kinds=kinds,
                 query=(params.q or "").strip(),
                 path=(params.path or "").strip(),
-                offset=int(params.offset or 0),
-                limit=int(params.limit or 60),
+                offset=_int_value(params.offset, 0),
+                limit=_int_value(params.limit, 60),
             )
             items = [
                 _payload(row, profiles.get(row["agent_id"] or default_id), default_id)
@@ -189,7 +203,9 @@ class ArtifactPinHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             data = json.loads(web.data() or b"{}")
-            artifact_id = int(data.get("id"))
+            artifact_id = _int_value(data.get("id"))
+            if artifact_id is None:
+                return json.dumps({"status": "error", "message": "id must be an integer"})
             from agent.memory import get_conversation_store
             from agent.registry import get_agent_registry
 
@@ -217,7 +233,9 @@ class ArtifactRenameHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             data = json.loads(web.data() or b"{}")
-            artifact_id = int(data.get("id"))
+            artifact_id = _int_value(data.get("id"))
+            if artifact_id is None:
+                return json.dumps({"status": "error", "message": "id must be an integer"})
             title = " ".join(str(data.get("title") or "").split())[:TITLE_MAX]
             from agent.memory import get_conversation_store
             from agent.registry import get_agent_registry
@@ -239,7 +257,9 @@ class ArtifactDeleteHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             data = json.loads(web.data() or b"{}")
-            artifact_id = int(data.get("id"))
+            artifact_id = _int_value(data.get("id"))
+            if artifact_id is None:
+                return json.dumps({"status": "error", "message": "id must be an integer"})
             from agent.memory import get_conversation_store
             from agent.registry import get_agent_registry
 
