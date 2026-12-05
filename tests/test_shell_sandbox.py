@@ -306,25 +306,59 @@ def test_wrap_hides_credentials_and_listed_paths(tmp_path, monkeypatch):
     assert os.path.realpath(creds) in argv and os.path.realpath(ssh) in argv
 
 
-def test_refusal_naming_a_hidden_path_is_recognized(monkeypatch):
-    monkeypatch.setattr(sandbox, "_configured_hidden", lambda: ["/h/.cow/.env", "/h/.ssh"])
-    assert sandbox.mentions_hidden("cat: .env: Permission denied")
-    assert sandbox.mentions_hidden("ls: cannot open directory '/h/.ssh': Permission denied")
-    assert not sandbox.mentions_hidden("cat: notes.txt: Permission denied")
-    assert not sandbox.mentions_hidden("wrote /h/.ssh/known_hosts")
+def _refusal_box(tmp_path, monkeypatch):
+    cow, project = tmp_path / ".cow", tmp_path / "project"
+    (cow / "device").mkdir(parents=True)
+    (cow / ".env").write_text("K=v")
+    project.mkdir()
+    (project / "link.env").symlink_to(cow / ".env")
+    monkeypatch.setattr(sandbox, "_configured_hidden", lambda: [str(cow / ".env"), str(cow / "device")])
+    return cow, project
+
+
+def test_refusal_naming_a_hidden_path_is_recognized(tmp_path, monkeypatch):
+    cow, project = _refusal_box(tmp_path, monkeypatch)
+    assert sandbox.mentions_hidden(f"cat: {cow}/.env: Operation not permitted", str(project))
+    assert sandbox.mentions_hidden(f"ls: cannot open directory '{cow}/device': Permission denied", str(project))
+    assert sandbox.mentions_hidden("cat: .env: Permission denied", str(cow))
+    assert sandbox.mentions_hidden("cat: link.env: Operation not permitted", str(project))
+
+
+def test_refusal_of_a_similar_name_is_not_a_hidden_path(tmp_path, monkeypatch):
+    _, project = _refusal_box(tmp_path, monkeypatch)
+    for line in (
+        "/bin/sh: .env: Operation not permitted",
+        "cp: ./project/.env.example: Permission denied",
+        "ls: /sys/devices/virtual: Permission denied",
+        "mkdir: /usr/local/device-tools: Permission denied",
+        "cat: notes.txt: Permission denied",
+        "Permission denied",
+    ):
+        assert not sandbox.mentions_hidden(line, str(project)), line
+    assert not sandbox.mentions_hidden(f"wrote {tmp_path}/.cow/.env", str(project))
+
+
+def _refused_bash(monkeypatch, cwd, stderr):
+    tool = Bash({"cwd": str(cwd)})
+    tool.context = _agent(roots=[str(cwd)])
+    monkeypatch.setattr(tool, "_sandboxed", lambda command: ["sandboxed", command])
+    monkeypatch.setattr(tool, "_run_streaming", lambda *a: SimpleNamespace(returncode=1, stdout="", stderr=stderr))
+    return tool.execute({"command": "true"})
 
 
 def test_bash_explains_a_hidden_path_refusal(tmp_path, monkeypatch):
-    tool = Bash({"cwd": str(tmp_path)})
-    tool.context = _agent(roots=[str(tmp_path)])
-    monkeypatch.setattr(tool, "_sandboxed", lambda command: ["sandboxed", command])
-    monkeypatch.setattr(sandbox, "_configured_hidden", lambda: [str(tmp_path / "creds.env")])
-    monkeypatch.setattr(tool, "_run_streaming", lambda *a: SimpleNamespace(
-        returncode=1, stdout="", stderr="cat: creds.env: Permission denied"))
-    result = tool.execute({"command": "cat creds.env"})
+    cow, _ = _refusal_box(tmp_path, monkeypatch)
+    result = _refused_bash(monkeypatch, cow, "cat: .env: Permission denied")
     assert result.status == "error"
     assert "env_config" in result.result["output"]
     assert "wider permission mode" not in result.result["output"]
+
+
+def test_bash_keeps_the_write_boundary_hint_for_a_project_env(tmp_path, monkeypatch):
+    _, project = _refusal_box(tmp_path, monkeypatch)
+    result = _refused_bash(monkeypatch, project, "/bin/sh: .env: Operation not permitted")
+    assert "wider permission mode" in result.result["output"]
+    assert "env_config" not in result.result["output"]
 
 
 def _hidden_box(tmp_path, monkeypatch):

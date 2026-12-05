@@ -28,6 +28,7 @@ module, and the python tool runs in-process.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -136,18 +137,31 @@ def hidden_paths(keep: Sequence[str]) -> List[str]:
     return out
 
 
-def mentions_hidden(text: str) -> bool:
-    """Whether a refusal in ``text`` names a hidden path, by full path or by
-    the last component a relative path would show."""
+_QUOTED = re.compile(r"['\"`‘]([^'\"`’]+)['\"’]")
+
+
+def _refused_candidates(line: str) -> set:
+    """Parts of a refusal line that may be the refused path: quoted strings,
+    ``: ``-separated fields (unquoted paths with spaces) and single words."""
+    fields = [f.strip() for f in line.split(": ")]
+    words = re.split(r"[\s:'\"`‘’]+", line)
+    return {c for c in (*_QUOTED.findall(line), *fields, *words) if c}
+
+
+def mentions_hidden(text: str, cwd: Optional[str] = None) -> bool:
+    """Whether a refusal in ``text`` names a hidden path. Relative paths are
+    resolved against ``cwd``; symlinks are followed."""
     try:
-        names = set()
-        for path in _configured_hidden():
-            for p in {os.path.expanduser(path), _real(path)}:
-                if p:
-                    names.update({p, os.path.basename(p.rstrip("/"))})
+        hidden = hidden_paths([cwd] if cwd else [])
+        if not hidden:
+            return False
+        base = cwd or os.getcwd()
         for line in text.splitlines():
-            if "Permission denied" in line or "Operation not permitted" in line:
-                if any(n and n in line for n in names):
+            if "Permission denied" not in line and "Operation not permitted" not in line:
+                continue
+            for candidate in _refused_candidates(line):
+                path = _real(os.path.join(base, os.path.expanduser(candidate)))
+                if path and any(_inside(path, h) for h in hidden):
                     return True
     except Exception:
         pass

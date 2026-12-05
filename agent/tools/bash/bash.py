@@ -458,12 +458,11 @@ SAFETY:
                         if self._IS_WIN and self.windows_shell == "pwsh" else self._windows_failure_hint(user_command))
                 if hint:
                     output_text += f"\n\n{hint}"
-                if sandboxed and self._names_hidden_path(output):
+                if sandboxed and self._names_hidden_path(output, self.cwd):
                     output_text += (
                         "\n\nThis command ran in the OS sandbox, which hides credential files from shell "
-                        "commands (the API key file, the device directory and any path in "
-                        "agent_security.sandbox_hidden_paths). Manage API keys with the env_config tool. "
-                        "Do not try to read these files another way."
+                        "commands. Manage API keys with the env_config tool; do not try to read these "
+                        "files another way."
                     )
                 elif sandboxed and re.search(r"Operation not permitted|Read-only file system", output):
                     output_text += (
@@ -511,11 +510,11 @@ SAFETY:
             return None
 
     @staticmethod
-    def _names_hidden_path(output: str) -> bool:
+    def _names_hidden_path(output: str, cwd: str) -> bool:
         try:
             from agent.security import sandbox
 
-            return sandbox.mentions_hidden(output)
+            return sandbox.mentions_hidden(output, cwd)
         except Exception:
             return False
 
