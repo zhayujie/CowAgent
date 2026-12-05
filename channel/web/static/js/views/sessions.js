@@ -199,6 +199,14 @@ let _sessionItems = [];
 // 'time' (今天/昨天/更早, the behavior before projects existed) or 'project'.
 // The backend decides, based on how many spaces are in use across all sessions.
 let _sessionGroupMode = 'time';
+// Lower-cased title filter typed in the panel's search box; '' shows everything.
+let _sessionQuery = '';
+// Selection mode: rows only grow a checkbox (and the toolbar appears) once the
+// user asks for it, so the list stays as quiet as it was before.
+let _selectMode = false;
+// Selected rows, keyed by "session_id|agent_id", so a batch delete can tell
+// two conversations with the same id under different Agents apart.
+const _sessionSelection = new Set();
 // User-chosen order of project spaces (paths + '__default__'), from the backend.
 let _projectOrder = [];
 // Sentinel the backend uses for the default workspace in the ordering.
@@ -262,6 +270,145 @@ function _fetchSessionPage(page, clear, onDone) {
         .catch(() => { _sessionLoading = false; });
 }
 
+// --- Title filter and batch selection ---------------------------------------
+//
+// Both work on the data the panel already holds, so neither costs a request:
+// the search box narrows `_sessionItems` by title, and a row's checkbox marks
+// it for the batch delete.
+
+function _sessionKey(s) {
+    return (s.session_id || '') + '|' + ((s.agent && s.agent.id) || '');
+}
+
+function _visibleSessionItems() {
+    if (!_sessionQuery) return _sessionItems;
+    return _sessionItems.filter(s => String(s.title || '').toLowerCase().includes(_sessionQuery));
+}
+
+function onSessionSearchInput(value) {
+    _sessionQuery = String(value || '').trim().toLowerCase();
+    // A row the filter hides cannot stay selected, or the count and "select all"
+    // would describe rows that are no longer on screen.
+    const visible = new Set(_visibleSessionItems().map(_sessionKey));
+    [..._sessionSelection].forEach(key => {
+        if (!visible.has(key)) _sessionSelection.delete(key);
+    });
+    _renderSessionList();
+    _loadAllForSearch();
+}
+
+// The filter can only match rows this panel has already fetched, and a short
+// result never scrolls far enough to fetch the next page. While a query is
+// active, keep pulling pages until the history runs out, so a match older than
+// the first page is still found.
+function _loadAllForSearch() {
+    if (!_sessionQuery || !_sessionHasMore || _sessionLoading) return;
+    _fetchSessionPage(_sessionPage + 1, false, () => {
+        if (_sessionQuery && _sessionHasMore) _loadAllForSearch();
+    });
+}
+
+function toggleSessionSelectMode(force) {
+    _selectMode = typeof force === 'boolean' ? force : !_selectMode;
+    if (!_selectMode) _sessionSelection.clear();
+    _renderSessionList();
+    _syncSessionBatchBar();
+}
+
+function toggleSessionSelection(s, checked) {
+    if (checked) _sessionSelection.add(_sessionKey(s));
+    else _sessionSelection.delete(_sessionKey(s));
+    _renderSessionList();
+}
+
+function toggleSelectAllSessions(checked) {
+    _visibleSessionItems().forEach(s => {
+        if (checked) _sessionSelection.add(_sessionKey(s));
+        else _sessionSelection.delete(_sessionKey(s));
+    });
+    _renderSessionList();
+}
+
+function _selectedSessionTargets() {
+    return _sessionItems
+        .filter(s => _sessionSelection.has(_sessionKey(s)))
+        // Same owner fallback the single-row actions use: a row without an
+        // explicit Agent belongs to the one being viewed.
+        .map(s => ({ sid: s.session_id, owner: (s.agent && s.agent.id) || activeAgentId || '' }));
+}
+
+// Keep the toolbar in step with the rows: it only exists in selection mode, and
+// within it the count, the button's enabled state, and a select-all box that is
+// checked / mixed / empty.
+function _syncSessionBatchBar() {
+    const bar = document.getElementById('session-batch-bar');
+    const toggle = document.getElementById('session-select-toggle');
+    const all = document.getElementById('session-select-all');
+    const count = document.getElementById('session-selected-count');
+    const del = document.getElementById('session-batch-delete');
+    const visible = _visibleSessionItems();
+    const selected = visible.filter(s => _sessionSelection.has(_sessionKey(s))).length;
+    if (toggle) {
+        toggle.classList.toggle('active', _selectMode);
+        toggle.disabled = !_sessionItems.length;
+    }
+    if (bar) bar.classList.toggle('hidden', !_selectMode || !_sessionItems.length);
+    if (all) {
+        all.checked = visible.length > 0 && selected === visible.length;
+        all.indeterminate = selected > 0 && selected < visible.length;
+        all.disabled = !visible.length;
+    }
+    if (count) count.textContent = selected ? String(selected) : '';
+    if (del) del.disabled = !selected;
+}
+
+function deleteSelectedSessions() {
+    const targets = _selectedSessionTargets();
+    if (!targets.length) return;
+    showConfirmModal(
+        t('delete_session_title'),
+        t('session_delete_selected_confirm').replace('{n}', targets.length),
+        () => {
+            const deleted = [];
+            let failed = 0;
+            // One request per row, in sequence: the sessions live in one SQLite
+            // file, so a burst of parallel deletes only contends on it.
+            targets.reduce(
+                (chain, x) => chain.then(() => fetch(
+                    `/api/sessions/${encodeURIComponent(x.sid)}?agent_id=${encodeURIComponent(x.owner || '')}`,
+                    { method: 'DELETE' }
+                )
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.status === 'success') deleted.push(x);
+                        else failed += 1;
+                    })
+                    .catch(() => { failed += 1; })),
+                Promise.resolve()
+            ).then(() => {
+                // Only the rows that were actually deleted lose their draft and
+                // unread mark; a refused delete must leave both where they were.
+                const deletingCurrent = deleted.some(
+                    x => x.sid === sessionId && (!x.owner || x.owner === activeAgentId)
+                );
+                // Switch first: `newChat` saves the composer under the current
+                // session, which must not be the deleted one (deleteSession
+                // follows the same order).
+                if (deletingCurrent) newChat(false);
+                deleted.forEach(x => {
+                    dropSessionDraft(x.sid, x.owner);
+                    clearSessionUnread(x.sid, x.owner);
+                });
+                _sessionSelection.clear();
+                loadSessionList();
+                if (failed) {
+                    _wsToast(t('session_delete_selected_failed').replace('{n}', failed));
+                }
+            });
+        }
+    );
+}
+
 // Split the loaded sessions into ordered, labelled groups.
 //
 // Time mode keeps the original today/yesterday/earlier buckets, with one
@@ -271,6 +418,7 @@ function _fetchSessionPage(page, clear, onDone) {
 // own project - that is where the user filed them.
 function _sessionGroups() {
     const groups = [];
+    const items = _visibleSessionItems();
     const bucket = (key, label, icon, hint, isProject) => {
         let g = groups.find(x => x.key === key);
         if (!g) { g = { key, label, icon, hint, isProject, items: [] }; groups.push(g); }
@@ -280,7 +428,7 @@ function _sessionGroups() {
     if (_sessionGroupMode === 'project') {
         // `_sessionItems` is already pinned-first / newest-first, so appending in
         // order gives each project the same ordering for free.
-        _sessionItems.forEach(s => {
+        items.forEach(s => {
             const key = s.project ? s.project.path : DEFAULT_SPACE_KEY;
             const name = s.project ? s.project.name : t('ws_default_workspace');
             const icon = s.project ? 'fa-folder' : 'fa-house';
@@ -299,11 +447,11 @@ function _sessionGroups() {
         return groups;
     }
 
-    const pinned = _sessionItems.filter(s => s.pinned);
+    const pinned = items.filter(s => s.pinned);
     if (pinned.length) {
         bucket('__pinned__', t('session_pinned_group'), 'fa-thumbtack', '', false).items.push(...pinned);
     }
-    _sessionItems.filter(s => !s.pinned).forEach(s => {
+    items.filter(s => !s.pinned).forEach(s => {
         const label = _sessionTimeGroup(s.last_active);
         bucket('time:' + label, label, '', '', false).items.push(s);
     });
@@ -316,6 +464,12 @@ function _renderSessionList() {
 
     if (!_sessionItems.length) {
         container.innerHTML = '<div class="session-empty">' + t('untitled_session') + '</div>';
+        _syncSessionBatchBar();
+        return;
+    }
+    if (_sessionQuery && !_visibleSessionItems().length) {
+        container.innerHTML = '<div class="session-empty">' + escapeHtml(t('session_search_empty')) + '</div>';
+        _syncSessionBatchBar();
         return;
     }
 
@@ -365,6 +519,7 @@ function _renderSessionList() {
         }
     });
     refreshSessionStatus();
+    _syncSessionBatchBar();
 }
 
 function _toggleProjectCollapse(key) {
@@ -472,6 +627,9 @@ function _sessionItemEl(s, indent) {
     item.dataset.sessionId = s.session_id;
     if (ownerId) item.dataset.agentId = ownerId;
 
+    const selected = _sessionSelection.has(_sessionKey(s));
+    if (selected) item.classList.add('selected');
+
     const title = s.title || t('untitled_session');
     const sid = _wsAttr(s.session_id);
     const owner = ownerId ? _wsAttr(ownerId) : '';
@@ -489,6 +647,7 @@ function _sessionItemEl(s, indent) {
             + `</span>`
         : `<i class="fas ${s.pinned ? 'fa-thumbtack' : 'fa-message'} session-icon"></i>`;
     item.innerHTML = `
+        ${_selectMode ? '<input type="checkbox" class="session-select" />' : ''}
         ${face}
         <span class="session-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
         <span class="session-status"></span>
@@ -503,6 +662,15 @@ function _sessionItemEl(s, indent) {
             <i class="fas fa-trash-can"></i>
         </button>
     `;
+    if (_selectMode) {
+        // Set through the property, not an attribute string: `escapeHtml` does
+        // not escape quotes, so a title containing " would break out of it.
+        const box = item.querySelector('.session-select');
+        box.checked = selected;
+        box.setAttribute('aria-label', title);
+        box.addEventListener('click', (e) => e.stopPropagation());
+        box.addEventListener('change', () => toggleSessionSelection(s, box.checked));
+    }
     item.addEventListener('click', () => switchSession(s.session_id, ownerId || undefined));
     applySessionStatus(item);
     return item;
