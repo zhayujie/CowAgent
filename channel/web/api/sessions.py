@@ -1126,6 +1126,17 @@ def _add_task_displays(messages) -> None:
         logger.debug(f"[WebChannel] history task displays skipped: {e}")
 
 
+def _int_cursor(value: str):
+    """An integer cursor from the query string, or None when it is not one."""
+    text = (value or "").strip()
+    if not text.lstrip("-").isdigit():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 class HistoryHandler:
     def GET(self):
         _require_auth()
@@ -1155,7 +1166,10 @@ class HistoryHandler:
                 session_id=session_id,
                 page=page,
                 page_size=int(params.page_size),
-                until_seq=int(until_seq) if until_seq.lstrip('-').isdigit() else None,
+                # `lstrip("-")` strips every leading dash, so "--5" passed
+                # the digit check and then raised inside int(). Parse once,
+                # and treat anything that is not a number as "no cursor".
+                until_seq=_int_cursor(until_seq),
                 max_seq=live["stored_seq"] if live else None,
             )
             if live:
