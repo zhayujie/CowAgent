@@ -43,6 +43,7 @@
   "agent_max_context_turns": 30,
   "agent_max_steps": 100,
   "agent_permission_mode": "full-access",
+  "conversation_max_age_days": 0,
   "subagent": {
     "enabled": true,
     "max_concurrent": 3

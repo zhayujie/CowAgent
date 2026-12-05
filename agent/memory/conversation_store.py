@@ -19,7 +19,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from common.log import logger
 
@@ -237,6 +237,28 @@ CREATE TABLE IF NOT EXISTS _migration_meta (
 """
 
 DEFAULT_MAX_AGE_DAYS: int = 30
+
+# The only channel types retention may delete. Anything not listed here is
+# kept: "web" is the console's own history, "task" carries a task board run's
+# transcript (including the context an approved-but-expired task resumes in),
+# "agent" is multi-Agent collaboration state, and "" covers rows whose origin
+# was not recorded. Retention is allowed to reclaim third-party IM and API
+# conversations, never internal bookkeeping.
+RETENTION_CHANNEL_TYPES: Tuple[str, ...] = (
+    "feishu",
+    "dingtalk",
+    "wecom_bot",
+    "qq",
+    "weixin",
+    "wechat_kf",
+    "wechatmp",
+    "wechatmp_service",
+    "wechatcom_app",
+    "telegram",
+    "slack",
+    "discord",
+    "openai_api",
+)
 
 
 # The agent loop's one-call hint against repeating a tool. Earlier versions
@@ -1264,39 +1286,64 @@ class ConversationStore:
             finally:
                 conn.close()
 
-    def cleanup_old_sessions(self, max_age_days: Optional[int] = None) -> int:
+    def cleanup_old_sessions(
+        self,
+        max_age_days: Optional[int] = None,
+        dry_run: bool = False,
+    ) -> int:
         """
-        Delete sessions that have not been active within max_age_days.
-        Web channel sessions are excluded — they are meant to be permanent.
+        Delete third-party channel sessions idle for longer than max_age_days.
+
+        Only ``RETENTION_CHANNEL_TYPES`` is eligible; web, task, agent and
+        untyped sessions are kept. Expiry is keyed on ``last_active``, so a
+        conversation still in use never expires however old it is.
 
         Args:
-            max_age_days: Override the default retention period.
+            max_age_days: Retention period; None reads it from config.
+            dry_run: Count what would be deleted without deleting it.
 
         Returns:
-            Number of sessions deleted.
+            Sessions deleted (or that would be, for a dry run).
         """
+        if max_age_days is None:
+            try:
+                from config import conf
+                max_age_days = conf().get("conversation_max_age_days")
+            except Exception:
+                max_age_days = None
         try:
-            from config import conf
-            max_age = max_age_days or conf().get(
-                "conversation_max_age_days", DEFAULT_MAX_AGE_DAYS
-            )
-        except Exception:
-            max_age = max_age_days or DEFAULT_MAX_AGE_DAYS
+            max_age = int(max_age_days)
+        except (TypeError, ValueError):
+            # Unset, None or malformed all mean "not configured": never fall
+            # back to a default period and start deleting.
+            max_age = 0
+        if max_age <= 0:
+            return 0
 
         cutoff = int(time.time()) - max_age * 86400
+        placeholders = ", ".join("?" for _ in RETENTION_CHANNEL_TYPES)
         deleted = 0
 
         with self._lock:
             conn = self._connect()
             try:
+                aid = self._agent_id
+                stale = conn.execute(
+                    "SELECT session_id FROM sessions "
+                    "WHERE agent_id = ? AND last_active < ? "
+                    f"AND channel_type IN ({placeholders})",
+                    (aid, cutoff, *RETENTION_CHANNEL_TYPES),
+                ).fetchall()
+                if dry_run:
+                    return len(stale)
                 with conn:
-                    aid = self._agent_id
-                    stale = conn.execute(
-                        "SELECT session_id FROM sessions "
-                        "WHERE agent_id = ? AND last_active < ? AND channel_type != 'web'",
-                        (aid, cutoff),
-                    ).fetchall()
                     for (sid,) in stale:
+                        # Runs are keyed by session and would otherwise outlive
+                        # the conversation as orphans.
+                        conn.execute(
+                            "DELETE FROM runs WHERE agent_id = ? AND session_id = ?",
+                            (aid, sid),
+                        )
                         conn.execute(
                             "DELETE FROM messages WHERE agent_id = ? AND session_id = ?",
                             (aid, sid),

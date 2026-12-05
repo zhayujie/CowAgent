@@ -249,6 +249,8 @@ class AgentInitializer:
 
         # Start daily memory flush timer (once, on first agent init regardless of session)
         self._start_daily_flush_timer()
+        # Start conversation retention cleanup timer (disabled unless configured)
+        self._start_retention_timer()
 
         return agent
 
@@ -1320,6 +1322,61 @@ class AgentInitializer:
 
         t = threading.Thread(target=_daily_flush_loop, daemon=True)
         t.start()
+
+    def _start_retention_timer(self):
+        """Start the daily retention pass; a no-op until it is configured.
+
+        The timer starts regardless so enabling retention later needs no
+        restart, and the loop re-reads the setting on each pass.
+        """
+        if getattr(self.agent_bridge, '_retention_started', False):
+            return
+        self.agent_bridge._retention_started = True
+
+        from config import conf
+        import threading
+
+        def _retention_loop():
+            while True:
+                try:
+                    try:
+                        max_age = int(conf().get("conversation_max_age_days") or 0)
+                    except (TypeError, ValueError):
+                        max_age = 0
+                    if max_age > 0:
+                        self._cleanup_expired_conversations(max_age)
+                except Exception as e:
+                    logger.warning(f"[Retention] Error in retention loop: {e}")
+                time.sleep(86400)
+
+        t = threading.Thread(
+            target=_retention_loop, daemon=True, name="RetentionCleanup"
+        )
+        t.start()
+
+    def _cleanup_expired_conversations(self, max_age_days: int) -> int:
+        """Prune expired conversations for every configured Agent."""
+        seen = set()
+        total = 0
+        profiles = self.agent_bridge.agent_registry.list()
+        for profile in profiles:
+            if profile.id in seen:
+                continue
+            seen.add(profile.id)
+            try:
+                from agent.memory import get_conversation_store
+                store = get_conversation_store(profile.workspace)
+                total += store.cleanup_old_sessions(max_age_days=max_age_days)
+            except Exception as e:
+                logger.warning(
+                    f"[Retention] Cleanup failed for agent '{profile.id}': {e}"
+                )
+        if total:
+            logger.info(
+                f"[Retention] Removed {total} conversation(s) older than "
+                f"{max_age_days} day(s)"
+            )
+        return total
 
     def _flush_all_agents(self):
         """Flush memory for all active agent sessions, then run Deep Dream."""
