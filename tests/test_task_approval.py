@@ -319,25 +319,107 @@ def test_each_firing_runs_in_a_session_of_its_own(store):
     assert len(set(sessions)) == 2
 
 
-def test_scheduled_result_is_delivered_as_the_original_reply(store):
+def test_scheduled_board_prompt_explains_the_silence_marker():
+    from agent.task.runner import _build_prompt
+    from common.const import SILENT_REPLY_MARKER
+
+    prompt = _build_prompt({"source": st.SOURCE_SCHEDULE, "prompt": "Notify me only if the price drops"})
+    assert SILENT_REPLY_MARKER in prompt
+
+
+@pytest.mark.parametrize("content,should_send", [
+    ("[NO_REPLY]", False),
+    ('"\u200b[no_reply]"', False),
+    ("```text\n[NO_REPLY]\n```", False),
+    ("Price dropped to 42", True),
+    ("The alert mentions [NO_REPLY]", True),
+])
+def test_scheduled_text_delivery_after_handoff(store, tmp_path, content, should_send):
+    from agent.memory.conversation_store import ConversationStore
+    from agent.task import runner
+    from agent.tools.scheduler import integration
+    from bridge.reply import Reply, ReplyType
+
+    with patch.object(runner, "wake_runner"):
+        assert runner.handoff_scheduled_task(_SCHEDULE, "a1")
+    task, = store.claim_next(1, scheduled=True)
+    reply = Reply(ReplyType.TEXT, content)
+    history = ConversationStore(tmp_path / "history.db", "a1")
+    with patch.object(integration, "_resolve_delivery_channel") as resolve, \
+            patch.object(runner, "_schedule_of", return_value=_SCHEDULE), \
+            patch("agent.memory.get_conversation_store", return_value=history), \
+            patch.object(runner, "_run_agent", return_value=reply), \
+            patch.object(runner, "_get_bridge"), \
+            patch.object(integration, "_remember_delivered_output") as remember:
+        runner.TaskRunner()._run(task, "a1", "token")
+
+    finished = store.get_task(task["id"])
+    assert finished["status"] == st.DONE
+    unread = store.list_unread_results()
+    run, = history.list_runs(task_source="scheduler")
+    assert run["status"] == "done"
+    if should_send:
+        assert finished["result"] == content
+        assert [t["id"] for t in unread] == [task["id"]]
+        resolve.return_value.send.assert_called_once()
+        assert resolve.return_value.send.call_args.args[0] is reply
+        assert run["extras"]["output_preview"] == content
+        remember.assert_called_once()
+    else:
+        assert finished["result"] == ""
+        assert finished["read_at"] == finished["finished_at"]
+        assert unread == []
+        resolve.return_value.send.assert_not_called()
+        assert "output_preview" not in run["extras"]
+        remember.assert_not_called()
+
+
+@pytest.mark.parametrize("source,origin,step_limit", [
+    (st.SOURCE_MANUAL, {}, 0),
+    (st.SOURCE_SCHEDULE, {"follow_up": True}, 0),
+    (st.SOURCE_SCHEDULE, {}, 5),
+])
+def test_silence_marker_keeps_other_results_unread(store, source, origin, step_limit):
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    store.create_task("report", "check the price", source=source, origin=origin)
+    task, = store.claim_next(1)
+    with patch.object(runner, "deliver_result"), patch.object(runner.TaskRunner, "_notify_failure"):
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "[NO_REPLY]"), step_limit=step_limit)
+
+    unread, = store.list_unread_results()
+    assert unread["id"] == task["id"]
+    if step_limit:
+        assert unread["status"] == st.FAILED
+        assert unread["error_kind"] == st.ERROR_STEP_LIMIT
+    else:
+        assert unread["result"] == "[NO_REPLY]"
+
+
+@pytest.mark.parametrize("reply_type,ref", [
+    ("IMAGE", "/tmp/chart.png"), ("FILE", "file:///tmp/report.csv"), ("FILE", "[NO_REPLY]"),
+])
+def test_scheduled_result_is_delivered_as_the_original_reply(store, reply_type, ref):
     from agent.task import runner
     from bridge.reply import Reply, ReplyType
 
     task = store.create_task("daily", "report", source=st.SOURCE_SCHEDULE, schedule_id="job1",
                              origin={"channel_type": "feishu", "receiver": "u1", "session_id": "u1"})
-    store.update_task(task["id"], status=st.DONE, result="/tmp/chart.png")
-    image = Reply(ReplyType.IMAGE, "/tmp/chart.png")
+    store.claim_next(1)
+    attachment = Reply(ReplyType[reply_type], ref)
     with patch("agent.task.origin.send_to_origin", return_value=True) as send, \
             patch("agent.task.origin.send_text_to_origin") as send_text, \
             patch.object(runner, "_record_schedule_run", return_value="r1") as record, \
             patch.object(runner, "_schedule_of", return_value=_SCHEDULE), \
             patch.object(runner, "_get_bridge"), \
             patch("agent.tools.scheduler.integration._remember_delivered_output") as remember:
-        runner.deliver_result(store.get_task(task["id"]), reply=image)
-    assert send.call_args.args[1] is image
+        runner.TaskRunner()._finish(task, attachment)
+    assert send.call_args.args[1] is attachment
+    assert [t["id"] for t in store.list_unread_results()] == [task["id"]]
     send_text.assert_not_called()
     assert record.call_args.kwargs["status"] == "done"
-    assert remember.call_args.args[3] == "/tmp/chart.png"
+    assert remember.call_args.args[3] == ref
 
 
 def _call(handler, method, body=None, params=None):

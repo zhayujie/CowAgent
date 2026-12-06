@@ -81,9 +81,17 @@ export interface ElectronAPI {
   setAppIcon?: (iconUrl: string, icoUrl?: string) => Promise<boolean>
   setAppTitle?: (title: string) => Promise<boolean>
   // Show a native OS notification; clicking it focuses the window and fires
-  // onOpenSession with the session id.
-  notify?: (payload: { title?: string; body?: string; sessionId?: string; silent?: boolean; force?: boolean }) => Promise<boolean>
+  // onOpenSession with the session id, or onOpenRoute with the app route.
+  notify?: (payload: {
+    title?: string
+    body?: string
+    sessionId?: string
+    route?: string
+    silent?: boolean
+    force?: boolean
+  }) => Promise<boolean>
   onOpenSession?: (callback: (sessionId: string) => void) => () => void
+  onOpenRoute?: (callback: (route: string) => void) => () => void
   // Number of conversations with unseen results, shown as a badge on the
   // taskbar (Windows) / Dock (macOS) icon; 0 clears it.
   setUnreadBadge?: (count: number) => void
@@ -617,6 +625,8 @@ export interface HistoryPage {
   page_size: number
   has_more: boolean
   context_start_seq?: number
+  /** A reply still being generated in this session, to follow over SSE. */
+  active_request?: { request_id: string; after_seq: number }
 }
 
 /** One entry in the navigation timeline: a user message, by its stored seq. */
@@ -1256,6 +1266,8 @@ export interface TaskSchedule {
   expression?: string
   seconds?: number
   run_at?: string
+  // IANA zone of a task that declares its own; cron and run_at are read in it.
+  timezone?: string
 }
 
 export interface TaskAction {
@@ -1319,6 +1331,9 @@ export interface SchedulerRun {
   trigger?: string
   // Short, length-capped peek at what was delivered.
   output_preview?: string
+  // The background task the run handed its work to, and whether it still exists.
+  background_task_id?: number | null
+  background_task_exists?: boolean
 }
 
 // One run plus the full delivered body, for the history detail dialog. Mirrors

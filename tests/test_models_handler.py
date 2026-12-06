@@ -217,6 +217,40 @@ class TestModelsHandler(unittest.TestCase):
         self.assertEqual(file_config["voice_to_text_model"], "")
         self.assertEqual(result["model"], "")
 
+    def test_set_embedding_capability_accepts_gemini(self):
+        from channel.web.api.models import ModelsHandler
+
+        local_config = {}
+        file_config = {}
+        handler = ModelsHandler()
+
+        with patch("channel.web.api.models.conf", return_value=local_config):
+            with patch.object(ModelsHandler, "_read_file_config", return_value=file_config):
+                with patch.object(ModelsHandler, "_write_file_config") as write_file:
+                    result = json.loads(handler._handle_set_capability({
+                        "capability": "embedding",
+                        "provider_id": "gemini",
+                        "model": "gemini-embedding-2",
+                    }))
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(local_config["embedding_provider"], "gemini")
+        self.assertEqual(file_config["embedding_model"], "gemini-embedding-2")
+        write_file.assert_called_once_with(file_config)
+
+    def test_embedding_capability_lists_gemini(self):
+        from channel.web.api.models import ModelsHandler
+
+        with patch("models.custom_provider.conf", return_value={}):
+            cap = ModelsHandler._embedding_capability({"gemini_api_key": "test-gemini-key-1234567890"})
+
+        self.assertIn("gemini", cap["providers"])
+        self.assertEqual(cap["suggested_provider"], "gemini")
+        self.assertEqual(
+            cap["provider_models"]["gemini"][:2],
+            ["gemini-embedding-2", "gemini-embedding-001"],
+        )
+
     def test_chat_capability_infers_provider_when_bot_type_empty(self):
         """A config with an empty bot_type but a recognizable model should
         resolve to the right provider (mirrors the runtime bridge inference),

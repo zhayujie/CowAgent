@@ -33,6 +33,11 @@ export interface Palette {
   onAccent: string;
   danger: string;
   dangerSoft: string;
+  /** Something waiting on the user, such as an approval. */
+  warn: string;
+  warnSoft: string;
+  /** Something running, the console's sky; green stays for done. */
+  run: string;
   scrim: string;
   avatarBg: string;
   avatarText: string;
@@ -67,6 +72,9 @@ export const dark: Palette = {
   onAccent: '#FFFFFF',
   danger: '#F2706B',
   dangerSoft: 'rgba(242,112,107,0.12)',
+  warn: '#E0A85A',
+  warnSoft: 'rgba(224,168,90,0.12)',
+  run: '#7DD3FC',
   scrim: 'rgba(0,0,0,0.52)',
   avatarBg: '#1E3A29',
   avatarText: '#9FE0B6',
@@ -105,6 +113,9 @@ export const light: Palette = {
   onAccent: '#FFFFFF',
   danger: '#D93F3A',
   dangerSoft: 'rgba(217,63,58,0.08)',
+  warn: '#B4741C',
+  warnSoft: 'rgba(180,116,28,0.09)',
+  run: '#0284C7',
   scrim: 'rgba(15,15,20,0.32)',
   avatarBg: '#E3F5E9',
   avatarText: '#228547',

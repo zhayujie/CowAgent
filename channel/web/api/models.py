@@ -645,7 +645,7 @@ class ModelsHandler:
             ],
         },
     }
-    _EMBEDDING_PROVIDERS = ["openai", "dashscope", "doubao", "zhipu", "cowagent", "linkai", "custom"]
+    _EMBEDDING_PROVIDERS = ["openai", "dashscope", "doubao", "zhipu", "gemini", "cowagent", "linkai", "custom"]
 
     # Embedding model catalog per provider. Mirrors the default_model in
     # agent/memory/embedding/provider.py::EMBEDDING_VENDORS.
@@ -656,6 +656,7 @@ class ModelsHandler:
         "dashscope": ["text-embedding-v4"],
         "doubao":    ["doubao-embedding-vision-251215"],
         "zhipu":     ["embedding-3"],
+        "gemini":    ["gemini-embedding-2", "gemini-embedding-001"],
         "cowagent":  ["text-embedding-3-small"],
         "linkai":    ["text-embedding-3-small"],
         "custom":    [],
@@ -703,7 +704,7 @@ class ModelsHandler:
         "zhipu":     [const.GLM_5_3_FLASH, const.GLM_5V_TURBO],
         # MiniMax-M3 natively accepts text, image, and video input. The M2.x
         # chat family remains text-only and is not offered for vision.
-        "minimax":   [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3],
+        "minimax":   [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3],
         # MiMo 原生全模态模型：v2.6-pro / v2.6-flash 支持图像/音频/视频输入
         "mimo":      [const.MIMO_V2_6_PRO, const.MIMO_V2_6_FLASH],
         # Multimodal models of the CowAgent API; the first is the auto pick.
@@ -1379,7 +1380,7 @@ class ModelsHandler:
 
     @classmethod
     def _embedding_capability(cls, local_config: dict) -> dict:
-        # Embedding is "pick or empty" — runtime's legacy openai/linkai
+        # Embedding is "pick or empty" — runtime's legacy auto-init
         # fallback is a safety net, not a UX-visible auto mode.
         # `suggested_provider` is a UI-only hint (NOT persisted) that
         # preselects the dropdown to whichever configured vendor we'd
@@ -1793,6 +1794,7 @@ class ModelsHandler:
         "ernie-4.5-turbo-128k": {"context_window": 128000, "max_output_tokens": 16000},
         "ernie-4.5-turbo-32k": {"context_window": 32000, "max_output_tokens": 16000},
         "ernie-4.5-turbo-vl": {"capabilities": ["text", "vision"], "context_window": 128000, "max_output_tokens": 16000},
+        "MiniMax-M4": {"capabilities": ["text", "vision"], "context_window": 1000000, "max_output_tokens": 262144},
         "MiniMax-M3.1-Flash": {
             "capabilities": ["text", "vision"], "context_window": 1000000, "max_output_tokens": 524288,
         },

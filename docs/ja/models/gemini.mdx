@@ -44,6 +44,23 @@ Vision モデルを手動で指定したい場合：
 }
 ```
 
+## ベクトル
+
+記憶のベクトル検索では、Google の OpenAI 互換エンドポイントを通じて Gemini の embedding モデルを利用できます。`gemini` embedding プロバイダーはエンドポイントとモデル名をあらかじめ設定したプリセットなので、API キーを設定するだけで使えます：
+
+```json
+{
+  "embedding_provider": "gemini",
+  "gemini_api_key": "YOUR_API_KEY"
+}
+```
+
+| パラメータ | 説明 |
+| --- | --- |
+| `embedding_provider` | `gemini` |
+| `embedding_model` | 任意。デフォルトは `gemini-embedding-2`。`gemini-embedding-001` もサポート |
+| `embedding_dimensions` | 任意。デフォルトは `1024`。返されたベクトルはクライアント側でこの次元に切り詰められ、再正規化されます |
+
 ## 画像生成
 
 ```json

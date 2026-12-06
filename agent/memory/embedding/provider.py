@@ -7,6 +7,7 @@ Supports multiple OpenAI-compatible embedding vendors:
   - dashscope  (Aliyun Tongyi text-embedding-v4)
   - doubao     (ByteDance Doubao Seed1.5 / large-text on Volcengine Ark)
   - zhipu      (ZhipuAI embedding-3)
+  - gemini     (Google Gemini via its OpenAI-compatible endpoint)
   - custom     (any OpenAI-compatible endpoint)
 
 Vendor keys here intentionally match the project's bot_type constants in
@@ -162,6 +163,24 @@ EMBEDDING_VENDORS = {
         "query_instruction": "",
         "max_batch_size": 64,
     },
+    # Google Gemini. Google's OpenAI-compatible surface already serves
+    # /embeddings, so this entry is only the preset for the two values the
+    # compatibility docs ask users to copy by hand: the base URL and the model.
+    # No `dimensions` param is assumed (supports_dim_param is False), so a
+    # reduced size is produced the documented way for these models — slice the
+    # returned vector and re-normalize — which is why truncation is on here.
+    # The 1024 default matches dashscope/zhipu to keep one index size across
+    # vendors; override with `embedding_dimensions` for the native width.
+    "gemini": {
+        "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "default_model": "gemini-embedding-2",
+        "default_dimensions": 1024,
+        "supports_dim_param": False,
+        "needs_client_truncate": True,
+        "needs_client_normalize": True,
+        "query_instruction": "",
+        "max_batch_size": 64,
+    },
     # Custom provider — any OpenAI-compatible /embeddings endpoint. The
     # user must supply api_key + api_base + model via the web console
     # (stored in custom_providers list or legacy custom_api_key / custom_api_base).
@@ -274,7 +293,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         cleaned = [BLANK_INPUT_PLACEHOLDER if _is_blank(t) else t for t in texts]
         return cleaned[0] if isinstance(input_data, str) else cleaned
 
-    def _call_api(self, input_data):
+    def _call_api(self, input_data, timeout: float = EMBEDDING_HTTP_TIMEOUT):
         """Call OpenAI-compatible /embeddings endpoint"""
         import requests
 
@@ -292,7 +311,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             data["dimensions"] = self._dimensions
 
         try:
-            response = requests.post(url, headers=headers, json=data, timeout=EMBEDDING_HTTP_TIMEOUT)
+            response = requests.post(url, headers=headers, json=data, timeout=timeout)
             response.raise_for_status()
             return response.json()
         except requests.exceptions.ConnectionError as e:
@@ -332,6 +351,12 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if self.query_instruction:
             text = f"{self.query_instruction}{text}"
         return self.embed(text)
+
+    def probe(self, timeout: float = 10) -> None:
+        """Raise unless the endpoint returns a usable embedding for a tiny input."""
+        result = self._call_api("ping", timeout=timeout)
+        if not result["data"][0]["embedding"]:
+            raise ValueError("Embedding API returned an empty vector")
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
         """Generate embeddings for multiple documents.

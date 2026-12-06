@@ -34,12 +34,15 @@ DATA = b'data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}'
 
 
 class _Clock:
-    """Only ``time.time()`` is used by this module (for chunk ids)."""
+    """Stand-in for the module's ``time``."""
 
     def __init__(self, start=1000.0):
         self.now = start
 
     def time(self):
+        return self.now
+
+    def monotonic(self):
         return self.now
 
     def advance(self, seconds):

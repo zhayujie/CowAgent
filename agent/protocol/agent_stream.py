@@ -362,6 +362,11 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
 
     On JSONDecodeError: detect truncation first (skip repair, surface max_tokens hint);
     otherwise try json-repair for escape issues; finally fall back to the raw decoder error.
+
+    Invalid JSON with no finish reason at all is also treated as cut off: the
+    stream ended before the provider's final chunk, so the arguments may stop
+    at any point, including right after a ``}`` inside a string value, which
+    json-repair would close into a complete-looking but truncated call.
     """
     truncated_by_limit = finish_reason in ("length", "max_tokens")
     if not args_str:
@@ -374,8 +379,13 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
     try:
         return json.loads(args_str), None
     except json.JSONDecodeError as e:
-        if truncated_by_limit or not args_str.rstrip().endswith("}"):
-            cause = "the output token limit" if truncated_by_limit else "arguments ending mid-JSON"
+        if truncated_by_limit or not finish_reason or not args_str.rstrip().endswith("}"):
+            if truncated_by_limit:
+                cause = "the output token limit"
+            elif not finish_reason:
+                cause = "the reply ending before the model finished"
+            else:
+                cause = "arguments ending mid-JSON"
             return {}, _cut_off_message(cause, tool_name)
         if _HAS_JSON_REPAIR:
             try:

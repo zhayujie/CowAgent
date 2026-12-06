@@ -137,7 +137,7 @@ class TaskRunner:
             logger.info(f"[Task] #{task_id} running (round {task.get('run_count')})")
             outcome = {}
             reply = _run_agent(task, agent_id, prompt, token, outcome)
-            self._finish(task_id, reply, step_limit=outcome.get("step_limit", 0))
+            self._finish(task, reply, step_limit=outcome.get("step_limit", 0))
         except Exception as e:
             logger.error(f"[Task] #{task_id} crashed: {e}", exc_info=True)
             self._fail(task_id, str(e))
@@ -147,57 +147,68 @@ class TaskRunner:
                 self._scheduled.discard(task_id)
             self._wake.set()
 
-    def _finish(self, task_id: int, reply, step_limit: int = 0) -> None:
-        store = st.get_task_store()
-        task = store.get_task(task_id)
-        if task is None or task["status"] != st.RUNNING:
-            return  # cancelled or deleted while it ran
-
+    def _finish(self, task: dict, reply, step_limit: int = 0) -> None:
         from bridge.reply import ReplyType
 
+        task_id = task["id"]
         if reply is None or reply.type == ReplyType.ERROR:
             self._fail(task_id, str(getattr(reply, "content", "") or "no reply"))
             return
         content = _reply_text(reply)
+        quiet = False
+        if (
+            task.get("source") == st.SOURCE_SCHEDULE
+            and not (task.get("origin") or {}).get("follow_up")
+            and reply.type in (ReplyType.TEXT, ReplyType.TEXT_)
+        ):
+            from agent.tools.scheduler.integration import _is_empty_scheduled_content
 
-        # Something decided while this run was going: run again with it.
-        if task.get("pending_input") and not store.pending_for_task(task_id):
-            store.update_task(task_id, expect_status=[st.RUNNING], status=st.QUEUED, result=content)
-            return
-        if store.pending_for_task(task_id):
-            store.update_task(task_id, expect_status=[st.RUNNING], status=st.WAITING,
-                              result=content)
-            logger.info(f"[Task] #{task_id} waiting for approval")
-            return
+            quiet = _is_empty_scheduled_content(content)
+            if quiet:
+                content = ""
+
+        step_error, kind = "", ""
         if step_limit:
             # A run cut off by the step limit has not done its work; the user
             # decides whether it goes on (a reply to the failure carries it on).
             # Where it stopped is the run's last reply, kept as its result.
-            self._fail(task_id, i18n.t(
+            step_error = i18n.t(
                 f"达到单次运行的步数上限（{step_limit} 步），任务没有做完。回复补充要求可以让它接着做。",
                 f"Hit the per-run step limit ({step_limit} steps) before finishing. Reply to carry it on.",
-            ), kind=st.ERROR_STEP_LIMIT, result=content)
-            return
-        if store.update_task(task_id, expect_status=[st.RUNNING], status=st.DONE,
-                             result=content, error="", error_kind="", finished_at=time.time()):
+            )
+            kind = st.ERROR_STEP_LIMIT
+        # Settled in the round's own transaction, so a follow-up or approval that
+        # lands while it finishes is seen: queued input goes to the next round.
+        task = st.get_task_store().complete_round(
+            task_id, content, step_error, kind=kind, read_on_done=quiet,
+        )
+        if task is None:
+            return  # cancelled or deleted while the round was running
+        if task["status"] == st.DONE:
             logger.info(f"[Task] #{task_id} done")
-            deliver_result(store.get_task(task_id), reply=reply)
+            deliver_result(task, reply=reply)
+        elif task["status"] == st.WAITING:
+            logger.info(f"[Task] #{task_id} waiting for approval")
+        elif task["status"] == st.FAILED:
+            self._notify_failure(task, step_error)
 
     def _fail(self, task_id: int, error: str, kind: str = "", result: Optional[str] = None) -> None:
-        store = st.get_task_store()
-        extra = {} if result is None else {"result": result}
-        if store.update_task(task_id, expect_status=[st.RUNNING], status=st.FAILED,
-                             error=error[:2000], error_kind=kind, finished_at=time.time(), **extra):
-            store.expire_for_task(task_id)
-            task = store.get_task(task_id)
-            if task and task.get("source") == st.SOURCE_SCHEDULE:
-                _record_schedule_run(task, status="error", error=error)
-            try:
-                from agent.task.notify import notify_task_failed
+        # A failed run's approval cards are no longer actionable, so settle it
+        # through complete_round: it expires them, keeps ``result`` (where a
+        # step-limit cut stopped) and records ``error_kind`` in one transaction.
+        task = st.get_task_store().complete_round(task_id, result=result, error=error, kind=kind)
+        if task and task["status"] == st.FAILED:
+            self._notify_failure(task, error)
 
-                notify_task_failed(task, error)
-            except Exception as e:
-                logger.warning(f"[Task] Failure notice for #{task_id} failed: {e}")
+    def _notify_failure(self, task: dict, error: str) -> None:
+        if task.get("source") == st.SOURCE_SCHEDULE:
+            _record_schedule_run(task, status="error", error=error)
+        try:
+            from agent.task.notify import notify_task_failed
+
+            notify_task_failed(task, error)
+        except Exception as e:
+            logger.warning(f"[Task] Failure notice for #{task['id']} failed: {e}")
 
 
 _bridge_ref = None
@@ -232,14 +243,9 @@ def _build_prompt(task: dict) -> str:
     if task.get("run_count", 1) > 1 and pending:
         return pending
     if task.get("source") == st.SOURCE_SCHEDULE:
-        # The scheduler's directive, as a stored description often reads like a
-        # rule ("every day at 8 send ...") rather than a job to do now, plus how
-        # to stop for the user's approval.
-        brief = (
-            "这是一个定时任务的立即执行请求，当前已到执行时刻。"
-            "请直接完成下面描述的任务并产出最终交付内容，"
-            "无需复述、确认或讨论任务规则，不要输出任务指令或调试信息。"
-            "若执行失败，返回简洁明确的失败说明。"
+        from agent.tools.scheduler.integration import SCHEDULED_TASK_DIRECTIVE
+
+        brief = SCHEDULED_TASK_DIRECTIVE + (
             "若任务描述要求某一步先征得用户同意，到那一步时调用 request_approval 请用户确认，然后结束本轮；"
             "请用户确认只能用 request_approval，不要通过发消息、邮件、命令行工具或其他机器人联系用户、等待回复。"
         )
@@ -465,6 +471,9 @@ def _deliver_scheduled(task: dict, result: str, reply=None) -> None:
 
     origin = task.get("origin") or {}
     sched_task = _schedule_of(task)
+    # A stored result from an older runner can still contain the marker.
+    if reply is None and sched._is_empty_scheduled_content(result):
+        result = ""
     # No chat to send to: the result is read on the board and in the run history.
     kept = sched.is_console_only(sched_task.get("action"))
     delivered = False
@@ -643,23 +652,14 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
                 return "steer"
         except Exception as e:
             logger.debug(f"[Task] Steering #{task_id} failed, queueing instead: {e}")
-        store.append_pending_input(task_id, message)
-        return "queued"
-    if status == st.QUEUED:
-        store.append_pending_input(task_id, message)
-        return "queued"
-    if status == st.WAITING:
-        store.append_pending_input(task_id, message)
-        return "queued"
-    origin = dict(task.get("origin") or {})
-    origin["follow_up"] = True
-    store.append_pending_input(task_id, message)
-    if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", error_kind="", finished_at=0, origin=origin):
-        return None
-    wake_runner()
-    logger.info(f"[Task] #{task_id} reopened with a follow-up")
-    return "reopened"
+    # Steering can close just as the task becomes done, and any other status can
+    # settle meanwhile too. Resolve its current status in the same transaction
+    # that records the follow-up: a task that just finished reopens for it.
+    mode = store.append_pending_input(task_id, message, reopen_finished=True)
+    if mode == "reopened":
+        wake_runner()
+        logger.info(f"[Task] #{task_id} reopened with a follow-up")
+    return mode
 
 
 _UNSET: Any = object()

@@ -1,3 +1,8 @@
+import boardStrings from './locales/board'
+import taskDetailStrings from './locales/taskDetail'
+import scheduleStrings from './locales/schedule'
+import inboxStrings from './locales/inbox'
+
 const translations: Record<string, Record<string, string>> = {
   zh: {
     chat_scroll_to_bottom: '滚动到底部',
@@ -2727,6 +2732,11 @@ const translations: Record<string, Record<string, string>> = {
     slash_logs: 'Show recent logs',
     slash_version: 'Show version',
   },
+}
+
+for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStrings]) {
+  Object.assign(translations.zh, extra.zh)
+  Object.assign(translations.en, extra.en)
 }
 
 export type Lang = 'zh' | 'en'

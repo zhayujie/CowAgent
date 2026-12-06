@@ -39,9 +39,11 @@ import {
   Bot,
   Pen,
   Search,
+  ListChecks,
   type LucideIcon,
 } from 'lucide-react'
 import { t } from '../i18n'
+import { isTaskFeatureEnabled } from '../store/taskStore'
 import { iconFor } from './fileKind'
 import type { FileKind, MenuDoc, MenuGroup, MenuItem } from '../types'
 
@@ -54,7 +56,12 @@ export const MENU_BUILTINS: Record<string, { path: string; labelKey: string; ico
   memory: { path: '/memory', labelKey: 'menu_memory', icon: Brain },
   skills: { path: '/skills', labelKey: 'menu_skills', icon: Zap },
   channels: { path: '/channels', labelKey: 'menu_channels', icon: Radio },
-  tasks: { path: '/tasks', labelKey: 'menu_tasks', icon: Clock },
+  // Off, the Tasks page is the scheduler it always was; on, it holds the
+  // background-task board as well, and its entry says so.
+  get tasks() {
+    const board = isTaskFeatureEnabled()
+    return { path: '/tasks', labelKey: board ? 'menu_tasks_all' : 'menu_tasks', icon: board ? ListChecks : Clock }
+  },
   config: { path: '/settings', labelKey: 'menu_settings', icon: Settings },
   logs: { path: '/logs', labelKey: 'menu_logs', icon: ScrollText },
 }

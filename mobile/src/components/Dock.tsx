@@ -32,6 +32,7 @@ import {kindFromName} from '../utils/format';
 import {AgentAvatar} from './AgentAvatar';
 import {KindTile} from './ArtifactStrip';
 import {PERMISSION_META} from './ComposerSheets';
+import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 import {HoldToTalk} from './VoiceInput';
 
@@ -265,9 +266,7 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
 
       <View style={styles.card}>
         {attachments.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
+          <HorizontalScroll
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.tray}>
             {attachments.map(a => (
@@ -278,7 +277,7 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
                 onRetry={() => onRetryAttachment(a.id)}
               />
             ))}
-          </ScrollView>
+          </HorizontalScroll>
         )}
 
         {voiceMode ? (

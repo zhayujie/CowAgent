@@ -280,8 +280,8 @@ class ChromeLauncher:
                 os.kill(pid, sig)
             except OSError:
                 return
-            deadline = time.time() + (8 if sig == signal.SIGTERM else 3)
-            while time.time() < deadline:
+            deadline = time.monotonic() + (8 if sig == signal.SIGTERM else 3)
+            while time.monotonic() < deadline:
                 if not self._pid_alive(pid):
                     return
                 time.sleep(0.2)
@@ -370,9 +370,9 @@ class ChromeLauncher:
 
     def _wait_ready(self, timeout: float) -> bool:
         """Poll DevTools /json/version until Chrome is listening (or times out)."""
-        deadline = time.time() + timeout
+        deadline = time.monotonic() + timeout
         url = f"http://127.0.0.1:{self._port}/json/version"
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             # Bail out early if the process died on startup.
             if self._proc and self._proc.poll() is not None:
                 logger.error(

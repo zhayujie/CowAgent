@@ -838,7 +838,7 @@ class GoogleGeminiBot(Bot):
             raw_chunks = []  # Buffer raw chunks for diagnostics on empty response
             non_text_part_keys = []  # Track non-text/functionCall part keys (e.g. thoughtSignature)
             last_usage_meta = None  # Gemini reports usageMetadata (cumulative) per chunk
-            last_data_at = time.time()
+            last_data_at = time.monotonic()
             
             for line in response.iter_lines():
                 if not line:
@@ -852,7 +852,7 @@ class GoogleGeminiBot(Bot):
                 # probe runs, and fail once only comments have arrived for
                 # STREAM_KEEPALIVE_MAX_SECONDS.
                 if line.startswith(':'):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[Gemini] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -865,7 +865,7 @@ class GoogleGeminiBot(Bot):
                         return
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
 
                 # Skip SSE prefixes
                 if line.startswith('data: '):

@@ -20,7 +20,7 @@ from models.codex.app_server import cached_models
 
 _RECOMMENDED_MODELS = [
     const.DEEPSEEK_FLASH, const.DEEPSEEK_V4_FLASH, const.DEEPSEEK_V4_PRO,
-    const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7_HIGHSPEED, const.MINIMAX_M2_7,
+    const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7_HIGHSPEED, const.MINIMAX_M2_7,
     # claude-opus-5-5 is the Claude default; claude-sonnet-5-5 / claude-haiku-5-5 follow right after it.
     const.CLAUDE_OPUS_5_5, const.CLAUDE_SONNET_5_5, const.CLAUDE_HAIKU_5_5, const.CLAUDE_OPUS_5, const.CLAUDE_SONNET_5, const.CLAUDE_FABLE_5_1, const.CLAUDE_FABLE_5, const.CLAUDE_4_8_OPUS, const.CLAUDE_4_7_OPUS, const.CLAUDE_4_6_SONNET, const.CLAUDE_4_6_OPUS,
     const.GPT_62_SOL, const.GPT_62_ASTRA, const.GPT_61_TERRA, const.GPT_61_SOL, const.GPT_6_LUNA, const.GPT_6_SOL, const.GPT_6_ASTRA, const.GPT_56_LUNA, const.GPT_56_TERRA, const.GPT_56_SOL, const.GPT_55, const.GPT_54, const.GPT_54_MINI, const.GPT_54_NANO, const.GPT_5, const.GPT_41, const.GPT_4o,
@@ -37,7 +37,7 @@ _RECOMMENDED_MODELS = [
 # (some differ from the vendors' own ids, e.g. deepseek-v4.1-flash).
 _COWAGENT_MODELS = [
     "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
-    "MiniMax-M3.1-Flash", "MiniMax-M3",
+    "MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3",
     "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-fable-5-1",
     "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra",
     "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash",
@@ -97,7 +97,7 @@ PROVIDER_MODELS = OrderedDict([
         "api_base_key": None,
         "api_base_default": "https://api.minimaxi.com/v1",
         "api_base_placeholder": "",
-        "models": [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED],
+        "models": [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3, const.MINIMAX_M2_7, const.MINIMAX_M2_7_HIGHSPEED],
     }),
     ("zhipu", {
         "label": {"zh": "智谱AI", "en": "GLM"},

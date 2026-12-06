@@ -13,7 +13,7 @@ import os
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from common.log import logger
 
@@ -334,8 +334,11 @@ class TaskStore:
         return found
 
     @staticmethod
-    def _task_filter(statuses, agent_id, source, schedule_id=None):
+    def _task_filter(statuses, agent_id, source, schedule_id=None, finished_after=None):
         clauses, params = [], []
+        if finished_after:
+            clauses.append("finished_at >= ?")
+            params.append(float(finished_after))
         if statuses:
             statuses = list(statuses)
             clauses.append(f"status IN ({','.join('?' * len(statuses))})")
@@ -358,8 +361,15 @@ class TaskStore:
         limit: int = 200,
         source: Optional[str] = None,
         offset: int = 0,
+        before: Optional[Tuple[float, int]] = None,
+        finished_after: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
-        where, params = self._task_filter(statuses, agent_id, source)
+        """Most recently updated first. ``before`` (an ``updated_at, id`` pair from
+        the last row seen) pages without the gaps an offset leaves when rows move."""
+        where, params = self._task_filter(statuses, agent_id, source, finished_after=finished_after)
+        if before is not None:
+            where += (" AND " if where else " WHERE ") + "(updated_at < ? OR (updated_at = ? AND id < ?))"
+            params.extend([float(before[0]), float(before[0]), int(before[1])])
         sql = f"SELECT * FROM tasks{where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
         params.extend([max(1, int(limit)), max(0, int(offset))])
         with self._lock:
@@ -393,8 +403,9 @@ class TaskStore:
         agent_id: Optional[str] = None,
         source: Optional[str] = None,
         schedule_id: Optional[str] = None,
+        finished_after: Optional[float] = None,
     ) -> int:
-        where, params = self._task_filter(statuses, agent_id, source, schedule_id)
+        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after)
         with self._lock:
             conn = self._connect()
             try:
@@ -435,26 +446,82 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def append_pending_input(self, task_id: int, text: str, display: str = "") -> None:
-        """Queue a message for the task's next run, after any already queued.
-        ``display`` is how the message reads in the transcript, when that
-        differs from what the Agent is told."""
+    def append_pending_input(self, task_id: int, text: str, display: str = "",
+                             *, reopen_finished: bool = False) -> Optional[str]:
+        """Queue input and, for a user follow-up, reopen a task that just finished."""
         with self._lock:
             conn = self._connect()
             try:
-                row = conn.execute(
-                    "SELECT pending_input, pending_display FROM tasks WHERE id = ?", (int(task_id),)
-                ).fetchone()
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
                 if row is None:
-                    return
+                    return None
+                mode = "queued"
+                if reopen_finished and row["status"] in FINISHED_STATUSES:
+                    origin = self._task_row(row)["origin"]
+                    origin["follow_up"] = True
+                    conn.execute(
+                        "UPDATE tasks SET status = ?, error = '', error_kind = '', finished_at = 0, "
+                        "origin = ? WHERE id = ?",
+                        (QUEUED, json.dumps(origin, ensure_ascii=False), task_id),
+                    )
+                    mode = "reopened"
                 join = lambda cur, new: f"{cur}\n\n{new}" if cur else new
                 conn.execute(
                     "UPDATE tasks SET pending_input = ?, pending_display = ?, updated_at = ? WHERE id = ?",
                     (join(row["pending_input"] or "", text),
                      join(row["pending_display"] or "", display or text),
-                     time.time(), int(task_id)),
+                     time.time(), task_id),
                 )
                 conn.commit()
+                return mode
+            finally:
+                conn.close()
+
+    def complete_round(self, task_id: int, result: Optional[str], error: str = "",
+                       kind: str = "", *, read_on_done: bool = False) -> Optional[dict]:
+        """Settle a round against the approvals and follow-ups present at commit time."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT pending_input FROM tasks WHERE id = ? AND status = ?", (task_id, RUNNING)
+                ).fetchone()
+                if row is None:
+                    return None
+                now = time.time()
+                if result is None:
+                    # A failed run's approval cards are no longer actionable.
+                    conn.execute(
+                        "UPDATE approvals SET status = ?, decided_at = ? WHERE task_id = ? AND status = ?",
+                        (EXPIRED, now, task_id, PENDING),
+                    )
+                approval = conn.execute(
+                    "SELECT 1 FROM approvals WHERE task_id = ? AND status = ? LIMIT 1", (task_id, PENDING)
+                ).fetchone()
+                if approval:
+                    status = WAITING
+                elif row["pending_input"]:
+                    status = QUEUED
+                elif error or result is None:
+                    status = FAILED
+                else:
+                    status = DONE
+                # A step-limit cut keeps where it stopped as its result, like
+                # master's _fail(kind, result); any other failure leaves the
+                # earlier result alone, and ``error_kind`` names the reason.
+                finished = status in FINISHED_STATUSES
+                conn.execute(
+                    "UPDATE tasks SET status = ?, result = COALESCE(?, result), error = ?, "
+                    "error_kind = ?, updated_at = ?, finished_at = ?, read_at = COALESCE(?, read_at) WHERE id = ?",
+                    (status, result, error[:2000] if status == FAILED else "",
+                     kind[:40] if status == FAILED else "",
+                     now, now if finished else 0, now if read_on_done and status == DONE else None, task_id),
+                )
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                conn.commit()
+                return self._task_row(row)
             finally:
                 conn.close()
 
@@ -549,8 +616,13 @@ class TaskStore:
             [DONE, FAILED, time.time() - UNREAD_RESULT_DAYS * 86400, "silent"],
         )
 
-    def list_unread_results(self, limit: int = 30) -> List[Dict[str, Any]]:
+    def list_unread_results(self, limit: int = 30,
+                            before: Optional[Tuple[float, int]] = None) -> List[Dict[str, Any]]:
+        """Latest finished first; ``before`` is the ``finished_at, id`` of the last one seen."""
         where, params = self._unread_where()
+        if before is not None:
+            where += " AND (finished_at < ? OR (finished_at = ? AND id < ?))"
+            params.extend([float(before[0]), float(before[0]), int(before[1])])
         params.append(max(1, int(limit)))
         with self._lock:
             conn = self._connect()
@@ -688,7 +760,9 @@ class TaskStore:
         status: Optional[str] = None,
         task_id: Optional[int] = None,
         limit: int = 200,
+        before_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
+        """Newest first; ``before_id`` is the id of the last one seen."""
         sql = "SELECT * FROM approvals"
         clauses, params = [], []
         if status:
@@ -697,6 +771,9 @@ class TaskStore:
         if task_id is not None:
             clauses.append("task_id = ?")
             params.append(int(task_id))
+        if before_id is not None:
+            clauses.append("id < ?")
+            params.append(int(before_id))
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY id DESC LIMIT ?"
