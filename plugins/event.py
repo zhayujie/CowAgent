@@ -42,6 +42,9 @@ class EventContext:
     def __getitem__(self, key):
         return self.econtext[key]
 
+    def __contains__(self, key):
+        return key in self.econtext
+
     def __setitem__(self, key, value):
         self.econtext[key] = value
 
