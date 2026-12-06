@@ -73,10 +73,6 @@ class PluginManager:
                 raise RuntimeError("Plugin path not set")
             self.plugins[name.upper()] = plugincls
             logger.debug("Plugin %s_v%s registered, path=%s" % (name, plugincls.version, plugincls.path))
-            # A decorator replaces the name it decorates with whatever it
-            # returns. Without this the module-level `class Foo` bound to None,
-            # so a plugin module could not reach its own class by name (only the
-            # manager, which keeps the class in `self.plugins`, could).
             return plugincls
 
         return wrapper
