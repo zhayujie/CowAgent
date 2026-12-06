@@ -7,16 +7,14 @@ description: "Share an Agent as a standalone chat page, or embed it in your site
 
 The Agent on a guest page is kept apart from the one you use every day. It only gets the tools, skills and references you open up for that page, and never sees your memory, chats or workspace.
 
-## Turn it on
-
-Go to **Config → Integrations → Guest pages** and turn on the switch.
+## Before you start
 
 - **Set a console password first.** Guest pages share the console's port, so their links stay offline until the console has a password, then go live on their own.
-- **The server must be reachable from outside.** See [Web Console](/channels/web) for deployment. The listen address can be changed under **Addresses** on the same page. If you serve it through a domain or a public IP, enter that address as the **Display address**; share links and embed code will use it.
+- **The server must be reachable from outside.** See [Web Console](/channels/web) for deployment. The listen address can be changed under **Integrations → Settings → Addresses**. If you serve it through a domain or a public IP, enter that address as the **Display address**; share links and embed code will use it.
 
 ## Create a page
 
-Click **New guest page**, fill it in and save. The link is created right away.
+In **Integrations**, click **Add** and choose **Guest page**, fill it in and save. The link is created right away.
 
 <Frame>
   <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/guest-share-editor.png" alt="Edit guest page" width="800" />
@@ -70,7 +68,7 @@ Add `data-color` to change the button color, `data-position="left"` to move it t
 
 ## Use on chat channels
 
-A guest page can also answer everyone else on Feishu, DingTalk, Telegram and other channels: in the channel card's [Access](/channels#access) settings, bind an admin first, then set "Everyone else" to a guest page. Guests on the channel get that page's tools, skills, references and limits; each person has their own conversation and daily question count, and a conversation that reaches its length limit starts over. The access password only applies to the web link, and only text messages are handled for now.
+Feishu, DingTalk, Telegram and other channels can let guests chat in the same kind of sandbox without a guest page: set the channel's [Access](/channels#access) to **Guests with limits** and pick their tools and daily questions there.
 
 ## Manage pages
 
