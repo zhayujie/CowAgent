@@ -1,9 +1,9 @@
 # encoding:utf-8
-"""With ``task.enabled`` off the instance behaves as if background tasks were
-never added: no tools, no routes, no settings, no database."""
+"""The board needs no switch: its tools, routes and scheduled hand-off work
+on any config. The board's own settings only shape chat creation and how many
+tasks run at once."""
 
 import json
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -11,76 +11,62 @@ import pytest
 from agent.task import settings
 from agent.task import store as st
 
-_ON = {"task": {"enabled": True}}
-_HIDDEN = {"task": {"enabled": False}}
 
-
-class _NotFound(Exception):
-    pass
-
-
-@pytest.fixture
-def no_store():
-    def refuse():
-        raise AssertionError("the task database must not be opened")
-
-    with patch.object(st, "get_task_store", side_effect=refuse):
-        yield
-
-
-def test_feature_is_off_unless_set_to_true():
-    for raw, on in (({}, False), (_HIDDEN, False), ({"task": {"enabled": "true"}}, False),
-                    ({"task": True}, False), (_ON, True)):
+def test_defaults_and_values():
+    for raw, chat, limit in (
+        ({}, True, 5),
+        ({"task": {"enabled": False}}, True, 5),
+        ({"task": True}, True, 5),
+        ({"task": {"chat_create": False, "max_concurrency": 3}}, False, 3),
+        ({"task": {"chat_create": "false", "max_concurrency": 150}}, True, 99),
+        ({"task": {"max_concurrency": "x"}}, True, 5),
+        ({"task": {"max_concurrency": 0}}, True, 1),
+    ):
         with patch("config.conf", return_value=raw):
-            assert settings.is_enabled() is on
-            assert settings.task_settings()["enabled"] is on
+            assert settings.task_settings()["chat_create"] is chat
+            assert settings.chat_create_enabled() is chat
+            assert settings.task_settings()["max_concurrency"] == limit
 
 
-def test_task_tools_are_not_registered_without_the_feature():
-    from agent.tools import RequestApprovalTool, SchedulerTool, TaskTool
+def test_task_tools_are_always_registered():
+    from agent.tools import RequestApprovalTool, TaskTool
     from agent.tools.tool_manager import _available_here
 
-    with patch("config.conf", return_value=_HIDDEN):
-        assert not _available_here("task", TaskTool)
-        assert not _available_here("request_approval", RequestApprovalTool)
-        assert _available_here("scheduler", SchedulerTool)
-    with patch("config.conf", return_value=_ON):
+    with patch("config.conf", return_value={"task": {"enabled": False, "chat_create": False}}):
         assert _available_here("task", TaskTool)
         assert _available_here("request_approval", RequestApprovalTool)
 
 
-@pytest.mark.parametrize("handler,method,args", [
-    ("TasksHandler", "GET", ()),
-    ("TasksHandler", "POST", ()),
-    ("TaskTargetsHandler", "GET", ()),
-    ("TaskSettingsHandler", "GET", ()),
-    ("TaskSummaryHandler", "GET", ()),
-    ("TaskInboxHandler", "GET", ()),
-    ("TaskInboxHandler", "POST", ()),
-    ("TaskDetailHandler", "GET", ("1",)),
-    ("TaskActionHandler", "POST", ("1", "cancel")),
-    ("ApprovalsHandler", "GET", ()),
-    ("ApprovalDecideHandler", "POST", ("1",)),
-    ("TaskPageHandler", "GET", ()),
-])
-def test_routes_are_absent_without_the_feature(no_store, handler, method, args):
-    from channel.web.api import tasks as api
+def test_scheduled_agent_task_goes_to_the_board_on_any_config(tmp_path):
+    from agent.task.runner import handoff_scheduled_task
 
-    with patch("config.conf", return_value=_HIDDEN), \
-            patch.object(api.web, "notfound", return_value=_NotFound()), \
-            patch.object(api, "_require_auth", side_effect=AssertionError("checked before auth")):
-        with pytest.raises(_NotFound):
-            getattr(getattr(api, handler)(), method)(*args)
+    board = st.TaskStore(str(tmp_path / "tasks.db"))
+    schedule = {"id": "job1", "name": "daily", "action": {
+        "type": "agent_task", "channel_type": "feishu", "receiver": "u1", "task_description": "report"}}
+    with patch.object(st, "_store", board), patch("agent.task.runner.wake_runner"), \
+            patch("config.conf", return_value={"task": {"enabled": False, "chat_create": False}}):
+        assert handoff_scheduled_task(schedule, "a1") is True
+    [task] = board.list_tasks()
+    assert task["source"] == st.SOURCE_SCHEDULE and task["schedule_id"] == "job1"
 
 
-@pytest.mark.parametrize("raw", [_HIDDEN, _ON])
-def test_the_console_never_writes_task_settings(raw):
+def test_config_says_the_board_is_there():
+    from channel.web.api import config as api
+
+    raw = {"task": {"enabled": False}}
+    with patch("config.conf", return_value=raw), patch.object(api, "conf", return_value=raw), \
+            patch.object(api, "_require_auth"), patch.object(api.web, "header"):
+        shown = json.loads(api.ConfigHandler().GET())
+    assert shown["task_enabled"] is True
+
+
+def test_the_general_config_save_never_writes_task_settings():
     from channel.web.api import config as api
 
     saved = {}
     updates = {"enable_thinking": True, "task_enabled": True, "task_chat_create": False}
-    with patch("config.conf", return_value=dict(raw)), \
-            patch.object(api, "conf", return_value=dict(raw)), \
+    with patch("config.conf", return_value={}), \
+            patch.object(api, "conf", return_value={}), \
             patch.object(api, "_require_auth"), \
             patch.object(api.web, "header"), \
             patch.object(api.web, "data", return_value=json.dumps({"updates": updates}).encode()), \
@@ -91,23 +77,78 @@ def test_the_console_never_writes_task_settings(raw):
     assert saved == {"enable_thinking": True}
 
 
-def test_chat_replies_skip_the_store(no_store):
-    from channel.chat_channel import ChatChannel
+class _Saved:
+    def __init__(self, file_cfg):
+        self.file = file_cfg
+        self.live = {}
 
-    context = {"channel_type": "web", "receiver": "u"}
-    with patch("config.conf", return_value=_HIDDEN):
-        channel = ChatChannel.__new__(ChatChannel)
-        assert channel._handle_approval_reply(SimpleNamespace(content="通过 1", get=context.get)) is False
+    def __enter__(self):
+        import channel.web.core._common as common
+
+        self._patches = [
+            patch.object(common, "_read_config_file_for_write", side_effect=lambda: json.loads(json.dumps(self.file))),
+            patch.object(common, "_write_config_file_for_write", side_effect=self._write),
+            patch("config.conf", return_value=self.live),
+        ]
+        for p in self._patches:
+            p.start()
+        return self
+
+    def _write(self, path, cfg):
+        self.file = cfg
+
+    def __exit__(self, *exc):
+        for p in self._patches:
+            p.stop()
 
 
-def test_config_only_says_whether_tasks_are_on():
-    from channel.web.api import config as api
+def test_saving_keeps_the_rest_of_the_section():
+    with _Saved({"model": "m", "task": {"notify_webhook": "https://hook", "enabled": True}}) as s:
+        result = settings.save_task_settings({"chat_create": False, "max_concurrency": 420, "other": 1})
+    assert s.file["model"] == "m"
+    assert s.file["task"] == {"notify_webhook": "https://hook", "enabled": True,
+                              "chat_create": False, "max_concurrency": 99}
+    assert s.live["task"] == s.file["task"]
+    assert result["chat_create"] is False and result["max_concurrency"] == 99
 
-    def shown(raw):
-        with patch("config.conf", return_value=raw), patch.object(api, "conf", return_value=raw), \
-                patch.object(api, "_require_auth"), patch.object(api.web, "header"):
-            return json.loads(api.ConfigHandler().GET())
 
-    assert "task_enabled" not in shown(dict(_HIDDEN))
-    on = shown(dict(_ON))
-    assert on["task_enabled"] is True and "task_chat_create" not in on
+def test_a_failed_write_changes_nothing_live():
+    import channel.web.core._common as common
+
+    live = {"task": {"max_concurrency": 2}}
+    with patch.object(common, "_read_config_file_for_write", return_value={}), \
+            patch.object(common, "_write_config_file_for_write", side_effect=OSError("disk full")), \
+            patch("config.conf", return_value=live):
+        with pytest.raises(OSError):
+            settings.save_task_settings({"max_concurrency": 4})
+    assert live == {"task": {"max_concurrency": 2}}
+
+
+@pytest.mark.parametrize("body,error", [
+    ({}, "nothing to update"),
+    ({"chat_create": "no"}, "chat_create must be true or false"),
+    ({"max_concurrency": "3"}, "max_concurrency must be an integer"),
+    ({"max_concurrency": True}, "max_concurrency must be an integer"),
+])
+def test_settings_endpoint_rejects_bad_input(body, error):
+    from channel.web.api import tasks as api
+
+    with patch.object(api, "_require_auth"), patch.object(api.web, "header"), \
+            patch.object(api.web, "data", return_value=json.dumps(body).encode()), \
+            patch("agent.task.settings.save_task_settings", side_effect=AssertionError("saved")):
+        result = json.loads(api.TaskSettingsHandler().POST())
+    assert result == {"status": "error", "message": error}
+
+
+def test_settings_endpoint_saves_and_wakes_the_runner():
+    from channel.web.api import tasks as api
+
+    body = {"chat_create": False, "max_concurrency": 3}
+    with patch.object(api, "_require_auth"), patch.object(api.web, "header"), \
+            patch.object(api.web, "data", return_value=json.dumps(body).encode()), \
+            patch("agent.task.settings.save_task_settings", return_value={"chat_create": False}) as save, \
+            patch("agent.task.runner.wake_runner") as wake:
+        result = json.loads(api.TaskSettingsHandler().POST())
+    save.assert_called_once_with(body)
+    wake.assert_called_once()
+    assert result == {"status": "success", "settings": {"chat_create": False}}

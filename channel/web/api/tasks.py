@@ -1,11 +1,9 @@
 """The task board's endpoints: /api/tasks/* and /api/approvals/*.
 
 Background tasks (list, create, cancel, retry, delete, reply, update, read),
-where they can report, the approvals they are waiting on, the feature's
-settings (read only; they live in the config file), a light summary the
-console polls for its bell and the unread results its inbox lists, plus the
-/task/<id> page. With ``task.enabled`` off none
-of them exist, exactly as before the feature was added.
+where they can report, the approvals they are waiting on, the settings the
+board edits, a light summary the console polls for its bell and the unread
+results its inbox lists.
 """
 
 import json
@@ -14,7 +12,6 @@ import time
 
 import web
 
-from channel.web.api.pages import ChatHandler
 from channel.web.core._common import _request_agent_id, _require_auth
 from common.log import logger
 
@@ -31,13 +28,6 @@ def _ok(**fields) -> str:
 
 def _error(message: str) -> str:
     return _json({"status": "error", "message": message})
-
-
-def _require_feature() -> None:
-    from agent.task.settings import is_enabled
-
-    if not is_enabled():
-        raise web.notfound()
 
 
 def _body() -> dict:
@@ -74,6 +64,11 @@ def _task_card(task: dict) -> dict:
     return card
 
 
+def _task_ref(task: dict) -> dict:
+    """Enough of a related task to list and link it."""
+    return {"id": task["id"], "title": task.get("title") or "", "status": task["status"]}
+
+
 def _plain_preview(text: str) -> str:
     """A result's opening words as plain text: Markdown marks dropped, one line."""
     lines = []
@@ -108,6 +103,26 @@ def _target_from(data: dict):
     return get_target(str(raw.get("instance_id") or ""), str(raw.get("receiver") or "")) or False
 
 
+def _cursor(row: dict, field: str) -> str:
+    """Where the next page starts: the last row's ``field`` and id."""
+    return f"{float(row.get(field) or 0)!r}:{int(row['id'])}"
+
+
+def _parse_cursor(raw: str):
+    try:
+        at, _, row_id = str(raw or "").partition(":")
+        return (float(at), int(row_id)) if at and row_id else None
+    except ValueError:
+        return None
+
+
+def _int_param(raw, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(raw)))
+    except (TypeError, ValueError):
+        return default
+
+
 def _settings_view() -> dict:
     from agent.task.settings import task_settings
 
@@ -116,23 +131,32 @@ def _settings_view() -> dict:
 
 class TasksHandler:
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task.store import get_task_store
 
-            params = web.input(agent_id='', limit='200', status='', source='', offset='0')
+            params = web.input(agent_id='', limit='200', status='', source='', offset='0', before='',
+                               finished_after='')
             store = get_task_store()
+            try:
+                finished_after = float(params.finished_after or 0) or None
+            except ValueError:
+                finished_after = None
             filters = {
                 "statuses": [s for s in str(params.status or "").split(",") if s] or None,
                 "agent_id": _request_agent_id(params),
                 "source": params.source or None,
+                "finished_after": finished_after,
             }
-            tasks = store.list_tasks(limit=int(params.limit or 200), offset=int(params.offset or 0), **filters)
+            limit = _int_param(params.limit, 200, 1, 500)
+            before = _parse_cursor(params.before)
+            offset = 0 if before else _int_param(params.offset, 0, 0, 1_000_000)
+            tasks = store.list_tasks(limit=limit, offset=offset, before=before, **filters)
             return _ok(
                 enabled=True,
                 tasks=[_task_card(t) for t in tasks],
+                cursor=_cursor(tasks[-1], "updated_at") if len(tasks) >= limit else None,
                 total=store.count_tasks(**filters),
                 counts=store.count_by_status(),
                 pending_approvals=store.count_pending(),
@@ -142,7 +166,6 @@ class TasksHandler:
             return _error(str(e))
 
     def POST(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -169,8 +192,11 @@ class TasksHandler:
                 origin=apply_target({"agent_id": agent_id}, target),
                 checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
+                dedupe_key=str(data.get("key") or "").strip()[:200],
+                model=str(data.get("model") or "").strip()[:100],
+                provider=str(data.get("provider") or "").strip()[:100],
             )
-            return _ok(task=_task_card(task))
+            return _ok(task=_task_card(task), deduped=bool(task.get("deduped")))
         except Exception as e:
             logger.error(f"[WebChannel] Task create error: {e}")
             return _error(str(e))
@@ -181,7 +207,6 @@ class TaskTargetsHandler:
     two steps."""
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -193,9 +218,23 @@ class TaskTargetsHandler:
             return _error(str(e))
 
 
+class TaskModelsHandler:
+    """The models a new task can be set to run on."""
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task.model import available_models
+
+            return _ok(providers=available_models())
+        except Exception as e:
+            logger.error(f"[WebChannel] Task models error: {e}")
+            return _error(str(e))
+
+
 class TaskSettingsHandler:
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -203,23 +242,73 @@ class TaskSettingsHandler:
         except Exception as e:
             return _error(str(e))
 
+    def POST(self):
+        """What the board edits: whether chat may create tasks and how many run at once."""
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.task.runner import wake_runner
+            from agent.task.settings import save_task_settings
+
+            data = _body()
+            updates = {}
+            if "chat_create" in data:
+                if not isinstance(data["chat_create"], bool):
+                    return _error("chat_create must be true or false")
+                updates["chat_create"] = data["chat_create"]
+            if "max_concurrency" in data:
+                value = data["max_concurrency"]
+                if isinstance(value, bool) or not isinstance(value, int):
+                    return _error("max_concurrency must be an integer")
+                updates["max_concurrency"] = value
+            if not updates:
+                return _error("nothing to update")
+            settings = save_task_settings(updates)
+            # A higher limit lets queued tasks start now rather than on the next poll.
+            wake_runner()
+            return _ok(settings=settings)
+        except Exception as e:
+            logger.error(f"[WebChannel] Task settings save error: {e}")
+            return _error(str(e))
+
 
 class TaskSummaryHandler:
-    """What the bell needs: the pending count and anything new since ``since``."""
+    """What the bell needs: the pending count and anything new since ``since``.
+
+    ``wait`` (seconds, at most 25) with the ``etag`` of the last answer holds the
+    request until the counts change, so a client watching the board needs no
+    timer of its own.
+    """
+
+    _MAX_WAIT = 25
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task import store as st
 
-            params = web.input(since='0')
+            params = web.input(since='0', wait='0', etag='')
             try:
                 since = float(params.since or 0)
             except ValueError:
                 since = 0.0
+            wait = _int_param(params.wait, 0, 0, self._MAX_WAIT)
+            etag = str(params.etag or "").strip()
             store = st.get_task_store()
+
+            def read():
+                pending, unread, counts = store.count_pending(), store.count_unread_results(), store.count_by_status()
+                tag = f"{pending}|{unread}|" + ",".join(f"{k}:{counts[k]}" for k in sorted(counts))
+                return pending, unread, counts, tag
+
+            pending, unread, counts, tag = read()
+            deadline = time.monotonic() + wait
+            while etag and tag == etag and time.monotonic() < deadline:
+                time.sleep(1)
+                pending, unread, counts, tag = read()
+            # Taken before the lists are read, so what lands while they are is in the next answer.
+            now = time.time()
             events = []
             if since > 0:
                 for appr in store.list_approvals(status=st.PENDING, limit=50):
@@ -228,6 +317,8 @@ class TaskSummaryHandler:
                             "type": "approval", "id": appr["id"],
                             "task_id": appr.get("task_id"), "label": appr.get("label") or "",
                             "summary": appr.get("summary") or "",
+                            "options": appr.get("options") or [],
+                            "note_hint": appr.get("note_hint") or "",
                         })
                 for task in store.list_tasks(statuses=(st.DONE, st.FAILED), limit=30):
                     if (task.get("finished_at") or 0) > since:
@@ -239,11 +330,12 @@ class TaskSummaryHandler:
                         })
             return _ok(
                 enabled=True,
-                pending_approvals=store.count_pending(),
-                unread_results=store.count_unread_results(),
-                counts=store.count_by_status(),
+                pending_approvals=pending,
+                unread_results=unread,
+                counts=counts,
                 events=events,
-                now=time.time(),
+                now=now,
+                etag=tag,
             )
         except Exception as e:
             logger.error(f"[WebChannel] Task summary error: {e}")
@@ -255,15 +347,17 @@ class TaskInboxHandler:
     POST marks them all read."""
 
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task import store as st
 
+            params = web.input(limit='30', before='')
+            limit = _int_param(params.limit, 30, 1, 100)
             store = st.get_task_store()
+            tasks = store.list_unread_results(limit=limit, before=_parse_cursor(params.before))
             results = []
-            for task in store.list_unread_results(limit=30):
+            for task in tasks:
                 text = task.get("error") if task["status"] == st.FAILED else task.get("result")
                 results.append({
                     "id": task["id"], "title": task.get("title") or "", "status": task["status"],
@@ -271,13 +365,16 @@ class TaskInboxHandler:
                     "agent_id": task.get("agent_id") or _default_agent_id(),
                     "preview": _plain_preview(text),
                 })
-            return _ok(results=results, unread=store.count_unread_results())
+            return _ok(
+                results=results,
+                cursor=_cursor(tasks[-1], "finished_at") if len(tasks) >= limit else None,
+                unread=store.count_unread_results(),
+            )
         except Exception as e:
             logger.error(f"[WebChannel] Task inbox error: {e}")
             return _error(str(e))
 
     def POST(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -291,7 +388,6 @@ class TaskInboxHandler:
 
 class TaskDetailHandler:
     def GET(self, task_id):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -307,6 +403,9 @@ class TaskDetailHandler:
             view["pending_display"] = task.get("pending_display") or ""
             view["origin"] = task.get("origin") or {}
             view["origin"].pop("context_summary", None)
+            parent = store.get_task(task["parent_id"]) if task.get("parent_id") else None
+            view["parent"] = _task_ref(parent) if parent else None
+            view["children"] = [_task_ref(t) for t in store.list_children(task["id"])]
             return _ok(task=view, approvals=[_approval_view(a) for a in reversed(approvals)])
         except Exception as e:
             logger.error(f"[WebChannel] Task detail error: {e}")
@@ -315,7 +414,6 @@ class TaskDetailHandler:
 
 class TaskActionHandler:
     def POST(self, task_id, action):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -365,22 +463,29 @@ class TaskActionHandler:
 
 class ApprovalsHandler:
     def GET(self):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task import store as st
 
-            params = web.input(status='pending', limit='100')
+            params = web.input(status='pending', limit='100', before='')
+            limit = _int_param(params.limit, 100, 1, 500)
+            try:
+                before_id = int(params.before) if params.before else None
+            except ValueError:
+                before_id = None
             store = st.get_task_store()
-            approvals = store.list_approvals(status=params.status or None, limit=int(params.limit or 100))
+            approvals = store.list_approvals(status=params.status or None, limit=limit, before_id=before_id)
             task_ids = {a["task_id"] for a in approvals if a.get("task_id")}
             titles = {}
             for tid in task_ids:
                 task = store.get_task(tid)
                 if task:
                     titles[tid] = task.get("title") or ""
-            return _ok(approvals=[_approval_view(a, titles) for a in approvals])
+            return _ok(
+                approvals=[_approval_view(a, titles) for a in approvals],
+                cursor=str(approvals[-1]["id"]) if len(approvals) >= limit else None,
+            )
         except Exception as e:
             logger.error(f"[WebChannel] Approvals API error: {e}")
             return _error(str(e))
@@ -388,7 +493,6 @@ class ApprovalsHandler:
 
 class ApprovalDecideHandler:
     def POST(self, approval_id):
-        _require_feature()
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
@@ -398,11 +502,18 @@ class ApprovalDecideHandler:
             decision = data.get("decision")
             if decision not in ("approve", "reject"):
                 return _error("decision must be approve or reject")
+            choice = data.get("choice")
+            if choice is not None:
+                try:
+                    choice = int(choice)
+                except (TypeError, ValueError):
+                    return _error("choice must be an option index")
             try:
                 outcome = decide(
                     int(approval_id), decision,
                     note=str(data.get("note") or "").strip(),
                     via="web",
+                    choice=choice,
                 )
             except DecisionError as e:
                 return _error(str(e))
@@ -410,11 +521,3 @@ class ApprovalDecideHandler:
         except Exception as e:
             logger.error(f"[WebChannel] Approval decide error: {e}")
             return _error(str(e))
-
-
-class TaskPageHandler(ChatHandler):
-    """The console shell at /task/<id>; absent without the feature."""
-
-    def GET(self):
-        _require_feature()
-        return super().GET()

@@ -116,3 +116,63 @@ def test_inbox_api_lists_reads_and_counts(store):
 
         assert _call(api.TaskInboxHandler, "POST")["marked"] == 1
         assert _call(api.TaskInboxHandler, "GET")["unread"] == 0
+
+
+def test_inbox_pages_by_cursor(store):
+    from channel.web.api import tasks as api
+
+    now = time.time()
+    ids = [_finish(store, f"r{i}", at=now - i) for i in range(5)]
+    with patch.object(api, "_default_agent_id", return_value="a1"):
+        first = _call(api.TaskInboxHandler, "GET", params={"limit": "2"})
+        second = _call(api.TaskInboxHandler, "GET", params={"limit": "2", "before": first["cursor"]})
+        last = _call(api.TaskInboxHandler, "GET", params={"limit": "2", "before": second["cursor"]})
+    assert [r["id"] for r in first["results"] + second["results"] + last["results"]] == ids
+    assert last["cursor"] is None
+
+
+def test_task_list_cursor_skips_nothing_when_rows_move(store):
+    from channel.web.api import tasks as api
+
+    ids = [_finish(store, f"t{i}") for i in range(4)]
+    with patch.object(api, "_default_agent_id", return_value="a1"):
+        first = _call(api.TasksHandler, "GET", params={"limit": "2"})
+        # A row on the first page moving to the top would shift an offset by one.
+        store.update_task(first["tasks"][1]["id"], title="edited")
+        second = _call(api.TasksHandler, "GET", params={"limit": "2", "before": first["cursor"]})
+    seen = [t["id"] for t in first["tasks"] + second["tasks"]]
+    assert sorted(seen) == sorted(ids)
+
+
+def test_pending_approvals_page_by_id(store):
+    from channel.web.api import tasks as api
+
+    task = store.create_task("t", "p")
+    ids = [store.create_approval(task["id"], label=f"a{i}")["id"] for i in range(5)]
+    first = _call(api.ApprovalsHandler, "GET", params={"limit": "3"})
+    rest = _call(api.ApprovalsHandler, "GET", params={"limit": "3", "before": first["cursor"]})
+    assert [a["id"] for a in first["approvals"] + rest["approvals"]] == sorted(ids, reverse=True)
+    assert rest["cursor"] is None
+
+
+def test_task_list_counts_within_a_finish_window(store):
+    from channel.web.api import tasks as api
+
+    now = time.time()
+    recent = [_finish(store, f"new{i}", at=now - i * 60) for i in range(3)]
+    _finish(store, "old", at=now - 10 * 86400)
+    with patch.object(api, "_default_agent_id", return_value="a1"):
+        page = _call(api.TasksHandler, "GET",
+                     params={"status": "done", "limit": "2", "finished_after": str(now - 7 * 86400)})
+    assert page["total"] == 3
+    assert {t["id"] for t in page["tasks"]} <= set(recent)
+
+
+def test_summary_waits_until_the_counts_move(store):
+    from channel.web.api import tasks as api
+
+    tag = _call(api.TaskSummaryHandler, "GET")["etag"]
+    with patch.object(api.time, "sleep", side_effect=lambda _s: store.create_task("new", "p")):
+        moved = _call(api.TaskSummaryHandler, "GET", params={"wait": "5", "etag": tag})
+    assert moved["etag"] != tag
+    assert moved["counts"][st.QUEUED] == 1

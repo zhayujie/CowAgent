@@ -140,8 +140,9 @@ class SchedulerRunsHandler:
                 offset = 0
             # ``since`` (epoch seconds) powers the client's cross-session
             # scheduler poll: return only executions started after the last one
-            # it saw, so a background window/tab can surface a notification for a
-            # task that fired in a session the user isn't currently viewing.
+            # it saw, or ended since (see list_runs), so a background window/tab
+            # can surface a notification for a task that fired in a session the
+            # user isn't currently viewing.
             since_raw = (getattr(params, 'since', '') or '').strip()
             try:
                 since = int(since_raw) if since_raw else None
@@ -256,15 +257,13 @@ class SchedulerUpcomingHandler:
 
 def _mark_board_tasks(runs):
     """Set ``background_task_exists`` on each run: its background task is still
-    on the board and the board is on, so the client can open it there."""
+    on the board, so the client can open it there."""
     ids = {r.get("background_task_id") for r in runs if r.get("background_task_id")}
     alive = set()
     if ids:
         try:
-            from agent.task.settings import is_enabled
-            if is_enabled():
-                from agent.task import store as st
-                alive = st.get_task_store().existing_ids(ids)
+            from agent.task import store as st
+            alive = st.get_task_store().existing_ids(ids)
         except Exception as e:
             logger.debug(f"[WebChannel] Board lookup for runs failed: {e}")
     for run in runs:
@@ -306,10 +305,8 @@ class SchedulerCalendarHandler:
 
             board = []
             try:
-                from agent.task.settings import is_enabled
-                if is_enabled():
-                    from agent.task import store as st
-                    board = st.get_task_store().list_schedule_runs(start, end)
+                from agent.task import store as st
+                board = st.get_task_store().list_schedule_runs(start, end)
             except Exception as e:
                 logger.debug(f"[WebChannel] Calendar without board tasks: {e}")
 

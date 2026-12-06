@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   ChevronRight, Loader2, Check, X, Lightbulb, ListFilter, Layers3, Shield, Share2, CircleStop, CircleAlert, Hourglass,
+  Shuffle,
 } from 'lucide-react'
 import type { MessageStep, RunState, SubStep } from '../types'
 import { t } from '../i18n'
@@ -78,6 +79,36 @@ const RetrievalStep: React.FC<{ step: MessageStep }> = ({ step }) => {
               <div className="font-mono text-[11px] break-all">{retrieval.fallback_reason}</div>
             </div>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const FallbackStep: React.FC<{ step: MessageStep }> = ({ step }) => {
+  const [expanded, setExpanded] = useState(false)
+  const fallback = step.fallback
+  if (!fallback) return null
+
+  return (
+    <div className="text-xs text-content-tertiary mb-1 last:mb-0">
+      <button
+        type="button"
+        className="w-full flex items-center gap-1.5 text-left hover:text-content-secondary select-none transition-colors"
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <Shuffle size={12} className="flex-shrink-0 text-amber-400" />
+        <span className="flex-1">{t('model_fallback').replace('{model}', fallback.model)}</span>
+        {fallback.reason && (
+          <ChevronRight size={11} className={`transition-transform opacity-50 ${expanded ? 'rotate-90' : ''}`} />
+        )}
+      </button>
+      {expanded && fallback.reason && (
+        <div className="mt-1.5 ml-4 p-2 rounded-md bg-inset border border-subtle">
+          <div className="font-medium opacity-60 mb-1">{t('model_fallback_reason')}</div>
+          <div className="font-mono text-[11px] whitespace-pre-wrap break-all max-h-[200px] overflow-y-auto">
+            {fallback.reason}
+          </div>
         </div>
       )}
     </div>
@@ -239,6 +270,7 @@ const MessageSteps: React.FC<{ steps: MessageStep[] }> = ({ steps }) => {
       {steps.map((step, i) => {
         if (step.type === 'thinking') return <ThinkingStep key={i} content={step.content || ''} />
         if (step.type === 'retrieval') return <RetrievalStep key={i} step={step} />
+        if (step.type === 'fallback') return <FallbackStep key={i} step={step} />
         if (step.type === 'tool') return <ToolStep key={i} step={step} />
         if (step.type === 'content' && step.content)
           return (

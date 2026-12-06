@@ -1,3 +1,8 @@
+import boardStrings from './locales/board'
+import taskDetailStrings from './locales/taskDetail'
+import scheduleStrings from './locales/schedule'
+import inboxStrings from './locales/inbox'
+
 const translations: Record<string, Record<string, string>> = {
   zh: {
     chat_scroll_to_bottom: '滚动到底部',
@@ -441,6 +446,8 @@ const translations: Record<string, Record<string, string>> = {
     retrieval_selected_tools: '选中的工具',
     retrieval_ranking: '相关性排名',
     retrieval_fallback_reason: '降级原因',
+    model_fallback: '所选模型调用失败，已切换到备用模型 {model}',
+    model_fallback_reason: '失败原因',
     chat_clear_context: '清除上下文',
     ctx_usage_title: '上下文用量',
     ctx_system: '系统提示词',
@@ -1801,6 +1808,8 @@ const translations: Record<string, Record<string, string>> = {
     retrieval_selected_tools: 'Selected tools',
     retrieval_ranking: 'Relevance ranking',
     retrieval_fallback_reason: 'Fallback reason',
+    model_fallback: 'Selected model failed, switched to fallback model {model}',
+    model_fallback_reason: 'Failure reason',
     chat_clear_context: 'Clear context',
     ctx_usage_title: 'Context usage',
     ctx_system: 'System prompt',
@@ -2723,6 +2732,11 @@ const translations: Record<string, Record<string, string>> = {
     slash_logs: 'Show recent logs',
     slash_version: 'Show version',
   },
+}
+
+for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStrings]) {
+  Object.assign(translations.zh, extra.zh)
+  Object.assign(translations.en, extra.en)
 }
 
 export type Lang = 'zh' | 'en'

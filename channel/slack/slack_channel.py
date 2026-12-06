@@ -226,6 +226,12 @@ class SlackChannel(ChatChannel):
                 if caption:
                     caption = self._strip_at_mention(caption)
 
+            # Decode after stripping so escaped mention-like text stays literal.
+            if ctype == ContextType.TEXT and content:
+                content = self._decode_slack_entities(content)
+            if caption:
+                caption = self._decode_slack_entities(caption)
+
             slack_msg = SlackMessage(
                 event,
                 is_group=is_group,
@@ -388,6 +394,11 @@ class SlackChannel(ChatChannel):
             return content
         pattern = re.compile(r"<@" + re.escape(self.bot_user_id) + r">", re.IGNORECASE)
         return pattern.sub("", content).strip()
+
+    @staticmethod
+    def _decode_slack_entities(text: str) -> str:
+        """Decode only Slack's three escapes, with ampersand last for a single pass."""
+        return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
     @staticmethod
     def _compute_session_id(event: dict, is_group: bool) -> str:

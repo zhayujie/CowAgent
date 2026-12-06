@@ -419,9 +419,19 @@ class PluginHost:
         if not source:
             return False, "usage: /plugin install <git-url | path>"
         self.user_dir.mkdir(parents=True, exist_ok=True)
-        staging = self.user_dir / f".install-{int(time.time() * 1000)}"
+        tmp = self.user_dir / f".install-{int(time.time() * 1000)}"
         try:
             local = Path(os.path.expanduser(source))
+            # stage under the source's own name so a manifest without an id
+            # gets the same default id as discovery (the folder name)
+            if local.is_dir():
+                name = local.resolve().name
+            else:
+                name = source.rstrip("/").replace(":", "/").rsplit("/", 1)[-1]
+                if name.endswith(".git"):
+                    name = name[:-4]
+            staging = tmp / (name or "plugin")
+            tmp.mkdir()
             if local.is_dir():
                 shutil.copytree(local, staging, ignore=shutil.ignore_patterns(".git", "__pycache__"))
             elif source.startswith(("http://", "https://", "git@")) or source.endswith(".git"):
@@ -445,8 +455,8 @@ class PluginHost:
         except (ManifestError, subprocess.TimeoutExpired, OSError) as e:
             return False, f"install failed: {e}"
         finally:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
+            if tmp.exists():
+                shutil.rmtree(tmp, ignore_errors=True)
         self.discover()
         return True, manifest.id
 

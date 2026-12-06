@@ -137,10 +137,12 @@ available_setting = {
     "qwen_node_id": "",  # id used by workflow-orchestration models; keep it an empty string if qwen_node_id is unused
     # Alibaba Lingji (Tongyi new sdk) model api key
     "dashscope_api_key": "",
+    # DashScope endpoint override; the SDK's own default is used when empty.
+    "dashscope_api_base": "",
     # Google Gemini Api Key
     "gemini_api_key": "",
     # Embedding model config
-    "embedding_provider": "",  # explicitly set the provider: openai / linkai / dashscope / doubao / zhipu (aligned with bot_type naming)
+    "embedding_provider": "",  # explicitly set the provider: openai / linkai / dashscope / doubao / zhipu / gemini (aligned with bot_type naming)
     "embedding_model": "",     # leave empty to use the provider's default model
     "embedding_dimensions": 0, # leave empty/0 to use the provider's default dimension (1024 recommended for consistency)
     # Memory rerank config (optional, off by default)
@@ -213,6 +215,9 @@ available_setting = {
     "dingtalk_client_id": "",  # DingTalk bot Client ID
     "dingtalk_client_secret": "",  # DingTalk bot Client Secret
     "dingtalk_card_enabled": False,
+    # QQ bot config
+    "qq_app_id": "",  # QQ bot AppID
+    "qq_app_secret": "",  # QQ bot AppSecret
     # WeCom smart bot config (long connection mode)
     "wecom_bot_id": "",  # WeCom smart bot BotID
     "wecom_bot_secret": "",  # WeCom smart bot long-connection secret
@@ -275,8 +280,10 @@ available_setting = {
     "cloud_port": None,
     "cloud_deployment_id": "",
     "minimax_api_key": "",
-    "Minimax_group_id": "",
-    "Minimax_base_url": "",
+    # minimax_bot reads this name; the older capitalised "Minimax_base_url"
+    # entry could never be reached, because environment names arrive lowered
+    # and nothing looked it up.
+    "minimax_api_base": "https://api.minimaxi.com/v1",
     "deepseek_api_key": "",
     "deepseek_api_base": "https://api.deepseek.com/v1",
     # Xiaomi MiMo LLM
@@ -292,6 +299,7 @@ available_setting = {
     "web_ssl_keyfile": "",  # PEM private key file for direct HTTPS
     "external_api_enabled": False,  # serve the OpenAI-compatible /v1 chat API
     "external_api_token": "",  # API key for the /v1 chat API; kept while the API is off
+    "external_api_default_stream": False,  # response mode when a request omits "stream"
     "web_session_expire_days": 30,  # Auth session expiry in days
     "web_file_serve_root": "~",  # Root dir the /api/file endpoint may serve; "/" allows the whole filesystem
     # Guest share: public chat pages (/share/<token>) backed by guest profiles in
@@ -332,6 +340,12 @@ available_setting = {
     "agent_max_context_tokens": 200000,
     "agent_max_context_turns": 30,  # max context memory turns in Agent mode
     "agent_max_steps": 100,  # max decision steps per run in Agent mode
+    # Agent mode keeps one in-memory runtime per conversation. A runtime unused
+    # for this many hours is released and rebuilt from the saved history on the
+    # conversation's next message, which restores only the recent turns. Values
+    # under 24 can let an idle conversation skip the nightly daily-memory
+    # summary. 0 (default) never releases them.
+    "agent_session_idle_hours": 0,
     # Default permission mode for sessions that have not picked one of their own:
     # "read-only" | "workspace-write" | "full-access". Kept at full-access so an
     # existing install behaves exactly as before an upgrade. Only a fresh desktop
@@ -347,10 +361,14 @@ available_setting = {
     # an OS sandbox (macOS Seatbelt, Linux bubblewrap) that enforces the same
     # write boundary. Where no sandbox is available commands run as before and
     # the reason is logged. sandbox_network: false also blocks outbound network.
+    # The sandbox also hides the credential files the file tools refuse (the
+    # API key file, the device directory); sandbox_hidden_paths adds more, such
+    # as "~/.ssh" or "~/.aws", which sandboxed commands can neither read nor write.
     "agent_security": {
         "mark_external_content": False,
         "sandbox": False,
         "sandbox_network": True,
+        "sandbox_hidden_paths": [],
     },
     # In-process sub agents: the Agent hands a self-contained task to a
     # short-lived worker with its own context, and gets back only the result.
@@ -362,12 +380,10 @@ available_setting = {
         "max_concurrent": 3,     # parallel sub agents per spawn call (range 1-10)
         "timeout_seconds": 300,  # budget for one spawn call (range 10-3600)
     },
-    # Background tasks with approvals: their tools, board, pages and notices.
-    # Set in this file only. With enabled false none of it is shown, nothing
-    # is stored and scheduled tasks run exactly as before.
+    # Background tasks with approvals. The board always works; these shape it.
     "task": {
-        "enabled": False,
-        "max_concurrency": 2,     # tasks running at the same time (range 1-10); scheduled runs don't count
+        "chat_create": True,      # a conversation may start tasks with the task tool
+        "max_concurrency": 5,     # tasks running at the same time (range 1-99); scheduled runs don't count
         "notify_webhook": "",     # optional URL that receives a JSON POST per notice
     },
     # Delegation between configured agents. Unlike a sub agent, the target is a
@@ -581,9 +597,12 @@ CONFIG_TO_ENV = {
     "zhipu_ai_api_key": "ZHIPU_AI_API_KEY",
     "zhipu_ai_api_base": "ZHIPU_AI_API_BASE",
     "moonshot_api_key": "MOONSHOT_API_KEY",
-    "moonshot_api_base": "MOONSHOT_API_BASE",
+    # The bots read `moonshot_base_url` / `ark_base_url`; the table used to name
+    # `*_api_base`, which no reader looked up, so those two variables only ever
+    # created a dead key.
+    "moonshot_base_url": "MOONSHOT_API_BASE",
     "ark_api_key": "ARK_API_KEY",
-    "ark_api_base": "ARK_API_BASE",
+    "ark_base_url": "ARK_API_BASE",
     "dashscope_api_key": "DASHSCOPE_API_KEY",
     "dashscope_api_base": "DASHSCOPE_API_BASE",
     # Channel credentials (used by skills that check env vars)
@@ -604,6 +623,38 @@ CONFIG_TO_ENV = {
     "qq_app_secret": "QQ_APP_SECRET",
     "weixin_token": "WEIXIN_TOKEN",
 }
+
+# The same table read backwards, for the import pass below. It is the authority
+# on which variable feeds which key, because the two spellings are not always
+# related: OPENAI_API_KEY feeds `open_ai_api_key`. Looking a variable up by its
+# own name alone silently dropped it, which is what happened to every name here
+# whose key differed -- including the conventional OPENAI_API_KEY.
+ENV_TO_CONFIG = {env.lower(): key for key, env in CONFIG_TO_ENV.items()}
+
+# Keys whose variable may only *fill* an empty value, even though the variable
+# carries the key's own name. These four were not importable before the table
+# above mentioned them, so nothing relies on the same-name override, and the
+# export pass writes them into the environment on every startup: with the
+# override they would read their own stale copy back and undo a value the user
+# had just saved. A `qq_app_id` changed in config.json survived until the next
+# `load_config()` and then reverted.
+FILL_ONLY_KEYS = frozenset({
+    "dashscope_api_base",
+    "minimax_api_base",
+    "qq_app_id",
+    "qq_app_secret",
+})
+
+# Variables this module writes from config but never reads back into it.
+# skills/image-generation/scripts/generate.py treats DASHSCOPE_API_BASE and
+# MINIMAX_API_BASE as host roots and appends `/api/v1`, `/v1` itself, while
+# dashscope_bot / minimax_bot expect the versioned base already in the value.
+# The two consumers disagree on the format, so importing one would break chat
+# for whoever exported it in the skill's shape.
+EXPORT_ONLY_ENV = frozenset({
+    "dashscope_api_base",
+    "minimax_api_base",
+})
 
 
 def load_config():
@@ -698,15 +749,34 @@ def load_config():
         # ''), not a request to wipe what the user saved in config.json.
         if value == "":
             continue
-        if name in available_setting:
+        # A variable whose name is not itself a key still feeds one when the
+        # export table says so (OPENAI_API_KEY -> open_ai_api_key). It may only
+        # *fill* an empty key, never overwrite a configured one: the export pass
+        # below writes every configured key back into the environment, so the
+        # exported copy would otherwise shadow the value the user just saved --
+        # a `/config` change would be undone by the next load_config() -- and a
+        # shell that exports OPENAI_API_KEY for some unrelated tool would
+        # outrank the key in config.json.
+        if name in EXPORT_ONLY_ENV:
+            continue
+        if name in available_setting and name not in FILL_ONLY_KEYS:
+            target, fill_only = name, False
+        else:
+            target = ENV_TO_CONFIG.get(name) or (name if name in available_setting else "")
+            if not target:
+                continue
+            fill_only = True
+        if fill_only and config.get(target) not in ("", None):
+            continue
+        if target in available_setting:
             logger.info("[INIT] override config by environ args: {}={}".format(
-                name, drag_sensitive({name: value})[name]))
+                target, drag_sensitive({target: value})[target]))
             try:
                 # SECURITY: Use ast.literal_eval instead of eval().
                 # ast.literal_eval only parses Python literals (strings, numbers,
                 # tuples, lists, dicts, booleans, None) and CANNOT execute
                 # arbitrary code, preventing environment-variable injection.
-                config[name] = ast.literal_eval(value)
+                config[target] = ast.literal_eval(value)
             except Exception:
                 # literal_eval can raise ValueError/SyntaxError for non-literal
                 # strings, but also TypeError/RecursionError on malformed input
@@ -714,14 +784,14 @@ def load_config():
                 # startup, and fall back to treating the value as a plain string.
                 # Numeric keys reject it instead: a string there fails much later.
                 if value.lower() == "false":
-                    config[name] = False
+                    config[target] = False
                 elif value.lower() == "true":
-                    config[name] = True
-                elif type(available_setting[name]) in (int, float):
+                    config[target] = True
+                elif type(available_setting[target]) in (int, float):
                     logger.warning("[INIT] ignoring environment override {}: not a {}".format(
-                        name, type(available_setting[name]).__name__))
+                        target, type(available_setting[target]).__name__))
                 else:
-                    config[name] = value
+                    config[target] = value
 
     # An endpoint with a default is never meant to be empty: some readers
     # fill an empty base from another vendor's.

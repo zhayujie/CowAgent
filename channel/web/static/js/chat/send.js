@@ -551,6 +551,27 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 stepsEl.appendChild(retrievalEl);
                 scrollChatToBottom();
 
+            } else if (item.type === 'model_fallback' && item.model) {
+                ensureBotEl();
+                const summary = t('model_fallback').replace('{model}', String(item.model));
+                const fallbackEl = document.createElement('div');
+                fallbackEl.className = 'agent-step agent-tool-step agent-retrieval-step';
+                fallbackEl.innerHTML = `
+                    <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
+                        <i class="fas fa-shuffle text-amber-400 flex-shrink-0 tool-icon"></i>
+                        <span class="tool-name">${escapeHtml(summary)}</span>
+                        ${item.reason ? '<i class="fas fa-chevron-right tool-chevron"></i>' : ''}
+                    </div>
+                    ${item.reason ? `
+                    <div class="tool-detail">
+                        <div class="tool-detail-section">
+                            <div class="tool-detail-label">${t('model_fallback_reason')}</div>
+                            <pre class="tool-detail-content">${escapeHtml(String(item.reason))}</pre>
+                        </div>
+                    </div>` : ''}`;
+                stepsEl.appendChild(fallbackEl);
+                scrollChatToBottom();
+
             } else if (item.type === 'tool_start') {
                 ensureBotEl();
                 if (currentReasoningEl) {

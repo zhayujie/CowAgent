@@ -26,7 +26,17 @@ export type RootStackParamList = {
   /** One folder of where the chat works; each level deeper is another page, so going back goes up. */
   /** Without `sessionId` it shows the Agent's own workspace. */
   Workspace: {sessionId?: string; agentId?: string; path?: string; name?: string};
-  Tasks: undefined;
+  /** `tab` opens on the board or the schedules; the board only shows with background tasks on. */
+  Tasks: {tab?: 'board' | 'tasks'} | undefined;
+  /** A background task with its activity; polls while it runs. */
+  BoardTask: {taskId: number};
+  BoardTaskInfo: {taskId: number};
+  BoardTaskCreate: undefined;
+  /** Every background task, filtered, beyond the board's recent ones. */
+  BoardHistory: {status?: string} | undefined;
+  /** Approvals waiting on the user and results not yet seen. */
+  Inbox: undefined;
+  Approval: {approvalId: number};
   /** Without `task` the form creates a new one. */
   TaskEdit: {task?: ScheduledTask} | undefined;
   TaskRuns: {taskId?: string; title?: string} | undefined;

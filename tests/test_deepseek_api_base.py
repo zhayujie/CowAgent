@@ -25,6 +25,11 @@ def _base(**values):
      deepseek_bot.DEFAULT_API_BASE),
     ({"deepseek_api_key": "k", "deepseek_api_base": "https://proxy.example.com/v1/"},
      "https://proxy.example.com/v1"),
+    # A full endpoint URL pasted as the base.
+    ({"deepseek_api_key": "k", "deepseek_api_base": "https://proxy.example.com/v1/chat/completions"},
+     "https://proxy.example.com/v1"),
+    ({"deepseek_api_key": "k", "deepseek_api_base": "https://proxy.example.com/v1/chat/completions/"},
+     "https://proxy.example.com/v1"),
     # Old setups that point the OpenAI fields at DeepSeek.
     ({"open_ai_api_key": "k", "open_ai_api_base": "https://api.deepseek.com/v1"},
      "https://api.deepseek.com/v1"),

@@ -2,8 +2,8 @@
 
 Each switch is read when it is used, so a change to config.json takes effect
 from the next tool call without rebuilding the Agent. A switch is on only when
-set to ``true`` and off only when set to ``false``; anything else keeps its
-default.
+set to ``true`` and off only when set to ``false``; a list must hold only
+strings. Anything else keeps its default.
 """
 
 from __future__ import annotations
@@ -17,7 +17,14 @@ DEFAULTS: Dict[str, Any] = {
     "mark_external_content": False,
     "sandbox": False,
     "sandbox_network": True,
+    "sandbox_hidden_paths": [],
 }
+
+
+def _valid(key: str, value: Any) -> bool:
+    if isinstance(DEFAULTS[key], bool):
+        return isinstance(value, bool)
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
 def _raw() -> Any:
@@ -35,8 +42,8 @@ def security_settings() -> Dict[str, Any]:
     merged = copy.deepcopy(DEFAULTS)
     if isinstance(raw, dict):
         for key in DEFAULTS:
-            if isinstance(raw.get(key), bool):
-                merged[key] = raw[key]
+            if _valid(key, raw.get(key)):
+                merged[key] = copy.deepcopy(raw[key])
     return merged
 
 

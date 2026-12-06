@@ -613,9 +613,6 @@ class ChatChannel(Channel):
         """Settle an approval answered by chat ("通过 5"), or pass a reply
         quoting a task's notice to that task; True when handled."""
         try:
-            from agent.task.settings import is_enabled
-            if not is_enabled():
-                return False
             from agent.task.commands import try_handle
             text = try_handle(
                 context.content,

@@ -31,6 +31,14 @@ def checkpoint_message(approval: dict) -> str:
     """What the model is told about a decided approval."""
     aid, title = approval["id"], approval.get("label") or ""
     note = approval.get("decision_note") or ""
+    choice = approval.get("choice") or ""
+    if approval.get("status") == st.APPROVED and choice:
+        return i18n.t(
+            f"[审批结果] 用户在 #{aid}「{title}」中选择了「{choice}」" + (f"，意见：{note}" if note else "")
+            + "。按这个选择继续，不要再就此请求确认。",
+            f"[Approval result] On #{aid} \"{title}\" the user chose \"{choice}\"" + (f" with the note: {note}" if note else "")
+            + ". Go on with that choice; do not ask about this again.",
+        )
     if approval.get("status") == st.APPROVED:
         return i18n.t(
             f"[审批结果] 用户已通过 #{aid}「{title}」" + (f"，意见：{note}" if note else "")
@@ -60,8 +68,12 @@ def decide(
     note: str = "",
     via: str = "web",
     background: bool = True,
+    choice: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Settle one approval and set its task moving again.
+
+    On an approval that offers options, approving picks one: ``choice`` is
+    its index, and none picks the first, the recommended one.
 
     The decision is recorded before this returns; requeueing the task happens
     after, on a thread of its own unless ``background`` is False, so a chat
@@ -75,7 +87,14 @@ def decide(
         raise DecisionError("approval already settled")
     approve = decision == "approve"
     status = st.APPROVED if approve else st.REJECTED
-    if not store.decide_approval(approval_id, status, note=note, via=via):
+    picked = ""
+    options = approval.get("options") or []
+    if approve and options:
+        index = 0 if choice is None else choice
+        if not 0 <= index < len(options):
+            raise DecisionError("no such option")
+        picked = options[index]
+    if not store.decide_approval(approval_id, status, note=note, via=via, choice=picked):
         raise DecisionError("approval already settled")
     approval = store.get_approval(approval_id)
     logger.info(f"[Task] Approval #{approval_id} {status} via {via}")
@@ -98,7 +117,10 @@ def _decision_display(approval: dict, approve: bool, note: str) -> str:
     """How a decision reads in the task's transcript. The console recognises
     these lines by their opening words and number, so keep that shape."""
     aid, label = approval["id"], approval.get("label") or ""
-    if approve:
+    choice = approval.get("choice") or ""
+    if approve and choice:
+        text = i18n.t(f"已通过 #{aid}：{label} · 选择「{choice}」", f"Approved #{aid}: {label} · chose \"{choice}\"")
+    elif approve:
         text = i18n.t(f"已通过 #{aid}：{label}", f"Approved #{aid}: {label}")
     else:
         text = i18n.t(f"已驳回 #{aid}：{label}", f"Rejected #{aid}: {label}")

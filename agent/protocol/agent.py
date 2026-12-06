@@ -53,6 +53,7 @@ _MODEL_SPECS = {
     # Qwen: only 3.8-flash ships a 1M window; keep others conservative.
     "qwen": {"prefix": "qwen3.8-flash", "window": 1000000, "max_output": None,
              "fallback_window": 128000},
+    "minimax-m4": {"window": 1000000, "max_output": 262144},
     # MiniMax-M3.1-Flash: 1M context, 512K max output.
     "minimax": {"prefix": "minimax-m3.1-flash", "window": 1000000, "max_output": 524288,
                 "fallback_window": 128000},
@@ -155,6 +156,10 @@ class Agent:
         # "follow the global setting", resolved at check time so a change to the
         # global default reaches sessions that never picked a mode themselves.
         self.permission_mode = None
+        # Names of the only tools this agent may be given, or None for no limit.
+        # Tools added while it runs (MCP servers that finish loading, newly
+        # enabled plugins) are filtered by it too.
+        self.tool_allowlist = None
         self.enable_skills = enable_skills  # Skills enabled flag
         self.runtime_info = runtime_info  # Runtime info for dynamic time update
         self.skip_context_files = skip_context_files

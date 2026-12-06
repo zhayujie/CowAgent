@@ -1,28 +1,27 @@
-import {faCamera, faChevronDown} from '@fortawesome/free-solid-svg-icons';
+import {faCamera, faChevronDown, faFile} from '@fortawesome/free-solid-svg-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useEffect, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {createAgent, uploadAgentAvatar} from '../api/cowApi';
+import {AgentAvatar} from '../components/AgentAvatar';
 import {Icon} from '../components/Icon';
 import {ActionButton, ChoiceSheet, ConfirmSheet} from '../components/settings';
 import {showToast, ToastHost} from '../components/Toast';
 import {PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
-import {pickAvatar} from '../media/picker';
 import type {PickedFile} from '../media/types';
 import type {RootStackParamList} from '../navigation/types';
 import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
+import {pickAgentAvatar} from '../utils/agentAvatar';
 import {newAgentId} from '../utils/agentId';
 import {AvoidKeyboard} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'AgentCreate'>;
 
-const AVATAR_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 /** Agent ids are slugs, so a leading colon can never collide with one. */
 const NO_CLONE = ':none';
 
@@ -31,12 +30,14 @@ export function AgentCreateScreen({navigation}: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const roster = useAgentStore(s => s.roster);
+  const defaultId = useAgentStore(s => s.defaultId);
   const load = useAgentStore(s => s.load);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [cloneFrom, setCloneFrom] = useState('');
   const [clonePicker, setClonePicker] = useState(false);
   const [avatar, setAvatar] = useState<PickedFile | null>(null);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
@@ -58,22 +59,17 @@ export function AgentCreateScreen({navigation}: Props) {
   );
 
   const chooseAvatar = async () => {
-    let file: PickedFile | null;
+    // Android copies and scales the photo after the picker closes, which takes a moment.
+    setPicking(true);
     try {
-      file = await pickAvatar();
+      const file = await pickAgentAvatar();
+      if (file) {
+        setAvatar(file);
+      }
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e));
-      return;
-    }
-    if (!file) {
-      return;
-    }
-    if (!AVATAR_EXTS.includes(file.name.split('.').pop()?.toLowerCase() ?? '')) {
-      showToast(tr('agent_avatar_unsupported'));
-    } else if ((file.size ?? 0) > AVATAR_MAX_BYTES) {
-      showToast(tr('agent_avatar_too_large'));
-    } else {
-      setAvatar(file);
+    } finally {
+      setPicking(false);
     }
   };
 
@@ -137,12 +133,33 @@ export function AgentCreateScreen({navigation}: Props) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={tr('agent_create_avatar')}
+                accessibilityState={{busy: picking}}
+                disabled={picking}
                 onPress={chooseAvatar}
-                style={({pressed}) => [styles.avatar, !avatar && styles.avatarEmpty, pressed && styles.pressed]}>
+                style={({pressed}) => [styles.avatar, pressed && styles.pressed]}>
+                {/* Android may not draw an image mounted while its clipping parent restyles,
+                    so the frame stays fixed and the image rounds itself. */}
                 {avatar ? (
-                  <Image source={{uri: avatar.uri}} style={styles.avatarImage} />
+                  <Image
+                    key={avatar.uri}
+                    source={{uri: avatar.uri}}
+                    style={styles.avatarImage}
+                    resizeMethod="resize"
+                    fadeDuration={0}
+                  />
                 ) : (
-                  <Icon icon={faCamera} size={18} color={t.t3} />
+                  <View style={styles.avatarEmpty} />
+                )}
+                {picking ? (
+                  <View style={styles.avatarCenter}>
+                    <ActivityIndicator size="small" color={avatar ? '#FFFFFF' : t.t3} />
+                  </View>
+                ) : (
+                  !avatar && (
+                    <View style={styles.avatarCenter}>
+                      <Icon icon={faCamera} size={18} color={t.t3} />
+                    </View>
+                  )
                 )}
               </Pressable>
               <View style={styles.flex}>
@@ -166,6 +183,9 @@ export function AgentCreateScreen({navigation}: Props) {
                   accessibilityLabel={tr('agent_clone_from')}
                   onPress={() => setClonePicker(true)}
                   style={({pressed}) => [styles.field, styles.select, pressed && styles.pressed]}>
+                  {cloneSource && (
+                    <AgentAvatar agent={cloneSource} isDefault={cloneSource.id === defaultId} size={22} />
+                  )}
                   <Text style={styles.selectValue} numberOfLines={1}>
                     {cloneSource ? cloneSource.name || cloneSource.id : tr('agent_clone_none')}
                   </Text>
@@ -184,8 +204,13 @@ export function AgentCreateScreen({navigation}: Props) {
         visible={clonePicker}
         title={tr('agent_clone_from')}
         options={[
-          {key: NO_CLONE, label: tr('agent_clone_none'), desc: tr('agent_clone_none_hint')},
-          ...roster.map(a => ({key: a.id, label: a.name || a.id, desc: a.description || undefined})),
+          {key: NO_CLONE, label: tr('agent_clone_none'), desc: tr('agent_clone_none_hint'), icon: faFile},
+          ...roster.map(a => ({
+            key: a.id,
+            label: a.name || a.id,
+            desc: a.description || undefined,
+            leading: <AgentAvatar agent={a} isDefault={a.id === defaultId} size={34} />,
+          })),
         ]}
         selected={cloneFrom || NO_CLONE}
         onSelect={key => {
@@ -220,17 +245,22 @@ const useStyles = makeStyles(t => ({
   flex: {flex: 1},
   body: {paddingHorizontal: 18},
   avatarRow: {flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 12},
-  avatar: {
+  avatar: {width: AVATAR_SIZE, height: AVATAR_SIZE},
+  avatarEmpty: {
     width: AVATAR_SIZE,
     height: AVATAR_SIZE,
     borderRadius: AVATAR_SIZE / 2,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: t.line2,
     backgroundColor: t.bg1,
   },
-  avatarEmpty: {borderWidth: 1, borderStyle: 'dashed', borderColor: t.line2},
-  avatarImage: {width: AVATAR_SIZE, height: AVATAR_SIZE},
+  avatarImage: {width: AVATAR_SIZE, height: AVATAR_SIZE, borderRadius: AVATAR_SIZE / 2, backgroundColor: t.bg1},
+  avatarCenter: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   avatarTitle: {fontSize: 14, fontWeight: '500', color: t.t2},
   pressed: {opacity: 0.7},
   label: {fontSize: 12, color: t.t3, marginTop: 18, marginBottom: 7},

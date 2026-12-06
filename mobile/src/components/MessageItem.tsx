@@ -73,9 +73,15 @@ function MessageItemImpl({
   onOpenContext,
   onRetry,
   onEdit,
+  meta,
+  badge,
 }: {
   message: ChatMessage;
   labelled?: boolean;
+  /** After the speaker's name, e.g. a task's round and time; implies `labelled`. */
+  meta?: string;
+  /** A marked word after the meta, e.g. that this reply is the task's result. */
+  badge?: string;
   /** The bottom row of the conversation. */
   newest?: boolean;
   /** Opens the conversation's context usage, from a reply's token count. */
@@ -91,7 +97,9 @@ function MessageItemImpl({
   return (
     <AssistantTurn
       message={message}
-      labelled={!!labelled || !!message.peer}
+      labelled={!!labelled || !!message.peer || !!meta}
+      meta={meta}
+      badge={badge}
       newest={!!newest}
       onOpenContext={onOpenContext}
       onRetry={onRetry}
@@ -263,12 +271,16 @@ function useSpeaker(speaker?: Speaker) {
 function AssistantTurn({
   message,
   labelled,
+  meta,
+  badge,
   newest,
   onOpenContext,
   onRetry,
 }: {
   message: ChatMessage;
   labelled: boolean;
+  meta?: string;
+  badge?: string;
   newest: boolean;
   onOpenContext?: () => void;
   onRetry?: (message: ChatMessage) => void;
@@ -328,6 +340,8 @@ function AssistantTurn({
           {labelled && (
             <Text style={styles.speakerName} numberOfLines={1}>
               {speaker.name}
+              {!!meta && <Text style={styles.speakerMeta}>{`  ${meta}`}</Text>}
+              {!!badge && <Text style={styles.speakerBadge}>{`  ${badge}`}</Text>}
             </Text>
           )}
           <View style={styles.bubble}>
@@ -906,6 +920,8 @@ const useStyles = makeStyles(t => {
       fontWeight: '500',
       color: t.t3,
     },
+    speakerMeta: {fontWeight: '400', color: t.t4, fontVariant: ['tabular-nums']},
+    speakerBadge: {fontWeight: '600', color: t.accent},
     bubble: {
       paddingHorizontal: BUBBLE_PADDING,
       paddingVertical: 11,

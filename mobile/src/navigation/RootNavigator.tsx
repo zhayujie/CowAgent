@@ -11,7 +11,12 @@ import {AgentDetailScreen} from '../screens/AgentDetailScreen';
 import {AgentFileScreen} from '../screens/AgentFileScreen';
 import {AgentSkillsScreen} from '../screens/AgentSkillsScreen';
 import {AgentsScreen} from '../screens/AgentsScreen';
+import {ApprovalScreen} from '../screens/ApprovalScreen';
 import {ArtifactsScreen} from '../screens/ArtifactsScreen';
+import {BoardHistoryScreen} from '../screens/BoardHistoryScreen';
+import {BoardTaskCreateScreen} from '../screens/BoardTaskCreateScreen';
+import {BoardTaskInfoScreen} from '../screens/BoardTaskInfoScreen';
+import {BoardTaskScreen} from '../screens/BoardTaskScreen';
 import {CapabilityScreen} from '../screens/CapabilityScreen';
 import {ChannelScreen} from '../screens/ChannelScreen';
 import {ChannelsScreen} from '../screens/ChannelsScreen';
@@ -21,6 +26,7 @@ import {ExternalApiScreen} from '../screens/ExternalApiScreen';
 import {FilePreviewScreen} from '../screens/FilePreviewScreen';
 import {GuestShareEditScreen} from '../screens/GuestShareEditScreen';
 import {GuestSharesScreen} from '../screens/GuestSharesScreen';
+import {InboxScreen} from '../screens/InboxScreen';
 import {KnowledgeDocScreen} from '../screens/KnowledgeDocScreen';
 import {KnowledgeScreen} from '../screens/KnowledgeScreen';
 import {LoginScreen} from '../screens/LoginScreen';
@@ -167,6 +173,12 @@ export function RootNavigator() {
                 <Stack.Screen name="TaskEdit" component={TaskEditScreen} />
                 <Stack.Screen name="TaskRuns" component={TaskRunsScreen} />
                 <Stack.Screen name="TaskRun" component={TaskRunScreen} />
+                <Stack.Screen name="BoardTask" component={BoardTaskScreen} />
+                <Stack.Screen name="BoardTaskInfo" component={BoardTaskInfoScreen} />
+                <Stack.Screen name="BoardTaskCreate" component={BoardTaskCreateScreen} />
+                <Stack.Screen name="BoardHistory" component={BoardHistoryScreen} />
+                <Stack.Screen name="Inbox" component={InboxScreen} />
+                <Stack.Screen name="Approval" component={ApprovalScreen} />
                 <Stack.Screen name="Channels" component={ChannelsScreen} />
                 <Stack.Screen name="Channel" component={ChannelScreen} />
                 <Stack.Screen name="Settings" component={SettingsScreen} />

@@ -12,6 +12,8 @@ import socket
 import struct
 import threading
 
+import pytest
+
 from voice.xunfei import xunfei_tts as xtts
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -46,8 +48,10 @@ def _send_frame(conn, opcode, payload):
 class _OneFrameServer:
     """Shakes hands, answers the text request with one final audio frame."""
 
-    def __init__(self, audio):
+    def __init__(self, audio, code=0, message="success"):
         self._audio = audio
+        self._code = code
+        self._message = message
         self._socket = socket.socket()
         self._socket.bind(("127.0.0.1", 0))
         self._socket.listen(1)
@@ -70,7 +74,7 @@ class _OneFrameServer:
         ).encode())
         _recv_frame(conn)  # the text request
         _send_frame(conn, 0x1, json.dumps({
-            "code": 0, "sid": "s", "message": "success",
+            "code": self._code, "sid": "s", "message": self._message,
             "data": {"audio": base64.b64encode(self._audio).decode(), "status": 2},
         }).encode())
         opcode, payload = _recv_frame(conn)
@@ -87,3 +91,31 @@ def test_completed_stream_returns_the_audio_file(tmp_path, monkeypatch):
     assert xtts.xunfei_tts("app", "key", "secret", {}, "hello", out_path) == out_path
     with open(out_path, "rb") as f:
         assert f.read() == b"ID3fake-mp3"
+
+
+def test_normal_close_before_final_frame_raises(tmp_path, monkeypatch):
+    class PartialStream:
+        def __init__(self, url, on_message, on_error, on_close):
+            self.on_message = on_message
+            self.on_close = on_close
+
+        def run_forever(self, **kwargs):
+            self.on_message(self, json.dumps({
+                "code": 0, "sid": "s",
+                "data": {"audio": base64.b64encode(b"partial").decode(), "status": 1},
+            }))
+            self.on_close(self, 1000, "")
+
+    monkeypatch.setattr(xtts.websocket, "WebSocketApp", PartialStream)
+    out_path = str(tmp_path / "reply.mp3")
+
+    with pytest.raises(RuntimeError, match="closed before the final audio frame"):
+        xtts.xunfei_tts("app", "key", "secret", {}, "hello", out_path)
+
+
+def test_last_frame_with_an_error_code_is_a_failure(tmp_path, monkeypatch):
+    server = _OneFrameServer(b"", code=10005, message="invalid parameter")
+    monkeypatch.setattr(xtts.Ws_Param, "create_url", lambda self: f"ws://127.0.0.1:{server.port}/tts")
+
+    with pytest.raises(RuntimeError, match="closed before the final audio frame"):
+        xtts.xunfei_tts("app", "key", "secret", {}, "hello", str(tmp_path / "reply.mp3"))

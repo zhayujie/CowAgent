@@ -150,6 +150,25 @@ def test_an_interval_shows_only_slots_ahead():
     assert [it["status"] for it in result["items"]] == ["scheduled"] * 5  # 14, 16, 18, 20, 22
 
 
+def test_interval_run_stays_on_its_actual_day_near_the_next_slot():
+    started = _ts(2026, 11, 23, 23, 59, 10)
+    next_run = _ts(2026, 11, 24, 0, 1, 10)
+    task = _schedule("every2m", schedule={"type": "interval", "seconds": 120},
+                     next_run_at=datetime.fromtimestamp(next_run).isoformat())
+    runs = [{"run_id": "r1", "task_id": "every2m", "status": "done", "started_at": started}]
+
+    result = build_calendar([task], executions_from_runs(runs, set()), BOUNDS[:3], BOUNDS[1])
+
+    (run,) = result["items"]
+    assert (run["at"], run["day"], run["status"], run["run"]["run_id"]) == (
+        started, 0, "done", "r1",
+    )
+    (upcoming,) = result["summaries"]
+    assert upcoming["day"] == 1
+    assert upcoming["first_at"] == next_run
+    assert upcoming["counts"] == {"scheduled": 720}
+
+
 def test_the_board_lists_schedule_runs_overlapping_a_range(tmp_path):
     board = st.TaskStore(str(tmp_path / "tasks.db"))
     with patch("agent.task.store.time.time", return_value=1000.0):
@@ -180,13 +199,9 @@ def test_runs_only_point_at_board_tasks_that_still_exist(tmp_path):
     gone = board.create_task("gone", "p", source=st.SOURCE_SCHEDULE)
     board.delete_task(gone["id"])
     runs = [{"background_task_id": kept["id"]}, {"background_task_id": gone["id"]}, {"background_task_id": None}]
-    with patch.object(st, "_store", board), patch("agent.task.settings.is_enabled", return_value=True):
+    with patch.object(st, "_store", board):
         _mark_board_tasks(runs)
     assert [r["background_task_exists"] for r in runs] == [True, False, False]
-
-    with patch.object(st, "_store", board), patch("agent.task.settings.is_enabled", return_value=False):
-        _mark_board_tasks(runs)
-    assert [r["background_task_exists"] for r in runs] == [False, False, False]
 
 
 def _execution(sid, at, status="done"):

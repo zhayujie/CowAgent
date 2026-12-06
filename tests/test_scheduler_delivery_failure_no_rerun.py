@@ -64,6 +64,9 @@ def scheduler(tmp_path, monkeypatch):
     monkeypatch.setattr(integration, "_is_channel_ready", lambda *a, **k: True)
     monkeypatch.setattr(integration, "_remember_delivered_output", lambda *a, **k: None)
     monkeypatch.setattr(integration, "_DELIVERY_RETRY_DELAYS", (0, 0), raising=False)
+    # The scheduler's own path, which an agent task falls back to when the
+    # task board does not take it.
+    monkeypatch.setattr("agent.task.runner.handoff_scheduled_task", lambda *a, **k: False)
     try:
         yield
     finally:

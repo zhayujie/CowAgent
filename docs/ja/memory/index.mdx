@@ -63,3 +63,4 @@ Web コンソールの記憶管理ページで、記憶ファイルと夢日記�
 | `rerank_provider` | 記憶検索のリランクサービス。空の場合は無効、`local` はローカルのクロスエンコーダー（`pip install sentence-transformers` が必要） | `""` |
 | `rerank_model` | リランクモデル。空の場合はデフォルトモデルを使用 | `BAAI/bge-reranker-base` |
 | `memory.hit_boost` | よく検索される記憶の順位を少し上げる（1 週間ほど使われないと元に戻る）。オフなら順位は変わらず、検索時の書き込みもなし | `false` |
+| `memory.snippet_max_chars` | 検索結果 1 件ごとに Agent へ返す文字数。大きくすると各結果の文脈が増え、トークン消費も増える | `500` |

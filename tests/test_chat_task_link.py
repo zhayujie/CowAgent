@@ -45,21 +45,10 @@ def test_only_a_scheduled_reply_whose_task_exists_gets_a_link(tmp_path):
     convs = _chat(tmp_path)
     tasks = _tasks(tmp_path)
     messages = convs.load_history_page("s1")["messages"]
-    with patch.object(st, "_store", tasks), patch("agent.task.settings.is_enabled", return_value=True):
+    with patch.object(st, "_store", tasks):
         _link_board_tasks(messages, convs)
     links = {m["content"]: m.get("task_id") for m in messages if m["role"] == "assistant"}
     assert links == {"weekly plan": 7, "old plan": None, "hi": None}
-
-
-def test_no_links_while_background_tasks_are_off(tmp_path):
-    from channel.web.api.sessions import _link_board_tasks
-
-    convs = _chat(tmp_path)
-    messages = convs.load_history_page("s1")["messages"]
-    with patch("agent.task.settings.is_enabled", return_value=False), \
-            patch.object(st, "get_task_store", side_effect=AssertionError("store opened")):
-        _link_board_tasks(messages, convs)
-    assert not any("task_id" in m for m in messages)
 
 
 def _task_steps():
@@ -79,18 +68,8 @@ def test_a_task_started_in_chat_gets_its_link_back_in_history(tmp_path):
 
     tasks = _tasks(tmp_path)
     messages = _task_steps()
-    with patch.object(st, "_store", tasks), patch("agent.task.settings.is_enabled", return_value=True), \
+    with patch.object(st, "_store", tasks), \
             patch("common.i18n.t", side_effect=lambda zh, en: en):
         _add_task_displays(messages)
     displays = [s.get("display") for s in messages[0]["steps"]]
     assert displays == ["Running in the background: [#3 t](#task-3)", None, None, None]
-
-
-def test_no_task_links_in_history_while_background_tasks_are_off():
-    from channel.web.api.sessions import _add_task_displays
-
-    messages = _task_steps()
-    with patch("agent.task.settings.is_enabled", return_value=False), \
-            patch.object(st, "get_task_store", side_effect=AssertionError("store opened")):
-        _add_task_displays(messages)
-    assert not any(s.get("display") for s in messages[0]["steps"])

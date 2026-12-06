@@ -39,7 +39,10 @@ class SchedulerTool(BaseTool):
         "使用方法：\n"
         "- 创建：action='create', name='任务名', message/ai_task='内容', schedule_type='once/interval/cron', schedule_value='...'\n"
         "- 查询：action='list' / action='get', task_id='任务ID'\n"
+        "- 修改：action='update', task_id='任务ID'，只传要改的字段（name / ai_task 或 message / schedule_type+schedule_value）\n"
         "- 管理：action='delete/enable/disable', task_id='任务ID'\n\n"
+        "每次执行都从空白上下文开始，看不到创建它的对话，也看不到之前的执行。"
+        "用户要求以后的执行按新要求来时，用 update 改任务本身，不要只在对话里答应。\n\n"
         "调度类型：\n"
         "- once: 一次性任务，支持相对时间(+5s,+10m,+1h,+1d)或ISO时间\n"
         "- interval: 固定间隔(秒)，如3600表示每小时\n"
@@ -53,16 +56,16 @@ class SchedulerTool(BaseTool):
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "list", "list_recipients", "get", "delete", "enable", "disable"],
-                "description": "操作类型: create(创建), list(列表), get(查询), delete(删除), enable(启用), disable(禁用)"
+                "enum": ["create", "list", "list_recipients", "get", "update", "delete", "enable", "disable"],
+                "description": "操作类型: create(创建), list(列表), get(查询), update(修改), delete(删除), enable(启用), disable(禁用)"
             },
             "task_id": {
                 "type": "string",
-                "description": "任务ID (用于 get/delete/enable/disable 操作)"
+                "description": "任务ID (用于 get/update/delete/enable/disable 操作)"
             },
             "name": {
                 "type": "string",
-                "description": "任务名称 (用于 create 操作)"
+                "description": "任务名称 (用于 create/update 操作)"
             },
             "message": {
                 "type": "string",
@@ -73,12 +76,13 @@ class SchedulerTool(BaseTool):
                 "description": (
                     "任务描述 (与message二选一)，描述到点时需要 Agent 执行的任务，例如执行什么操作、交付什么内容，"
                     "无需重复声明调度时间（由 schedule 决定）。"
+                    "执行时看不到当前对话和之前的执行，描述需自包含，写清执行所需的信息和用户提过的要求。"
                 )
             },
             "schedule_type": {
                 "type": "string",
                 "enum": ["cron", "interval", "once"],
-                "description": "调度类型 (用于 create 操作): cron(cron表达式), interval(固定间隔秒数), once(一次性)"
+                "description": "调度类型 (用于 create/update 操作): cron(cron表达式), interval(固定间隔秒数), once(一次性)"
             },
             "schedule_value": {
                 "type": "string",
@@ -146,6 +150,8 @@ class SchedulerTool(BaseTool):
                 result = self._list_recipients(**kwargs)
             elif action == "get":
                 result = self._get_task(**kwargs)
+            elif action == "update":
+                result = self._update_task(**kwargs)
             elif action == "delete":
                 result = self._delete_task(**kwargs)
             elif action == "enable":
@@ -427,6 +433,10 @@ class SchedulerTool(BaseTool):
         next_run_str = display_local(next_run, zone).strftime('%Y-%m-%d %H:%M:%S') if next_run else "未知"
         last_run = task.get("last_run_at")
         last_run_str = display_local(last_run, zone).strftime('%Y-%m-%d %H:%M:%S') if last_run else "从未执行"
+        if action.get("type") == "agent_task":
+            content_line = f"AI任务: {action.get('task_description')}"
+        else:
+            content_line = f"消息: {action.get('content')}"
         
         return (
             f"📋 任务详情\n\n"
@@ -435,11 +445,95 @@ class SchedulerTool(BaseTool):
             f"状态: {status}\n"
             f"调度: {schedule_desc}\n"
             f"接收者: {action.get('receiver_name', action.get('receiver'))}\n"
-            f"消息: {action.get('content')}\n"
+            f"{content_line}\n"
             f"下次执行: {next_run_str}\n"
             f"上次执行: {last_run_str}\n"
             f"创建时间: {display_local(task['created_at']).strftime('%Y-%m-%d %H:%M:%S')}"
         )
+
+    def _update_task(self, **kwargs) -> str:
+        """Change what a task does or when it runs; where it delivers stays."""
+        task_id = kwargs.get("task_id")
+        if not task_id:
+            return _SchedulerError("错误: 缺少任务ID (task_id)")
+
+        task, error = self._owned_task(task_id)
+        if error:
+            return error
+        if kwargs.get("channel_type") or kwargs.get("receiver") or kwargs.get("instance_id"):
+            return _SchedulerError("错误: update 不能修改接收者，请删除后重新创建任务")
+
+        action = dict(task.get("action") or {})
+        updates = {}
+        name = (kwargs.get("name") or "").strip()
+        if name:
+            updates["name"] = name
+
+        message = kwargs.get("message")
+        ai_task = kwargs.get("ai_task")
+        if message and ai_task:
+            return _SchedulerError("错误: message 和 ai_task 只能提供其中一个")
+        if ai_task:
+            if action.get("type") != "agent_task":
+                return _SchedulerError("错误: 该任务发送固定消息，请用 message 修改内容")
+            action["task_description"] = ai_task
+            if self.current_context is not None:
+                # New instructions may not run with more than the conversation giving them.
+                from agent.permission import MODES, normalize_mode
+
+                mode = self._creator_permission_mode(self.current_context)
+                recorded = action.get("permission_mode")
+                if recorded:
+                    mode = min(normalize_mode(recorded, mode), mode, key=MODES.index)
+                action["permission_mode"] = mode
+        elif message:
+            if action.get("type") != "send_message":
+                return _SchedulerError("错误: 该任务是 AI 任务，请用 ai_task 修改内容")
+            action["content"] = message
+        if kwargs.get("silent") is not None and action.get("type") == "agent_task":
+            if kwargs.get("silent"):
+                action["silent"] = True
+            else:
+                action.pop("silent", None)
+        if action != (task.get("action") or {}):
+            updates["action"] = action
+
+        schedule_type = kwargs.get("schedule_type")
+        schedule_value = kwargs.get("schedule_value")
+        if schedule_type or schedule_value:
+            if not (schedule_type and schedule_value):
+                return _SchedulerError("错误: schedule_type 和 schedule_value 需要一起提供")
+            old_schedule = task.get("schedule") if isinstance(task.get("schedule"), dict) else {}
+            timezone_name = kwargs.get("timezone") or old_schedule.get("timezone")
+            schedule = self._parse_schedule(schedule_type, schedule_value, timezone_name)
+            if not schedule:
+                return _SchedulerError(f"错误: 无效的调度配置 - type: {schedule_type}, value: {schedule_value}")
+            merged = dict(task, schedule=schedule)
+            next_run = self._calculate_next_run(merged)
+            if not next_run or (
+                schedule.get("type") == "once"
+                and next_run <= scheduled_reference_time(merged, datetime.now())
+            ):
+                return _SchedulerError("错误: 新的调度时间无效或已过去，请换一个将来的时间")
+            updates["schedule"] = schedule
+            updates["next_run_at"] = next_run.isoformat()
+
+        if not updates:
+            return _SchedulerError("错误: 没有要修改的内容")
+        self.task_store.update_task(task_id, updates)
+
+        changed = []
+        if "name" in updates:
+            changed.append(f"📝 名称: {name}")
+        if "schedule" in updates:
+            changed.append(f"⏰ 调度: {self._format_schedule_description(updates['schedule'])}")
+        if ai_task:
+            changed.append(f"🤖 AI任务: {ai_task}")
+        elif message:
+            changed.append(f"💬 固定消息: {message}")
+        if "action" in updates and kwargs.get("silent") is not None and action.get("type") == "agent_task":
+            changed.append("🔇 静默模式: 开" if action.get("silent") else "🔔 静默模式: 关")
+        return f"✅ 任务 '{updates.get('name') or task['name']}' ({task_id}) 已修改\n\n" + "\n".join(changed)
     
     def _delete_task(self, **kwargs) -> str:
         """Delete a task"""

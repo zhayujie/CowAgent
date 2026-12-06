@@ -65,6 +65,15 @@ class TestWebFetchSSRF(unittest.TestCase):
     def setUp(self):
         self._prev_ssrf_env = os.environ.get("WEB_SECURITY_SSRF_PROTECTION")
         os.environ["WEB_SECURITY_SSRF_PROTECTION"] = "true"
+        # Without a proxy, a vetted hop goes through a pinned Session rather
+        # than requests.get; pinning itself is covered by
+        # test_url_safety_dns_pinning, so send every hop to the stubbed get.
+        import requests
+        from agent.tools.utils import url_safety
+        unpinned = patch.object(url_safety, "_get",
+                                lambda url, addresses, **kw: requests.get(url, **kw))
+        unpinned.start()
+        self.addCleanup(unpinned.stop)
         from agent.tools.web_fetch.web_fetch import WebFetch
         self.tool = WebFetch()
 

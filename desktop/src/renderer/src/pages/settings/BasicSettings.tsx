@@ -10,6 +10,7 @@ import { useSessionSettingsStore } from '../../store/sessionSettingsStore'
 import { Card, Field, Dropdown, Toggle, TextInput, SaveRow, MASK_RE } from './primitives'
 import { PERMISSION_META, PERMISSION_MODE_ORDER, asPermissionMode } from '../../lib/permission'
 import { passwordStrength, type PasswordStrength } from '../../lib/passwordStrength'
+import { CONFIG_FIELD_MAX_STEPS, CONFIG_FIELD_MAX_TOKENS, FOCUS_FIELD_KEY } from '../../lib/configFocus'
 
 const PW_STRENGTH_COLOR: Record<PasswordStrength, string> = {
   short: 'text-danger',
@@ -55,22 +56,25 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
 }) => {
   const [config, setConfig] = useState<ConfigData | null>(null)
   const [loading, setLoading] = useState(true)
-  // When arriving from the context pie's "Config" action, scroll to and briefly
-  // highlight the max-context-tokens field (signal set in sessionStorage).
-  // Fields only exist once the config has loaded, so wait for that.
-  const [highlightBudget, setHighlightBudget] = useState(false)
+  // When arriving from a "Config" action elsewhere (the context pie, a task
+  // that hit its step limit), scroll to and briefly highlight the field it
+  // names (see focusConfigField). Fields only exist once the config has
+  // loaded, so wait for that.
+  const [highlightField, setHighlightField] = useState('')
   useEffect(() => {
-    if (loading || sessionStorage.getItem('cow_focus_max_tokens') !== '1') return
-    sessionStorage.removeItem('cow_focus_max_tokens')
-    const el = document.getElementById('cfg-max-tokens')
+    const id = sessionStorage.getItem(FOCUS_FIELD_KEY)
+    if (loading || !id) return
+    sessionStorage.removeItem(FOCUS_FIELD_KEY)
+    const el = document.getElementById(id)
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' })
       ;(el as HTMLInputElement).focus?.({ preventScroll: true })
     }
-    setHighlightBudget(true)
-    const timer = setTimeout(() => setHighlightBudget(false), 2000)
+    setHighlightField(id)
+    const timer = setTimeout(() => setHighlightField(''), 2000)
     return () => clearTimeout(timer)
   }, [loading])
+  const highlightRing = (id: string) => (highlightField === id ? 'ring-2 ring-accent/50 border-accent' : '')
 
   useEffect(() => {
     if (loading || !focusPassword) return
@@ -157,9 +161,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const [password, setPassword] = useState('')
   const [pwDirty, setPwDirty] = useState(false)
   const [pwVisible, setPwVisible] = useState(false)
-  const [pwStatus, setPwStatus] = useState('')
+  const [securityStatus, setSecurityStatus] = useState('')
   const [permissionMode, setPermissionMode] = useState('full-access')
-  const [permStatus, setPermStatus] = useState('')
+  const [savedPermissionMode, setSavedPermissionMode] = useState('full-access')
 
   useEffect(() => {
     apiClient.setBaseUrl(baseUrl)
@@ -213,6 +217,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
       setSubagent(data.subagent_enabled !== false)
       setEvolution(!!data.self_evolution_enabled)
       setPermissionMode(asPermissionMode(data.agent_permission_mode))
+      setSavedPermissionMode(asPermissionMode(data.agent_permission_mode))
       // Prefer the real password (desktop only) so it can be edited in place;
       // fall back to the masked value for browser access.
       setPassword(data.web_password ?? data.web_password_masked ?? '')
@@ -401,35 +406,41 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const hasRealPassword = config?.web_password !== undefined
   const pwStrength = pwDirty && password ? passwordStrength(password) : null
 
-  const savePassword = async () => {
-    if (!pwDirty) return
-    if (!hasRealPassword && MASK_RE.test(password)) return
-    if (pwStrength === 'short') {
-      setPwStatus(t('config_password_short'))
-      setTimeout(() => setPwStatus(''), 3000)
+  // Saves the default permission and the access password, whichever changed.
+  const saveSecurity = async () => {
+    const updates: Record<string, string> = {}
+    const permChanged = permissionMode !== savedPermissionMode
+    if (permChanged) updates.agent_permission_mode = permissionMode
+    const pwChanged = pwDirty && (hasRealPassword || !MASK_RE.test(password))
+    if (pwChanged) {
+      if (pwStrength === 'short') {
+        setSecurityStatus(t('config_password_short'))
+        setTimeout(() => setSecurityStatus(''), 3000)
+        return
+      }
+      updates.web_password = password
+    }
+    if (!Object.keys(updates).length) {
+      setSecurityStatus(t('config_saved'))
+      setTimeout(() => setSecurityStatus(''), 2000)
       return
     }
     try {
-      await apiClient.updateConfig({ web_password: password })
-      setPwStatus(password ? t('config_password_saved') : t('config_password_cleared'))
-      setPwDirty(false)
+      await apiClient.updateConfig(updates)
+      if (permChanged) {
+        setSavedPermissionMode(permissionMode)
+        // Sessions that never pinned their own follow the default.
+        const sid = useSessionStore.getState().activeId
+        if (sid) useSessionSettingsStore.getState().refresh(sid)
+      }
+      if (pwChanged) setPwDirty(false)
+      setSecurityStatus(
+        !pwChanged ? t('config_saved') : password ? t('config_password_saved') : t('config_password_cleared')
+      )
     } catch {
-      setPwStatus(t('config_save_error'))
+      setSecurityStatus(t('config_save_error'))
     }
-    setTimeout(() => setPwStatus(''), 3000)
-  }
-
-  const savePermission = async (mode: string) => {
-    setPermissionMode(mode)
-    try {
-      await apiClient.updateConfig({ agent_permission_mode: mode })
-      setPermStatus(t('config_saved'))
-      const sid = useSessionStore.getState().activeId
-      if (sid) useSessionSettingsStore.getState().refresh(sid)
-    } catch {
-      setPermStatus(t('config_save_error'))
-    }
-    setTimeout(() => setPermStatus(''), 2000)
+    setTimeout(() => setSecurityStatus(''), 3000)
   }
 
   const changeLanguage = async (lang: Lang) => {
@@ -603,11 +614,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
         <div className="space-y-4">
           <Field label={t('config_max_tokens')} hint={t('config_max_tokens_hint')}>
             <TextInput
-              id="cfg-max-tokens"
+              id={CONFIG_FIELD_MAX_TOKENS}
               type="number"
-              className={`font-mono transition-shadow ${
-                highlightBudget ? 'ring-2 ring-accent/50 border-accent' : ''
-              }`}
+              className={`font-mono transition-shadow ${highlightRing(CONFIG_FIELD_MAX_TOKENS)}`}
               value={maxTokens}
               onChange={(e) => setMaxTokens(digitsOnly(e.target.value))}
             />
@@ -622,8 +631,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
           </Field>
           <Field label={t('config_max_steps')} hint={t('config_max_steps_hint')}>
             <TextInput
+              id={CONFIG_FIELD_MAX_STEPS}
               type="number"
-              className="font-mono"
+              className={`font-mono transition-shadow ${highlightRing(CONFIG_FIELD_MAX_STEPS)}`}
               value={maxSteps}
               onChange={(e) => setMaxSteps(digitsOnly(e.target.value))}
             />
@@ -675,9 +685,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
                 label: t(PERMISSION_META[m].key),
                 hint: t(PERMISSION_META[m].descKey),
               }))}
-              onChange={savePermission}
+              onChange={setPermissionMode}
             />
-            {permStatus && <p className="text-xs text-accent mt-1">{permStatus}</p>}
           </Field>
           <Field label={t('config_password')} hint={pwStrength ? undefined : t('config_password_hint')}>
             <div className="relative">
@@ -714,7 +723,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
               </p>
             )}
           </Field>
-          <SaveRow status={pwStatus} onSave={savePassword} />
+          <SaveRow status={securityStatus} onSave={saveSecurity} />
         </div>
       </Card>
 

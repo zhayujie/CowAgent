@@ -316,15 +316,18 @@ def _cut_off_message(cause: str, tool_name: Optional[str]) -> str:
     return message
 
 
-def build_tools_schema(tools: list) -> list:
+def build_tools_schema(tools: list, agent=None) -> list:
     """Build the tool definitions handed to the LLM.
 
     Prefer get_json_schema() when it yields real properties (lets tools augment
     schema at runtime), otherwise fall back to the static `tool.params` (MCP
-    tools rely on this).
+    tools rely on this). With ``agent``, each tool is bound to it first, so a
+    tool that describes itself per run sees the run before it is ever called.
     """
     tools_schema = []
     for tool in tools or []:
+        if agent is not None:
+            tool.context = agent
         if tool.name == "bash" and callable(getattr(tool, "refresh_runtime_config", None)):
             tool.refresh_runtime_config()
         input_schema = tool.params
@@ -348,6 +351,11 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
 
     On JSONDecodeError: detect truncation first (skip repair, surface max_tokens hint);
     otherwise try json-repair for escape issues; finally fall back to the raw decoder error.
+
+    Invalid JSON with no finish reason at all is also treated as cut off: the
+    stream ended before the provider's final chunk, so the arguments may stop
+    at any point, including right after a ``}`` inside a string value, which
+    json-repair would close into a complete-looking but truncated call.
     """
     truncated_by_limit = finish_reason in ("length", "max_tokens")
     if not args_str:
@@ -360,8 +368,13 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
     try:
         return json.loads(args_str), None
     except json.JSONDecodeError as e:
-        if truncated_by_limit or not args_str.rstrip().endswith("}"):
-            cause = "the output token limit" if truncated_by_limit else "arguments ending mid-JSON"
+        if truncated_by_limit or not finish_reason or not args_str.rstrip().endswith("}"):
+            if truncated_by_limit:
+                cause = "the output token limit"
+            elif not finish_reason:
+                cause = "the reply ending before the model finished"
+            else:
+                cause = "arguments ending mid-JSON"
             return {}, _cut_off_message(cause, tool_name)
         if _HAS_JSON_REPAIR:
             try:
@@ -1383,6 +1396,7 @@ class AgentStreamExecutor:
                 # Execute tools
                 tool_results = []
                 tool_result_blocks = []
+                loop_suspected = False
 
                 try:
                     already_run = self._run_parallel_calls(tool_calls)
@@ -1533,11 +1547,7 @@ class AgentStreamExecutor:
                                     f"⚠️  Detected potential loop: '{tool_name}' called {recent_success_count} times "
                                     f"with same args. Adding hint to LLM to provide final response."
                                 )
-                                # Add a gentle hint message to guide LLM to respond.
-                                # It is temporary: the next model call sees it and
-                                # then drops it, so it never becomes a user turn in
-                                # the persisted conversation.
-                                self._inject_loop_hint()
+                                loop_suspected = True
                     elif tool_calls:
                         # If we have tool_calls but no tool_result_blocks (unexpected error),
                         # create error results for all tool calls to maintain message integrity
@@ -1561,10 +1571,21 @@ class AgentStreamExecutor:
                     "tool_count": len(tool_calls),
                     "stop_reason": stop_reason
                 })
+                if loop_suspected:
+                    # Only after turn_end: the step stored there must not include
+                    # the hint, which the next model call reads and then drops.
+                    self._inject_loop_hint()
 
             if turn >= self.max_turns and not finished_with_answer:
                 logger.warning(f"⚠️  Reached max decision step limit: {self.max_turns}")
                 self._drain_and_close_steering()
+                # Tells whoever started the run that it stopped short, not finished.
+                run_context = getattr(self.agent, "_current_context", None)
+                if run_context is not None:
+                    try:
+                        run_context["step_limit_reached"] = self.max_turns
+                    except Exception:
+                        pass
                 
                 # Force model to summarize without tool calls
                 logger.info("[Agent] Requesting summary from LLM after reaching max steps...")
@@ -1859,6 +1880,15 @@ class AgentStreamExecutor:
         the recovery paths above already rewrite the history for them.
         """
         model = getattr(self, "model", None)
+        run_context = getattr(getattr(self, "agent", None), "_current_context", None)
+        drop_pin = getattr(model, "drop_session_pin", None)
+        if run_context is not None and run_context.get("is_task") and callable(drop_pin):
+            # A task that picked a model falls back to its Agent's own first.
+            try:
+                if drop_pin():
+                    return True
+            except Exception as e:
+                logger.warning(f"[Agent] could not leave the task's model: {e}")
         use_fallback = getattr(model, "use_fallback", None)
         if not callable(use_fallback):
             return False
@@ -1926,7 +1956,7 @@ class AgentStreamExecutor:
         # has no tools at all, which is what LLMRequest expects.
         tools_schema = None
         if self.tools:
-            tools_schema = build_tools_schema(self._select_tools_for_injection())
+            tools_schema = build_tools_schema(self._select_tools_for_injection(), agent=self.agent)
 
         # Debug: dump the full system prompt and messages sent to the LLM.
         # Gated behind `debug` config to avoid flooding normal logs.

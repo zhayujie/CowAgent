@@ -138,3 +138,18 @@ def test_bots_are_running_chat_bots_with_their_chats(monkeypatch):
     assert [c["receiver"] for c in bot["chats"]] == ["oc_g", "ou_a"]
     assert bot["chats"][0]["name"] == "" and bot["chats"][1]["name"] == "Alice"
     assert [t["receiver"] for t in targets.list_targets()] == ["oc_g", "ou_a"]
+
+
+def test_request_approval_takes_options_and_a_note_hint(store):
+    task = store.create_task("t", "p")
+    tool = _tool_for(task)
+    with patch("config.conf", return_value={"task": {"enabled": True}}), \
+            patch("agent.task.notify.notify_approval_pending"):
+        one = tool.execute({"title": "Q?", "details": "d", "options": ["Only"]})
+        ok = tool.execute({"title": "PR #7?", "details": "d", "note_hint": "  Wording? ",
+                           "options": ["Merge", "Merge", "", "Comment", "Close", "Wait", "Later"]})
+    assert one.status == "error"
+    assert ok.status == "success"
+    appr = store.list_approvals(task_id=task["id"])[0]
+    assert appr["options"] == ["Merge", "Comment", "Close", "Wait"]
+    assert appr["note_hint"] == "Wording?"

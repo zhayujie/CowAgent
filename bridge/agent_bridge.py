@@ -5,6 +5,7 @@ Agent Bridge - Integrates Agent system with existing COW bridge
 import os
 import re
 import threading
+import time
 import uuid
 from typing import Dict, Iterator, Optional, List, Tuple
 
@@ -26,6 +27,14 @@ from common.log import logger
 from common.utils import expand_path
 from config import conf
 from models.openai_compatible_bot import OpenAICompatibleBot
+
+# Session runtimes unused for this long are evicted (``agent_session_idle_hours``).
+# Off by default: a rebuilt runtime restores only part of the earlier context.
+DEFAULT_SESSION_IDLE_HOURS = 0
+# The idle sweep runs on the request path at most this often.
+_RUNTIME_SWEEP_INTERVAL_SECONDS = 300
+# Slack added to the self-evolution idle window: its trigger scans once a minute.
+_EVOLUTION_SCAN_MARGIN_SECONDS = 120
 
 
 def add_openai_compatible_support(bot_instance):
@@ -316,6 +325,18 @@ class AgentLLMModel(LLMModel):
         self._bot_model = None
         self._bot_type = None
 
+    def drop_session_pin(self) -> bool:
+        """Leave the session's pinned model for the rest of this run and
+        answer on the one the conversation would use without it. The pin is
+        applied again when the next run fetches the agent. False when nothing
+        is pinned or a fallback link already took over."""
+        if not self._session_model or self._fallback_model:
+            return False
+        logger.warning(f"[AgentLLMModel] pinned model {self._session_model} failed; "
+                       "using the Agent's own model for the rest of this run")
+        self.set_session_override(None, None)
+        return True
+
     def catalog_model_meta(self) -> dict:
         """Model-catalog metadata for the effective provider+model, or {}.
 
@@ -584,6 +605,20 @@ class AgentLLMModel(LLMModel):
         return chunk
 
 
+def excluded_tools_for(context) -> set:
+    """Tools a run may not use. Background runs must not schedule more
+    background work, and only a task's own run has a task to pause for
+    approval or to split (the task tool allows nothing but splitting there)."""
+    excluded = set()
+    if context and (context.get("is_scheduled_task") or context.get("is_task")):
+        excluded.add("scheduler")
+        if not (context.get("is_task") and context.get("task_id")):
+            excluded.add("task")
+    if not (context and context.get("is_task")):
+        excluded.add("request_approval")
+    return excluded
+
+
 class AgentBridge:
     """
     Bridge class that integrates super Agent with COW
@@ -602,6 +637,10 @@ class AgentBridge:
         self._agent_instances: Dict[Tuple[str, str], Agent] = {}
         self._default_agents: Dict[str, Agent] = {}
         self._agents_lock = threading.RLock()
+        # Last use of each session runtime and the next idle sweep; see
+        # evict_idle_runtimes().
+        self._runtime_last_used: Dict[Tuple[str, str], float] = {}
+        self._next_runtime_sweep = 0.0
         # Backward-compatible view for integrations that inspect sessions of
         # the configured default agent directly.
         self.agents: Dict[str, Agent] = {}
@@ -632,10 +671,8 @@ class AgentBridge:
             logger.warning(f"[AgentBridge] Evolution trigger init failed: {e}")
 
         try:
-            from agent.task.settings import is_enabled as task_enabled
-            if task_enabled():
-                from agent.task.runner import ensure_runner
-                ensure_runner(self)
+            from agent.task.runner import ensure_runner
+            ensure_runner(self)
         except Exception as e:
             logger.warning(f"[AgentBridge] Task runner init failed: {e}")
 
@@ -1232,6 +1269,127 @@ class AgentBridge:
     def _runtime_key(agent_id: str, session_id: str) -> Tuple[str, str]:
         return agent_id, session_id
 
+    # ------------------------------------------------------------------
+    # Idle runtime eviction
+    # ------------------------------------------------------------------
+    #
+    # One runtime is built per (agent, session) and used to live until the
+    # process exits. On IM channels every user and group is its own session
+    # and nobody ever deletes one, so the map grew with every conversation the
+    # bot had ever had. The transcript is persisted, so a runtime that has sat
+    # idle can be dropped and rebuilt from the store on its next turn, exactly
+    # as after a restart.
+
+    def _runtime_last_used_map(self) -> Dict[Tuple[str, str], float]:
+        """Last-use time per runtime key. Caller must hold ``_agents_lock``."""
+        last_used = getattr(self, "_runtime_last_used", None)
+        if last_used is None:
+            last_used = self._runtime_last_used = {}
+        return last_used
+
+    def _touch_runtime(self, key: Tuple[str, str]) -> None:
+        """Record that *key* was just used. Caller must hold ``_agents_lock``."""
+        self._runtime_last_used_map()[key] = time.time()
+
+    @staticmethod
+    def _runtime_idle_ttl_seconds() -> float:
+        """How long a session runtime may sit unused before it is evicted.
+
+        0 disables eviction. The value is never below the self-evolution idle
+        window (plus one scan of its trigger), because that review reads the
+        live runtime and must get to see a session before it goes away.
+        """
+        raw = conf().get("agent_session_idle_hours", DEFAULT_SESSION_IDLE_HOURS)
+        try:
+            hours = float(raw)
+        except (TypeError, ValueError):
+            hours = DEFAULT_SESSION_IDLE_HOURS
+        if hours <= 0:
+            return 0.0
+        ttl = hours * 3600
+        try:
+            from agent.evolution.config import get_evolution_config
+
+            evolution = get_evolution_config()
+            if evolution.enabled:
+                ttl = max(ttl, evolution.idle_seconds + _EVOLUTION_SCAN_MARGIN_SECONDS)
+        except Exception as e:
+            logger.debug(f"[AgentBridge] evolution config unavailable for idle TTL: {e}")
+        return ttl
+
+    def _runtime_is_busy(self, agent_id: str, session_id: str, agent) -> bool:
+        """Whether the runtime may still be in use by a run."""
+        if getattr(agent, "_evo_run_active", False):
+            return True
+        try:
+            scoped = self._cancel_key(
+                agent_id, session_id, self.agent_registry.default_agent_id
+            )
+            return get_cancel_registry().has_active(scoped)
+        except Exception:
+            return False
+
+    def _maybe_evict_idle_runtimes(self, keep: Optional[Tuple[str, str]] = None) -> int:
+        """Evict idle session runtimes, at most once per sweep interval.
+
+        Runs on the request path under ``_agents_lock``; the sweep is a single
+        pass over the map, so it stays cheap even with many sessions. *keep* is
+        the runtime the caller is about to use. Returns the number evicted.
+        """
+        now = time.time()
+        if now < getattr(self, "_next_runtime_sweep", 0.0):
+            return 0
+        self._next_runtime_sweep = now + _RUNTIME_SWEEP_INTERVAL_SECONDS
+        ttl = self._runtime_idle_ttl_seconds()
+        if ttl <= 0:
+            return 0
+        return self.evict_idle_runtimes(ttl, now=now, keep=keep)
+
+    def evict_idle_runtimes(
+        self,
+        idle_seconds: float,
+        now: Optional[float] = None,
+        keep: Optional[Tuple[str, str]] = None,
+    ) -> int:
+        """Drop session runtimes unused for at least *idle_seconds*.
+
+        Runtimes that are mid-run are kept, as are the per-agent default
+        runtimes, which are not tied to a conversation. The next turn of an
+        evicted session rebuilds its runtime and restores the transcript from
+        the conversation store. Returns the number of runtimes evicted.
+        """
+        now = time.time() if now is None else now
+        evicted = []
+        with self._agents_lock:
+            last_used = self._runtime_last_used_map()
+            # Forget timestamps of runtimes that were removed elsewhere
+            # (clear_session, clear_agent, roster changes).
+            for key in [k for k in last_used if k not in self._agent_instances]:
+                last_used.pop(key, None)
+            for key, agent in list(self._agent_instances.items()):
+                if key == keep:
+                    continue
+                used_at = last_used.setdefault(key, now)
+                if now - used_at < idle_seconds:
+                    continue
+                agent_id, session_id = key
+                if self._runtime_is_busy(agent_id, session_id, agent):
+                    continue
+                self._agent_instances.pop(key, None)
+                last_used.pop(key, None)
+                if (
+                    agent_id == self.agent_registry.default_agent_id
+                    and self.agents.get(session_id) is agent
+                ):
+                    self.agents.pop(session_id, None)
+                evicted.append(key)
+        if evicted:
+            logger.info(
+                f"[AgentBridge] Evicted {len(evicted)} idle session runtime(s) "
+                f"(idle >= {idle_seconds / 3600:.1f}h); {len(self._agent_instances)} remain"
+            )
+        return len(evicted)
+
     @staticmethod
     def _cancel_key(agent_id: str, token: str, default_agent_id: str) -> str:
         """Keep legacy token keys for the default agent, namespace the rest."""
@@ -1282,6 +1440,8 @@ class AgentBridge:
 
             host_id = self._resolve_agent_id(host_agent_id or resolved_agent_id)
             key = self._runtime_key(resolved_agent_id, session_id)
+            self._maybe_evict_idle_runtimes(keep=key)
+            self._touch_runtime(key)
             agent = self._agent_instances.get(key)
             if agent is None:
                 agent = self.initializer.initialize_agent(
@@ -1691,13 +1851,7 @@ class AgentBridge:
             original_tools = agent.tools
             filtered_tools = original_tools
             
-            # Background runs must not schedule or spawn more background work,
-            # and only a task's own run has a task to pause for approval.
-            excluded_tools = set()
-            if background:
-                excluded_tools.update(("scheduler", "task"))
-            if not (context and context.get("is_task")):
-                excluded_tools.add("request_approval")
+            excluded_tools = excluded_tools_for(context)
             if excluded_tools and any(tool.name in excluded_tools for tool in agent.tools):
                 filtered_tools = [tool for tool in agent.tools if tool.name not in excluded_tools]
                 agent.tools = filtered_tools

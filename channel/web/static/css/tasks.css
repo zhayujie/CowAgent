@@ -92,6 +92,14 @@
     text-align: center;
 }
 .dark .board-lane-empty { border-color: rgba(255, 255, 255, 0.07); color: rgb(var(--cw-slate-600)); }
+/* Before the first load the lanes hold one notice, centred on what shows. */
+.board-lanes.is-loading { display: flex; justify-content: center; align-items: flex-start; }
+.board-loading {
+    display: flex; align-items: center; gap: 8px;
+    padding: 96px 0;
+    font-size: 13px;
+    color: rgb(var(--cw-slate-400));
+}
 .board-lane-more {
     flex-shrink: 0;
     display: inline-flex;
@@ -799,6 +807,7 @@
     padding: 10px 12px;
     border: 1px solid rgb(var(--cw-slate-200));
     border-radius: 10px;
+    background: rgb(var(--cw-panel));
     font-size: 13px;
 }
 .dark .td-event-card { border-color: rgba(255, 255, 255, 0.08); }
@@ -823,6 +832,9 @@
     color: rgb(var(--cw-slate-400));
 }
 .td-composer { padding: 4px 0 0 44px; }
+.td-typing { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.td-typing span:nth-child(2) { animation-delay: 0.2s; }
+.td-typing span:nth-child(3) { animation-delay: 0.4s; }
 .bd-stream-image { max-width: 600px; border-radius: 8px; margin: 8px 0; cursor: zoom-in; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1); }
 
 /* ---- Properties sidebar ----------------------------------------------------- */
@@ -856,6 +868,13 @@
 .dark .bd-box { border-color: rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: rgb(var(--cw-slate-100)); }
 .bd-box.is-error { border-color: #FECACA; background: #FEF2F2; color: #DC2626; white-space: pre-wrap; }
 .dark .bd-box.is-error { border-color: rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.08); color: #FCA5A5; }
+.td-error-action {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+    font-size: 12.5px; font-weight: 500; color: rgb(var(--cw-primary-600));
+}
+.td-error-action:hover { text-decoration: underline; }
+.td-error-action i { font-size: 11px; }
+.dark .td-error-action { color: rgb(var(--cw-primary-400)); }
 .bd-head-btn {
     display: inline-flex;
     align-items: center;
@@ -881,6 +900,19 @@
 
 
 .bd-facts { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.bd-task-refs { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.bd-task-ref {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+    color: inherit;
+    text-decoration: none;
+}
+.bd-task-ref:hover .bd-task-ref-title { color: rgb(var(--cw-primary-600)); text-decoration: underline; }
+.bd-task-ref-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-task-ref .bd-status { flex-shrink: 0; }
 .bd-status {
     display: inline-flex;
     align-items: center;
@@ -976,6 +1008,39 @@
     overflow-y: auto;
 }
 .approval-block-details.is-compact { max-height: 140px; font-size: 12.5px; }
+.approval-block-details.is-open { max-height: none; }
+.approval-block-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.approval-block-foot .approval-actions { margin-top: 0; flex-wrap: wrap; }
+.approval-block-more {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    white-space: nowrap;
+    font-size: 12.5px;
+    color: rgb(var(--cw-slate-500));
+    cursor: pointer;
+}
+.approval-block-more.hidden { display: none; }
+.approval-block-more i { font-size: 10px; transition: transform 0.15s ease; }
+.approval-block-more.is-open i { transform: rotate(180deg); }
+.approval-block-more:hover { color: rgb(var(--cw-primary-600)); }
+.approval-note {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    padding: 6px 10px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.85);
+    font-size: 13px;
+    line-height: 1.5;
+    color: rgb(var(--cw-slate-700));
+    resize: none;
+    outline: none;
+}
+.approval-note:focus { border-color: rgb(var(--cw-primary-400)); }
+.dark .approval-note { background: rgba(0, 0, 0, 0.25); border-color: rgba(255, 255, 255, 0.1); color: rgb(var(--cw-slate-200)); }
 .dark .approval-block-details { background: rgba(0, 0, 0, 0.25); color: rgb(var(--cw-slate-300)); }
 
 /* ---- Scheduled tasks: list | week -------------------------------------------- */

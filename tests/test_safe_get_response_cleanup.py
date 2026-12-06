@@ -1,6 +1,6 @@
 """Manually followed redirect responses are owned by safe_get."""
 
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -20,7 +20,7 @@ def test_rejected_redirect_response_is_closed(monkeypatch, error):
     response = _response("https://redirect.example/next")
     request = Mock(return_value=response)
     monkeypatch.setattr(url_safety.requests, "get", request)
-    monkeypatch.setattr(url_safety, "validate_url_safe", Mock(side_effect=error))
+    monkeypatch.setattr(url_safety, "validate_url_safe", Mock(side_effect=[None, error]))
 
     with pytest.raises(type(error), match=str(error)):
         url_safety.safe_get("https://source.example/", stream=True)
@@ -39,7 +39,7 @@ def test_followed_response_is_closed_and_final_response_is_returned(monkeypatch)
     assert url_safety.safe_get("https://source.example/") is final
     redirect.close.assert_called_once_with()
     final.close.assert_not_called()
-    validate.assert_called_once_with("https://source.example/next")
+    assert validate.call_args_list == [call("https://source.example/"), call("https://source.example/next")]
 
 
 def test_redirect_limit_closes_every_response(monkeypatch):

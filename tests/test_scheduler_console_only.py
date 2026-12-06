@@ -162,6 +162,7 @@ def test_a_console_agent_task_runs_in_its_own_session_and_keeps_the_result():
     resolve.assert_not_called()
     context = bridge.agent_reply.call_args.kwargs["context"]
     assert context["session_id"] == "scheduler_console_job1"
+    assert bridge.agent_reply.call_args.kwargs["clear_history"] is True
     assert context["agent_id"] == "helper"
     assert sink["preview"] == "the report"
 

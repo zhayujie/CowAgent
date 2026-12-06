@@ -709,6 +709,9 @@ def _remember_delivered_output(
         remember = getattr(agent_bridge, "remember_scheduled_output", None)
         if remember:
             task_desc = action.get("task_description") or action.get("content", "")
+            if task.get("id"):
+                # The id lets a follow-up in this chat change the schedule itself.
+                task_desc = f"(scheduled task id={task['id']}) {task_desc}"
             kwargs = {
                 "channel_type": channel_type,
                 "task_description": task_desc,
@@ -856,16 +859,14 @@ def _run_scheduled_task(
         )
         return False
 
-    # With background tasks on, an agent task runs on the task board instead,
-    # which records the run and delivers the result when it finishes.
+    # An agent task runs on the task board, which records the run and
+    # delivers the result when it finishes.
     if action_type == "agent_task":
         try:
-            from agent.task.settings import is_enabled as tasks_enabled
-            if tasks_enabled():
-                from agent.task.runner import handoff_scheduled_task
-                if handoff_scheduled_task(task, agent_id, trigger=trigger):
-                    logger.info(f"[Scheduler] Task {task.get('id')}: handed to the task runner")
-                    return True
+            from agent.task.runner import handoff_scheduled_task
+            if handoff_scheduled_task(task, agent_id, trigger=trigger):
+                logger.info(f"[Scheduler] Task {task.get('id')}: handed to the task runner")
+                return True
         except Exception as e:
             logger.warning(f"[Scheduler] Task hand-off failed, running inline: {e}")
 
@@ -983,6 +984,18 @@ def _is_empty_scheduled_content(content) -> bool:
     return not text or text.upper() == SILENT_REPLY_MARKER
 
 
+# A stored schedule often reads like a rule. Both execution paths ask the
+# agent to run it now and explain how a conditional check can stay silent.
+SCHEDULED_TASK_DIRECTIVE = (
+    "这是一个定时任务的立即执行请求，当前已到执行时刻。"
+    "请直接完成下面描述的任务并产出最终交付内容，"
+    "无需复述、确认或讨论任务规则，不要输出任务指令或调试信息。"
+    "若执行失败，返回简洁明确的失败说明。"
+    "若任务只要求在满足特定条件时才通知，而当前条件不满足，"
+    f"只输出 {SILENT_REPLY_MARKER}，不要输出其他任何文字。"
+)
+
+
 def _execute_agent_task(
     task: dict, agent_bridge, agent_id: str = None, output_sink: dict = None
 ) -> bool:
@@ -1012,19 +1025,7 @@ def _execute_agent_task(
         
         logger.info(f"[Scheduler] Task {task['id']}: Executing agent task '{task_description}'")
 
-        # Wrap the raw description with an execution directive. The stored
-        # description is often phrased as a rule ("every day at 08:00 send...").
-        # Without this prefix the agent may treat it as a spec to acknowledge
-        # instead of a task to run right now, especially after a mid-run failure.
-        execution_prompt = (
-            "这是一个定时任务的立即执行请求，当前已到执行时刻。"
-            "请直接完成下面描述的任务并产出最终交付内容，"
-            "无需复述、确认或讨论任务规则，不要输出任务指令或调试信息。"
-            "若执行失败，返回简洁明确的失败说明。"
-            "若任务只要求在满足特定条件时才通知，而当前条件不满足，"
-            f"只输出 {SILENT_REPLY_MARKER}，不要输出其他任何文字。\n\n"
-            f"任务描述：\n{task_description}"
-        )
+        execution_prompt = f"{SCHEDULED_TASK_DIRECTIVE}\n\n任务描述：\n{task_description}"
 
         # Create a unique session_id for this scheduled task to avoid polluting user's conversation
         # Format: scheduler_<receiver>_<task_id> to ensure isolation
@@ -1061,8 +1062,8 @@ def _execute_agent_task(
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
         
         try:
-            # Don't clear history - scheduler tasks use isolated session_id so they won't pollute user conversations
-            reply = agent_bridge.agent_reply(execution_prompt, context=context, on_event=None, clear_history=False)
+            # Each run starts clean: earlier runs of the task are not its context.
+            reply = agent_bridge.agent_reply(execution_prompt, context=context, on_event=None, clear_history=True)
 
             if not reply or _is_empty_scheduled_content(reply.content):
                 # Empty is a valid outcome: the task ran and decided there was
@@ -1345,7 +1346,7 @@ def _execute_skill_call(
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
 
         try:
-            reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=False)
+            reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=True)
         except Exception as e:
             logger.error(f"[Scheduler] Failed to execute skill via Agent: {e}")
             import traceback

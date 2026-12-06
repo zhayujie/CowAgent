@@ -30,6 +30,7 @@ import {
   faGlobe,
   faLayerGroup,
   faLink,
+  faListCheck,
   faMagnifyingGlass,
   faMusic,
   faPen,
@@ -82,7 +83,7 @@ export const BUILTIN_VIEWS: Record<string, BuiltinView> = {
   memory: builtin('menu_memory', faBookmark, 'Memory'),
   knowledge: builtin('menu_knowledge', faNewspaper, 'Knowledge'),
   channels: builtin('menu_channels', faPaperPlane, 'Channels'),
-  tasks: builtin('menu_tasks', faClock, 'Tasks'),
+  tasks: builtin('menu_tasks', faListCheck, 'Tasks'),
 };
 
 /** Same names as MENU_ICONS in the web console's core/menu.js. */
