@@ -91,11 +91,24 @@ def _hand_off_turn():
     ]
 
 
-def _run(script):
+def _run(script, channel_type="web"):
     _ScriptedExecutor.script = script
     chunks = []
-    _service().run("q", "s1", chunks.append, channel_type="web")
+    _service().run("q", "s1", chunks.append, channel_type=channel_type)
     return chunks
+
+
+@pytest.mark.parametrize("channel_type", ["openai_api", "agent", "web"])
+def test_output_truncation_is_separate_from_chat_content(runtime, channel_type):
+    chunks = _run([
+        ("message_update", {"delta": "partial reply"}),
+        ("agent_end", {"final_response": "partial reply", "output_truncated": True}),
+    ], channel_type)
+
+    expected = [{"chunk_type": "content", "delta": "partial reply", "segment_id": 0}]
+    if channel_type in ("openai_api", "agent"):
+        expected.append({"chunk_type": "finish_reason", "finish_reason": "length"})
+    assert chunks == expected
 
 
 def test_a_call_settles_when_its_own_tool_finishes(runtime):

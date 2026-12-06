@@ -1035,6 +1035,27 @@ def _complete(payload, run_chat, **kwargs):
     )
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_truncated_completion_reports_length_without_changing_reply_text(stream):
+    result = _complete(
+        {"messages": [{"role": "user", "content": "hello"}], "stream": stream},
+        _recording_runner([
+            {"chunk_type": "content", "delta": "partial reply"},
+            {"chunk_type": "finish_reason", "finish_reason": "length"},
+        ], []),
+    )
+    if stream:
+        choices = [item["choices"][0] for item in _sse_payloads(list(result))]
+        assert [item["delta"] for item in choices] == [
+            {"role": "assistant"}, {"content": "partial reply"}, {},
+        ]
+        assert [item["finish_reason"] for item in choices] == [None, None, "length"]
+    else:
+        choice = result["choices"][0]
+        assert choice["message"]["content"] == "partial reply"
+        assert choice["finish_reason"] == "length"
+
+
 def test_request_without_conversation_runs_once_on_the_history_it_carries():
     calls = []
     _complete(

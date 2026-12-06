@@ -59,6 +59,7 @@ _SESSION_LOCKS: "weakref.WeakValueDictionary[tuple, _SessionLock]" = (
 _SESSION_LOCKS_GUARD = threading.Lock()
 _STREAM_END = object()
 _STREAM_ERROR = object()
+_STREAM_LENGTH = object()
 _FIRST_EVENT_TIMEOUT_SECONDS = 30
 # Budget for each later stream event, matching the web SSE stream. Without it
 # a stalled run parks the consumer forever and keeps the session lock.
@@ -470,7 +471,9 @@ def _stream_completion(
 
     def send_chunk(chunk: dict) -> None:
         chunk_type = chunk.get("chunk_type")
-        if chunk_type == "content" and chunk.get("delta"):
+        if chunk_type == "finish_reason" and chunk.get("finish_reason") == "length":
+            publish(_STREAM_LENGTH)
+        elif chunk_type == "content" and chunk.get("delta"):
             publish(
                 _base_chunk(completion_id, created, model, {"content": chunk["delta"]})
             )
@@ -556,6 +559,8 @@ def _stream_completion(
                             },
                         )
                     )
+                elif item is _STREAM_LENGTH:
+                    finish_reason = "length"
                 else:
                     yield _sse_frame(item)
                 try:
@@ -624,13 +629,17 @@ def _non_stream_completion(
     reasoning = []
     tool_trace = []
     tool_events = _ToolEvents()
+    finish_reason = "stop"
 
     def send_chunk(chunk: dict) -> None:
+        nonlocal finish_reason
         chunk_type = chunk.get("chunk_type")
         if chunk_type == "content":
             content.append(chunk.get("delta") or "")
         elif chunk_type == "reasoning":
             reasoning.append(chunk.get("delta") or "")
+        elif chunk_type == "finish_reason" and chunk.get("finish_reason") == "length":
+            finish_reason = "length"
         else:
             # A finished call carries its arguments, so the start adds nothing here.
             tool_trace.extend(
@@ -676,7 +685,7 @@ def _non_stream_completion(
             {
                 "index": 0,
                 "message": message,
-                "finish_reason": "stop",
+                "finish_reason": finish_reason,
             }
         ],
     }

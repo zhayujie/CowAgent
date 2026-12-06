@@ -807,6 +807,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     ? messagesDiv.querySelector(`[data-request-id="${requestId}"]:not([data-peer-bubble])`)
                     : null);
                 if (targetBotEl) {
+                    if (item.output_truncated) showOutputTruncation(targetBotEl);
                     attachMessageUsage(targetBotEl, item.usage);
                     if (item.bot_seq !== undefined && item.bot_seq !== null) {
                         targetBotEl.dataset.seq = item.bot_seq;
@@ -1083,7 +1084,9 @@ function startPolling() {
                 if (!already) {
                     const welcomeScreen = document.getElementById('welcome-screen');
                     if (welcomeScreen) welcomeScreen.remove();
-                    addBotMessage(data.content, new Date(data.timestamp * 1000), rid);
+                    addBotMessage(data.content, new Date(data.timestamp * 1000), rid, {
+                        extras: { output_truncated: data.output_truncated },
+                    });
                     if (typeof linkTaskPushBubbles === 'function') linkTaskPushBubbles();
                     scrollChatToBottom();
                     markSessionUnread(sessionId, activeAgentId);

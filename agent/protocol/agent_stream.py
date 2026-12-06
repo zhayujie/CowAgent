@@ -201,6 +201,14 @@ def _is_message_format_error(error_str_lower: str) -> bool:
     )
 
 
+def output_limit_notice() -> str:
+    """Localized suffix for chat channels that render plain text."""
+    return "\n\n" + _t(
+        "[回复达到模型输出上限，内容不完整。]",
+        "[The reply reached the model's output limit and is incomplete.]",
+    )
+
+
 def _truncate_reasoning_for_storage(text: str) -> str:
     """Trim long reasoning to head + tail with an omission marker.
 
@@ -1225,7 +1233,7 @@ class AgentStreamExecutor:
         cancelled = False
         # An answer on the last allowed turn also leaves turn == max_turns.
         finished_with_answer = False
-        output_limited = False
+        self.output_truncated = False
         try:
             while turn < self.max_turns:
                 # Check at the very top of every turn so a cancel arriving
@@ -1341,14 +1349,14 @@ class AgentStreamExecutor:
                             })
                             continue
                         logger.debug(f"✅ Done (no tool calls, stop_reason={stop_reason or 'none'})")
+                        self.output_truncated = stop_reason in ("length", "max_tokens") and bool(
+                            assistant_msg and assistant_msg.strip()
+                        )
                         self._emit_event("turn_end", {
                             "turn": turn,
                             "has_tool_calls": False,
                             "stop_reason": stop_reason
                         })
-                        output_limited = stop_reason in ("length", "max_tokens") and bool(
-                            assistant_msg and assistant_msg.strip()
-                        )
                         finished_with_answer = True
                         break
 
@@ -1580,8 +1588,9 @@ class AgentStreamExecutor:
                     )
                     if summary_response:
                         final_response = summary_response
-                        output_limited = (
-                            bool(summary_response.strip()) and summary_stop_reason in ("length", "max_tokens")
+                        self.output_truncated = (
+                            not summary_tools and bool(summary_response.strip())
+                            and summary_stop_reason in ("length", "max_tokens")
                         )
                         logger.info(f"💭 Summary: {summary_response[:150]}{'...' if len(summary_response) > 150 else ''}")
                     else:
@@ -1608,11 +1617,8 @@ class AgentStreamExecutor:
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
 
-            if self.show_output_limit_notice and output_limited:
-                notice = "\n\n" + _t(
-                    "[回复达到模型输出上限，内容可能不完整。]",
-                    "[The reply was cut short by the model's output limit.]",
-                )
+            if self.show_output_limit_notice and self.output_truncated:
+                notice = output_limit_notice()
                 final_response = final_response.rstrip() + notice
                 self._emit_event("message_update", {"delta": notice})
 
@@ -1645,7 +1651,11 @@ class AgentStreamExecutor:
                 # Emit before agent_end so channels can mark UI as cancelled
                 self._emit_event("agent_cancelled", {"final_response": final_response})
             logger.info(f"[Agent] 🏁 Done ({turn} turns)" + (" [cancelled]" if cancelled else ""))
-            self._emit_event("agent_end", {"final_response": final_response, "cancelled": cancelled})
+            self._emit_event("agent_end", {
+                "final_response": final_response,
+                "cancelled": cancelled,
+                "output_truncated": self.output_truncated,
+            })
             from agent import plugin
             plugin.turn_end(final_response=final_response, cancelled=cancelled)
 
