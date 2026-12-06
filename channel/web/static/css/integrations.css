@@ -1,0 +1,190 @@
+/* Integrations view: the entry list, the add dialog's type picker and the
+   detail dialogs. The guest page editor, embed and logs dialogs stay in shares.css. */
+
+.intg-seg { padding: 3px; border-radius: 10px; }
+.intg-seg .board-seg-btn { padding: 6px 16px; font-size: 13px; border-radius: 7px; }
+
+.intg-group + .intg-group { margin-top: 28px; }
+.intg-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+
+.intg-list {
+    border: 1px solid rgb(var(--cw-slate-200)); border-radius: 12px;
+    background: rgb(var(--cw-panel));
+}
+.dark .intg-list { border-color: rgba(255,255,255,.1); }
+
+.intg-row {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+    padding: 12px 12px 12px 16px; cursor: pointer;
+    transition: background .15s;
+}
+.intg-row + .intg-row,
+.intg-row + .intg-note,
+.intg-note + .intg-row { border-top: 1px solid rgb(var(--cw-slate-100)); }
+.dark .intg-row + .intg-row,
+.dark .intg-row + .intg-note,
+.dark .intg-note + .intg-row { border-top-color: rgba(255,255,255,.06); }
+.intg-row:first-child { border-top-left-radius: 11px; border-top-right-radius: 11px; }
+.intg-row:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
+.intg-row:hover { background: rgb(var(--cw-slate-50)); }
+.dark .intg-row:hover { background: rgba(255,255,255,.03); }
+
+.intg-icon {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 32px; height: 32px; border-radius: 8px; overflow: hidden;
+    background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-600)); font-size: 15px;
+}
+.intg-icon img { width: 100%; height: 100%; object-fit: cover; }
+.dark .intg-icon { background: rgba(255,255,255,.06); color: rgb(var(--cw-slate-300)); }
+
+.intg-main { flex: 1; min-width: 0; }
+.intg-name {
+    display: flex; align-items: center; gap: 8px; min-width: 0;
+    font-size: 14px; font-weight: 500; color: rgb(var(--cw-slate-800));
+}
+.intg-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.intg-name > .intg-chip { flex-shrink: 0; }
+.dark .intg-name { color: rgb(var(--cw-slate-100)); }
+.intg-sub {
+    display: block; min-width: 0; margin-top: 2px;
+    font-size: 12px; color: rgb(var(--cw-slate-400));
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.intg-sub .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dark .intg-sub { color: rgb(var(--cw-slate-500)); }
+
+.intg-state { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; font-weight: 400; color: rgb(var(--cw-slate-400)); }
+.intg-state i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--cw-slate-300)); }
+.intg-state.is-on i { background: rgb(var(--cw-primary-400)); }
+.intg-state.is-wait { color: #d97706; }
+.intg-state.is-wait i { background: #f59e0b; }
+.dark .intg-state.is-wait { color: #fbbf24; }
+.dark .intg-state i { background: rgb(var(--cw-slate-600)); }
+.dark .intg-state.is-on i { background: rgb(var(--cw-primary-400)); }
+
+.intg-aside { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.intg-chip {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 180px;
+    padding: 2px 8px; border-radius: 6px;
+    font-size: 12px; color: rgb(var(--cw-slate-500)); background: rgb(var(--cw-slate-100));
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.intg-chip i { font-size: 10px; }
+.dark .intg-chip { color: rgb(var(--cw-slate-400)); background: rgba(255,255,255,.05); }
+.intg-faces { display: inline-flex; align-items: center; }
+.intg-faces > * { margin-left: -6px; box-shadow: 0 0 0 2px rgb(var(--cw-panel)); border-radius: 50%; }
+.intg-faces > :first-child { margin-left: 0; }
+
+/* A line under a row that needs the owner's attention */
+.intg-note {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px 9px 60px; font-size: 12.5px; color: #92400e; background: #fffbeb;
+}
+.intg-note:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
+.intg-note > span { flex: 1; min-width: 0; }
+.intg-note button { flex-shrink: 0; font-weight: 500; color: #b45309; cursor: pointer; }
+.intg-note button:hover { text-decoration: underline; }
+.dark .intg-note { color: #fcd34d; background: rgba(245,158,11,.08); }
+.dark .intg-note button { color: #fbbf24; }
+.intg-note.is-info { color: rgb(var(--cw-slate-500)); background: rgb(var(--cw-slate-50)); }
+.intg-note .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.dark .intg-note.is-info { color: rgb(var(--cw-slate-400)); background: rgba(255,255,255,.02); }
+
+.intg-empty { padding: 56px 16px; text-align: center; }
+.intg-empty p { font-size: 14px; color: rgb(var(--cw-slate-500)); }
+.intg-empty button { margin-top: 14px; }
+
+/* Add dialog: the type picker */
+.intg-type-group + .intg-type-group { margin-top: 20px; }
+.intg-type-title { margin-bottom: 8px; font-size: 12px; font-weight: 500; color: rgb(var(--cw-slate-400)); }
+.intg-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* Kinds with a single option share one row instead of a row each */
+.intg-types-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 20px; }
+.intg-types-split .intg-type-group { margin-top: 0; }
+.intg-types-split .intg-types { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 560px) {
+    .intg-types, .intg-types-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.intg-type {
+    display: flex; align-items: center; gap: 10px; min-width: 0;
+    padding: 10px 12px; border-radius: 10px; text-align: left;
+    border: 1px solid rgb(var(--cw-slate-200)); background: transparent; cursor: pointer;
+    font-size: 13px; color: rgb(var(--cw-slate-700));
+    transition: border-color .15s, background .15s;
+}
+.intg-type .intg-icon { width: 28px; height: 28px; font-size: 13px; }
+.intg-type > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.intg-type:hover { border-color: rgb(var(--cw-slate-300)); background: rgb(var(--cw-slate-50)); }
+.intg-type:disabled { opacity: .45; cursor: not-allowed; background: transparent; border-color: rgb(var(--cw-slate-200)); }
+.dark .intg-type { border-color: rgba(255,255,255,.1); color: rgb(var(--cw-slate-200)); }
+.dark .intg-type:hover { border-color: rgba(255,255,255,.2); background: rgba(255,255,255,.03); }
+.dark .intg-type:disabled { border-color: rgba(255,255,255,.1); background: transparent; }
+
+/* Detail dialog sections */
+.intg-field-title {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
+    font-size: 14px; font-weight: 500; color: rgb(var(--cw-slate-700));
+}
+.dark .intg-field-title { color: rgb(var(--cw-slate-200)); }
+
+/* Access: who may use a channel, one option each. */
+.intg-modes { display: grid; gap: 8px; }
+.intg-mode {
+    display: flex; gap: 10px; padding: 12px 14px; cursor: pointer;
+    border: 1px solid rgb(var(--cw-slate-200)); border-radius: 10px;
+    transition: border-color .15s, background .15s;
+}
+.intg-mode:hover { border-color: rgb(var(--cw-slate-300)); }
+.intg-mode.is-active { border-color: rgb(var(--cw-primary-500)); background: rgb(var(--cw-primary-500) / 0.05); }
+.intg-mode-dot {
+    flex-shrink: 0; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%;
+    border: 1.5px solid rgb(var(--cw-slate-300)); position: relative;
+}
+.intg-mode.is-active .intg-mode-dot { border-color: rgb(var(--cw-primary-500)); }
+.intg-mode.is-active .intg-mode-dot::after {
+    content: ''; position: absolute; inset: 3px; border-radius: 50%; background: rgb(var(--cw-primary-500));
+}
+.intg-mode-body { flex: 1; min-width: 0; }
+.intg-mode-title { font-size: 14px; color: rgb(var(--cw-slate-800)); }
+.intg-mode-desc { margin-top: 2px; font-size: 12px; color: rgb(var(--cw-slate-400)); }
+.intg-guest-set { display: grid; gap: 14px; margin-top: 12px; cursor: default; }
+.intg-guest-label {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
+    font-size: 13px; color: rgb(var(--cw-slate-600));
+}
+.dark .intg-guest-label { color: rgb(var(--cw-slate-300)); }
+.dark .intg-mode { border-color: rgba(255,255,255,.1); }
+.dark .intg-mode:hover { border-color: rgba(255,255,255,.2); }
+.dark .intg-mode.is-active { border-color: rgb(var(--cw-primary-500)); background: rgb(var(--cw-primary-500) / 0.1); }
+.dark .intg-mode-dot { border-color: rgb(var(--cw-slate-600)); }
+.dark .intg-mode-title { color: rgb(var(--cw-slate-100)); }
+.dark .intg-mode-desc { color: rgb(var(--cw-slate-500)); }
+
+.intg-code {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 8px 10px 14px; border-radius: 10px; background: rgb(var(--cw-slate-50));
+    border: 1px solid rgb(var(--cw-slate-200));
+}
+.intg-code code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; font-weight: 600; color: rgb(var(--cw-slate-800)); letter-spacing: .02em; }
+.dark .intg-code { background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.1); }
+.dark .intg-code code { color: rgb(var(--cw-slate-100)); }
+
+.intg-note-inline {
+    padding: 8px 12px; border-radius: 8px; font-size: 13px;
+    background: rgb(255 251 235); color: rgb(180 83 9);
+}
+.dark .intg-note-inline { background: rgba(245,158,11,.1); color: rgb(252 211 77); }
+.intg-path {
+    display: flex; align-items: center; gap: 8px; min-width: 0;
+    padding: 8px 8px 8px 12px; border-radius: 8px;
+    border: 1px solid rgb(var(--cw-slate-200)); background: rgb(var(--cw-slate-50));
+    font-size: 13px; color: rgb(var(--cw-slate-600));
+}
+.intg-path > span {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+}
+.intg-path > span.is-empty { font-family: inherit; font-size: 13px; color: rgb(var(--cw-slate-400)); }
+.intg-path button { flex-shrink: 0; font-size: 12px; color: rgb(var(--cw-primary-500)); cursor: pointer; padding: 2px 6px; }
+.intg-path button:hover { text-decoration: underline; }
+.dark .intg-path { border-color: rgb(var(--cw-slate-600)); background: rgba(255,255,255,.05); color: rgb(var(--cw-slate-300)); }

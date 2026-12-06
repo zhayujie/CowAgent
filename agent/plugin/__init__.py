@@ -22,10 +22,12 @@ from typing import Any, Dict, List, Optional
 from common.log import logger
 
 from agent.plugin.context import (  # noqa: F401  (re-exported for plugin authors)
+    IDENTITY_RESOLVE,
     MESSAGE_IN,
     PROMPT_BUILD,
     REPLY_RENDER,
     TOOL_AFTER,
+    TOOL_BEFORE,
     TURN_END,
     PluginContext,
     PluginError,
@@ -190,19 +192,74 @@ def after_tool(tool_name: str, arguments: dict, result: Any) -> Any:
     return result
 
 
-def turn_end(**info):
+def _who(info: dict, agent=None) -> dict:
+    """Fill in who the work is for: session, Agent, channel sender, guest profile."""
+    from agent.guest.contacts import CHANNEL_SLUG_PREFIX, current_access
+    from common.runtime_identity import current_identity
+
+    ident = current_identity()
+    access = current_access()
+    info.setdefault("session_id", ident.session_id)
+    info.setdefault("agent_id", ident.agent_id)
+    info.setdefault("user_id", (access.user_id or access.sender_id) if access else "")
+    info.setdefault("channel_type", access.channel_type if access else "")
+    guest_profile = getattr(agent, "guest_slug", "") or (access.guest_profile if access else "")
+    # A channel's own sandbox is not a guest page.
+    if guest_profile.startswith(CHANNEL_SLUG_PREFIX):
+        guest_profile = ""
+    info.setdefault("guest_profile", guest_profile)
+    return info
+
+
+def turn_end(agent=None, **info):
     """``turn.end`` hooks, in the background."""
     host = _active()
     if host is None or not host.hooks.get(TURN_END):
         return
     try:
-        from common.runtime_identity import current_identity
-        ident = current_identity()
-        info.setdefault("session_id", ident.session_id)
-        info.setdefault("agent_id", ident.agent_id)
-        host.run_hooks(TURN_END, info)
+        host.run_hooks(TURN_END, _who(info, agent))
     except Exception as e:
         logger.warning(f"[Plugin] turn.end failed: {e}")
+
+
+def before_tool(tool_name: str, arguments: dict, agent=None) -> Optional[str]:
+    """``tool.before`` hooks: the reason a call is refused, or None.
+
+    Runs after the kernel's own check allowed the call. A hook can only
+    refuse; one that fails or times out lets the call through.
+    """
+    host = _active()
+    if host is None or not host.hooks.get(TOOL_BEFORE):
+        return None
+    try:
+        fields = _who({"tool_name": tool_name, "arguments": copy.deepcopy(arguments or {})}, agent)
+        for hook in host.hooks.get(TOOL_BEFORE, ()):
+            result = host.run_hook(hook, dict(fields, deny=""), mutable=("deny",))
+            deny = str(result.get("deny") or "").strip()
+            if deny:
+                logger.info(f"[Plugin] {hook.plugin_id} refused {tool_name}")
+                return f"{deny} (refused by plugin {hook.plugin_id})"
+    except Exception as e:
+        logger.warning(f"[Plugin] tool.before failed: {e}")
+    return None
+
+
+def resolve_identity(**fields) -> Optional[Dict[str, Any]]:
+    """``identity.resolve`` hooks: the role a channel sender gets.
+
+    ``fields`` carries the kernel's own decision; the result has the
+    possibly rewritten ``role``, ``guest_profile`` and ``user_id``, or None
+    when no hook is attached.
+    """
+    host = _active()
+    if host is None or not host.hooks.get(IDENTITY_RESOLVE):
+        return None
+    try:
+        return host.run_hooks(IDENTITY_RESOLVE, fields, mutable=("role", "guest_profile", "user_id"),
+                              channel_type=fields.get("channel_type"))
+    except Exception as e:
+        logger.warning(f"[Plugin] identity.resolve failed: {e}")
+        return None
 
 
 # -- slots -------------------------------------------------------------------

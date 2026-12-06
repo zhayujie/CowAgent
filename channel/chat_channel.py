@@ -12,6 +12,7 @@ from common.dequeue import Dequeue
 from common import memory
 from agent.routing import AgentUnavailableError
 from common.i18n import t as _t
+from agent.guest import contacts
 from common.runtime_identity import RuntimeIdentity, use_identity
 from plugins import *
 
@@ -194,7 +195,9 @@ class ChatChannel(Channel):
         # The single point where an inbound message is bound to an identity.
         # Everything below reads it from the ambient context instead of being
         # handed a workspace path.
-        with use_identity(self._identity_for(context)):
+        access = contacts.resolve(context, self)
+        context["access"] = access
+        with use_identity(self._identity_for(context)), contacts.use_access(access):
             logger.debug("[chat_channel] handling context: {}".format(context))
             # reply的构建步骤
             reply = self._generate_reply(context)
@@ -229,6 +232,21 @@ class ChatChannel(Channel):
         }
 
     def _generate_reply(self, context: Context, reply: Reply = Reply()) -> Reply:
+        # Before any plugin or command: guests must not reach the owner's.
+        access = context.get("access")
+        if access is not None:
+            if access.reply is not None:
+                return Reply(ReplyType.TEXT, access.reply)
+            if access.role == contacts.BLOCKED:
+                logger.info(f"[chat_channel] {access.sender_id or 'An unknown sender'} is not an admin of "
+                            f"{access.instance_id}, which only answers its admins; message ignored")
+                return Reply()
+            if access.role == contacts.GUEST:
+                if context.type != ContextType.TEXT:
+                    logger.info(f"[chat_channel] Guest {access.sender_id} on {access.instance_id} sent a "
+                                f"{context.type.name} message; guests can only send text, ignored")
+                    return Reply()
+                return contacts.answer_as_guest(context, access) or Reply()
         if context.type == ContextType.TEXT and isinstance(context.content, str):
             from agent import plugin
             handled = plugin.on_message(context.content, **self._plugin_info(context))
@@ -396,7 +414,10 @@ class ChatChannel(Channel):
                 # 如果是文本回复，尝试提取并发送图片
                 # Web channel renders images/videos inline via renderMarkdown,
                 # so skip the extract-and-send step to avoid duplicate media.
-                if reply.type == ReplyType.TEXT and context.get("channel_type") != "web":
+                # A guest's text never names host files: its files come as replies.
+                access = context.get("access")
+                is_guest = access is not None and access.role == contacts.GUEST
+                if reply.type == ReplyType.TEXT and context.get("channel_type") != "web" and not is_guest:
                     self._extract_and_send_images(reply, context)
                 elif reply.type == ReplyType.TEXT:
                     self._send(reply, context)

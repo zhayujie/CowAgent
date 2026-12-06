@@ -303,11 +303,10 @@ available_setting = {
     "web_session_expire_days": 30,  # Auth session expiry in days
     "web_file_serve_root": "~",  # Root dir the /api/file endpoint may serve; "/" allows the whole filesystem
     # Guest share: public chat pages (/share/<token>) backed by guest profiles in
-    # <workspace>/guests/. Off by default, and refused while web_password is
-    # empty, because the console on the same port would be open to visitors.
-    "guest_share": {
-        "enabled": False,
-    },
+    # <workspace>/guests/. Each page is switched on and off on its own, and all
+    # are refused while web_password is empty, because the console on the same
+    # port would be open to visitors.
+    "guest_share": {},
     "web_public_url": "",  # Address shown in API examples, share links and embed code; empty uses the page's own
     "device_name": "",  # Name other devices show for this one; empty uses the computer's name
     "websites_base_url": "",  # Public URL prefix a static server exposes the Agent's websites/ dir at; empty disables published links

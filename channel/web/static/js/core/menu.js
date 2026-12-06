@@ -17,7 +17,7 @@ const MENU_BUILTINS = {
     skills:    { icon: 'fa-bolt',             label: 'menu_skills' },
     memory:    { icon: 'fa-brain',            label: 'menu_memory' },
     knowledge: { icon: 'fa-book',             label: 'menu_knowledge' },
-    channels:  { icon: 'fa-tower-broadcast',  label: 'menu_channels' },
+    channels:  { icon: 'fa-plug',             label: 'menu_channels' },
     tasks:     { icon: 'fa-list-check',       label: 'menu_tasks_all' },
     logs:      { icon: 'fa-terminal',         label: 'menu_logs' },
 };

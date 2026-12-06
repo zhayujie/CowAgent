@@ -264,7 +264,7 @@ function _devicesNotice() {
     if (!net || (devicesInstance && devicesInstance.managed)) return '';
     if (!_devicesReachable()) {
         return _devicesHint('fa-circle-info', muted, t('devices_local_only'),
-            _devicesHintAction(t('shares_go_settings'), "switchConfigTab('integrations')"));
+            _devicesHintAction(t('shares_go_settings'), "navigateTo('channels', 'settings')"));
     }
     if (!net.password_set) {
         return _devicesHint('fa-triangle-exclamation', 'text-amber-600 dark:text-amber-400', t('devices_no_password'),

@@ -61,6 +61,36 @@
       "source": "/ja/guide/desktop-themes",
       "destination": "/ja/extensions/custom-theme",
       "permanent": true
+    },
+    {
+      "source": "/extensions/guest-share",
+      "destination": "/channels/guest-share",
+      "permanent": true
+    },
+    {
+      "source": "/extensions/chat-api",
+      "destination": "/channels/chat-api",
+      "permanent": true
+    },
+    {
+      "source": "/zh/extensions/guest-share",
+      "destination": "/zh/channels/guest-share",
+      "permanent": true
+    },
+    {
+      "source": "/zh/extensions/chat-api",
+      "destination": "/zh/channels/chat-api",
+      "permanent": true
+    },
+    {
+      "source": "/ja/extensions/guest-share",
+      "destination": "/ja/channels/guest-share",
+      "permanent": true
+    },
+    {
+      "source": "/ja/extensions/chat-api",
+      "destination": "/ja/channels/chat-api",
+      "permanent": true
     }
   ],
   "navigation": {
@@ -243,13 +273,30 @@
             ]
           },
           {
-            "tab": "Channels",
+            "tab": "Integrations",
             "groups": [
               {
-                "group": "Platforms",
+                "group": "Overview",
                 "pages": [
-                  "channels/index",
+                  "channels/index"
+                ]
+              },
+              {
+                "group": "Web",
+                "pages": [
                   "channels/web",
+                  "channels/guest-share"
+                ]
+              },
+              {
+                "group": "API",
+                "pages": [
+                  "channels/chat-api"
+                ]
+              },
+              {
+                "group": "Chat Apps",
+                "pages": [
                   "channels/telegram",
                   "channels/slack",
                   "channels/discord",
@@ -297,18 +344,6 @@
             "tab": "Extensions",
             "groups": [
               {
-                "group": "API",
-                "pages": [
-                  "extensions/chat-api"
-                ]
-              },
-              {
-                "group": "Sharing",
-                "pages": [
-                  "extensions/guest-share"
-                ]
-              },
-              {
                 "group": "Customization",
                 "pages": [
                   "extensions/custom-menu",
@@ -316,7 +351,7 @@
                 ]
               },
               {
-                "group": "Third-party Integrations",
+                "group": "Third-party Services",
                 "pages": [
                   "extensions/agent-mail"
                 ]
@@ -537,13 +572,30 @@
             ]
           },
           {
-            "tab": "通道",
+            "tab": "集成",
             "groups": [
               {
-                "group": "接入渠道",
+                "group": "概览",
                 "pages": [
-                  "zh/channels/index",
+                  "zh/channels/index"
+                ]
+              },
+              {
+                "group": "网页",
+                "pages": [
                   "zh/channels/web",
+                  "zh/channels/guest-share"
+                ]
+              },
+              {
+                "group": "API",
+                "pages": [
+                  "zh/channels/chat-api"
+                ]
+              },
+              {
+                "group": "聊天软件",
+                "pages": [
                   "zh/channels/weixin",
                   "zh/channels/feishu",
                   "zh/channels/dingtalk",
@@ -591,18 +643,6 @@
             "tab": "扩展",
             "groups": [
               {
-                "group": "开放接口",
-                "pages": [
-                  "zh/extensions/chat-api"
-                ]
-              },
-              {
-                "group": "对外分享",
-                "pages": [
-                  "zh/extensions/guest-share"
-                ]
-              },
-              {
                 "group": "界面定制",
                 "pages": [
                   "zh/extensions/custom-menu",
@@ -610,7 +650,7 @@
                 ]
               },
               {
-                "group": "三方集成",
+                "group": "三方服务",
                 "pages": [
                   "zh/extensions/agent-mail"
                 ]
@@ -830,13 +870,30 @@
             ]
           },
           {
-            "tab": "チャネル",
+            "tab": "連携",
             "groups": [
               {
-                "group": "プラットフォーム",
+                "group": "概要",
                 "pages": [
-                  "ja/channels/index",
+                  "ja/channels/index"
+                ]
+              },
+              {
+                "group": "Web",
+                "pages": [
                   "ja/channels/web",
+                  "ja/channels/guest-share"
+                ]
+              },
+              {
+                "group": "API",
+                "pages": [
+                  "ja/channels/chat-api"
+                ]
+              },
+              {
+                "group": "チャットアプリ",
+                "pages": [
                   "ja/channels/weixin",
                   "ja/channels/feishu",
                   "ja/channels/dingtalk",
@@ -883,18 +940,6 @@
             "tab": "拡張",
             "groups": [
               {
-                "group": "API",
-                "pages": [
-                  "ja/extensions/chat-api"
-                ]
-              },
-              {
-                "group": "共有",
-                "pages": [
-                  "ja/extensions/guest-share"
-                ]
-              },
-              {
                 "group": "UI カスタマイズ",
                 "pages": [
                   "ja/extensions/custom-menu",
@@ -902,7 +947,7 @@
                 ]
               },
               {
-                "group": "サードパーティ連携",
+                "group": "サードパーティサービス",
                 "pages": [
                   "ja/extensions/agent-mail"
                 ]

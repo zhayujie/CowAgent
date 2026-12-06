@@ -111,6 +111,9 @@ class BaseTool:
     # results can be marked as data before the model reads them; see
     # agent.security.external_content.
     external_content: bool = False
+    # Arguments whose values are credentials. The agent loop leaves them out of
+    # the line it logs for each call.
+    secret_params: tuple = ()
 
     def renders_own_cards(self, arguments: dict) -> bool:
         """Whether this call reports itself, so the caller should stay quiet.

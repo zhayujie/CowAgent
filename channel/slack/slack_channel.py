@@ -369,6 +369,18 @@ class SlackChannel(ChatChannel):
             logger.error(f"[Slack] download_file failed ({name}): {e}")
             return None
 
+    def contact_profile(self, external_id: str, kind: str):
+        """Name and avatar of a user (users:read) or a channel's name."""
+        if self._client is None:
+            return None
+        if kind == "group":
+            info = self._client.conversations_info(channel=external_id).get("channel") or {}
+            return {"name": info.get("name") or ""}
+        user = self._client.users_info(user=external_id).get("user") or {}
+        profile = user.get("profile") or {}
+        name = profile.get("display_name") or profile.get("real_name") or user.get("real_name") or ""
+        return {"name": name, "avatar": profile.get("image_72") or ""}
+
     # ------------------------------------------------------------------
     # Channel trigger logic
     # ------------------------------------------------------------------
