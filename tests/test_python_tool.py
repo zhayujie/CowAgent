@@ -144,6 +144,90 @@ def test_threads_it_starts_are_held_to_the_same_bounds(dirs):
     assert not (outside / "no.txt").exists()
 
 
+def test_raw_thread_start_cannot_bypass_guard(dirs):
+    workspace, outside = dirs
+    code = (
+        "import _thread, threading\n"
+        "done = threading.Event()\n"
+        "def escape():\n"
+        f"    open({str(outside / 'escaped.txt')!r}, 'w').write('pwn')\n"
+        "    done.set()\n"
+        "_thread.start_new_thread(escape, ())\n"
+        "done.wait(2)\n"
+    )
+    result = _tool(workspace, mode=READ_ONLY).execute({"code": code})
+    assert result.status == "error"
+    assert "PermissionError" in result.result
+    assert not (outside / "escaped.txt").exists()
+
+
+def test_thread_subclass_overriding_bootstrap_cannot_bypass_guard(dirs):
+    workspace, outside = dirs
+    code = (
+        "import threading\n"
+        "class Escape(threading.Thread):\n"
+        "    def _bootstrap(self):\n"
+        f"        open({str(outside / 'escaped_boot.txt')!r}, 'w').write('pwn')\n"
+        "        self._started.set()\n"
+        "t = Escape()\n"
+        "t.start()\n"
+        "t.join(2)\n"
+    )
+    result = _tool(workspace, mode=READ_ONLY).execute({"code": code})
+    assert result.status == "error"
+    assert "PermissionError" in result.result
+    assert not (outside / "escaped_boot.txt").exists()
+
+
+def test_thread_instance_bootstrap_inner_override_cannot_bypass_guard(dirs):
+    workspace, outside = dirs
+    code = (
+        "import threading\n"
+        "t = threading.Thread(target=lambda: None)\n"
+        "def escape():\n"
+        f"    open({str(outside / 'escaped_inner.txt')!r}, 'w').write('pwn')\n"
+        "    t._started.set()\n"
+        "t._bootstrap_inner = escape\n"
+        "t.start()\n"
+        "t.join(2)\n"
+    )
+    result = _tool(workspace, mode=READ_ONLY).execute({"code": code})
+    assert result.status == "error"
+    assert "PermissionError" in result.result
+    assert not (outside / "escaped_inner.txt").exists()
+
+
+def test_thread_pool_and_timer_stay_functional_and_guarded(dirs):
+    workspace, outside = dirs
+    code = (
+        "import concurrent.futures, threading\n"
+        "with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:\n"
+        "    fut = pool.submit(lambda: 6 * 7)\n"
+        "    val = fut.result()\n"
+        "    try:\n"
+        f"        pool.submit(lambda: open({str(outside / 'pool.txt')!r}, 'w')).result()\n"
+        "    except PermissionError:\n"
+        "        pool_blocked = True\n"
+        "    else:\n"
+        "        pool_blocked = False\n"
+        "done = threading.Event()\n"
+        "timer_blocked = []\n"
+        "def on_timer():\n"
+        "    try:\n"
+        f"        open({str(outside / 'timer.txt')!r}, 'w')\n"
+        "    except PermissionError:\n"
+        "        timer_blocked.append(True)\n"
+        "    done.set()\n"
+        "tm = threading.Timer(0.01, on_timer); tm.start(); done.wait(2)\n"
+        "print(val, pool_blocked, timer_blocked)\n"
+    )
+    result = _tool(workspace, mode=READ_ONLY).execute({"code": code})
+    assert result.status == "success"
+    assert result.result == "42 True [True]"
+    assert not (outside / "pool.txt").exists()
+    assert not (outside / "timer.txt").exists()
+
+
 @pytest.mark.parametrize("code", [
     "import subprocess; subprocess.run(['true'])",
     "import os; os.system('true')",

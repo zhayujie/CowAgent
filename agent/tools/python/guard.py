@@ -58,6 +58,9 @@ _WRITES = {
 
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 _IN_MEMORY_DB = (":memory:", "", "file::memory:")
+_THREAD_START_EVENTS = frozenset({"_thread.start_new_thread", "_thread.start_joinable_thread"})
+_ORIG_THREAD_BOOTSTRAP = threading.Thread._bootstrap
+_ORIG_THREAD_BOOTSTRAP_INNER = threading.Thread._bootstrap_inner
 
 
 class Output:
@@ -153,6 +156,19 @@ def _hook(event: str, args: tuple) -> None:
     run = _runs.get(threading.get_ident())
     if run is None or getattr(_local, "busy", False):
         return
+    if event in _THREAD_START_EVENTS:
+        expected = getattr(_local, "allowed_thread", None)
+        func = args[0] if args else None
+        if (
+            expected is not None
+            and getattr(func, "__self__", None) is expected
+            and getattr(func, "__func__", None) is _ORIG_THREAD_BOOTSTRAP
+        ):
+            _local.allowed_thread = None
+            return
+        raise PermissionError(
+            "Not possible here: starting an unguarded thread (use threading.Thread)."
+        )
     what = _REFUSED.get(event)
     if what:
         raise PermissionError(f"Not possible here: {what}.")
@@ -198,11 +214,26 @@ def _guard_exit(original, what: str):
     return guarded
 
 
+def _has_custom_bootstrap(thread) -> bool:
+    cls = type(thread)
+    inst_dict = getattr(thread, "__dict__", ())
+    return (
+        getattr(cls, "_bootstrap", None) is not _ORIG_THREAD_BOOTSTRAP
+        or getattr(cls, "_bootstrap_inner", None) is not _ORIG_THREAD_BOOTSTRAP_INNER
+        or "_bootstrap" in inst_dict
+        or "_bootstrap_inner" in inst_dict
+    )
+
+
 def _start_in_run(original):
     """Threads a run starts belong to it: checked the same way, printing to it, stopped with it."""
     def start(self):
         run = _runs.get(threading.get_ident())
         if run is not None:
+            if _has_custom_bootstrap(self):
+                raise PermissionError(
+                    "Not possible here: overriding Thread._bootstrap bypasses thread guards."
+                )
             body = self.run
 
             def run_in_run():
@@ -213,6 +244,15 @@ def _start_in_run(original):
                     leave(run)
 
             self.run = run_in_run
+            if getattr(self, "run", None) is not run_in_run:
+                raise PermissionError(
+                    "Not possible here: Thread.run could not be wrapped by thread guards."
+                )
+            _local.allowed_thread = self
+            try:
+                return original(self)
+            finally:
+                _local.allowed_thread = None
         return original(self)
     return start
 
