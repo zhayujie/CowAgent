@@ -229,6 +229,10 @@ class MilvusVectorBackend(VectorBackend):
                         for row in self._rows(batch).values()]
             if entities:
                 self.client.upsert(self.collection, entities)
+        if missing:
+            # Seal the bulk load so it is searched through the index, not as a
+            # growing segment that Milvus scans row by row.
+            self.client.flush(self.collection)
         if missing or extra:
             logger.info(
                 "[MilvusVectorBackend] Reconciled %s: %d added, %d removed",
