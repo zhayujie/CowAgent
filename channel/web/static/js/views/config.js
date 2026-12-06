@@ -788,7 +788,7 @@ function renderExternalApi() {
     const s = externalApiState;
     renderIntegrations();
     const docs = document.getElementById('cfg-api-docs');
-    if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/extensions/chat-api';
+    if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/channels/chat-api';
     if (!s.enabled || !document.getElementById('cfg-api-token')) return;
     document.getElementById('cfg-api-base-url').value = `${integrationBaseUrl()}/v1`;
     document.getElementById('cfg-api-token').value = s.api_key || '';
