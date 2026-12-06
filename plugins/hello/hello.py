@@ -40,10 +40,6 @@ class Hello(Plugin):
             self.handlers[Event.ON_HANDLE_CONTEXT] = self.on_handle_context
         except Exception as e:
             logger.error(f"[Hello]初始化异常：{e}")
-            # A string is not an exception: `raise "..."` raises TypeError
-            # ("exceptions must derive from BaseException"), which replaced the
-            # reason below with that message in the loader's log. The loader
-            # disables a plugin whose init raises, so this stays a real error.
             raise RuntimeError("[Hello] init failed, ignore") from e
 
     def on_handle_context(self, e_context: EventContext):
