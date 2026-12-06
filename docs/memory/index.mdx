@@ -45,6 +45,10 @@ The Agent automatically triggers memory retrieval during conversation as needed,
   For more precise ranking, rerank can optionally be enabled: run `pip install sentence-transformers`, then set `"rerank_provider": "local"` in the config, and results are reordered by a local rerank model (default `BAAI/bge-reranker-base`). It is off by default and has no effect unless configured.
 </Tip>
 
+<Tip>
+  Vector search reads every stored embedding on each query, which takes a few hundred milliseconds once the index holds tens of thousands of chunks (memory plus `knowledge/`). For large indexes, set `"memory_vector_backend": "milvus"` and point `memory_milvus_uri` at a Milvus server. SQLite keeps all chunks and embeddings either way, so switching back needs no re-embedding. Milvus Lite (a local file, Linux and macOS only) also works, but its search latency varies by release; check it on your own data.
+</Tip>
+
 ## Related Files
 
 Files related to memory in the workspace (default `~/cow`):
@@ -75,5 +79,8 @@ The memory management page in the Web console allows browsing memory files and d
 | `agent_max_context_turns` | Max context turns; when exceeded, content is trimmed and summarized into memory | `30` |
 | `rerank_provider` | Rerank service for memory retrieval; empty disables it, `local` uses a local cross-encoder | `""` |
 | `rerank_model` | Rerank model; empty uses the provider's default | `BAAI/bge-reranker-base` |
+| `memory_vector_backend` | Where vector search runs: `sqlite` (built in), or `milvus` (needs `pip install "pymilvus[milvus_lite]"`). SQLite keeps the chunks and embeddings either way | `sqlite` |
+| `memory_milvus_uri` | With `milvus`: a Milvus server such as `http://localhost:19530`, or a Milvus Lite file path. Empty uses a Milvus Lite file next to the index (Linux and macOS only) | `""` |
+| `memory_milvus_token` | With `milvus`: credentials for a server that requires them (`user:password` or an API key) | `""` |
 | `memory.hit_boost` | Nudge frequently retrieved memories up the ranking (fading after about a week idle); off keeps ranking unchanged and searches write nothing | `false` |
 | `memory.snippet_max_chars` | Characters of each search hit returned to the agent; larger values give more context per hit at a higher token cost | `500` |

@@ -12,6 +12,10 @@ dependencies = [
     "requests>=2.28.2",
 ]
 
+[project.optional-dependencies]
+# memory_vector_backend = "milvus": pip install -e ".[milvus]"
+milvus = ["pymilvus[milvus_lite]>=2.5"]
+
 [project.scripts]
 cow = "cli.cli:main"
 
