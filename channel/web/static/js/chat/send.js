@@ -97,11 +97,16 @@ function sendMessage() {
     // typing "/cancel" submits normally). Cancel is wired only to the
     // send button's pointer click — see send-btn listener above.
 
-    const text = chatInput.value.trim();
-    if (!text && pendingAttachments.length === 0) return;
+    const rawText = chatInput.value.trim();
+    const quoteText = typeof getComposerQuote === 'function' ? getComposerQuote() : '';
+    if (!rawText && !quoteText && pendingAttachments.length === 0) return;
 
-    if (text) {
-        inputHistory.push(text);
+    const text = quoteText && typeof formatQuotedMessage === 'function'
+        ? formatQuotedMessage(quoteText, rawText)
+        : rawText;
+
+    if (rawText) {
+        inputHistory.push(rawText);
         historyIdx = -1;
         historySavedDraft = '';
     }
@@ -124,6 +129,7 @@ function sendMessage() {
     resetComposerHeight();
     pendingAttachments = [];
     renderAttachmentPreview();
+    if (typeof clearComposerQuote === 'function') clearComposerQuote();
     saveComposerDraft();
     sendBtn.disabled = true;
     if (typeof resetTurnArtifacts === 'function') resetTurnArtifacts();

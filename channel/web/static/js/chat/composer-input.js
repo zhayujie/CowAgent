@@ -13,7 +13,7 @@ chatInputArea.addEventListener('click', (event) => {
     if (!(target instanceof Element) || target === chatInput) return;
     const excluded = target.closest([
         'button', 'input', 'select', 'a', '[role="button"]', 'textarea',
-        '.attachment-preview', '.attach-menu', '.slash-menu', '.mention-menu',
+        '.quote-preview', '.attachment-preview', '.attach-menu', '.slash-menu', '.mention-menu',
         '.workspace-selector-menu', '.composer-menu',
     ].join(', '));
     if (excluded) return;
@@ -287,6 +287,13 @@ chatInput.addEventListener('keydown', function(e) {
 
     if (e.key === 'Escape' && isAttachMenuVisible()) {
         hideAttachMenu();
+        return;
+    }
+
+    if (e.key === 'Escape' && !isSlashMenuVisible()
+        && typeof getComposerQuote === 'function' && getComposerQuote()) {
+        e.preventDefault();
+        clearComposerQuote();
         return;
     }
 
