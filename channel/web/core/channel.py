@@ -116,7 +116,7 @@ class WebChannel(ChatChannel):
             ).encode("utf-8"))
             state.events.append((item, encoded_size))
             state.total_bytes += encoded_size
-            state.last_active = time.time()
+            state.last_active = time.monotonic()
 
             # Keep at least the newest event even if it alone exceeds the byte
             # budget. Cursor expiry is reported explicitly by stream_response.
@@ -1270,7 +1270,7 @@ class WebChannel(ChatChannel):
 
     def _sweep_sse_streams(self, now: Optional[float] = None) -> int:
         """Finalize overdue tails and reclaim expired SSE replay logs."""
-        now = time.time() if now is None else now
+        now = time.monotonic() if now is None else now
         with self._sse_streams_lock:
             states = list(self.sse_streams.items())
 
@@ -1399,7 +1399,7 @@ class WebChannel(ChatChannel):
         except (TypeError, ValueError):
             cursor = 0
         idle_timeout = 600  # 10 minutes without any real event
-        deadline = time.time() + idle_timeout
+        deadline = time.monotonic() + idle_timeout
         # A cancel only takes effect at the agent's next checkpoint, so the run
         # keeps emitting events (tool results, the partial reply) for a while
         # after the user presses Stop. Stay open for them, just not for the
@@ -1408,11 +1408,11 @@ class WebChannel(ChatChannel):
         cancelled = False
 
         try:
-            while time.time() < deadline:
+            while time.monotonic() < deadline:
                 resync_payload = None
                 force_stream_end = False
                 with state.condition:
-                    now = time.time()
+                    now = time.monotonic()
                     state.last_active = now
                     force_stream_end = (
                         state.main_done
@@ -1468,7 +1468,7 @@ class WebChannel(ChatChannel):
                     continue
 
                 for item in pending:
-                    deadline = time.time() + (
+                    deadline = time.monotonic() + (
                         CANCEL_GRACE_SECONDS if cancelled else idle_timeout
                     )
                     payload = json.dumps(item, ensure_ascii=False)
@@ -1479,7 +1479,7 @@ class WebChannel(ChatChannel):
                     cursor = item["seq"]
                     if item.get("type") == "cancelled":
                         cancelled = True
-                        deadline = time.time() + CANCEL_GRACE_SECONDS
+                        deadline = time.monotonic() + CANCEL_GRACE_SECONDS
                     if item.get("type") == "stream_end":
                         return
         except GeneratorExit:
@@ -1809,8 +1809,8 @@ class WebChannel(ChatChannel):
                 return
             # serve() returns as soon as stop() begins; the old socket closes
             # a moment later, and the port is not free until it has.
-            deadline = time.time() + 5
-            while getattr(server, "socket", None) is not None and time.time() < deadline:
+            deadline = time.monotonic() + 5
+            while getattr(server, "socket", None) is not None and time.monotonic() < deadline:
                 time.sleep(0.05)
             target, on_bound = target[:2], target[2]
             server = self._bind_again(build, target, (host, port))

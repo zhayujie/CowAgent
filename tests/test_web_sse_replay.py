@@ -233,7 +233,7 @@ def test_overdue_done_is_bounded_by_stream_end():
     _add_stream(channel, "req")
     channel._publish_sse_event("req", {"type": "done", "content": "answer"})
     state = channel.sse_streams["req"]
-    state.main_done_at = time.time() - 61
+    state.main_done_at = time.monotonic() - 61
 
     _, events = _events(WebChannel.stream_response(channel, "req"))
 
@@ -241,12 +241,38 @@ def test_overdue_done_is_bounded_by_stream_end():
     assert state.stream_complete
 
 
+def test_janitor_reclaims_a_state_that_was_never_touched():
+    """``last_active`` is a monotonic stamp, so an untouched state still expires.
+
+    The sweep compares ``time.monotonic() - state.last_active``. If the default
+    stayed on ``time.time()``, a state that was created but never published to or
+    read from would carry a wall-clock stamp (~1.7e9) and the difference would be
+    a large negative number: the janitor would never reap it, leaking the log for
+    the whole process lifetime.
+    """
+    channel = _channel()
+    _add_stream(channel, "req")
+    state = channel.sse_streams["req"]
+    # The state was created and then left alone: no event, no reader.
+    assert state.last_active <= time.monotonic()
+
+    now = time.monotonic()
+    assert WebChannel._sweep_sse_streams(channel, now) == 0
+    assert "req" in channel.sse_streams
+
+    assert (
+        WebChannel._sweep_sse_streams(channel, now + channel.SSE_IDLE_TIMEOUT_SECONDS)
+        == 1
+    )
+    assert "req" not in channel.sse_streams
+
+
 def test_janitor_finalizes_done_then_reclaims_completed_log():
     channel = _channel()
     _add_stream(channel, "req")
     channel._publish_sse_event("req", {"type": "done", "content": "answer"})
     state = channel.sse_streams["req"]
-    now = time.time()
+    now = time.monotonic()
     state.main_done_at = now - 61
 
     assert WebChannel._sweep_sse_streams(channel, now) == 0
@@ -308,6 +334,46 @@ def test_file_with_own_text_publishes_done_before_stream_end():
 
     state = channel.sse_streams["req"]
     assert [item[0]["type"] for item in state.events] == ["done", "stream_end"]
+
+
+class _ForwardJumpClock:
+    """Wall clock jumping an hour forward per read; monotonic advancing a millisecond per read."""
+
+    def __init__(self):
+        self._wall = 1_000.0
+        self._monotonic = 0.0
+
+    def time(self):
+        self._wall += 3_600.0
+        return self._wall
+
+    def monotonic(self):
+        self._monotonic += 0.001
+        return self._monotonic
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def test_a_forward_clock_jump_does_not_end_the_event_stream(monkeypatch):
+    """The stream's idle deadline is a duration, so it must not follow the wall clock.
+
+    ``stream_response`` opens with ``deadline = time.time() + idle_timeout`` and
+    keeps the connection open while ``time.time() < deadline``. A forward
+    correction makes the very first check fail, so the browser's event stream ends
+    before it is handed the events the run already produced - the UI then shows a
+    finished-looking run with no output.
+    """
+    channel = _channel()
+    _add_stream(channel, "req")
+    channel._publish_sse_event("req", {"type": "done", "content": "answer"})
+    channel._publish_sse_event("req", {"type": "stream_end"})
+
+    monkeypatch.setattr("channel.web.core.channel.time", _ForwardJumpClock())
+
+    _, events = _events(WebChannel.stream_response(channel, "req"))
+
+    assert [item["type"] for item in events] == ["done", "stream_end"]
 
 
 def test_done_replays_truncation_as_metadata():
