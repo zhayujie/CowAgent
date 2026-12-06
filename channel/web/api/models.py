@@ -774,7 +774,7 @@ class ModelsHandler:
         ],
         "doubao":    ["seedream-5.0-lite", "seedream-4.5"],
         "dashscope": ["qwen-image-2.0-pro", "qwen-image-2.0"],
-        "minimax":   ["image-01"],
+        "minimax":   ["image-01", "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"],
         "cowagent": [
             "gpt-image-2.5-flare",
             "gpt-image-2.5-sunburst",
