@@ -21,12 +21,7 @@ function formatTime(date) {
 function escapeHtml(str) {
     const div = document.createElement('div');
     div.appendChild(document.createTextNode(str));
-    // A text node's innerHTML escapes &, < and > but leaves both quote kinds
-    // alone. This helper is also used inside attributes — title="${escapeHtml(x)}"
-    // and friends, 87 call sites at the time of writing — where a bare quote ends
-    // the attribute early and spills the rest into the tag. Escaping them is a
-    // no-op for text content: the parser decodes the entity back to the same
-    // character.
+    // Quotes too: the result is also used inside attribute values.
     return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
