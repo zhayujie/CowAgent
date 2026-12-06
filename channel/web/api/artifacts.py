@@ -54,7 +54,11 @@ def _payload(row: dict, profile, default_id: str) -> dict:
     if exists:
         try:
             st = os.stat(path)
-            size, version = st.st_size, int(st.st_mtime)
+            # Nanoseconds, not seconds: the version is a browser cache buster,
+            # and an agent that regenerates a file twice inside one second would
+            # otherwise produce the same `v=` and the console would keep showing
+            # the first copy. `files.py` derives its ETag the same way.
+            size, version = st.st_size, st.st_mtime_ns
         except OSError:
             exists = False
     kind = row["kind"]

@@ -121,7 +121,11 @@ def _describe_artifact(path: str) -> dict:
     version = 0
     if exists:
         try:
-            version = int(os.stat(real).st_mtime)
+            # Nanoseconds, not seconds: this is a cache buster, and a file
+            # rewritten twice inside one second would keep the same `v=` and
+            # the panel would show the old copy. `files.py` derives its ETag
+            # from the same value.
+            version = os.stat(real).st_mtime_ns
         except OSError:
             exists = False
     return {
