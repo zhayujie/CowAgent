@@ -832,6 +832,9 @@
     color: rgb(var(--cw-slate-400));
 }
 .td-composer { padding: 4px 0 0 44px; }
+.td-typing { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.td-typing span:nth-child(2) { animation-delay: 0.2s; }
+.td-typing span:nth-child(3) { animation-delay: 0.4s; }
 .bd-stream-image { max-width: 600px; border-radius: 8px; margin: 8px 0; cursor: zoom-in; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1); }
 
 /* ---- Properties sidebar ----------------------------------------------------- */
