@@ -241,6 +241,32 @@ def test_overdue_done_is_bounded_by_stream_end():
     assert state.stream_complete
 
 
+def test_janitor_reclaims_a_state_that_was_never_touched():
+    """``last_active`` is a monotonic stamp, so an untouched state still expires.
+
+    The sweep compares ``time.monotonic() - state.last_active``. If the default
+    stayed on ``time.time()``, a state that was created but never published to or
+    read from would carry a wall-clock stamp (~1.7e9) and the difference would be
+    a large negative number: the janitor would never reap it, leaking the log for
+    the whole process lifetime.
+    """
+    channel = _channel()
+    _add_stream(channel, "req")
+    state = channel.sse_streams["req"]
+    # The state was created and then left alone: no event, no reader.
+    assert state.last_active <= time.monotonic()
+
+    now = time.monotonic()
+    assert WebChannel._sweep_sse_streams(channel, now) == 0
+    assert "req" in channel.sse_streams
+
+    assert (
+        WebChannel._sweep_sse_streams(channel, now + channel.SSE_IDLE_TIMEOUT_SECONDS)
+        == 1
+    )
+    assert "req" not in channel.sse_streams
+
+
 def test_janitor_finalizes_done_then_reclaims_completed_log():
     channel = _channel()
     _add_stream(channel, "req")

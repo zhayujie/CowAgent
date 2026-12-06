@@ -1750,8 +1750,8 @@ class WebChannel(ChatChannel):
                 return
             # serve() returns as soon as stop() begins; the old socket closes
             # a moment later, and the port is not free until it has.
-            deadline = time.time() + 5
-            while getattr(server, "socket", None) is not None and time.time() < deadline:
+            deadline = time.monotonic() + 5
+            while getattr(server, "socket", None) is not None and time.monotonic() < deadline:
                 time.sleep(0.05)
             target, on_bound = target[:2], target[2]
             server = self._bind_again(build, target, (host, port))

@@ -102,7 +102,7 @@ class SSEStreamState:
     events: deque = field(default_factory=deque)
     next_seq: int = 1
     total_bytes: int = 0
-    last_active: float = field(default_factory=time.time)
+    last_active: float = field(default_factory=time.monotonic)
     main_done: bool = False
     main_done_at: Optional[float] = None
     stream_complete: bool = False
