@@ -75,18 +75,20 @@ _SKIP_DIR_NAMES = {
     "target", "vendor", ".tox", "coverage", ".idea",
 }
 
+# PowerShell ends a single-quoted string at any of these, not only at the
+# ASCII apostrophe, and a doubled one stands for itself (matches read.py).
+_PS_SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
 def _ps_quote(value: str) -> str:
     """Escape a value for a PowerShell single-quoted string literal (quotes
     included).
 
-    A PowerShell single-quoted string ends at the FIRST unescaped quote, and
-    the only escape it has is a doubled one. A path or glob holding an
-    apostrophe (`O'Brien`, `John's Project`) therefore used to close the
-    literal early and made PowerShell reject the whole script with
-    "The string is missing the terminator: '." - the model then got a
-    successful search reporting zero matches for text that was there.
+    A PowerShell single-quoted string ends at the FIRST unescaped single-quote
+    delimiter (ASCII `'` or Unicode `\u2018`-`\u201b`), and the only escape it
+    has is doubling that character.
     """
-    return "'" + value.replace("'", "''") + "'"
+    return "'" + "".join(c * 2 if c in _PS_SINGLE_QUOTES else c for c in value) + "'"
 
 
 def _brace_group(pattern: str):
@@ -595,7 +597,7 @@ class SearchFiles(BaseTool):
             f"$ErrorActionPreference='SilentlyContinue';"
             f"Get-ChildItem -LiteralPath {_ps_quote(opts.root)} -Recurse -File {glob_filter}"
             f"{prune}"
-            f"| Select-String -Pattern @'\n{opts.pattern}\n'@ {ci} "
+            f"| Select-String -Pattern {_ps_quote(opts.pattern)} {ci} "
             f"| ForEach-Object {{ \"$($_.Path)`t$($_.LineNumber):$($_.Line)\" }}"
         )
         cmd = [shell, "-NoProfile", "-NonInteractive", "-Command", script]
