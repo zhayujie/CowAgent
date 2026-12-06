@@ -1,6 +1,25 @@
-/* Live log stream.
+/* The monitor view's tabs, and its live log stream.
    Split out of console.js. These are classic scripts sharing one global
-   scope; see channel/web/README.md before changing the load order. */
+   scope; see channel/web/README.md before changing the load order. Uses
+   dashboard.js and records.js at call time. */
+
+const MONITOR_TABS = ['dashboard', 'records', 'logs'];
+
+function switchMonitorTab(tab) {
+    if (MONITOR_TABS.indexOf(tab) === -1) tab = 'dashboard';
+    document.querySelectorAll('#monitor-tabs .board-seg-btn').forEach(b => b.classList.toggle('is-active', b.dataset.tab === tab));
+    MONITOR_TABS.forEach(name => document.getElementById('monitor-pane-' + name).classList.toggle('hidden', name !== tab));
+    document.getElementById('dash-range').classList.toggle('hidden', tab !== 'dashboard');
+    // The group is already called Monitor, so the crumb names the tab instead.
+    const crumb = document.getElementById('breadcrumb-page');
+    crumb.dataset.i18n = 'monitor_tab_' + tab;
+    crumb.textContent = t(crumb.dataset.i18n);
+    routeNoteTab('monitor', tab);
+    if (tab === 'logs') startLogStream();
+    else stopLogStream();
+    if (tab === 'dashboard') loadDashboardView();
+    else if (tab === 'records') loadRecordsView();
+}
 
 // =====================================================================
 // Logs View

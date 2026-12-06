@@ -124,6 +124,9 @@ CREATE INDEX IF NOT EXISTS idx_runs_parent
 
 CREATE INDEX IF NOT EXISTS idx_runs_task
     ON runs (task_source, task_id);
+
+CREATE INDEX IF NOT EXISTS idx_runs_started
+    ON runs (started_at);
 """
 
 # Artifacts are auxiliary too: an index of the user-facing files conversations
@@ -2339,6 +2342,159 @@ class ConversationStore:
                 }
             finally:
                 conn.close()
+
+    # ------------------------------------------------------------------
+    # Records: every Agent's sessions in this file, for the records view
+    # ------------------------------------------------------------------
+
+    def list_all_sessions(
+        self,
+        channel_types: Optional[List[str]] = None,
+        exclude_channel_types: Optional[List[str]] = None,
+        agent_id: Optional[str] = None,
+        query: str = "",
+        session_ids: Optional[List[str]] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Sessions of every Agent, most recently active first.
+
+        Unlike the other listings this is not scoped to the handle's Agent:
+        ``agent_id`` narrows it to one ("" is the default Agent), None keeps all.
+        ``query`` matches the title or the session id; ``session_ids`` adds the
+        sessions found some other way (a contact's name) to what it matches.
+
+        Returns ``{"sessions": [...], "total": int}``, each session carrying
+        its ``agent_id`` and ``channel_type``.
+        """
+        where, args = [], []
+        if channel_types:
+            where.append(f"channel_type IN ({','.join('?' * len(channel_types))})")
+            args.extend(channel_types)
+        if exclude_channel_types:
+            where.append(f"channel_type NOT IN ({','.join('?' * len(exclude_channel_types))})")
+            args.extend(exclude_channel_types)
+        if agent_id is not None:
+            where.append("agent_id = ?")
+            args.append(agent_id)
+        query = (query or "").strip()
+        if query:
+            like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            match = ["title LIKE ? ESCAPE '\\'", "session_id LIKE ? ESCAPE '\\'"]
+            match_args = [like, like]
+            ids = [s for s in (session_ids or []) if s][:500]
+            if ids:
+                match.append(f"session_id IN ({','.join('?' * len(ids))})")
+                match_args.extend(ids)
+            where.append("(" + " OR ".join(match) + ")")
+            args.extend(match_args)
+        clause = ("WHERE " + " AND ".join(where)) if where else ""
+        with self._lock:
+            conn = self._connect()
+            try:
+                total = conn.execute(f"SELECT COUNT(*) FROM sessions {clause}", args).fetchone()[0]
+                rows = conn.execute(
+                    f"""
+                    SELECT agent_id, session_id, channel_type, title, created_at,
+                           last_active, msg_count, pinned
+                    FROM sessions {clause}
+                    ORDER BY last_active DESC
+                    LIMIT ?
+                    """,
+                    (*args, max(1, int(limit))),
+                ).fetchall()
+            finally:
+                conn.close()
+        return {
+            "sessions": [
+                {
+                    "agent_id": r[0], "session_id": r[1], "channel_type": r[2] or "",
+                    "title": r[3] or "", "created_at": r[4], "last_active": r[5],
+                    "msg_count": r[6], "pinned": bool(r[7]),
+                }
+                for r in rows
+            ],
+            "total": total,
+        }
+
+    def all_channel_types(self) -> List[str]:
+        """The channels every Agent's sessions came from."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute("SELECT DISTINCT channel_type FROM sessions").fetchall()
+            finally:
+                conn.close()
+        return sorted(r[0] for r in rows if r[0])
+
+    def inactive_sessions(self, before: int) -> List[tuple]:
+        """Every Agent's sessions last active before ``before``, as
+        ``(agent_id, session_id, channel_type)``. Pinned sessions are kept out."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT agent_id, session_id, channel_type FROM sessions"
+                    " WHERE last_active < ? AND pinned = 0",
+                    (int(before),),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [(r[0], r[1], r[2] or "") for r in rows]
+
+    def session_rows(self, session_id: str) -> List[tuple]:
+        """A session's stored messages as ``(seq, role, content, created_at,
+        extras, run_id)``, oldest first."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                return conn.execute(
+                    """
+                    SELECT seq, role, content, created_at, extras, run_id
+                    FROM messages
+                    WHERE agent_id = ? AND session_id = ?
+                    ORDER BY seq ASC
+                    """,
+                    (self._agent_id, session_id),
+                ).fetchall()
+            finally:
+                conn.close()
+
+    def runs_between(self, since: int, until: int) -> List[Dict[str, Any]]:
+        """Every Agent's top-level runs started in ``[since, until)``, with the
+        channel of their session when the run did not record one."""
+        if not self._runs_ready:
+            return []
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT r.agent_id, r.session_id, r.status, r.started_at, r.ended_at,
+                           r.extras, s.channel_type
+                    FROM runs r
+                    LEFT JOIN sessions s
+                        ON s.agent_id = r.agent_id AND s.session_id = r.session_id
+                    WHERE r.started_at >= ? AND r.started_at < ? AND r.parent_run_id = ''
+                    """,
+                    (int(since), int(until)),
+                ).fetchall()
+            finally:
+                conn.close()
+        runs = []
+        for agent_id, session_id, status, started_at, ended_at, raw_extras, channel_type in rows:
+            try:
+                extras = json.loads(raw_extras) if raw_extras else {}
+            except ValueError:
+                extras = {}
+            if not isinstance(extras, dict):
+                extras = {}
+            runs.append({
+                "agent_id": agent_id, "session_id": session_id, "status": status,
+                "started_at": started_at, "ended_at": ended_at,
+                "channel_type": extras.get("channel_type") or channel_type or "",
+                "extras": extras,
+            })
+        return runs
 
     # ------------------------------------------------------------------
     # Artifacts

@@ -131,7 +131,10 @@ Two rules for includes:
 | `views/knowledge.html` | Knowledge base: documents panel and relation graph panel |
 | `views/channels.html` | Channels view (content injected by JS) |
 | `views/tasks.html` | Scheduled tasks and run records |
-| `views/logs.html` | Log terminal |
+| `views/monitor.html` | Monitor view shell: its tab bar and the three panes below |
+| `views/dashboard.html` | Monitor tab: dashboard |
+| `views/records.html` | Monitor tab: conversation records, cleanup dialog |
+| `views/logs.html` | Monitor tab: log terminal |
 | `views/custom.html` | A page the user put in the menu: an embedded web page or artifact, at `/m/<id>` |
 | `modals/team-chat.html` | New multi-agent conversation |
 | `modals/knowledge-dialog.html` | Knowledge create/rename/delete dialog |
@@ -354,7 +357,9 @@ auth), see `tests/test_web_console_routing.py`.
 | `views/memory.js` | Memory file list |
 | `views/doc-viewers.js` | Viewer/editor for memory files, and the pieces the skill viewer shares with it |
 | `views/knowledge.js` | Knowledge tree, import, document editor, relation graph |
-| `views/logs.js` | Live log stream |
+| `views/logs.js` | Monitor tab switching, live log stream |
+| `views/dashboard.js` | Monitor tab: dashboard |
+| `views/records.js` | Monitor tab: conversation records |
 | `views/artifacts.js` | Artifacts view: gallery, thumbnails, preview pane, jump back to the producing turn |
 | `views/menu-editor.js` | Menu editor: groups, drag ordering, names and icons, hiding, adding artifacts, links and pages |
 | `views/devices.js` | Settings > Devices: the device in use and its name (`PATCH /api/device`), the devices this browser connects to, and the devices connected to the one in use (pairing code, authorized list) |

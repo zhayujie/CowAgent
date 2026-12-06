@@ -510,6 +510,13 @@ class AgentStreamExecutor:
         # Provider usage summed over every model call of this run; StepWriter
         # stamps it on the stored answer.
         self.run_usage: Optional[Dict[str, int]] = None
+        # Counts of this run's model calls, tool calls and failed tool calls.
+        self.run_stats: Dict[str, int] = {}
+        # Timing of each message this run added, by id(message). Kept off the
+        # dicts: every key on them is sent to the model. StepWriter stores it
+        # in the message's extras.
+        self.message_meta: Dict[int, Tuple[Dict, Dict[str, Any]]] = {}
+        self._tool_started: Dict[str, float] = {}
 
         # The loop-breaker hint rides in the message list so the next model
         # call sees it, then it is removed again: the user never wrote it, so
@@ -562,6 +569,45 @@ class AgentStreamExecutor:
     def _record_stream_usage(self, snapshot: Optional[Dict[str, Any]]) -> None:
         if snapshot:
             self.run_usage = self._merge_usage(self.run_usage, snapshot)
+
+    def meta_for(self, message: Dict) -> Optional[Dict[str, Any]]:
+        """The timing recorded for one of this run's messages, if any."""
+        entry = self.message_meta.get(id(message))
+        return entry[1] if entry and entry[0] is message else None
+
+    def llm_timings(self) -> List[Dict[str, Any]]:
+        """The timing of each model call of this run, in order."""
+        return [meta["llm"] for _, meta in self.message_meta.values() if "llm" in meta]
+
+    def _count(self, key: str) -> None:
+        self.run_stats[key] = self.run_stats.get(key, 0) + 1
+
+    def _note_llm_call(self, message: Dict, started: float, first_chunk_at: Optional[float],
+                       usage: Optional[Dict[str, Any]]) -> None:
+        self._count("llm_calls")
+        llm: Dict[str, Any] = {"start": int(started * 1000), "ms": int((time.time() - started) * 1000)}
+        if first_chunk_at:
+            llm["ttft_ms"] = int((first_chunk_at - started) * 1000)
+        model = getattr(self.model, "model", None)
+        if isinstance(model, str) and model:
+            llm["model"] = model
+        if usage:
+            llm["usage"] = {
+                key: usage[key]
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens", "prompt_cache_hit_tokens")
+                if usage.get(key)
+            }
+        self.message_meta[id(message)] = (message, {"llm": llm})
+
+    def _tool_timing(self, tool_id: str, result: Dict[str, Any]) -> Dict[str, int]:
+        self._count("tool_calls")
+        if result.get("status") != "success":
+            self._count("tool_errors")
+        timing = {"ms": int(float(result.get("execution_time") or 0) * 1000)}
+        started = self._tool_started.pop(tool_id, None)
+        if started:
+            timing["start"] = int(started * 1000)
+        return timing
 
     def _check_cancelled(self) -> None:
         """Raise AgentCancelledError if the user requested cancellation.
@@ -1196,6 +1242,9 @@ class AgentStreamExecutor:
         final_response = ""
         turn = 0
         self.run_usage = None
+        self.run_stats = {}
+        self.message_meta = {}
+        self._tool_started = {}
 
         # Respect a run id an outer scope already set (a subagent spawn or a
         # delegated task passes one down); only mint a fresh one when this turn
@@ -1381,6 +1430,7 @@ class AgentStreamExecutor:
                 # Execute tools
                 tool_results = []
                 tool_result_blocks = []
+                tool_timings = {}
                 loop_suspected = False
 
                 try:
@@ -1415,6 +1465,7 @@ class AgentStreamExecutor:
                         else:
                             result = self._execute_tool(tool_call)
                         tool_results.append(result)
+                        tool_timings[tool_call["id"]] = self._tool_timing(tool_call["id"], result)
                         
                         # Debug: Check if tool is being called repeatedly with same args
                         if turn > 2:
@@ -1509,10 +1560,10 @@ class AgentStreamExecutor:
                     # Even if tool execution fails, we must add error results to match tool_use
                     if tool_result_blocks:
                         # Add tool results to message history as user message (Claude format)
-                        self.messages.append({
-                            "role": "user",
-                            "content": tool_result_blocks
-                        })
+                        results_msg = {"role": "user", "content": tool_result_blocks}
+                        self.messages.append(results_msg)
+                        if tool_timings:
+                            self.message_meta[id(results_msg)] = (results_msg, {"tools": tool_timings})
                         
                         # Detect potential infinite loop: same tool called multiple times with success
                         # If detected, add a hint to LLM to stop calling tools and provide response
@@ -1975,6 +2026,9 @@ class AgentStreamExecutor:
         claude_blocks = None  # Claude's block layout with signed thinking, for round-trip
         stop_reason = None  # Track why the stream stopped
         stream_usage = None  # Real token usage from the provider, if reported
+        call_usage = None
+        call_started = time.time()
+        first_chunk_at = None
 
         try:
             stream = self.model.call_stream(request)
@@ -1985,6 +2039,8 @@ class AgentStreamExecutor:
             _CANCEL_PROBE_EVERY = 8
 
             for chunk in stream:
+                if first_chunk_at is None:
+                    first_chunk_at = time.time()
                 _cancel_probe_counter += 1
                 if _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
                     _cancel_probe_counter = 0
@@ -2350,6 +2406,7 @@ class AgentStreamExecutor:
         if stream_usage is not None:
             try:
                 usage_snapshot = self._normalize_stream_usage(stream_usage)
+                call_usage = usage_snapshot
                 self._record_stream_usage(usage_snapshot)
                 # Fingerprint the history this usage describes. get_context_usage
                 # compares it against the live history estimate: if trimming /
@@ -2497,6 +2554,7 @@ class AgentStreamExecutor:
         # Only append if content is not empty
         if assistant_msg["content"]:
             self.messages.append(assistant_msg)
+            self._note_llm_call(assistant_msg, call_started, first_chunk_at, call_usage)
 
         self._emit_event("message_end", {
             "content": full_content,
@@ -2746,6 +2804,7 @@ class AgentStreamExecutor:
 
             # Execute tool
             start_time = time.time()
+            self._tool_started[tool_id] = start_time
             try:
                 result: ToolResult = tool.execute_tool(arguments)
             finally:

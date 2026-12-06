@@ -30,11 +30,11 @@ const ROUTE_PATHS = {
     knowledge: 'knowledge',
     channels:  'integrations',
     tasks:     'scheduler',
-    logs:      'logs',
+    monitor:   'monitor',
 };
 
 // Paths a view used to live at, still opened so old bookmarks land.
-const ROUTE_ALIASES = { channels: 'channels' };
+const ROUTE_ALIASES = { channels: 'channels', logs: 'monitor' };
 
 // An artifact or link the user put in the menu is at /m/<item id>, served by
 // its own pattern in web_channel.py. The id travels as the view's "tab".
@@ -54,6 +54,7 @@ const ROUTE_TABS = {
     tasks:     ['board', 'tasks', 'records'],
     knowledge: ['docs', 'graph'],
     channels:  ['channels', 'users', 'settings'],
+    monitor:   ['dashboard', 'records', 'logs'],
 };
 
 // The tab a view opens on when the route does not name one. It is left out of
@@ -65,6 +66,7 @@ const ROUTE_DEFAULT_TABS = {
     tasks:     'tasks',
     knowledge: 'docs',
     channels:  'channels',
+    monitor:   'dashboard',
 };
 
 // With background tasks on, the tasks view lands on the board, so that is the
@@ -124,6 +126,8 @@ function _routeParse(pathname) {
     }
     // The address settings moved from a Settings tab to Integrations.
     if (parts[0] === ROUTE_PATHS.config && parts[1] === 'integrations') return { view: 'channels', tab: 'settings' };
+    // Logs moved into a tab of Monitor.
+    if (parts[0] === 'logs') return { view: 'monitor', tab: 'logs' };
     const view = ROUTE_VIEWS[parts[0] || ''];
     // An unknown path -- a stale bookmark, a hand-edited URL -- falls back to
     // chat rather than leaving the console on whatever happens to be on screen.

@@ -557,6 +557,28 @@ def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[
     return out
 
 
+def conversation_index(limit: int = 5000) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """Contacts by the conversation they are in.
+
+    ``sessions`` maps a conversation-store session id to its chat or group;
+    ``visitors`` maps a guest visitor id to the person behind it, for guest
+    pages and for people a channel answers as guests.
+    """
+    sessions: Dict[str, Dict[str, Any]] = {}
+    visitors: Dict[str, Dict[str, Any]] = {}
+    for row in store.list_contacts(limit=limit):
+        view = contact_view(row)
+        if row.get("session_id"):
+            sessions.setdefault(row["session_id"], view)
+        if row["kind"] != "user":
+            continue
+        if row["source"] == "web":
+            visitors.setdefault(row["external_id"], view)
+        else:
+            visitors.setdefault(_guest_id(row["instance_id"], row["external_id"]), view)
+    return {"sessions": sessions, "visitors": visitors}
+
+
 ALIAS_MAX = 40
 ALIAS_AVATAR_MAX = 64 * 1024
 _AVATAR_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$")

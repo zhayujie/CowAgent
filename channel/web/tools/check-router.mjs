@@ -23,6 +23,7 @@ function switchConfigTab(tab)    { log.tabs.push('config/' + tab);    routeNoteT
 function switchMemoryTab(tab)    { log.tabs.push('memory/' + tab);    routeNoteTab('memory', tab); }
 function switchTasksTab(tab)     { log.tabs.push('tasks/' + tab);     routeNoteTab('tasks', tab); }
 function switchKnowledgeTab(tab) { log.tabs.push('knowledge/' + tab); routeNoteTab('knowledge', tab); }
+function switchMonitorTab(tab)   { log.tabs.push('monitor/' + tab);   routeNoteTab('monitor', tab); }
 
 function navigateTo(viewId, tab) {
     log.nav.push(viewId + (tab ? '/' + tab : ''));
@@ -32,6 +33,7 @@ function navigateTo(viewId, tab) {
     if (viewId === 'config') switchConfigTab(tab || 'basic');
     else if (viewId === 'memory') switchMemoryTab(tab || 'files');
     else if (viewId === 'tasks') switchTasksTab(tab || 'tasks');
+    else if (viewId === 'monitor') switchMonitorTab(tab || 'dashboard');
     // Knowledge takes no default from the caller because loadKnowledgeView
     // lands on docs by itself; a route-named tab then overrides it.
     else if (viewId === 'knowledge') { switchKnowledgeTab('docs'); if (tab) switchKnowledgeTab(tab); }
@@ -45,7 +47,7 @@ function makeApp(startPath) {
 
     const VIEW_META = {};
     for (const v of ['chat', 'agents', 'config', 'skills', 'memory',
-                     'knowledge', 'channels', 'tasks', 'logs']) VIEW_META[v] = {};
+                     'knowledge', 'channels', 'tasks', 'monitor']) VIEW_META[v] = {};
 
     const location = { get pathname() { return state.path; } };
     const history = {
@@ -142,6 +144,12 @@ app = makeApp('/memory/dreams');
 app.routeApply();
 check('aliased tab: the element id still opens it', app.log.tabs, ['memory/dreams']);
 check('aliased tab: and is rewritten to the UI name', app.path(), '/memory/evolution');
+
+// the logs page moved into a tab of monitor; old bookmarks open that tab
+app = makeApp('/logs');
+app.routeApply();
+check('moved page: opens the logs tab of monitor', app.log.tabs, ['monitor/logs']);
+check('moved page: address bar rewritten', app.path(), '/monitor/logs');
 
 // a trailing slash is the same route
 app = makeApp('/settings/models/');

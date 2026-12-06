@@ -100,10 +100,23 @@ class StepWriter:
     def _commit(self, messages: List[Dict]) -> None:
         if not messages:
             return
-        self._write(self._with_run_usage(list(messages)))
+        self._write(self._with_run_usage(self._with_timing(list(messages))))
         self._started = True
         for message in messages:
             self._mark(message)
+
+    def _with_timing(self, messages: List[Dict]) -> List[Dict]:
+        """Stamp each message's recorded timing on a copy of it."""
+        meta_for = getattr(self._executor, "meta_for", None)
+        if not callable(meta_for):
+            return messages
+        stamped = []
+        for message in messages:
+            meta = meta_for(message)
+            if isinstance(meta, dict) and meta:
+                message = {**message, "extras": {**(message.get("extras") or {}), **meta}}
+            stamped.append(message)
+        return stamped
 
     def _with_run_usage(self, messages: List[Dict]) -> List[Dict]:
         """Stamp the run's usage on a closing answer, on a copy of it."""

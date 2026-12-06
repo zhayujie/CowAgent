@@ -18,7 +18,7 @@ const VIEW_META = {
     tasks:    { group: 'nav_chat',    page: 'menu_tasks_all' },
     // One background task, opened from the board.
     task:     { group: 'nav_chat',    page: 'task_page_crumb', nav: 'tasks' },
-    logs:     { group: 'nav_monitor', page: 'menu_logs' },
+    monitor:  { group: 'nav_monitor', page: 'menu_monitor' },
     // An artifact or link the user put in the menu; menu.js names it in the breadcrumb.
     custom:   { group: 'nav_chat',    page: 'menu_chat' },
 };
@@ -200,8 +200,8 @@ function navigateTo(viewId, tab) {
     // would drop the edit with nothing on screen to say so.
     if (!docGuardUnsaved(() => navigateTo(viewId, tab))) return false;
 
-    // Stop log stream when leaving logs view
-    if (currentView === 'logs' && viewId !== 'logs') stopLogStream();
+    // Stop log stream when leaving the monitor view
+    if (currentView === 'monitor' && viewId !== 'monitor') stopLogStream();
     if (currentView === 'task' && viewId !== 'task' && typeof leaveTaskPage === 'function') leaveTaskPage();
 
     _switchToView(viewId);
@@ -235,7 +235,7 @@ function navigateTo(viewId, tab) {
         switchTasksTab(tab || rememberedTasksTab() || routeDefaultTab('tasks'));
         loadTasksView();
     }
-    else if (viewId === 'logs') startLogStream();
+    else if (viewId === 'monitor') switchMonitorTab(tab || 'dashboard');
     else if (viewId === 'artifacts') loadArtifactsView();
     else if (viewId === 'custom') menuShowPage(tab);
     else if (viewId === 'task') showTaskPage(parseInt(tab, 10));

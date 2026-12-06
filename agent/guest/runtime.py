@@ -588,6 +588,9 @@ class GuestService:
                             tokens=tokens, error=errors[0][:2000] if errors else "")
         record = {"role": "assistant", "content": reply, "steps": trace.steps, "files": trace.files,
                   "tokens": tokens, "status": status}
+        llm_timings = getattr(executor, "llm_timings", None)
+        if callable(llm_timings) and llm_timings():
+            record["llm"] = llm_timings()
         if result.error:
             record["error"] = result.error
         store.append_message(turn.slug, turn.session_id, record, visitor_id=turn.visitor_id)
@@ -687,7 +690,8 @@ class GuestService:
                 if len(result) > MAX_TOOL_RESULT_CHARS:
                     result = result[:MAX_TOOL_RESULT_CHARS] + "…"
                 ok = data.get("status") == "success"
-                exec_time = round(float(data.get("execution_time") or 0), 2)
+                elapsed = float(data.get("execution_time") or 0)
+                exec_time = round(elapsed, 2)
                 trace.steps.append({
                     "type": "tool",
                     "name": name,
@@ -695,6 +699,7 @@ class GuestService:
                     "result": result,
                     "is_error": not ok,
                     "execution_time": exec_time,
+                    "start": int((time.time() - elapsed) * 1000),
                 })
                 emit({
                     "type": "tool_end",
@@ -749,6 +754,15 @@ class GuestService:
                 session.turn.cancel_event.set()
         store.mark_deleted(state.slug, session_id)
         shutil.rmtree(os.path.join(store.sessions_dir(state.slug), session_id), ignore_errors=True)
+
+    def purge_session(self, slug: str, session_id: str) -> None:
+        """Delete a conversation for good, transcript included, stopping its
+        reply if one is running."""
+        with self._lock:
+            session = self._sessions.pop((slug, session_id), None)
+            if session is not None and session.busy:
+                session.turn.cancel_event.set()
+        store.purge_session(slug, session_id)
 
     # --- files ---------------------------------------------------------------
 

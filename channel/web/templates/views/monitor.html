@@ -1,0 +1,22 @@
+                <!-- ====================================================== -->
+                <!-- VIEW: Monitor (dashboard, conversations and logs tabs)  -->
+                <!-- ====================================================== -->
+                <div id="view-monitor" class="view">
+                    <div class="mon-bar">
+                        <div class="mon-wrap mon-bar-row">
+                            <div id="monitor-tabs" class="board-seg intg-seg">
+                                <button id="monitor-tab-dashboard" class="board-seg-btn is-active" data-tab="dashboard" onclick="switchMonitorTab('dashboard')" data-i18n="monitor_tab_dashboard">看板</button>
+                                <button id="monitor-tab-records" class="board-seg-btn" data-tab="records" onclick="switchMonitorTab('records')" data-i18n="monitor_tab_records">对话记录</button>
+                                <button id="monitor-tab-logs" class="board-seg-btn" data-tab="logs" onclick="switchMonitorTab('logs')" data-i18n="monitor_tab_logs">日志</button>
+                            </div>
+                            <div id="dash-range" class="board-seg">
+                                <button class="board-seg-btn" data-range="today" onclick="dashSetRange('today')" data-i18n="dash_range_today">今天</button>
+                                <button class="board-seg-btn is-active" data-range="7d" onclick="dashSetRange('7d')" data-i18n="dash_range_7d">近 7 天</button>
+                                <button class="board-seg-btn" data-range="30d" onclick="dashSetRange('30d')" data-i18n="dash_range_30d">近 30 天</button>
+                            </div>
+                        </div>
+                    </div>
+<!--#include templates/views/dashboard.html-->
+<!--#include templates/views/records.html-->
+<!--#include templates/views/logs.html-->
+                </div>

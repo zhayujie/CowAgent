@@ -1,0 +1,80 @@
+                <!-- ====================================================== -->
+                <!-- MONITOR TAB: Conversation records (every session)      -->
+                <!-- ====================================================== -->
+                <div id="monitor-pane-records" class="mon-pane hidden">
+                    <div class="rec-shell mon-wrap">
+                        <div class="rec-list-pane">
+                            <div class="rec-toolbar">
+                                <div id="rec-source" class="cfg-dropdown cfg-dropdown-sm" tabindex="0">
+                                    <div class="cfg-dropdown-selected">
+                                        <span class="cfg-dropdown-text"></span>
+                                        <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                    </div>
+                                    <div class="cfg-dropdown-menu"></div>
+                                </div>
+                                <div id="rec-agent" class="cfg-dropdown cfg-dropdown-avatar cfg-dropdown-sm hidden" tabindex="0">
+                                    <div class="cfg-dropdown-selected">
+                                        <span class="cfg-dropdown-face"></span>
+                                        <span class="cfg-dropdown-text"></span>
+                                        <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                    </div>
+                                    <div class="cfg-dropdown-menu"></div>
+                                </div>
+                                <button class="rec-tool-btn" onclick="recOpenCleanup()" data-tip-key="rec_cleanup_title" data-tip-float data-tooltip-pos="bottom">
+                                    <i class="fas fa-broom"></i>
+                                </button>
+                            </div>
+                            <label class="rec-search">
+                                <i class="fas fa-magnifying-glass"></i>
+                                <input id="rec-search-input" type="text" spellcheck="false" autocomplete="off"
+                                       data-i18n-placeholder="rec_search" placeholder="搜索标题、用户或会话 ID">
+                            </label>
+                            <div id="rec-selbar" class="rec-selbar hidden">
+                                <label class="rec-check"><input type="checkbox" id="rec-select-all" onchange="recSelectAll(this.checked)"><span id="rec-sel-count"></span></label>
+                                <button class="rec-danger-btn" onclick="recDeleteSelected()"><i class="fas fa-trash-can"></i><span data-i18n="rec_delete">删除</span></button>
+                            </div>
+                            <div id="rec-list" class="rec-list"></div>
+                        </div>
+
+                        <section id="rec-detail" class="rec-detail">
+                            <div id="rec-detail-empty" class="rec-empty">
+                                <i class="fas fa-comments"></i><span data-i18n="rec_pick">选择一条对话查看</span>
+                            </div>
+                            <div id="rec-detail-body" class="rec-detail-body hidden">
+                                <div class="rec-detail-head">
+                                    <button class="rec-back-btn" onclick="recCloseDetail()"><i class="fas fa-arrow-left"></i></button>
+                                    <div class="min-w-0 flex-1">
+                                        <div id="rec-detail-title" class="rec-detail-title"></div>
+                                        <div id="rec-detail-meta" class="rec-detail-meta"></div>
+                                    </div>
+                                    <div id="rec-detail-tabs" class="board-seg">
+                                        <button class="board-seg-btn is-active" data-rec-tab="chat" onclick="recSetTab('chat')" data-i18n="rec_tab_chat">对话</button>
+                                        <button class="board-seg-btn" data-rec-tab="trace" onclick="recSetTab('trace')" data-i18n="rec_tab_trace">链路</button>
+                                    </div>
+                                    <button class="rec-tool-btn" onclick="recDeleteCurrent()" data-tip-key="rec_delete_session" data-tip-float data-tooltip-pos="bottom">
+                                        <i class="fas fa-trash-can"></i>
+                                    </button>
+                                </div>
+                                <div id="rec-summary" class="rec-summary"></div>
+                                <div id="rec-turns" class="rec-turns"></div>
+                            </div>
+                        </section>
+                    </div>
+
+                    <div id="rec-cleanup-overlay" class="rec-overlay hidden" onclick="if (event.target === this) recCloseCleanup()">
+                        <div class="rec-dialog">
+                            <h3 class="text-base font-semibold text-slate-800 dark:text-slate-100" data-i18n="rec_cleanup_title">清理闲置对话</h3>
+                            <div class="rec-dialog-row">
+                                <span data-i18n="rec_cleanup_days">删除闲置超过</span>
+                                <input id="rec-cleanup-days" type="number" min="1" max="3650" step="1" value="30" class="share-input w-20">
+                                <span data-i18n="rec_cleanup_unit">天的会话</span>
+                            </div>
+                            <p id="rec-cleanup-scope" class="text-xs text-slate-500 dark:text-slate-400"></p>
+                            <p id="rec-cleanup-preview" class="rec-cleanup-preview"></p>
+                            <div class="flex justify-end gap-2 mt-5">
+                                <button class="rec-plain-btn" onclick="recCloseCleanup()" data-i18n="cancel">取消</button>
+                                <button id="rec-cleanup-ok" class="rec-danger-btn" onclick="recRunCleanup()" disabled data-i18n="rec_cleanup_run">清理</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>

@@ -448,6 +448,68 @@ class SessionsHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+def delete_session(session_id: str, agent_id: Optional[str]) -> None:
+    """Delete a session for good: its messages, side stores, live Agent and
+    queued requests. ``agent_id`` None is the default Agent."""
+    # Stop any in-flight run first: a reply that lands after the delete
+    # would otherwise keep burning tokens for a session nobody can see.
+    try:
+        from agent.protocol import get_cancel_registry
+        from bridge.bridge import Bridge
+        scoped = Bridge().get_agent_bridge().scoped_session_key(session_id, agent_id)
+        cancelled = get_cancel_registry().cancel_session(scoped)
+        if cancelled:
+            logger.info(
+                f"[WebChannel] Cancelled {cancelled} in-flight request(s) "
+                f"for deleted session {session_id}"
+            )
+    except Exception as e:
+        logger.warning(f"[WebChannel] Cancel on delete failed: {e}")
+
+    from agent.chat.session_service import SessionService
+    sessions = SessionService()
+    teammates = sessions.team_members(session_id, agent_id)
+
+    from agent.memory import get_conversation_store
+    store = get_conversation_store(_get_workspace_root(agent_id=agent_id))
+    store.clear_session(session_id)
+
+    # Drop the session's side stores too. Left behind, a stale project
+    # binding would keep inflating the "how many spaces are in use"
+    # count that decides how the session list is grouped. Both stores
+    # namespace their rows by Agent, so the row to drop is the one
+    # under this session's own Agent — the unscoped key is
+    # ``default::`` and would leave the real row behind.
+    try:
+        from agent.workspace import project_store, session_prefs
+        project_store.forget_session(session_id, agent_id=agent_id)
+        session_prefs.forget_session(session_id, agent_id=agent_id)
+    except Exception as e:
+        logger.debug(f"[WebChannel] Session side-store cleanup skipped: {e}")
+
+    # Also remove the Agent instance from AgentBridge if exists
+    try:
+        from bridge.bridge import Bridge
+        ab = Bridge().get_agent_bridge()
+        ab.clear_session(session_id, agent_id=agent_id)
+    except Exception:
+        pass
+    sessions.delete_teammate_copies(session_id, teammates)
+
+    channel = WebChannel()
+    # Drop messages still waiting in the channel queue: processing them
+    # after the delete would recreate the session from scratch.
+    try:
+        channel.cancel_session(session_id, agent_id=agent_id)
+    except Exception as e:
+        logger.warning(f"[WebChannel] Failed to drain queue on delete: {e}")
+    channel.session_queues.pop(
+        channel._session_queue_key(session_id, agent_id), None
+    )
+
+    logger.info(f"[WebChannel] Session deleted: {session_id}")
+
+
 class SessionDetailHandler:
     def DELETE(self, session_id: str):
         _require_auth()
@@ -457,65 +519,7 @@ class SessionDetailHandler:
             if not session_id:
                 return json.dumps({"status": "error", "message": "session_id required"})
             params = web.input(agent_id='')
-            agent_id = _request_agent_id(params)
-
-            # Stop any in-flight run first: a reply that lands after the delete
-            # would otherwise keep burning tokens for a session nobody can see.
-            try:
-                from agent.protocol import get_cancel_registry
-                from bridge.bridge import Bridge
-                scoped = Bridge().get_agent_bridge().scoped_session_key(session_id, agent_id)
-                cancelled = get_cancel_registry().cancel_session(scoped)
-                if cancelled:
-                    logger.info(
-                        f"[WebChannel] Cancelled {cancelled} in-flight request(s) "
-                        f"for deleted session {session_id}"
-                    )
-            except Exception as e:
-                logger.warning(f"[WebChannel] Cancel on delete failed: {e}")
-
-            from agent.chat.session_service import SessionService
-            sessions = SessionService()
-            teammates = sessions.team_members(session_id, agent_id)
-
-            from agent.memory import get_conversation_store
-            store = get_conversation_store(_get_workspace_root(agent_id=agent_id))
-            store.clear_session(session_id)
-
-            # Drop the session's side stores too. Left behind, a stale project
-            # binding would keep inflating the "how many spaces are in use"
-            # count that decides how the session list is grouped. Both stores
-            # namespace their rows by Agent, so the row to drop is the one
-            # under this session's own Agent — the unscoped key is
-            # ``default::`` and would leave the real row behind.
-            try:
-                from agent.workspace import project_store, session_prefs
-                project_store.forget_session(session_id, agent_id=agent_id)
-                session_prefs.forget_session(session_id, agent_id=agent_id)
-            except Exception as e:
-                logger.debug(f"[WebChannel] Session side-store cleanup skipped: {e}")
-
-            # Also remove the Agent instance from AgentBridge if exists
-            try:
-                from bridge.bridge import Bridge
-                ab = Bridge().get_agent_bridge()
-                ab.clear_session(session_id, agent_id=agent_id)
-            except Exception:
-                pass
-            sessions.delete_teammate_copies(session_id, teammates)
-
-            channel = WebChannel()
-            # Drop messages still waiting in the channel queue: processing them
-            # after the delete would recreate the session from scratch.
-            try:
-                channel.cancel_session(session_id, agent_id=agent_id)
-            except Exception as e:
-                logger.warning(f"[WebChannel] Failed to drain queue on delete: {e}")
-            channel.session_queues.pop(
-                channel._session_queue_key(session_id, agent_id), None
-            )
-
-            logger.info(f"[WebChannel] Session deleted: {session_id}")
+            delete_session(session_id, _request_agent_id(params))
             return json.dumps({"status": "success"})
         except Exception as e:
             logger.error(f"[WebChannel] Session delete error: {e}")

@@ -1217,7 +1217,27 @@ class AgentBridge:
             logger.warning(f"[AgentBridge] Could not open run: {e}")
             return None, None, None
 
-    def _end_run(self, store, run_id: str, token, status: str, error: str = "") -> None:
+    @staticmethod
+    def _run_summary(executor, context) -> dict:
+        """Where a run came from and what it cost, for the usage dashboard."""
+        summary = {}
+        channel_type = (context.get("channel_type") or "") if context else ""
+        if channel_type:
+            summary["channel_type"] = channel_type
+        usage = getattr(executor, "run_usage", None)
+        if isinstance(usage, dict) and usage:
+            summary["usage"] = {
+                key: usage[key]
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                if usage.get(key)
+            }
+        stats = getattr(executor, "run_stats", None)
+        if isinstance(stats, dict):
+            summary.update(stats)
+        return summary
+
+    def _end_run(self, store, run_id: str, token, status: str, error: str = "",
+                 extras: Optional[dict] = None) -> None:
         """Close a run and restore the previous ambient run id.
 
         The reset happens even when the status update fails, or the ambient id
@@ -1227,7 +1247,7 @@ class AgentBridge:
 
         try:
             if store is not None and run_id:
-                store.finish_run(run_id, status=status, error=error)
+                store.finish_run(run_id, status=status, error=error, extras=extras or None)
         except Exception as e:
             logger.warning(f"[AgentBridge] Could not close run {run_id}: {e}")
         finally:
@@ -1703,6 +1723,9 @@ class AgentBridge:
         run_store = None
         run_status = "done"
         run_error = ""
+        # The executor of this run, once it exists; Agent.stream_executor
+        # still names the previous run's when this one fails.
+        run_executors = []
         try:
             # Extract session_id from context for user isolation
             if context:
@@ -1930,6 +1953,11 @@ class AgentBridge:
 
             writer = StepWriter(write_reply, skip_query=pre_persisted) if session_id else None
 
+            def bind_executor(executor):
+                run_executors.append(executor)
+                if writer is not None:
+                    writer.bind(executor)
+
             def on_run_event(event):
                 # Store the step before announcing it: a listener hearing
                 # turn_end may rely on the step being in the transcript.
@@ -1961,7 +1989,7 @@ class AgentBridge:
                     # waiting on this run, so an empty answer stays empty and
                     # the scheduler sends no message at all.
                     allow_empty_response=bool(context and context.get("is_scheduled_task")),
-                    on_executor=writer.bind if writer is not None else None,
+                    on_executor=bind_executor,
                 )
             except Exception:
                 # Keep the steps finished before the failure.
@@ -2088,7 +2116,10 @@ class AgentBridge:
             return Reply(ReplyType.ERROR, f"Agent error: {str(e)}")
 
         finally:
-            self._end_run(run_store, run_id, run_token, run_status, run_error)
+            self._end_run(
+                run_store, run_id, run_token, run_status, run_error,
+                extras=self._run_summary(run_executors[-1] if run_executors else None, context),
+            )
     
     def _schedule_mcp_hot_reload(self, agent):
         """

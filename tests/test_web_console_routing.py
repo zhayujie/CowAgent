@@ -89,6 +89,7 @@ def test_every_routable_tab_switch_reports_itself_to_the_router():
         "tasks": "views/tasks.js",
         "knowledge": "views/knowledge.js",
         "channels": "views/channels.js",
+        "monitor": "views/logs.js",
     }
     for view, rel_path in sources.items():
         assert view in _route_tabs(), view

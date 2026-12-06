@@ -203,6 +203,10 @@ class _Loop(AgentStreamExecutor):
         return {"status": "success", "result": "ok", "execution_time": 0.01}
 
 
+def _without_extras(message):
+    return {k: v for k, v in message.items() if k != "extras"}
+
+
 def _run_loop(responses, max_turns=8):
     chunks = []
     writer = StepWriter(lambda messages: chunks.append(messages))
@@ -228,7 +232,8 @@ def test_real_loop_stores_every_message_once_in_order(responses, max_turns):
     run, chunks = _run_loop(responses, max_turns)
 
     written = [m for chunk in chunks for m in chunk]
-    assert [id(m) for m in written] == [id(m) for m in run]
+    # A message with timing is written as a copy carrying it in its extras.
+    assert [_without_extras(m) for m in written] == [_without_extras(m) for m in run]
     assert len(chunks) > 1
     assert all(_closed_prefix(chunk) == len(chunk) for chunk in chunks)
 

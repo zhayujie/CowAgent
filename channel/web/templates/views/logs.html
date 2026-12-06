@@ -1,15 +1,9 @@
                 <!-- ====================================================== -->
-                <!-- VIEW: Logs                                              -->
+                <!-- MONITOR TAB: Logs                                       -->
                 <!-- ====================================================== -->
-                <div id="view-logs" class="view">
+                <div id="monitor-pane-logs" class="mon-pane hidden">
                     <div class="flex-1 overflow-y-auto p-6">
-                        <div class="max-w-5xl mx-auto">
-                            <div class="flex items-center justify-between mb-6">
-                                <div>
-                                    <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="logs_title">日志</h2>
-                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="logs_desc">实时日志输出 (run.log)</p>
-                                </div>
-                            </div>
+                        <div class="mon-wrap">
                             <!-- Log Terminal -->
                             <div class="bg-slate-900 rounded-xl border border-slate-700 overflow-hidden shadow-lg">
                                 <div class="flex items-center flex-wrap gap-y-2 gap-2 px-4 py-2.5 bg-slate-800 border-b border-slate-700">
@@ -47,7 +41,7 @@
                                         <span class="text-xs text-slate-500" data-i18n="logs_live">实时</span>
                                     </div>
                                 </div>
-                                <div id="log-output" class="p-4 overflow-y-auto font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-all" style="height: calc(100dvh - 272px)">
+                                <div id="log-output" class="p-4 overflow-y-auto font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-all" style="height: calc(100dvh - 210px)">
                                     <p class="text-slate-500" data-i18n="logs_coming_msg">日志流即将在此提供。将连接 run.log 实现类似 tail -f 的实时输出。</p>
                                 </div>
                             </div>

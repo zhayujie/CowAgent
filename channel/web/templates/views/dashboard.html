@@ -1,0 +1,28 @@
+                <!-- ====================================================== -->
+                <!-- MONITOR TAB: Dashboard (usage at a glance)              -->
+                <!-- ====================================================== -->
+                <div id="monitor-pane-dashboard" class="mon-pane">
+                    <div class="flex-1 overflow-y-auto p-6">
+                        <div class="mon-wrap">
+                            <div id="dash-cards" class="dash-cards"></div>
+                            <div class="dash-panels">
+                                <div class="dash-panel dash-panel-wide">
+                                    <div class="dash-panel-head">
+                                        <span class="dash-panel-title" data-i18n="dash_trend">趋势</span>
+                                        <div id="dash-metric" class="board-seg">
+                                            <button class="board-seg-btn is-active" data-metric="turns" onclick="dashSetMetric('turns')" data-i18n="dash_metric_turns">对话轮数</button>
+                                            <button class="board-seg-btn" data-metric="tokens" onclick="dashSetMetric('tokens')" data-i18n="dash_metric_tokens">Token</button>
+                                        </div>
+                                    </div>
+                                    <div id="dash-chart" class="dash-chart"></div>
+                                </div>
+                                <div class="dash-panel">
+                                    <div class="dash-panel-head">
+                                        <span class="dash-panel-title" data-i18n="dash_sources">来源分布</span>
+                                    </div>
+                                    <div id="dash-sources" class="dash-sources"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>

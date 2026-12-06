@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS guest_sessions (
 CREATE INDEX IF NOT EXISTS idx_guest_sessions_sid ON guest_sessions(session_id);
 CREATE INDEX IF NOT EXISTS idx_guest_sessions_slug ON guest_sessions(slug, updated_at);
 CREATE INDEX IF NOT EXISTS idx_guest_sessions_visitor ON guest_sessions(slug, visitor_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_guest_sessions_updated ON guest_sessions(updated_at);
 
 CREATE TABLE IF NOT EXISTS guest_messages (
     id         INTEGER PRIMARY KEY,
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS guest_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_guest_messages_session ON guest_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_guest_messages_slug ON guest_messages(slug);
+CREATE INDEX IF NOT EXISTS idx_guest_messages_created ON guest_messages(created_at);
 
 CREATE TABLE IF NOT EXISTS guest_usage (
     id         INTEGER PRIMARY KEY,
@@ -689,6 +691,90 @@ def list_sessions(slug: str, limit: int = 200) -> List[Dict[str, Any]]:
     return [{"session_id": r["session_id"], "last": r["last_question"][:120], "questions": r["questions"],
              "created_at": r["created_at"], "updated_at": r["updated_at"], "deleted": bool(r["deleted_at"])}
             for r in rows]
+
+
+def all_sessions(*, slugs: Optional[List[str]] = None, exclude_prefix: str = "",
+                 query: str = "", visitor_ids: Optional[List[str]] = None, limit: int = 50) -> Dict[str, Any]:
+    """Conversations of every profile, most recently active first.
+
+    ``slugs`` keeps those profiles only, ``exclude_prefix`` leaves out the
+    profiles whose slug starts with it. ``query`` matches the title or the
+    session id; ``visitor_ids`` adds the conversations of visitors found
+    some other way (a contact's name). Returns ``{"sessions": [...], "total": int}``.
+    """
+    where, args = ["questions > 0"], []
+    if slugs is not None:
+        if not slugs:
+            return {"sessions": [], "total": 0}
+        where.append(f"slug IN ({','.join('?' * len(slugs))})")
+        args.extend(slugs)
+    if exclude_prefix:
+        where.append("substr(slug, 1, ?) != ?")
+        args.extend([len(exclude_prefix), exclude_prefix])
+    query = (query or "").strip()
+    if query:
+        like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        match, match_args = ["title LIKE ? ESCAPE '\\'", "session_id LIKE ? ESCAPE '\\'"], [like, like]
+        ids = [v for v in (visitor_ids or []) if v][:500]
+        if ids:
+            match.append(f"visitor_id IN ({','.join('?' * len(ids))})")
+            match_args.extend(ids)
+        where.append("(" + " OR ".join(match) + ")")
+        args.extend(match_args)
+    clause = " AND ".join(where)
+    with _db() as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM guest_sessions WHERE {clause}", args).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT slug, session_id, visitor_id, title, questions, created_at, updated_at, deleted_at"
+            f" FROM guest_sessions WHERE {clause} ORDER BY updated_at DESC LIMIT ?",
+            (*args, max(1, int(limit))),
+        ).fetchall()
+    return {
+        "sessions": [
+            {"slug": r["slug"], "session_id": r["session_id"], "visitor_id": r["visitor_id"],
+             "title": r["title"], "questions": r["questions"], "created_at": r["created_at"],
+             "updated_at": r["updated_at"], "deleted": bool(r["deleted_at"])}
+            for r in rows
+        ],
+        "total": total,
+    }
+
+
+def replies_between(since: float, until: float) -> List[Dict[str, Any]]:
+    """Every profile's replies in ``[since, until)``: one per answered question."""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT slug, session_id, tokens, extras, created_at FROM guest_messages"
+            " WHERE role = 'assistant' AND created_at >= ? AND created_at < ?", (float(since), float(until)),
+        ).fetchall()
+    out = []
+    for row in rows:
+        extras = _loads(row["extras"]) or {}
+        tools = [s for s in extras.get("steps") or [] if isinstance(s, dict) and s.get("type") == "tool"]
+        out.append({
+            "slug": row["slug"], "session_id": row["session_id"], "ts": row["created_at"],
+            "tokens": row["tokens"], "status": extras.get("status") or "",
+            "tool_calls": len(tools), "tool_errors": sum(1 for s in tools if s.get("is_error")),
+        })
+    return out
+
+
+def inactive_sessions(before: float) -> List[tuple]:
+    """Conversations of every profile last active before ``before``, as ``(slug, session_id)``."""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT slug, session_id FROM guest_sessions WHERE updated_at < ?", (float(before),),
+        ).fetchall()
+    return [(r["slug"], r["session_id"]) for r in rows]
+
+
+def purge_session(slug: str, session_id: str) -> None:
+    """Delete a conversation for good: its transcript and its files."""
+    with _db(write=True) as conn:
+        conn.execute("DELETE FROM guest_messages WHERE slug = ? AND session_id = ?", (slug, session_id))
+        conn.execute("DELETE FROM guest_sessions WHERE slug = ? AND session_id = ?", (slug, session_id))
+    if session_id and os.sep not in session_id and session_id not in (".", ".."):
+        shutil.rmtree(os.path.join(sessions_dir(slug), session_id), ignore_errors=True)
 
 
 # --- contacts ----------------------------------------------------------------

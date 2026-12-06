@@ -57,6 +57,10 @@ from channel.web.api.memory import (  # noqa: F401
 )
 from channel.web.api.menu import MenuHandler  # noqa: F401
 from channel.web.api.models import ModelsHandler  # noqa: F401
+from channel.web.api.records import (  # noqa: F401
+    RecordDetailHandler, RecordsCleanupHandler, RecordsDeleteHandler,
+    RecordsHandler, RecordsStatsHandler, RecordTurnDeleteHandler,
+)
 from channel.web.api.openai_compat import (  # noqa: F401
     OpenAIChatCompletionsHandler, OpenAIModelsHandler,
 )
@@ -221,6 +225,12 @@ URLS = (
     '/api/history/user_messages', 'UserMessagesHandler',
     '/api/history', 'HistoryHandler',
     '/api/messages/delete', 'MessageDeleteHandler',
+    '/api/records/detail', 'RecordDetailHandler',
+    '/api/records/delete', 'RecordsDeleteHandler',
+    '/api/records/delete-turn', 'RecordTurnDeleteHandler',
+    '/api/records/cleanup', 'RecordsCleanupHandler',
+    '/api/records/stats', 'RecordsStatsHandler',
+    '/api/records', 'RecordsHandler',
     '/api/logs/download', 'LogsDownloadHandler',
     '/api/logs', 'LogsHandler',
     '/api/version', 'VersionHandler',
@@ -236,7 +246,7 @@ URLS = (
     # can ever shadow an API route above -- which is also why the
     # settings view is /settings and not /config, a path the config
     # API already owns.
-    '/(?:agents|artifacts|settings|skills|memory|knowledge|integrations|channels|scheduler|logs)'
+    '/(?:agents|artifacts|settings|skills|memory|knowledge|integrations|channels|scheduler|monitor|logs)'
     '(?:/[a-z]+)?/?', 'ChatHandler',
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',
