@@ -1,18 +1,15 @@
 ---
-title: Channels Overview
-description: "All channels CowAgent supports, with a matrix comparing image, file, voice and group chat support across WeChat, Feishu, DingTalk, WeCom, QQ, Telegram, Slack, Discord and the web console."
+title: Integrations Overview
+description: "Ways to use CowAgent: chat app channels compared, the Web Console, guest pages, the Chat API, and access settings for channels."
 ---
 
-CowAgent supports multiple chat channels. Switch between them at startup via `channel_type`. The Web Console is enabled by default and can run in parallel with other channels.
+CowAgent can be used through chat apps, web pages and an API, all added and managed on the **Integrations** page of the Web Console.
 
-## Capability Matrix
-
-The table below summarizes the inbound message types, bot reply types, and group chat capabilities supported by each channel, making it easy to choose by scenario.
+## Chat Apps
 
 | Channel | Text | Image | File | Voice | Group Chat |
 | --- | :-: | :-: | :-: | :-: | :-: |
 | [WeChat](/channels/weixin) | ✅ | ✅ | ✅ | ✅ |  |
-| [Web Console](/channels/web) | ✅ | ✅ | ✅ | ✅ | |
 | [Feishu](/channels/feishu) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [DingTalk](/channels/dingtalk) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [WeCom Bot](/channels/wecom-bot) | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -24,40 +21,32 @@ The table below summarizes the inbound message types, bot reply types, and group
 | [Slack](/channels/slack) | ✅ | ✅ | ✅ | | ✅ |
 | [Discord](/channels/discord) | ✅ | ✅ | ✅ | | ✅ |
 
-- The **Image / File / Voice** columns indicate that the channel can send and receive the corresponding message types; see each channel's docs for details
-- The **Group Chat** column indicates the ability to recognize and respond to group messages
+- **Image / File / Voice**: the channel can send and receive that type of message; see each channel's docs for details
+- **Group Chat**: recognizes and responds to group messages
 
 <Tip>
-  The voice / image capabilities of each channel depend on the configuration of the corresponding model provider. See [Models Overview](/models/index) for details.
+  Voice and image support also depends on the model provider's configuration. See [Models Overview](/models/index).
 </Tip>
 
-## Channel List
+## Web
 
-- [Web Console](/channels/web) — built-in browser-based chat and management panel, enabled by default
-- [WeChat](/channels/weixin) — log in via personal WeChat QR scan
-- [Feishu](/channels/feishu) — Feishu custom bot
-- [DingTalk](/channels/dingtalk) — DingTalk custom bot
-- [WeCom Bot](/channels/wecom-bot) — WeCom AI Bot via WebSocket long connection
-- [QQ](/channels/qq) — QQ Official Bot open platform
-- [WeCom App](/channels/wecom) — WeCom custom app integration
-- [Official Account](/channels/wechatmp) — WeChat Official Account (subscription / service)
-- [Telegram](/channels/telegram) — global IM, 5-minute setup, no public IP needed
-- [Slack](/channels/slack) — team collaboration IM, Socket Mode integration, no public IP needed
-- [Discord](/channels/discord) — community IM, Gateway connection, no public IP needed
+- [Web Console](/channels/web): the built-in chat and management interface, on by default.
+- [Guest pages](/channels/guest-share): share an Agent as a standalone chat page, or embed it in a site. Visitors need no sign-in and only get the tools, skills and references you open up.
+
+## API
+
+- [Chat API](/channels/chat-api): an OpenAI-compatible `/v1/chat/completions` endpoint for calling the Agent from other apps.
 
 ## Access
 
-By default the bound Agent answers everyone on a channel, as before. Open a channel in **Integrations** and go to its **Access** tab to choose who can use it:
+Choose who can use a channel on the **Access** tab of its details:
 
-- **Everyone** (default): as before.
+- **Everyone** (default): the bound Agent answers everyone.
 - **Admins only**: messages from other guests go unanswered.
-- **Guests with limits**: other guests chat in their own workspace and never reach your memory or files. Pick the tools they may use (by default the same as a new [guest page](/channels/guest-share)) and how many questions each person may ask a day; leave it empty for no limit. Each person has their own conversation, and one that reaches its length limit starts over. Only text messages are handled for now.
+- **Guests with limits**: other guests get their own workspace and cannot use your memory or files. Set the tools they may use and a daily question limit per person. Text messages only for now.
 
-Restricting a channel needs an admin first, added in one of two ways:
+The last two modes need an admin first: send the bot the `/claim <code>` shown in the console in a private chat, or pick someone who has messaged the bot. A Feishu app created by QR code makes the scanner its admin automatically. Personal WeChat can only be used by the account owner and has no access settings.
 
-1. **Send a code**: send `/claim 123456` to the bot in a private chat. The code is valid for 10 minutes and works once.
-2. **Pick someone who has messaged the bot**.
+### Users
 
-A Feishu app created by QR code makes the scanner its admin automatically; for a Feishu app connected by hand, the app owner is suggested. Admins are always answered by the bound Agent. Removing the last admin keeps the channel restricted; you can add one again at any time. A message whose sender can't be identified counts as a guest, and a restricted channel stays silent if its settings can't be read. Personal WeChat can only be messaged by the account owner, so it has no access settings.
-
-People and groups who have messaged the bot, along with guest page visitors, are recorded in `~/cow/guests/data/guest.db`. You can browse them on the **Users** tab of **Integrations** and give anyone your own name and avatar for them; scheduled tasks find their recipients there too. Names and avatars depend on the channel and are refreshed at most once a day: Feishu needs the `contact:user.base:readonly` scope; DingTalk, Slack, Discord and WeChat Customer Service provide them directly; other channels show IDs only.
+People and groups who have messaged the bot, along with guest page visitors, are listed under **Integrations → Users**, where you can set names and avatars for them; scheduled tasks pick their recipients from here too. Names and avatars come from the channel: Feishu needs the `contact:user.base:readonly` scope; DingTalk, Slack, Discord and WeChat Customer Service provide them directly; other channels show IDs only.
