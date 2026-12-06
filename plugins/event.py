@@ -36,9 +36,6 @@ class EventAction(Enum):
 class EventContext:
     def __init__(self, event, econtext=None):
         self.event = event
-        # `econtext=dict()` would evaluate once at definition time, so every
-        # context built without a dict would share that one — a plugin writing
-        # `e_context["x"] = ...` would leak it into every later event.
         self.econtext = {} if econtext is None else econtext
         self.action = EventAction.CONTINUE
 
