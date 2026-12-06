@@ -1142,10 +1142,6 @@ class HistoryHandler:
                 _get_workspace_root(agent_id=agent_id)
             )
             until_seq = params.until_seq.strip()
-            # Both come from the URL: a stale bookmark or a hand-edited `?page=`
-            # used to raise ValueError here, and the view showed the Python
-            # message instead of the first page. `page_window` is the helper the
-            # list endpoint and the memory view already clamp through.
             from agent.memory.conversation_store import page_window
             page, page_size = page_window(params.page, params.page_size, 20)
             # A reply still streaming is shown as of its last stored point and
