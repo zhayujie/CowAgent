@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react'
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { History, FolderTree, Layers } from 'lucide-react'
 import NavRail from './layout/NavRail'
 import SessionList from './layout/SessionList'
@@ -33,7 +33,7 @@ import SettingsPage from './pages/SettingsPage'
 import KnowledgePage from './pages/KnowledgePage'
 import SkillsPage from './pages/SkillsPage'
 import MemoryPage from './pages/MemoryPage'
-import ChannelsPage from './pages/ChannelsPage'
+import IntegrationsPage from './pages/IntegrationsPage'
 import TasksPage from './pages/TasksPage'
 import TaskDetailPage from './pages/tasks/TaskDetailPage'
 import LogsPage from './pages/LogsPage'
@@ -409,7 +409,8 @@ const App: React.FC = () => {
             <Route path="/knowledge" element={<KnowledgePage baseUrl={baseUrl} />} />
             <Route path="/memory" element={<MemoryPage baseUrl={baseUrl} />} />
             <Route path="/skills" element={<SkillsPage baseUrl={baseUrl} />} />
-            <Route path="/channels" element={<ChannelsPage baseUrl={baseUrl} />} />
+            <Route path="/integrations" element={<IntegrationsPage baseUrl={baseUrl} />} />
+            <Route path="/channels" element={<Navigate to="/integrations" replace />} />
             <Route path="/agents" element={<AgentsPage baseUrl={baseUrl} />} />
             <Route path="/tasks" element={<TasksPage baseUrl={baseUrl} />} />
             <Route path="/task/:id" element={<TaskDetailPage baseUrl={baseUrl} />} />

@@ -4,7 +4,6 @@ import { t } from '../i18n'
 import { product } from '@product'
 import BasicSettings from './settings/BasicSettings'
 import ModelsTab from './settings/ModelsTab'
-import IntegrationsTab from './settings/IntegrationsTab'
 import DevicesTab from './settings/DevicesTab'
 
 interface SettingsPageProps {
@@ -12,27 +11,35 @@ interface SettingsPageProps {
   onLangChange?: () => void
 }
 
-type Tab = 'basic' | 'models' | 'integrations' | 'devices'
+type Tab = 'basic' | 'models' | 'devices'
 
 const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) => {
   const location = useLocation()
   const navigate = useNavigate()
   const modelsTabHidden = product.models?.hideModelsTab === true
-  // Deep links: /settings?tab=models, /settings?tab=integrations. The tab also
+  // Deep links: /settings?tab=models, /settings?focus=password. The tab also
   // lives in the URL so a remount (e.g. after a backend restart) keeps it.
-  const requested = new URLSearchParams(location.search).get('tab')
+  const params = new URLSearchParams(location.search)
+  const requested = params.get('tab')
+  const focus = params.get('focus')
   const initial: Tab =
-    requested === 'integrations' || requested === 'devices'
-      ? requested
-      : !modelsTabHidden && requested === 'models'
-        ? 'models'
-        : 'basic'
+    requested === 'devices' ? requested : !modelsTabHidden && requested === 'models' ? 'models' : 'basic'
   const [tab, setTab] = useState<Tab>(initial)
+  const [focusPassword, setFocusPassword] = useState(focus === 'password')
   // A deep link followed while Settings is already open.
   useEffect(() => {
     if (requested) setTab(initial)
   }, [requested]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [focusPassword, setFocusPassword] = useState(false)
+  useEffect(() => {
+    if (focus !== 'password') return
+    setTab('basic')
+    setFocusPassword(true)
+    navigate({ search: '' }, { replace: true })
+  }, [focus]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The address settings moved to the Integrations page.
+  useEffect(() => {
+    if (requested === 'integrations') navigate('/integrations?tab=settings', { replace: true })
+  }, [requested]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchTab = (next: Tab) => {
     setTab(next)
@@ -48,7 +55,6 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
   const tabs: { key: Tab; label: string }[] = [
     { key: 'basic', label: t('settings_tab_basic') },
     ...(modelsTabHidden ? [] : [{ key: 'models' as Tab, label: t('settings_tab_models') }]),
-    { key: 'integrations', label: t('settings_tab_integrations') },
     { key: 'devices', label: t('settings_tab_devices') },
   ]
 
@@ -78,9 +84,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
         </div>
 
         {tab === 'devices' ? (
-          <DevicesTab onGoToPassword={goToPassword} onGoToIntegrations={() => switchTab('integrations')} />
-        ) : tab === 'integrations' ? (
-          <IntegrationsTab baseUrl={baseUrl} onGoToPassword={goToPassword} />
+          <DevicesTab onGoToPassword={goToPassword} onGoToIntegrations={() => navigate('/integrations?tab=settings')} />
         ) : tab === 'basic' || modelsTabHidden ? (
           <BasicSettings
             baseUrl={baseUrl}

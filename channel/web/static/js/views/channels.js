@@ -926,14 +926,14 @@ function renderContacts() {
         const tag = text => `<span class="flex-shrink-0 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-400">${escapeHtml(text)}</span>`;
         const badge = c.role === 'admin' ? tag(t('channel_access_admins')) : (c.kind === 'group' ? tag(t('contacts_group')) : '');
         // Under a name the owner gave, the one the channel reports.
-        const reported = c.alias && c.channel_name && c.channel_name !== c.alias ? `${c.channel_name} · ` : '';
+        const reported = c.alias && c.channel_name && c.channel_name !== c.alias ? c.channel_name : '';
         return `<div class="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[.03] transition-colors" data-index="${i}">
             ${contactAvatarHTML(Object.assign({}, c, {name}), 32)}
             <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(name)}</span>${badge}
                 </div>
-                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(reported + _contactWhere(c))} · <span class="font-mono">${escapeHtml(c.id)}</span></div>
+                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(_contactWhere(c, reported))} · <span class="font-mono">${escapeHtml(c.id)}</span></div>
             </div>
             <div class="text-xs text-slate-400 dark:text-slate-500 text-right whitespace-nowrap">
                 <div>${c.messages ? escapeHtml(t('contacts_messages').replace('{n}', c.messages)) : ''}</div>
@@ -948,13 +948,17 @@ function _contactDefaultName(c) {
     return c.channel_type === 'web' ? t('contacts_web_visitor').replace('{id}', c.id.slice(-6)) : c.id;
 }
 
-function _contactWhere(c) {
-    if (c.channel_type === 'web') {
+function _contactWhere(c, reported) {
+    const web = c.channel_type === 'web';
+    const parts = [web ? t('contacts_source_web') : _contactSourceLabel(c.channel_type)];
+    if (reported) parts.push(reported);
+    if (web) {
         const page = _contactsState.profiles.find(p => p.slug === c.instance_id);
-        return `${t('contacts_source_web')} · ${page ? page.name : c.instance_id}`;
+        parts.push(page ? page.name : c.instance_id);
+    } else if (c.instance_id && c.instance_id !== c.channel_type) {
+        parts.push(c.instance_id);
     }
-    const source = _contactSourceLabel(c.channel_type);
-    return c.instance_id && c.instance_id !== c.channel_type ? `${source} · ${c.instance_id}` : source;
+    return parts.join(' · ');
 }
 
 // The owner's own name and avatar for a contact, shown instead of the channel's.
