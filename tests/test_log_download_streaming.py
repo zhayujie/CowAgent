@@ -1,22 +1,9 @@
 # encoding:utf-8
-"""The log download must stream, not read the whole file first.
-
-`run.log` has no rotation cap (`logging.FileHandler`, not a rotating one) and the
-app appends to it while it is being served, so the previous `handle.read()`
-loaded an unbounded file into the web worker's memory and then promised a
-Content-Length that was already stale. web.py hands anything with `__next__` to
-the WSGI server as an iterator — the same path the SSE views use.
-"""
 import types
 
 import pytest
 
 from channel.web.api import logs as api
-
-
-class _TempDataRoot:
-    def __init__(self, root):
-        self.root = root
 
 
 @pytest.fixture

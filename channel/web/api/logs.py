@@ -74,11 +74,7 @@ _DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
 
 def _stream_file(handle, chunk_size=_DOWNLOAD_CHUNK_BYTES):
-    """Yield a file in chunks and always close it.
-
-    web.py hands any object with ``__next__`` to the WSGI server as an iterator,
-    which is how the SSE endpoints already stream.
-    """
+    """Yield a file in chunks and always close it."""
     try:
         while True:
             block = handle.read(chunk_size)
@@ -103,8 +99,7 @@ class LogsDownloadHandler:
             raise web.notfound()
 
         try:
-            # Opened here, not in the generator: a file that disappeared has to
-            # fail before the response starts, not halfway through it.
+            # Open before streaming so a missing file fails before the response starts.
             handle = open(log_path, 'rb')
         except Exception as e:
             logger.error(f"[WebChannel] Log download error: {e}")
@@ -115,9 +110,5 @@ class LogsDownloadHandler:
         web.header('Content-Type', 'text/plain; charset=utf-8')
         web.header('Content-Disposition', f'attachment; filename="{fname}"')
         web.header('Cache-Control', 'no-store')
-        # No Content-Length: run.log has no rotation cap and the app appends to
-        # it while this response is going out, so any length read now would be a
-        # claim about a file that is already longer. Reading it whole first is
-        # what this used to do — on a long-running install that is gigabytes in
-        # the web worker's memory.
+        # No Content-Length: the app keeps appending to run.log while it streams.
         return _stream_file(handle)
