@@ -483,10 +483,17 @@ function initBoardCreateFields() {
 }
 
 // Empty runs the task on its Agent's own model; otherwise "<provider>\n<model>".
-function mountBoardModelPicker(el) {
+// A picked model the catalog no longer lists stays shown.
+function mountBoardModelPicker(el, value = '') {
     if (!el) return;
     const fallback = [{ value: '', label: t('board_model_agent'), hint: '' }];
-    initDropdown(el, fallback, '', () => {});
+    const paint = (options, picked) => {
+        if (picked && !options.some(o => o.value === picked)) {
+            options = options.concat([{ value: picked, label: picked.split('\n')[1] || picked, hint: '' }]);
+        }
+        initDropdown(el, options, picked, () => {});
+    };
+    paint(fallback, value);
     boardFetchJSON('/api/tasks/models').then(data => {
         const options = fallback.slice();
         (data.providers || []).forEach(p => (p.models || []).forEach(m => options.push({
@@ -494,7 +501,7 @@ function mountBoardModelPicker(el) {
             label: (p.labels && p.labels[m]) || m,
             hint: localizedLabel(p.label),
         })));
-        initDropdown(el, options, '', () => {});
+        paint(options, getDropdownValue(el) || value);
     }).catch(() => {});
 }
 

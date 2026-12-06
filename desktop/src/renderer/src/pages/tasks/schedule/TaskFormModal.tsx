@@ -17,6 +17,7 @@ import AgentAvatar from '../../../components/AgentAvatar'
 import { useAgentStore, selectMultiAgent, findAgent, enabledDefaultFirst } from '../../../store/agentStore'
 import { useTaskStore } from '../../../store/taskStore'
 import { askConfirm } from '../../../store/confirmStore'
+import ModelPicker, { type TaskModelChoice } from '../shared/ModelPicker'
 import {
   CONSOLE_TARGET,
   isConsoleOnly,
@@ -347,6 +348,7 @@ interface FormState {
   runAt: string
   actionType: TaskAction['type']
   content: string
+  model: TaskModelChoice
 }
 
 type SetField = <K extends keyof FormState>(k: K, v: FormState[K]) => void
@@ -372,6 +374,13 @@ const validateForm = (f: FormState): string => {
   if (f.schedType === 'once' && !f.runAt) return t('task_once_required')
   if (!f.content.trim()) return t('task_content_required')
   return ''
+}
+
+// An agent task carries its model; an empty one clears it on save.
+const applyModel = (a: TaskAction, f: FormState): void => {
+  if (f.actionType !== 'agent_task') return
+  a.model = f.model.model
+  a.provider = f.model.model ? f.model.provider : ''
 }
 
 const TaskScheduleFields: React.FC<{ form: FormState; set: SetField }> = ({ form, set }) => {
@@ -468,27 +477,52 @@ const TaskContentField: React.FC<{ form: FormState; set: SetField }> = ({ form, 
   )
 }
 
-// Channel + recipient (or the executing Agent for console-only), below the
-// task type, exactly like the web form.
+// The model an agent task runs on, hinting the model of the Agent that runs it.
+const TaskModelField: React.FC<{ form: FormState; set: SetField; agentId: string }> = ({ form, set, agentId }) => (
+  <Field label={t('board_field_model')} labelTip={t('board_model_tip')}>
+    <ModelPicker
+      value={form.model}
+      onChange={(v) => set('model', v)}
+      agentModel={(agentId && findAgent(agentId)?.model) || ''}
+    />
+  </Field>
+)
+
+// Channel + recipient, then the executing Agent (console-only) and the model
+// (agent tasks) side by side.
 const TargetFields: React.FC<{
   form: FormState
   set: SetField
   picker: Picker
   consoleAgent: ReturnType<typeof useConsoleAgent>
-}> = ({ form, set, picker, consoleAgent }) => (
-  <>
-    <div className="grid grid-cols-2 gap-4">
-      <TaskTypeField form={form} set={set} />
-      <InstanceField picker={picker} />
-    </div>
-    <RecipientField picker={picker} />
-    {picker.consoleOnly && consoleAgent.pickable && (
-      <Field label={t('board_field_agent')}>
-        <AgentDropdown agents={consoleAgent.agents} value={consoleAgent.agentId} onChange={consoleAgent.setAgentId} />
-      </Field>
-    )}
-  </>
-)
+  runAgentId: string
+}> = ({ form, set, picker, consoleAgent, runAgentId }) => {
+  const showAgent = picker.consoleOnly && consoleAgent.pickable
+  const showModel = form.actionType === 'agent_task'
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4">
+        <TaskTypeField form={form} set={set} />
+        <InstanceField picker={picker} />
+      </div>
+      <RecipientField picker={picker} />
+      {(showAgent || showModel) && (
+        <div className="grid grid-cols-2 gap-4">
+          {showAgent && (
+            <Field label={t('board_field_agent')}>
+              <AgentDropdown
+                agents={consoleAgent.agents}
+                value={consoleAgent.agentId}
+                onChange={consoleAgent.setAgentId}
+              />
+            </Field>
+          )}
+          {showModel && <TaskModelField form={form} set={set} agentId={runAgentId} />}
+        </div>
+      )}
+    </>
+  )
+}
 
 // ------------------------------------------------------------------
 // Create modal. `presetCron` seeds the schedule (the week view opens it from
@@ -509,11 +543,13 @@ export const TaskCreateModal: React.FC<{ presetCron?: string; onClose: () => voi
     runAt: '',
     actionType: 'agent_task',
     content: '',
+    model: { provider: '', model: '' },
   })
   const set: SetField = (k, v) => setForm((p) => ({ ...p, [k]: v }))
   const picker = useRecipientPicker({})
   const consoleAgent = useConsoleAgent('')
   const ownerId = useOwnerId(picker, consoleAgent)
+  const runAgentId = picker.consoleOnly ? consoleAgent.agentId : ownerId
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -537,6 +573,7 @@ export const TaskCreateModal: React.FC<{ presetCron?: string; onClose: () => voi
           }
     if (form.actionType === 'send_message') action.content = form.content.trim()
     else action.task_description = form.content.trim()
+    applyModel(action, form)
 
     setSaving(true)
     setError('')
@@ -577,7 +614,7 @@ export const TaskCreateModal: React.FC<{ presetCron?: string; onClose: () => voi
     >
       <FormError message={error} />
       <TaskScheduleFields form={form} set={set} />
-      <TargetFields form={form} set={set} picker={picker} consoleAgent={consoleAgent} />
+      <TargetFields form={form} set={set} picker={picker} consoleAgent={consoleAgent} runAgentId={runAgentId} />
       <TaskContentField form={form} set={set} />
     </Modal>
   )
@@ -609,6 +646,7 @@ export const TaskEditModal: React.FC<{
     runAt: schedule.type === 'once' ? toDateTimeLocal(schedule.run_at, timezone) : '',
     actionType: origAction.type || 'send_message',
     content: origAction.content || origAction.task_description || '',
+    model: { provider: origAction.model ? origAction.provider || '' : '', model: origAction.model || '' },
   })
   const set: SetField = (k, v) => setForm((p) => ({ ...p, [k]: v }))
 
@@ -621,6 +659,7 @@ export const TaskEditModal: React.FC<{
   const pickerOwnerId = useOwnerId(picker, consoleAgent, task.agent_id || '')
   const ownerId = isWeb ? task.agent_id || '' : pickerOwnerId
   const consoleOnly = !isWeb && picker.consoleOnly
+  const runAgentId = isWeb ? task.agent_id || '' : consoleOnly ? consoleAgent.agentId : pickerOwnerId
   const bump = useTaskStore((s) => s.bump)
 
   const [saving, setSaving] = useState(false)
@@ -639,6 +678,7 @@ export const TaskEditModal: React.FC<{
     }
     if (form.actionType === 'send_message') a.content = form.content.trim()
     else a.task_description = form.content.trim()
+    applyModel(a, form)
     if (isWeb) {
       // A chat session isn't a switchable target: keep it as stored.
       a.channel_type = origAction.channel_type || 'web'
@@ -769,9 +809,14 @@ export const TaskEditModal: React.FC<{
             <TextInput value={origAction.receiver_name || origAction.receiver || '--'} disabled />
           </Field>
           <p className="text-xs text-content-tertiary">{t('task_channel_locked')}</p>
+          {form.actionType === 'agent_task' && (
+            <div className="grid grid-cols-2 gap-4">
+              <TaskModelField form={form} set={set} agentId={runAgentId} />
+            </div>
+          )}
         </>
       ) : (
-        <TargetFields form={form} set={set} picker={picker} consoleAgent={consoleAgent} />
+        <TargetFields form={form} set={set} picker={picker} consoleAgent={consoleAgent} runAgentId={runAgentId} />
       )}
 
       <TaskContentField form={form} set={set} />

@@ -54,6 +54,18 @@ def _console_task_agent_id(requested) -> str:
     return registry.default_agent_id
 
 
+def _set_task_model(action: dict, model, provider) -> None:
+    """Keep the model an agent task runs on in its action; an empty model (or a
+    plain message) runs on the Agent's own and stores none."""
+    model = str(model or "").strip()[:100]
+    if action.get("type") != "agent_task" or not model:
+        action.pop("model", None)
+        action.pop("provider", None)
+        return
+    action["model"] = model
+    action["provider"] = str(provider or "").strip()[:100]
+
+
 def _global_task_store():
     """The one global task store the console reads and writes.
 
@@ -538,6 +550,7 @@ class SchedulerUpdateHandler:
                     action.pop("silent", None)
                 elif action_type == "agent_task":
                     action.pop("content", None)
+                _set_task_model(action, action.get("model"), action.get("provider"))
 
                 from agent.tools.scheduler.integration import is_console_only
 
@@ -880,6 +893,7 @@ class SchedulerCreateHandler:
                 action["task_description"] = content
                 if action_in.get("silent"):
                     action["silent"] = True
+                _set_task_model(action, action_in.get("model"), action_in.get("provider"))
 
             task_data = {
                 "id": str(uuid.uuid4())[:8],
