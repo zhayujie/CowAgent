@@ -8,6 +8,7 @@ the run's thread and in any thread it starts. A C extension can still do as it
 likes.
 """
 
+import _thread
 import os
 import sys
 import threading
@@ -152,18 +153,22 @@ def _written_paths(event: str, args: tuple) -> list:
     return [args[i] for i in _WRITES.get(event, ()) if i < len(args)]
 
 
+def _is_allowed_thread_entry(func) -> bool:
+    expected = getattr(_local, "allowed_thread", None)
+    return (
+        expected is not None
+        and getattr(func, "__self__", None) is expected
+        and getattr(func, "__func__", None) is _ORIG_THREAD_BOOTSTRAP
+    )
+
+
 def _hook(event: str, args: tuple) -> None:
     run = _runs.get(threading.get_ident())
     if run is None or getattr(_local, "busy", False):
         return
     if event in _THREAD_START_EVENTS:
-        expected = getattr(_local, "allowed_thread", None)
         func = args[0] if args else None
-        if (
-            expected is not None
-            and getattr(func, "__self__", None) is expected
-            and getattr(func, "__func__", None) is _ORIG_THREAD_BOOTSTRAP
-        ):
+        if _is_allowed_thread_entry(func):
             _local.allowed_thread = None
             return
         raise PermissionError(
@@ -210,6 +215,19 @@ def _guard_exit(original, what: str):
     def guarded(*args, **kwargs):
         if threading.get_ident() in _runs:
             raise PermissionError(f"Not possible here: {what} would close the whole app.")
+        return original(*args, **kwargs)
+    return guarded
+
+
+def _guard_thread_start(original):
+    """Block raw _thread starters on Python versions that do not emit a _thread audit event."""
+    def guarded(*args, **kwargs):
+        if threading.get_ident() in _runs:
+            func = args[0] if args else kwargs.get("function")
+            if not _is_allowed_thread_entry(func):
+                raise PermissionError(
+                    "Not possible here: starting an unguarded thread (use threading.Thread)."
+                )
         return original(*args, **kwargs)
     return guarded
 
@@ -264,6 +282,13 @@ def install() -> None:
         if not _installed:
             sys.addaudithook(_hook)
             threading.Thread.start = _start_in_run(threading.Thread.start)
+            _thread.start_new_thread = _guard_thread_start(_thread.start_new_thread)
+            if hasattr(threading, "_start_new_thread"):
+                threading._start_new_thread = _guard_thread_start(threading._start_new_thread)
+            if hasattr(_thread, "start_joinable_thread"):
+                _thread.start_joinable_thread = _guard_thread_start(_thread.start_joinable_thread)
+            if hasattr(threading, "_start_joinable_thread"):
+                threading._start_joinable_thread = _guard_thread_start(threading._start_joinable_thread)
             os._exit = _guard_exit(os._exit, "os._exit()")
             os.abort = _guard_exit(os.abort, "os.abort()")
             _installed = True

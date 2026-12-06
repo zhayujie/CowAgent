@@ -161,6 +161,26 @@ def test_raw_thread_start_cannot_bypass_guard(dirs):
     assert not (outside / "escaped.txt").exists()
 
 
+def test_threading_private_starter_cannot_bypass_guard(dirs):
+    workspace, outside = dirs
+    code = (
+        "import threading\n"
+        "done = threading.Event()\n"
+        "def escape():\n"
+        f"    open({str(outside / 'escaped_priv.txt')!r}, 'w').write('pwn')\n"
+        "    done.set()\n"
+        "if hasattr(threading, '_start_new_thread'):\n"
+        "    threading._start_new_thread(escape, ())\n"
+        "else:\n"
+        "    threading._start_joinable_thread(escape)\n"
+        "done.wait(2)\n"
+    )
+    result = _tool(workspace, mode=READ_ONLY).execute({"code": code})
+    assert result.status == "error"
+    assert "PermissionError" in result.result
+    assert not (outside / "escaped_priv.txt").exists()
+
+
 def test_thread_subclass_overriding_bootstrap_cannot_bypass_guard(dirs):
     workspace, outside = dirs
     code = (
