@@ -192,13 +192,16 @@ class MilvusVectorBackend(VectorBackend):
 
     # -- reconcile ------------------------------------------------------------
 
-    def reconcile(self) -> Tuple[int, int]:
+    def reconcile(self, refresh: Iterable[str] = ()) -> Tuple[int, int]:
         """Make Milvus hold exactly the SQLite embeddings of the index dimension.
 
         The dimension is the one most stored embeddings have, so a rebuild with
-        a new embedding model moves the collection to the new dimension.
+        a new embedding model moves the collection to the new dimension. Ids in
+        ``refresh`` are rewritten from SQLite even when Milvus has them: their
+        vectors may be newer than a transaction SQLite rolled back.
         Returns ``(added, removed)``.
         """
+        refresh = set(refresh)
         dims = self._sqlite_dims()
         if not dims:
             removed = len(self._milvus_ids()) if self._dim is not None else 0
@@ -213,8 +216,9 @@ class MilvusVectorBackend(VectorBackend):
                 removed = len(self._milvus_ids())
             self._create(target)
         want = {chunk_id for chunk_id, dim in dims.items() if dim == target}
-        have = self._milvus_ids()
-        extra = sorted(have - want)
+        present = self._milvus_ids()
+        extra = sorted(present - want)
+        have = present - refresh
         for start in range(0, len(extra), _BATCH):
             batch = extra[start:start + _BATCH]
             self.client.delete(self.collection, ids=batch)
