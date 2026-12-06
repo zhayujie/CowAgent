@@ -3,7 +3,7 @@ import { Check, Copy, Inbox, Loader2, MessagesSquare, Paperclip, X } from 'lucid
 import { t } from '../../../i18n'
 import apiClient, { type GuestLogRecord, type GuestLogSession, type GuestShare } from '../../../api/client'
 import Markdown from '../../../components/Markdown'
-import { Btn, Field, Modal } from '../primitives'
+import { Btn, Field, Modal } from '../../settings/primitives'
 import { SHARE_ORIGIN_RE, embedSnippet, shareTime } from './shareCommon'
 
 const TEXTAREA =

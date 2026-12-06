@@ -7,7 +7,7 @@ import apiClient, {
   type GuestShareConfig,
   type GuestSharesOverview,
 } from '../../../api/client'
-import { Btn, Dropdown, Field, Modal, TextInput, Toggle } from '../primitives'
+import { Btn, Dropdown, Field, Modal, TextInput, Toggle } from '../../settings/primitives'
 import {
   SHARE_COLORS,
   SHARE_DEFAULT_COLOR,

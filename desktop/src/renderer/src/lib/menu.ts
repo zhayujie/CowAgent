@@ -8,7 +8,7 @@ import {
   BookOpen,
   Brain,
   Zap,
-  Radio,
+  Plug,
   Clock,
   Settings,
   ScrollText,
@@ -55,7 +55,7 @@ export const MENU_BUILTINS: Record<string, { path: string; labelKey: string; ico
   knowledge: { path: '/knowledge', labelKey: 'menu_knowledge', icon: BookOpen },
   memory: { path: '/memory', labelKey: 'menu_memory', icon: Brain },
   skills: { path: '/skills', labelKey: 'menu_skills', icon: Zap },
-  channels: { path: '/channels', labelKey: 'menu_channels', icon: Radio },
+  channels: { path: '/integrations', labelKey: 'menu_channels', icon: Plug },
   // Off, the Tasks page is the scheduler it always was; on, it holds the
   // background-task board as well, and its entry says so.
   get tasks() {

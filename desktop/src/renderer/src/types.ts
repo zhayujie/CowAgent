@@ -948,6 +948,47 @@ export interface ChannelInfo {
   instance_name?: string
   project_dir?: string
   session_namespace?: boolean
+  // Only the account's owner can message it (personal WeChat): no access settings.
+  personal?: boolean
+  // Who else gets answered: '' everyone, 'blocked' nobody, 'guest' with limits.
+  access_others?: '' | 'blocked' | 'guest'
+}
+
+/** Someone a channel or guest page has met, as the console lists them. */
+export interface Contact {
+  id: string
+  kind: 'user' | 'group'
+  channel_type: string
+  instance_id: string
+  /** The owner's alias when set, else the name the channel reported. */
+  name: string
+  avatar: string
+  alias: string
+  alias_avatar: string
+  channel_name: string
+  channel_avatar: string
+  role: string
+  personal?: boolean
+  messages: number
+  last_seen: number
+}
+
+/** Settings for guests on a channel restricted to "guests with limits". */
+export interface ChannelGuestSettings {
+  tools: string[]
+  /** Empty means no limit. */
+  daily_messages: number | null
+}
+
+/** One channel's access settings, as access_* actions return them. */
+export interface ChannelAccessView {
+  others: '' | 'blocked' | 'guest'
+  guest: ChannelGuestSettings
+  admins: Contact[]
+  /** People who have messaged the bot and are not admins. */
+  contacts: Contact[]
+  /** Proposed first admin (e.g. a Feishu app's owner), when there is none yet. */
+  suggested: { id: string; name: string; avatar?: string } | null
 }
 
 // The full /api/channels response. Legacy single-Agent installs only populate

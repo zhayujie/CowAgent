@@ -25,6 +25,8 @@ import type {
 import type {
   ConfigData,
   ChannelInfo,
+  ChannelAccessView,
+  Contact,
   ChannelAction,
   SkillInfo,
   SkillInstallMeta,
@@ -1085,10 +1087,6 @@ class ApiClient {
     return this.shareRequest('')
   }
 
-  setGuestSharesEnabled(enabled: boolean): Promise<{ feature: GuestFeature }> {
-    return this.shareRequest('', 'PUT', { enabled })
-  }
-
   getGuestShare(slug: string): Promise<{ share: GuestShare }> {
     return this.shareRequest(`/${encodeURIComponent(slug)}`)
   }
@@ -1905,6 +1903,50 @@ class ApiClient {
     return this.request('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ action: 'rename', channel, instance_id: instanceId, name }),
+    })
+  }
+
+  // Who may talk to one channel's bot. Every access_* action answers with the
+  // channel's refreshed access view; access_claim / access_claim_status answer
+  // with the claim code or its state instead.
+  async channelAccess<T = ChannelAccessView>(
+    action: 'access_get' | 'access_set_admin' | 'access_set_others' | 'access_claim' | 'access_claim_status',
+    channel: string,
+    instanceId: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<T & { status: string; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ action, channel, instance_id: instanceId, ...extra }),
+    })
+  }
+
+  async listContacts(
+    source: string,
+    query: string
+  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'contacts_list', source, query }),
+    })
+  }
+
+  // An empty name or avatar clears that override.
+  async setContactAlias(
+    contact: Pick<Contact, 'instance_id' | 'id' | 'kind'>,
+    name: string,
+    avatar: string
+  ): Promise<{ status: string; contact?: Contact; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'contacts_set_alias',
+        instance_id: contact.instance_id,
+        id: contact.id,
+        kind: contact.kind,
+        name,
+        avatar,
+      }),
     })
   }
 
