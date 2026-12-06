@@ -12,6 +12,7 @@ they happen.
 
 from typing import Dict, List, Optional
 import json
+import re
 
 import web
 
@@ -1060,6 +1061,71 @@ class SessionCompactContextHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+def _link_board_tasks(messages, store) -> None:
+    """Give a scheduled run's reply the background task it ran as
+    (``task_id``), while that task still exists, so the chat can open it."""
+    run_ids = {m.get("run_id") for m in messages if m.get("role") == "assistant" and m.get("run_id")}
+    if not run_ids:
+        return
+    try:
+        links = {}
+        for run_id, run in store.get_runs(run_ids).items():
+            task_id = (run.get("extras") or {}).get("background_task_id")
+            if run.get("task_source") == "scheduler" and task_id:
+                links[run_id] = int(task_id)
+        if not links:
+            return
+        from agent.task.store import get_task_store
+
+        tasks = get_task_store()
+        alive = {tid for tid in set(links.values()) if tasks.get_task(tid)}
+        for msg in messages:
+            task_id = links.get(msg.get("run_id"))
+            if task_id in alive:
+                msg["task_id"] = task_id
+    except Exception as e:
+        logger.debug(f"[WebChannel] history task links skipped: {e}")
+
+
+_CREATED_TASK_ID = re.compile(r"#(\d+)")
+
+
+def _add_task_displays(messages) -> None:
+    """Give persisted `task` create steps the link they had live.
+
+    Same story as `_add_subagent_displays`; the link is what the chat turns
+    into the task card at the end of the reply. Only for tasks that still
+    exist, so the card never opens nothing.
+    """
+    created = []
+    for msg in messages:
+        for step in msg.get("steps") or []:
+            if (not isinstance(step, dict) or step.get("name") != "task"
+                    or step.get("is_error") or step.get("display")):
+                continue
+            args = step.get("arguments")
+            if not isinstance(args, dict) or args.get("action") != "create":
+                continue
+            m = _CREATED_TASK_ID.search(str(step.get("result") or ""))
+            if m:
+                created.append((step, int(m.group(1))))
+    if not created:
+        return
+    try:
+        from agent.task.store import get_task_store
+        from agent.tools.task.task import created_display
+
+        tasks = get_task_store()
+        found = {}
+        for step, task_id in created:
+            if task_id not in found:
+                found[task_id] = tasks.get_task(task_id)
+            if found[task_id]:
+                step["display"] = created_display(found[task_id])
+    except Exception as e:
+        logger.debug(f"[WebChannel] history task displays skipped: {e}")
+
+
 class HistoryHandler:
     def GET(self):
         _require_auth()
@@ -1125,6 +1191,8 @@ class HistoryHandler:
                 artifacts = _artifacts_from_steps(msg.get("steps"), session_id, agent_id)
                 if artifacts:
                     msg["artifacts"] = artifacts
+            _link_board_tasks(result.get("messages") or [], store)
+            _add_task_displays(result.get("messages") or [])
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] History API error: {e}")

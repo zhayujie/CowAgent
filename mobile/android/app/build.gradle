@@ -177,6 +177,8 @@ dependencies {
     implementation("com.facebook.react:react-android")
     // QR scanning without Play services (see CowQrScannerModule).
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // The health tool. Later versions need compileSdk 37 and AGP 9.1.
+    implementation("androidx.health.connect:connect-client:1.1.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

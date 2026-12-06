@@ -226,6 +226,12 @@ class SlackChannel(ChatChannel):
                 if caption:
                     caption = self._strip_at_mention(caption)
 
+            # Decode after stripping so escaped mention-like text stays literal.
+            if ctype == ContextType.TEXT and content:
+                content = self._decode_slack_entities(content)
+            if caption:
+                caption = self._decode_slack_entities(caption)
+
             slack_msg = SlackMessage(
                 event,
                 is_group=is_group,
@@ -363,6 +369,18 @@ class SlackChannel(ChatChannel):
             logger.error(f"[Slack] download_file failed ({name}): {e}")
             return None
 
+    def contact_profile(self, external_id: str, kind: str):
+        """Name and avatar of a user (users:read) or a channel's name."""
+        if self._client is None:
+            return None
+        if kind == "group":
+            info = self._client.conversations_info(channel=external_id).get("channel") or {}
+            return {"name": info.get("name") or ""}
+        user = self._client.users_info(user=external_id).get("user") or {}
+        profile = user.get("profile") or {}
+        name = profile.get("display_name") or profile.get("real_name") or user.get("real_name") or ""
+        return {"name": name, "avatar": profile.get("image_72") or ""}
+
     # ------------------------------------------------------------------
     # Channel trigger logic
     # ------------------------------------------------------------------
@@ -388,6 +406,11 @@ class SlackChannel(ChatChannel):
             return content
         pattern = re.compile(r"<@" + re.escape(self.bot_user_id) + r">", re.IGNORECASE)
         return pattern.sub("", content).strip()
+
+    @staticmethod
+    def _decode_slack_entities(text: str) -> str:
+        """Decode only Slack's three escapes, with ampersand last for a single pass."""
+        return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
     @staticmethod
     def _compute_session_id(event: dict, is_group: bool) -> str:
@@ -448,14 +471,18 @@ class SlackChannel(ChatChannel):
     def send(self, reply: Reply, context: Context):
         """Called from cow's sync main thread; Slack Web client is sync-safe."""
         if self._client is None:
-            logger.warning("[Slack] client not ready, drop reply")
-            return
+            # Raise rather than return: a scheduled push routes through this same
+            # send(), and the scheduler treats a silent return as "delivered" and
+            # deletes a one-time task.
+            raise RuntimeError("[Slack] client not ready, cannot send")
 
-        channel_id = context.get("slack_channel")
+        # A scheduled push has no inbound event, so it only carries `receiver`
+        # -- see `agent/task/origin.delivery_context`. Our own inbound handler
+        # records the same channel id under both names.
+        channel_id = context.get("slack_channel") or context.get("receiver")
         thread_ts = context.get("slack_thread_ts")
         if not channel_id:
-            logger.warning("[Slack] no slack_channel in context, drop reply")
-            return
+            raise RuntimeError("[Slack] no channel to send to: slack_channel/receiver both empty")
 
         progress = {"sent": False}
         try:

@@ -25,6 +25,7 @@ import { useSessionStore, sessionOwner } from '../store/sessionStore'
 import { useAgentStore } from '../store/agentStore'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { startNewChat } from '../lib/newChat'
+import { CONFIG_FIELD_MAX_TOKENS, focusConfigField } from '../lib/configFocus'
 import { followingAfterUserScroll, shouldApplyBottomScroll, shouldFollowContentChange, shouldShowScrollToBottom } from '../lib/chatScroll'
 
 interface ChatPageProps {
@@ -119,11 +120,9 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
     }
   }, [searchParams, setSearchParams])
 
-  // "Config" action on the context pie: jump to settings and flag the budget
-  // field to scroll/highlight (read in BasicSettings on mount).
+  // "Config" action on the context pie: jump to the budget field in settings.
   const handleAdjustContext = useCallback(() => {
-    sessionStorage.setItem('cow_focus_max_tokens', '1')
-    navigate('/settings')
+    focusConfigField(navigate, CONFIG_FIELD_MAX_TOKENS)
   }, [navigate])
   const [loadingMore, setLoadingMore] = useState(false)
   const titlePendingRef = useRef(false)

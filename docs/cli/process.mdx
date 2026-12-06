@@ -117,7 +117,7 @@ cow pair
 
 | Option | Description |
 | --- | --- |
-| `--url` | The address other devices use to reach this machine, such as `http://203.0.113.5:9899`. Use it when the public address is not detected automatically |
+| `--url` | The address other devices use to reach this machine, such as `http://203.0.113.5:9899`. Usually needed on a cloud server; you can also set `web_public_url` in `config.json` |
 | `--no-wait` | Print the pairing code only, without waiting for a connection |
 
 A pairing code is valid for 5 minutes and can be used once. If the service listens on `127.0.0.1` only, other devices cannot connect; set `web_password` and restart first. See [Device Management](/guide/devices).

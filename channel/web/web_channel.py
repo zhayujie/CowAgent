@@ -65,7 +65,7 @@ from channel.web.api.pages import (  # noqa: F401
 )
 from channel.web.api.phone import PHONE_URLS, PhoneAnswerHandler, PhonePollHandler  # noqa: F401
 from channel.web.api.scheduler import (  # noqa: F401
-    SchedulerCreateHandler, SchedulerDeleteHandler, SchedulerHandler,
+    SchedulerCalendarHandler, SchedulerCreateHandler, SchedulerDeleteHandler, SchedulerHandler,
     SchedulerInstancesHandler, SchedulerRecipientsHandler,
     SchedulerRunDeleteHandler, SchedulerRunDetailHandler, SchedulerRunHandler,
     SchedulerRunsHandler, SchedulerToggleHandler, SchedulerUpcomingHandler, SchedulerUpdateHandler,
@@ -83,8 +83,9 @@ from channel.web.api.skills import (  # noqa: F401
     _install_skill_for_agent,
 )
 from channel.web.api.tasks import (  # noqa: F401
-    ApprovalDecideHandler, ApprovalsHandler, TaskActionHandler, TaskDetailHandler,
-    TaskPageHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler, TasksHandler,
+    ApprovalDecideHandler, ApprovalsHandler, TaskActionHandler, TaskDetailHandler, TaskInboxHandler,
+    TaskModelsHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler,
+    TasksHandler,
 )
 from channel.web.api.themes import (  # noqa: F401
     ThemeAssetHandler, ThemeImportHandler, ThemesHandler,
@@ -188,6 +189,7 @@ URLS = (
     '/api/scheduler/runs/delete', 'SchedulerRunDeleteHandler',
     '/api/scheduler/runs', 'SchedulerRunsHandler',
     '/api/scheduler/upcoming', 'SchedulerUpcomingHandler',
+    '/api/scheduler/calendar', 'SchedulerCalendarHandler',
     '/api/scheduler/run', 'SchedulerRunHandler',
     '/api/scheduler/toggle', 'SchedulerToggleHandler',
     '/api/scheduler/update', 'SchedulerUpdateHandler',
@@ -198,9 +200,11 @@ URLS = (
     '/api/tasks', 'TasksHandler',
     '/api/tasks/settings', 'TaskSettingsHandler',
     '/api/tasks/summary', 'TaskSummaryHandler',
+    '/api/tasks/inbox', 'TaskInboxHandler',
     '/api/tasks/targets', 'TaskTargetsHandler',
+    '/api/tasks/models', 'TaskModelsHandler',
     '/api/tasks/(\\d+)', 'TaskDetailHandler',
-    '/api/tasks/(\\d+)/(cancel|retry|delete|reply|update)', 'TaskActionHandler',
+    '/api/tasks/(\\d+)/(cancel|retry|delete|reply|update|read)', 'TaskActionHandler',
     '/api/approvals', 'ApprovalsHandler',
     '/api/approvals/(\\d+)/decide', 'ApprovalDecideHandler',
     '/api/agents', 'AgentsHandler',
@@ -232,12 +236,12 @@ URLS = (
     # can ever shadow an API route above -- which is also why the
     # settings view is /settings and not /config, a path the config
     # API already owns.
-    '/(?:agents|artifacts|settings|skills|memory|knowledge|channels|scheduler|logs)'
+    '/(?:agents|artifacts|settings|skills|memory|knowledge|integrations|channels|scheduler|logs)'
     '(?:/[a-z]+)?/?', 'ChatHandler',
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',
     # One background task: /task/<task id>.
-    '/task/[0-9]{1,12}/?', 'TaskPageHandler',
+    '/task/[0-9]{1,12}/?', 'ChatHandler',
 )
 
 

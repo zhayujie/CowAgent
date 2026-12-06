@@ -18,6 +18,10 @@ description: "memory 工具包含 memory_search 和 memory_get：通过关键词
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `query` | string | 是 | 搜索查询 |
+| `max_results` | integer | 否 | 最多返回的结果数，默认 `10` |
+| `min_score` | number | 否 | 最低相关性分数（0-1），默认 `0.1` |
+| `date_from` | string | 否 | `YYYY-MM-DD`，只检索该日期及之后的天级记忆文件；`MEMORY.md` 和知识页不受影响 |
+| `date_to` | string | 否 | `YYYY-MM-DD`，只检索该日期及之前的天级记忆文件；范围内没有天级记忆时返回全部日期的结果 |
 
 ## memory_get
 
@@ -26,8 +30,8 @@ description: "memory 工具包含 memory_search 和 memory_get：通过关键词
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `path` | string | 是 | 文件的相对路径（如 `MEMORY.md`、`memory/2026-01-01.md`、`knowledge/concepts/rag.md`） |
-| `start_line` | integer | 否 | 起始行号 |
-| `end_line` | integer | 否 | 结束行号 |
+| `start_line` | integer | 否 | 起始行号，默认 `1` |
+| `num_lines` | integer | 否 | 读取的行数，不填则读到文件末尾 |
 
 ## 工作方式
 

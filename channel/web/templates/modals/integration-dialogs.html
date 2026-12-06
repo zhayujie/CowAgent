@@ -1,0 +1,235 @@
+    <!-- Add Integration Modal: pick a type, then fill it in or scan -->
+    <div id="intg-add-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-xl mx-4 max-h-[90vh] flex flex-col">
+            <div class="flex items-center gap-2 px-6 pt-5 pb-4">
+                <button id="intg-add-back" type="button" onclick="showAddIntegrationTypes()" class="share-icon-btn -ml-2 hidden" aria-label="back">
+                    <i class="fas fa-arrow-left text-sm"></i>
+                </button>
+                <h3 id="intg-add-title" class="flex-1 min-w-0 truncate font-semibold text-slate-800 dark:text-slate-100 text-base"></h3>
+                <button type="button" onclick="closeAddIntegration()" class="share-icon-btn -mr-2" aria-label="close">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div id="intg-add-body" class="modal-scroll-body flex-1 min-h-0 overflow-y-auto px-6 pb-6"></div>
+            <div id="add-channel-actions" class="hidden flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5">
+                <button type="button" onclick="closeAddIntegration()"
+                        class="px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-sm font-medium
+                               hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer transition-colors duration-150" data-i18n="channels_cancel">取消</button>
+                <button type="button" id="add-channel-submit" onclick="submitAddChannel()"
+                        class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium
+                               cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed" data-i18n="channels_connect_btn">接入</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Channel Detail Modal: connection, who may use it, which Agent answers -->
+    <div id="intg-detail-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-xl mx-4 max-h-[90vh] flex flex-col">
+            <div class="flex items-center gap-3 px-6 pt-5 pb-4">
+                <span id="intg-detail-icon" class="intg-icon"></span>
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <h3 id="intg-detail-title" class="truncate font-semibold text-slate-800 dark:text-slate-100 text-base"></h3>
+                        <button id="intg-detail-rename" type="button" class="hidden text-slate-400 hover:text-primary-500 cursor-pointer transition-colors flex-shrink-0"
+                                data-i18n-title="channel_rename"><i class="fas fa-pen text-xs"></i></button>
+                    </div>
+                    <div id="intg-detail-sub" class="intg-sub mt-0.5"></div>
+                </div>
+                <button type="button" onclick="closeChannelDetail()" class="share-icon-btn -mr-2" aria-label="close">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="px-6">
+                <div id="intg-detail-tabs" class="board-seg intg-seg">
+                    <button class="board-seg-btn is-active" data-tab="conn" onclick="setChannelDetailTab('conn')" data-i18n="channel_detail_conn">连接</button>
+                    <button class="board-seg-btn" data-tab="access" onclick="setChannelDetailTab('access')" data-i18n="channel_access_title">访问权限</button>
+                    <button class="board-seg-btn" data-tab="agent" onclick="setChannelDetailTab('agent')" data-i18n="channel_detail_agent">Agent</button>
+                </div>
+            </div>
+            <div class="modal-scroll-body flex-1 min-h-[min(22rem,50vh)] overflow-y-auto px-6 pt-5 pb-6">
+                <div id="intg-detail-conn"></div>
+
+                <div id="intg-detail-access" class="hidden">
+                    <div class="intg-field-title" data-i18n="channel_access_who">谁可以使用</div>
+                    <div id="channel-access-modes" class="intg-modes"></div>
+
+                    <div id="channel-access-admin-block" class="hidden mt-6">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="intg-field-title !mb-0">
+                                <span data-i18n="channel_access_admins">管理员</span>
+                                <span class="cfg-tip" data-tip-key="channel_access_admins_tip" data-tip-float data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                            </div>
+                            <button type="button" id="channel-access-add"
+                                    class="text-sm text-primary-500 hover:text-primary-600 font-medium cursor-pointer">
+                                <i class="fas fa-plus text-xs mr-1"></i><span data-i18n="channel_access_add">添加</span>
+                            </button>
+                        </div>
+                        <div id="channel-access-admins"></div>
+                    </div>
+                </div>
+
+                <div id="intg-detail-agent" class="hidden space-y-6"></div>
+            </div>
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5">
+                <button id="intg-detail-disconnect" type="button"
+                        class="text-sm text-slate-400 hover:text-red-500 cursor-pointer transition-colors" data-i18n="channels_disconnect">断开连接</button>
+                <button type="button" onclick="closeChannelDetail()"
+                        class="px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-sm font-medium
+                               hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer transition-colors duration-150" data-i18n="channel_access_done">完成</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chat API Modal: the OpenAI-compatible /v1 endpoint -->
+    <div id="intg-api-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl
+                    w-full max-w-xl mx-4 max-h-[90vh] flex flex-col">
+            <div class="flex items-center gap-3 px-6 pt-5 pb-4">
+                <span class="intg-icon"><i class="fas fa-code"></i></span>
+                <div class="min-w-0 flex-1">
+                    <h3 class="font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="config_api">对话 API</h3>
+                    <p class="intg-sub mt-0.5">
+                        <span data-i18n="config_api_desc">通过 OpenAI 兼容接口调用 Agent</span>
+                        <a id="cfg-api-docs" href="https://docs.cowagent.ai/zh/channels/chat-api" target="_blank" rel="noopener noreferrer"
+                           class="ml-1 text-primary-500 hover:underline" data-i18n="config_api_docs">查看文档</a>
+                    </p>
+                </div>
+                <button type="button" onclick="closeExternalApi()" class="share-icon-btn -mr-2" aria-label="close">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-scroll-body flex-1 min-h-0 overflow-y-auto px-6 pb-6 space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="config_api_base_url">接口地址</label>
+                    <div class="flex gap-2">
+                        <input id="cfg-api-base-url" type="text" readonly
+                               class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                      bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100 font-mono focus:outline-none">
+                        <button type="button" class="cfg-api-btn" onclick="copyExternalApiField('cfg-api-base-url', this)"
+                                data-tip-key="config_api_copy" data-tip-float><i class="far fa-copy"></i></button>
+                    </div>
+                </div>
+                <div>
+                    <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                        <span>API Key</span>
+                        <span class="cfg-tip" data-tip-key="config_api_key_hint" data-tip-float><i class="fas fa-circle-question"></i></span>
+                    </label>
+                    <div class="flex gap-2">
+                        <div class="relative flex-1 min-w-0">
+                            <input id="cfg-api-token" type="text" readonly autocomplete="off" data-1p-ignore data-lpignore="true"
+                                   class="w-full px-3 py-2 pr-10 rounded-lg border border-slate-200 dark:border-slate-600
+                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100 font-mono focus:outline-none cfg-key-masked">
+                            <button type="button" id="cfg-api-token-toggle"
+                                    class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer transition-colors p-1"
+                                    onclick="toggleExternalApiKey()">
+                                <i class="fas fa-eye text-xs"></i>
+                            </button>
+                        </div>
+                        <button type="button" class="cfg-api-btn" onclick="copyExternalApiField('cfg-api-token', this)"
+                                data-tip-key="config_api_copy" data-tip-float><i class="far fa-copy"></i></button>
+                        <button type="button" class="cfg-api-btn" onclick="regenerateExternalApiKey()"
+                                data-tip-key="config_api_regenerate" data-tip-float><i class="fas fa-rotate"></i></button>
+                    </div>
+                </div>
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400">
+                            <span data-i18n="config_api_example">调用示例</span>
+                            <span class="cfg-tip" data-tip-key="config_api_example_hint" data-tip-float><i class="fas fa-circle-question"></i></span>
+                        </label>
+                        <div class="flex items-center bg-slate-100 dark:bg-white/10 rounded-md p-0.5">
+                            <button type="button" class="cfg-api-lang px-2.5 py-0.5 rounded text-xs cursor-pointer active" data-lang="curl" onclick="switchExternalApiExample('curl')">cURL</button>
+                            <button type="button" class="cfg-api-lang px-2.5 py-0.5 rounded text-xs cursor-pointer" data-lang="python" onclick="switchExternalApiExample('python')">Python</button>
+                            <button type="button" class="cfg-api-lang px-2.5 py-0.5 rounded text-xs cursor-pointer" data-lang="node" onclick="switchExternalApiExample('node')">Node.js</button>
+                        </div>
+                    </div>
+                    <div class="relative">
+                        <pre id="cfg-api-example" class="text-xs leading-relaxed font-mono rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-white/5
+                                    text-slate-700 dark:text-slate-200 p-3 pr-10 overflow-x-auto whitespace-pre"></pre>
+                        <button type="button" class="absolute right-2 top-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer p-1"
+                                onclick="copyExternalApiField('cfg-api-example', this)" data-tip-key="config_api_copy" data-tip-float>
+                            <i class="far fa-copy text-xs"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="flex items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5">
+                <button type="button" onclick="disableExternalApi()"
+                        class="text-sm text-slate-400 hover:text-red-500 cursor-pointer transition-colors" data-i18n="config_api_disable">关闭对话 API</button>
+                <button type="button" onclick="closeExternalApi()"
+                        class="px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-sm font-medium
+                               hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer transition-colors duration-150" data-i18n="channel_access_done">完成</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Contact Modal: the name and avatar a user is shown with -->
+    <div id="contact-edit-overlay" class="fixed inset-0 bg-black/50 z-[100] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl w-full max-w-md mx-4 flex flex-col">
+            <div class="flex items-center gap-2 px-6 pt-5 pb-4">
+                <h3 class="flex-1 font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="contacts_edit_title">编辑用户</h3>
+                <button type="button" onclick="closeContactEditor()" class="share-icon-btn -mr-2" aria-label="close">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="px-6 pb-6">
+                <div class="flex items-center gap-4">
+                    <div id="contact-edit-avatar" class="flex-shrink-0"></div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-3">
+                            <button type="button" id="contact-edit-upload"
+                                    class="text-sm text-primary-500 hover:text-primary-600 font-medium cursor-pointer" data-i18n="contacts_avatar_upload">上传头像</button>
+                            <button type="button" id="contact-edit-reset"
+                                    class="hidden text-sm text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer" data-i18n="contacts_avatar_reset">恢复默认</button>
+                        </div>
+                        <p id="contact-edit-meta" class="intg-sub mt-1"></p>
+                    </div>
+                    <input id="contact-edit-file" type="file" accept="image/png,image/jpeg,image/webp" class="hidden">
+                </div>
+                <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mt-5 mb-1.5">
+                    <span data-i18n="contacts_alias">昵称</span>
+                    <span class="cfg-tip" data-tip-key="contacts_alias_hint" data-tip-float data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                </label>
+                <input id="contact-edit-name" type="text" maxlength="40" spellcheck="false" autocomplete="off"
+                       class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                              bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
+                              focus:outline-none focus:border-primary-500 transition-colors">
+            </div>
+            <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5">
+                <button type="button" onclick="closeContactEditor()"
+                        class="px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-sm font-medium
+                               hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer transition-colors duration-150" data-i18n="channels_cancel">取消</button>
+                <button type="button" id="contact-edit-save" onclick="saveContactEditor()"
+                        class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium
+                               cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed" data-i18n="config_save">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Admin Modal: verify by a code sent to the bot, or pick someone who messaged it -->
+    <div id="channel-admin-overlay" class="fixed inset-0 bg-black/50 z-[150] hidden flex items-center justify-center">
+        <div class="bg-panel rounded-2xl border border-slate-200 dark:border-white/10 shadow-xl w-full max-w-md mx-4 max-h-[85vh] flex flex-col">
+            <div class="flex items-center gap-2 px-6 pt-5 pb-4">
+                <h3 class="flex-1 font-semibold text-slate-800 dark:text-slate-100 text-base" data-i18n="channel_admin_title">添加管理员</h3>
+                <button type="button" onclick="closeChannelAdminDialog()" class="share-icon-btn -mr-2" aria-label="close">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-scroll-body flex-1 min-h-0 overflow-y-auto px-6 pb-6">
+                <p id="channel-admin-need" class="hidden intg-note-inline mb-4" data-i18n="channel_access_need_admin">限制使用前，先添加一位管理员</p>
+                <div class="intg-field-title" data-i18n="channel_admin_way_code">方式一：发送验证码</div>
+                <p class="text-sm text-slate-500 dark:text-slate-400" data-i18n="channel_admin_code_tip">用要添加的账号私聊机器人，发送：</p>
+                <div class="intg-code mt-2">
+                    <code id="channel-admin-code">/claim ······</code>
+                    <button type="button" id="channel-admin-copy" class="share-icon-btn" data-tip-key="config_api_copy" data-tip-float><i class="far fa-copy text-xs"></i></button>
+                </div>
+                <p id="channel-admin-status" class="text-xs text-slate-400 dark:text-slate-500 mt-2"></p>
+
+                <div class="intg-field-title mt-6" data-i18n="channel_admin_way_pick">方式二：从发过消息的用户中选择</div>
+                <div id="channel-admin-pick" class="intg-list"></div>
+                <p id="channel-admin-pick-empty" class="hidden text-sm text-slate-400 dark:text-slate-500" data-i18n="channel_admin_pick_empty">还没有用户给机器人发过消息</p>
+            </div>
+        </div>
+    </div>

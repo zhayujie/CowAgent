@@ -551,6 +551,27 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 stepsEl.appendChild(retrievalEl);
                 scrollChatToBottom();
 
+            } else if (item.type === 'model_fallback' && item.model) {
+                ensureBotEl();
+                const summary = t('model_fallback').replace('{model}', String(item.model));
+                const fallbackEl = document.createElement('div');
+                fallbackEl.className = 'agent-step agent-tool-step agent-retrieval-step';
+                fallbackEl.innerHTML = `
+                    <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
+                        <i class="fas fa-shuffle text-amber-400 flex-shrink-0 tool-icon"></i>
+                        <span class="tool-name">${escapeHtml(summary)}</span>
+                        ${item.reason ? '<i class="fas fa-chevron-right tool-chevron"></i>' : ''}
+                    </div>
+                    ${item.reason ? `
+                    <div class="tool-detail">
+                        <div class="tool-detail-section">
+                            <div class="tool-detail-label">${t('model_fallback_reason')}</div>
+                            <pre class="tool-detail-content">${escapeHtml(String(item.reason))}</pre>
+                        </div>
+                    </div>` : ''}`;
+                stepsEl.appendChild(fallbackEl);
+                scrollChatToBottom();
+
             } else if (item.type === 'tool_start') {
                 ensureBotEl();
                 if (currentReasoningEl) {
@@ -652,6 +673,9 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                         if (outputSection) outputSection.remove();
                     }
                     if (isError) toolEl.classList.add('tool-failed');
+                    if (!isError && item.tool === 'task' && item.display && typeof appendTaskCard === 'function') {
+                        appendTaskCard(mediaEl, item.display);
+                    }
                     // A permission refusal is not an ordinary failure: surface a
                     // one-click way to raise this session's permission instead of
                     // leaving the user to decode the model's error text.
@@ -804,6 +828,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     ? messagesDiv.querySelector(`[data-request-id="${requestId}"]:not([data-peer-bubble])`)
                     : null);
                 if (targetBotEl) {
+                    if (item.output_truncated) showOutputTruncation(targetBotEl);
                     attachMessageUsage(targetBotEl, item.usage);
                     if (item.bot_seq !== undefined && item.bot_seq !== null) {
                         targetBotEl.dataset.seq = item.bot_seq;
@@ -1080,7 +1105,10 @@ function startPolling() {
                 if (!already) {
                     const welcomeScreen = document.getElementById('welcome-screen');
                     if (welcomeScreen) welcomeScreen.remove();
-                    addBotMessage(data.content, new Date(data.timestamp * 1000), rid);
+                    addBotMessage(data.content, new Date(data.timestamp * 1000), rid, {
+                        extras: { output_truncated: data.output_truncated },
+                    });
+                    if (typeof linkTaskPushBubbles === 'function') linkTaskPushBubbles();
                     scrollChatToBottom();
                     markSessionUnread(sessionId, activeAgentId);
                     // Scheduler executions are notified by the global runs poll

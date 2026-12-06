@@ -53,6 +53,7 @@ _MODEL_SPECS = {
     # Qwen: only 3.8-flash ships a 1M window; keep others conservative.
     "qwen": {"prefix": "qwen3.8-flash", "window": 1000000, "max_output": None,
              "fallback_window": 128000},
+    "minimax-m4": {"window": 1000000, "max_output": 262144},
     # MiniMax-M3.1-Flash: 1M context, 512K max output.
     "minimax": {"prefix": "minimax-m3.1-flash", "window": 1000000, "max_output": 524288,
                 "fallback_window": 128000},
@@ -155,6 +156,10 @@ class Agent:
         # "follow the global setting", resolved at check time so a change to the
         # global default reaches sessions that never picked a mode themselves.
         self.permission_mode = None
+        # Names of the only tools this agent may be given, or None for no limit.
+        # Tools added while it runs (MCP servers that finish loading, newly
+        # enabled plugins) are filtered by it too.
+        self.tool_allowlist = None
         self.enable_skills = enable_skills  # Skills enabled flag
         self.runtime_info = runtime_info  # Runtime info for dynamic time update
         self.skip_context_files = skip_context_files
@@ -768,7 +773,8 @@ class Agent:
 
     def run_stream(self, user_message: str, on_event=None, clear_history: bool = False,
                    skill_filter=None, cancel_event=None, steer_inbox=None,
-                   allow_empty_response: bool = False, on_executor=None) -> str:
+                   allow_empty_response: bool = False, on_executor=None,
+                   show_output_limit_notice: bool = False) -> str:
         """
         Execute single agent task with streaming (based on tool-call)
 
@@ -798,6 +804,8 @@ class Agent:
                 (scheduled tasks), where sending nothing is a valid outcome.
             on_executor: Optional callback(executor), called once before the
                 run starts, for callers that follow its messages as it goes.
+            show_output_limit_notice: Add a notice to the displayed reply when
+                the model hits its output limit.
 
         Returns:
             Final response text
@@ -848,6 +856,7 @@ class Agent:
             cancel_event=cancel_event,
             steer_inbox=steer_inbox,
             allow_empty_response=allow_empty_response,
+            show_output_limit_notice=show_output_limit_notice,
         )
         if on_executor is not None:
             on_executor(executor)

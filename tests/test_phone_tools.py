@@ -8,6 +8,7 @@ from agent.tools.phone import bridge as bridge_module
 from agent.tools.phone.bridge import PhoneBridge
 from agent.tools.phone.phone_calendar import PhoneCalendar
 from agent.tools.phone.phone_contacts import PhoneContacts
+from agent.tools.phone.phone_health import PhoneHealth
 from agent.tools.phone.phone_location import PhoneLocation
 from agent.tools.phone.phone_open import PhoneOpen
 from agent.tools.phone.phone_photos import PhonePhotos
@@ -27,7 +28,7 @@ def _app(phone, handle, rounds=1):
     def run():
         for _ in range(rounds):
             requests, _ = phone.poll(
-                ["phone_open", "phone_location", "phone_calendar", "phone_photos", "phone_share"], 2,
+                ["phone_open", "phone_location", "phone_calendar", "phone_photos", "phone_share", "phone_health"], 2,
             )
             for r in requests:
                 phone.answer(r["id"], handle(r))
@@ -153,6 +154,35 @@ def test_read_only_session_cannot_add_events():
     assert not check_tool_call("read-only", "phone_calendar", {"action": "create"}).allowed
     assert check_tool_call("read-only", "phone_calendar", {"action": "list"}).allowed
     assert check_tool_call("read-only", "phone_contacts", {"query": "Ann"}).allowed
+
+
+def test_health_passes_types_and_days_on(phone):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {}}, rounds=2)
+    assert _tool(PhoneHealth).execute({}).status == "success"
+    assert seen[0]["args"] == {"types": ["steps", "sleep", "heart_rate", "oxygen", "exercise"]}
+    result = _tool(PhoneHealth).execute({"types": "sleep, steps", "start": "2026-11-01", "end": "2026-11-30"})
+    assert result.status == "success"
+    assert seen[1]["args"] == {"types": ["sleep", "steps"], "start": "2026-11-01", "end": "2026-11-30"}
+
+
+def test_health_refuses_bad_requests_before_reaching_the_phone(phone):
+    phone.poll(["phone_health"], 0)
+    for args in (
+        {"types": ["weight"]},
+        {"start": "2026-11-25T08:00"},
+        {"start": "2026-02-30"},
+        {"start": "2026-11-25", "end": "2026-11-24"},
+        {"start": "2026-10-01", "end": "2026-11-01"},
+    ):
+        assert _tool(PhoneHealth).execute(args).status == "error", args
+    assert phone.poll(["phone_health"], 0) == ([], [])
+
+
+def test_health_is_read_only():
+    from agent.permission.policy import check_tool_call
+
+    assert check_tool_call("read-only", "phone_health", {"types": ["sleep"]}).allowed
 
 
 def test_picked_photos_land_in_the_workspace(phone, tmp_path):

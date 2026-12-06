@@ -664,6 +664,167 @@ export interface TaskRun {
   trigger?: string;
   output_preview?: string;
   full_output?: string | null;
+  /** The board task a run went through, and whether it is still there to open. */
+  background_task_id?: number | null;
+  background_task_exists?: boolean;
+}
+
+export type BoardStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled';
+export type BoardSource = 'manual' | 'chat' | 'schedule';
+
+/** Where a background task reports, as the server words it. */
+export interface BoardTarget {
+  console: boolean;
+  label: string;
+  channel_type?: string;
+  instance_id?: string;
+  receiver?: string;
+  is_group?: boolean;
+  name?: string;
+}
+
+/** `GET /api/tasks`: a background task as the board shows it. Times are epoch seconds, 0 when not yet. */
+export interface BoardTask {
+  id: number;
+  agent_id: string;
+  title: string;
+  prompt: string;
+  status: BoardStatus;
+  source: BoardSource | (string & {});
+  schedule_id?: string;
+  session_id: string;
+  checkpoints: string[];
+  notify_level?: string;
+  error?: string;
+  run_count: number;
+  created_at: number;
+  updated_at: number;
+  started_at: number;
+  finished_at: number;
+  read_at?: number;
+  origin_channel?: string;
+  target: BoardTarget;
+  /** Empty runs it on its Agent's own model. */
+  model?: string;
+  provider?: string;
+  result_preview?: string;
+  /** Only `GET /api/tasks/<id>` carries these. */
+  result?: string;
+  pending_display?: string;
+}
+
+export interface BoardTasksPage {
+  enabled: boolean;
+  tasks: BoardTask[];
+  total: number;
+  counts: Partial<Record<BoardStatus, number>>;
+  pending_approvals: number;
+  /** Where the next page starts; null on the last one, absent on a server that pages by offset only. */
+  cursor?: string | null;
+}
+
+/** A point where a task stopped to ask the user. */
+export interface TaskApproval {
+  id: number;
+  task_id: number;
+  label: string;
+  summary: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | (string & {});
+  agent_id?: string;
+  /** Answers the Agent offers in place of a plain approve, recommended first. */
+  options?: string[];
+  /** Placeholder for the note box, saying what input would help. */
+  note_hint?: string;
+  /** The option picked on approval. */
+  choice?: string;
+  decision_note?: string;
+  /** `web`, `feishu`, `dingtalk`, `im`, … */
+  decided_via?: string;
+  created_at: number;
+  decided_at?: number;
+  /** Only in the approvals list. */
+  task_title?: string;
+}
+
+/** `GET /api/tasks/inbox`: a finished task the user has not opened yet. */
+export interface InboxResult {
+  id: number;
+  title: string;
+  status: 'done' | 'failed' | (string & {});
+  source: string;
+  finished_at: number;
+  agent_id: string;
+  preview: string;
+}
+
+/** What happened since the last `GET /api/tasks/summary`. */
+export interface TaskEvent {
+  type: 'approval' | 'task_done' | 'task_failed' | (string & {});
+  id: number;
+  task_id?: number;
+  label?: string;
+  summary?: string;
+  title?: string;
+  source?: string;
+  notify_level?: string;
+  origin_channel?: string;
+}
+
+export interface TaskSummary {
+  enabled: boolean;
+  pending_approvals: number;
+  /** Missing on a server from before the inbox. */
+  unread_results?: number;
+  counts?: Partial<Record<BoardStatus, number>>;
+  events: TaskEvent[];
+  now: number;
+  /** Sent back with `wait` to hold the request until something moves; absent on an older server. */
+  etag?: string;
+}
+
+export interface InboxPage {
+  results: InboxResult[];
+  unread: number;
+  /** As on `BoardTasksPage`. */
+  cursor?: string | null;
+}
+
+export type CalendarStatus = 'scheduled' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'missed';
+
+/** One slot of a schedule in the span asked for, with what became of it. `day` indexes the bounds. */
+export interface CalendarItem {
+  schedule_id: string | null;
+  name: string;
+  agent_id: string;
+  action_type: string;
+  at: number;
+  status: CalendarStatus | (string & {});
+  trigger: string;
+  board_task_id: number | null;
+  run: TaskRun | null;
+  day: number;
+  made_up_at?: number;
+  blocked_by?: number;
+}
+
+/** A schedule firing too often on one day to list slot by slot. */
+export interface CalendarSummary {
+  schedule_id: string | null;
+  name: string;
+  agent_id: string;
+  day: number;
+  count: number;
+  counts: Partial<Record<CalendarStatus, number>>;
+  first_at: number;
+  every_seconds?: number | null;
+}
+
+/** `GET /api/scheduler/calendar`. */
+export interface ScheduleCalendar {
+  schedules: ScheduledTask[];
+  items: CalendarItem[];
+  summaries: CalendarSummary[];
+  now: number;
 }
 
 export interface VersionInfo {

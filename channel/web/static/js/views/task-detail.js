@@ -11,6 +11,10 @@ let boardDetailStream = null;
 let boardDetailPollTimer = null;
 let boardDetailSending = false;
 let boardDetailRounds = 0;
+// The follow-up just sent, until the transcript has it: a scheduled task's
+// round stores its message only with the first step, after the run took it
+// off the task, so neither source shows it in between.
+let boardDetailSentReply = null;
 // Traces the user unfolded stay unfolded when the page redraws.
 const boardDetailOpenTraces = new Set();
 
@@ -61,15 +65,24 @@ function boardTaskAgent(task) {
 
 // Every way into a task (a board card, the inbox, a link in a chat) lands on
 // its page, so Back returns to wherever the user was.
-function openBoardDetail(taskId) {
+// The Tasks tab Back leads to; the board unless the opener names another.
+let taskPageReturnTab = '';
+
+function openBoardDetail(taskId, returnTab) {
     if (!taskId) return;
     if (typeof boardHistoryIsOpen === 'function' && boardHistoryIsOpen()) closeBoardModal('board-history-modal-overlay');
+    taskPageReturnTab = returnTab || '';
     navigateTo('task', String(taskId));
 }
 
 // Called by navigateTo for /task/<id>.
 function showTaskPage(taskId) {
     if (!taskId) { navigateTo('tasks'); return; }
+    const backLabel = document.querySelector('#task-page-back [data-i18n]');
+    if (backLabel) {
+        backLabel.dataset.i18n = { tasks: 'task_page_back_schedules', records: 'task_page_back_records' }[taskPageReturnTab] || 'task_page_back';
+        backLabel.textContent = t(backLabel.dataset.i18n);
+    }
     if (boardDetailTask && boardDetailTask.id === taskId) { refreshBoardDetail(taskId); return; }
     stopBoardDetailLive();
     boardDetailTask = null;
@@ -150,7 +163,9 @@ function closeTaskFilePreview() {
 }
 
 function leaveTaskPageToBoard() {
-    navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
+    const tab = taskPageReturnTab || (taskFeatureEnabled ? 'board' : undefined);
+    taskPageReturnTab = '';
+    navigateTo('tasks', tab);
 }
 
 // A task linked from a chat (its result, or the step that started it).
@@ -174,6 +189,7 @@ function refreshBoardDetail(taskId) {
         const task = data.task;
         const approvals = data.approvals || [];
         boardDetailTask = task;
+        if (typeof markTaskResultRead === 'function') markTaskResultRead(task);
         renderBoardDetailHead(task);
         renderBoardDetailPost(task);
         renderBoardDetailSide(task);
@@ -258,7 +274,7 @@ function loadBoardTranscript(task, approvals, load) {
         });
         boardDetailRounds = rounds.length;
 
-        let resumeEl = null;
+        let liveEl = null;
         let lastReply = null;
         let lastShownUser = '';
         rounds.forEach((r, ri) => {
@@ -273,7 +289,7 @@ function loadBoardTranscript(task, approvals, load) {
                     const isLast = i === parts.length - 1;
                     const partMsg = msg.run_state && !isLast ? Object.assign({}, part.msg, { run_state: null }) : part.msg;
                     const el = boardAgentItem(partMsg, ts, part.peer, task, rounds.length > 1 ? ri + 1 : 0, `${task.id}:${ri}:${msg.id || msg.created_at}:${i}`);
-                    if (active && msg.run_state === 'running' && isLast && !part.peer) resumeEl = el;
+                    if (msg.run_state === 'running' && isLast && !part.peer) liveEl = el;
                     if (!part.peer) lastReply = el;
                     chat.appendChild(el);
                 });
@@ -285,14 +301,27 @@ function loadBoardTranscript(task, approvals, load) {
         const pendingText = boardUserText(task.pending_display);
         // History and pending_display can briefly both carry the same follow-up
         // when a round takes it; show it once.
+        let sent = boardDetailSentReply && boardDetailSentReply.taskId === task.id ? boardDetailSentReply : null;
+        if (sent && lastUserText.includes(sent.text)) sent = boardDetailSentReply = null;
         if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
             chat.appendChild(boardUserItem(pendingText, new Date(), true));
+        } else if (sent) {
+            chat.appendChild(boardUserItem(sent.text, sent.at));
         }
         if (task.status === 'done' && lastReply) markBoardResult(lastReply);
-        renderBoardActivityTail(task, !!active);
+        // The run in progress reads as in a chat: its reply so far with dots
+        // at the end, or the Agent's face with dots until it has one.
+        const going = task.status === 'queued' || task.status === 'running';
+        if (liveEl) {
+            liveEl.querySelectorAll('.agent-status-step').forEach(s => s.remove());
+            if (going) liveEl.querySelector('.msg-content').insertAdjacentHTML('beforeend', boardTypingDots());
+        } else if (going) {
+            chat.appendChild(boardPendingItem(task));
+        }
+        renderBoardActivityTail(task);
         if (sameTask) scroller.scrollTop = scrollTop;
         if (active && active.request_id) {
-            boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, resumeEl);
+            boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, liveEl);
         } else {
             scheduleBoardDetailPoll(task);
         }
@@ -302,16 +331,35 @@ function loadBoardTranscript(task, approvals, load) {
     });
 }
 
-// Where the run stands now, after the last entry.
-function renderBoardActivityTail(task, streaming) {
+function boardTypingDots() {
+    return `<div class="td-typing">${'<span class="w-2 h-2 rounded-full bg-primary-400 animate-pulse-dot"></span>'.repeat(3)}</div>`;
+}
+
+// The Agent about to reply: its face and the typing dots, as in a chat.
+function boardPendingItem(task) {
+    const agent = boardTaskAgent(task);
+    const el = document.createElement('div');
+    el.className = 'td-item is-agent td-pending';
+    el.innerHTML = `
+        <div class="td-avatar">${agentAvatarHTML(agent, 32)}</div>
+        <div class="td-item-main">
+            ${boardItemHead(agent ? (agent.name || agent.id) : 'Agent', '', '')}
+            <div class="td-card msg-content">${boardTypingDots()}</div>
+        </div>`;
+    return el;
+}
+
+// How a finished run ended, after the last entry.
+function renderBoardActivityTail(task) {
     const chat = boardDetailEl('chat');
-    if (task.status === 'queued' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-hourglass-half"></i>${escapeHtml(t('board_detail_queued'))}`));
-    } else if (task.status === 'running' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_detail_running'))}`));
-    } else if (task.status === 'failed') {
+    if (task.status === 'failed') {
+        const reason = task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '';
+        const fix = task.error_kind === 'step_limit'
+            ? `<button type="button" class="td-error-action" onclick="openConfigField('config-agent-card', 'cfg-max-steps')">
+                   <i class="fas fa-sliders"></i>${escapeHtml(t('board_adjust_max_steps'))}</button>`
+            : '';
         chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-circle-xmark', 'is-rejected',
-            escapeHtml(t('task_event_failed')), task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '', task.finished_at || task.updated_at));
+            escapeHtml(t('task_event_failed')), reason + fix, task.finished_at || task.updated_at));
     } else if (task.status === 'cancelled') {
         chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-ban', 'is-expired',
             escapeHtml(t('task_event_cancelled')), '', task.finished_at || task.updated_at));
@@ -450,7 +498,7 @@ function boardApprovalItem(appr, task) {
     const [cls, icon, key] = BOARD_APPROVAL_OUTCOME[appr.status] || BOARD_APPROVAL_OUTCOME.expired;
     const title = `<div class="td-event-title">${escapeHtml(appr.label || '')}</div>`;
     const summary = appr.summary ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : '';
-    const outcome = [t(key), boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
+    const outcome = [t(key), appr.choice || '', boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
         .filter(Boolean).map(escapeHtml).join(' · ');
     const note = appr.decision_note ? `<div class="td-event-note">${escapeHtml(appr.decision_note)}</div>` : '';
     wrap.innerHTML = boardEventHtml('fa-hand', cls, line, `
@@ -534,7 +582,7 @@ function boardStreamView(task, resumeEl) {
 
     const ensure = () => {
         if (botEl) return;
-        chat.querySelectorAll('.td-notice').forEach(el => el.remove());
+        chat.querySelectorAll('.td-notice, .td-pending').forEach(el => el.remove());
         const roundNo = boardDetailRounds > 1 ? boardDetailRounds : 0;
         adopt(boardAgentItem({ content: '' }, new Date(), null, task, roundNo, ''));
         chat.appendChild(botEl);
@@ -550,7 +598,7 @@ function boardStreamView(task, resumeEl) {
             stepsEl.className = 'agent-steps';
             box.insertBefore(stepsEl, contentEl);
         }
-        box.querySelectorAll('.agent-status-step').forEach(s => s.remove());
+        box.querySelectorAll('.agent-status-step, .td-typing').forEach(s => s.remove());
         contentEl.classList.add('sse-streaming');
         // Watching it work is the point while it runs.
         el.classList.add('show-trace');
@@ -794,7 +842,16 @@ function boardDescOrigin(task) {
         const agent = boardTaskAgent(task);
         return t('task_desc_from_chat').replace('{agent}', agent ? (agent.name || agent.id) : 'Agent');
     }
+    if (task.source === 'task' && task.parent_id) {
+        return t('task_desc_from_task').replace('{id}', String(task.parent_id));
+    }
     return t(task.source === 'schedule' ? 'task_desc_from_schedule' : 'task_desc_from_manual');
+}
+
+// A related task (the one this was split from, or one split from this) as a
+// link to its page, with where it stands.
+function boardTaskRef(ref) {
+    return `<a href="#" class="bd-task-ref" data-task-id="${ref.id}"><span class="bd-task-ref-title">#${ref.id} ${escapeHtml(ref.title || '')}</span><span class="bd-status is-${ref.status}">${escapeHtml(boardStatusText(ref))}</span></a>`;
 }
 
 function renderBoardDetailPost(task) {
@@ -850,6 +907,7 @@ function renderBoardDetailSide(task) {
     const rows = [
         [t('board_meta_status'), `<span class="bd-status is-${task.status}">${escapeHtml(boardStatusText(task))}</span>`],
         [t('record_detail_agent'), boardOwner(task.agent_id)],
+        ...(task.model ? [[t('board_field_model'), escapeHtml(task.model)]] : []),
         [t('board_meta_source'), boardSourceChip(task)],
         [t('board_meta_created'), escapeHtml(new Date(task.created_at * 1000).toLocaleString())],
     ];
@@ -857,6 +915,11 @@ function renderBoardDetailSide(task) {
         rows.push([t('board_meta_duration'), escapeHtml(boardDuration(task.started_at, task.status === 'running' ? 0 : (task.finished_at || task.updated_at)))]);
     }
     if (task.run_count > 1) rows.push([t('board_meta_rounds'), String(task.run_count)]);
+    if (task.parent) rows.push([t('board_meta_parent'), boardTaskRef(task.parent)]);
+    if (task.children && task.children.length) {
+        rows.push([`${t('board_meta_children')} (${task.children.length})`,
+            `<div class="bd-task-refs">${task.children.map(boardTaskRef).join('')}</div>`]);
+    }
     const side = boardDetailEl('side');
     // The settings keep their own state (an open picker, a half-typed
     // approval point) across polls, so they are built once per task and
@@ -866,7 +929,12 @@ function renderBoardDetailSide(task) {
         side.innerHTML = '<div id="bd-side-facts" class="bd-section"></div><div id="bd-side-settings"></div>';
         renderBoardDetailSettings(task);
     }
-    document.getElementById('bd-side-facts').innerHTML = boardSideFacts(rows);
+    const facts = document.getElementById('bd-side-facts');
+    facts.innerHTML = boardSideFacts(rows);
+    facts.querySelectorAll('.bd-task-ref').forEach(link => link.addEventListener('click', e => {
+        e.preventDefault();
+        openBoardDetail(Number(link.dataset.taskId), taskPageReturnTab);
+    }));
 }
 
 // Where the task reports and where it stops to ask, changed in place and
@@ -945,6 +1013,15 @@ function sendBoardDetailReply() {
     if (!task || !message || boardDetailSending) return;
     boardDetailSending = true;
     updateBoardDetailSend();
+    // A reply that starts a round shows at once with the Agent's dots under
+    // it, as in a chat; the refresh after the send redraws both for real.
+    const shown = [];
+    if (task.status !== 'running') {
+        const chat = boardDetailEl('chat');
+        chat.querySelectorAll('.td-pending').forEach(el => el.remove());
+        shown.push(chat.appendChild(boardUserItem(message, new Date())), chat.appendChild(boardPendingItem(task)));
+        scrollBoardDetailToEnd(true);
+    }
     boardFetchJSON(`/api/tasks/${task.id}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -953,6 +1030,7 @@ function sendBoardDetailReply() {
         input.value = '';
         input.style.height = '';
         if (data.mode === 'steer') {
+            boardDetailEl('chat').querySelectorAll('.td-pending').forEach(el => el.remove());
             // The round may already show this follow-up above the live reply
             // (queued just as the run took it); don't add a second copy below.
             if (boardLastUserText() !== message) {
@@ -961,10 +1039,12 @@ function sendBoardDetailReply() {
             scrollBoardDetailToEnd(true);
             return;
         }
+        boardDetailSentReply = { taskId: task.id, text: boardUserText(message), at: new Date() };
         boardDetailTask = null;
         refreshBoardDetail(task.id).then(() => scrollBoardDetailToEnd(true));
         loadTaskBoard();
     }).catch(err => {
+        shown.forEach(el => el.remove());
         boardDetailEl('hint').textContent = err.message || t('board_action_failed');
     }).finally(() => {
         boardDetailSending = false;

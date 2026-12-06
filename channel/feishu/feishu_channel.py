@@ -17,6 +17,7 @@ import os
 import threading
 import time
 # -*- coding=utf-8 -*-
+from typing import Optional
 from urllib.parse import urlparse
 
 import requests
@@ -768,10 +769,8 @@ class FeiShuChanel(ChatChannel):
             for receiver in (context.get("open_chat_id"), operator.get("open_id"))
             if receiver
         }
-        from agent.task.settings import is_enabled as tasks_enabled
-
         approval_action = feishu_approval_card.parse_action(action)
-        if approval_action is not None and tasks_enabled():
+        if approval_action is not None:
             response = feishu_approval_card.handle_action(
                 approval_action, callback_receivers, self.instance_id or ""
             )
@@ -2009,6 +2008,37 @@ class FeiShuChanel(ChatChannel):
                 push_queue.put(None)
 
         return on_event
+
+    def _open_api_get(self, path: str, params: dict) -> dict:
+        token = self.fetch_access_token()
+        if not token:
+            return {}
+        res = requests.get(self.feishu_domain + path, params=params,
+                           headers={"Authorization": "Bearer " + token}, timeout=(3, 5)).json()
+        if res.get("code") != 0:
+            logger.debug(f"[FeiShu] {path} unavailable: code={res.get('code')}, msg={res.get('msg')}")
+            return {}
+        return res.get("data") or {}
+
+    def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
+        """Name and avatar of a person (needs contact:user.base:readonly) or a
+        group (needs im:chat:readonly or a similar chat scope)."""
+        if kind == "group":
+            data = self._open_api_get(f"/open-apis/im/v1/chats/{external_id}", {})
+            return {"name": data.get("name") or "", "avatar": data.get("avatar") or ""} if data else None
+        data = self._open_api_get(f"/open-apis/contact/v3/users/{external_id}", {"user_id_type": "open_id"})
+        user = data.get("user") or {}
+        avatar = user.get("avatar") or {}
+        return {"name": user.get("name") or "", "avatar": avatar.get("avatar_72") or ""} if user else None
+
+    def suggest_admin(self) -> Optional[dict]:
+        """The app's owner, when it is a member of the organization."""
+        data = self._open_api_get(f"/open-apis/application/v6/applications/{self.feishu_app_id}",
+                                  {"lang": "zh_cn", "user_id_type": "open_id"})
+        owner = (data.get("app") or {}).get("owner") or {}
+        if owner.get("type") == 2 and str(owner.get("owner_id") or "").startswith("ou_"):
+            return {"id": owner["owner_id"]}
+        return None
 
     def fetch_access_token(self) -> str:
         url = self.feishu_domain + "/open-apis/auth/v3/tenant_access_token/internal/"

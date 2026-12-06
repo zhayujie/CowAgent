@@ -50,6 +50,11 @@
                                     <span class="inline-flex items-center gap-1.5"><i class="fas fa-clock-rotate-left text-xs"></i><span data-i18n="tasks_tab_records">执行记录</span></span>
                                     <span class="tasks-tab-underline absolute left-0 right-0 -bottom-px h-0.5 bg-primary-500 rounded-full hidden"></span>
                                 </button>
+                                <button id="board-settings-btn" onclick="openBoardSettingsModal()"
+                                        class="hidden ml-auto px-2.5 py-2 text-sm text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer transition-colors"
+                                        data-i18n-title="board_settings_title" title="任务设置">
+                                    <i class="fas fa-gear text-xs"></i>
+                                </button>
                             </div>
 
                             <!-- Board pane: background tasks by state, plus the
@@ -61,13 +66,29 @@
 
                             <!-- Tasks pane -->
                             <div id="tasks-pane">
-                                <div id="tasks-empty" class="flex flex-col items-center justify-center py-20">
-                                    <div class="w-16 h-16 rounded-2xl bg-rose-50 dark:bg-rose-900/20 flex items-center justify-center mb-4">
-                                        <i class="fas fa-clock text-rose-400 text-xl"></i>
+                                <!-- Week | list on the left, the week navigation (with the week) on the right. -->
+                                <div class="tasks-toolbar">
+                                    <div id="tasks-view-seg" class="board-seg">
+                                        <button class="board-seg-btn" data-mode="week" onclick="setTasksViewMode('week')" data-i18n="tasks_view_week">周</button>
+                                        <button class="board-seg-btn" data-mode="list" onclick="setTasksViewMode('list')" data-i18n="tasks_view_list">列表</button>
                                     </div>
-                                    <p class="text-slate-500 dark:text-slate-400 font-medium">Loading...</p>
+                                    <div id="cal-nav" class="cal-nav hidden">
+                                        <button class="cal-nav-btn" onclick="shiftTasksWeek(-1)" data-i18n-title="cal_prev_week" title="上一周"><i class="fas fa-chevron-left"></i></button>
+                                        <span id="cal-range" class="cal-range"></span>
+                                        <button class="cal-nav-btn" onclick="shiftTasksWeek(1)" data-i18n-title="cal_next_week" title="下一周"><i class="fas fa-chevron-right"></i></button>
+                                        <button id="cal-cards-btn" class="cal-nav-btn cal-cards-btn" onclick="toggleCalCards()" data-i18n-title="cal_show_cards" title="卡片显示"><i class="fas fa-table-cells-large"></i></button>
+                                    </div>
                                 </div>
-                                <div id="tasks-list" class="grid gap-4 hidden"></div>
+                                <div id="tasks-list-wrap">
+                                    <div id="tasks-empty" class="flex flex-col items-center justify-center py-20">
+                                        <div class="w-16 h-16 rounded-2xl bg-rose-50 dark:bg-rose-900/20 flex items-center justify-center mb-4">
+                                            <i class="fas fa-clock text-rose-400 text-xl"></i>
+                                        </div>
+                                        <p class="text-slate-500 dark:text-slate-400 font-medium">Loading...</p>
+                                    </div>
+                                    <div id="tasks-list" class="grid gap-4 hidden"></div>
+                                </div>
+                                <div id="tasks-week" class="hidden"></div>
                             </div>
 
                             <!-- History (execution records) pane -->

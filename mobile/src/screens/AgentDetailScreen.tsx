@@ -1,28 +1,50 @@
+import {
+  faBook,
+  faBrain,
+  faBriefcase,
+  faCamera,
+  faFileLines,
+  faHashtag,
+  faIdBadge,
+  faMicrochip,
+  faPowerOff,
+  faPuzzlePiece,
+  faRobot,
+  faScaleBalanced,
+  faStar,
+  faUser,
+} from '@fortawesome/free-solid-svg-icons';
+import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useState} from 'react';
-import {ScrollView, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {getModels, newSessionId} from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
+import {Icon} from '../components/Icon';
 import {ModelPicker} from '../components/ModelPicker';
 import {
   ActionButton,
+  CardLabel,
   ChoiceSheet,
   ConfirmSheet,
   FieldSheet,
+  SettingCard,
   SettingRow,
   SwitchRow,
   type Choice,
 } from '../components/settings';
 import {showToast, ToastHost} from '../components/Toast';
-import {EmptyState, GroupLabel, PageHeader} from '../components/ui';
+import {EmptyState, PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
-import type {AgentCoreFile, ProviderEntry} from '../protocol/resources';
+import type {AgentCoreFile, AgentProfile, ProviderEntry} from '../protocol/resources';
 import {useAgentStore} from '../store/agentStore';
 import {useConfigStore} from '../store/configStore';
 import {describeConnectError} from '../store/serverStore';
-import {makeStyles} from '../theme/theme';
+import {useSessionStore} from '../store/sessionStore';
+import {makeStyles, useTheme} from '../theme/theme';
+import {pickAgentAvatar} from '../utils/agentAvatar';
 import {copyText} from '../utils/clipboard';
 import {agentModelLabel} from './AgentsScreen';
 
@@ -60,29 +82,46 @@ export const CORE_FILE_META: {name: AgentCoreFile; label: string}[] = [
   },
 ];
 
+const CORE_FILE_ICONS: Partial<Record<AgentCoreFile, IconDefinition>> = {
+  'AGENT.md': faRobot,
+  'USER.md': faUser,
+  'RULE.md': faScaleBalanced,
+  'MEMORY.md': faBrain,
+};
+
 type Editing = 'name' | 'description' | null;
 
+const AVATAR_SIZE = 52;
+
 export function AgentDetailScreen({route, navigation}: Props) {
+  const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const {agentId} = route.params;
-  const agent = useAgentStore(s => s.roster.find(a => a.id === agentId));
+  const live = useAgentStore(s => s.roster.find(a => a.id === agentId));
+  // Drawn while the page of a just-deleted Agent slides away, rather than "this Agent is gone".
+  const [deleted, setDeleted] = useState<AgentProfile | null>(null);
+  const agent = live ?? deleted;
   const defaultId = useAgentStore(s => s.defaultId);
   const currentId = useAgentStore(s => s.currentId);
   const update = useAgentStore(s => s.update);
+  const remove = useAgentStore(s => s.remove);
+  const setAvatar = useAgentStore(s => s.setAvatar);
   const setKnowledgeMode = useAgentStore(s => s.setKnowledgeMode);
   const globalModel = useConfigStore(s => s.config?.model);
   const [editing, setEditing] = useState<Editing>(null);
   const [providers, setProviders] = useState<ProviderEntry[] | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmDefault, setConfirmDefault] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [knowledgeSheet, setKnowledgeSheet] = useState(false);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
 
   if (!agent) {
     return (
       <View style={styles.root}>
-        <PageHeader title="Agent" onBack={navigation.goBack} />
+        <PageHeader title="Agent" onBack={navigation.goBack} background={t.grouped} />
         <EmptyState title={tr('agent_gone')} hint={tr('agent_gone_hint')} />
       </View>
     );
@@ -115,6 +154,31 @@ export function AgentDetailScreen({route, navigation}: Props) {
     }
   };
 
+  const changeAvatar = async () => {
+    // Covers the moment Android spends scaling the photo after the picker closes, too.
+    setAvatarBusy(true);
+    try {
+      let file;
+      try {
+        file = await pickAgentAvatar();
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
+        return;
+      }
+      if (!file) {
+        return;
+      }
+      try {
+        await setAvatar(agent.id, file);
+        showToast(tr('agent_avatar_updated'));
+      } catch (e) {
+        showToast(trf('agent_avatar_upload_failed', {error: describeConnectError(e)}));
+      }
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
   const startChat = () => {
     useAgentStore.getState().select(agent.id);
     navigation.popTo('Chat', {sessionId: newSessionId(), isNew: true});
@@ -122,114 +186,166 @@ export function AgentDetailScreen({route, navigation}: Props) {
 
   return (
     <View style={styles.root}>
-      <PageHeader title={agent.name || agent.id} onBack={navigation.goBack} />
-      <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}}>
-        <View style={styles.hero}>
-          <AgentAvatar agent={agent} isDefault={isDefault} size={56} />
-          <View style={styles.heroText}>
-            <Text style={styles.heroName} numberOfLines={1}>
-              {agent.name || agent.id}
-            </Text>
-            <Text style={styles.heroMeta} numberOfLines={1}>
-              {[
-                isDefault ? tr('agent_default') : null,
-                agent.id === currentId ? tr('agent_in_use') : null,
-                archived ? tr('agent_archived') : null,
-              ]
-                .filter(Boolean)
-                .join(' · ') || agent.id}
-            </Text>
+      <PageHeader title={agent.name || agent.id} onBack={navigation.goBack} background={t.grouped} />
+      <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}>
+        <SettingCard>
+          <View style={styles.hero}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr('agent_avatar_change')}
+              accessibilityState={{busy: avatarBusy}}
+              disabled={avatarBusy}
+              onPress={changeAvatar}
+              style={({pressed}) => pressed && styles.pressed}>
+              <AgentAvatar agent={agent} isDefault={isDefault} size={AVATAR_SIZE} />
+              {avatarBusy ? (
+                <View style={styles.avatarBusy}>
+                  <ActivityIndicator size="small" color={t.onAccent} />
+                </View>
+              ) : (
+                <View style={styles.avatarBadge}>
+                  <Icon icon={faCamera} size={10} color={t.onAccent} />
+                </View>
+              )}
+            </Pressable>
+            <View style={styles.heroText}>
+              <Text style={styles.heroName} numberOfLines={1}>
+                {agent.name || agent.id}
+              </Text>
+              <Text style={styles.heroMeta} numberOfLines={1}>
+                {[
+                  isDefault ? tr('agent_default') : null,
+                  agent.id === currentId ? tr('agent_in_use') : null,
+                  archived ? tr('agent_archived') : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || agent.id}
+              </Text>
+            </View>
           </View>
-        </View>
-        {!!agent.description && <Text style={styles.heroDesc}>{agent.description}</Text>}
+          {!!agent.description && <Text style={styles.heroDesc}>{agent.description}</Text>}
+        </SettingCard>
         {!archived && (
           <View style={styles.primary}>
             <ActionButton label={tr('agent_start_chat')} tone="primary" onPress={startChat} />
           </View>
         )}
 
-        <GroupLabel style={styles.group}>{tr('agent_overview')}</GroupLabel>
-        <SettingRow title={tr('common_name')} value={agent.name} onPress={() => setEditing('name')} chevron />
-        <SettingRow
-          title={tr('agent_duty')}
-          detail={agent.description || tr('agent_no_duty')}
-          onPress={() => setEditing('description')}
-          chevron
-        />
-        {isDefault ? (
+        <CardLabel>{tr('agent_overview')}</CardLabel>
+        <SettingCard>
           <SettingRow
-            title={tr('agent_default_model')}
-            detail={tr('agent_default_model_hint')}
-            value={globalModel}
-            onPress={() => navigation.navigate('Models')}
+            icon={faIdBadge}
+            title={tr('common_name')}
+            value={agent.name}
+            onPress={() => setEditing('name')}
             chevron
           />
-        ) : (
           <SettingRow
-            title={tr('agent_default_model')}
-            value={agentModelLabel(agent, globalModel)}
-            onPress={openPicker}
+            icon={faBriefcase}
+            title={tr('agent_duty')}
+            detail={agent.description || tr('agent_no_duty')}
+            onPress={() => setEditing('description')}
             chevron
           />
-        )}
-        <SettingRow
-          title={tr('agent_knowledge')}
-          value={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own') : tr('agent_knowledge_shared')}
-          detail={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own_desc') : tr('agent_knowledge_shared_desc')}
-          // The default Agent's knowledge directory is the shared library; only members can switch.
-          onPress={isDefault || knowledgeBusy ? undefined : () => setKnowledgeSheet(true)}
-          chevron={!isDefault}
-        />
-        <SettingRow
-          title={tr('agent_skills')}
-          value={agent.skills == null ? tr('agent_skills_all') : trf('agent_skills_count', {n: agent.skills.length})}
-          onPress={() => navigation.navigate('AgentSkills', {agentId: agent.id})}
-          chevron
-          last
-        />
+          {isDefault ? (
+            <SettingRow
+              icon={faMicrochip}
+              title={tr('agent_default_model')}
+              detail={tr('agent_default_model_hint')}
+              value={globalModel}
+              onPress={() => navigation.navigate('Models')}
+              chevron
+            />
+          ) : (
+            <SettingRow
+              icon={faMicrochip}
+              title={tr('agent_default_model')}
+              value={agentModelLabel(agent, globalModel)}
+              onPress={openPicker}
+              chevron
+            />
+          )}
+          <SettingRow
+            icon={faBook}
+            title={tr('agent_knowledge')}
+            value={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own') : tr('agent_knowledge_shared')}
+            detail={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own_desc') : tr('agent_knowledge_shared_desc')}
+            // The default Agent's knowledge directory is the shared library; only members can switch.
+            onPress={isDefault || knowledgeBusy ? undefined : () => setKnowledgeSheet(true)}
+            chevron={!isDefault}
+          />
+          <SettingRow
+            icon={faPuzzlePiece}
+            title={tr('agent_skills')}
+            value={agent.skills == null ? tr('agent_skills_all') : trf('agent_skills_count', {n: agent.skills.length})}
+            onPress={() => navigation.navigate('AgentSkills', {agentId: agent.id})}
+            chevron
+            last
+          />
+        </SettingCard>
 
-        <GroupLabel style={styles.group}>{tr('agent_core_files')}</GroupLabel>
-        {CORE_FILE_META.map((f, i) => (
-          <SettingRow
-            key={f.name}
-            title={f.label}
-            value={f.name}
-            mono
-            onPress={() => navigation.navigate('AgentFile', {agentId: agent.id, name: f.name})}
-            chevron
-            last={i === CORE_FILE_META.length - 1}
-          />
-        ))}
+        <CardLabel>{tr('agent_core_files')}</CardLabel>
+        <SettingCard>
+          {CORE_FILE_META.map((f, i) => (
+            <SettingRow
+              key={f.name}
+              icon={CORE_FILE_ICONS[f.name] ?? faFileLines}
+              title={f.label}
+              value={f.name}
+              mono
+              onPress={() => navigation.navigate('AgentFile', {agentId: agent.id, name: f.name})}
+              chevron
+              last={i === CORE_FILE_META.length - 1}
+            />
+          ))}
+        </SettingCard>
 
         {!isDefault && (
           <>
-            <GroupLabel style={styles.group}>{tr('agent_manage')}</GroupLabel>
-            {!archived && (
-              <SettingRow
-                title={tr('agent_make_default')}
-                detail={tr('agent_make_default_desc')}
-                onPress={() => setConfirmDefault(true)}
-                chevron
+            <CardLabel>{tr('agent_manage')}</CardLabel>
+            <SettingCard>
+              {!archived && (
+                <SettingRow
+                  icon={faStar}
+                  title={tr('agent_make_default')}
+                  detail={tr('agent_make_default_desc')}
+                  onPress={() => setConfirmDefault(true)}
+                  chevron
+                />
+              )}
+              <SwitchRow
+                icon={faPowerOff}
+                title={tr('agent_enabled')}
+                detail={archived ? tr('agent_archived_desc') : tr('agent_archive_desc')}
+                value={!archived}
+                onValueChange={v =>
+                  apply({enabled: v}, v ? tr('agent_restored') : tr('agent_archived')).catch(() => undefined)
+                }
+                last
               />
-            )}
-            <SwitchRow
-              title={tr('agent_enabled')}
-              detail={archived ? tr('agent_archived_desc') : tr('agent_archive_desc')}
-              value={!archived}
-              onValueChange={v => apply({enabled: v}, v ? tr('agent_restored') : tr('agent_archived')).catch(() => undefined)}
-              last
-            />
+            </SettingCard>
           </>
         )}
 
-        <GroupLabel style={styles.group}>{tr('agent_info')}</GroupLabel>
-        <SettingRow
-          title="ID"
-          value={agent.id}
-          mono
-          onPress={async () => showToast((await copyText(agent.id)) ? tr('agent_id_copied') : tr('agent_copy_failed'))}
-          last
-        />
+        <CardLabel>{tr('agent_info')}</CardLabel>
+        <SettingCard>
+          <SettingRow
+            icon={faHashtag}
+            title="ID"
+            value={agent.id}
+            mono
+            onPress={async () =>
+              showToast((await copyText(agent.id)) ? tr('agent_id_copied') : tr('agent_copy_failed'))
+            }
+            last
+          />
+        </SettingCard>
+
+        {!isDefault && (
+          <View style={styles.danger}>
+            <ActionButton label={tr('agent_delete_this')} tone="danger" onPress={() => setConfirmDelete(true)} />
+          </View>
+        )}
       </ScrollView>
 
       <FieldSheet
@@ -291,6 +407,35 @@ export function AgentDetailScreen({route, navigation}: Props) {
         }}
         onClose={() => setConfirmDefault(false)}
       />
+      <ConfirmSheet
+        visible={confirmDelete}
+        title={trf('agent_delete_title', {name: agent.name || agent.id})}
+        message={tr('agent_delete_message')}
+        confirmLabel={tr('common_delete')}
+        danger
+        onConfirm={async () => {
+          const wasCurrent = agent.id === currentId;
+          setDeleted(agent);
+          try {
+            await remove(agent.id);
+          } catch (e) {
+            setDeleted(null);
+            setConfirmDelete(false);
+            showToast(trf('common_delete_failed', {error: describeConnectError(e)}));
+            return;
+          }
+          setConfirmDelete(false);
+          // Its conversations were removed server-side.
+          useSessionStore.getState().refresh().catch(() => undefined);
+          if (wasCurrent) {
+            // The chat underneath belonged to it; start over with the default Agent.
+            navigation.popTo('Chat', {sessionId: newSessionId(), isNew: true});
+          } else {
+            navigation.goBack();
+          }
+        }}
+        onClose={() => setConfirmDelete(false)}
+      />
       <ChoiceSheet
         visible={knowledgeSheet}
         title={tr('agent_knowledge')}
@@ -319,12 +464,42 @@ export function AgentDetailScreen({route, navigation}: Props) {
 }
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
-  hero: {flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingTop: 10},
+  root: {flex: 1, backgroundColor: t.grouped},
+  body: {paddingTop: 8},
+  hero: {flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 14},
+  pressed: {opacity: 0.7},
+  avatarBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: t.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.accent,
+  },
+  avatarBusy: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: Math.round(AVATAR_SIZE * 0.3),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
   heroText: {flex: 1, minWidth: 0},
-  heroName: {fontSize: 20, fontWeight: '600', letterSpacing: -0.4, color: t.t1},
-  heroMeta: {fontSize: 13, color: t.t3, marginTop: 4},
-  heroDesc: {fontSize: 14, lineHeight: 22, color: t.t2, paddingHorizontal: 18, paddingTop: 14},
-  primary: {paddingHorizontal: 18, paddingTop: 18},
-  group: {marginTop: 28},
+  heroName: {fontSize: 17, fontWeight: '600', letterSpacing: -0.3, color: t.t1},
+  heroMeta: {fontSize: 13, color: t.t3, marginTop: 5},
+  heroDesc: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: t.t2,
+    marginHorizontal: 14,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: t.line1,
+  },
+  primary: {paddingHorizontal: 16, paddingTop: 14},
+  danger: {paddingHorizontal: 16, marginTop: 32},
 }));

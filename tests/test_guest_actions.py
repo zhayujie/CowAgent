@@ -29,7 +29,7 @@ def guest_env(tmp_path, monkeypatch):
     data.mkdir()
     monkeypatch.setenv("COW_DATA_DIR", str(data))
     # The instance's own /share pages stay off.
-    monkeypatch.setitem(config.conf(), "guest_share", {"enabled": False})
+    monkeypatch.setitem(config.conf(), "guest_share", {})
     monkeypatch.setitem(config.conf(), "web_password", "")
     from agent.guest import runtime
 

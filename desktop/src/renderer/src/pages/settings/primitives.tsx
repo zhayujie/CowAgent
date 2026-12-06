@@ -317,7 +317,9 @@ const MODAL_WIDTH = { md: 'max-w-md', lg: 'max-w-2xl', xl: 'max-w-4xl' } as cons
 
 export const Modal: React.FC<{
   open: boolean
-  title: string
+  // A string is the plain heading; a node replaces the whole heading (an icon,
+  // a back button) and takes the header's free width.
+  title: React.ReactNode
   onClose: () => void
   children: React.ReactNode
   footer?: React.ReactNode
@@ -348,7 +350,11 @@ export const Modal: React.FC<{
         className={`w-full ${MODAL_WIDTH[size]} rounded-card border border-default bg-elevated shadow-xl`}
       >
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-default">
-          <h3 className="font-semibold text-content flex-shrink-0">{title}</h3>
+          {typeof title === 'string' ? (
+            <h3 className="font-semibold text-content flex-shrink-0">{title}</h3>
+          ) : (
+            <div className="flex-1 min-w-0">{title}</div>
+          )}
           <div className="flex items-center gap-3 min-w-0">
             {headerRight}
             <button

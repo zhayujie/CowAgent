@@ -80,7 +80,7 @@ function switchFeishuMode(iid, mode) {
             <div class="flex flex-col items-center py-4">
                 <p class="text-sm text-slate-600 dark:text-slate-300 mb-3 text-center">${desc}</p>
                 <button onclick="startFeishuRegister('${scanStatusId}')"
-                    class="mt-2 px-6 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium
+                    class="mt-2 px-6 py-2.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium
                            cursor-pointer transition-colors duration-150">
                     <i class="fas fa-qrcode mr-2"></i>${t('feishu_scan_btn')}
                 </button>
@@ -92,8 +92,8 @@ function switchFeishuMode(iid, mode) {
         // An active instance card keys its fields by the instance id (so the
         // card's data-ch query and the save target line up); the Add panel keys
         // by the bare type since no instance exists yet.
-        const ch = (isActive && iid !== 'feishu')
-            ? channelInstancesView.find(c => c.instance_id === iid)
+        const ch = !isActive ? channelTypeForAdd('feishu')
+            : iid !== 'feishu' ? channelInstancesView.find(c => c.instance_id === iid)
             : channelsData.find(c => c.name === 'feishu');
         const fieldsHtml = buildChannelFieldsHtml(iid, ch ? ch.fields || [] : []);
         if (isActive) {
@@ -260,24 +260,9 @@ function connectFeishuAfterRegister(appId, appSecret) {
     })
     .then(r => r.json())
     .then(data => {
-        if (data.status === 'success') {
-            // Multi-Agent mode created a new feishu instance server-side; reload
-            // so its card appears. Legacy mode patches local state.
-            if (isMultiInstanceType('feishu') || data.instance_id) {
-                setTimeout(() => loadChannelsView(), 1500);
-                return;
-            }
-            const ch = channelsData.find(c => c.name === 'feishu');
-            if (ch) {
-                ch.active = true;
-                (ch.fields || []).forEach(f => {
-                    if (f.key === 'feishu_app_id') f.value = appId;
-                    if (f.key === 'feishu_app_secret') f.value = ChannelsHandler_maskSecret(appSecret);
-                });
-            }
-            setTimeout(() => renderActiveChannels(), 1500);
-        }
+        if (data.status !== 'success') throw new Error(data.message || t('channels_connect_error'));
+        onChannelConnected('feishu', 1500);
     })
-    .catch(() => {});
+    .catch(e => _wsToast(e.message || t('channels_connect_error')));
 }
 

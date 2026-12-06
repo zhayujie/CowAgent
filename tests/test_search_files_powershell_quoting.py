@@ -106,6 +106,55 @@ def test_ps_quote_doubles_apostrophes_and_wraps_once():
     assert _ps_quote("O" + Q + "Brien") == "'O" + Q + Q + "Brien'"
     assert _ps_quote("plain/path") == "'plain/path'"
     assert _ps_quote("") == "''"
+    for quote in ("\u2018", "\u2019", "\u201a", "\u201b"):
+        assert _ps_quote(f"a{quote}b") == f"'a{quote}{quote}b'"
+
+
+def test_pattern_with_here_string_terminator_cannot_inject_commands(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "notes.txt").write_text("harmless content\n", encoding="utf-8")
+    sentinel = tmp_path / "pwned.txt"
+    # Forward slashes keep the payload a valid Python regex (passes re.compile)
+    # while still being a valid Windows path for PowerShell's Set-Content.
+    payload = (
+        f"x\n'@ | Out-Null; Set-Content -LiteralPath '{sentinel.as_posix()}' -Value 'pwn'; "
+        "Write-Output ('PWN.txt' + [char]9 + '1:INJECTED'); "
+        "'z' | Select-String -Pattern @'"
+    )
+
+    result = _powershell_tool(tmp_path).execute({"pattern": payload, "path": str(root)})
+
+    assert not sentinel.exists(), "pattern broke out of PowerShell here-string and ran Set-Content"
+    assert result.status == "success"
+    assert result.result["matches"] == []
+    assert result.result["match_count"] == 0
+
+
+def test_root_glob_and_pattern_with_unicode_single_quotes_work_in_powershell_backend(tmp_path):
+    from agent.tools.search_files.search_files import _SearchOptions
+
+    root = tmp_path / "John\u2019s"
+    root.mkdir()
+    target = root / "it\u2019s.txt"
+    target.write_text("John\u2019s O'Brien note\n", encoding="utf-8")
+
+    # Call _backend_powershell directly so a parse failure cannot hide behind the
+    # Python fallback retry in execute().
+    opts = _SearchOptions(
+        pattern="John\u2019s O'Brien",
+        root=str(root),
+        file_glob="*\u2019s.txt",
+        output_mode="content",
+        ignore_case=False,
+        no_ignore=False,
+        max_results=50,
+        deadline=time.monotonic() + 30,
+    )
+    res = _powershell_tool(tmp_path)._backend_powershell(opts)
+
+    assert len(res.rows) == 1
+    assert res.rows[0]["file"] == "it\u2019s.txt"
 
 
 # ------------------------------------------- a failed run must not read as empty

@@ -5,7 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Optional
 
+from common import const
 
+
+MINIMAX_EFFORT_MODELS = {const.MINIMAX_M3_1_FLASH.lower(), const.MINIMAX_M4.lower()}
+MINIMAX_EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max"]
 DEEPSEEK_VALUES = ["low", "high", "xhigh", "max"]
 # Thinking-capable DeepSeek models: the V4 series plus the version-less V4.1
 # flagship (deepseek-flash), which takes the same reasoning_effort enum.
@@ -153,8 +157,11 @@ def get_reasoning_capability(provider_id: str, model_name: str = "") -> dict:
         if model.startswith(DASHSCOPE_MAX_ONLY_MODELS):
             return _capability(DASHSCOPE_MAX_ONLY_VALUES, default="max")
 
-    if base_pid == "minimax" and model == "minimax-m3.1-flash":
-        return _capability(["low", "medium", "high", "xhigh", "max"], default="max", thinking_only=True)
+    if base_pid == "minimax" and model in MINIMAX_EFFORT_MODELS:
+        capability = _capability(MINIMAX_EFFORT_VALUES, default="max", thinking_only=True)
+        if model == const.MINIMAX_M4.lower():
+            capability["inherit_global"] = False
+        return capability
 
     if base_pid == "moonshot" and model.startswith("kimi-k3"):
         return _capability(KIMI_K3_VALUES, default="max", thinking_only=True)

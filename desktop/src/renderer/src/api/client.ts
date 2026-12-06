@@ -7,8 +7,26 @@ import {
   type Instance,
 } from './instances'
 import type {
+  BoardApproval,
+  BoardTask,
+  BoardTaskDetail,
+  CalendarResponse,
+  InboxPage,
+  ReplyMode,
+  TaskCreateInput,
+  TaskListQuery,
+  TaskListResponse,
+  TaskModelGroup,
+  TaskSettings,
+  TaskSummary,
+  TaskTargetBot,
+  TaskTargetRef,
+} from '../taskTypes'
+import type {
   ConfigData,
   ChannelInfo,
+  ChannelAccessView,
+  Contact,
   ChannelAction,
   SkillInfo,
   SkillInstallMeta,
@@ -588,8 +606,11 @@ class ApiClient {
     return `${url}${sep}token=${encodeURIComponent(token)}`
   }
 
-  createSSEStream(requestId: string): EventSource {
-    return new EventSource(this.withToken(`${this.baseUrl}/stream?request_id=${requestId}`))
+  // `afterSeq` resumes a stream that is already running (a task's live round),
+  // skipping the events the caller has already rendered from history.
+  createSSEStream(requestId: string, afterSeq?: number): EventSource {
+    const after = afterSeq != null ? `&after_seq=${afterSeq}` : ''
+    return new EventSource(this.withToken(`${this.baseUrl}/stream?request_id=${requestId}${after}`))
   }
 
   async deleteMessage(opts: {
@@ -1064,10 +1085,6 @@ class ApiClient {
 
   listGuestShares(): Promise<GuestSharesOverview> {
     return this.shareRequest('')
-  }
-
-  setGuestSharesEnabled(enabled: boolean): Promise<{ feature: GuestFeature }> {
-    return this.shareRequest('', 'PUT', { enabled })
   }
 
   getGuestShare(slug: string): Promise<{ share: GuestShare }> {
@@ -1694,11 +1711,13 @@ class ApiClient {
   // Create a cross-channel task for a trusted recipient. The backend derives the
   // owning Agent from the recipient's channel instance and rejects any receiver
   // not already in the trusted directory, so the client only names the target.
+  // A console-only task (no channel_type / receiver) names the Agent that runs it.
   async createTask(payload: {
     name: string
     enabled: boolean
     schedule: TaskSchedule
     action: TaskAction
+    agent_id?: string
   }): Promise<{ status: string; task?: SchedulerTask; message?: string }> {
     return this.request('/api/scheduler/create', {
       method: 'POST',
@@ -1725,6 +1744,143 @@ class ApiClient {
     return data.recipients || []
   }
 
+  // Every schedule's slots over the days split by `bounds` (the local midnights,
+  // epoch seconds, ascending, 2 to 15 of them) and what became of each slot.
+  async getSchedulerCalendar(bounds: number[]): Promise<CalendarResponse> {
+    const qs = bounds.map((b) => Math.floor(b)).join(',')
+    return this.taskRequest<CalendarResponse>(`/api/scheduler/calendar?agent_id=&bounds=${qs}`)
+  }
+
+  // ---------------------------------------------------------
+  // Background tasks, approvals and the inbox
+  // ---------------------------------------------------------
+
+  // Like request(), but these endpoints answer a refusal with
+  // {status: 'error', message} and HTTP 200, so surface that message as the error.
+  private async taskRequest<T>(path: string, options?: RequestInit): Promise<T> {
+    const data = await this.request<{ status?: string; message?: string } & T>(path, options)
+    if (!data || data.status !== 'success') throw new Error(data?.message || 'request failed')
+    return data
+  }
+
+  private taskPost<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
+    // An explicit agent_id keeps the active Agent from being stamped onto a
+    // task-level action; the task id alone names what to act on.
+    return this.taskRequest<T>(path, { method: 'POST', body: JSON.stringify({ agent_id: '', ...body }) })
+  }
+
+  // Every Agent's tasks (an explicit empty agent_id), newest first.
+  async listBoardTasks(query: TaskListQuery = {}): Promise<TaskListResponse> {
+    const qs = new URLSearchParams({ agent_id: '' })
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '' && value !== null) qs.set(key, String(value))
+    }
+    return this.taskRequest<TaskListResponse>(`/api/tasks?${qs.toString()}`)
+  }
+
+  async createBoardTask(input: TaskCreateInput): Promise<BoardTask> {
+    const data = await this.taskRequest<{ task: BoardTask }>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ agent_id: '', ...input }),
+    })
+    return data.task
+  }
+
+  async getBoardTask(id: number): Promise<{ task: BoardTaskDetail; approvals: BoardApproval[] }> {
+    return this.taskRequest(`/api/tasks/${id}?agent_id=`)
+  }
+
+  async cancelBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/cancel`)
+  }
+
+  async retryBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/retry`)
+  }
+
+  async deleteBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/delete`)
+  }
+
+  async readBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/read`)
+  }
+
+  // A follow-up message: steers the running round, or queues / reopens the task.
+  async replyBoardTask(id: number, message: string): Promise<ReplyMode> {
+    const data = await this.taskPost<{ mode: ReplyMode }>(`/api/tasks/${id}/reply`, { message })
+    return data.mode
+  }
+
+  // Change where a task reports (null target is the console) or its approval points.
+  async updateBoardTask(
+    id: number,
+    updates: { target?: TaskTargetRef | null; checkpoints?: string[] }
+  ): Promise<BoardTask> {
+    const data = await this.taskPost<{ task: BoardTask }>(`/api/tasks/${id}/update`, updates)
+    return data.task
+  }
+
+  async getTaskTargets(): Promise<TaskTargetBot[]> {
+    const data = await this.taskRequest<{ bots: TaskTargetBot[] }>('/api/tasks/targets?agent_id=')
+    return data.bots || []
+  }
+
+  async getTaskModels(): Promise<TaskModelGroup[]> {
+    const data = await this.taskRequest<{ providers: TaskModelGroup[] }>('/api/tasks/models?agent_id=')
+    return data.providers || []
+  }
+
+  async getTaskSettings(): Promise<TaskSettings> {
+    const data = await this.taskRequest<{ settings: TaskSettings }>('/api/tasks/settings?agent_id=')
+    return data.settings
+  }
+
+  async saveTaskSettings(settings: Partial<TaskSettings>): Promise<TaskSettings> {
+    const data = await this.taskPost<{ settings: TaskSettings }>('/api/tasks/settings', settings)
+    return data.settings
+  }
+
+  // Counts plus what happened since `since`. With `wait`, the server holds the
+  // request (at most ~25s) until something changes from `etag`.
+  async getTaskSummary(opts: { since?: number; wait?: number; etag?: string } = {}): Promise<TaskSummary> {
+    const qs = new URLSearchParams({ agent_id: '' })
+    if (opts.since) qs.set('since', String(opts.since))
+    if (opts.wait) qs.set('wait', String(opts.wait))
+    if (opts.etag) qs.set('etag', opts.etag)
+    return this.taskRequest<TaskSummary>(`/api/tasks/summary?${qs.toString()}`)
+  }
+
+  async getTaskInbox(limit = 20, before = ''): Promise<InboxPage> {
+    const qs = new URLSearchParams({ agent_id: '', limit: String(limit) })
+    if (before) qs.set('before', before)
+    return this.taskRequest<InboxPage>(`/api/tasks/inbox?${qs.toString()}`)
+  }
+
+  async markTaskInboxRead(): Promise<void> {
+    await this.taskPost('/api/tasks/inbox')
+  }
+
+  async listApprovals(status = 'pending', limit = 50, before = ''): Promise<{ approvals: BoardApproval[]; cursor: string | null }> {
+    const qs = new URLSearchParams({ agent_id: '', status, limit: String(limit) })
+    if (before) qs.set('before', before)
+    return this.taskRequest(`/api/approvals?${qs.toString()}`)
+  }
+
+  async decideApproval(
+    id: number,
+    decision: 'approve' | 'reject',
+    opts: { note?: string; choice?: number } = {}
+  ): Promise<BoardApproval> {
+    // `choice` is the index of the option picked; a plain yes or no sends none.
+    const data = await this.taskPost<{ approval: BoardApproval }>(`/api/approvals/${id}/decide`, {
+      decision,
+      note: opts.note || '',
+      ...(opts.choice != null ? { choice: opts.choice } : {}),
+    })
+    return data.approval
+  }
+
   async setChannelProject(channel: string, instanceId: string, projectDir: string): Promise<ApiResult> {
     return this.request('/api/channels', {
       method: 'POST',
@@ -1747,6 +1903,50 @@ class ApiClient {
     return this.request('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ action: 'rename', channel, instance_id: instanceId, name }),
+    })
+  }
+
+  // Who may talk to one channel's bot. Every access_* action answers with the
+  // channel's refreshed access view; access_claim / access_claim_status answer
+  // with the claim code or its state instead.
+  async channelAccess<T = ChannelAccessView>(
+    action: 'access_get' | 'access_set_admin' | 'access_set_others' | 'access_claim' | 'access_claim_status',
+    channel: string,
+    instanceId: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<T & { status: string; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ action, channel, instance_id: instanceId, ...extra }),
+    })
+  }
+
+  async listContacts(
+    source: string,
+    query: string
+  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'contacts_list', source, query }),
+    })
+  }
+
+  // An empty name or avatar clears that override.
+  async setContactAlias(
+    contact: Pick<Contact, 'instance_id' | 'id' | 'kind'>,
+    name: string,
+    avatar: string
+  ): Promise<{ status: string; contact?: Contact; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'contacts_set_alias',
+        instance_id: contact.instance_id,
+        id: contact.id,
+        kind: contact.kind,
+        name,
+        avatar,
+      }),
     })
   }
 

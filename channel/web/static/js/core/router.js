@@ -28,10 +28,13 @@ const ROUTE_PATHS = {
     skills:    'skills',
     memory:    'memory',
     knowledge: 'knowledge',
-    channels:  'channels',
+    channels:  'integrations',
     tasks:     'scheduler',
     logs:      'logs',
 };
+
+// Paths a view used to live at, still opened so old bookmarks land.
+const ROUTE_ALIASES = { channels: 'channels' };
 
 // An artifact or link the user put in the menu is at /m/<item id>, served by
 // its own pattern in web_channel.py. The id travels as the view's "tab".
@@ -43,12 +46,14 @@ const ROUTE_ITEM_VIEWS = { custom: ROUTE_MENU_SEGMENT, task: 'task' };
 
 const ROUTE_VIEWS = {};
 for (const view in ROUTE_PATHS) ROUTE_VIEWS[ROUTE_PATHS[view]] = view;
+for (const path in ROUTE_ALIASES) ROUTE_VIEWS[path] = ROUTE_ALIASES[path];
 
 const ROUTE_TABS = {
-    config:    ['basic', 'models', 'integrations', 'devices'],
+    config:    ['basic', 'models', 'devices'],
     memory:    ['files', 'dreams'],
     tasks:     ['board', 'tasks', 'records'],
     knowledge: ['docs', 'graph'],
+    channels:  ['channels', 'users', 'settings'],
 };
 
 // The tab a view opens on when the route does not name one. It is left out of
@@ -59,7 +64,16 @@ const ROUTE_DEFAULT_TABS = {
     memory:    'files',
     tasks:     'tasks',
     knowledge: 'docs',
+    channels:  'channels',
 };
+
+// With background tasks on, the tasks view lands on the board, so that is the
+// tab a bare /scheduler names; the task list then needs /scheduler/tasks, or
+// Back from a task page would land on the board instead of the list.
+function routeDefaultTab(view) {
+    if (view === 'tasks' && typeof taskFeatureEnabled !== 'undefined' && taskFeatureEnabled) return 'board';
+    return ROUTE_DEFAULT_TABS[view];
+}
 
 // URL segment for a tab whose element id reads as an internal name. The path
 // should say what the UI says, and the "dreams" tab is labelled Self-Evolution
@@ -95,7 +109,7 @@ let _routeApplying = false;
 function _routePath(view, tab) {
     if (ROUTE_ITEM_VIEWS[view]) return '/' + ROUTE_ITEM_VIEWS[view] + '/' + encodeURIComponent(tab || '');
     const path = ROUTE_PATHS[view] || '';
-    if (!path || !tab || tab === ROUTE_DEFAULT_TABS[view]) return '/' + path;
+    if (!path || !tab || tab === routeDefaultTab(view)) return '/' + path;
     return '/' + path + '/' + _tabPath(view, tab);
 }
 
@@ -108,6 +122,8 @@ function _routeParse(pathname) {
         if (itemView === 'task' && !/^\d+$/.test(id)) break;
         return { view: itemView, tab: id };
     }
+    // The address settings moved from a Settings tab to Integrations.
+    if (parts[0] === ROUTE_PATHS.config && parts[1] === 'integrations') return { view: 'channels', tab: 'settings' };
     const view = ROUTE_VIEWS[parts[0] || ''];
     // An unknown path -- a stale bookmark, a hand-edited URL -- falls back to
     // chat rather than leaving the console on whatever happens to be on screen.
@@ -132,6 +148,7 @@ function _routeApplyTab(view, tab) {
     else if (view === 'memory') switchMemoryTab(tab);
     else if (view === 'tasks') switchTasksTab(tab);
     else if (view === 'knowledge') switchKnowledgeTab(tab);
+    else if (view === 'channels') setChannelsTab(tab);
     else if (ROUTE_ITEM_VIEWS[view]) navigateTo(view, tab);
 }
 
@@ -173,7 +190,7 @@ function routeApply() {
         // "leave the tab alone". Back out of /tasks/records lands on /tasks,
         // which has to put the tasks tab up again -- otherwise the page would
         // keep showing records and the settle below would undo the Back.
-        const wanted = parsed.tab || ROUTE_DEFAULT_TABS[parsed.view] || '';
+        const wanted = parsed.tab || routeDefaultTab(parsed.view) || '';
         if (wanted && wanted !== routeTab) {
             _routeApplying = true;
             try { _routeApplyTab(parsed.view, wanted); }

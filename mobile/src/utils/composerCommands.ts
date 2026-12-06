@@ -37,6 +37,12 @@ export function matchSlash(text: string) {
   return hits.length === 1 && hits[0].cmd === text ? [] : hits;
 }
 
+/** A steer button can submit plain guidance or an explicit /steer with an argument. */
+export function canSteerDraft(text: string): boolean {
+  const draft = text.trim();
+  return draft.startsWith('/') ? /^\/steer\s+\S/i.test(draft) : draft.length > 0;
+}
+
 /** An `@` at the start or after whitespace, followed by what has been typed of the name so far. */
 export function matchMention(text: string, cursor: number): {start: number; query: string} | null {
   const before = text.slice(0, cursor);

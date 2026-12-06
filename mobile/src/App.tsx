@@ -24,6 +24,7 @@ import {useScheduledDeliveries} from './scheduler/deliveries';
 import {listenForShares} from './share/incoming';
 import {useTaskReminders} from './scheduler/reminders';
 import {useServerStore} from './store/serverStore';
+import {useTaskInboxWatch} from './store/taskInboxStore';
 import {paintNavigationBar, routeBackground} from './theme/systemBars';
 import {usePrefsStore, useTheme} from './theme/theme';
 
@@ -96,10 +97,14 @@ export default function App() {
   );
 }
 
-/** Scheduled deliveries shown as they land, and reminders handed to the system for when the app is away. */
+/**
+ * Scheduled deliveries shown as they land, reminders handed to the system for when the app is
+ * away, and what background tasks wait on or finished.
+ */
 function SchedulerWatch() {
   useScheduledDeliveries();
   useTaskReminders();
+  useTaskInboxWatch();
   return null;
 }
 

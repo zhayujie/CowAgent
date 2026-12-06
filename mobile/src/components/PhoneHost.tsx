@@ -43,6 +43,7 @@ const ACTION_LABEL: Record<string, MessageKey> = {
   calendar_list: 'phone_ask_calendar_list',
   calendar_create: 'phone_ask_calendar_create',
   contacts: 'phone_ask_contacts',
+  health: 'phone_ask_health',
 };
 
 /** Runs the phone tools for the agent and asks the user what they need asked. */

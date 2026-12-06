@@ -442,13 +442,22 @@ class DiscordChannel(ChatChannel):
     def send(self, reply: Reply, context: Context):
         """Called from cow's sync main thread; marshal the coroutine onto the loop thread."""
         if self._loop is None or self._client is None:
-            logger.warning("[Discord] client not ready, drop reply")
-            return
+            # Raise rather than return: a scheduled push routes through this same
+            # send(), and the scheduler treats a silent return as "delivered" and
+            # deletes a one-time task.
+            raise RuntimeError("[Discord] client not ready, cannot send")
 
         channel_id = context.get("discord_channel_id")
         if channel_id is None:
-            logger.warning("[Discord] no discord_channel_id in context, drop reply")
-            return
+            # A scheduled push has no inbound event, so it only carries
+            # `receiver` -- see `agent/task/origin.delivery_context`. Our own
+            # inbound handler records the same id there as a string.
+            receiver = str(context.get("receiver") or "").strip()
+            channel_id = int(receiver) if receiver.isdigit() else None
+        if channel_id is None:
+            raise RuntimeError(
+                "[Discord] no channel to send to: discord_channel_id/receiver both empty"
+            )
 
         progress = {"sent": False}
         downloaded = None

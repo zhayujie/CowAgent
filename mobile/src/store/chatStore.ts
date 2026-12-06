@@ -275,7 +275,7 @@ function handoffOf(
  * inside the delegating Agent's turn, but live it read as the teammate answering
  * in a bubble of its own; replay it the same way.
  */
-function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessage[] {
+export function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessage[] {
   const id = `h-${m._seq ?? index}-${m.created_at}`;
   if (m.role === 'user') {
     const {text, attachments} = splitAttachments(m.content ?? '');

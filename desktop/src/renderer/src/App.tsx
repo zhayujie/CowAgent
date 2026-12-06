@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react'
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { History, FolderTree, Layers } from 'lucide-react'
 import NavRail from './layout/NavRail'
 import SessionList from './layout/SessionList'
@@ -10,6 +10,8 @@ import { useBackend } from './hooks/useBackend'
 import { usePlatform } from './hooks/usePlatform'
 import { usePushPoll } from './hooks/usePushPoll'
 import { useSchedulerNotifyPoll } from './hooks/useSchedulerNotifyPoll'
+import { useTaskSummaryPoll } from './hooks/useTaskSummaryPoll'
+import InboxButton from './components/inbox/InboxButton'
 import { useUIStore } from './store/uiStore'
 import { useSessionStore } from './store/sessionStore'
 import { useWorkspaceStore } from './store/workspaceStore'
@@ -31,8 +33,9 @@ import SettingsPage from './pages/SettingsPage'
 import KnowledgePage from './pages/KnowledgePage'
 import SkillsPage from './pages/SkillsPage'
 import MemoryPage from './pages/MemoryPage'
-import ChannelsPage from './pages/ChannelsPage'
+import IntegrationsPage from './pages/IntegrationsPage'
 import TasksPage from './pages/TasksPage'
+import TaskDetailPage from './pages/tasks/TaskDetailPage'
 import LogsPage from './pages/LogsPage'
 import AgentsPage from './pages/AgentsPage'
 import ArtifactsPage from './pages/ArtifactsPage'
@@ -50,6 +53,17 @@ const App: React.FC = () => {
   const { sessionsCollapsed, toggleSessions, navCollapsed } = useUIStore()
   const toggleWorkspace = useWorkspaceStore((s) => s.togglePanel)
   const workspaceOpen = useWorkspaceStore((s) => s.open)
+  // A task page has no workspace of its own; the panel shows there only for a
+  // file previewed from that page, not for whatever the chat left open.
+  const isTaskDetail = location.pathname.startsWith('/task/')
+  const [taskPreview, setTaskPreview] = useState(false)
+  useEffect(() => {
+    setTaskPreview(false)
+    if (!isTaskDetail) return
+    return useWorkspaceStore.subscribe((s, prev) => {
+      if (s.current && s.current !== prev.current) setTaskPreview(true)
+    })
+  }, [isTaskDetail, location.pathname])
   const onboardingOpen = useOnboardingStore((s) => s.open)
   const maybeOpenOnboarding = useOnboardingStore((s) => s.maybeOpen)
   const [, forceUpdate] = useState(0)
@@ -231,12 +245,22 @@ const App: React.FC = () => {
   // Independently watch the global runs ledger so a scheduled task firing into a
   // non-active session still notifies (usePushPoll only sees the open session).
   useSchedulerNotifyPoll(ready && authState === 'ok')
+  // Background tasks: approvals waiting and results not yet read, for the inbox.
+  useTaskSummaryPoll(ready && authState === 'ok')
 
   // A clicked OS notification asks us to open its session.
   useEffect(() => {
     const off = window.electronAPI?.onOpenSession?.((sessionId) => {
       useSessionStore.getState().setActive(sessionId)
       navigate('/')
+    })
+    return off
+  }, [navigate])
+
+  useEffect(() => {
+    const off = window.electronAPI?.onOpenRoute?.(async (route) => {
+      if (!route.startsWith('/') || !(await guardDocEditors())) return
+      navigate(route)
     })
     return off
   }, [navigate])
@@ -354,6 +378,7 @@ const App: React.FC = () => {
               <CustomPageActions />
             </div>
           )}
+          {!showProductGate && <InboxButton buttonClass={titlebarButton} />}
           {(isChat || isArtifacts) && !showProductGate && (
             <button onClick={toggleArtifacts} title={t('menu_artifacts')} className={titlebarButton(isArtifacts)}>
               <Layers size={16} />
@@ -384,9 +409,11 @@ const App: React.FC = () => {
             <Route path="/knowledge" element={<KnowledgePage baseUrl={baseUrl} />} />
             <Route path="/memory" element={<MemoryPage baseUrl={baseUrl} />} />
             <Route path="/skills" element={<SkillsPage baseUrl={baseUrl} />} />
-            <Route path="/channels" element={<ChannelsPage baseUrl={baseUrl} />} />
+            <Route path="/integrations" element={<IntegrationsPage baseUrl={baseUrl} />} />
+            <Route path="/channels" element={<Navigate to="/integrations" replace />} />
             <Route path="/agents" element={<AgentsPage baseUrl={baseUrl} />} />
             <Route path="/tasks" element={<TasksPage baseUrl={baseUrl} />} />
+            <Route path="/task/:id" element={<TaskDetailPage baseUrl={baseUrl} />} />
             <Route path="/settings" element={<SettingsPage baseUrl={baseUrl} onLangChange={handleLangChange} />} />
             {/* Legacy /models route now lives as a tab inside settings */}
             <Route path="/models" element={<SettingsPage baseUrl={baseUrl} onLangChange={handleLangChange} />} />
@@ -398,7 +425,7 @@ const App: React.FC = () => {
           </Routes>
           )}
           </div>
-          {isChat && !showProductGate && <WorkspacePanel />}
+          {(isChat || (isTaskDetail && taskPreview)) && !showProductGate && <WorkspacePanel />}
         </div>
       </div>
     </div>

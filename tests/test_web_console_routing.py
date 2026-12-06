@@ -42,6 +42,13 @@ def _route_paths():
     return dict(re.findall(r"(\w+):\s*'([^']*)'", block.group(1)))
 
 
+def _route_aliases():
+    """Retired path segment -> the view it still resolves to."""
+    block = re.search(r"const ROUTE_ALIASES = \{(.*?)\};", _js("core/router.js"), re.S)
+    assert block, "ROUTE_ALIASES is no longer where the tests can read it"
+    return dict(re.findall(r"(\w+):\s*'([^']*)'", block.group(1)))
+
+
 def _route_default_tabs():
     """view id -> the tab it opens on, which is left out of the path."""
     block = re.search(r"const ROUTE_DEFAULT_TABS = \{(.*?)\n\};",
@@ -81,6 +88,7 @@ def test_every_routable_tab_switch_reports_itself_to_the_router():
         "memory": "views/memory.js",
         "tasks": "views/tasks.js",
         "knowledge": "views/knowledge.js",
+        "channels": "views/channels.js",
     }
     for view, rel_path in sources.items():
         assert view in _route_tabs(), view
@@ -167,6 +175,8 @@ def test_the_backend_serves_every_path_the_router_hands_out():
     served = set(served.group(1).split("|"))
 
     handed_out = {path for path in _route_paths().values() if path}
+    # Retired paths stay served so old bookmarks still resolve.
+    handed_out |= set(_route_aliases())
     assert handed_out == served, (sorted(handed_out), sorted(served))
 
 

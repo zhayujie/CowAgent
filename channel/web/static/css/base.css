@@ -125,7 +125,9 @@
     display: none;
 }
 /* Float-portal elements render their tooltip via the body-level node, so
-   suppress the clipped ::after variant to avoid a double tooltip. */
+   suppress the clipped ::after variant to avoid a double tooltip. The hidden
+   nowrap ::after of a long tip would also widen a scrolling container. */
+[data-tip-key]::after,
 [data-tip-float]::after,
 [data-tip-float]::before {
     display: none !important;

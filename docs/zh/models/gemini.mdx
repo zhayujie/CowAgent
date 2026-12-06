@@ -44,6 +44,23 @@ Gemini 全系列模型均原生支持视觉，配置 `gemini_api_key` 后 Agent 
 }
 ```
 
+## 向量嵌入
+
+记忆的向量检索可以通过 Google 的 OpenAI 兼容接口使用 Gemini 的嵌入模型。`gemini` 嵌入厂商只是把接口地址与模型名预置好，因此只需要填写密钥：
+
+```json
+{
+  "embedding_provider": "gemini",
+  "gemini_api_key": "YOUR_API_KEY"
+}
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `embedding_provider` | `gemini` |
+| `embedding_model` | 可选，默认 `gemini-embedding-2`，也支持 `gemini-embedding-001` |
+| `embedding_dimensions` | 可选，默认 `1024`；返回向量会在客户端截断到该维度并重新归一化 |
+
 ## 图像生成
 
 ```json

@@ -21,9 +21,11 @@ import os
 import socket
 from typing import Dict, Any, Optional
 from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.browser.browser_service import BrowserService
+from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from common.log import logger
 from common.utils import is_cloud_deployment, memory_headroom_mb
 
@@ -152,6 +154,19 @@ class BrowserTool(BaseTool):
         ``allow_private_targets: true`` under ``tools.browser`` in config.json.
         """
         return bool(self.config.get("allow_private_targets", False))
+
+    @staticmethod
+    def _is_credential_file_url(url: str) -> bool:
+        """Whether a file:// URL opens a credential file, which the other file
+        tools refuse as well. Other local files stay viewable."""
+        parsed = urlparse(url)
+        if parsed.scheme.lower() != "file":
+            return False
+        try:
+            path = url2pathname(parsed.path)
+            return is_credential_path(os.path.abspath(os.path.expanduser(path)))
+        except Exception:
+            return True
 
     @staticmethod
     def _validate_url_safe(url: str) -> None:
@@ -324,6 +339,8 @@ class BrowserTool(BaseTool):
                 self._validate_url_safe(url)
             except ValueError as e:
                 return ToolResult.fail(f"Error: {e}")
+        if self._is_credential_file_url(url):
+            return ToolResult.fail(DENIED_MESSAGE)
         timeout = args.get("timeout", 30000)
         service = self._get_service()
         result = service.navigate(url, timeout=timeout)

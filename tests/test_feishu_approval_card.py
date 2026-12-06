@@ -36,8 +36,9 @@ def test_pending_card_buttons_carry_the_action():
 def test_parse_reads_value_then_name():
     by_value = {"value": {"cowagent": "approval", "action": "reject", "approval_id": 7},
                 "form_value": {"note": " later "}}
-    assert card.parse_action(by_value) == ("reject", 7, "later")
-    assert card.parse_action({"name": "cow_approval_approve_9"}) == ("approve", 9, "")
+    assert card.parse_action(by_value) == ("reject", 7, "later", None)
+    assert card.parse_action({"name": "cow_approval_approve_9"}) == ("approve", 9, "", None)
+    assert card.parse_action({"name": "cow_approval_approve_9_2"}) == ("approve", 9, "", 2)
     assert card.parse_action({"name": "cow_approval_always_9"}) is None
     assert card.parse_action({"value": {"cowagent": "scheduler", "action": "delete"}}) is None
     assert card.parse_action({"name": "something_else"}) is None
@@ -70,3 +71,16 @@ def test_click_settles_and_replaces_the_card(store):
 
     again = card.handle_action(("approve", appr["id"], ""), {"oc_1"}, "feishu")
     assert again["toast"]["type"] == "info" and "card" in again
+
+
+def test_options_become_buttons_and_the_click_picks_one(store):
+    appr = store.create_approval(0, "PR #7?", session_id="s", options=["Merge", "Comment"],
+                                 note_hint="Wording?",
+                                 origin={"channel_type": "feishu", "receiver": "oc_1"})
+    built = json.dumps(card.build_pending_card(appr, None, "oc_1"), ensure_ascii=False)
+    assert "Merge" in built and "Comment" in built and "Wording?" in built
+    assert f"cow_approval_approve_{appr['id']}_1" in built
+    with patch("agent.task.approval._resume"):
+        response = card.handle_action(("approve", appr["id"], "", 1), {"oc_1"}, "feishu")
+    assert response["toast"]["type"] == "success"
+    assert store.get_approval(appr["id"])["choice"] == "Comment"

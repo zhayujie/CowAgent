@@ -36,7 +36,7 @@ const CONFIRM: Record<Action, {title: MessageKey; message: MessageKey; ok: Messa
 const mask = (key: string) => (key ? `${key.slice(0, 7)}********${key.slice(-4)}` : '');
 
 const docsUrl = () =>
-  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/extensions/chat-api`;
+  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/channels/chat-api`;
 
 /** Same snippets as the console's chat API card. */
 function example(lang: Lang, base: string, key: string): string {

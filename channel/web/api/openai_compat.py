@@ -59,6 +59,7 @@ _SESSION_LOCKS: "weakref.WeakValueDictionary[tuple, _SessionLock]" = (
 _SESSION_LOCKS_GUARD = threading.Lock()
 _STREAM_END = object()
 _STREAM_ERROR = object()
+_STREAM_LENGTH = object()
 _FIRST_EVENT_TIMEOUT_SECONDS = 30
 # Budget for each later stream event, matching the web SSE stream. Without it
 # a stalled run parks the consumer forever and keeps the session lock.
@@ -242,7 +243,11 @@ def _request_values(payload: dict, completion_id: str) -> dict:
             for role, text in turns[:last_user]
         ]
 
-    stream = payload.get("stream", False)
+    # A caller whose body is fixed (a workflow node, a wrapped SDK) cannot add
+    # `stream` to it, so the operator picks the default. An explicit value in
+    # the request always wins.
+    default_stream = bool(conf().get("external_api_default_stream", False))
+    stream = payload.get("stream", default_stream)
     if not isinstance(stream, bool):
         raise OpenAIAPIError(400, "'stream' must be a boolean.", "invalid_request")
     stream_options = payload.get("stream_options")
@@ -470,7 +475,9 @@ def _stream_completion(
 
     def send_chunk(chunk: dict) -> None:
         chunk_type = chunk.get("chunk_type")
-        if chunk_type == "content" and chunk.get("delta"):
+        if chunk_type == "finish_reason" and chunk.get("finish_reason") == "length":
+            publish(_STREAM_LENGTH)
+        elif chunk_type == "content" and chunk.get("delta"):
             publish(
                 _base_chunk(completion_id, created, model, {"content": chunk["delta"]})
             )
@@ -556,6 +563,8 @@ def _stream_completion(
                             },
                         )
                     )
+                elif item is _STREAM_LENGTH:
+                    finish_reason = "length"
                 else:
                     yield _sse_frame(item)
                 try:
@@ -624,13 +633,17 @@ def _non_stream_completion(
     reasoning = []
     tool_trace = []
     tool_events = _ToolEvents()
+    finish_reason = "stop"
 
     def send_chunk(chunk: dict) -> None:
+        nonlocal finish_reason
         chunk_type = chunk.get("chunk_type")
         if chunk_type == "content":
             content.append(chunk.get("delta") or "")
         elif chunk_type == "reasoning":
             reasoning.append(chunk.get("delta") or "")
+        elif chunk_type == "finish_reason" and chunk.get("finish_reason") == "length":
+            finish_reason = "length"
         else:
             # A finished call carries its arguments, so the start adds nothing here.
             tool_trace.extend(
@@ -676,7 +689,7 @@ def _non_stream_completion(
             {
                 "index": 0,
                 "message": message,
-                "finish_reason": "stop",
+                "finish_reason": finish_reason,
             }
         ],
     }
@@ -716,6 +729,23 @@ def handle_chat_completions(
     if values["stream"]:
         return _stream_completion(run_chat, values, agent_id, completion_id, created)
     return _non_stream_completion(run_chat, values, agent_id, completion_id, created)
+
+
+def _ignored_tools_warning(payload: dict) -> str:
+    """The warning to send back when a caller supplies `tools`.
+
+    The Agent runs the turn with its own tools, so a caller's `tools` never
+    reach the model. Answering with plain text and no signal at all makes that
+    look like "this model cannot call tools", so the reason travels with the
+    response instead.
+    """
+    tools = payload.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return ""
+    return (
+        "This endpoint runs the Agent with its own tools, so the 'tools' in the "
+        "request were ignored. See the Chat API docs for supported parameters."
+    )
 
 
 def handle_list_models(authorization: str, external_api_token: str) -> dict:
@@ -775,6 +805,7 @@ _CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Expose-Headers": "X-CowAgent-Warning",
 }
 
 
@@ -829,6 +860,10 @@ class OpenAIChatCompletionsHandler(_OpenAIHandler):
             _raise_http_error(error)
 
         _cors()
+        ignored_tools = _ignored_tools_warning(payload)
+        if ignored_tools:
+            logger.info(f"[ChatAPI] {ignored_tools}")
+            web.header("X-CowAgent-Warning", ignored_tools)
         if isinstance(result, dict):
             web.header("Content-Type", "application/json; charset=utf-8")
             return json.dumps(result, ensure_ascii=False)

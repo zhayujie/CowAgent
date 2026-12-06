@@ -33,7 +33,7 @@ def guest_env(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
     monkeypatch.setenv("COW_DATA_DIR", str(data))
-    monkeypatch.setitem(config.conf(), "guest_share", {"enabled": True})
+    monkeypatch.setitem(config.conf(), "guest_share", {})
     monkeypatch.setitem(config.conf(), "web_password", "owner-secret-pass")
     from agent.guest import runtime
     from channel.web.core import guest_pages
@@ -98,13 +98,18 @@ def _visitor(app, share_token):
 # --- feature gate ------------------------------------------------------------
 
 
-def test_visitor_pages_are_404_while_the_feature_is_off(guest_env, monkeypatch):
+def test_pages_hidden_by_the_old_instance_switch_stay_paused_until_resumed(guest_env, monkeypatch):
     app = _app()
-    share = _create_confirmed(app, _owner_cookie(app))
-    assert app.request(f"/share/{share['share_token']}").status.startswith("200")
+    cookie = _owner_cookie(app)
+    share = _create_confirmed(app, cookie)
     monkeypatch.setitem(config.conf(), "guest_share", {"enabled": False})
-    assert app.request(f"/share/{share['share_token']}").status.startswith("404")
-    assert _session(app, share["share_token"]).status.startswith("404")
+
+    assert _session(app, share["share_token"]).status.startswith("403")
+    assert store.get_entry("demo")["disabled"] is True
+    assert "enabled" not in config.conf()["guest_share"]
+
+    _post(app, "/api/guest-shares/demo/enable", {}, {"Cookie": cookie})
+    assert _session(app, share["share_token"]).status.startswith("200")
 
 
 def test_visitor_pages_are_404_without_a_console_password(guest_env, monkeypatch):
@@ -130,25 +135,24 @@ def test_behind_an_auth_proxy_pages_need_a_public_address_not_a_password(guest_e
     assert app.request(f"/share/{share['share_token']}").status.startswith("200")
 
 
-def test_only_the_owner_switches_the_feature_and_it_persists(guest_env):
+def test_the_old_switch_from_older_clients_pauses_every_page(guest_env):
     app = _app()
     cookie = _owner_cookie(app)
     share = _create_confirmed(app, cookie)
     put = {"Content-Type": "application/json"}
     denied = app.request("/api/guest-shares", method="PUT", headers=put, data=json.dumps({"enabled": False}))
     assert denied.status.startswith("401")
-    assert config.conf()["guest_share"]["enabled"] is True
+    assert store.get_entry("demo")["disabled"] is False
 
     res = app.request("/api/guest-shares", method="PUT", headers=dict(put, Cookie=cookie),
                       data=json.dumps({"enabled": False}))
-    assert json.loads(res.data)["feature"]["enabled"] is False
-    assert app.request(f"/share/{share['share_token']}").status.startswith("404")
-    with open(os.path.join(config.get_data_root(), "config.json"), encoding="utf-8") as f:
-        assert json.load(f)["guest_share"]["enabled"] is False
+    assert json.loads(res.data)["feature"]["enabled"] is True
+    assert _session(app, share["share_token"]).status.startswith("403")
 
+    # Turning it back on does not resume pages one by one paused elsewhere.
     app.request("/api/guest-shares", method="PUT", headers=dict(put, Cookie=cookie),
                 data=json.dumps({"enabled": True}))
-    assert app.request(f"/share/{share['share_token']}").status.startswith("200")
+    assert _session(app, share["share_token"]).status.startswith("403")
 
 
 def test_an_unknown_token_is_404(guest_env):
@@ -1165,11 +1169,19 @@ def test_a_turn_runs_without_the_web_pages(guest_env, monkeypatch):
 
     upload = service.save_upload(state, "im-chat-1", "../../a b.png", b"x")
     assert upload == "/work/uploads/a b.png"
-    events = []
-    result = service.run_turn(state, "im-user-1", "im-chat-1", "write notes", [upload], on_event=events.append)
+    events, agent_events = [], []
+    result = service.run_turn(state, "im-user-1", "im-chat-1", "write notes", [upload], on_event=events.append,
+                              on_agent_event=agent_events.append)
     assert result.status == "done" and not result.failed and result.content == "Sent."
     assert [f["path"] for f in result.files] == ["/work/notes.md"]
     assert [e for e in events if e["type"] == "file"][0].get("url") is None
+    # A channel's typing card gets Agent events, minus files, in their virtual form.
+    kinds = [e["type"] for e in agent_events]
+    assert kinds[0] == "agent_start" and kinds[-1] == "agent_end"
+    assert {"message_update", "tool_execution_start", "tool_execution_end"} <= set(kinds)
+    assert "file_to_send" not in kinds and "reasoning_update" not in kinds
+    assert agent_events[-1]["data"]["final_response"] == "Sent."
+    assert service.guard_for(state, "im-chat-1").work_dir not in json.dumps(agent_events, default=str)
     with open(service.local_file(state, "im-chat-1", "/work/notes.md")) as f:
         assert f.read() == "hi"
     assert service.local_file(state, "im-chat-1", "/work/../../guest.db") is None
@@ -1182,6 +1194,41 @@ def test_a_turn_runs_without_the_web_pages(guest_env, monkeypatch):
         with pytest.raises(GuestError) as err:
             service.run_turn(state, visitor, sid, "hi")
         assert err.value.code == 400
+
+
+def test_a_channel_sandbox_runs_without_a_guest_page(guest_env, monkeypatch):
+    """A channel limiting everyone else: only the tools and daily count it
+    set, its own conversations, and nothing among the guest pages."""
+    import time
+
+    import bridge.agent_bridge as agent_bridge
+    from agent.guest import contacts
+    from agent.guest.profile import list_slugs
+    from agent.guest.runtime import GuestError, get_service
+
+    model = _ScriptedModel([("text", "One."), ("text", "Two.")])
+    monkeypatch.setattr(agent_bridge, "AgentLLMModel", lambda *a, **k: model)
+    monkeypatch.setattr(contacts, "_policies", None)
+    store.set_contact_role("feishu", "feishu", "boss", contacts.ADMIN)
+    contacts.set_others("feishu", contacts.GUEST, {"tools": ["time"], "daily_messages": 1})
+    state = contacts.channel_guest_state("feishu")
+    service = get_service()
+
+    result = service.run_turn(state, "im-user-1", "im-chat-1", "hello")
+    assert result.content == "One."
+    session = service._sessions[(state.slug, "im-chat-1")]
+    assert [t.name for t in session.agent.tools] == ["time"]
+    with pytest.raises(GuestError) as err:
+        service.run_turn(state, "im-user-1", "im-chat-1", "again")
+    assert err.value.reason == "visitor_quota"
+    assert service.run_turn(state, "im-user-2", "im-chat-2", "hi").content == "Two."
+    assert store.questions_today("@feishu", "im-user-1") == 1
+
+    # An idle conversation's files are kept for the session lifetime, not wiped.
+    service._sessions.clear()
+    service._sweep_work_dirs(time.time())
+    assert os.path.isdir(os.path.join(store.sessions_dir("@feishu"), "im-chat-1"))
+    assert list_slugs() == []
 
 
 # --- files and network -------------------------------------------------------

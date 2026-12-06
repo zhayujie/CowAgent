@@ -3,6 +3,7 @@ package ai.cowagent.app
 import ai.cowagent.app.files.CowCertPackage
 import ai.cowagent.app.files.CowDownloadsPackage
 import ai.cowagent.app.files.CowTls
+import ai.cowagent.app.health.CowHealthPackage
 import ai.cowagent.app.kernel.CowKernelPackage
 import ai.cowagent.app.scan.CowQrScannerPackage
 import android.app.Application
@@ -25,6 +26,7 @@ class MainApplication : Application(), ReactApplication {
           add(CowQrScannerPackage())
           add(CowSystemBarsPackage())
           add(CowDevicePackage())
+          add(CowHealthPackage())
         },
     )
   }

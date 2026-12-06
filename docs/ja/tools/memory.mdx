@@ -18,6 +18,10 @@ description: "memory_search と memory_get は、キーワードとベクトル�
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `query` | string | はい | 検索クエリ |
+| `max_results` | integer | いいえ | 返す結果の最大数、デフォルトは `10` |
+| `min_score` | number | いいえ | 最小関連度スコア（0-1）、デフォルトは `0.1` |
+| `date_from` | string | いいえ | `YYYY-MM-DD`。この日付以降の日次メモリファイルのみ検索します。`MEMORY.md` とナレッジページは対象外です |
+| `date_to` | string | いいえ | `YYYY-MM-DD`。この日付以前の日次メモリファイルのみ検索します。範囲内に日次メモリがない場合は全期間の結果を返します |
 
 ## memory_get
 
@@ -26,8 +30,8 @@ description: "memory_search と memory_get は、キーワードとベクトル�
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `path` | string | はい | ファイルの相対パス（例：`MEMORY.md`、`memory/2026-01-01.md`、`knowledge/concepts/rag.md`） |
-| `start_line` | integer | いいえ | 開始行番号 |
-| `end_line` | integer | いいえ | 終了行番号 |
+| `start_line` | integer | いいえ | 開始行番号、デフォルトは `1` |
+| `num_lines` | integer | いいえ | 読み取る行数。省略するとファイルの末尾まで読み取ります |
 
 ## 仕組み
 

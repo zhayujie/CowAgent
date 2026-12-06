@@ -374,3 +374,14 @@ def test_a_forward_clock_jump_does_not_end_the_event_stream(monkeypatch):
     _, events = _events(WebChannel.stream_response(channel, "req"))
 
     assert [item["type"] for item in events] == ["done", "stream_end"]
+
+
+def test_done_replays_truncation_as_metadata():
+    channel, context = _send_channel()
+    context["output_truncated"] = True
+    WebChannel.send(channel, Reply(ReplyType.TEXT, "partial reply"), context)
+
+    _, events = _events(WebChannel.stream_response(channel, "req"))
+    assert [event["type"] for event in events] == ["done", "stream_end"]
+    assert events[0]["content"] == "partial reply"
+    assert events[0]["output_truncated"] is True
