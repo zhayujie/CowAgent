@@ -16,5 +16,26 @@
                 </button>
                 <div id="new-chat-menu" class="new-chat-menu hidden"></div>
             </div>
+            <div class="session-search-wrap">
+                <i class="fas fa-search session-search-icon"></i>
+                <input id="session-search" class="session-search" type="search" autocomplete="off"
+                       oninput="onSessionSearchInput(this.value)"
+                       placeholder="搜索会话" data-i18n-placeholder="session_search_placeholder" />
+                <button id="session-select-toggle" class="session-select-toggle"
+                        onclick="toggleSessionSelectMode()"
+                        title="选择" data-i18n-title="session_select_mode">
+                    <i class="fas fa-check-square"></i>
+                </button>
+            </div>
+            <div id="session-batch-bar" class="session-batch-bar hidden">
+                <label class="session-batch-all">
+                    <input type="checkbox" id="session-select-all" onchange="toggleSelectAllSessions(this.checked)" />
+                    <span data-i18n="session_select_all">全选</span>
+                </label>
+                <span id="session-selected-count" class="session-batch-count"></span>
+                <button id="session-batch-delete" class="session-batch-delete" onclick="deleteSelectedSessions()" disabled>
+                    <i class="fas fa-trash-can"></i><span data-i18n="session_delete_selected">删除所选</span>
+                </button>
+            </div>
             <div id="session-list" class="session-list"></div>
         </aside>
