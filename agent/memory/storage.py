@@ -841,6 +841,16 @@ class MemoryStorage:
                 "INSERT OR REPLACE INTO _meta(key, value) VALUES('chunker_version', ?)",
                 (str(chunker_version),),
             )
+        # An external backend is not part of the transaction above: bring it in
+        # line with the rows that were just published.
+        reconcile = getattr(self.vector_backend, "reconcile", None)
+        if callable(reconcile):
+            try:
+                with self._lock:
+                    reconcile()
+            except Exception:
+                from common.log import logger
+                logger.warning("[MemoryStorage] Vector backend reconcile failed", exc_info=True)
         return removed
 
     def get_chunk(self, chunk_id: str) -> Optional[MemoryChunk]:
