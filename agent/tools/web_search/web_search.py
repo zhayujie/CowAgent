@@ -116,6 +116,8 @@ def _tools_web_search_conf() -> dict:
 def deepseek_tools_url(api_base, name: str) -> str:
     """DeepSeek tool endpoint under the configured deepseek_api_base."""
     base = _conf_str(api_base, "https://api.deepseek.com/v1").rstrip("/")
+    if base.endswith("/chat/completions"):
+        base = base[: -len("/chat/completions")].rstrip("/")
     if base.endswith("/v1"):
         base = base[:-3]
     return f"{base}/v1/tools/{name}"
