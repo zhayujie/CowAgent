@@ -706,7 +706,8 @@ function updateSteerBtnState() {
     // something to steer with — a blank composer keeps it hidden so the toolbar
     // stays clean until there's actually guidance to send.
     const running = sendBtnMode === 'cancel' && !!activeRequestId;
-    const hasText = !!(chatInput && chatInput.value.trim());
+    const hasQuote = typeof getComposerQuote === 'function' && !!getComposerQuote();
+    const hasText = !!(chatInput && chatInput.value.trim()) || hasQuote;
     const active = running && hasText;
     steerBtn.classList.toggle('hidden', !active);
     steerBtn.classList.toggle('flex', active);
@@ -714,16 +715,23 @@ function updateSteerBtnState() {
 }
 
 function steerActiveTask() {
-    const instruction = chatInput.value.trim();
+    const rawInstruction = chatInput.value.trim();
+    const quoteText = typeof getComposerQuote === 'function' ? getComposerQuote() : '';
+    const instruction = quoteText && typeof formatQuotedMessage === 'function'
+        ? formatQuotedMessage(quoteText, rawInstruction)
+        : rawInstruction;
     if (!instruction || sendBtnMode !== 'cancel' || !activeRequestId) return;
 
-    inputHistory.push(instruction);
-    historyIdx = -1;
-    historySavedDraft = '';
+    if (rawInstruction) {
+        inputHistory.push(rawInstruction);
+        historyIdx = -1;
+        historySavedDraft = '';
+    }
     addUserMessage(`↪ ${instruction}`, new Date());
 
     chatInput.value = '';
     resetComposerHeight();
+    if (typeof clearComposerQuote === 'function') clearComposerQuote();
     saveComposerDraft();
     updateSteerBtnState();
 
@@ -794,7 +802,8 @@ function updateSendBtnState() {
             return;
         }
     }
-    sendBtn.disabled = uploadingCount > 0 || (!chatInput.value.trim() && pendingAttachments.length === 0);
+    const hasQuote = typeof getComposerQuote === 'function' && !!getComposerQuote();
+    sendBtn.disabled = uploadingCount > 0 || (!chatInput.value.trim() && !hasQuote && pendingAttachments.length === 0);
     updateSteerBtnState();
 }
 
