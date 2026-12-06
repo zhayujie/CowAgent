@@ -870,7 +870,10 @@ class ToolManager:
             else:
                 tool_instance = tool_class()
                 if hasattr(self, 'tool_configs') and name in self.tool_configs:
-                    tool_instance.config = self.tool_configs[name]
+                    # A copy: tools write per-run values (cwd) into their config,
+                    # and this dict is the live config that gets saved to disk.
+                    tool_config = self.tool_configs[name]
+                    tool_instance.config = dict(tool_config) if isinstance(tool_config, dict) else tool_config
 
             return tool_instance
 
