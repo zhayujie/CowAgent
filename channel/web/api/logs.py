@@ -18,6 +18,27 @@ from config import get_data_root
 _TAIL_LINE_LIMIT = 200
 
 
+def _follow_replaced(path: str, handle):
+    """Return a handle on whatever *path* points at right now.
+
+    The tail holds the inode it opened. A restart recreates ``run.log`` (and an
+    operator can rotate it by hand), after which that inode is a file nobody
+    appends to any more — the stream just goes quiet, with no error to show for
+    it. Comparing device and inode is what tells the two apart.
+    """
+    try:
+        current = os.fstat(handle.fileno())
+        stat = os.stat(path)
+        if (stat.st_dev, stat.st_ino) == (current.st_dev, current.st_ino):
+            return handle
+        reopened = open(path, 'r', encoding='utf-8', errors='replace')
+    except OSError:
+        # The new file is not readable (yet); keep following the old handle.
+        return handle
+    handle.close()
+    return reopened
+
+
 class LogsHandler:
     def GET(self):
         _require_auth()
@@ -35,30 +56,32 @@ class LogsHandler:
             # Replay and live tail share one boundary so lines appended while
             # the client consumes the initial event are not skipped.
             initialized = False
+            handle = None
             try:
-                with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
-                    f.seek(0, 2)
-                    try:
-                        chunk = ''.join(tail_lines(log_path, _TAIL_LINE_LIMIT, end_offset=f.tell()))
-                        payload = json.dumps({"type": "init", "content": chunk}, ensure_ascii=False)
-                        initialized = True
-                        yield f"data: {payload}\n\n".encode('utf-8')
-                    except Exception as e:
-                        payload = json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)
-                        yield f"data: {payload}\n\n".encode('utf-8')
-                        return
+                handle = open(log_path, 'r', encoding='utf-8', errors='replace')
+                handle.seek(0, 2)
+                try:
+                    chunk = ''.join(tail_lines(log_path, _TAIL_LINE_LIMIT, end_offset=handle.tell()))
+                    payload = json.dumps({"type": "init", "content": chunk}, ensure_ascii=False)
+                    initialized = True
+                    yield f"data: {payload}\n\n".encode('utf-8')
+                except Exception as e:
+                    payload = json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)
+                    yield f"data: {payload}\n\n".encode('utf-8')
+                    return
 
-                    deadline = time.monotonic() + 600  # 10 min max
-                    while time.monotonic() < deadline:
-                        if os.fstat(f.fileno()).st_size < f.tell():
-                            f.seek(0)
-                        line = f.readline()
-                        if line:
-                            payload = json.dumps({"type": "line", "content": line}, ensure_ascii=False)
-                            yield f"data: {payload}\n\n".encode('utf-8')
-                        else:
-                            yield b": keepalive\n\n"
-                            time.sleep(1)
+                deadline = time.monotonic() + 600  # 10 min max
+                while time.monotonic() < deadline:
+                    handle = _follow_replaced(log_path, handle)
+                    if os.fstat(handle.fileno()).st_size < handle.tell():
+                        handle.seek(0)
+                    line = handle.readline()
+                    if line:
+                        payload = json.dumps({"type": "line", "content": line}, ensure_ascii=False)
+                        yield f"data: {payload}\n\n".encode('utf-8')
+                    else:
+                        yield b": keepalive\n\n"
+                        time.sleep(1)
             except GeneratorExit:
                 return
             except Exception as e:
@@ -66,6 +89,9 @@ class LogsHandler:
                     payload = json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)
                     yield f"data: {payload}\n\n".encode('utf-8')
                 return
+            finally:
+                if handle is not None:
+                    handle.close()
 
         return generate()
 
