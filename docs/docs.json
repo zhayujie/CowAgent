@@ -282,6 +282,19 @@
                 ]
               },
               {
+                "group": "Web",
+                "pages": [
+                  "channels/web",
+                  "channels/guest-share"
+                ]
+              },
+              {
+                "group": "API",
+                "pages": [
+                  "channels/chat-api"
+                ]
+              },
+              {
                 "group": "Chat Apps",
                 "pages": [
                   "channels/telegram",
@@ -295,19 +308,6 @@
                   "channels/wecom",
                   "channels/wechat-kf",
                   "channels/wechatmp"
-                ]
-              },
-              {
-                "group": "Web",
-                "pages": [
-                  "channels/web",
-                  "channels/guest-share"
-                ]
-              },
-              {
-                "group": "API",
-                "pages": [
-                  "channels/chat-api"
                 ]
               }
             ]
@@ -581,6 +581,19 @@
                 ]
               },
               {
+                "group": "网页",
+                "pages": [
+                  "zh/channels/web",
+                  "zh/channels/guest-share"
+                ]
+              },
+              {
+                "group": "API",
+                "pages": [
+                  "zh/channels/chat-api"
+                ]
+              },
+              {
                 "group": "聊天软件",
                 "pages": [
                   "zh/channels/weixin",
@@ -594,19 +607,6 @@
                   "zh/channels/telegram",
                   "zh/channels/slack",
                   "zh/channels/discord"
-                ]
-              },
-              {
-                "group": "网页",
-                "pages": [
-                  "zh/channels/web",
-                  "zh/channels/guest-share"
-                ]
-              },
-              {
-                "group": "API",
-                "pages": [
-                  "zh/channels/chat-api"
                 ]
               }
             ]
@@ -879,6 +879,19 @@
                 ]
               },
               {
+                "group": "Web",
+                "pages": [
+                  "ja/channels/web",
+                  "ja/channels/guest-share"
+                ]
+              },
+              {
+                "group": "API",
+                "pages": [
+                  "ja/channels/chat-api"
+                ]
+              },
+              {
                 "group": "チャットアプリ",
                 "pages": [
                   "ja/channels/weixin",
@@ -892,19 +905,6 @@
                   "ja/channels/telegram",
                   "ja/channels/slack",
                   "ja/channels/discord"
-                ]
-              },
-              {
-                "group": "Web",
-                "pages": [
-                  "ja/channels/web",
-                  "ja/channels/guest-share"
-                ]
-              },
-              {
-                "group": "API",
-                "pages": [
-                  "ja/channels/chat-api"
                 ]
               }
             ]
