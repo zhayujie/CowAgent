@@ -776,6 +776,8 @@ def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "sche
         origin=origin,
         notify_level="action_only",
         schedule_id=schedule_id,
+        model=action.get("model") or "",
+        provider=action.get("provider") or "",
     )
     return True
 

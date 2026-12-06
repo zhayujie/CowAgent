@@ -1287,6 +1287,9 @@ export interface TaskAction {
   // unchanged (e.g. DingTalk needs the sender staff id to reply).
   dingtalk_sender_staff_id?: string
   silent?: boolean
+  // Model an agent task runs on; empty runs on its Agent's own.
+  model?: string
+  provider?: string
 }
 
 export interface SchedulerTask {

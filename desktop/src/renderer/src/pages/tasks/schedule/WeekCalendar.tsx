@@ -281,10 +281,14 @@ const WeekCalendar: React.FC<WeekCalendarProps> = ({
     return parts.join('\n')
   }
 
+  const itemKey = (item: CalendarItem) => `${item.schedule_id}-${item.at}-${item.board_task_id || ''}`
+  const activeKey = pop?.kind === 'item' ? itemKey(pop.item) : ''
+
   const renderItem = (item: CalendarItem, schedule: SchedulerTask | undefined, asCard: boolean) => {
     const status = normStatus(item.status)
     const c = tone(status)
-    const key = `${item.schedule_id}-${item.at}-${item.board_task_id || ''}`
+    const key = itemKey(item)
+    const active = key === activeKey
     const props = {
       role: 'button',
       tabIndex: 0,
@@ -303,7 +307,9 @@ const WeekCalendar: React.FC<WeekCalendarProps> = ({
           key={key}
           {...props}
           title={itemTitle(item, true)}
-          className="relative z-[1] flex items-center gap-1.5 min-w-0 h-[22px] px-1.5 rounded text-xs whitespace-nowrap cursor-pointer hover:bg-surface-2 focus-visible:bg-surface-2 outline-none"
+          className={`relative z-[1] flex items-center gap-1.5 min-w-0 h-[22px] px-1.5 rounded text-xs whitespace-nowrap cursor-pointer hover:bg-surface-2 focus-visible:bg-surface-2 outline-none ${
+            active ? 'bg-surface-2 ring-1 ring-accent' : ''
+          }`}
         >
           <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: c.bar }} />
           <span className="flex-shrink-0 text-[11px] text-content-tertiary tabular-nums">{clock(item.at)}</span>
@@ -327,7 +333,9 @@ const WeekCalendar: React.FC<WeekCalendarProps> = ({
         key={key}
         {...props}
         title={itemTitle(item, false)}
-        className="relative z-[1] min-w-0 px-2 pt-[5px] pb-1.5 rounded cursor-pointer hover:shadow-md focus-visible:shadow-md outline-none transition-shadow"
+        className={`relative z-[1] min-w-0 px-2 pt-[5px] pb-1.5 rounded cursor-pointer hover:shadow-md focus-visible:shadow-md outline-none transition-shadow ${
+          active ? 'shadow-md ring-1 ring-accent' : ''
+        }`}
         style={{ background: c.bg, borderLeft: `3px solid ${c.bar}` }}
       >
         <div className="flex items-center justify-between gap-1.5">
@@ -514,7 +522,9 @@ const WeekCalendar: React.FC<WeekCalendarProps> = ({
                   return (
                     <div
                       key={day.getTime()}
-                      className={`group relative flex flex-col min-w-0 border-l border-default hover:bg-surface-2 ${minH} ${
+                      className={`group relative flex flex-col min-w-0 border-l border-default ${
+                        list.length ? '' : 'hover:bg-surface-2'
+                      } ${minH} ${
                         cards ? 'gap-1 p-1' : 'gap-px px-1 py-[3px]'
                       }`}
                     >

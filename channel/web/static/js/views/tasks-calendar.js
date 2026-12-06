@@ -249,8 +249,8 @@ function renderTasksCalendar(host, days, data) {
         row.innerHTML = `<div class="cal-gutter cal-row-label">${calHourLabel(h)}</div>`;
         week.forEach((day, i) => {
             const cell = document.createElement('div');
-            cell.className = 'cal-cell' + dayClass(day);
             const list = (cells[i][h] || []).sort((a, b) => a.at - b.at);
+            cell.className = 'cal-cell' + dayClass(day) + (list.length ? ' has-items' : '');
             list.forEach(it => cell.appendChild((calCards ? calCardEl : calLineEl)(it, schedules[it.schedule_id])));
             if (day.getTime() === today.getTime() && now.getHours() === h) {
                 const line = document.createElement('div');
@@ -368,14 +368,19 @@ function calSummaryEl(summary) {
 // ---- Popover for a slot with nothing to open yet (scheduled, missed, skipped) ----
 
 let calPopEl = null;
+let calPopAnchor = null;
 
 function closeCalPop() {
     if (calPopEl) calPopEl.remove();
     calPopEl = null;
+    if (calPopAnchor) calPopAnchor.classList.remove('is-active');
+    calPopAnchor = null;
 }
 
 function openCalPop(anchor, item, schedule) {
     closeCalPop();
+    anchor.classList.add('is-active');
+    calPopAnchor = anchor;
     const when = new Date(item.at * 1000).toLocaleDateString(calLocale(), { month: 'short', day: 'numeric', weekday: 'short' });
     const tip = item.status === 'missed' ? t('cal_missed_tip') : (item.status === 'skipped' ? t('cal_skipped_tip') : '');
     const agent = (multiAgentMode() && item.agent_id) ? findAgent(item.agent_id) : null;

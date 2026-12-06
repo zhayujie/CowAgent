@@ -170,6 +170,23 @@ function applyTaskTarget(iid, preReceiver) {
         // live so switching the channel never leaves a stale Agent showing.
         refreshTaskOwnerChipFromInstance(iid);
     }
+    syncTaskRunRow();
+}
+
+// The model is offered for agent tasks, beside the Agent picker when that shows.
+function syncTaskRunRow() {
+    const agentTask = getDropdownValue(document.getElementById('task-edit-action-type')) === 'agent_task';
+    const agentShown = !document.getElementById('task-edit-agent-wrap').classList.contains('hidden');
+    document.getElementById('task-edit-model-wrap').classList.toggle('hidden', !agentTask);
+    document.getElementById('task-edit-run-row').classList.toggle('hidden', !agentTask && !agentShown);
+}
+
+// Write the picked model into an agent task's action; empty clears it on save.
+function applyTaskModel(action) {
+    if (action.type !== 'agent_task') return;
+    const [provider = '', model = ''] = (getDropdownValue(document.getElementById('task-edit-model')) || '').split('\n');
+    action.model = model;
+    action.provider = model ? provider : '';
 }
 
 // The Agent a console-only task runs on: the task's own when editing one, else
@@ -338,6 +355,7 @@ function openTaskCreateModal(preset) {
     // recipients; the owning Agent is then derived server-side from the
     // instance (an instance binds to one Agent).
     delete document.getElementById('task-edit-agent').dataset.ready;
+    mountBoardModelPicker(document.getElementById('task-edit-model'));
     loadTaskInstances();
 
     updateTaskScheduleFields();
@@ -479,6 +497,8 @@ function openTaskEditModal(task) {
     initTaskActionDropdown(action.type || 'send_message');
     receiverInput.value = action.receiver || '';
     contentInput.value = action.content || action.task_description || '';
+    mountBoardModelPicker(document.getElementById('task-edit-model'),
+        action.model ? `${action.provider || ''}\n${action.model}` : '');
 
     // Channel/recipient presentation depends on the task's channel:
     //   - A task created in a Web chat targets that chat session, not a
@@ -540,6 +560,7 @@ function updateTaskActionLabel() {
         label.textContent = t('task_task_description');
         content.placeholder = t('task_task_description');
     }
+    syncTaskRunRow();
 }
 
 function saveTaskEdit() {
@@ -685,6 +706,7 @@ function saveTaskEdit() {
         } else {
             action.task_description = content;
         }
+        applyTaskModel(action);
         saveBtn.disabled = true;
         fetch('/api/scheduler/create', {
             method: 'POST',
@@ -729,6 +751,7 @@ function saveTaskEdit() {
     } else {
         action.task_description = content;
     }
+    applyTaskModel(action);
     
     if (wasWeb) {
         // Web target isn't switchable: keep the original session receiver/channel.
