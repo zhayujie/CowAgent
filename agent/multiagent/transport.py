@@ -103,6 +103,7 @@ class InvokeResult:
     agent_id: str = ""
     agent_name: str = ""
     duration_seconds: float = 0.0
+    output_truncated: bool = False
 
     @property
     def ok(self) -> bool:

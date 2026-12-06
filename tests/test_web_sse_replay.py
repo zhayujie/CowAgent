@@ -308,3 +308,14 @@ def test_file_with_own_text_publishes_done_before_stream_end():
 
     state = channel.sse_streams["req"]
     assert [item[0]["type"] for item in state.events] == ["done", "stream_end"]
+
+
+def test_done_replays_truncation_as_metadata():
+    channel, context = _send_channel()
+    context["output_truncated"] = True
+    WebChannel.send(channel, Reply(ReplyType.TEXT, "partial reply"), context)
+
+    _, events = _events(WebChannel.stream_response(channel, "req"))
+    assert [event["type"] for event in events] == ["done", "stream_end"]
+    assert events[0]["content"] == "partial reply"
+    assert events[0]["output_truncated"] is True

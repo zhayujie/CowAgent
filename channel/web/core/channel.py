@@ -226,6 +226,7 @@ class WebChannel(ChatChannel):
                             "user_seq": seqs.get("user_seq"),
                             "bot_seq": seqs.get("bot_seq"),
                             "usage": seqs.get("usage"),
+                            "output_truncated": context.get("output_truncated", False),
                         })
                         if published:
                             self._publish_sse_event(
@@ -263,6 +264,7 @@ class WebChannel(ChatChannel):
                     "user_seq": seqs.get("user_seq"),
                     "bot_seq": seqs.get("bot_seq"),
                     "usage": seqs.get("usage"),
+                    "output_truncated": context.get("output_truncated", False),
                 })
                 logger.debug(f"SSE done sent for request {request_id}")
                 # Auto-trigger TTS once the bot finishes its text reply. The
@@ -313,7 +315,8 @@ class WebChannel(ChatChannel):
                     "type": str(reply.type),
                     "content": content,
                     "timestamp": time.time(),
-                    "request_id": request_id
+                    "request_id": request_id,
+                    "output_truncated": context.get("output_truncated", False),
                 }
                 self.session_queues[session_queue_key].put(response_data)
                 logger.debug(f"Response sent to poll queue for session {session_id}, request {request_id}")
@@ -1564,7 +1567,8 @@ class WebChannel(ChatChannel):
                     "has_content": True,
                     "content": response["content"],
                     "request_id": response["request_id"],
-                    "timestamp": response["timestamp"]
+                    "timestamp": response["timestamp"],
+                    "output_truncated": response.get("output_truncated", False),
                 })
 
             except Empty:
