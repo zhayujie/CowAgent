@@ -229,7 +229,7 @@ function navigateTo(viewId, tab) {
     // above there is no default to pass -- only a route-named tab to override
     // it with.
     else if (viewId === 'knowledge') { loadKnowledgeView(); if (tab) switchKnowledgeTab(tab); }
-    else if (viewId === 'channels') loadChannelsView();
+    else if (viewId === 'channels') { loadChannelsView(); setChannelsTab(tab || 'channels'); }
     else if (viewId === 'tasks') {
         // The tab picked last; failing that, the board while background tasks are on.
         switchTasksTab(tab || rememberedTasksTab() || routeDefaultTab('tasks'));

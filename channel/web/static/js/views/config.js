@@ -738,10 +738,9 @@ function loadConfigView() {
         appConfig = data;
         initConfigView(data);
     }).catch(() => {});
-    loadExternalApi();
 }
 
-// ---- Chat API card: the OpenAI-compatible /v1 endpoint ----------------------
+// ---- Chat API: the OpenAI-compatible /v1 endpoint, an entry in Integrations --
 
 let externalApiState = { enabled: false, api_key: '' };
 let externalApiLang = 'curl';
@@ -787,11 +786,10 @@ function externalApiExample(lang, reveal) {
 
 function renderExternalApi() {
     const s = externalApiState;
+    renderIntegrations();
     const docs = document.getElementById('cfg-api-docs');
     if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/extensions/chat-api';
-    document.getElementById('cfg-api-enabled').checked = !!s.enabled;
-    document.getElementById('cfg-api-detail').classList.toggle('hidden', !s.enabled);
-    if (!s.enabled) return;
+    if (!s.enabled || !document.getElementById('cfg-api-token')) return;
     document.getElementById('cfg-api-base-url').value = `${integrationBaseUrl()}/v1`;
     document.getElementById('cfg-api-token').value = s.api_key || '';
     document.querySelectorAll('.cfg-api-lang').forEach(btn => {
@@ -801,7 +799,7 @@ function renderExternalApi() {
 }
 
 function loadExternalApi() {
-    fetch('/api/external_api').then(r => r.json()).then(data => {
+    return fetch('/api/external_api').then(r => r.json()).then(data => {
         if (data.status !== 'success') return;
         externalApiState = data;
         renderExternalApi();
@@ -822,16 +820,38 @@ function _postExternalApi(action) {
     .finally(renderExternalApi);
 }
 
-function onExternalApiToggle(input) {
-    // The switch keeps its state until the user confirms either way.
-    const enable = input.checked;
-    input.checked = !enable;
+function openExternalApi() {
+    const overlay = document.getElementById('intg-api-overlay');
+    if (!overlay._bound) {
+        overlay._bound = true;
+        overlay.addEventListener('click', e => { if (e.target === overlay) closeExternalApi(); });
+    }
+    renderExternalApi();
+    overlay.classList.remove('hidden');
+}
+
+function closeExternalApi() {
+    document.getElementById('intg-api-overlay').classList.add('hidden');
+}
+
+/** Turn it on from the add dialog, then show the key and examples. */
+function pickAddChatApi() {
+    closeAddIntegration();
     showConfirmDialog({
-        title: t(enable ? 'config_api_enable' : 'config_api_disable'),
-        message: t(enable ? 'config_api_enable_confirm' : 'config_api_disable_confirm'),
-        okText: t(enable ? 'config_api_enable_ok' : 'config_api_disable_ok'),
-        tone: enable ? 'primary' : 'danger',
-        onConfirm: () => _postExternalApi(enable ? 'enable' : 'disable'),
+        title: t('config_api_enable'),
+        message: t('config_api_enable_confirm'),
+        okText: t('config_api_enable_ok'),
+        onConfirm: () => _postExternalApi('enable').then(() => { if (externalApiState.enabled) openExternalApi(); }),
+    });
+}
+
+function disableExternalApi() {
+    showConfirmDialog({
+        title: t('config_api_disable'),
+        message: t('config_api_disable_confirm'),
+        okText: t('config_api_disable_ok'),
+        tone: 'danger',
+        onConfirm: () => _postExternalApi('disable').then(closeExternalApi),
     });
 }
 
@@ -869,12 +889,11 @@ function copyExternalApiField(id, btn) {
 }
 
 function switchConfigTab(tab) {
-    ['basic', 'models', 'integrations', 'devices'].forEach(name => {
+    ['basic', 'models', 'devices'].forEach(name => {
         document.getElementById(`config-tab-${name}`)?.classList.toggle('active', name === tab);
         document.getElementById(`config-panel-${name}`)?.classList.toggle('hidden', name !== tab);
     });
     if (tab === 'models') loadModelsView();
-    if (tab === 'integrations') loadIntegrationsView();
     if (tab === 'devices') loadDevicesView();
     else stopDevicesView();
     // Re-pull /config when returning to Basic: a provider added on the Models
