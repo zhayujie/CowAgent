@@ -126,7 +126,9 @@ CREATE TABLE IF NOT EXISTS guest_contacts (
     session_id  TEXT NOT NULL DEFAULT '',
     messages    INTEGER NOT NULL DEFAULT 0,
     first_seen  REAL NOT NULL DEFAULT 0,
-    last_seen   REAL NOT NULL DEFAULT 0
+    last_seen   REAL NOT NULL DEFAULT 0,
+    alias        TEXT NOT NULL DEFAULT '',
+    alias_avatar TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_guest_contacts_key ON guest_contacts(instance_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_guest_contacts_receiver ON guest_contacts(instance_id, receiver);
@@ -136,11 +138,30 @@ CREATE TABLE IF NOT EXISTS guest_channel_access (
     id          INTEGER PRIMARY KEY,
     instance_id TEXT NOT NULL,
     others      TEXT NOT NULL DEFAULT '',
-    slug        TEXT NOT NULL DEFAULT '',
+    guest       TEXT NOT NULL DEFAULT '',
     updated_at  REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_guest_channel_access_instance ON guest_channel_access(instance_id);
 """
+
+# Columns that came after their table: an existing database gets them on open.
+_ADDED_COLUMNS = (
+    ("guest_contacts", "alias", "TEXT NOT NULL DEFAULT ''"),
+    ("guest_contacts", "alias_avatar", "TEXT NOT NULL DEFAULT ''"),
+    ("guest_channel_access", "guest", "TEXT NOT NULL DEFAULT ''"),
+)
+
+
+def _add_columns(conn: sqlite3.Connection) -> None:
+    for table, column, definition in _ADDED_COLUMNS:
+        if column in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        except sqlite3.OperationalError as e:
+            # Another process added it first.
+            if "duplicate column" not in str(e):
+                raise
 
 
 def data_dir() -> str:
@@ -201,6 +222,7 @@ def _db(write: bool = False) -> Iterator[sqlite3.Connection]:
             if fresh:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.executescript(_SCHEMA)
+                _add_columns(conn)
                 _ready_path = path
             conn.execute("PRAGMA synchronous=NORMAL")
             if not write:
@@ -736,6 +758,19 @@ def update_contact_profile(contact_id: int, *, name: str = "", avatar: str = "")
         )
 
 
+def set_contact_alias(instance_id: str, external_id: str, kind: str, *, alias: str,
+                      alias_avatar: str) -> Optional[Dict[str, Any]]:
+    """The name and avatar the owner gave a contact; empty falls back to the channel's."""
+    with _db(write=True) as conn:
+        row = _contact_row(conn, instance_id, kind, "external_id", external_id)
+        if row is None:
+            return None
+        conn.execute("UPDATE guest_contacts SET alias = ?, alias_avatar = ? WHERE id = ?",
+                     (alias, alias_avatar, row["id"]))
+        out = conn.execute("SELECT * FROM guest_contacts WHERE id = ?", (row["id"],)).fetchone()
+    return dict(out)
+
+
 def get_contact(instance_id: str, external_id: str, kind: str = "user") -> Optional[Dict[str, Any]]:
     with _db() as conn:
         row = _contact_row(conn, instance_id, kind, "external_id", external_id)
@@ -768,6 +803,11 @@ def list_contacts(instance_id: Optional[str] = None, *, source: str = "", reacha
     with _db() as conn:
         rows = conn.execute(sql, args).fetchall()
     return [dict(r) for r in rows]
+
+
+def contact_sources() -> List[str]:
+    with _db() as conn:
+        return [row[0] for row in conn.execute("SELECT DISTINCT source FROM guest_contacts ORDER BY source")]
 
 
 def set_contact_role(source: str, instance_id: str, external_id: str, role: str,
@@ -803,24 +843,25 @@ def contacts_with_role(instance_id: str, role: str) -> List[Dict[str, Any]]:
 # --- channel access ----------------------------------------------------------
 
 def channel_access(instance_id: str) -> Dict[str, str]:
-    """``others`` is "" (as before), "guest" (answered with profile ``slug``) or "blocked"."""
+    """``others`` is "" (as before), "guest" (answered in a sandbox set up by
+    ``guest``, a JSON object) or "blocked"."""
     with _db() as conn:
         row = conn.execute(
-            "SELECT others, slug FROM guest_channel_access WHERE instance_id = ? ORDER BY id LIMIT 1",
+            "SELECT others, guest FROM guest_channel_access WHERE instance_id = ? ORDER BY id LIMIT 1",
             (instance_id,),
         ).fetchone()
-    return {"others": row["others"], "slug": row["slug"]} if row else {"others": "", "slug": ""}
+    return {"others": row["others"], "guest": row["guest"]} if row else {"others": "", "guest": ""}
 
 
 def all_channel_access() -> Dict[str, Dict[str, str]]:
     out: Dict[str, Dict[str, str]] = {}
     with _db() as conn:
-        for row in conn.execute("SELECT instance_id, others, slug FROM guest_channel_access ORDER BY id"):
-            out.setdefault(row["instance_id"], {"others": row["others"], "slug": row["slug"]})
+        for row in conn.execute("SELECT instance_id, others, guest FROM guest_channel_access ORDER BY id"):
+            out.setdefault(row["instance_id"], {"others": row["others"], "guest": row["guest"]})
     return out
 
 
-def set_channel_access(instance_id: str, others: str, slug: str = "") -> Dict[str, str]:
+def set_channel_access(instance_id: str, others: str, guest: str = "") -> Dict[str, str]:
     now = time.time()
     with _db(write=True) as conn:
         row = conn.execute(
@@ -828,10 +869,10 @@ def set_channel_access(instance_id: str, others: str, slug: str = "") -> Dict[st
         ).fetchone()
         if row is None:
             conn.execute(
-                "INSERT INTO guest_channel_access (instance_id, others, slug, updated_at) VALUES (?, ?, ?, ?)",
-                (instance_id, others, slug, now),
+                "INSERT INTO guest_channel_access (instance_id, others, guest, updated_at) VALUES (?, ?, ?, ?)",
+                (instance_id, others, guest, now),
             )
         else:
-            conn.execute("UPDATE guest_channel_access SET others = ?, slug = ?, updated_at = ? WHERE id = ?",
-                         (others, slug, now, row["id"]))
-    return {"others": others, "slug": slug}
+            conn.execute("UPDATE guest_channel_access SET others = ?, guest = ?, updated_at = ? WHERE id = ?",
+                         (others, guest, now, row["id"]))
+    return {"others": others, "guest": guest}

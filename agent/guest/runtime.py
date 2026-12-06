@@ -51,6 +51,12 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SAFE_NAME_RE = re.compile(r"[^\w.\- ()\u4e00-\u9fff]+")
 
 EventSink = Callable[[Dict[str, Any]], None]
+# Agent events a chat channel may render as they come (typing cards). Files
+# and reasoning stay out: a visitor's files come back with the reply.
+_CHANNEL_EVENTS = frozenset({
+    "agent_start", "turn_start", "turn_end", "message_start", "message_update", "message_end",
+    "tool_execution_start", "tool_execution_end", "agent_cancelled", "agent_end", "error",
+})
 
 
 class GuestError(Exception):
@@ -519,11 +525,13 @@ class GuestService:
             raise
         return turn
 
-    def execute(self, turn: GuestTurn, on_event: Optional[EventSink] = None) -> TurnResult:
+    def execute(self, turn: GuestTurn, on_event: Optional[EventSink] = None,
+                on_agent_event: Optional[EventSink] = None) -> TurnResult:
         """Run a turn to the end, store the reply and return it. Blocks for
-        as long as the Agent works; ``on_event`` sees its progress."""
+        as long as the Agent works; ``on_event`` sees its progress as plain
+        events, ``on_agent_event`` as Agent events in their virtual form."""
         try:
-            return self._execute(turn, on_event)
+            return self._execute(turn, on_event, on_agent_event)
         finally:
             self._release(turn)
 
@@ -536,11 +544,14 @@ class GuestService:
                 session.last_active = time.time()
 
     def run_turn(self, state: ShareState, visitor_id: str, session_id: str, text: str,
-                 attachments: Iterable[str] = (), on_event: Optional[EventSink] = None) -> TurnResult:
+                 attachments: Iterable[str] = (), on_event: Optional[EventSink] = None,
+                 on_agent_event: Optional[EventSink] = None) -> TurnResult:
         """``begin`` and ``execute`` in one call, for front ends that wait."""
-        return self.execute(self.begin(state, visitor_id, session_id, text, attachments), on_event)
+        return self.execute(self.begin(state, visitor_id, session_id, text, attachments),
+                            on_event, on_agent_event)
 
-    def _execute(self, turn: GuestTurn, on_event: Optional[EventSink]) -> TurnResult:
+    def _execute(self, turn: GuestTurn, on_event: Optional[EventSink],
+                 on_agent_event: Optional[EventSink] = None) -> TurnResult:
         trace = _Trace()
         errors: List[str] = []
         timer = threading.Timer(turn.timeout, turn.cancel_event.set)
@@ -550,7 +561,8 @@ class GuestService:
         status = "done"
         try:
             response = turn.agent.run_stream(user_message=turn.message,
-                                             on_event=self._tracker(turn, trace, errors, on_event),
+                                             on_event=self._tracker(turn, trace, errors, on_event,
+                                                                    on_agent_event),
                                              cancel_event=turn.cancel_event)
         except Exception as e:
             status = "failed"
@@ -582,7 +594,7 @@ class GuestService:
         return result
 
     def _tracker(self, turn: GuestTurn, trace: "_Trace", errors: List[str],
-                 on_event: Optional[EventSink]) -> EventSink:
+                 on_event: Optional[EventSink], on_agent_event: Optional[EventSink] = None) -> EventSink:
         """Agent events -> the turn's trace and plain progress events, the
         shape the console's stream uses. Reasoning is not passed on, and every
         path in tool arguments and results is turned into its virtual form."""
@@ -631,7 +643,19 @@ class GuestService:
             trace.files.append(item)
             emit(dict(item, type="file"))
 
-        def on_agent_event(event: Dict[str, Any]) -> None:
+        def forward(event: Dict[str, Any]) -> None:
+            if on_agent_event is None or event.get("type") not in _CHANNEL_EVENTS:
+                return
+            try:
+                on_agent_event(dict(event, data=virtual(event.get("data") or {})))
+            except Exception as e:
+                logger.warning(f"[GuestShare] Agent event handler failed: {e}")
+
+        def track(event: Dict[str, Any]) -> None:
+            track_event(event)
+            forward(event)
+
+        def track_event(event: Dict[str, Any]) -> None:
             kind = event.get("type")
             data = event.get("data") or {}
             if kind == "message_update":
@@ -687,7 +711,7 @@ class GuestService:
             elif kind == "error":
                 errors.append(str(data.get("error") or "error"))
 
-        return on_agent_event
+        return track
 
     def active_turn(self, slug: str, session_id: str) -> Optional[str]:
         with self._lock:
@@ -792,6 +816,7 @@ class GuestService:
         self._sweep_work_dirs(now)
 
     def _sweep_work_dirs(self, now: float) -> None:
+        from agent.guest.contacts import CHANNEL_SLUG_PREFIX, channel_guest_state
         from agent.guest.share import resolve
 
         root = os.path.join(store.data_dir(), "sessions")
@@ -800,7 +825,10 @@ class GuestService:
         except OSError:
             return
         for slug in slugs:
-            state = resolve(slug)
+            if slug.startswith(CHANNEL_SLUG_PREFIX):
+                state = channel_guest_state(slug[len(CHANNEL_SLUG_PREFIX):])
+            else:
+                state = resolve(slug)
             ttl = state.session_ttl() if state else 0
             base = os.path.join(root, slug)
             try:

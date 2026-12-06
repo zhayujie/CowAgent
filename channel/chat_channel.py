@@ -238,9 +238,13 @@ class ChatChannel(Channel):
             if access.reply is not None:
                 return Reply(ReplyType.TEXT, access.reply)
             if access.role == contacts.BLOCKED:
+                logger.info(f"[chat_channel] {access.sender_id or 'An unknown sender'} is not an admin of "
+                            f"{access.instance_id}, which only answers its admins; message ignored")
                 return Reply()
             if access.role == contacts.GUEST:
                 if context.type != ContextType.TEXT:
+                    logger.info(f"[chat_channel] Guest {access.sender_id} on {access.instance_id} sent a "
+                                f"{context.type.name} message; guests can only send text, ignored")
                     return Reply()
                 return contacts.answer_as_guest(context, access) or Reply()
         if context.type == ContextType.TEXT and isinstance(context.content, str):

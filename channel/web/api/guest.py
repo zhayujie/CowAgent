@@ -11,8 +11,8 @@ Two credential families that never mix:
   view) sit behind ``_require_auth`` like the rest of the console. Confirming a
   widened profile is only possible here.
 
-Every visitor endpoint answers 404 while the feature is off, while the
-console has no password, or for a token that names no confirmed profile, so
+Every visitor endpoint answers 404 while the console has no password, or for
+a token that names no confirmed profile, so
 a probe learns nothing about which profiles exist.
 """
 
@@ -88,7 +88,24 @@ def _body() -> dict:
     return data
 
 
+def _retire_feature_switch() -> None:
+    """Older versions had one switch for all shares, and turning it off left
+    each share active. Those shares must not come back online now that the
+    switch is gone, so the first request after an upgrade pauses them."""
+    from config import conf
+
+    settings = conf().get("guest_share")
+    if not isinstance(settings, dict) or settings.get("enabled") is not False:
+        return
+    from channel.web.api.integrations import save_config_values
+
+    share_mod.pause_all()
+    save_config_values({"guest_share": {k: v for k, v in settings.items() if k != "enabled"}})
+    logger.info("[GuestShare] Paused the shares the old instance-wide switch was hiding")
+
+
 def _load_share(share_token: str, require_active: bool = True):
+    _retire_feature_switch()
     if not share_mod.feature_status()["serving"]:
         _fail(404, "Not found")
     state = share_mod.resolve_by_token(share_token)
@@ -529,9 +546,8 @@ def _owner_view(state, detail: bool = False) -> dict:
 class GuestSharesHandler:
     def GET(self):
         _require_auth()
+        _retire_feature_switch()
         feature = share_mod.feature_status()
-        if feature["enabled"]:
-            ensure_guests_readme()
         shares = []
         for slug in list_slugs():
             state = share_mod.resolve(slug)
@@ -570,16 +586,12 @@ class GuestSharesHandler:
         return _json({"status": "success", "share": _owner_view(state, detail=True)})
 
     def PUT(self):
-        """Switch the feature itself on or off (``guest_share.enabled``)."""
+        """The old instance-wide switch, for clients that still show it:
+        turning it off pauses every share, turning it on changes nothing."""
         _require_auth()
-        from channel.web.api.integrations import save_config_values
-        from config import conf
-
-        enabled = _body().get("enabled") is True
-        section = dict(conf().get("guest_share") or {})
-        section["enabled"] = enabled
-        save_config_values({"guest_share": section})
-        logger.info(f"[GuestShare] Feature {'enabled' if enabled else 'disabled'} from the console")
+        if _body().get("enabled") is False:
+            share_mod.pause_all()
+            logger.info("[GuestShare] All shares paused from the console")
         return _json({"status": "success", "feature": share_mod.feature_status()})
 
 

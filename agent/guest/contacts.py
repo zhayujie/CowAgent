@@ -5,7 +5,8 @@ directory in ``guest.db``. A channel instance may then mark some contacts as
 its admins and decide what happens to everyone else:
 
 - ``""`` (the default): the bound Agent answers everyone, exactly as before
-- ``"guest"``: a guest profile answers them, in its own sandbox
+- ``"guest"``: they get a limited assistant in its own sandbox, with the
+  tools and daily allowance the channel sets
 - ``"blocked"``: nobody answers them
 
 Admins are bound from the console with a one-time claim code sent to the bot
@@ -20,6 +21,8 @@ from __future__ import annotations
 
 import contextvars
 import hashlib
+import json
+import os
 import re
 import secrets
 import threading
@@ -41,12 +44,23 @@ ROLES = (ADMIN, MEMBER, GUEST, BLOCKED)
 
 OTHERS_MODES = ("", GUEST, BLOCKED)
 
+# Prefixes the guest data of a channel. Page ids cannot start with it, so the
+# two never share conversations or quotas.
+CHANNEL_SLUG_PREFIX = "@"
+
 CLAIM_TTL = 600
 CLAIM_ATTEMPTS = 5
 _CLAIM_RE = re.compile(r"^/claim\s+(\d{6})$", re.IGNORECASE)
 
 # Channels that are the owner's own front ends, not people reaching the bot.
 _OWNER_CHANNELS = frozenset({"web", "terminal"})
+# Bots on a personal account that only the account's owner can message. Their
+# senders are recorded (scheduled tasks reach them there) and are always admins.
+PERSONAL_CHANNELS = frozenset({"weixin"})
+
+
+def is_personal(channel_type: str) -> bool:
+    return channel_type in PERSONAL_CHANNELS
 
 
 @dataclass(frozen=True)
@@ -125,7 +139,8 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
 
 # A channel may look up what its messages leave out: ``contact_profile(id,
 # kind)`` returns {"name", "avatar"} or None. Asked at most once a day per
-# contact, off the message path; a channel lacking the permission returns None.
+# contact, off the message path, so renames on the channel come through too;
+# a channel lacking the permission returns None.
 PROFILE_RETRY = 24 * 3600
 _profile_tried: Dict[tuple, float] = {}
 _profile_lock = threading.Lock()
@@ -134,7 +149,7 @@ _profile_pool = None
 
 def _complete_profile(channel, row: Optional[Dict[str, Any]]) -> None:
     lookup = getattr(channel, "contact_profile", None)
-    if row is None or not callable(lookup) or (row["name"] and row["avatar"]):
+    if row is None or not callable(lookup):
         return
     key = (row["instance_id"], row["kind"], row["external_id"])
     now = time.time()
@@ -225,32 +240,68 @@ def resolve(context, channel=None) -> Optional[Access]:
 
 # Each instance's "everyone else" setting, mirrored in memory: a channel known
 # to be restricted stays closed when the database can't be read.
-_policies: Optional[Dict[str, Dict[str, str]]] = None
+_policies: Optional[Dict[str, Dict[str, Any]]] = None
 _policies_lock = threading.Lock()
 
 
-def _policy(instance_id: str) -> Dict[str, str]:
+def normalize_guest(raw: Any) -> Dict[str, Any]:
+    """The GUEST settings of a channel, from stored JSON or a console payload.
+    Missing values take a guest page's defaults; ``daily_messages`` of None
+    or 0 means no daily limit."""
+    from agent.guest.profile import DEFAULT_TOOLS, LIMIT_SPECS, TOOL_CATALOG
+
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    tools = raw.get("tools")
+    wanted = {t for t in tools if isinstance(t, str)} if isinstance(tools, list) else set(DEFAULT_TOOLS)
+    low, high, default = LIMIT_SPECS["daily_messages"]
+    daily = raw.get("daily_messages", default)
+    if daily is None:
+        daily = 0
+    elif isinstance(daily, bool) or not isinstance(daily, (int, float)):
+        daily = default
+    return {
+        "tools": [t for t in TOOL_CATALOG if t in wanted],
+        "daily_messages": int(min(max(int(daily), low), high)),
+    }
+
+
+def _load_policies() -> Dict[str, Dict[str, Any]]:
+    return {iid: {"others": row["others"], "guest": normalize_guest(row["guest"])}
+            for iid, row in store.all_channel_access().items()}
+
+
+def _policy(instance_id: str) -> Dict[str, Any]:
     global _policies
     with _policies_lock:
         if _policies is None:
-            _policies = store.all_channel_access()
-        return dict(_policies.get(instance_id) or {"others": "", "slug": ""})
+            _policies = _load_policies()
+        found = _policies.get(instance_id)
+    if found is None:
+        return {"others": "", "guest": normalize_guest({})}
+    return {"others": found["others"], "guest": dict(found["guest"])}
 
 
-def _set_policy(instance_id: str, others: str, slug: str = "") -> None:
+def _set_policy(instance_id: str, others: str, guest: Dict[str, Any]) -> None:
     global _policies
-    store.set_channel_access(instance_id, others, slug)
+    store.set_channel_access(instance_id, others, json.dumps(guest, ensure_ascii=False))
     with _policies_lock:
         if _policies is None:
-            _policies = store.all_channel_access()
-        _policies[instance_id] = {"others": others, "slug": slug}
+            _policies = _load_policies()
+        _policies[instance_id] = {"others": others, "guest": dict(guest)}
 
 
 def _closed_on_failure(context) -> Optional[Access]:
     try:
         channel_type = str(context.get("channel_type") or "")
         instance_id = str(context.get("instance_id") or channel_type)
-        if not channel_type or channel_type in _OWNER_CHANNELS or context.get("is_scheduled_task"):
+        if not channel_type or channel_type in _OWNER_CHANNELS or is_personal(channel_type) \
+                or context.get("is_scheduled_task"):
             return None
         with _policies_lock:
             known = (_policies or {}).get(instance_id) or {}
@@ -275,6 +326,8 @@ def _resolve(context, channel=None) -> Optional[Access]:
 
     base = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group,
                   group_id=str(context.get("receiver") or "") if is_group else "")
+    if is_personal(channel_type):
+        return _plugin_rewrite(replace(base, role=ADMIN), name, msg)
     if not is_group and isinstance(context.content, str):
         answer = _try_claim(context.content, channel_type, instance_id, sender, name)
         if answer is not None:
@@ -285,7 +338,7 @@ def _resolve(context, channel=None) -> Optional[Access]:
     if contact and contact.get("role") == ADMIN:
         access = replace(base, role=ADMIN)
     elif policy["others"] == GUEST:
-        access = replace(base, role=GUEST, guest_profile=policy["slug"])
+        access = replace(base, role=GUEST)
     elif policy["others"] == BLOCKED:
         access = replace(base, role=BLOCKED)
     else:
@@ -334,47 +387,101 @@ def profile_usable(state) -> bool:
         and state.status in (STATUS_ACTIVE, STATUS_NEEDS_PASSWORD)
 
 
-def guest_profiles() -> List[Dict[str, Any]]:
-    """The profiles a channel can hand its other senders to."""
+def guest_pages() -> List[Dict[str, str]]:
+    """The guest pages by id and name, to tell their visitors apart."""
     from agent.guest.profile import list_slugs
     from agent.guest.share import resolve as resolve_share
 
     out = []
     for slug in list_slugs():
         state = resolve_share(slug)
-        if state is None:
-            continue
-        cfg = state.effective or state.file_config
-        out.append({"slug": slug, "name": cfg.get("name") or slug, "usable": profile_usable(state)})
+        if state is not None:
+            cfg = state.effective or state.file_config
+            out.append({"slug": slug, "name": cfg.get("name") or slug})
     return out
 
 
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
+
+
+def channel_slug(instance_id: str) -> str:
+    """Where a channel's guest conversations and quotas are kept."""
+    key = instance_id if _SAFE_ID_RE.match(instance_id or "") else \
+        hashlib.sha256(str(instance_id).encode("utf-8")).hexdigest()[:16]
+    return CHANNEL_SLUG_PREFIX + key
+
+
+def _channel_name(instance_id: str) -> str:
+    try:
+        from agent import team
+        from channel.channel_instances import resolve_channel_instances
+        from config import conf
+
+        for inst in resolve_channel_instances(team.resolve(conf())):
+            if inst.instance_id == instance_id:
+                return inst.name or ""
+    except Exception as e:
+        logger.debug(f"[Contacts] Channel name lookup failed for {instance_id}: {e}")
+    return ""
+
+
+def channel_guest_state(instance_id: str):
+    """A guest profile built from the channel's own GUEST settings. It lives
+    only in memory, so it never shows up among the guest pages."""
+    from agent.guest import policy as guest_policy
+    from agent.guest.profile import NETWORK_TOOLS, GuestProfile, defaults
+    from agent.guest.share import STATUS_ACTIVE, ShareState
+
+    slug = channel_slug(instance_id)
+    guest = _policy(instance_id)["guest"]
+    cfg = defaults(slug)
+    cfg["name"] = _channel_name(instance_id) or instance_id
+    cfg["tools"] = list(guest["tools"])
+    cfg["network"]["enabled"] = bool(NETWORK_TOOLS & set(cfg["tools"]))
+    cfg["limits"]["daily_messages"] = guest["daily_messages"]
+    # A chat's allowance is counted per person; there is no shared token pool.
+    cfg["limits"]["daily_tokens"] = 0
+    cfg, _ = guest_policy.enforce_hard_rules(cfg)
+    # Never created: the profile has no skills or files of its own.
+    path = os.path.join(store.data_dir(), "channels", slug)
+    profile = GuestProfile(slug=slug, path=path, config=cfg, guest_md="")
+    return ShareState(slug=slug, profile=profile, entry=None, file_config=cfg, effective=cfg,
+                      status=STATUS_ACTIVE)
+
+
 def answer_as_guest(context, access: Access):
-    """Answer a message with the access's guest profile: a Reply, or None to
-    stay silent (blocked, profile unavailable)."""
+    """Answer a message as a guest: a Reply, or None to stay silent (a page
+    a plugin picked is unavailable)."""
     from agent.guest.runtime import GuestError, get_service
     from agent.guest.share import resolve as resolve_share
     from bridge.reply import Reply, ReplyType
 
     if access.role != GUEST:
         return None
-    state = resolve_share(access.guest_profile) if access.guest_profile else None
-    if not profile_usable(state):
-        logger.warning(f"[Contacts] Guest profile '{access.guest_profile}' for {access.instance_id} "
-                       f"is not available; message left unanswered")
-        return None
+    if access.guest_profile:
+        state = resolve_share(access.guest_profile)
+        if not profile_usable(state):
+            logger.warning(f"[Contacts] Guest profile '{access.guest_profile}' for {access.instance_id} "
+                           f"is not available; message left unanswered")
+            return None
+    else:
+        state = channel_guest_state(access.instance_id)
     visitor_id = _guest_id(access.instance_id, access.sender_id)
     session_id = _guest_id(access.instance_id, access.group_id, access.sender_id)
     service = get_service()
+    # The channel's typing card, if it streams, follows the guest run too.
+    on_agent_event = context.get("on_event")
     try:
         try:
-            result = service.run_turn(state, visitor_id, session_id, context.content)
+            result = service.run_turn(state, visitor_id, session_id, context.content,
+                                      on_agent_event=on_agent_event)
         except GuestError as e:
             if e.reason != "max_turns":
                 raise
             # A chat has no "new conversation" button: start the context afresh.
             service.clear_context(state, visitor_id, session_id)
-            result = service.run_turn(state, visitor_id, session_id, context.content)
+            result = service.run_turn(state, visitor_id, session_id, context.content,
+                                      on_agent_event=on_agent_event)
     except GuestError as e:
         zh, en = _REFUSALS.get(e.reason, ("暂时无法回复，请稍后再试。", "Unable to answer right now, please try again later."))
         return Reply(ReplyType.TEXT, i18n.t(zh, en))
@@ -405,14 +512,21 @@ def _seen_iso(ts: float) -> str:
 
 
 def contact_view(row: Dict[str, Any]) -> Dict[str, Any]:
+    personal = is_personal(row["source"]) and row["kind"] == "user"
     return {
         "id": row["external_id"],
         "kind": row["kind"],
         "channel_type": row["source"],
         "instance_id": row["instance_id"],
-        "name": row["name"],
-        "avatar": row["avatar"],
-        "role": row["role"],
+        # What the owner set wins over what the channel reported.
+        "name": row.get("alias") or row["name"],
+        "avatar": row.get("alias_avatar") or row["avatar"],
+        "alias": row.get("alias") or "",
+        "alias_avatar": row.get("alias_avatar") or "",
+        "channel_name": row["name"],
+        "channel_avatar": row["avatar"],
+        "role": ADMIN if personal else row["role"],
+        "personal": personal,
         "messages": row["messages"],
         "last_seen": row["last_seen"],
     }
@@ -425,10 +539,9 @@ def channel_view(instance_id: str, channel=None) -> Dict[str, Any]:
     admins = [contact_view(r) for r in store.contacts_with_role(instance_id, ADMIN)]
     return {
         "others": policy["others"],
-        "guest_profile": policy["slug"],
+        "guest": policy["guest"],
         "admins": admins,
         "contacts": [p for p in people if p["role"] != ADMIN],
-        "profiles": guest_profiles(),
         "suggested": None if admins else suggested_admin(instance_id, channel),
     }
 
@@ -438,10 +551,32 @@ def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[
     query = (query or "").strip().lower()
     out = []
     for row in store.list_contacts(source=source, limit=limit):
-        if query and query not in row["name"].lower() and query not in row["external_id"].lower():
+        if query and not any(query in str(row.get(k) or "").lower() for k in ("alias", "name", "external_id")):
             continue
         out.append(contact_view(row))
     return out
+
+
+ALIAS_MAX = 40
+ALIAS_AVATAR_MAX = 64 * 1024
+_AVATAR_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$")
+
+
+def set_alias(instance_id: str, external_id: str, kind: str, name: str, avatar: str) -> Dict[str, Any]:
+    """Name a contact and give it an avatar (a small image data URL) in the
+    console; empty values go back to what the channel reported."""
+    if kind not in ("user", "group"):
+        raise ValueError(f"unknown contact kind: {kind}")
+    name = str(name or "").strip()[:ALIAS_MAX]
+    avatar = str(avatar or "").strip()
+    if avatar and (len(avatar) > ALIAS_AVATAR_MAX or not _AVATAR_RE.match(avatar)):
+        raise ValueError(i18n.t("头像需要是 64 KB 以内的 PNG、JPEG 或 WebP 图片",
+                                "Avatar must be a PNG, JPEG or WebP image under 64 KB"))
+    row = store.set_contact_alias(str(instance_id or ""), str(external_id or ""), kind,
+                                  alias=name, alias_avatar=avatar)
+    if row is None:
+        raise ValueError(i18n.t("找不到这个用户", "Contact not found"))
+    return contact_view(row)
 
 
 # --- admins a channel can vouch for ------------------------------------------
@@ -497,21 +632,22 @@ def suggested_admin(instance_id: str, channel) -> Optional[Dict[str, str]]:
 def set_admin(channel_type: str, instance_id: str, external_id: str, admin: bool, name: str = "") -> None:
     external_id = str(external_id or "").strip()
     if not external_id:
-        raise ValueError("contact id is required")
+        raise ValueError(i18n.t("缺少用户 ID", "Contact id is required"))
     store.set_contact_role(channel_type, instance_id, external_id, ADMIN if admin else "", name=str(name or "").strip())
 
 
-def set_others(instance_id: str, others: str, guest_profile: str = "") -> None:
-    from agent.guest.share import resolve as resolve_share
-
+def set_others(instance_id: str, others: str, guest: Optional[Dict[str, Any]] = None) -> None:
+    """Set what everyone else gets. ``guest`` replaces the GUEST settings;
+    None keeps the current ones, which survive switching to another mode."""
     others = str(others or "")
     if others not in OTHERS_MODES:
         raise ValueError(f"unknown mode: {others}")
-    if others and not store.contacts_with_role(instance_id, ADMIN):
-        raise ValueError("bind an admin first")
-    if others == GUEST and not profile_usable(resolve_share(guest_profile) if guest_profile else None):
-        raise ValueError("guest profile is not available")
-    _set_policy(instance_id, others, guest_profile if others == GUEST else "")
+    current = _policy(instance_id)
+    # Restricting an open channel with no admin would lock the owner out too.
+    if others and not current["others"] and not store.contacts_with_role(instance_id, ADMIN):
+        raise ValueError(i18n.t("请先添加管理员", "Add an admin first"))
+    settings = normalize_guest(guest) if guest is not None else current["guest"]
+    _set_policy(instance_id, others, settings)
 
 
 class ContactRecipients:
@@ -532,7 +668,7 @@ class ContactRecipients:
             "channel_type": row["source"],
             "instance_id": row["instance_id"],
             "receiver": row["receiver"],
-            "name": row["name"] or row["receiver"],
+            "name": row.get("alias") or row["name"] or row["receiver"],
             "is_group": row["kind"] == "group",
             "session_id": row["session_id"] or row["receiver"],
             "last_seen_at": _seen_iso(row["last_seen"]),

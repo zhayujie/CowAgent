@@ -393,6 +393,8 @@ class ChannelsHandler:
 
             if action == "contacts_list":
                 return self._handle_contacts_list(body)
+            if action == "contacts_set_alias":
+                return self._handle_contacts_set_alias(body)
             if not action or not channel_name:
                 return json.dumps({"status": "error", "message": "action and channel required"})
 
@@ -660,11 +662,30 @@ class ChannelsHandler:
             creds[key] = value
         return creds
 
+    def _bot_already_connected(self, channel_name: str, creds: dict) -> bool:
+        """Whether a running instance already uses this bot. A type's first
+        field (app id, client id or token) names the bot."""
+        from agent import team
+        from channel.channel_instances import resolve_channel_instances
+
+        fields = self.CHANNEL_DEFS[channel_name]["fields"]
+        key = fields[0]["key"] if fields else ""
+        value = str(creds.get(key) or "").strip() if key else ""
+        if not value:
+            return False
+        return any(inst.channel_type == channel_name and str(inst.credentials.get(key) or "").strip() == value
+                   for inst in resolve_channel_instances(team.resolve(conf())))
+
     def _handle_instance_connect(self, channel_name: str, instance_id: str, updates: dict):
         """Create (empty id) or reconnect a channel instance, stored in team.json."""
         from channel.channel_instances import upsert_instance
 
         creds = self._clean_credentials(channel_name, updates)
+        if not instance_id and self._bot_already_connected(channel_name, creds):
+            from common import i18n
+            return json.dumps({"status": "error",
+                               "message": i18n.t("这个机器人已经接入过了", "This bot is already connected")},
+                              ensure_ascii=False)
         # Weixin scans its token during the QR flow (before the instance exists),
         # which lands in the global config. Fold it into this instance's own
         # credentials so the instance is self-contained: it stays logged in
@@ -800,10 +821,12 @@ class ChannelsHandler:
 
     @staticmethod
     def _attach_access(cards: list, key: str) -> None:
-        """Mark cards whose other senders are not answered by the bound Agent."""
+        """Mark cards whose other senders are not answered by the bound Agent,
+        and those only their account's owner can message."""
         try:
-            from agent.guest import store
+            from agent.guest import contacts, store
             for card in cards:
+                card["personal"] = contacts.is_personal(card["name"])
                 card["access_others"] = store.channel_access(card.get(key) or "")["others"]
         except Exception as e:
             logger.warning(f"[WebChannel] Channel access lookup failed: {e}")
@@ -812,6 +835,11 @@ class ChannelsHandler:
         """Who may talk to one channel's bot: its admins, and everyone else."""
         from agent.guest import contacts
 
+        if contacts.is_personal(channel_name):
+            from common import i18n
+            return json.dumps({"status": "error", "message": i18n.t("这个通道只有账号本人能发消息",
+                                                                    "Only the account owner can message this channel")},
+                              ensure_ascii=False)
         try:
             if action == "access_claim":
                 return json.dumps({"status": "success", **contacts.new_claim(instance_id)})
@@ -821,7 +849,8 @@ class ChannelsHandler:
                 contacts.set_admin(channel_name, instance_id, body.get("id"), bool(body.get("admin")),
                                    name=body.get("name", ""))
             elif action == "access_set_others":
-                contacts.set_others(instance_id, body.get("others", ""), body.get("guest_profile", ""))
+                guest = body.get("guest")
+                contacts.set_others(instance_id, body.get("others", ""), guest if isinstance(guest, dict) else None)
             elif action != "access_get":
                 return json.dumps({"status": "error", "message": f"unknown action: {action}"})
         except ValueError as e:
@@ -832,11 +861,22 @@ class ChannelsHandler:
 
     @staticmethod
     def _handle_contacts_list(body: dict):
-        from agent.guest import contacts
+        from agent.guest import contacts, store
 
         people = contacts.directory(str(body.get("source") or ""), str(body.get("query") or ""))
-        return json.dumps({"status": "success", "contacts": people, "profiles": contacts.guest_profiles()},
-                          ensure_ascii=False)
+        return json.dumps({"status": "success", "contacts": people, "sources": store.contact_sources(),
+                           "profiles": contacts.guest_pages()}, ensure_ascii=False)
+
+    @staticmethod
+    def _handle_contacts_set_alias(body: dict):
+        from agent.guest import contacts
+
+        try:
+            contact = contacts.set_alias(body.get("instance_id", ""), body.get("id", ""), body.get("kind", "user"),
+                                         body.get("name", ""), body.get("avatar", ""))
+        except ValueError as e:
+            return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        return json.dumps({"status": "success", "contact": contact}, ensure_ascii=False)
 
     @staticmethod
     def _bind_setup_owner(channel_name: str, instance_id: str, updates: dict) -> None:

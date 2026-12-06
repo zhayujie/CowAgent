@@ -4,8 +4,8 @@
 - with nothing configured every sender gets the bound Agent, as before, and is
   recorded in the contact directory;
 - an admin is bound with a one-time code sent in a private chat;
-- only with an admin can everyone else be handed to a guest profile or ignored,
-  and losing the last admin falls back to the bound Agent;
+- only with an admin can everyone else be limited (a sandbox set up on the
+  channel itself) or ignored, and losing the last admin keeps it restricted;
 - guests never reach the owner's plugins, commands or files;
 - the scheduler's recipient directory lives in the contact table and still
   reads the old JSON file;
@@ -13,6 +13,7 @@
 """
 
 import json
+import os
 import shutil
 import textwrap
 from types import SimpleNamespace
@@ -33,7 +34,7 @@ def env(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
     monkeypatch.setenv("COW_DATA_DIR", str(data))
-    monkeypatch.setitem(config.conf(), "guest_share", {"enabled": False})
+    monkeypatch.setitem(config.conf(), "guest_share", {})
     monkeypatch.setattr(contacts, "_claims", {})
     monkeypatch.setattr(contacts, "_setup_owners", {})
     monkeypatch.setattr(contacts, "_suggestions", {})
@@ -134,17 +135,14 @@ def test_claim_codes_are_per_instance_and_burn_after_wrong_guesses(env):
 # -- everyone else ------------------------------------------------------------
 
 def test_others_can_only_change_once_there_is_an_admin(env):
-    slug = _profile()
     with pytest.raises(ValueError):
-        contacts.set_others("feishu", contacts.GUEST, slug)
+        contacts.set_others("feishu", contacts.GUEST)
     _bind_admin()
-    with pytest.raises(ValueError):
-        contacts.set_others("feishu", contacts.GUEST, "missing")
-    contacts.set_others("feishu", contacts.GUEST, slug)
+    contacts.set_others("feishu", contacts.GUEST)
 
     assert contacts.resolve(_ctx("hi", sender="boss")).role == contacts.ADMIN
     guest = contacts.resolve(_ctx("hi", sender="stranger"))
-    assert guest.role == contacts.GUEST and guest.guest_profile == slug
+    assert guest.role == contacts.GUEST and guest.guest_profile == ""
     assert contacts.resolve(_ctx("hi", sender="", group=True)).role == contacts.GUEST
 
     contacts.set_others("feishu", contacts.BLOCKED)
@@ -239,12 +237,13 @@ def test_a_channel_can_suggest_an_admin_until_there_is_one(env):
 
 # -- names, avatars and the directory -----------------------------------------
 
-def test_missing_names_are_looked_up_at_most_once_a_day(env):
+def test_profiles_are_looked_up_at_most_once_a_day(env):
     asked = []
+    names = {"user": "Alice"}
 
     def profile(external_id, kind):
         asked.append((external_id, kind))
-        return {"name": "Team" if kind == "group" else "Alice", "avatar": f"https://img/{external_id}"}
+        return {"name": "Team" if kind == "group" else names["user"], "avatar": f"https://img/{external_id}"}
 
     live = SimpleNamespace(contact_profile=profile)
     contacts.resolve(_ctx("hi", sender="u1"), live)
@@ -252,6 +251,12 @@ def test_missing_names_are_looked_up_at_most_once_a_day(env):
     assert asked == [("u1", "user")]
     alice = store.get_contact("feishu", "u1")
     assert alice["name"] == "Alice" and alice["avatar"] == "https://img/u1"
+
+    # A day later a rename on the channel comes through.
+    names["user"] = "Alice W"
+    contacts._profile_tried.clear()
+    contacts.resolve(_ctx("next day", sender="u1"), live)
+    assert store.get_contact("feishu", "u1")["name"] == "Alice W"
 
     contacts.resolve(_ctx("@bot hi", sender="u2", name="Bob", group=True), live)
     assert store.get_contact("feishu", "u2")["avatar"] == "https://img/u2"
@@ -278,9 +283,73 @@ def test_the_console_lists_contacts_with_guest_pages(env):
     from channel.web.api.channels import ChannelsHandler
     contacts.resolve(_ctx("hi", sender="u1", name="Alice"))
     _profile()
+    store.touch_contact("web", "help", external_id="v-1", count=True)
     out = json.loads(ChannelsHandler._handle_contacts_list({"source": "feishu"}))
     assert [c["name"] for c in out["contacts"]] == ["Alice"]
+    # The filter lists every source, not only those the filtered rows came from.
+    assert out["sources"] == ["feishu", "web"]
     assert [p["slug"] for p in out["profiles"]] == ["help"]
+
+
+def test_a_personal_channel_answers_its_owner_as_admin_without_access_settings(env):
+    from channel.web.api.channels import ChannelsHandler
+
+    access = contacts.resolve(_ctx("hi", sender="me", name="Me", channel_type="weixin", instance="weixin"))
+    assert access.role == contacts.ADMIN
+    row = store.get_contact("weixin", "me")
+    assert row["role"] == "" and row["receiver"] == "me"
+    assert contacts.directory(source="weixin")[0]["role"] == contacts.ADMIN
+
+    refused = json.loads(ChannelsHandler()._handle_access("access_claim", "weixin", "weixin", {}))
+    assert refused["status"] == "error"
+
+
+A_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+
+def test_the_owner_names_a_contact_over_what_the_channel_reports(env):
+    contacts.resolve(_ctx("hi", sender="u1", name="Alice"))
+    view = contacts.set_alias("feishu", "u1", "user", "  Alice (sales)  ", A_PNG)
+    assert view["name"] == "Alice (sales)" and view["avatar"] == A_PNG and view["channel_name"] == "Alice"
+
+    # The channel keeps refreshing its own name underneath.
+    contacts.resolve(_ctx("hi", sender="u1", name="Alice W"))
+    shown = contacts.directory()[0]
+    assert shown["name"] == "Alice (sales)" and shown["channel_name"] == "Alice W"
+    assert [c["id"] for c in contacts.directory(query="sales")] == ["u1"]
+    assert contacts.ContactRecipients("")._entry(store.get_contact("feishu", "u1"))["name"] == "Alice (sales)"
+
+    cleared = contacts.set_alias("feishu", "u1", "user", "", "")
+    assert cleared["name"] == "Alice W" and cleared["avatar"] == ""
+
+
+def test_a_contact_avatar_must_be_a_small_image(env):
+    contacts.resolve(_ctx("hi", sender="u1"))
+    for bad in ("https://example.com/a.png", "data:image/svg+xml;base64,PHN2Zz4=",
+                "data:image/png;base64," + "A" * contacts.ALIAS_AVATAR_MAX):
+        with pytest.raises(ValueError):
+            contacts.set_alias("feishu", "u1", "user", "", bad)
+    with pytest.raises(ValueError):
+        contacts.set_alias("feishu", "nobody", "user", "x", "")
+
+
+def test_a_database_from_before_the_alias_columns_gets_them(env):
+    import sqlite3
+
+    path = store._db_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    old_schema = store._SCHEMA.replace(
+        "    last_seen   REAL NOT NULL DEFAULT 0,\n    alias        TEXT NOT NULL DEFAULT '',\n"
+        "    alias_avatar TEXT NOT NULL DEFAULT ''\n", "    last_seen   REAL NOT NULL DEFAULT 0\n")
+    assert "alias" not in old_schema
+    conn = sqlite3.connect(path)
+    conn.executescript(old_schema)
+    conn.execute("INSERT INTO guest_contacts (source, instance_id, external_id, name) VALUES ('feishu', 'feishu', 'u1', 'Old')")
+    conn.commit()
+    conn.close()
+    store._ready_path = None
+
+    assert contacts.set_alias("feishu", "u1", "user", "New", "")["name"] == "New"
 
 
 # -- routing in the channel ---------------------------------------------------
@@ -329,11 +398,15 @@ class _FakeService:
     def __init__(self, results, files_dir):
         self.results = list(results)
         self.calls = []
+        self.states = []
+        self.sinks = []
         self.cleared = []
         self.files_dir = files_dir
 
-    def run_turn(self, state, visitor_id, session_id, text):
+    def run_turn(self, state, visitor_id, session_id, text, on_agent_event=None):
+        self.states.append(state)
         self.calls.append((visitor_id, session_id, text))
+        self.sinks.append(on_agent_event)
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -349,24 +422,75 @@ class _FakeService:
 def test_a_guest_reply_carries_its_files_and_ids_stay_separate(env, monkeypatch):
     from agent.guest import runtime
 
-    slug = _profile()
     files = [{"file_name": "a.png", "path": "/a.png", "file_type": "image", "size": 1},
              {"file_name": "b.pdf", "path": "/b.pdf", "file_type": "document", "size": 1}]
     service = _FakeService([TurnResult("done", "done", files, [], 1), TurnResult("x", "done", [], [], 1)], env)
     monkeypatch.setattr(runtime, "get_service", lambda: service)
 
-    access = contacts.Access(role=contacts.GUEST, guest_profile=slug, instance_id="feishu", sender_id="u1")
+    access = contacts.Access(role=contacts.GUEST, instance_id="feishu", sender_id="u1")
     reply = contacts.answer_as_guest(_ctx("hi"), access)
     assert reply.content == "done"
     assert [r.type for r in reply.extra_replies] == [ReplyType.IMAGE_URL, ReplyType.FILE]
     assert reply.extra_replies[1].file_name == "b.pdf"
 
-    in_group = contacts.Access(role=contacts.GUEST, guest_profile=slug, instance_id="feishu", sender_id="u1",
-                               group_id="grp")
-    contacts.answer_as_guest(_ctx("hi"), in_group)
+    in_group = contacts.Access(role=contacts.GUEST, instance_id="feishu", sender_id="u1", group_id="grp")
+    streaming = _ctx("hi")
+    streaming["on_event"] = card = lambda event: None
+    contacts.answer_as_guest(streaming, in_group)
     (v1, s1, _), (v2, s2, _) = service.calls
     assert v1 == v2 and s1 != s2
     assert all(len(i) <= 64 for i in (v1, s1, s2))
+    # The channel's typing card follows the guest run.
+    assert service.sinks == [None, card]
+    assert {s.slug for s in service.states} == {"@feishu"}
+
+
+def test_others_with_limits_are_set_on_the_channel_not_a_guest_page(env):
+    from agent.guest.profile import list_slugs
+    from channel.web.api.channels import ChannelsHandler
+
+    from agent.guest.profile import DEFAULT_TOOLS
+
+    _bind_admin()
+    contacts.set_others("feishu", contacts.GUEST)
+    state = contacts.channel_guest_state("feishu")
+    assert state.active and state.slug == "@feishu"
+    assert state.effective["tools"] == list(DEFAULT_TOOLS)
+    assert state.effective["network"]["enabled"] is True
+    assert state.effective["limits"]["daily_messages"] == 100
+    assert state.effective["limits"]["daily_tokens"] == 0
+
+    # An empty count means no daily limit; unknown tools are dropped.
+    contacts.set_others("feishu", contacts.GUEST, {"tools": ["web_search", "bash", 3], "daily_messages": None})
+    state = contacts.channel_guest_state("feishu")
+    assert state.effective["tools"] == ["web_search"] and state.effective["network"]["enabled"] is True
+    assert state.effective["limits"]["daily_messages"] == 0
+    assert not os.path.exists(state.profile.path) and list_slugs() == []
+
+    # Switching modes keeps the settings, and they survive a restart.
+    contacts.set_others("feishu", contacts.BLOCKED)
+    contacts._policies = None
+    view = json.loads(ChannelsHandler()._handle_access("access_get", "feishu", "feishu", {}))
+    assert view["others"] == contacts.BLOCKED
+    assert view["guest"] == {"tools": ["web_search"], "daily_messages": 0}
+    assert "profiles" not in view
+
+    updated = json.loads(ChannelsHandler()._handle_access(
+        "access_set_others", "feishu", "feishu",
+        {"others": "guest", "guest": {"tools": ["time"], "daily_messages": 3}}))
+    assert updated["others"] == contacts.GUEST and updated["guest"] == {"tools": ["time"], "daily_messages": 3}
+    assert contacts.channel_slug("odd id/1").startswith("@") and "/" not in contacts.channel_slug("odd id/1")
+
+
+def test_a_plugin_may_still_hand_a_sender_to_a_guest_page(env, monkeypatch):
+    from agent.guest import runtime
+
+    slug = _profile()
+    service = _FakeService([TurnResult("hi", "done", [], [], 1)], env)
+    monkeypatch.setattr(runtime, "get_service", lambda: service)
+    access = contacts.Access(role=contacts.GUEST, guest_profile=slug, instance_id="feishu", sender_id="u1")
+    assert contacts.answer_as_guest(_ctx("hi"), access).content == "hi"
+    assert service.states[0].slug == slug
 
 
 def test_a_full_conversation_starts_over_and_limits_are_explained(env, monkeypatch):

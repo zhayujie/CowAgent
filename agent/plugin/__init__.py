@@ -194,7 +194,7 @@ def after_tool(tool_name: str, arguments: dict, result: Any) -> Any:
 
 def _who(info: dict, agent=None) -> dict:
     """Fill in who the work is for: session, Agent, channel sender, guest profile."""
-    from agent.guest.contacts import current_access
+    from agent.guest.contacts import CHANNEL_SLUG_PREFIX, current_access
     from common.runtime_identity import current_identity
 
     ident = current_identity()
@@ -204,7 +204,10 @@ def _who(info: dict, agent=None) -> dict:
     info.setdefault("user_id", (access.user_id or access.sender_id) if access else "")
     info.setdefault("channel_type", access.channel_type if access else "")
     guest_profile = getattr(agent, "guest_slug", "") or (access.guest_profile if access else "")
-    info.setdefault("guest_profile", guest_profile or "")
+    # A channel's own sandbox is not a guest page.
+    if guest_profile.startswith(CHANNEL_SLUG_PREFIX):
+        guest_profile = ""
+    info.setdefault("guest_profile", guest_profile)
     return info
 
 
