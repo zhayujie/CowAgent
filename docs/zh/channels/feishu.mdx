@@ -13,7 +13,7 @@ description: "将 CowAgent 接入飞书（Lark）自建应用，支持单聊和�
 
 ### 方式一：扫码一键接入（推荐）
 
-启动 Cow 项目后在终端中即可完成扫码创建。或打开 Web 控制台（本地链接：http://127.0.0.1:9899 ），选择 **通道** 菜单，点击 **接入通道**，选择 **飞书**，点击 **一键创建飞书应用**，使用 **飞书 App** 扫描二维码即可自动完成应用创建并接入:
+启动 Cow 项目后在终端中即可完成扫码创建。或打开 Web 控制台（本地链接：http://127.0.0.1:9899 ），选择 **集成** 菜单，点击 **接入**，选择 **飞书**，点击 **一键创建飞书应用**，使用 **飞书 App** 扫描二维码即可自动完成应用创建并接入:
 
 
 <img src="https://cdn.link-ai.tech/doc/20260505181126.png" width="800"/>
@@ -23,7 +23,7 @@ description: "将 CowAgent 接入飞书（Lark）自建应用，支持单聊和�
   1. `lark-oapi` 依赖版本需要 >=1.5.5
   2. 扫码创建出的应用会自动预置全部所需权限（消息收发、卡片读写、群聊事件等）和事件订阅，无需到开发者后台手动配置。
   3. 扫码的人会自动成为这个通道的 [管理员](/zh/channels#访问权限)。
-  4. 控制台显示联系人的名字和头像需要 `contact:user.base:readonly` 权限，扫码创建的应用默认没有。如需显示，在开发者后台的 **权限管理** 中开通并发布新版本，通讯录权限范围需包含这些成员。
+  4. 控制台显示用户的名字和头像需要 `contact:user.base:readonly` 权限，扫码创建的应用默认没有。如需显示，在开发者后台的 **权限管理** 中开通并发布新版本，通讯录权限范围需包含这些成员。
 </Note>
 
 
@@ -47,7 +47,7 @@ description: "将 CowAgent 接入飞书（Lark）自建应用，支持单聊和�
 im:message,im:message.group_at_msg,im:message.group_at_msg:readonly,im:message.p2p_msg,im:message.p2p_msg:readonly,im:message:send_as_bot,im:resource,cardkit:card:write,contact:user.base:readonly
 ```
 
-其中 `contact:user.base:readonly` 用于在控制台显示联系人的名字和头像，通讯录权限范围需包含这些成员。
+其中 `contact:user.base:readonly` 用于在控制台显示用户的名字和头像，通讯录权限范围需包含这些成员。
 
 <img src="https://cdn.link-ai.tech/doc/feishu-hosting-add-auth2.png" width="800"/>
 
@@ -59,7 +59,7 @@ im:message,im:message.group_at_msg,im:message.group_at_msg:readonly,im:message.p
 
 <Tabs>
   <Tab title="Web 控制台">
-    打开 Web 控制台，选择 **通道** 菜单，点击 **接入通道**，选择 **飞书**，切换到「手动填写」Tab，输入 App ID 和 App Secret，点击接入即可。
+    打开 Web 控制台，选择 **集成** 菜单，点击 **接入**，选择 **飞书**，切换到「手动填写」Tab，输入 App ID 和 App Secret，点击接入即可。
   </Tab>
   <Tab title="配置文件">
     在 `config.json` 中添加以下配置后启动程序：
