@@ -544,10 +544,21 @@ class BrowserTool(BaseTool):
         shot = self._get_service().screenshot(full_page=full_page, cwd=self.cwd)
         message = f"Screenshot saved to: {shot['path']}"
         if shot.get("width"):
+            dpr = shot.get("dpr") or 1
+            image_width = shot.get("image_width")
             message += (
-                f"\nViewport {shot['width']}x{shot['height']} CSS px (devicePixelRatio "
-                f"{shot.get('dpr', 1):g}); image pixels are CSS pixels."
+                f"\nViewport {shot['width']}x{shot['height']} CSS px (devicePixelRatio {dpr:g})"
             )
+            if image_width and dpr > 1.01 and (
+                    abs(image_width - shot["width"] * dpr) < abs(image_width - shot["width"])):
+                message += (
+                    f"; the image is {image_width}x{shot.get('image_height')} device px, so "
+                    f"divide image coordinates by {dpr:g} to get click x/y."
+                )
+                if full_page:
+                    message += f" Then subtract the scroll offset y={shot.get('scrollY', 0):g}."
+                return ToolResult.success(message)
+            message += "; image pixels are CSS pixels."
             if full_page:
                 message += (
                     f" The image starts at the page top; the viewport is scrolled to "

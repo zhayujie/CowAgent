@@ -104,6 +104,32 @@ def test_screenshot_explains_its_coordinates(tool):
     assert "click y = image y - 300" in full
 
 
+def test_screenshot_left_at_device_pixels_says_how_to_convert(tool, monkeypatch):
+    instance, stub = tool
+    monkeypatch.setattr(stub, "screenshot", lambda *a, **k: {
+        "path": "/tmp/shot.png", "width": 1280, "height": 720, "dpr": 1.25,
+        "scrollX": 0, "scrollY": 300, "image_width": 1600, "image_height": 900})
+    result = instance.execute({"action": "screenshot"}).result
+    assert "1600x900 device px" in result and "divide image coordinates by 1.25" in result
+    assert "image pixels are CSS pixels" not in result
+
+
+@pytest.mark.parametrize("css_width, dpr, expected", [
+    (400, 2, (400, 300)),    # device pixels: shrunk
+    (800, 2, (800, 600)),    # already CSS pixels: kept
+    (800, 1, (800, 600)),
+])
+def test_device_pixel_screenshots_are_shrunk_to_css_pixels(tmp_path, css_width, dpr, expected):
+    Image = pytest.importorskip("PIL.Image")
+    from agent.tools.browser.browser_service import _to_css_pixels
+
+    path = str(tmp_path / "shot.png")
+    Image.new("RGB", (800, 600)).save(path)
+    assert _to_css_pixels(path, css_width, dpr) == {"image_width": expected[0], "image_height": expected[1]}
+    with Image.open(path) as img:
+        assert img.size == expected
+
+
 def test_upload_is_a_page_changing_action():
     assert not _check_read_only("browser", {"action": "upload"}, None).allowed
     assert _check_read_only("browser", {"action": "wait"}, None).allowed

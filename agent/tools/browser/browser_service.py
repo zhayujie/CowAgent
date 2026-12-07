@@ -479,6 +479,34 @@ def _clamp_timeout(timeout, default: int) -> int:
     return min(value, _MODEL_TIMEOUT_CEILING_MS)
 
 
+def _to_css_pixels(path: str, css_width, dpr: float) -> Dict[str, Any]:
+    """Shrink a device-pixel screenshot to CSS pixels and report the image size.
+
+    scale="css" divides by the context's deviceScaleFactor, which is unset on
+    contexts reached through connect_over_cdp, so on a high-DPI display those
+    screenshots come back at device pixels.
+    """
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            width, height = img.size
+            if css_width and dpr > 1.01 and abs(width - css_width * dpr) < abs(width - css_width):
+                size = (max(1, round(width / dpr)), max(1, round(height / dpr)))
+                img.resize(size, Image.LANCZOS).save(path)
+                width, height = size
+        return {"image_width": width, "image_height": height}
+    except Exception as e:
+        logger.debug(f"[Browser] Screenshot size check failed: {e}")
+        return {}
+
+
+def _single_file_error(count: int) -> str:
+    return (
+        f"Upload failed: this file input takes one file, but {count} were given. "
+        "Upload them one at a time, or look for an input that accepts multiple files."
+    )
+
+
 class BrowserService:
     """Manages a Playwright browser on a dedicated background thread.
 
@@ -1678,11 +1706,15 @@ class BrowserService:
         try:
             metrics = page.evaluate(
                 "() => ({width: innerWidth, height: innerHeight, dpr: devicePixelRatio, "
-                "scrollX: scrollX, scrollY: scrollY})"
+                "scrollX: scrollX, scrollY: scrollY, "
+                "pageWidth: Math.max(innerWidth, document.documentElement.scrollWidth)})"
             )
         except Exception:
             metrics = {}
-        return {"path": filepath, **metrics}
+        css_width = metrics.pop("pageWidth", None) if full_page else metrics.get("width")
+        metrics.pop("pageWidth", None)
+        return {"path": filepath, **metrics,
+                **_to_css_pixels(filepath, css_width, metrics.get("dpr") or 1)}
 
     def click(self, ref: Optional[int] = None, selector: Optional[str] = None,
               timeout: int = 5000) -> Dict[str, Any]:
@@ -1750,15 +1782,19 @@ class BrowserService:
         page = self._current_page()
         try:
             with self._upload_target(ref, selector, timeout) as element:
-                is_file_input = element.evaluate(
-                    "el => el.tagName === 'INPUT' && el.type === 'file'"
+                field = element.evaluate(
+                    "el => el.tagName === 'INPUT' && el.type === 'file' ? {multiple: el.multiple} : null"
                 )
-                if is_file_input:
+                if field is not None:
+                    if len(files) > 1 and not field["multiple"]:
+                        return {"error": _single_file_error(len(files))}
                     element.set_input_files(files, timeout=timeout)
                 else:
                     # A button that opens the file picker: catch the picker it opens.
                     with page.expect_file_chooser(timeout=timeout) as chooser:
                         element.click(timeout=timeout)
+                    if len(files) > 1 and not chooser.value.is_multiple():
+                        return {"error": _single_file_error(len(files))}
                     chooser.value.set_files(files, timeout=timeout)
             page.wait_for_timeout(500)
             return {"uploaded": [os.path.basename(f) for f in files]}
