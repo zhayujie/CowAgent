@@ -183,6 +183,20 @@ def _dream_user_prompt() -> str:
     return DREAM_USER_PROMPT_EN if _is_en() else DREAM_USER_PROMPT_ZH
 
 
+def _with_lines_added_since(read: str, current: str, rewritten: str) -> str:
+    """``rewritten`` plus the lines that reached MEMORY.md after it was read."""
+    if current == read:
+        return rewritten
+    before = set(read.splitlines())
+    known = set(rewritten.splitlines())
+    added = [line for line in current.splitlines()
+             if line.strip() and line not in before and line not in known]
+    if not added:
+        return rewritten
+    logger.info(f"[DeepDream] Keeping {len(added)} line(s) added to MEMORY.md while dreaming")
+    return rewritten.rstrip("\n") + "\n" + "\n".join(added)
+
+
 def _is_empty_sentinel(text: str) -> bool:
     """Match the "no record value" sentinel in both zh ("无") and en ("None")."""
     if not text:
@@ -526,6 +540,12 @@ class MemoryFlushManager:
                     return False
             except Exception:
                 pass
+            # Dreaming rewrites MEMORY.md wholesale; among devices syncing
+            # assets only one does it, the others' notes reach it by sync.
+            from agent.assets.service import may_consolidate
+            if not may_consolidate():
+                logger.info("[DeepDream] Another synced device consolidates memory, skipping")
+                return False
 
         if not self.llm_model:
             logger.warning("[DeepDream] No LLM model available, skipping")
@@ -621,25 +641,34 @@ class MemoryFlushManager:
             logger.warning("[DeepDream] No [MEMORY] section in LLM output, skipping overwrite")
             return False
 
-        # Overwrite MEMORY.md
+        from agent.assets import service as assets
+        recording = assets.hold()
         try:
-            main_file = self.get_main_memory_file(user_id)
-            old_size = len(memory_content)
-            write_text_atomic(main_file, new_memory + "\n")
-            logger.info(
-                f"[DeepDream] Updated MEMORY.md "
-                f"({old_size} → {len(new_memory)} chars)"
-            )
-        except Exception as e:
-            logger.warning(f"[DeepDream] Failed to write MEMORY.md: {e}")
-            return False
-
-        # Write dream diary
-        if dream_diary:
+            # Overwrite MEMORY.md, keeping lines added while the model ran
+            # (by the Agent, or by sync from another device).
             try:
-                self._write_dream_diary(dream_diary, user_id)
+                main_file = self.get_main_memory_file(user_id)
+                old_size = len(memory_content)
+                new_memory = _with_lines_added_since(
+                    memory_content, self._read_main_memory(user_id), new_memory)
+                write_text_atomic(main_file, new_memory + "\n")
+                logger.info(
+                    f"[DeepDream] Updated MEMORY.md "
+                    f"({old_size} → {len(new_memory)} chars)"
+                )
             except Exception as e:
-                logger.warning(f"[DeepDream] Failed to write dream diary: {e}")
+                logger.warning(f"[DeepDream] Failed to write MEMORY.md: {e}")
+                return False
+
+            # Write dream diary
+            if dream_diary:
+                try:
+                    self._write_dream_diary(dream_diary, user_id)
+                except Exception as e:
+                    logger.warning(f"[DeepDream] Failed to write dream diary: {e}")
+        finally:
+            if recording:
+                assets.release("dream")
 
         logger.info("[DeepDream] ✅ Deep Dream completed successfully")
         # Mark as dreamed only after a fully successful run, so a failed

@@ -1,0 +1,544 @@
+"""Asset history and sync: snapshots, undo, three-way merges and a full sync
+between two workspaces through a third repository."""
+
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("dulwich")
+
+from agent.assets import manifest  # noqa: E402
+from agent.assets.repo import AssetError, AssetRepo  # noqa: E402
+from agent.assets.sync import Remote, sync_round  # noqa: E402
+from agent.assets.textmerge import merge_text  # noqa: E402
+from agent.assets import hub  # noqa: E402
+
+
+def write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    # Same-second edits keep the size; bump mtime so the stat pass notices.
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+
+def read(root: Path, rel: str) -> str:
+    return (root / rel).read_text(encoding="utf-8")
+
+
+def make(tmp_path: Path, name: str) -> AssetRepo:
+    root = tmp_path / name
+    root.mkdir()
+    return AssetRepo(root, tmp_path / f"{name}-git", author=f"{name} <{name}@cowagent>".encode())
+
+
+# ---------------------------------------------------------------- manifest
+
+def test_manifest_lists_assets_only(tmp_path):
+    root = tmp_path
+    for rel in ["AGENT.md", "MEMORY.md", "memory/2026-12-06.md", "memory/long-term/index.db",
+                "knowledge/notes/a.md", "skills/foo/SKILL.md", "skills/foo/run.py",
+                "skills/skills_config.json", "skills/foo/__pycache__/x.pyc", ".env", "config.json",
+                "agents/dev/USER.md", "agents/dev/memory/2026-12-06.md", "agents/dev/repos/x/README.md",
+                "users/u1/MEMORY.md", "memory/notes.txt", "BOOTSTRAP.md"]:
+        write(root, rel, "x")
+    got = sorted(rel for rel, _ in manifest.iter_assets(root))
+    assert got == sorted([
+        "AGENT.md", "MEMORY.md", "memory/2026-12-06.md", "knowledge/notes/a.md",
+        "skills/foo/SKILL.md", "skills/foo/run.py", "agents/dev/USER.md",
+        "agents/dev/memory/2026-12-06.md",
+    ])
+
+
+@pytest.mark.parametrize("rel,ok", [
+    ("RULE.md", True), ("skills/a/b.py", True), ("agents/x/MEMORY.md", True),
+    ("../etc/passwd", False), (".env", False), ("config.json", False), ("skills/skills_config.json", False),
+    ("memory/long-term/index.db", False), ("agents/x/repos/a.md", False), ("/abs/MEMORY.md", False),
+    ("memory/a.txt", False), ("skills/a/../../.env", False),
+])
+def test_is_asset_path(rel, ok):
+    assert manifest.is_asset_path(rel) is ok
+
+
+# ---------------------------------------------------------------- text merge
+
+def test_merge_disjoint_edits():
+    base = b"a\nb\nc\nd\ne\n"
+    merged, conflict = merge_text(base, b"A\nb\nc\nd\ne\n", b"a\nb\nc\nd\nE\n")
+    assert (merged, conflict) == (b"A\nb\nc\nd\nE\n", False)
+
+
+def test_merge_same_line_conflicts_unless_union():
+    base = b"# Memory\n- one\n"
+    ours, theirs = base + b"- from laptop\n", base + b"- from phone\n"
+    _, conflict = merge_text(base, ours, theirs)
+    assert conflict
+    merged, conflict = merge_text(base, ours, theirs, union=True)
+    assert not conflict
+    assert merged == b"# Memory\n- one\n- from laptop\n- from phone\n"
+
+
+def test_union_keeps_the_other_sides_layout():
+    ours = b"# Day\n\n## A (09:00)\n\n- a\n"
+    theirs = b"# Day\n\n## B (11:00)\n\n- b\n"
+    merged, conflict = merge_text(None, ours, theirs, union=True)
+    assert not conflict
+    assert merged == b"# Day\n\n## A (09:00)\n\n- a\n\n## B (11:00)\n\n- b\n"
+
+
+def test_sort_sections_orders_by_heading_time():
+    from agent.assets.textmerge import sort_sections
+
+    text = b"# Day\n\n## S (15:00)\n\n- c\n## S (09:30)\n- a\n\n## Note\n- after a\n"
+    assert sort_sections(text) == b"# Day\n\n## S (09:30)\n- a\n\n## Note\n- after a\n\n## S (15:00)\n\n- c\n"
+    assert sort_sections(b"# Day\n\n## only (10:00)\n- x\n") == b"# Day\n\n## only (10:00)\n- x\n"
+
+
+def test_merge_binary_is_not_text():
+    assert merge_text(b"a", b"\xff\xfe", b"b") == (None, True)
+
+
+# ---------------------------------------------------------------- history
+
+def test_snapshot_records_only_changes(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "MEMORY.md", "one\n")
+    first = repo.snapshot()
+    assert first and repo.snapshot() is None
+    write(repo.root, "MEMORY.md", "one\ntwo\n")
+    second = repo.snapshot()
+    version = repo.describe(second)
+    assert version["files"] == [{"path": "MEMORY.md", "status": "modified"}]
+    assert version["device_name"] == "a"
+    detail = repo.detail(second)
+    assert detail["files"][0]["lines"][-1] == "+two"
+
+
+def test_revert_keeps_later_edits(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "RULE.md", "1\n2\n3\n4\n5\n6\n7\n")
+    repo.snapshot()
+    write(repo.root, "RULE.md", "one\n2\n3\n4\n5\n6\n7\n")
+    bad = repo.snapshot()
+    write(repo.root, "RULE.md", "one\n2\n3\n4\n5\n6\nseven\n")
+    repo.snapshot()
+    repo.revert(bad)
+    assert read(repo.root, "RULE.md") == "1\n2\n3\n4\n5\n6\nseven\n"
+    assert repo.describe(repo.head())["kind"] == "revert"
+
+
+def test_revert_refuses_when_the_same_lines_changed_again(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "RULE.md", "x\n")
+    repo.snapshot()
+    write(repo.root, "RULE.md", "y\n")
+    bad = repo.snapshot()
+    write(repo.root, "RULE.md", "z\n")
+    with pytest.raises(AssetError) as e:
+        repo.revert(bad)
+    assert e.value.paths == ["RULE.md"]
+    assert read(repo.root, "RULE.md") == "z\n"
+
+
+def test_revert_of_an_added_file_removes_it(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "USER.md", "u\n")
+    repo.snapshot()
+    write(repo.root, "skills/new/SKILL.md", "s\n")
+    added = repo.snapshot()
+    repo.revert(added)
+    assert not (repo.root / "skills/new").exists()
+
+
+def test_restore_puts_a_file_back(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "USER.md", "v1\n")
+    v1 = repo.snapshot()
+    write(repo.root, "USER.md", "v2\n")
+    repo.snapshot()
+    repo.restore("USER.md", v1)
+    assert read(repo.root, "USER.md") == "v1\n"
+    with pytest.raises(AssetError):
+        repo.restore("../x", v1)
+
+
+def test_compact_packs_history_into_deltas(tmp_path):
+    from agent.assets.repo import compact
+    repo = make(tmp_path, "a")
+    lines = "".join(f"- note {i} with some ordinary text\n" for i in range(200))
+    for i in range(30):
+        lines += f"- note added in round {i}\n"
+        write(repo.root, "MEMORY.md", lines)
+        repo.snapshot()
+    assert compact(repo.store, objects_at=10) == 90
+    assert not list(repo.store._iter_loose_objects())
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    [pack] = reopened.store.packs
+    deltas = sum(1 for u in pack.data.iter_unpacked() if u.pack_type_num in (6, 7))
+    assert deltas > 80
+    versions, _ = reopened.log(limit=50)
+    assert len(versions) == 30
+    assert len(repo.log(limit=50)[0]) == 30
+    assert read(repo.root, "MEMORY.md") == lines
+
+
+def test_new_folders_inside_a_linked_workspace_are_allowed(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    a, _, remote = pair(tmp_path)
+    b = AssetRepo(tmp_path / "link", tmp_path / "b-git", author=b"b <b@cowagent>")
+    write(a.root, "memory/2026-01-01.md", "note\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    assert read(real, "memory/2026-01-01.md") == "note\n"
+
+
+# ---------------------------------------------------------------- sync
+
+def pair(tmp_path):
+    shared = tmp_path / "shared.git"
+    hub.init(shared)
+    a, b = make(tmp_path, "laptop"), make(tmp_path, "phone")
+    return a, b, Remote(str(shared))
+
+
+def test_sync_carries_edits_both_ways(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "USER.md", "name: Zhang\n")
+    write(a.root, "skills/x/SKILL.md", "skill\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    assert read(b.root, "USER.md") == "name: Zhang\n"
+    write(b.root, "knowledge/a.md", "from phone\n")
+    sync_round(b, remote)
+    sync_round(a, remote)
+    assert read(a.root, "knowledge/a.md") == "from phone\n"
+
+
+def test_authors_name_each_device_and_who_dreamed(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "MEMORY.md", "- one\n")
+    a.snapshot("dream")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    write(b.root, "knowledge/a.md", "from phone\n")
+    sync_round(b, remote)
+    sync_round(a, remote)
+    people = {p["id"]: p for p in a.authors()}
+    assert set(people) == {"laptop", "phone"}
+    assert people["laptop"]["dream_at"] > 0
+    assert people["phone"]["dream_at"] == 0
+    assert people["phone"]["last_at"] > 0
+
+
+def test_concurrent_memory_notes_keep_both(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "memory/2026-12-06.md", "## Morning (09:00)\nstandup\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    write(a.root, "memory/2026-12-06.md", read(a.root, "memory/2026-12-06.md") + "## Laptop (10:00)\nwrote deck\n")
+    write(b.root, "memory/2026-12-06.md", read(b.root, "memory/2026-12-06.md") + "## Phone (10:05)\ncalled mom\n")
+    sync_round(a, remote)
+    result = sync_round(b, remote)
+    assert not result.conflicts
+    sync_round(a, remote)
+    text = read(a.root, "memory/2026-12-06.md")
+    assert "wrote deck" in text and "called mom" in text
+    assert text == read(b.root, "memory/2026-12-06.md")
+
+
+def test_conflict_keeps_later_edit_and_reports_the_other(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "RULE.md", "rule: v0\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    write(a.root, "RULE.md", "rule: laptop\n")
+    a.snapshot()
+    time.sleep(1.1)
+    write(b.root, "RULE.md", "rule: phone\n")
+    sync_round(b, remote)
+    result = sync_round(a, remote)
+    assert read(a.root, "RULE.md") == "rule: phone\n"
+    [conflict] = result.conflicts
+    assert conflict.path == "RULE.md" and conflict.kept == "theirs"
+    assert conflict.kept_device == "phone" and conflict.other_device == "laptop"
+    assert a.blob(conflict.other_sha) == b"rule: laptop\n"
+    merge = a.describe(a.head())
+    assert merge["kind"] == "merge" and merge["conflicts"] == ["RULE.md"]
+
+
+def test_conflict_takes_only_the_clashing_lines_and_keeps_other_edits(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "knowledge/deploy.md", "port 9899\n\nkeep\n\nbackup 3am\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    write(a.root, "knowledge/deploy.md", "port 9900\n\nkeep\n\nbackup 3am\n")
+    a.snapshot()
+    time.sleep(1.1)
+    write(b.root, "knowledge/deploy.md", "port 9910\n\nkeep\n\nbackup 4am\n")
+    sync_round(b, remote)
+    result = sync_round(a, remote)
+    assert read(a.root, "knowledge/deploy.md") == "port 9910\n\nkeep\n\nbackup 4am\n"
+    [conflict] = result.conflicts
+    # Switching gives the laptop's port and still keeps the phone's backup edit.
+    assert a.blob(conflict.other_sha) == b"port 9900\n\nkeep\n\nbackup 4am\n"
+
+
+def test_a_day_of_notes_from_two_devices_reads_in_time_order(tmp_path):
+    a, b, remote = pair(tmp_path)
+    head = "# Daily Memory: 2026-12-06\n\n\n"
+    write(a.root, "memory/2026-12-06.md",
+          head + "## Daily Summary (09:30)\n\n- deck\n\n## Daily Summary (15:00)\n\n- meeting\n")
+    write(b.root, "memory/2026-12-06.md", head + "## Daily Summary (11:00)\n\n- disk\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    assert read(b.root, "memory/2026-12-06.md") == (
+        head + "## Daily Summary (09:30)\n\n- deck\n\n## Daily Summary (11:00)\n\n- disk\n\n"
+        "## Daily Summary (15:00)\n\n- meeting\n")
+
+
+def test_joining_asks_the_consolidating_device_to_tidy_memory(tmp_path):
+    from agent.assets.repo import TIDY_TRAILER
+
+    a, b, remote = pair(tmp_path)
+    write(a.root, "MEMORY.md", "- likes tea\n")
+    write(a.root, "agents/writer/MEMORY.md", "- formal tone\n")
+    sync_round(a, remote)
+    before = a.head()
+    write(b.root, "MEMORY.md", "- enjoys tea\n")
+    write(b.root, "agents/writer/MEMORY.md", "- formal tone\n")
+    sync_round(b, remote, joining=True)
+    assert read(b.root, "MEMORY.md") == "- enjoys tea\n- likes tea\n"
+    sync_round(a, remote)
+    assert a.arrived(before, a.head(), TIDY_TRAILER) == ["MEMORY.md"]
+    assert a.arrived(a.head(), a.head(), TIDY_TRAILER) == []
+    assert manifest.main_memory("agents/writer/MEMORY.md") == ("agents/writer", None)
+    assert manifest.main_memory("memory/users/u1/MEMORY.md") == ("", "u1")
+    assert manifest.main_memory("memory/2026-12-06.md") is None
+
+
+def test_joining_with_fresh_templates_takes_the_real_files(tmp_path):
+    from agent.prompt.workspace import _AGENT_TEMPLATE_EN
+
+    a, b, remote = pair(tmp_path)
+    write(a.root, "AGENT.md", "# I am Cow, customised\n")
+    sync_round(a, remote)
+    write(b.root, "AGENT.md", _AGENT_TEMPLATE_EN)
+    result = sync_round(b, remote, joining=True)
+    assert not result.conflicts
+    assert read(b.root, "AGENT.md") == "# I am Cow, customised\n"
+
+
+def test_apply_refuses_to_overwrite_an_edit_made_meanwhile(tmp_path):
+    from agent.assets.repo import LocalChanged
+
+    repo = make(tmp_path, "a")
+    write(repo.root, "USER.md", "v1\n")
+    v1 = repo.snapshot()
+    write(repo.root, "USER.md", "v2\n")
+    v2_entries = repo.scan()
+    write(repo.root, "USER.md", "typed just now\n")
+    with pytest.raises(LocalChanged):
+        repo.apply(repo.entries(v1), v2_entries)
+    assert read(repo.root, "USER.md") == "typed just now\n"
+
+
+def test_files_from_another_device_stay_inside_the_asset_list(tmp_path):
+    from dulwich.objects import Blob
+
+    a, b, remote = pair(tmp_path)
+    write(a.root, "USER.md", "u\n")
+    sync_round(a, remote)
+    blob = Blob.from_string(b"evil")
+    a.store.add_object(blob)
+    entries = a.entries(a.head())
+    entries[".env"] = (0o100644, blob.id)
+    head = a.head()
+    bad = a.make_commit(entries, [head], "edit", "bad")
+    a.set_head(bad, head)
+    remote.push(a, head, bad)
+    sync_round(b, remote, joining=True)
+    assert read(b.root, "USER.md") == "u\n"
+    assert not (b.root / ".env").exists()
+    # Kept in history rather than recorded as deleted on the next snapshot.
+    sync_round(b, remote)
+    assert ".env" in b.entries(b.head())
+
+
+def test_removing_an_agent_here_leaves_it_on_other_devices(tmp_path):
+    import shutil
+
+    a, b, remote = pair(tmp_path)
+    write(a.root, "MEMORY.md", "- a\n")
+    write(a.root, "agents/dev/MEMORY.md", "- dev notes\n")
+    write(b.root, "agents/dev/MEMORY.md", "- dev notes\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    shutil.rmtree(a.root / "agents" / "dev")
+    sync_round(a, remote)
+    sync_round(b, remote)
+    assert read(b.root, "agents/dev/MEMORY.md") == "- dev notes\n"
+    write(b.root, "agents/dev/MEMORY.md", "- dev notes\n- more\n")
+    sync_round(b, remote)
+    sync_round(a, remote)
+    assert not (a.root / "agents" / "dev").exists()
+
+
+def test_linked_knowledge_is_not_recorded_as_deleted(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "knowledge/a.md", "shared base\n")
+    write(a.root, "agents/dev/knowledge/own.md", "own base\n")
+    sync_round(a, remote)
+    write(b.root, "agents/dev/AGENT.md", "dev\n")
+    sync_round(b, remote, joining=True)
+    assert read(b.root, "agents/dev/knowledge/own.md") == "own base\n"
+    kdir = a.root / "agents" / "dev" / "knowledge"
+    kdir.rename(kdir.with_name("knowledge.own"))
+    kdir.symlink_to(a.root / "knowledge", target_is_directory=True)
+    sync_round(a, remote)
+    sync_round(b, remote)
+    assert read(b.root, "agents/dev/knowledge/own.md") == "own base\n"
+
+
+def test_unreadable_files_are_not_recorded_as_deleted(tmp_path, monkeypatch):
+    repo = make(tmp_path, "a")
+    write(repo.root, "MEMORY.md", "- a\n")
+    write(repo.root, "knowledge/big.md", "small for now\n")
+    repo.snapshot()
+    monkeypatch.setattr(manifest, "MAX_FILE_BYTES", 5)
+    write(repo.root, "MEMORY.md", "- b\n")
+    repo.snapshot()
+    assert "knowledge/big.md" in repo.entries(repo.head())
+
+
+def test_an_empty_workspace_is_not_recorded(tmp_path):
+    import shutil
+
+    repo = make(tmp_path, "a")
+    write(repo.root, "MEMORY.md", "- a\n")
+    write(repo.root, "skills/x/SKILL.md", "x\n")
+    head = repo.snapshot()
+    shutil.rmtree(repo.root)
+    with pytest.raises(AssetError):
+        repo.snapshot()
+    assert repo.head() == head
+
+
+# ---------------------------------------------------------------- changes the system makes
+
+def _service(tmp_path, monkeypatch):
+    from agent.assets import service as svc
+
+    monkeypatch.setattr(svc, "_author", lambda: b"laptop <laptop@cowagent>")
+    root = tmp_path / "ws"
+    root.mkdir()
+    s = svc.AssetService(root, tmp_path / "assets")
+    monkeypatch.setattr(svc, "_service", s)
+    return svc, s
+
+
+def test_dream_and_evolution_show_as_their_own_changes(tmp_path, monkeypatch):
+    svc, s = _service(tmp_path, monkeypatch)
+    write(s.root, "MEMORY.md", "- typed by the user\n")
+    assert svc.hold()
+    write(s.root, "MEMORY.md", "- half written\n")
+    s.tick()
+    write(s.root, "MEMORY.md", "- tidied\n")
+    svc.release("dream")
+    versions, _ = s.repo.log()
+    assert [v["kind"] for v in versions] == ["dream", "edit"]
+    assert s._held == 0
+    s.tick()
+    assert len(s.repo.log()[0]) == 2
+
+
+def test_the_hub_stops_hosting_and_keeps_its_history(tmp_path, monkeypatch):
+    from channel.web.core import devices
+
+    svc, s = _service(tmp_path, monkeypatch)
+    picked = []
+    monkeypatch.setattr(devices, "remove_where",
+                        lambda pick: picked.append((pick({"scope": "sync"}), pick({"scope": ""}))) or 1)
+    write(s.root, "USER.md", "name: Zhang\n")
+    s.prepare_hub()
+    assert s.mode() == "hub"
+    s.activity.record("d_phone", "phone", "up", ["USER.md"], b"abc")
+    status = s.leave()
+    assert status["mode"] == "local"
+    assert not s.hub_path.exists()
+    assert picked == [(True, False)]
+    assert s.activity.view()["events"] == []
+    assert s.repo.log()[0]
+
+
+def test_tidy_dreams_over_the_merged_memory_of_the_right_agent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    svc, s = _service(tmp_path, monkeypatch)
+    calls = []
+    agent = SimpleNamespace(memory_manager=SimpleNamespace(flush_manager=SimpleNamespace(
+        deep_dream=lambda **kw: calls.append(kw))))
+    profiles = [SimpleNamespace(id="main", workspace_path=s.root),
+                SimpleNamespace(id="writer", workspace_path=s.root / "agents" / "writer")]
+    asked = []
+    s._bridge = SimpleNamespace(
+        agent_registry=SimpleNamespace(list=lambda include_disabled=True: profiles),
+        get_agent=lambda agent_id=None: asked.append(agent_id) or agent)
+    monkeypatch.setattr("config.conf", lambda: {"deep_dream_enabled": True})
+    s._tidy(["agents/writer/MEMORY.md", "memory/users/u1/MEMORY.md", "agents/gone/MEMORY.md"])
+    assert asked == ["writer", "main"]
+    assert calls == [{"user_id": None, "lookback_days": 3, "force": True},
+                     {"user_id": "u1", "lookback_days": 3, "force": True}]
+
+
+def test_dream_keeps_lines_that_arrived_while_it_ran():
+    from agent.memory.summarizer import _with_lines_added_since
+
+    read_ = "- likes tea\n- likes green tea"
+    rewritten = "- likes (green) tea"
+    assert _with_lines_added_since(read_, read_, rewritten) == rewritten
+    current = read_ + "\n- moved to Hangzhou\n\n- likes tea"
+    assert _with_lines_added_since(read_, current, rewritten) == "- likes (green) tea\n- moved to Hangzhou"
+
+
+# ---------------------------------------------------------------- conflicts in the inbox
+
+def test_conflict_goes_to_the_inbox_and_can_switch_versions(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from agent.assets import conflicts, service as assets_service
+    from agent.task import approval
+    from agent.task import store as st
+
+    store = st.TaskStore(str(tmp_path / "tasks.db"))
+    a, b, remote = pair(tmp_path)
+    write(a.root, "RULE.md", "v0\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    write(a.root, "RULE.md", "laptop\n")
+    a.snapshot()
+    time.sleep(1.1)
+    write(b.root, "RULE.md", "phone\n")
+    sync_round(b, remote)
+    kicked = []
+    fake = SimpleNamespace(repo=a, after_local_change=lambda: kicked.append(1))
+    monkeypatch.setattr(assets_service, "get_service", lambda: fake)
+    with patch.object(st, "_store", store):
+        result = sync_round(a, remote, on_applied=lambda r: [conflicts.record(c) for c in r.conflicts])
+        assert len(result.conflicts) == 1
+        # A second conflict on the same file replaces the unanswered card.
+        conflicts.record(result.conflicts[0])
+        pending = store.list_approvals(status=st.PENDING)
+        assert len(pending) == 1 and pending[0]["kind"] == conflicts.KIND
+        assert store.count_pending_kind(conflicts.KIND) == 1
+        card = pending[0]
+        assert card["task_id"] == 0 and len(card["options"]) == 2
+        approval.decide(card["id"], "approve", choice=1, background=False)
+    assert read(a.root, "RULE.md") == "laptop\n"
+    assert a.describe(a.head())["kind"] == "resolve"
+    assert kicked == [1]

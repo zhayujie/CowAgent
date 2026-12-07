@@ -26,6 +26,7 @@ from typing import List, Optional
 
 from common.log import logger
 
+from agent.assets import service as assets
 from agent.evolution.backup import create_backup
 from agent.evolution.config import get_evolution_config
 from agent.evolution.prompts import (
@@ -408,6 +409,7 @@ def run_evolution_for_session(
 
     transaction: Optional[_EvolutionWriteTransaction] = None
     workspace_lock: Optional[threading.Lock] = None
+    recording = False
     try:
         if hasattr(agent_bridge, "get_cached_agent"):
             agent = agent_bridge.get_cached_agent(session_id, agent_id=agent_id)
@@ -493,6 +495,7 @@ def run_evolution_for_session(
                 backup_files.append(skill_md)
         backup_id = create_backup(workspace_dir, backup_files)
         _backup_n = sum(1 for f in backup_files if Path(f).exists())
+        recording = assets.hold()
 
         # Snapshot the whole workspace (path -> mtime/size) so we can reliably
         # detect ANY file change — including new output files written when
@@ -605,6 +608,8 @@ def run_evolution_for_session(
             if transaction is not None:
                 transaction.rollback()
         finally:
+            if recording:
+                assets.release("evolve")
             if workspace_lock is not None:
                 workspace_lock.release()
             with _running_lock:
