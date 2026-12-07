@@ -81,6 +81,14 @@ function instanceLocalName() {
     return location.host;
 }
 
+function _instanceLocalId() {
+    try {
+        return JSON.parse(localStorage.getItem(INSTANCE_LOCAL_KEY) || '{}').id || '';
+    } catch (_) {
+        return '';
+    }
+}
+
 /** /config's `device` for the device the console drives: the name every client shows. */
 function instanceNoteDevice(device) {
     if (!device || !device.name) return;
@@ -594,7 +602,7 @@ function _instanceCandidates(typed) {
 function openInstanceAdd(opts) {
     closeInstanceMenu();
     opts = opts || {};
-    instanceAddState = { phase: 'form', error: '', replaceId: opts.replaceId || '', problem: opts.problem || '' };
+    instanceAddState = { phase: 'form', error: '', replaceId: opts.replaceId || '', problem: opts.problem || '', onClose: opts.onClose };
     document.getElementById('instance-add-url').value = opts.url || '';
     document.getElementById('instance-add-code').value = '';
     document.getElementById('instance-add-insecure').classList.toggle('hidden', instanceSupported());
@@ -613,6 +621,7 @@ function closeInstanceAdd() {
         if (s.phase === 'done') location.reload();
         else showInstanceProblem({ reason: s.problem });
     }
+    if (s && s.onClose) s.onClose();
 }
 
 function onInstanceAddInput(e) {
@@ -684,6 +693,8 @@ async function submitInstanceAdd(e) {
         }
     }
     if (!url) return _instanceAddFail(instanceErrorText(failure));
+    // The same device under another address: localhost, a LAN IP, a domain.
+    if (found.id && found.id === _instanceLocalId()) return _instanceAddFail(t('devices_err_self'));
 
     let data;
     try {
