@@ -26,10 +26,12 @@ _AGENT_ID = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
 # Notes that only ever grow: a conflict in one of these keeps both sides.
 _GROWING = re.compile(r"^(agents/[^/]+/)?(MEMORY\.md|memory/.+\.md|knowledge/log\.md)$")
-# Files the system rewrites wholesale: the newer side wins without asking.
-_REGENERATED = re.compile(r"^(agents/[^/]+/)?knowledge/index\.md$")
+# Files the system generates from others: a merge keeps both sides, then
+# generates the file again from what is there.
+_REGENERATED = re.compile(r"^(?P<workspace>agents/[^/]+/)?knowledge/index\.md$")
 _DAILY = re.compile(r"^(agents/[^/]+/)?memory/(users/[^/]+/)?\d{4}-\d{2}-\d{2}\.md$")
-_MAIN_MEMORY = re.compile(r"^(?P<workspace>agents/[^/]+/)?(memory/users/(?P<user>[^/]+)/)?MEMORY\.md$")
+# Who the agent is: two of them written apart are two characters, not one to put together.
+_IDENTITY = re.compile(r"^(agents/[^/]+/)?AGENT\.md$")
 
 
 def _skip_file(name: str) -> bool:
@@ -94,8 +96,8 @@ def is_asset_path(rel: str) -> bool:
 
 
 def merge_policy(rel: str) -> str:
-    """``grow``: keep both sides of a conflict; ``regenerated``: newer wins
-    quietly; ``ask``: newer wins and the user is asked."""
+    """``grow``: keep both sides of a conflict; ``regenerated``: keep both
+    sides, then generate again; ``ask``: newer wins and the user is asked."""
     if _GROWING.match(rel):
         return "grow"
     if _REGENERATED.match(rel):
@@ -107,9 +109,11 @@ def is_daily(rel: str) -> bool:
     return bool(_DAILY.match(rel))
 
 
-def main_memory(rel: str) -> Optional[Tuple[str, Optional[str]]]:
-    """``(workspace prefix, user id)`` when ``rel`` is a MEMORY.md, else None."""
-    m = _MAIN_MEMORY.match(rel)
-    if not m:
-        return None
-    return (m.group("workspace") or "").rstrip("/"), m.group("user")
+def is_identity(rel: str) -> bool:
+    return bool(_IDENTITY.match(rel))
+
+
+def generated_in(rel: str) -> Optional[str]:
+    """Workspace prefix ("" or ``agents/<id>``) of a generated file, else None."""
+    m = _REGENERATED.match(rel)
+    return (m.group("workspace") or "").rstrip("/") if m else None

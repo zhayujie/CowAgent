@@ -78,7 +78,7 @@ class AssetsStatusHandler:
 
 
 class AssetsSyncHandler:
-    """POST {action: host|join|git|leave|now|consolidate, ...}."""
+    """POST {action: host|join|git|leave|now, ...}."""
 
     def POST(self):
         _require_auth()
@@ -102,8 +102,6 @@ class AssetsSyncHandler:
                 service.leave()
             elif action == "now":
                 service.sync_now()
-            elif action == "consolidate":
-                service.set_consolidate(bool(data.get("value")))
             else:
                 return _error("Unknown action", "invalid")
         except SyncError as e:
@@ -193,6 +191,28 @@ class AssetsRestoreHandler:
             return _error(str(e), "error")
         service.after_local_change()
         return _ok(version=new.decode("ascii") if new else "")
+
+
+class AssetsCompareHandler:
+    """GET ?path=&blob=: how the file would change if it became that version."""
+
+    def GET(self):
+        _require_auth()
+        service = _service()
+        if service is None:
+            return _unavailable()
+        from agent.assets.repo import AssetError
+
+        params = web.input(path="", blob="")
+        try:
+            return _ok(compare=service.repo.compare(str(params.path or ""), _sha(params.blob)))
+        except AssetError as e:
+            return _error(str(e), e.reason)
+        except ValueError as e:
+            return _error(str(e), "invalid")
+        except Exception as e:
+            logger.error(f"[Assets] Compare failed: {e}")
+            return _error(str(e), "error")
 
 
 # ---------------------------------------------------------------- devices syncing here

@@ -79,6 +79,78 @@ def merge_text(base: Optional[bytes], ours: bytes, theirs: bytes,
     return "".join(merged).encode("utf-8"), conflicted
 
 
+_HEADING = re.compile(r"^#{1,6}\s")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_WORDY = re.compile(r"\w")
+
+
+def _sections(lines: Sequence[str]) -> List[Tuple[Optional[str], List[str]]]:
+    out: List[Tuple[Optional[str], List[str]]] = [(None, [])]
+    fenced = False
+    for line in lines:
+        if _FENCE.match(line):
+            fenced = not fenced
+        if not fenced and _HEADING.match(line):
+            out.append((line.strip(), [line]))
+        else:
+            out[-1][1].append(line)
+    return out
+
+
+def union_sections(ours: bytes, theirs: bytes) -> Optional[bytes]:
+    """Two texts written apart, neither an edit of the other, put together
+    without dropping a line of either: ours as it stands, then under each of
+    its headings the lines theirs has there and ours has nowhere, then the
+    sections only theirs has. Lines inside code fences, and lines with no
+    words (rules, table borders), are never taken for repeats. None when
+    either side is not text."""
+    try:
+        a, b = ours.decode("utf-8"), theirs.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if "\0" in a or "\0" in b:
+        return None
+    mine, other = _sections(a.splitlines()), _sections(b.splitlines())
+    seen = {line.strip() for _, lines in mine for line in lines if _WORDY.search(line)}
+    where = {}
+    for i, (head, _) in enumerate(mine):
+        where.setdefault(head, i)
+    added: List[List[str]] = []
+    for head, lines in other:
+        fresh, fenced = [], False
+        for line in lines[1:] if head is not None else lines:
+            if _FENCE.match(line):
+                fenced = not fenced
+                fresh.append(line)
+            elif fenced or not _WORDY.search(line) or line.strip() not in seen:
+                fresh.append(line)
+                if not fenced and _WORDY.search(line):
+                    seen.add(line.strip())
+        if not any(_WORDY.search(line) for line in fresh):
+            continue
+        if head in where:
+            target = mine[where[head]][1]
+            end = len(target)
+            while end and not target[end - 1].strip():
+                end -= 1
+            body = fresh[:]
+            while body and not body[0].strip():
+                body.pop(0)
+            while body and not body[-1].strip():
+                body.pop()
+            target[end:end] = body
+        else:
+            added.append([lines[0]] + fresh)
+    out: List[str] = [line for _, lines in mine for line in lines]
+    for section in added:
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            out.append("")
+        out.extend(section)
+    return ("\n".join(out).rstrip("\n") + "\n").encode("utf-8")
+
+
 _SECTION_TIME = re.compile(r"\((\d{1,2}):(\d{2})\)\s*$")
 
 

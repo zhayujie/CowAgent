@@ -18,8 +18,8 @@ from channel.web.api.artifacts import (  # noqa: F401
     ArtifactRenameHandler, ArtifactsHandler,
 )
 from channel.web.api.assets import (  # noqa: F401
-    AssetsGitHandler, AssetsLeaveHandler, AssetsLogHandler, AssetsPeersHandler, AssetsRestoreHandler,
-    AssetsStatusHandler, AssetsSyncHandler, AssetsVersionHandler,
+    AssetsCompareHandler, AssetsGitHandler, AssetsLeaveHandler, AssetsLogHandler, AssetsPeersHandler,
+    AssetsRestoreHandler, AssetsStatusHandler, AssetsSyncHandler, AssetsVersionHandler,
 )
 from channel.web.api.auth import (  # noqa: F401
     AuthCheckHandler, AuthLoginHandler, AuthLogoutHandler,
@@ -136,6 +136,7 @@ URLS = (
     '/api/assets/log', 'AssetsLogHandler',
     '/api/assets/versions/([0-9a-f]{40})', 'AssetsVersionHandler',
     '/api/assets/restore', 'AssetsRestoreHandler',
+    '/api/assets/compare', 'AssetsCompareHandler',
     '/api/assets/leave', 'AssetsLeaveHandler',
     '/api/assets/peers', 'AssetsPeersHandler',
     '/api/assets/git(/.*)?', 'AssetsGitHandler',

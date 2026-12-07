@@ -9,7 +9,9 @@ seen and undone. Sync is off until the user turns it on, in one of two ways:
   (the nightly deep dream rewrites MEMORY.md wholesale, and two devices doing
   so would conflict every night).
 - **A git repository of the user's own.** No device has to stay on; whoever
-  set the repository up first consolidates, the others can be switched to.
+  set the repository up first consolidates.
+
+Any device can still consolidate by hand (``/memory dream``).
 
 Where this device syncs is in ``system/assets/sync.json``; the credential is
 kept with the device's other secrets, out of reach of the Agent's file tools.
@@ -148,13 +150,6 @@ class AssetService:
             return True
         return bool(self.settings().get("consolidate"))
 
-    def set_consolidate(self, value: bool) -> None:
-        data = self.settings()
-        if data.get("mode") not in (MODE_KERNEL, MODE_GIT):
-            return
-        data["consolidate"] = bool(value)
-        self._save_settings(data)
-
     def _remote(self):
         from agent.assets.sync import Remote
 
@@ -261,13 +256,13 @@ class AssetService:
             data = self.settings()
             self.state["syncing"] = True
             joining = data.get("mode") in (MODE_KERNEL, MODE_GIT) and not data.get("joined")
-            before = self.repo.head()
-            sync_round(self.repo, remote, joining=joining,
-                       remote_name=data.get("remote_name") or "", on_applied=self._on_applied)
+            result = sync_round(self.repo, remote, joining=joining,
+                                remote_name=data.get("remote_name") or "", on_applied=self._on_applied)
             self.state.update(last_sync_at=int(time.time()), error="", reason="")
             synced = True
             self._retrying = False
-            self._tidy_joined(before)
+            if result.rebuild:
+                self._rebuild(result.rebuild)
             if joining:
                 data = self.settings()
                 data["joined"] = True
@@ -359,46 +354,22 @@ class AssetService:
                 except Exception as e:
                     logger.warning(f"[Assets] Could not file conflict on {conflict.path}: {e}")
 
-    def _tidy_joined(self, before: Optional[bytes]) -> None:
-        """A join put two devices' MEMORY.md together, near-repeats and all;
-        the consolidating device dreams over it now instead of tonight."""
-        from agent.assets.repo import TIDY_TRAILER
-
-        if self._bridge is None or not self.may_consolidate():
-            return
-        paths = self.repo.arrived(before, self.repo.head(), TIDY_TRAILER)
-        if paths:
-            threading.Thread(target=self._tidy, args=(paths,), daemon=True, name="assets-tidy").start()
-
-    def _tidy(self, paths: list) -> None:
+    def _rebuild(self, paths: list) -> None:
+        """Generate again, from the files now here, what a merge put together
+        from both devices' copies; the next round sends it out."""
         from agent.assets import manifest
-        from config import conf
+        from agent.knowledge.service import KnowledgeService
 
-        if not conf().get("deep_dream_enabled", True):
-            return
         for path in paths:
-            owner = manifest.main_memory(path)
-            agent = self._agent_for(owner[0]) if owner else None
-            manager = getattr(agent, "memory_manager", None)
-            if manager is None:
-                logger.info(f"[Assets] {path} was merged from two devices; no Agent here to consolidate it")
+            prefix = manifest.generated_in(path)
+            workspace = self.root / prefix if prefix else self.root
+            if prefix is None or not (workspace / "knowledge").is_dir():
                 continue
-            logger.info(f"[Assets] Consolidating {path}, merged from two devices")
             try:
-                manager.flush_manager.deep_dream(user_id=owner[1], lookback_days=3, force=True)
+                KnowledgeService(str(workspace)).rebuild_index_md()
             except Exception as e:
-                logger.warning(f"[Assets] Could not consolidate {path}: {e}")
-
-    def _agent_for(self, workspace_prefix: str):
-        """The Agent whose workspace is ``workspace_prefix`` under the root."""
-        target = os.path.realpath(self.root / workspace_prefix) if workspace_prefix else os.path.realpath(self.root)
-        try:
-            for profile in self._bridge.agent_registry.list(include_disabled=False):
-                if os.path.realpath(profile.workspace_path.expanduser()) == target:
-                    return self._bridge.get_agent(agent_id=profile.id)
-        except Exception as e:
-            logger.warning(f"[Assets] Could not load the Agent of {workspace_prefix or 'the workspace'}: {e}")
-        return None
+                logger.warning(f"[Assets] Could not rebuild {path}: {e}")
+        self.kick()
 
     def _mark_memory_dirty(self) -> None:
         bridge = self._bridge
@@ -432,7 +403,6 @@ class AssetService:
             "mode": mode,
             "self": {"id": device_id, "name": name, "platform": _platform()},
             "head": head.decode("ascii")[:8] if head else "",
-            "consolidate": self.may_consolidate(),
             "syncing": self.state["syncing"],
             "last_sync_at": self.state["last_sync_at"],
             "error": self.state["error"],
@@ -551,7 +521,7 @@ class AssetService:
         self._save_credential({"username": username or ("git" if token else ""), "password": token or ""})
         self._save_settings({
             "mode": MODE_GIT, "url": _strip_auth(url), "remote_name": _git_name(url),
-            # The first device in the repository consolidates; later ones can take over.
+            # The first device in the repository consolidates.
             "consolidate": head is None, "joined": head is None, "since": int(time.time()),
         })
         logger.info(f"[Assets] Syncing with git repository {_strip_auth(url)}")

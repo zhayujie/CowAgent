@@ -29,7 +29,7 @@ from dulwich.object_store import iter_tree_contents
 from dulwich.objects import Blob, Commit
 from dulwich.pack import pack_objects_to_data
 from dulwich.repo import Repo
-from dulwich.walk import Walker
+from dulwich.walk import ORDER_TOPO, Walker
 
 from agent.assets import manifest
 from agent.assets.textmerge import merge_text
@@ -41,8 +41,6 @@ EXEC_MODE = 0o100755
 KIND_TRAILER = "Cow-Kind"
 CONFLICT_TRAILER = "Cow-Conflicts"
 REVERT_TRAILER = "Cow-Revert"
-# MEMORY.md files a join merged from two devices, for the consolidating device to tidy.
-TIDY_TRAILER = "Cow-Tidy"
 # Diffs past this many bytes per side are summarised instead of shown.
 MAX_DIFF_BYTES = 512 * 1024
 MAX_DIFF_LINES = 3000
@@ -348,6 +346,8 @@ class AssetRepo:
             "conflicts": [p for p in trailers.get(CONFLICT_TRAILER, "").split(", ") if p],
             "reverts": trailers.get(REVERT_TRAILER, ""),
         }
+        if len(c.parents) > 1 and c.parents[1] in self.store:
+            view["merged_from"] = _author_parts(self.commit(c.parents[1]).author)[0]
         if with_files:
             view["files"] = [{"path": path, "status": status} for path, status, _, _ in self.changes(sha)]
         return view
@@ -370,22 +370,13 @@ class AssetRepo:
         head = self.head()
         if not head:
             return [], False
-        kwargs = {"paths": [path.encode("utf-8")]} if path else {}
+        # Unfiltered, every version comes before the ones it was built on, so
+        # the devices' lines can be drawn from the parents.
+        kwargs = {"paths": [path.encode("utf-8")]} if path else {"order": ORDER_TOPO}
         walker = Walker(self.store, [head], max_entries=offset + limit + 1, **kwargs)
         shas = [entry.commit.id for entry in walker]
         page = shas[offset:offset + limit]
         return [self.describe(s) for s in page], len(shas) > offset + limit
-
-    def arrived(self, old: Optional[bytes], new: Optional[bytes], trailer: str) -> List[str]:
-        """Values of ``trailer`` on the versions between ``old`` and ``new``."""
-        if not new or new == old:
-            return []
-        out: List[str] = []
-        for entry in Walker(self.store, [new], exclude=[old] if old else None):
-            for value in _trailers(entry.commit.message).get(trailer, "").split(", "):
-                if value and value not in out:
-                    out.append(value)
-        return out
 
     def detail(self, sha: bytes) -> dict:
         view = self.describe(sha, with_files=False)
@@ -468,6 +459,21 @@ class AssetRepo:
                                        {REVERT_TRAILER: sha.decode("ascii")})
             self.set_head(new_sha, head)
             return new_sha
+
+    def compare(self, path: str, blob_sha: bytes) -> dict:
+        """What ``path`` would become as ``blob_sha``: the diff from the file
+        as it is now, and the file now, for a choice between versions."""
+        target = self._abs(path)
+        if blob_sha not in self.store or not isinstance(self.store[blob_sha], Blob):
+            raise AssetError(f"No such version of {path}", "not_found")
+        try:
+            current = None if target.is_symlink() else target.read_bytes()
+        except (FileNotFoundError, IsADirectoryError):
+            current = None
+        view = {"path": path, "exists": current is not None, **_diff(current, self.blob(blob_sha))}
+        if current is not None and len(current) <= MAX_DIFF_BYTES and not view["binary"]:
+            view["current"] = current.decode("utf-8", "replace")
+        return view
 
     def restore(self, path: str, sha: bytes, kind: str = "restore") -> Optional[bytes]:
         """Put one file back the way it was in a version (absent there means

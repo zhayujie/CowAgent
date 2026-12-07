@@ -13,15 +13,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from dulwich.client import get_transport_and_path
 from dulwich.graph import can_fast_forward, find_merge_base
 from dulwich.objects import Blob
 
 from agent.assets import manifest
-from agent.assets.repo import BRANCH, CONFLICT_TRAILER, TIDY_TRAILER, AssetRepo, Entries, LocalChanged
-from agent.assets.textmerge import merge_text, sort_sections
+from agent.assets.repo import BRANCH, CONFLICT_TRAILER, AssetRepo, Entries, LocalChanged
+from agent.assets.textmerge import merge_text, sort_sections, union_sections
 from common.log import logger
 
 REMOTE_REF = b"refs/remotes/origin/main"
@@ -42,17 +42,22 @@ class SyncError(Exception):
 @dataclass
 class Conflict:
     path: str
-    kept: str            # "ours" or "theirs"
+    kept: str            # "ours", "theirs", "both" when two separate files were put together,
+                         # or "apart" when two separate files were left as this device has it
     kept_device: str
     other_device: str
     other_mode: int
     other_sha: bytes
+    # With "both": (device, mode, sha) of each side, so either can be taken alone.
+    versions: List[Tuple[str, int, bytes]] = field(default_factory=list)
 
 
 @dataclass
 class RoundResult:
     changed: List[str] = field(default_factory=list)
     conflicts: List[Conflict] = field(default_factory=list)
+    # Generated files merged from both sides, to be generated again from the files now here.
+    rebuild: List[str] = field(default_factory=list)
     pushed: bool = False
 
 
@@ -177,12 +182,17 @@ def _store(repo: AssetRepo, data: bytes) -> bytes:
 
 def merge_entries(repo: AssetRepo, local: bytes, remote: bytes, joining: bool) -> tuple:
     """Merged entries of two versions, the conflicts settled on the way, and
-    the MEMORY.md files a join merged from two devices.
+    the generated files to build again.
 
-    A file both sides changed is merged line by line; notes that only grow
-    keep both sides. Where two edits touch the same lines, those lines come
-    from the side edited last, or the remote on the first round after
-    joining, and the user may switch to the other side's lines.
+    Nothing either side has is dropped unasked. Two files written apart,
+    with no version in common (two devices syncing for the first time), are
+    both kept whole in one file; when that file is not notes, the user may
+    narrow it to either side. Two agent identities written apart are not put
+    together: this device's stays and the user may take the other. A file both sides changed from a common version
+    is merged line by line; notes and generated files keep both sides. Where
+    two edits touch the same lines, those lines come from the side edited
+    last, or the remote on the first round after joining, and the user may
+    switch to the other side's lines.
     """
     bases = find_merge_base(repo.repo, [local, remote])
     base = repo.entries(bases[0]) if bases else {}
@@ -190,7 +200,7 @@ def merge_entries(repo: AssetRepo, local: bytes, remote: bytes, joining: bool) -
     templates = _templates()
     result: Entries = {}
     conflicts: List[Conflict] = []
-    tidy: List[str] = []
+    rebuild: List[str] = []
     for path in sorted(set(base) | set(ours) | set(theirs)):
         b, o, t = base.get(path), ours.get(path), theirs.get(path)
         if o == t or t == b:
@@ -210,14 +220,38 @@ def merge_entries(repo: AssetRepo, local: bytes, remote: bytes, joining: bool) -
             result[path] = t if _is_template(ob, templates) else o
             continue
         policy = manifest.merge_policy(path)
+        if b is None and manifest.is_identity(path):
+            result[path] = o
+            conflicts.append(Conflict(
+                path=path, kept="apart", kept_device=repo.last_change(local, path)[1],
+                other_device=repo.last_change(remote, path)[1], other_mode=t[0], other_sha=t[1],
+            ))
+            continue
+        if b is None:
+            together = union_sections(ob, tb)
+            if together is not None:
+                if manifest.is_daily(path):
+                    together = sort_sections(together)
+                result[path] = (o[0], _store(repo, together))
+                if policy == "regenerated":
+                    rebuild.append(path)
+                elif policy == "ask":
+                    ours_device = repo.last_change(local, path)[1]
+                    theirs_device = repo.last_change(remote, path)[1]
+                    conflicts.append(Conflict(
+                        path=path, kept="both", kept_device=ours_device, other_device=theirs_device,
+                        other_mode=t[0], other_sha=t[1],
+                        versions=[(ours_device, o[0], o[1]), (theirs_device, t[0], t[1])],
+                    ))
+                continue
         bb = repo.blob(b[1]) if b else None
-        merged, conflicted = merge_text(bb, ob, tb, union=(policy == "grow"))
+        merged, conflicted = merge_text(bb, ob, tb, union=(policy in ("grow", "regenerated")))
         if merged is not None and not conflicted:
             if manifest.is_daily(path):
                 merged = sort_sections(merged)
             result[path] = (o[0], _store(repo, merged))
-            if joining and manifest.main_memory(path) is not None:
-                tidy.append(path)
+            if policy == "regenerated":
+                rebuild.append(path)
             continue
         ours_time, ours_device = repo.last_change(local, path)
         theirs_time, theirs_device = repo.last_change(remote, path)
@@ -235,7 +269,7 @@ def merge_entries(repo: AssetRepo, local: bytes, remote: bytes, joining: bool) -
                 other_device=theirs_device if keep_ours else ours_device,
                 other_mode=other[0], other_sha=other[1],
             ))
-    return result, conflicts, tidy
+    return result, conflicts, rebuild
 
 
 def sync_round(repo: AssetRepo, remote: Remote, joining: bool = False, remote_name: str = "",
@@ -282,13 +316,14 @@ def _round(repo: AssetRepo, remote: Remote, joining: bool, remote_name: str,
     with repo.lock:
         if repo.head() != local:
             raise RemoteMoved()
-        merged, conflicts, tidy = merge_entries(repo, local, remote_head, joining)
-        trailers = {CONFLICT_TRAILER: ", ".join(c.path for c in conflicts), TIDY_TRAILER: ", ".join(tidy)}
+        merged, conflicts, rebuild = merge_entries(repo, local, remote_head, joining)
+        trailers = {CONFLICT_TRAILER: ", ".join(c.path for c in conflicts)}
         summary = f"Merge from {remote_name}" if remote_name else "Merge"
         merge_sha = repo.make_commit(merged, [local, remote_head], "merge", summary, trailers)
         out.changed = repo.apply(repo.entries(local), merged)
         repo.set_head(merge_sha, local)
         out.conflicts = conflicts
+        out.rebuild = rebuild
     on_applied(out)
     remote.push(repo, remote_head, merge_sha)
     out.pushed = True

@@ -301,24 +301,99 @@ def test_a_day_of_notes_from_two_devices_reads_in_time_order(tmp_path):
         "## Daily Summary (15:00)\n\n- meeting\n")
 
 
-def test_joining_asks_the_consolidating_device_to_tidy_memory(tmp_path):
-    from agent.assets.repo import TIDY_TRAILER
-
+def test_joining_keeps_both_devices_memory_and_rewrites_nothing(tmp_path):
     a, b, remote = pair(tmp_path)
-    write(a.root, "MEMORY.md", "- likes tea\n")
+    write(a.root, "MEMORY.md", "## Habits\n- likes tea\n\n## Work\n- ships on Fridays\n")
     write(a.root, "agents/writer/MEMORY.md", "- formal tone\n")
     sync_round(a, remote)
-    before = a.head()
-    write(b.root, "MEMORY.md", "- enjoys tea\n")
+    write(b.root, "MEMORY.md", "## Habits\n- runs at 7\n- likes tea\n\n## Travel\n- Hangzhou in May\n")
     write(b.root, "agents/writer/MEMORY.md", "- formal tone\n")
-    sync_round(b, remote, joining=True)
-    assert read(b.root, "MEMORY.md") == "- enjoys tea\n- likes tea\n"
+    result = sync_round(b, remote, joining=True)
+    assert not result.conflicts and not result.rebuild
+    assert read(b.root, "MEMORY.md") == (
+        "## Habits\n- runs at 7\n- likes tea\n\n## Travel\n- Hangzhou in May\n\n## Work\n- ships on Fridays\n")
+    assert read(b.root, "agents/writer/MEMORY.md") == "- formal tone\n"
     sync_round(a, remote)
-    assert a.arrived(before, a.head(), TIDY_TRAILER) == ["MEMORY.md"]
-    assert a.arrived(a.head(), a.head(), TIDY_TRAILER) == []
-    assert manifest.main_memory("agents/writer/MEMORY.md") == ("agents/writer", None)
-    assert manifest.main_memory("memory/users/u1/MEMORY.md") == ("", "u1")
-    assert manifest.main_memory("memory/2026-12-06.md") is None
+    assert read(a.root, "MEMORY.md") == read(b.root, "MEMORY.md")
+
+
+def test_joining_puts_two_separate_files_together_and_asks(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "RULE.md", "# Rules\n\n## Writing\n- short sentences\n")
+    sync_round(a, remote)
+    write(b.root, "RULE.md", "# Rules\n\n## Writing\n- no slogans\n\n## Code\n- tests first\n")
+    result = sync_round(b, remote, joining=True)
+    assert read(b.root, "RULE.md") == (
+        "# Rules\n\n## Writing\n- no slogans\n- short sentences\n\n## Code\n- tests first\n")
+    [conflict] = result.conflicts
+    assert conflict.path == "RULE.md" and conflict.kept == "both"
+    (mine, _, mine_sha), (theirs, _, theirs_sha) = conflict.versions
+    assert (mine, theirs) == ("phone", "laptop")
+    assert b.blob(mine_sha) == b"# Rules\n\n## Writing\n- no slogans\n\n## Code\n- tests first\n"
+    assert b.blob(theirs_sha) == b"# Rules\n\n## Writing\n- short sentences\n"
+
+
+def test_joining_leaves_the_agent_identity_alone_and_asks(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "AGENT.md", "# Who\n- name: Cow\n")
+    sync_round(a, remote)
+    write(b.root, "AGENT.md", "# Who\n- name: Gray\n")
+    result = sync_round(b, remote, joining=True)
+    assert read(b.root, "AGENT.md") == "# Who\n- name: Gray\n"
+    [conflict] = result.conflicts
+    assert conflict.path == "AGENT.md" and conflict.kept == "apart"
+    assert (conflict.kept_device, conflict.other_device) == ("phone", "laptop")
+    assert b.blob(conflict.other_sha) == b"# Who\n- name: Cow\n"
+
+
+def test_a_choice_is_shown_as_the_diff_from_the_file_now(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "AGENT.md", "# Who\n- name: Cow\n")
+    sync_round(a, remote)
+    write(b.root, "AGENT.md", "# Who\n- name: Gray\n")
+    [conflict] = sync_round(b, remote, joining=True).conflicts
+    view = b.compare("AGENT.md", conflict.other_sha)
+    assert view["current"] == "# Who\n- name: Gray\n"
+    assert (view["added"], view["removed"]) == (1, 1)
+    assert "-- name: Gray" in view["lines"] and "+- name: Cow" in view["lines"]
+    with pytest.raises(AssetError):
+        b.compare("../outside.md", conflict.other_sha)
+    with pytest.raises(AssetError):
+        b.compare("AGENT.md", b"0" * 40)
+
+
+def test_union_sections_keeps_every_line_of_both(tmp_path):
+    from agent.assets.textmerge import union_sections
+
+    ours = b"intro\n\n## A\n- a1\n\n```\nx\n```\n\n| k |\n|---|\n| 1 |\n"
+    theirs = b"intro\n\n## A\n- a2\n- a1\n\n## B\n```\nx\n```\n|---|\n"
+    assert union_sections(ours, theirs) == (
+        b"intro\n\n## A\n- a1\n\n```\nx\n```\n\n| k |\n|---|\n| 1 |\n- a2\n\n## B\n```\nx\n```\n|---|\n")
+    assert union_sections(b"\xff", b"x\n") is None
+
+
+def test_knowledge_index_keeps_both_sides_and_is_rebuilt(tmp_path, monkeypatch):
+    svc, s = _service(tmp_path, monkeypatch)
+    write(s.root, "knowledge/notes/a.md", "# Alpha\n")
+    write(s.root, "knowledge/index.md", "# 知识库目录\n\n## notes\n- [Alpha](./notes/a.md) — laptop summary\n")
+    s.repo.snapshot()
+    other = make(tmp_path, "phone")
+    write(other.root, "knowledge/notes/b.md", "# Beta\n")
+    write(other.root, "knowledge/index.md", "# 知识库目录\n\n## notes\n- [Beta](./notes/b.md) — phone summary\n")
+    shared = tmp_path / "shared.git"
+    hub.init(shared)
+    remote = Remote(str(shared))
+    sync_round(other, remote)
+    result = sync_round(s.repo, remote, joining=True)
+    assert result.rebuild == ["knowledge/index.md"] and not result.conflicts
+    monkeypatch.setattr(s, "kick", lambda: None)
+    s._rebuild(result.rebuild)
+    index = read(s.root, "knowledge/index.md")
+    assert "- [Alpha](./notes/a.md) — laptop summary" in index
+    assert "- [Beta](./notes/b.md) — phone summary" in index
+    assert manifest.generated_in("agents/w/knowledge/index.md") == "agents/w"
+    assert manifest.generated_in("knowledge/index.md") == ""
+    assert manifest.generated_in("knowledge/a.md") is None
 
 
 def test_joining_with_fresh_templates_takes_the_real_files(tmp_path):
@@ -475,26 +550,6 @@ def test_the_hub_stops_hosting_and_keeps_its_history(tmp_path, monkeypatch):
     assert s.repo.log()[0]
 
 
-def test_tidy_dreams_over_the_merged_memory_of_the_right_agent(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    svc, s = _service(tmp_path, monkeypatch)
-    calls = []
-    agent = SimpleNamespace(memory_manager=SimpleNamespace(flush_manager=SimpleNamespace(
-        deep_dream=lambda **kw: calls.append(kw))))
-    profiles = [SimpleNamespace(id="main", workspace_path=s.root),
-                SimpleNamespace(id="writer", workspace_path=s.root / "agents" / "writer")]
-    asked = []
-    s._bridge = SimpleNamespace(
-        agent_registry=SimpleNamespace(list=lambda include_disabled=True: profiles),
-        get_agent=lambda agent_id=None: asked.append(agent_id) or agent)
-    monkeypatch.setattr("config.conf", lambda: {"deep_dream_enabled": True})
-    s._tidy(["agents/writer/MEMORY.md", "memory/users/u1/MEMORY.md", "agents/gone/MEMORY.md"])
-    assert asked == ["writer", "main"]
-    assert calls == [{"user_id": None, "lookback_days": 3, "force": True},
-                     {"user_id": "u1", "lookback_days": 3, "force": True}]
-
-
 def test_dream_keeps_lines_that_arrived_while_it_ran():
     from agent.memory.summarizer import _with_lines_added_since
 
@@ -542,3 +597,28 @@ def test_conflict_goes_to_the_inbox_and_can_switch_versions(tmp_path, monkeypatc
     assert read(a.root, "RULE.md") == "laptop\n"
     assert a.describe(a.head())["kind"] == "resolve"
     assert kicked == [1]
+
+
+def test_separate_copies_can_be_narrowed_to_either_device(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from agent.assets import conflicts, service as assets_service
+    from agent.task import approval
+    from agent.task import store as st
+
+    store = st.TaskStore(str(tmp_path / "tasks.db"))
+    a, b, remote = pair(tmp_path)
+    write(a.root, "USER.md", "- name: Zhang\n")
+    sync_round(a, remote)
+    write(b.root, "USER.md", "- city: Shenzhen\n")
+    fake = SimpleNamespace(repo=b, after_local_change=lambda: None)
+    monkeypatch.setattr(assets_service, "get_service", lambda: fake)
+    with patch.object(st, "_store", store):
+        sync_round(b, remote, joining=True, on_applied=lambda r: [conflicts.record(c) for c in r.conflicts])
+        assert read(b.root, "USER.md") == "- city: Shenzhen\n- name: Zhang\n"
+        [card] = store.list_approvals(status=st.PENDING)
+        assert len(card["options"]) == 3 and "phone" in card["options"][1] and "laptop" in card["options"][2]
+        approval.decide(card["id"], "approve", choice=2, background=False)
+    assert read(b.root, "USER.md") == "- name: Zhang\n"
+    assert b.describe(b.head())["kind"] == "resolve"
