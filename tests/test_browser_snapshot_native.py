@@ -130,6 +130,18 @@ def test_click_through_an_overlay_names_what_was_in_the_way(tool, tmp_path):
     assert _title(tool) == "clicked"
 
 
+def test_click_through_an_overlay_inside_a_frame_names_the_frame_element(tool, tmp_path):
+    frame = ("<button onclick=&quot;parent.document.title='clicked'&quot;>Buy</button>"
+             "<div class=&quot;frame-header&quot; style=&quot;position:fixed;inset:0&quot;></div>")
+    snapshot = _open(tool, tmp_path, "frame-overlay", f'<iframe srcdoc="{frame}"></iframe>')
+    button = _ref(snapshot, r"button: Buy")
+
+    result = tool.execute({"action": "click", "ref": button, "timeout": 1500})
+    assert result.status == "success", result.result
+    assert "frame-header" in result.result, result.result
+    assert _title(tool) == "clicked"
+
+
 SCROLL_PAGE = """
     <style>body{margin:0}</style>
     <header style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee">Header</header>

@@ -312,6 +312,27 @@ _FIELD_STATE_JS = """el => ({
     editable: el.isContentEditable || ["input", "textarea", "select"].includes(el.tagName.toLowerCase()),
 })"""
 
+# Click el without hit testing and describe what sits on top of it, looked up
+# in el's own document or shadow root (Playwright's error may name an
+# element of an outer frame instead).
+_DOM_CLICK_JS = """el => {
+    const r = el.getBoundingClientRect();
+    const root = el.getRootNode().elementFromPoint ? el.getRootNode() : el.ownerDocument;
+    const top = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const doc = el.ownerDocument;
+    let cover = null;
+    if (top && top !== el && !el.contains(top) && top !== doc.documentElement && top !== doc.body) {
+        cover = "<" + top.tagName.toLowerCase();
+        for (const name of ["id", "class", "role", "aria-label"]) {
+            const value = top.getAttribute(name);
+            if (value) cover += ` ${name}="${value.slice(0, 60)}"`;
+        }
+        cover += ">";
+    }
+    el.click();
+    return cover;
+}"""
+
 # Scroll position of the page and of the innermost container under (x, y) that
 # can scroll along the axis, so a scroll reports what actually moved.
 _SCROLL_STATE_JS = """([x, y, vertical]) => {
@@ -1943,10 +1964,10 @@ class BrowserService:
         # The element is known to exist by now. A short wait keeps the click
         # inside the budget _submit() waits for, which the attempt used up.
         if hasattr(target, "wait_for"):
-            target.evaluate("el => el.click()", timeout=2000)
+            cover = target.evaluate(_DOM_CLICK_JS, timeout=2000)
         else:
-            target.evaluate("el => el.click()")
-        return {"covered_by": match.group(1)[:120]}
+            cover = target.evaluate(_DOM_CLICK_JS)
+        return {"covered_by": (cover or match.group(1))[:120]}
 
     def fill(self, text: str, ref: Optional[int] = None,
              selector: Optional[str] = None, timeout: int = 5000) -> Dict[str, Any]:
