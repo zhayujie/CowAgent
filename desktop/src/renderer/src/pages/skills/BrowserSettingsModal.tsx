@@ -4,24 +4,14 @@ import apiClient from '../../api/client'
 import type { BrowserSettings } from '../../types'
 import { Btn, Field, Modal, TextInput } from '../settings/primitives'
 
-/** "closes after 30 min idle" / "never closes when idle", for the card and the dialog. */
-export function browserIdleText(seconds: number): string {
-  if (!seconds) return t('browser_settings_never')
-  return t('browser_settings_idle_after').replace('{n}', String(+(seconds / 60).toFixed(1)))
-}
-
-export function browserSummary(settings: BrowserSettings): string {
-  return t('browser_settings_summary')
-    .replace('{tabs}', String(settings.max_tabs))
-    .replace('{idle}', browserIdleText(settings.idle_timeout))
-}
-
 interface BrowserSettingsModalProps {
   /** Current settings while open; `null` keeps the dialog closed. */
   settings: BrowserSettings | null
   onClose: () => void
   onSaved: (settings: BrowserSettings) => void
 }
+
+const minutes = (seconds: number): string => String(+(seconds / 60).toFixed(2))
 
 const BrowserSettingsModal: React.FC<BrowserSettingsModalProps> = ({ settings, onClose, onSaved }) => {
   const open = settings !== null
@@ -32,19 +22,20 @@ const BrowserSettingsModal: React.FC<BrowserSettingsModalProps> = ({ settings, o
 
   useEffect(() => {
     if (!settings) return
-    // Only configured values fill the inputs; empty means "use the default".
-    setTabs(settings.configured.max_tabs ? String(settings.max_tabs) : '')
-    setIdle(settings.configured.idle_timeout ? String(+(settings.idle_timeout / 60).toFixed(2)) : '')
+    setTabs(String(settings.max_tabs))
+    setIdle(minutes(settings.idle_timeout))
     setError('')
     setSaving(false)
   }, [settings])
 
   if (!settings) return null
-  const limits = settings.limits
+  const { limits, defaults } = settings
   const invalidText = t('browser_settings_invalid')
     .replace('{tabs}', String(limits.max_tabs))
     .replace('{idle}', String(Math.floor(limits.idle_timeout / 60)))
 
+  // A value equal to the deployment default, or an empty field, is saved as
+  // "use the default" so it keeps following the deployment.
   const read = (): { max_tabs: number | null; idle_timeout: number | null } | null => {
     const tabText = tabs.trim()
     const idleText = idle.trim()
@@ -54,11 +45,15 @@ const BrowserSettingsModal: React.FC<BrowserSettingsModalProps> = ({ settings, o
     if (idleMinutes !== null && (!Number.isFinite(idleMinutes) || idleMinutes < 0 || idleMinutes * 60 > limits.idle_timeout)) {
       return null
     }
-    return { max_tabs: maxTabs, idle_timeout: idleMinutes === null ? null : Math.round(idleMinutes * 60) }
+    const idleSeconds = idleMinutes === null ? null : Math.round(idleMinutes * 60)
+    return {
+      max_tabs: maxTabs === defaults.max_tabs ? null : maxTabs,
+      idle_timeout: idleSeconds === defaults.idle_timeout ? null : idleSeconds,
+    }
   }
 
   const parsed = read()
-  const effectiveTabs = parsed?.max_tabs ?? settings.defaults.max_tabs
+  const effectiveTabs = parsed?.max_tabs ?? defaults.max_tabs
   const containerWarn = settings.runtime === 'container' && effectiveTabs > 1
 
   const save = async () => {
@@ -94,38 +89,33 @@ const BrowserSettingsModal: React.FC<BrowserSettingsModalProps> = ({ settings, o
         </>
       }
     >
-      <div className="space-y-1 text-xs text-content-tertiary">
-        <p>{t('browser_settings_scope')}</p>
-        <p>{t(settings.runtime === 'container' ? 'browser_settings_runtime_container' : 'browser_settings_runtime_local')}</p>
-      </div>
-      <Field label={t('browser_settings_max_tabs')} hint={t('browser_settings_max_tabs_hint')}>
+      <Field label={t('browser_settings_max_tabs')} labelTip={t('browser_settings_max_tabs_hint')}>
         <TextInput
           type="number"
           min={1}
           max={limits.max_tabs}
           step={1}
           value={tabs}
-          placeholder={t('browser_settings_default').replace('{n}', String(settings.defaults.max_tabs))}
+          placeholder={String(defaults.max_tabs)}
           onChange={(e) => {
             setTabs(e.target.value)
             setError('')
           }}
         />
       </Field>
-      <Field label={t('browser_settings_idle')} hint={t('browser_settings_idle_hint')}>
+      <Field label={t('browser_settings_idle')} labelTip={t('browser_settings_idle_hint')}>
         <TextInput
           type="number"
           min={0}
           step="any"
           value={idle}
-          placeholder={t('browser_settings_default').replace('{n}', String(+(settings.defaults.idle_timeout / 60).toFixed(1)))}
+          placeholder={minutes(defaults.idle_timeout)}
           onChange={(e) => {
             setIdle(e.target.value)
             setError('')
           }}
         />
       </Field>
-      <p className="text-xs text-content-tertiary">{t('browser_settings_apply')}</p>
       {containerWarn && <p className="text-xs text-amber-600 dark:text-amber-400">{t('browser_settings_container_warn')}</p>}
       {error && <p className="text-sm text-danger">{error}</p>}
     </Modal>

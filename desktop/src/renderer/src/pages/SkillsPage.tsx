@@ -30,6 +30,7 @@ import {
   Wand2,
   BookOpen,
   Image as ImageIcon,
+  Settings,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { t } from '../i18n'
@@ -43,7 +44,7 @@ import { createDocEditorStore, docRefusal } from '../store/docEditorStore'
 import { askConfirm } from '../store/confirmStore'
 import McpEditorModal from './skills/McpEditorModal'
 import SkillAddModal from './skills/SkillAddModal'
-import BrowserSettingsModal, { browserSummary } from './skills/BrowserSettingsModal'
+import BrowserSettingsModal from './skills/BrowserSettingsModal'
 import { formatSkillFileSize } from './skills/SkillCreateForm'
 import { parseSkillFrontmatter } from './skills/frontmatter'
 import { skillLabel } from './skills/skillLabel'
@@ -753,20 +754,21 @@ const SkillsPage: React.FC<SkillsPageProps> = ({ baseUrl }) => {
                                 <Icon size={15} className="text-blue-500" />
                               </div>
                               <div className="flex-1 min-w-0">
-                                <span className="block text-sm font-medium text-content font-mono truncate">{tool.name}</span>
-                                <p className="text-xs text-content-tertiary leading-relaxed mt-1 line-clamp-2">{tool.description || '--'}</p>
-                                {tool.name === 'browser' && browserSettings && (
-                                  <div className="flex items-center justify-between gap-2 mt-3 text-xs text-content-tertiary">
-                                    <span className="truncate">{browserSummary(browserSettings)}</span>
+                                <div className="flex items-center gap-2">
+                                  <span className="flex-1 min-w-0 text-sm font-medium text-content font-mono truncate">{tool.name}</span>
+                                  {tool.name === 'browser' && browserSettings && (
                                     <button
                                       type="button"
                                       onClick={() => setBrowserEditing(true)}
-                                      className="flex-shrink-0 text-accent hover:underline cursor-pointer"
+                                      title={t('browser_settings_title')}
+                                      aria-label={t('browser_settings_title')}
+                                      className="flex-shrink-0 p-1 -my-1 rounded text-content-tertiary hover:text-content cursor-pointer transition-colors"
                                     >
-                                      {t('browser_settings_title')}
+                                      <Settings size={14} />
                                     </button>
-                                  </div>
-                                )}
+                                  )}
+                                </div>
+                                <p className="text-xs text-content-tertiary leading-relaxed mt-1 line-clamp-2">{tool.description || '--'}</p>
                               </div>
                             </div>
                           )
