@@ -127,6 +127,7 @@ def test_cancel_and_delete(store, enabled):
     task = _chat_task(store, "周报", status=st.RUNNING, started_at=time.time())
     tool = _tool(dict(_FEISHU))
     runner = MagicMock()
+    runner.is_active.return_value = False  # nothing of it runs in this process
     with patch("agent.task.runner.get_runner", return_value=runner):
         assert tool.execute({"action": "cancel", "task_id": task["id"]}).status == "success"
     assert store.get_task(task["id"])["status"] == st.CANCELLED
@@ -138,6 +139,20 @@ def test_cancel_and_delete(store, enabled):
     with patch("agent.task.runner._clear_task_session"):
         assert tool.execute({"action": "delete", "task_id": task["id"]}).status == "success"
     assert store.get_task(task["id"]) is None
+
+
+def test_cancel_a_run_in_flight_stops_first(store, enabled):
+    task = _chat_task(store, "周报", status=st.RUNNING, started_at=time.time())
+    tool = _tool(dict(_FEISHU))
+    runner = MagicMock()
+    runner.is_active.return_value = True
+    with patch("agent.task.runner.get_runner", return_value=runner):
+        result = tool.execute({"action": "cancel", "task_id": task["id"]})
+        assert result.status == "success" and ("正在停止" in result.result or "stopping" in result.result)
+        assert store.get_task(task["id"])["status"] == st.STOPPING
+        runner.cancel.assert_called_once_with(task["id"])
+        assert tool.execute({"action": "cancel", "task_id": task["id"]}).status == "success"
+    assert store.get_task(task["id"])["status"] == st.STOPPING
 
 
 def test_background_runs_cannot_manage_tasks(store, enabled):
