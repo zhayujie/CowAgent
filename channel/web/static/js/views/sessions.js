@@ -655,6 +655,7 @@ function switchSession(newSessionId, agentId) {
     // Switching back re-attaches and resumes live streaming.
 
     sessionId = newSessionId;
+    if (typeof clearComposerQuote === 'function') clearComposerQuote();
     swapComposerDraft();
     updateEditButtonsState();
     localStorage.setItem(activeSessionStorageKey(), sessionId);
