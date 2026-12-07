@@ -727,7 +727,10 @@ function steerActiveTask() {
         historyIdx = -1;
         historySavedDraft = '';
     }
-    addUserMessage(`↪ ${instruction}`, new Date());
+    // A blockquote must start its line, so the steer arrow goes before the follow-up text.
+    addUserMessage(quoteText
+        ? formatQuotedMessage(quoteText, rawInstruction ? `↪ ${rawInstruction}` : '')
+        : `↪ ${instruction}`, new Date());
 
     chatInput.value = '';
     resetComposerHeight();

@@ -58,16 +58,13 @@ function renderQuotePreview() {
         ? singleLine.slice(0, QUOTE_PREVIEW_MAX_CHARS).trimEnd() + '…'
         : singleLine;
     const clearLabel = typeof t === 'function' ? t('quote_clear') : 'Remove quote';
-    const esc = typeof escapeHtml === 'function'
-        ? escapeHtml
-        : (s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
 
     previewEl.classList.remove('hidden');
     previewEl.innerHTML = `
         <div class="quote-preview-inner">
             <i class="fas fa-quote-left quote-preview-icon" aria-hidden="true"></i>
-            <span class="quote-preview-text" title="${esc(pendingQuote)}">${esc(display)}</span>
-            <button type="button" class="quote-preview-clear" aria-label="${esc(clearLabel)}" title="${esc(clearLabel)}" onclick="clearComposerQuote()">
+            <span class="quote-preview-text" title="${escapeHtml(pendingQuote)}">${escapeHtml(display)}</span>
+            <button type="button" class="quote-preview-clear" aria-label="${escapeHtml(clearLabel)}" title="${escapeHtml(clearLabel)}" onclick="clearComposerQuote()">
                 <i class="fas fa-xmark" aria-hidden="true"></i>
             </button>
         </div>
