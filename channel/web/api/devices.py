@@ -221,14 +221,40 @@ class AuthPairHandler:
             return _error("The code is wrong or has expired", "invalid_code")
         _pair_limiter.succeeded("pair", client)
         name, platform, version = describe_client(data.get("device"))
+        # Another CowAgent joining this one's asset sync: its token may sync
+        # and nothing else.
+        scope = "sync" if data.get("scope") == "sync" else ""
+        if scope:
+            failure = _prepare_sync_hub()
+            if failure:
+                return failure
         # A page on another origin pairing here may call this server from
         # that origin from now on, with this device's token only.
-        origin = cross_site_origin(web.ctx.env)
-        device, token = devices.add(name, platform, version, ip=client, origin=origin)
+        origin = "" if scope else cross_site_origin(web.ctx.env)
+        instance_id = str((data.get("device") or {}).get("instance_id") or "") if scope else ""
+        device, token = devices.add(name, platform, version, ip=client, origin=origin, scope=scope,
+                                    instance_id=instance_id)
         pairing.complete(p, device)
         logger.info(f"[Devices] Paired {device['name']} ({device['platform']}) from {client}"
+                    + (" for asset sync" if scope else "")
                     + (f", page {device['origin']}" if device["origin"] else ""))
         return _json({"status": "success", "token": token, "device": device, "instance": _instance()})
+
+
+def _prepare_sync_hub():
+    """An error reply when this device cannot host asset sync, else None."""
+    from agent.assets.service import get_service
+
+    service = get_service()
+    if service is None:
+        return _error("Asset history is not available on this device", "sync_unavailable")
+    from agent.assets.sync import SyncError
+
+    try:
+        service.prepare_hub()
+    except SyncError as e:
+        return _error(str(e), e.reason or "sync_unavailable")
+    return None
 
 
 class DevicesHandler:

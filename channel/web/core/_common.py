@@ -440,7 +440,9 @@ def _verify_device_token(token: str) -> bool:
 
     if not token or not token.startswith(devices.TOKEN_PREFIX):
         return False
-    return devices.verify(token, ip=_client_ip()) is not None
+    device = devices.verify(token, ip=_client_ip())
+    # A sync token only syncs; it never signs in to the console.
+    return device is not None and not device.get("scope")
 
 
 def _qr_data_uri(data: str) -> str:
