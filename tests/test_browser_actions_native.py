@@ -139,6 +139,62 @@ def test_click_by_position_hits_what_the_screenshot_shows(tool, tmp_path, monkey
     assert outside.status == "error" and "outside" in outside.result
 
 
+@pytest.fixture
+def cdp_tool(tool, tmp_path):
+    """The tool attached to a high-DPI Chrome over CDP, where scale="css" has no effect."""
+    from agent.tools.browser.browser_env import detect_system_chrome
+    from agent.tools.browser.browser_tool import BrowserTool
+    from agent.tools.browser.chrome_launcher import ChromeLauncher
+    from playwright.sync_api import sync_playwright
+
+    if tool.config["engine"] == "chromium":
+        with sync_playwright() as p:
+            executable = p.chromium.executable_path
+    else:
+        executable = detect_system_chrome()["path"]
+    launcher = ChromeLauncher(executable, str(tmp_path / "cdp-profile"), headless=True,
+                              extra_args=["--force-device-scale-factor=2"])
+    endpoint = launcher.launch()
+    instance = BrowserTool({**tool.config, "cdp_endpoint": endpoint})
+    yield instance
+    if instance._service is not None:
+        instance._service.close()
+    launcher.close()
+
+
+def test_screenshot_is_css_scale_on_a_chrome_attached_over_cdp(cdp_tool, tmp_path):
+    Image = pytest.importorskip("PIL.Image")
+    tool = cdp_tool
+    _open(tool, tmp_path, "canvas", """
+        <style>body{margin:0}</style>
+        <div style="position:absolute;left:100px;top:60px;width:80px;height:40px;background:#f00"
+             onclick="document.title='hit'"></div>""")
+    assert _eval(tool, "devicePixelRatio") == "2"
+    viewport = _eval(tool, "innerWidth + 'x' + innerHeight")
+
+    shot = tool.execute({"action": "screenshot"})
+    assert shot.status == "success", shot.result
+    assert "image pixels are CSS pixels" in shot.result
+    path = re.search(r"Screenshot saved to: (.+)", shot.result).group(1).strip()
+    with Image.open(path) as img:
+        assert f"{img.width}x{img.height}" == viewport
+        assert img.convert("RGB").getpixel((140, 80)) == (255, 0, 0)
+        assert img.convert("RGB").getpixel((60, 80)) != (255, 0, 0)
+
+    clicked = tool.execute({"action": "click", "x": 140, "y": 80})
+    assert clicked.status == "success", clicked.result
+    assert _eval(tool, "document.title") == "hit"
+
+
+def test_upload_explains_a_single_file_input(tool, tmp_path):
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("b", encoding="utf-8")
+    _open(tool, tmp_path, "single", '<input type="file" id="one">')
+    refused = tool.execute({"action": "upload", "files": ["a.txt", "b.txt"]})
+    assert refused.status == "error" and "takes one file" in refused.result
+    assert _eval(tool, "document.getElementById('one').files.length") == "0"
+
+
 def test_wait_for_text_reports_where_the_page_is(tool, tmp_path):
     _open(tool, tmp_path, "slow", """
         <script>setTimeout(() => {
