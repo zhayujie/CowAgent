@@ -533,6 +533,7 @@ def _build_memory_section(
         f"- Structured knowledge → `{kb_dir}/` (see the knowledge system)",
             "- Append → `edit` tool with empty oldText",
             "- Modify → `edit` tool with oldText set to the text to replace",
+            "- Info that only holds on this machine (paths, ports, environment setup) → note which device",
             "- **Never write sensitive info** (API keys, tokens, etc.)",
             "",
             "**Principle**: use memory naturally, as if you simply knew it; don't bring it up unless asked.",
@@ -571,6 +572,7 @@ def _build_memory_section(
             f"- 结构化知识 → `{kb_dir}/`（见知识系统）",
             "- 追加 → `edit` 工具，oldText 留空",
             "- 修改 → `edit` 工具，oldText 填写要替换的文本",
+            "- 只属于本机的信息（路径、端口、环境配置等）注明所在设备",
             "- **禁止写入敏感信息**（API密钥、令牌等）",
             "",
             "**使用原则**: 自然使用记忆，就像你本来就知道；不用刻意提起，除非用户问起。",
@@ -1119,6 +1121,11 @@ def _build_runtime_section(runtime_info: Dict[str, Any], language: str) -> List[
                 runtime_parts.append(f"{model_label}={runtime_info['model']}")
     elif runtime_info.get("model"):
         runtime_parts.append(f"{model_label}={runtime_info['model']}")
+    if callable(runtime_info.get("_get_device")):
+        try:
+            runtime_parts.append(f"{'device' if is_en else '设备'}={runtime_info['_get_device']()}")
+        except Exception as e:
+            logger.debug(f"[PromptBuilder] Failed to get device name: {e}")
     if runtime_info.get("workspace"):
         runtime_parts.append(f"{workspace_label}={runtime_info['workspace']}")
     # Only add channel if it's not the default "web"

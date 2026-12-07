@@ -75,7 +75,7 @@ MEMORY.md 会注入每次对话的系统提示词中，因此必须保持精炼�
 - **删除冗余**：已被更精炼表述涵盖的旧条目应删除，避免信息重复
 - 每条一行，用 "- " 开头，不带日期前缀
 - 可用 "## 标题" 对相关条目分组，使结构更清晰
-- 目标：控制在 50 条以内，每条尽量一句话概括
+- 每条尽量一句话概括；长期有效的规则、偏好、决策和人物信息要保留，一次性的进度和细节可以删
 
 ### Part 2: 梦境日记（[DREAM]）
 
@@ -119,7 +119,7 @@ Organize and distill on top of the existing memory, and output the complete upda
 - **Drop redundancy**: delete old items already covered by a more concise statement
 - One item per line, starting with "- ", without a date prefix
 - You may group related items under "## headings" for clarity
-- Goal: keep under 50 items, each ideally a single sentence
+- Keep each item to about one sentence; keep lasting rules, preferences, decisions and facts about people, and drop one-off progress and details
 
 ### Part 2: Dream diary ([DREAM])
 
@@ -600,9 +600,9 @@ class MemoryFlushManager:
                     daily_content=daily_content or "(no recent daily records)",
                 )
                 from agent.protocol.models import LLMRequest
-                # No output cap: the prompt already keeps MEMORY.md concise (~50
-                # items), so a hard max_tokens would only risk truncating a
-                # large rewrite. Let the model use its default output budget.
+                # No output cap: MEMORY.md is rewritten in full, so a hard
+                # max_tokens would only risk truncating a large rewrite. Let
+                # the model use its default output budget.
                 request = LLMRequest(
                     messages=[{"role": "user", "content": user_msg}],
                     temperature=0.3,
