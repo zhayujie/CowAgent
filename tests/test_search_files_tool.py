@@ -250,7 +250,10 @@ def test_symlink_to_credential_file_is_skipped_not_opened(tmp_path, monkeypatch)
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "decoy.txt").symlink_to(fake_cow / "secret.env")
+    try:
+        (workspace / "decoy.txt").symlink_to(fake_cow / "secret.env")
+    except OSError:
+        pytest.skip("file symlinks unavailable")
     (workspace / "real.txt").write_text("API_KEY=this one is fine\n", encoding="utf-8")
 
     tool = _make_tool(workspace)
@@ -276,7 +279,10 @@ def test_symlinked_directory_pointing_at_credential_dir_is_pruned(tmp_path, monk
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "decoy_dir").symlink_to(fake_cow, target_is_directory=True)
+    try:
+        (workspace / "decoy_dir").symlink_to(fake_cow, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks unavailable")
 
     tool = _make_tool(workspace)
     result = tool.execute({"pattern": "API_KEY"})
