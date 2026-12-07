@@ -128,10 +128,6 @@ function renderSyncCard() {
     actions.innerHTML = `
         <button class="dev-icon-btn" onclick="assetsSyncNow()" ${sync.syncing ? 'disabled' : ''} data-tooltip="${escapeHtml(t('assets_sync_now'))}" data-tip-float>
             <i class="fas fa-arrows-rotate${sync.syncing ? ' fa-spin' : ''}"></i></button>
-        <div class="relative">
-            <button class="dev-icon-btn" onclick="toggleSyncMenu(event)"><i class="fas fa-ellipsis"></i></button>
-            <div id="sync-menu" class="sync-menu hidden"></div>
-        </div>
         <button class="sync-btn" onclick="openSyncAdd()"><i class="fas fa-plus"></i>${escapeHtml(t('sync_add'))}</button>`;
     const conflicts = sync.conflicts
         ? `<button onclick="toggleApprovalInbox(event)" class="sync-conflicts">
@@ -605,9 +601,9 @@ function _drawSyncTopo() {
 
     const hubX = width / 2;
     const hubY = 38;
-    const rowY = 214;
-    const top = hubY + 70;
-    const bottom = rowY - 34;
+    const rowY = 226;
+    const top = hubY + 88;
+    const bottom = rowY - 38;
     const gap = Math.min(132, (width - 40) / Math.max(slots.length, 1));
     const startX = hubX - (gap * (slots.length - 1)) / 2;
     slots.forEach((slot, i) => { slot.x = startX + i * gap; });
@@ -706,30 +702,8 @@ function _syncVersionsHtml(versions) {
 }
 
 // ---------------------------------------------------------------------------
-// The more menu, syncing now, turning sync off
+// Syncing now, turning sync off
 // ---------------------------------------------------------------------------
-
-function toggleSyncMenu(e) {
-    e.stopPropagation();
-    const menu = document.getElementById('sync-menu');
-    if (!menu) return;
-    if (!menu.classList.contains('hidden')) return _closeSyncMenu();
-    const sync = assetsSync || {};
-    const consolidate = sync.mode === 'kernel' || sync.mode === 'git'
-        ? `<button class="sync-menu-item" onclick="setAssetsConsolidate(${!sync.consolidate})">
-               <i class="fas fa-moon"></i><span class="flex-1">${escapeHtml(t('sync_consolidate'))}</span>
-               ${sync.consolidate ? '<i class="fas fa-check sync-menu-check"></i>' : ''}</button>`
-        : '';
-    menu.innerHTML = `
-        <button class="sync-menu-item" onclick="_closeSyncMenu(); openAssetsHistory()"><i class="fas fa-clock-rotate-left"></i><span>${escapeHtml(t('assets_history'))}</span></button>
-        ${consolidate}`;
-    menu.classList.remove('hidden');
-    setTimeout(() => document.addEventListener('click', _closeSyncMenu, { once: true }), 0);
-}
-
-function _closeSyncMenu() {
-    document.getElementById('sync-menu')?.classList.add('hidden');
-}
 
 function _syncApply(data) {
     if (data && data.status === 'success') assetsSync = data.sync;
@@ -740,12 +714,6 @@ function assetsSyncNow() {
     renderSyncCard();
     _assetsPost('/api/assets/sync', { action: 'now' }).then(_syncApply).catch(() => {})
         .finally(() => { renderSyncCard(); if (assetsSync && assetsSync.mode === 'git') _loadSyncRecent(); });
-}
-
-function setAssetsConsolidate(value) {
-    _closeSyncMenu();
-    _assetsPost('/api/assets/sync', { action: 'consolidate', value }).then(_syncApply).catch(() => {})
-        .finally(renderSyncCard);
 }
 
 function confirmAssetsLeave() {
@@ -953,7 +921,10 @@ function _assetsTitle(v) {
     const files = v.files || [];
     if (_assetsIsFirst(v)) return t('assets_kind_first').replace('{n}', files.length);
     if (v.kind === 'merge') {
-        return files.length ? t('assets_kind_merge_n').replace('{n}', files.length) : t('assets_kind_merge');
+        if (!files.length) return t('assets_kind_merge');
+        return v.merged_from
+            ? t('assets_kind_merge_from').replace('{name}', v.merged_from).replace('{n}', files.length)
+            : t('assets_kind_merge_n').replace('{n}', files.length);
     }
     const name = files.length ? files[0].path.split('/').pop() : '';
     const label = t(`assets_kind_${v.kind}`) || t('assets_kind_edit');
@@ -963,17 +934,103 @@ function _assetsTitle(v) {
         : `${label} ${name}`;
 }
 
+// ---------------------------------------------------------------------------
+// The devices' lines beside the list, as git draws branches: each device
+// writes down its own line, a sync joins two lines, and from there on they
+// are one.
+// ---------------------------------------------------------------------------
+
+const ASSETS_LANE = 12;
+const ASSETS_NODE_Y = 17;
+const ASSETS_COLORS = 6;
+
+/** Where each version sits among the lines, or null where there is only one
+    line (a single device, or a list narrowed to one file). */
+function _assetsGraph(versions) {
+    if (assetsHistory.path || !versions.some(v => (v.parents || []).length > 1)) return null;
+    const byId = Object.fromEntries(versions.map(v => [v.id, v]));
+    const colors = {};
+    const devices = [];
+    const colorOf = (id, name) => {
+        if (!(id in colors)) {
+            colors[id] = devices.length % ASSETS_COLORS;
+            devices.push({ name, color: colors[id] });
+        }
+        return colors[id];
+    };
+    const self = (assetsSync && assetsSync.self) || {};
+    if (self.id && versions.some(v => v.device_id === self.id)) colorOf(self.id, self.name);
+    const free = lanes => { const i = lanes.indexOf(null); return i < 0 ? lanes.length : i; };
+    const lanes = [];
+    let span = 1;
+    const rows = versions.map(v => {
+        const above = lanes.slice();
+        const color = colorOf(v.device_id, v.device_name);
+        let col = lanes.findIndex(l => l && l.sha === v.id);
+        if (col < 0) col = free(lanes);
+        // Lines from above: each either ends at this version or runs past it.
+        const through = [];
+        const into = [];
+        above.forEach((l, i) => { if (l) (l.sha === v.id ? into : through).push([i, l.color]); });
+        lanes.forEach((l, i) => { if (l && l.sha === v.id) lanes[i] = null; });
+        const parents = v.parents || [];
+        lanes[col] = parents.length ? { sha: parents[0], color } : null;
+        const joins = parents.slice(1).map(p => {
+            let j = lanes.findIndex(l => l && l.sha === p);
+            if (j < 0) {
+                j = free(lanes);
+                const from = byId[p];
+                lanes[j] = { sha: p, color: from ? colorOf(from.device_id, from.device_name) : color };
+            }
+            return [j, lanes[j].color];
+        });
+        while (lanes.length && !lanes[lanes.length - 1]) lanes.pop();
+        span = Math.max(span, above.length, lanes.length, col + 1);
+        return { col, color, through, into, joins, down: parents.length > 0, merge: parents.length > 1,
+                 after: lanes.slice() };
+    });
+    return { rows, devices, width: 8 + span * ASSETS_LANE };
+}
+
+function _assetsGraphCell(graph, row, between) {
+    const x = i => 8 + i * ASSETS_LANE;
+    const y = ASSETS_NODE_Y;
+    const line = (x1, y1, x2, y2, c) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="is-c${c}"/>`;
+    let body = '';
+    if (!row) {
+        body = (between || []).map((l, i) => l ? line(x(i), 0, x(i), '100%', l.color) : '').join('');
+    } else {
+        body += row.through.map(([i, c]) => line(x(i), 0, x(i), '100%', c)).join('');
+        body += row.into.map(([i, c]) => line(x(i), 0, x(row.col), y, c)).join('');
+        if (row.down) body += line(x(row.col), y, x(row.col), '100%', row.color);
+        body += row.joins.map(([j, c]) => line(x(row.col), y, x(j), '100%', c)).join('');
+        body += `<circle cx="${x(row.col)}" cy="${y}" r="${row.merge ? 4 : 3.5}" class="assets-graph-node is-c${row.color}${row.merge ? ' is-merge' : ''}"/>`;
+    }
+    return `<svg class="assets-graph" width="${graph.width}" height="100%">${body}</svg>`;
+}
+
+function _assetsLegend(graph) {
+    return `<div class="assets-graph-legend">${graph.devices.map(d =>
+        `<span><i class="is-c${d.color}"></i>${escapeHtml(d.name || '')}</span>`).join('')}</div>`;
+}
+
 function _renderAssetsList() {
     const list = document.getElementById('assets-history-list');
+    const graph = _assetsGraph(assetsHistory.versions);
+    const pad = graph ? ` style="padding-left:${graph.width + 4}px"` : '';
     let lastDay = '';
-    const items = assetsHistory.versions.map(v => {
+    const items = assetsHistory.versions.map((v, n) => {
         const day = new Date(v.time * 1000).toLocaleDateString();
-        const head = day !== lastDay ? `<div class="assets-day">${escapeHtml(day)}</div>` : '';
+        const row = graph && graph.rows[n];
+        const between = graph && n ? graph.rows[n - 1].after : [];
+        const head = day !== lastDay
+            ? `<div class="assets-day"${pad}>${graph ? _assetsGraphCell(graph, null, between) : ''}${escapeHtml(day)}</div>` : '';
         lastDay = day;
         const conflict = (v.conflicts || []).length
             ? `<span class="dev-chip is-warn">${escapeHtml(t('assets_conflict_chip'))}</span>` : '';
         return `${head}
-            <button class="assets-item ${v.id === assetsHistory.selected ? 'is-active' : ''}" onclick="selectAssetsVersion('${v.id}')">
+            <button class="assets-item ${v.id === assetsHistory.selected ? 'is-active' : ''}"${pad} onclick="selectAssetsVersion('${v.id}')">
+                ${row ? _assetsGraphCell(graph, row) : ''}
                 <i class="fas ${_assetsIcon(v)} assets-item-icon is-${escapeHtml(v.kind)}"></i>
                 <div class="min-w-0 flex-1">
                     <div class="assets-item-title"><span class="truncate">${escapeHtml(_assetsTitle(v))}</span>${conflict}</div>
@@ -983,7 +1040,7 @@ function _renderAssetsList() {
     }).join('');
     const more = assetsHistory.more
         ? `<button class="w-full py-3 text-xs text-primary-500 hover:underline cursor-pointer" onclick="_loadAssetsHistory()">${escapeHtml(t('assets_more'))}</button>` : '';
-    list.innerHTML = items + more;
+    list.innerHTML = (graph ? _assetsLegend(graph) : '') + items + more;
 }
 
 function selectAssetsVersion(id) {
@@ -1099,4 +1156,112 @@ function confirmAssetsRestore(path, version, key) {
             _assetsDetailError(data.message || t('assets_err_generic'));
         }).catch(() => _assetsDetailError(t('assets_err_generic'))),
     });
+}
+
+// ---------------------------------------------------------------------------
+// A sync conflict from the inbox: every choice with what it does to the file,
+// so the user picks from the diff rather than from the card's summary.
+// ---------------------------------------------------------------------------
+
+let assetsConflict = null;      // { appr, choices: [{ label, blob, view, failed }], selected, busy, error }
+
+function openAssetsConflict(appr) {
+    const payload = appr.payload || {};
+    const blobs = Array.isArray(payload.versions) ? payload.versions.map(v => v.sha) : [payload.other_sha];
+    const choices = (appr.options || []).map((label, i) => ({ label, blob: i ? blobs[i - 1] || '' : '', view: null }));
+    assetsConflict = { appr, choices, selected: choices.length > 1 ? 1 : 0, busy: false, error: '' };
+    document.getElementById('assets-conflict-path').textContent = payload.path || '';
+    document.getElementById('assets-conflict-overlay').classList.remove('hidden');
+    _renderAssetsConflict();
+    choices.forEach(choice => {
+        if (!choice.blob) return;
+        const query = new URLSearchParams({ path: payload.path || '', blob: choice.blob });
+        fetch(`/api/assets/compare?${query}`).then(r => r.json()).then(data => {
+            if (data.status !== 'success') throw new Error(data.message || '');
+            choice.view = data.compare;
+        }).catch(() => { choice.failed = true; })
+            .finally(() => { if (assetsConflict && assetsConflict.appr === appr) _renderAssetsConflict(); });
+    });
+}
+
+function closeAssetsConflict() {
+    document.getElementById('assets-conflict-overlay').classList.add('hidden');
+    assetsConflict = null;
+}
+
+function selectAssetsConflict(i) {
+    if (!assetsConflict) return;
+    assetsConflict.selected = i;
+    assetsConflict.error = '';
+    _renderAssetsConflict();
+}
+
+function _assetsConflictNow(st) {
+    const loaded = st.choices.find(c => c.view);
+    if (!loaded) {
+        return st.choices.some(c => c.blob && !c.failed)
+            ? `<div class="py-10 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`
+            : `<div class="assets-diff-note">${escapeHtml(t('assets_history_failed'))}</div>`;
+    }
+    const view = loaded.view;
+    if (!view.exists) return `<div class="assets-diff-note">${escapeHtml(t('assets_conflict_missing'))}</div>`;
+    if (typeof view.current !== 'string') {
+        return `<div class="assets-diff-note">${escapeHtml(t(view.binary ? 'assets_diff_binary' : 'assets_diff_large'))}</div>`;
+    }
+    return `<pre class="assets-conflict-text">${escapeHtml(view.current)}</pre>`;
+}
+
+function _renderAssetsConflict() {
+    const st = assetsConflict;
+    if (!st) return;
+    document.getElementById('assets-conflict-list').innerHTML = st.choices.map((c, i) => {
+        const counts = c.view
+            ? `<span class="text-emerald-600 dark:text-emerald-400">+${c.view.added || 0}</span> <span class="text-red-500">−${c.view.removed || 0}</span>`
+            : escapeHtml(c.failed ? t('assets_history_failed') : '…');
+        return `
+            <button class="assets-item ${i === st.selected ? 'is-active' : ''}" onclick="selectAssetsConflict(${i})">
+                <i class="fas ${i ? 'fa-code-compare' : 'fa-check'} assets-item-icon"></i>
+                <div class="min-w-0 flex-1">
+                    <div class="assets-item-title"><span class="truncate">${escapeHtml(c.label)}</span></div>
+                    <div class="assets-item-meta">${i ? counts : escapeHtml(t('assets_conflict_keep'))}</div>
+                </div>
+            </button>`;
+    }).join('');
+    const choice = st.choices[st.selected];
+    let body;
+    if (!st.selected) body = _assetsConflictNow(st);
+    else if (choice.view) body = _assetsDiff(choice.view);
+    else if (choice.failed) body = `<div class="assets-diff-note">${escapeHtml(t('assets_history_failed'))}</div>`;
+    else body = `<div class="py-10 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
+    const summary = st.appr.summary
+        ? `<div class="mt-3 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-white/5 rounded-lg px-3 py-2 msg-content">${renderMarkdown(st.appr.summary)}</div>` : '';
+    const error = st.error ? `<div class="mt-3 text-xs text-red-500">${escapeHtml(st.error)}</div>` : '';
+    document.getElementById('assets-conflict-detail').innerHTML = `
+        <div class="assets-detail-head">
+            <div class="min-w-0 flex-1">
+                <div class="font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(choice.label)}</div>
+                <div class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">${escapeHtml(t(st.selected ? 'assets_conflict_change' : 'assets_conflict_keep'))}</div>
+            </div>
+            <button class="sync-btn" onclick="pickAssetsConflict()" ${st.busy ? 'disabled' : ''}>
+                <i class="fas ${st.busy ? 'fa-spinner fa-spin' : 'fa-check'}"></i>${escapeHtml(t('assets_conflict_pick'))}</button>
+        </div>
+        ${summary}${error}
+        <div class="mt-4 assets-file">${body}</div>`;
+}
+
+function pickAssetsConflict() {
+    const st = assetsConflict;
+    if (!st || st.busy) return;
+    st.busy = true;
+    _renderAssetsConflict();
+    postApprovalDecision(st.appr, { decision: 'approve', choice: st.selected })
+        .then(() => {
+            closeAssetsConflict();
+            loadAssetsSync();
+        })
+        .catch(err => {
+            st.busy = false;
+            st.error = err.message;
+            _renderAssetsConflict();
+        });
 }

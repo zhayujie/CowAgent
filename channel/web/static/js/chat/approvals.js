@@ -35,6 +35,10 @@ function renderApprovalBlock(appr, opts) {
     const approveButtons = options.length
         ? options.map((label, i) => `<button class="board-btn ${i === 0 ? 'board-btn-primary' : 'board-btn-ghost'}" data-act="approve" data-choice="${i}">${i === 0 ? '<i class="fas fa-check"></i>' : ''}${escapeHtml(label)}</button>`).join('')
         : `<button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>`;
+    // A sync conflict is decided from its diff, which the card has no room for.
+    const viewDiff = appr.kind === 'asset_conflict' && typeof openAssetsConflict === 'function'
+        ? `<button class="board-btn board-btn-ghost" data-view="diff"><i class="fas fa-code-compare"></i>${escapeHtml(t('assets_conflict_view'))}</button>`
+        : '';
     const hint = appr.note_hint || t('approval_note_placeholder');
     el.innerHTML = `
         <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
@@ -42,7 +46,7 @@ function renderApprovalBlock(appr, opts) {
         <textarea class="approval-note" rows="1" placeholder="${escapeHtml(hint)}"></textarea>
         <div class="approval-block-foot">
             <div class="approval-actions">
-                ${approveButtons}
+                ${viewDiff}${approveButtons}
                 <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
             </div>
             ${toggle}
@@ -60,6 +64,12 @@ function renderApprovalBlock(appr, opts) {
         else if (note) decideInline(appr, el, 'reject', note);
         else openApprovalDecide(appr, el);
     }));
+    const view = el.querySelector('[data-view="diff"]');
+    if (view) view.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeApprovalInbox();
+        openAssetsConflict(appr);
+    });
     const details = el.querySelector('.approval-block-details');
     const more = el.querySelector('.approval-block-more');
     if (details && more) {
