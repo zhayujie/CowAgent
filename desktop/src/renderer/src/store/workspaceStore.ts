@@ -314,10 +314,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         : { turnArtifacts: [...s.turnArtifacts, a] }
     ),
 
-  // Called when the user sends a new message. Clearing autoOpenSuppressed here
-  // means "dismissing the panel only suppresses auto-open for the current turn";
-  // a fresh request re-enables auto-preview of its products.
-  resetTurnArtifacts: () => set({ turnArtifacts: [], autoOpenSuppressed: false }),
+  // Closing the panel is the user's "don't auto-open" signal; keep it until
+  // they open the panel again with the workspace toggle (togglePanel clears
+  // it), matching the web console. A new message must not undo that choice.
+  resetTurnArtifacts: () => set({ turnArtifacts: [] }),
 
   /**
    * Auto-open policy: only when the turn produced exactly one previewable
