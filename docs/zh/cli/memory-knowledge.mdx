@@ -7,6 +7,29 @@ description: "记忆与知识库命令参考：用 memory dream 手动触发记�
 
 管理 Agent 的长期记忆系统。
 
+### memory status
+
+查看当前记忆索引状态，包括索引数据库路径、已索引的文件数和 chunk 数（总数与已向量化数）、当前生效的 embedding provider / model / 维度，以及向量缺失、维度不一致或旧版切分算法等健康提示。
+
+```text
+/memory status
+```
+
+- 别名：`/memory info`
+- 需要 Agent 已初始化（若尚未启动，先发送一条普通消息后再试）
+
+### memory rebuild-index
+
+按当前 `config.json` 中的 embedding 配置清空并重建所有记忆和知识文件的向量索引。切换 embedding provider 或模型后必须执行。
+
+```text
+/memory rebuild-index
+```
+
+- 别名：`/memory rebuild_index`、`/memory rebuild`
+- 在本地渠道中于后台异步执行，完成后会在对话中通知结果
+- 需要 Agent 已初始化且 `config.json` 中已配置可用的 embedding provider
+
 ### memory dream
 
 手动触发记忆蒸馏（Deep Dream），整理近期的天级记忆，蒸馏合并到 MEMORY.md，并生成梦境日记。
