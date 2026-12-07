@@ -1089,14 +1089,15 @@ function _renderAssetsDetail(v) {
         // A deleted file is put back as it was just before; anything else as this version left it.
         const restoreTo = f.status === 'deleted' ? (v.parents[0] || '') : v.id;
         const restoreKey = f.status === 'deleted' ? 'assets_restore_deleted' : 'assets_restore';
+        const pathArg = escapeHtml(JSON.stringify(f.path)).replace(/"/g, '&quot;');
         return `
             <div class="assets-file">
                 <div class="assets-file-head">
                     ${status}
                     <span class="font-mono text-xs text-slate-700 dark:text-slate-200 truncate flex-1 min-w-0">${escapeHtml(f.path)}</span>
                     <span class="text-xs font-mono whitespace-nowrap">${counts}</span>
-                    <button class="${ASSETS_BTN} !py-1" onclick="filterAssetsHistory(${escapeHtml(JSON.stringify(f.path))})">${escapeHtml(t('assets_file_history'))}</button>
-                    ${restoreTo ? `<button class="${ASSETS_BTN} !py-1" data-idx="${i}" data-tooltip="${escapeHtml(t(`${restoreKey}_tip`))}" data-tip-float onclick="confirmAssetsRestore(${escapeHtml(JSON.stringify(f.path))}, '${restoreTo}', '${restoreKey}')">${escapeHtml(t(restoreKey))}</button>` : ''}
+                    <button class="${ASSETS_BTN} !py-1" onclick="filterAssetsHistory(${pathArg})">${escapeHtml(t('assets_file_history'))}</button>
+                    ${restoreTo ? `<button class="${ASSETS_BTN} !py-1" data-idx="${i}" data-tooltip="${escapeHtml(t(`${restoreKey}_tip`))}" data-tip-float onclick="confirmAssetsRestore(${pathArg}, '${restoreTo}', '${restoreKey}')">${escapeHtml(t(restoreKey))}</button>` : ''}
                 </div>
                 ${_assetsDiff(f)}
             </div>`;
