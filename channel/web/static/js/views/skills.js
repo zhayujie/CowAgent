@@ -133,22 +133,25 @@ function loadToolsSection() {
                     <i class="fas ${getToolIcon(tool.name)} text-blue-500 dark:text-blue-400 text-sm"></i>
                 </div>
                 <div class="flex-1 min-w-0">
-                    <span class="block font-medium text-sm text-slate-700 dark:text-slate-200 font-mono truncate">${escapeHtml(tool.name)}</span>
+                    <div class="flex items-center gap-2">
+                        <span class="flex-1 min-w-0 font-medium text-sm text-slate-700 dark:text-slate-200 font-mono truncate">${escapeHtml(tool.name)}</span>
+                    </div>
                     <p class="text-xs text-slate-400 dark:text-slate-500 mt-1 line-clamp-2">${escapeHtml(tool.description || '--')}</p>
                 </div>`;
-            if (tool.name === 'bash') {
-                const footer = document.createElement('div');
-                footer.className = 'flex items-center justify-between mt-3 text-xs text-slate-500';
-                footer.innerHTML = `<span id="bash-environment-label"></span><button type="button" class="text-blue-500" id="bash-open-settings">${escapeHtml(t('bash_settings_title'))}</button>`;
-                card.querySelector('.flex-1').appendChild(footer);
-                footer.querySelector('button').addEventListener('click', openBashSettings);
-            }
-            if (tool.name === 'browser') {
-                const footer = document.createElement('div');
-                footer.className = 'flex items-center justify-between gap-2 mt-3 text-xs text-slate-500';
-                footer.innerHTML = `<span id="browser-settings-label" class="truncate"></span><button type="button" class="text-blue-500 flex-shrink-0" id="browser-open-settings">${escapeHtml(t('browser_settings_title'))}</button>`;
-                card.querySelector('.flex-1').appendChild(footer);
-                footer.querySelector('button').addEventListener('click', openBrowserSettings);
+            const openSettings = { bash: openBashSettings, browser: openBrowserSettings }[tool.name];
+            if (openSettings) {
+                const title = t(`${tool.name}_settings_title`);
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.id = `${tool.name}-open-settings`;
+                button.title = title;
+                button.setAttribute('aria-label', title);
+                button.className = 'flex-shrink-0 p-1 -my-1 rounded text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-300 transition-colors';
+                button.innerHTML = '<i class="fas fa-gear text-xs"></i>';
+                // Only Windows has a shell to choose; shown once the platform is known.
+                button.hidden = tool.name === 'bash';
+                button.addEventListener('click', openSettings);
+                card.querySelector('.flex-1 > .flex').appendChild(button);
             }
             listEl.appendChild(card);
         });
@@ -156,7 +159,6 @@ function loadToolsSection() {
         applyToolsCollapse();
         toolsLoaded = true;
         loadBashEnvironment().catch(() => {});
-        if (tools.some(tool => tool.name === 'browser')) loadBrowserSettings().catch(() => {});
     }).catch(() => showEmpty('tools_load_failed'));
 }
 
@@ -166,22 +168,13 @@ let bashSettingsBusy = false;
 let bashSettingsFocus = null;
 
 async function loadBashEnvironment() {
-    const label = document.getElementById('bash-environment-label');
-    try {
-        const response = await fetch('/api/tools/bash/settings');
-        const data = await response.json();
-        if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
-        bashSettingsState = data;
-        const footer = label && label.closest('.flex.items-center.justify-between');
-        if (footer) footer.hidden = data.platform !== 'windows';
-        if (label && data.platform === 'windows') label.textContent = `${t('bash_settings_environment')}: ${data.effective_shell}`;
-        const button = document.getElementById('bash-open-settings');
-        if (button) button.hidden = data.platform !== 'windows';
-        return data;
-    } catch (error) {
-        if (label) label.textContent = t('tools_load_failed');
-        throw error;
-    }
+    const button = document.getElementById('bash-open-settings');
+    const response = await fetch('/api/tools/bash/settings');
+    const data = await response.json();
+    if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+    bashSettingsState = data;
+    if (button) button.hidden = data.platform !== 'windows';
+    return data;
 }
 
 function updateBashSaveState() {
@@ -250,29 +243,18 @@ async function saveBashSettings() {
     finally { bashSettingsBusy = false; updateBashSaveState(); }
 }
 
-// Browser tab limit and idle timeout. Empty fields fall back to the deployment default.
+// Browser tab limit and idle timeout. A value equal to the deployment default,
+// or an empty field, is saved as "use the default".
 let browserSettingsState = null;
 let browserSettingsBusy = false;
 let browserSettingsFocus = null;
 
-function browserIdleText(seconds) {
-    if (!seconds) return t('browser_settings_never');
-    return t('browser_settings_idle_after').replace('{n}', +(seconds / 60).toFixed(1));
-}
-
 async function loadBrowserSettings() {
-    const label = document.getElementById('browser-settings-label');
-    try {
-        const response = await fetch('/api/tools/browser/settings');
-        const data = await response.json();
-        if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
-        browserSettingsState = data;
-        if (label) label.textContent = t('browser_settings_summary').replace('{tabs}', data.max_tabs).replace('{idle}', browserIdleText(data.idle_timeout));
-        return data;
-    } catch (error) {
-        if (label) label.textContent = t('tools_load_failed');
-        throw error;
-    }
+    const response = await fetch('/api/tools/browser/settings');
+    const data = await response.json();
+    if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+    browserSettingsState = data;
+    return data;
 }
 
 function readBrowserSettingsForm() {
@@ -284,7 +266,12 @@ function readBrowserSettingsForm() {
     const valid = state
         && (maxTabs === null || (Number.isInteger(maxTabs) && maxTabs >= 1 && maxTabs <= state.limits.max_tabs))
         && (idleMinutes === null || (Number.isFinite(idleMinutes) && idleMinutes >= 0 && idleMinutes * 60 <= state.limits.idle_timeout));
-    return { valid, maxTabs, idleSeconds: idleMinutes === null ? null : Math.round(idleMinutes * 60) };
+    const idleSeconds = idleMinutes === null ? null : Math.round(idleMinutes * 60);
+    return {
+        valid,
+        maxTabs: state && maxTabs === state.defaults.max_tabs ? null : maxTabs,
+        idleSeconds: state && idleSeconds === state.defaults.idle_timeout ? null : idleSeconds,
+    };
 }
 
 function updateBrowserSaveState() {
@@ -335,13 +322,12 @@ async function openBrowserSettings() {
     document.getElementById('browser-settings-close').focus();
     try {
         const data = await loadBrowserSettings();
-        document.getElementById('browser-settings-runtime').textContent = t(data.runtime === 'container' ? 'browser_settings_runtime_container' : 'browser_settings_runtime_local');
         tabsInput.max = data.limits.max_tabs;
         idleInput.max = data.limits.idle_timeout / 60;
-        tabsInput.placeholder = t('browser_settings_default').replace('{n}', data.defaults.max_tabs);
-        idleInput.placeholder = t('browser_settings_default').replace('{n}', data.defaults.idle_timeout / 60);
-        tabsInput.value = data.configured.max_tabs ? data.max_tabs : '';
-        idleInput.value = data.configured.idle_timeout ? +(data.idle_timeout / 60).toFixed(1) : '';
+        tabsInput.placeholder = data.defaults.max_tabs;
+        idleInput.placeholder = +(data.defaults.idle_timeout / 60).toFixed(1);
+        tabsInput.value = data.max_tabs;
+        idleInput.value = +(data.idle_timeout / 60).toFixed(1);
         updateBrowserSaveState();
     } catch (error) { errorEl.textContent = error.message; }
 }
@@ -358,7 +344,6 @@ async function saveBrowserSettings() {
         if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
         browserSettingsBusy = false;
         closeBrowserSettings();
-        await loadBrowserSettings();
     } catch (error) { errorEl.textContent = error.message; }
     finally { browserSettingsBusy = false; updateBrowserSaveState(); }
 }
