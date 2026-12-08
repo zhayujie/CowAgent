@@ -10,6 +10,7 @@ import {
   faEllipsis,
   faHand,
   faHourglassHalf,
+  faStop,
   faUser,
 } from '@fortawesome/free-solid-svg-icons';
 import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
@@ -40,7 +41,7 @@ import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {STREAM_FLUSH_INTERVAL_MS} from '../config/defaults';
 import {subscribeChat} from '../realtime/chatStream';
-import {isStopped, relTime, stamp, taskTitle, userText, viaLabel} from '../utils/board';
+import {isActive, isStopped, relTime, stamp, taskTitle, userText, viaLabel} from '../utils/board';
 import {clockTime} from '../utils/format';
 import {applyLiveEvent, settleLive, startLive, type LiveReply} from '../utils/liveReply';
 import {useForeground} from '../utils/useForeground';
@@ -178,6 +179,10 @@ export function BoardTaskScreen({navigation, route}: Props) {
   const [inputHeight, setInputHeight] = useState(INPUT_LINE);
   const growInput = (height: number) => setInputHeight(Math.min(INPUT_MAX, Math.max(INPUT_LINE, height)));
   const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  // Set the moment Stop is pressed so the page reads as stopped at once, before the server catches up.
+  const [halted, setHalted] = useState(false);
+  const haltedRef = useRef(false);
   const [sent, setSent] = useState<{text: string; at: number} | null>(null);
   const [live, setLive] = useState<ChatMessage | null>(null);
   const prev = useRef<{task: BoardTask; approvals: string} | null>(null);
@@ -306,7 +311,12 @@ export function BoardTaskScreen({navigation, route}: Props) {
           setRounds(nextRounds);
           keepView<TaskView>(viewKey(taskId), {task: next, approvals: list, rounds: nextRounds});
           const req = page.active_request;
-          if (req?.request_id && !ended.current.has(req.request_id) && (retries.current.get(req.request_id) ?? 0) <= STREAM_RETRIES) {
+          if (
+            req?.request_id &&
+            !haltedRef.current &&
+            !ended.current.has(req.request_id) &&
+            (retries.current.get(req.request_id) ?? 0) <= STREAM_RETRIES
+          ) {
             follow(req.request_id, req.after_seq ?? 0, runningReply(nextRounds), next.agent_id || undefined);
           } else if (liveRef.current) {
             liveRef.current = null;
@@ -398,6 +408,14 @@ export function BoardTaskScreen({navigation, route}: Props) {
     useTaskInboxStore.getState().forget(task.id);
   }, [task]);
 
+  // Once the task has actually settled, the local halt can let go.
+  useEffect(() => {
+    if (task && !isActive(task.status)) {
+      haltedRef.current = false;
+      setHalted(false);
+    }
+  }, [task]);
+
   const agent = useMemo(() => {
     const id = task?.agent_id || defaultId || '';
     return agents.find(a => a.id === id) ?? roster.find(a => a.id === id) ?? null;
@@ -422,6 +440,28 @@ export function BoardTaskScreen({navigation, route}: Props) {
       showToast(trf('board_action_failed', {error: describeConnectError(e)}));
     } finally {
       setSending(false);
+    }
+  };
+
+  const stop = async () => {
+    if (!task || stopping) {
+      return;
+    }
+    // Drop the live reply now so the page shows stopped at once; the refresh below won't re-follow it.
+    haltedRef.current = true;
+    setHalted(true);
+    stopLive();
+    setStopping(true);
+    try {
+      await boardTaskAction(task.id, 'cancel');
+      prev.current = null;
+      await refresh();
+    } catch (e) {
+      haltedRef.current = false;
+      setHalted(false);
+      showToast(trf('board_action_failed', {error: describeConnectError(e)}));
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -473,6 +513,8 @@ export function BoardTaskScreen({navigation, route}: Props) {
       ? 'board_reply_ph_more'
       : 'board_reply_ph_finished';
   const canSend = !!draft.trim() && !sending;
+  // With nothing typed, a task still working offers to stop; typing turns it back into send, to steer it.
+  const canStop = !draft.trim() && (task.status === 'running' || task.status === 'queued' || task.status === 'stopping');
 
   return (
     <View style={styles.root}>
@@ -540,7 +582,15 @@ export function BoardTaskScreen({navigation, route}: Props) {
             </Pressable>
           )}
           {rounds ? (
-            <Timeline task={task} rounds={rounds} agentName={agentName} live={live} sent={sent} onSentShown={() => setSent(null)} />
+            <Timeline
+              task={task}
+              rounds={rounds}
+              agentName={agentName}
+              live={live}
+              halted={halted}
+              sent={sent}
+              onSentShown={() => setSent(null)}
+            />
           ) : (
             <ActivityIndicator style={styles.loading} color={t.t3} />
           )}
@@ -561,19 +611,35 @@ export function BoardTaskScreen({navigation, route}: Props) {
               style={[styles.input, {height: inputHeight}]}
             />
             <View style={styles.composerBar}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={tr('board_send')}
-                disabled={!canSend}
-                onPress={send}
-                hitSlop={6}
-                style={({pressed}) => [styles.send, !canSend && styles.sendOff, pressed && styles.pressed]}>
-                {sending ? (
-                  <ActivityIndicator size="small" color={t.t3} />
-                ) : (
-                  <Icon icon={faArrowUp} size={16} color={canSend ? t.onAccent : t.t3} />
-                )}
-              </Pressable>
+              {canStop ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr('composer_stop')}
+                  disabled={task.status === 'stopping' || stopping}
+                  onPress={stop}
+                  hitSlop={6}
+                  style={({pressed}) => [styles.send, styles.stop, pressed && styles.pressed]}>
+                  {stopping || task.status === 'stopping' ? (
+                    <ActivityIndicator size="small" color={t.onAccent} />
+                  ) : (
+                    <Icon icon={faStop} size={12} color={t.onAccent} />
+                  )}
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr('board_send')}
+                  disabled={!canSend}
+                  onPress={send}
+                  hitSlop={6}
+                  style={({pressed}) => [styles.send, !canSend && styles.sendOff, pressed && styles.pressed]}>
+                  {sending ? (
+                    <ActivityIndicator size="small" color={t.t3} />
+                  ) : (
+                    <Icon icon={faArrowUp} size={16} color={canSend ? t.onAccent : t.t3} />
+                  )}
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
@@ -598,6 +664,7 @@ function Timeline({
   rounds,
   agentName,
   live,
+  halted,
   sent,
   onSentShown,
 }: {
@@ -606,6 +673,8 @@ function Timeline({
   agentName: string;
   /** The reply streaming now, in place of its stored part. */
   live: ChatMessage | null;
+  /** The user just pressed Stop: read a working task as stopped until the server confirms. */
+  halted: boolean;
   sent: {text: string; at: number} | null;
   onSentShown: () => void;
 }) {
@@ -635,7 +704,10 @@ function Timeline({
     }
     const round = multi ? trf('board_round', {n: ri + 1}) : '';
     r.replies.forEach(stored => {
-      const m = live && stored.id === live.id ? live : stored;
+      let m = live && stored.id === live.id ? live : stored;
+      if (halted && m.runState === 'running') {
+        m = {...m, runState: 'interrupted'};
+      }
       livePlaced ||= m === live;
       const result = !live && task.status === 'done' && m.id === resultId;
       items.push(<MessageItem key={m.id} message={m} meta={metaOf(m, round)} badge={result ? tr('board_section_result') : undefined} />);
@@ -659,11 +731,11 @@ function Timeline({
     items.push(<MessageItem key={live.id} message={live} meta={metaOf(live, multi ? trf('board_round', {n: rounds.length}) : '')} />);
   }
 
-  if (task.status === 'queued' && !live) {
+  if (task.status === 'queued' && !live && !halted) {
     items.push(<Notice key="tail" icon={faHourglassHalf} text={tr('board_detail_queued')} />);
-  } else if (task.status === 'running' && !live) {
+  } else if (task.status === 'running' && !live && !halted) {
     items.push(<Notice key="tail" spinner text={tr('board_detail_running')} />);
-  } else if (task.status === 'stopping') {
+  } else if (task.status === 'stopping' || (halted && isActive(task.status))) {
     items.push(<Notice key="tail" spinner text={tr('board_status_stopping')} />);
   } else if (isStopped(task, rounds.reduce((n, r) => n + r.approvals.filter(a => a.status === 'pending').length, 0))) {
     items.push(<EventRow key="tail" icon={faHand} tone="warn" line={tr('board_event_stopped')} at={task.updated_at} />);
@@ -899,4 +971,5 @@ const useStyles = makeStyles(t => ({
   composerBar: {flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 8, paddingTop: 4, paddingBottom: 8},
   send: {width: 38, height: 38, borderRadius: 19, marginRight: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.green},
   sendOff: {backgroundColor: t.bg3},
+  stop: {backgroundColor: t.t4},
 }));
