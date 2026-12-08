@@ -27,6 +27,7 @@ import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {
+  accessSummary,
   bindingSummary,
   blankChannel,
   buildChannelConfig,
@@ -123,7 +124,7 @@ export function ChannelScreen({navigation, route}: Props) {
   if (!data || !target) {
     return (
       <View style={styles.root}>
-        <PageHeader title={tr('channel_title')} onBack={navigation.goBack} />
+        <PageHeader title={tr('channel_title')} onBack={navigation.goBack} background={t.grouped} />
         <EmptyState
           loading={!data && !error}
           title={data ? tr('channel_gone') : tr('common_load_failed')}
@@ -136,6 +137,8 @@ export function ChannelScreen({navigation, route}: Props) {
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name;
   const isWeixin = params.name === 'weixin';
   const isFeishu = params.name === 'feishu';
+  // Everything but a personal account (e.g. personal WeChat) can restrict access, matching the console's Access tab.
+  const hasAccess = !creating && !target.personal;
   const missing = missingFields(fields, values);
   const dirty = changedFields(fields, values);
   const hasMasked = fields.some(isMaskedSecret);
@@ -275,13 +278,14 @@ export function ChannelScreen({navigation, route}: Props) {
       <PageHeader
         title={creating ? trf('channel_add_named', {name: label}) : channelTitle(target)}
         onBack={navigation.goBack}
+        background={t.grouped}
       />
       <AvoidKeyboard style={styles.flex}>
         <ScrollView
           contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
           keyboardShouldPersistTaps="handled">
           <View style={styles.identity}>
-            <ChannelIcon name={params.name} size={46} />
+            <ChannelIcon name={params.name} size={40} />
             <View style={styles.flex}>
               <Text style={styles.identityName} numberOfLines={1}>
                 {label}
@@ -299,20 +303,34 @@ export function ChannelScreen({navigation, route}: Props) {
             </View>
           </View>
 
-          {isInstance && !creating && (
+          {((isInstance && !creating) || hasAccess) && (
             <View style={[styles.group, styles.section]}>
-              <InfoRow
-                first
-                title={tr('common_name')}
-                value={target.instance_name || tr('common_untitled')}
-                onPress={() => setSheet('rename')}
-              />
-              <InfoRow
-                title={tr('channel_who_replies')}
-                value={bindingSummary(target, nameOf)}
-                onPress={() => setSheet('agents')}
-              />
-              <InfoRow title={tr('channel_id')} value={target.instance_id ?? ''} mono />
+              {isInstance && (
+                <>
+                  <InfoRow
+                    first
+                    title={tr('common_name')}
+                    value={target.instance_name || tr('common_untitled')}
+                    onPress={() => setSheet('rename')}
+                  />
+                  <InfoRow
+                    title={tr('channel_who_replies')}
+                    value={bindingSummary(target, nameOf)}
+                    onPress={() => setSheet('agents')}
+                  />
+                </>
+              )}
+              {hasAccess && (
+                <InfoRow
+                  first={!isInstance}
+                  title={tr('channel_access_title')}
+                  value={accessSummary(target)}
+                  onPress={() =>
+                    navigation.navigate('ChannelAccess', {name: params.name, instanceId: target.instance_id || undefined})
+                  }
+                />
+              )}
+              {isInstance && <InfoRow title={tr('channel_id')} value={target.instance_id ?? ''} mono />}
             </View>
           )}
 
@@ -333,21 +351,20 @@ export function ChannelScreen({navigation, route}: Props) {
 
           {isFeishu ? (
             <View style={styles.section}>
-              <View style={styles.segmentWrap}>
-                <Segmented
-                  value={mode}
-                  onChange={m => {
-                    setMode(m);
-                    if (m === 'manual') {
-                      setFeishuScanning(false);
-                    }
-                  }}
-                  options={[
-                    {key: 'scan', label: tr('channel_mode_scan')},
-                    {key: 'manual', label: tr('channel_mode_manual')},
-                  ]}
-                />
-              </View>
+              <Segmented
+                value={mode}
+                onChange={m => {
+                  setMode(m);
+                  if (m === 'manual') {
+                    setFeishuScanning(false);
+                  }
+                }}
+                options={[
+                  {key: 'scan', label: tr('channel_mode_scan')},
+                  {key: 'manual', label: tr('channel_mode_manual')},
+                ]}
+                style={styles.segment}
+              />
               {mode === 'scan' ? feishuScan : form}
             </View>
           ) : (
@@ -504,27 +521,39 @@ function InfoRow({
 }
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
+  root: {flex: 1, backgroundColor: t.grouped},
   flex: {flex: 1, minWidth: 0},
-  body: {paddingTop: 6, flexGrow: 1},
-  identity: {flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingTop: 6, paddingBottom: 4},
+  body: {paddingTop: 8, flexGrow: 1},
+  identity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: radius.md,
+    backgroundColor: t.card,
+    borderWidth: t.isDark ? 1 : 0,
+    borderColor: t.line1,
+  },
   identityName: {fontSize: 17, fontWeight: '600', color: t.t1, letterSpacing: -0.3},
   identityMeta: {fontSize: 13, lineHeight: 19, color: t.t3, marginTop: 3},
   statusLine: {flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 5},
-  dot: {width: 6, height: 6, borderRadius: 3},
+  dot: {width: 7, height: 7, borderRadius: 4},
   dotOn: {backgroundColor: t.accent},
-  dotPending: {backgroundColor: t.kind.image[1]},
-  statusText: {fontSize: 13, color: t.accent},
-  pendingText: {color: t.kind.image[1]},
-  section: {marginTop: 20},
-  sectionTitle: {fontSize: 16, fontWeight: '600', letterSpacing: -0.2, color: t.t1, paddingHorizontal: 18, marginBottom: 10},
-  segmentWrap: {marginBottom: 8},
-  qrWrap: {marginHorizontal: 14},
+  dotPending: {backgroundColor: t.warn},
+  statusText: {fontSize: 13, color: t.t3},
+  pendingText: {color: t.warn},
+  section: {marginTop: 28},
+  sectionTitle: {fontSize: 16, fontWeight: '600', letterSpacing: -0.2, color: t.t1, paddingHorizontal: 22, marginBottom: 10},
+  // The default track matches the grouped background in light mode.
+  segment: {marginHorizontal: 16, marginTop: 0, marginBottom: 10, backgroundColor: t.isDark ? t.bg2 : t.bg3},
+  qrWrap: {marginHorizontal: 16},
   group: {
-    marginHorizontal: 14,
+    marginHorizontal: 16,
     borderRadius: radius.md,
-    backgroundColor: t.bg1,
-    borderWidth: 1,
+    backgroundColor: t.card,
+    borderWidth: t.isDark ? 1 : 0,
     borderColor: t.line1,
     overflow: 'hidden',
   },
@@ -546,7 +575,7 @@ const useStyles = makeStyles(t => ({
   eye: {paddingVertical: 8},
   help: {fontSize: 12, lineHeight: 18, color: t.t4, paddingHorizontal: 18, paddingTop: 10},
   formError: {fontSize: 13, lineHeight: 19, color: t.danger, paddingHorizontal: 18, paddingTop: 10},
-  submit: {marginHorizontal: 14, marginTop: 16},
+  submit: {marginHorizontal: 16, marginTop: 16},
   infoRow: {flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 14, paddingVertical: 12},
   infoTitle: {fontSize: 15, color: t.t1},
   infoValue: {flex: 1, fontSize: 14, color: t.t3, textAlign: 'right'},
@@ -555,13 +584,13 @@ const useStyles = makeStyles(t => ({
   startingText: {fontSize: 13, color: t.t2},
   scanIntro: {
     alignItems: 'center',
-    marginHorizontal: 14,
+    marginHorizontal: 16,
     paddingHorizontal: 22,
     paddingTop: 26,
     paddingBottom: 20,
     borderRadius: radius.md,
-    backgroundColor: t.bg1,
-    borderWidth: 1,
+    backgroundColor: t.card,
+    borderWidth: t.isDark ? 1 : 0,
     borderColor: t.line1,
   },
   scanIcon: {
@@ -575,5 +604,5 @@ const useStyles = makeStyles(t => ({
   scanTitle: {fontSize: 16, fontWeight: '600', color: t.t1, marginTop: 14, letterSpacing: -0.2},
   scanText: {fontSize: 13, lineHeight: 20, color: t.t3, marginTop: 6, textAlign: 'center'},
   scanButton: {alignSelf: 'stretch', marginTop: 18},
-  disconnect: {marginHorizontal: 14, marginTop: 32},
+  disconnect: {marginHorizontal: 16, marginTop: 32},
 }));

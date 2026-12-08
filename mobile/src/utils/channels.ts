@@ -143,3 +143,21 @@ export function bindingSummary(
   const n = (c.members ?? []).length;
   return n ? trf('channel_binding_team', {owner, count: n + 1}) : owner;
 }
+
+/** Who the bot answers, matching the console's access summary. */
+export function accessSummary(c: ChannelInfo): string {
+  // Servers before per-channel access control send neither field; claiming "everyone" would be a guess.
+  if (c.personal === undefined && c.access_others === undefined) {
+    return '';
+  }
+  if (c.personal) {
+    return tr('channel_access_sum_owner');
+  }
+  if (c.access_others === 'blocked') {
+    return tr('channel_access_sum_admins');
+  }
+  if (c.access_others === 'guest') {
+    return tr('channel_access_sum_guest');
+  }
+  return tr('channel_access_sum_all');
+}
