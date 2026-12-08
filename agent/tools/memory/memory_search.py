@@ -5,7 +5,7 @@ Allows agents to search their memory using semantic and keyword search
 """
 
 from datetime import date
-from typing import Dict, Any, Optional
+from typing import Optional
 from agent.tools.base_tool import BaseTool
 
 
