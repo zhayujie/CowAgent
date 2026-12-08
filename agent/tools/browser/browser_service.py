@@ -1155,16 +1155,33 @@ class BrowserService:
     def _owned_tabs(self, session: str) -> List[Any]:
         return [p for p, owner in self._tab_owner.items() if owner == session and not _page_closed(p)]
 
+    def _last_touched(self, page) -> float:
+        """When the agent or a person last used *page*, in epoch seconds."""
+        touched = self._tab_last_used.get(page, 0.0)
+        try:
+            stamp = page.evaluate("() => window.__cowLastInput || 0")
+            touched = max(touched, float(stamp or 0) / 1000.0)
+        except Exception:
+            pass
+        return touched
+
     def _open_tab(self, session: str):
-        """Open a tab for *session*, within the max_tabs budget for agent tabs."""
+        """Open a tab for *session*, within the max_tabs budget for agent tabs.
+
+        At the limit, the least recently used tab of another conversation is
+        closed to make room, so conversations that went quiet never lock out new ones.
+        """
         limit = self._max_tabs()
         owned = [p for p in self._tab_owner if not _page_closed(p)]
+        reclaim = None
         if len(owned) >= limit:
-            mine = len(self._owned_tabs(session))
-            raise BrowserTabError(
-                f"Tab limit reached ({limit} agent tabs open, {mine} of them yours). "
-                "Close tabs you no longer need with close_tab, or reuse one with switch_tab."
-            )
+            others = [p for p in owned if self._tab_owner.get(p) != session]
+            if not others:
+                raise BrowserTabError(
+                    f"Tab limit reached ({limit} agent tabs open, all of them yours). "
+                    "Close tabs you no longer need with close_tab, or reuse one with switch_tab."
+                )
+            reclaim = min(others, key=self._last_touched)
         page = self._context.new_page()
         self._track_page(page)
         if self._viewport:
@@ -1175,6 +1192,18 @@ class BrowserService:
         self._tab_owner[page] = session
         self._active_tab[session] = page
         self._tab_last_used[page] = time.time()
+        if reclaim is not None:
+            # Closed only after the new tab exists, so the window never loses its last tab.
+            self._add_notice(
+                self._tab_owner.get(reclaim),
+                f"Your tab [{self._tab_ids.get(reclaim)}] was closed to make room for another "
+                f"conversation (max_tabs={limit}). Navigate again if you still need the page."
+            )
+            self._agent_closed.add(reclaim)
+            try:
+                reclaim.close()
+            except Exception as e:
+                logger.debug(f"[Browser] Failed to close reclaimed tab: {e}")
         return page
 
     def _claimable_initial_page(self):

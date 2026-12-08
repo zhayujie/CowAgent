@@ -106,6 +106,69 @@ def test_a_headless_browser_is_not_asked_for_human_input():
     assert service._last_human_input() == 0.0
 
 
+class _Page:
+    def __init__(self, human_input_ms=0):
+        self.human_input_ms = human_input_ms
+        self.closed = False
+
+    def is_closed(self):
+        return self.closed
+
+    def close(self):
+        self.closed = True
+
+    def evaluate(self, script):
+        return self.human_input_ms
+
+    def on(self, *args):
+        pass
+
+
+class _Context:
+    def new_page(self):
+        return _Page()
+
+
+def _tab_service(monkeypatch, max_tabs):
+    import threading
+    service = BrowserService.__new__(BrowserService)
+    service._context, service._viewport = _Context(), None
+    service._tab_owner, service._active_tab, service._tab_ids = {}, {}, {}
+    service._tab_last_used, service._tracked_pages, service._agent_closed = {}, set(), set()
+    service._tab_seq = 0
+    service._notices, service._notices_lock = {}, threading.Lock()
+    monkeypatch.setattr(service, "_max_tabs", lambda: max_tabs)
+    return service
+
+
+def _own(service, page, session, used_ago):
+    service._track_page(page)
+    service._tab_owner[page] = session
+    service._tab_last_used[page] = time.time() - used_ago
+
+
+def test_at_the_limit_the_least_recently_used_tab_of_another_conversation_is_reclaimed(monkeypatch):
+    service = _tab_service(monkeypatch, max_tabs=2)
+    stale, being_used = _Page(), _Page(human_input_ms=time.time() * 1000)
+    _own(service, stale, "a", used_ago=600)
+    _own(service, being_used, "b", used_ago=900)
+
+    page = service._open_tab("c")
+
+    assert stale.closed and not being_used.closed
+    assert service._tab_owner[page] == "c"
+    assert "was closed to make room" in service._notices["a"][0]
+
+
+def test_a_conversation_holding_every_tab_is_told_to_close_its_own(monkeypatch):
+    from agent.tools.browser.browser_service import BrowserTabError
+    service = _tab_service(monkeypatch, max_tabs=1)
+    _own(service, _Page(), "c", used_ago=600)
+
+    with pytest.raises(BrowserTabError, match="all of them yours"):
+        service._open_tab("c")
+
+
 def test_notices_reach_only_their_own_conversation():
     service = BrowserService.__new__(BrowserService)
     import threading
