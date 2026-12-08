@@ -18,6 +18,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -3087,6 +3088,12 @@ def get_conversation_store(workspace_root=None) -> ConversationStore:
         store = _store_instances.get(key)
         if store is None:
             store = ConversationStore(db_path, agent_id=agent_id)
+            if agent_id:
+                # A second Agent can be added to a running single-Agent install.
+                # Hold the live default store's lock while upgrading its legacy keys.
+                owner = _store_instances.get(f"{db_path}::", store)
+                with owner._lock, closing(owner._raw_connect()) as conn:
+                    owner._ensure_composite_key(conn)
             _store_instances[key] = store
             logger.debug(
                 f"[ConversationStore] Using global DB at: {db_path} (agent_id={agent_id or 'default'})"

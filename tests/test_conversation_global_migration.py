@@ -120,6 +120,29 @@ def test_single_agent_upgrade_keeps_history_with_zero_movement(tmp_path, restore
     assert Path(store._db_path) == default_ws / "memory" / "long-term" / "index.db"
 
 
+def test_adding_agent_after_single_agent_start_keeps_both_histories(tmp_path, restore_registry):
+    default_ws = tmp_path / "default"
+    registry = _install_registry(tmp_path, ["default"], "default")
+    _seed_legacy_db(default_ws, "shared", "before adding research")
+    migrate_conversations_to_global(kickoff_async=False)
+    default_store = get_conversation_store(str(default_ws))
+    assert default_store.latest_seq("shared") == 0
+
+    # The console replaces the live roster without restarting the process.
+    research = AgentProfile("research", "Research", str(tmp_path / "research"))
+    set_agent_registry(AgentRegistry([*registry.list(), research], default_agent_id="default"))
+    research_store = get_conversation_store(research.workspace)
+    assert research_store.append_messages("shared", [_message("from research")])
+    assert default_store.append_messages("shared", [_message("after adding research")])
+
+    assert [m["content"][0]["text"] for m in research_store.load_messages("shared")] == [
+        "from research",
+    ]
+    assert [m["content"][0]["text"] for m in default_store.load_messages("shared")] == [
+        "before adding research", "after adding research",
+    ]
+
+
 def test_multi_agent_merge_survives_shared_session_id(tmp_path, restore_registry):
     # Default + one secondary Agent, both with a legacy DB, both using the SAME
     # session_id -- the collision the composite key exists to handle.
