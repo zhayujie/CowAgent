@@ -15,7 +15,6 @@ import {
   faImage,
   faLightbulb,
   faNewspaper,
-  faPaperPlane,
   faStar,
 } from '@fortawesome/free-regular-svg-icons';
 import {
@@ -34,6 +33,7 @@ import {
   faMagnifyingGlass,
   faMusic,
   faPen,
+  faPlug,
   faRobot,
   faRocket,
   faSliders,
@@ -54,7 +54,7 @@ export type MenuRoute =
   | 'Skills'
   | 'Memory'
   | 'Knowledge'
-  | 'Channels'
+  | 'Integrations'
   | 'Tasks'
   | 'Logs';
 
@@ -82,7 +82,7 @@ export const BUILTIN_VIEWS: Record<string, BuiltinView> = {
   skills: builtin('menu_skills', faLightbulb, 'Skills'),
   memory: builtin('menu_memory', faBookmark, 'Memory'),
   knowledge: builtin('menu_knowledge', faNewspaper, 'Knowledge'),
-  channels: builtin('menu_channels', faPaperPlane, 'Channels'),
+  channels: builtin('menu_channels', faPlug, 'Integrations'),
   tasks: builtin('menu_tasks', faListCheck, 'Tasks'),
 };
 
@@ -146,6 +146,9 @@ export function menuItemIcon(item: MenuItem): IconDefinition {
 
 /** Pages the kernel embedded in this app cannot back: it runs no IM channels. */
 const LOCAL_UNAVAILABLE_VIEWS = new Set(['channels']);
+
+/** A built-in page the embedded kernel can't back, so this device shouldn't list or offer it. */
+export const isLocalOnlyHidden = (item: MenuItem) => item.type === 'builtin' && LOCAL_UNAVAILABLE_VIEWS.has(item.view);
 
 function entryOf(item: MenuItem, local: boolean): MenuEntry | null {
   const icon = menuItemIcon(item);
