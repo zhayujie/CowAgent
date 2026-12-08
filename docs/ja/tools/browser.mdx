@@ -70,16 +70,17 @@ Agentがブラウザを使う典型的な流れ：
 | --- | --- | --- |
 | `navigate` | URLを開く | `url` |
 | `snapshot` | 構造化されたページテキストを取得（主な利用方法） | `selector`（任意） |
-| `click` | 要素をクリック | `ref` または `selector` |
+| `click` | 要素、またはスクリーンショット上の座標をクリック | `ref` または `selector`、または `x`・`y`（CSS ピクセル） |
 | `fill` | 入力欄にテキストを入力 | `ref` または `selector`、`text` |
 | `select` | プルダウンから選択 | `ref` または `selector`、`value` |
 | `scroll` | ページをスクロール | `direction`（up/down/left/right） |
-| `screenshot` | スクリーンショットをワークスペースに保存 | `full_page` |
-| `wait` | 要素または時間を待機 | `selector`、`timeout` |
+| `screenshot` | スクリーンショットを CSS ピクセルでワークスペースに保存し、ビューポートサイズを返す（座標はそのまま `click` に使える） | `full_page` |
+| `wait` | テキスト、要素、または時間を待機し、ページのタイトルと URL を返す | `text` または `selector`、`timeout` |
 | `press` | キー入力（Enter、Tabなど） | `key` |
 | `back` / `forward` | ブラウザの戻る／進む | - |
 | `get_text` | 要素のテキストを取得 | `selector` |
 | `evaluate` | JavaScriptを実行 | `script` |
+| `upload` | ファイル入力欄、またはファイル選択を開くボタンからローカルファイルをアップロード | `files`、`ref` または `selector`（ファイル入力欄が1つだけなら省略可） |
 | `tabs` | タブ一覧を表示 | - |
 | `new_tab` | 新しいタブを開く（URL も指定可） | `url`（任意） |
 | `switch_tab` | 指定したタブに切り替え | `tab_id` |
