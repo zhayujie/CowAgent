@@ -69,11 +69,11 @@ A typical browser workflow for the Agent:
 | Action | Description | Key parameters |
 | --- | --- | --- |
 | `navigate` | Open URL | `url` |
-| `snapshot` | Get structured page text (primary way) | `selector` (optional) |
+| `snapshot` | Get structured page text (primary way), including elements in shadow DOM and same-origin iframes | `selector` (optional) |
 | `click` | Click an element, or a point on a screenshot | `ref` or `selector`; or `x`, `y` (CSS pixels) |
 | `fill` | Fill text into an input | `ref` or `selector`, `text` |
 | `select` | Select a dropdown option | `ref` or `selector`, `value` |
-| `scroll` | Scroll the page | `direction` (up/down/left/right) |
+| `scroll` | Scroll whatever is mid-screen, or a given list or panel, and report where it ended up | `direction` (up/down/left/right), `amount`, `ref` or `selector` (optional) |
 | `screenshot` | Save a screenshot to the workspace, in CSS pixels with the viewport size, so its coordinates work for `click` | `full_page` |
 | `wait` | Wait for text, an element or a timeout; reports the page title and URL | `text` or `selector`, `timeout` |
 | `press` | Press a key (Enter, Tab, etc.) | `key` |

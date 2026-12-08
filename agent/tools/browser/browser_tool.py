@@ -135,7 +135,10 @@ class BrowserTool(BaseTool):
             },
             "direction": {
                 "type": "string",
-                "description": "Scroll direction: up, down, left, right (for 'scroll' action, default: down)"
+                "description": (
+                    "Scroll direction: up, down, left, right (for 'scroll' action, default: down). "
+                    "Scrolls what is mid-screen; pass ref/selector to scroll a specific list or panel"
+                )
             },
             "amount": {
                 "type": "integer",
@@ -443,6 +446,12 @@ class BrowserTool(BaseTool):
         result = self._get_service().click(ref=ref, selector=selector, timeout=timeout)
         if "error" in result:
             return ToolResult.fail(result["error"])
+        if result.get("covered_by"):
+            return ToolResult.success(
+                f"Clicked via script: {result['covered_by']} was covering the element. If it is a "
+                "dialog or mask, deal with it first (close it, or press Escape). Use 'snapshot' "
+                "to check the page reacted."
+            )
         return ToolResult.success("Clicked successfully. Use 'snapshot' to see updated page.")
 
     def _click_at(self, x, y) -> ToolResult:
@@ -533,11 +542,34 @@ class BrowserTool(BaseTool):
     def _do_scroll(self, args: Dict[str, Any]) -> ToolResult:
         direction = args.get("direction", "down")
         amount = args.get("amount", 500)
-        result = self._get_service().scroll(direction=direction, amount=amount)
+        result = self._get_service().scroll(
+            direction=direction, amount=amount, ref=args.get("ref"), selector=args.get("selector"),
+        )
         if "error" in result:
             return ToolResult.fail(result["error"])
-        pos = f"scrollY={result.get('scrollY', '?')}/{result.get('scrollHeight', '?')}"
-        return ToolResult.success(f"Scrolled {direction}. Position: {pos}")
+        if "position" not in result:
+            pos = f"scrollY={result.get('scrollY', '?')}/{result.get('scrollHeight', '?')}"
+            return ToolResult.success(f"Scrolled {direction}. Position: {pos}")
+        target = result.get("target") or "page"
+        where = "the page" if target == "page" else target
+        position, limit = result["position"], result["max"]
+        forward = direction in ("down", "right")
+        if not result.get("moved"):
+            if limit == 0:
+                return ToolResult.success(
+                    f"Nothing scrolled: {where} has nothing to scroll {direction}. If a list "
+                    "scrolls on its own, pass its ref or selector."
+                )
+            return ToolResult.success(
+                f"Nothing scrolled: {where} is already at the {'end' if forward else 'start'} "
+                f"({position}/{limit} px)."
+            )
+        edge = ""
+        if forward and position >= limit - 2:
+            edge = " Reached the end."
+        elif not forward and position <= 0:
+            edge = " Reached the start."
+        return ToolResult.success(f"Scrolled {direction} in {where}: now at {position}/{limit} px.{edge}")
 
     def _do_screenshot(self, args: Dict[str, Any]) -> ToolResult:
         full_page = args.get("full_page", False)

@@ -69,11 +69,11 @@ Agentがブラウザを使う典型的な流れ：
 | 操作 | 説明 | 主なパラメータ |
 | --- | --- | --- |
 | `navigate` | URLを開く | `url` |
-| `snapshot` | 構造化されたページテキストを取得（主な利用方法） | `selector`（任意） |
+| `snapshot` | 構造化されたページテキストを取得（主な利用方法）。Shadow DOM と同一オリジンの iframe 内の要素も含む | `selector`（任意） |
 | `click` | 要素、またはスクリーンショット上の座標をクリック | `ref` または `selector`、または `x`・`y`（CSS ピクセル） |
 | `fill` | 入力欄にテキストを入力 | `ref` または `selector`、`text` |
 | `select` | プルダウンから選択 | `ref` または `selector`、`value` |
-| `scroll` | ページをスクロール | `direction`（up/down/left/right） |
+| `scroll` | 画面中央、または指定したリストやパネルをスクロールし、実際の位置を返す | `direction`（up/down/left/right）、`amount`、`ref` または `selector`（任意） |
 | `screenshot` | スクリーンショットを CSS ピクセルでワークスペースに保存し、ビューポートサイズを返す（座標はそのまま `click` に使える） | `full_page` |
 | `wait` | テキスト、要素、または時間を待機し、ページのタイトルと URL を返す | `text` または `selector`、`timeout` |
 | `press` | キー入力（Enter、Tabなど） | `key` |

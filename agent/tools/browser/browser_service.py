@@ -8,6 +8,7 @@ period of inactivity to free resources.
 """
 
 import os
+import re
 import sys
 import json
 import uuid
@@ -72,9 +73,31 @@ _SNAPSHOT_JS = """
     let refCounter = 0;
     const refMap = {};
 
+    // Nodes inside an iframe belong to that frame's window, so a plain
+    // instanceof against this window's HTMLElement would miss them.
+    function isHTML(el) {
+        const view = el.ownerDocument && el.ownerDocument.defaultView;
+        return !!view && el instanceof view.HTMLElement;
+    }
+
+    function styleOf(el) {
+        return el.ownerDocument.defaultView.getComputedStyle(el);
+    }
+
+    // What actually renders under a node: an open shadow root replaces the
+    // light children, which only show up through the slots they are assigned to.
+    function renderedChildren(node) {
+        if (node.shadowRoot) return node.shadowRoot.childNodes;
+        if (node.tagName === "SLOT") {
+            const assigned = node.assignedNodes({flatten: true});
+            return assigned.length ? assigned : node.childNodes;
+        }
+        return node.childNodes;
+    }
+
     function visible(el) {
-        if (!(el instanceof HTMLElement)) return true;
-        const st = window.getComputedStyle(el);
+        if (!isHTML(el)) return true;
+        const st = styleOf(el);
         if (st.display === "none" || st.visibility === "hidden") return false;
         if (parseFloat(st.opacity) === 0) return false;
         return true;
@@ -93,11 +116,11 @@ _SNAPSHOT_JS = """
     // Check if cursor:pointer is set directly (not just inherited from parent)
     function hasOwnPointerCursor(el) {
         try {
-            const st = window.getComputedStyle(el);
+            const st = styleOf(el);
             if (st.cursor !== "pointer") return false;
             const parent = el.parentElement;
             if (parent) {
-                const pst = window.getComputedStyle(parent);
+                const pst = styleOf(parent);
                 if (pst.cursor === "pointer") return false;
             }
             return true;
@@ -142,17 +165,29 @@ _SNAPSHOT_JS = """
         if (SKIP.has(tag)) return null;
         if (!visible(node)) return null;
 
-        const children = [];
-        for (const ch of node.childNodes) {
-            const r = walk(ch);
-            if (r !== null) {
-                if (typeof r === "string") children.push(r);
-                else children.push(r);
+        if (tag === "iframe" || tag === "frame") {
+            let doc = null;
+            try { doc = node.contentDocument; } catch (e) {}
+            const frame = { tag: "iframe" };
+            const src = node.getAttribute("src");
+            if (src) frame.src = src;
+            if (doc && doc.body) {
+                const inner = walk(doc.body);
+                if (inner !== null) frame.children = Array.isArray(inner) ? inner : [inner];
+            } else {
+                frame.text = "(cross-origin frame: contents not readable here)";
             }
+            return frame;
+        }
+
+        const children = [];
+        for (const ch of renderedChildren(node)) {
+            const r = walk(ch);
+            if (r !== null) children.push(r);
         }
 
         const nativeInteractive = INTERACTIVE.has(tag);
-        const implicitInteractive = !nativeInteractive && (node instanceof HTMLElement) && isImplicitInteractive(node);
+        const implicitInteractive = !nativeInteractive && isHTML(node) && isImplicitInteractive(node);
         const keep = KEEP.has(tag) || implicitInteractive;
 
         if (!keep) {
@@ -184,7 +219,16 @@ _SNAPSHOT_JS = """
         if (tag === "a" && node.href) obj.href = node.getAttribute("href");
         if (tag === "img") {
             obj.alt = node.alt || "";
-            obj.src = node.getAttribute("src") || "";
+            // Lazy loaders keep the real address in a data attribute until the
+            // image scrolls into view, leaving src a placeholder.
+            const lazy = node.getAttribute("data-src") || node.getAttribute("data-original")
+                || node.getAttribute("data-lazy-src");
+            const src = node.getAttribute("src") || "";
+            // Icons are most of the images on a page and their addresses only
+            // crowd out content, so leave out anything drawn small.
+            const box = node.getBoundingClientRect();
+            const icon = box.width > 0 && box.height > 0 && (box.width < 48 || box.height < 48);
+            if (!icon) obj.src = (lazy && (!src || src.startsWith("data:"))) ? lazy : (node.currentSrc || src);
         }
         if (tag === "input" || tag === "textarea" || tag === "select") {
             obj.type = node.type || "text";
@@ -192,6 +236,7 @@ _SNAPSHOT_JS = """
             obj.value = node.value || undefined;
             obj.placeholder = node.placeholder || undefined;
             if (node.disabled) obj.disabled = true;
+            if (node.readOnly) obj.readonly = true;
             if (tag === "input" && node.type === "checkbox") obj.checked = node.checked;
         }
         if (tag === "button") {
@@ -258,6 +303,62 @@ _INPUT_TRACKER_JS = """
     }
 })();
 """
+
+_FIELD_STATE_JS = """el => ({
+    tag: el.tagName.toLowerCase(),
+    type: (el.type || "").toLowerCase(),
+    disabled: !!el.disabled || el.getAttribute("aria-disabled") === "true",
+    readonly: !!el.readOnly || el.getAttribute("aria-readonly") === "true",
+    editable: el.isContentEditable || ["input", "textarea", "select"].includes(el.tagName.toLowerCase()),
+})"""
+
+# Click el without hit testing and describe what sits on top of it, looked up
+# in el's own document or shadow root (Playwright's error may name an
+# element of an outer frame instead).
+_DOM_CLICK_JS = """el => {
+    const r = el.getBoundingClientRect();
+    const root = el.getRootNode().elementFromPoint ? el.getRootNode() : el.ownerDocument;
+    const top = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const doc = el.ownerDocument;
+    let cover = null;
+    if (top && top !== el && !el.contains(top) && top !== doc.documentElement && top !== doc.body) {
+        cover = "<" + top.tagName.toLowerCase();
+        for (const name of ["id", "class", "role", "aria-label"]) {
+            const value = top.getAttribute(name);
+            if (value) cover += ` ${name}="${value.slice(0, 60)}"`;
+        }
+        cover += ">";
+    }
+    el.click();
+    return cover;
+}"""
+
+# Scroll position of the page and of the innermost container under (x, y) that
+# can scroll along the axis, so a scroll reports what actually moved.
+_SCROLL_STATE_JS = """([x, y, vertical]) => {
+    const root = document.scrollingElement || document.documentElement;
+    const state = el => vertical
+        ? {pos: Math.round(el.scrollTop), max: Math.max(0, el.scrollHeight - el.clientHeight)}
+        : {pos: Math.round(el.scrollLeft), max: Math.max(0, el.scrollWidth - el.clientWidth)};
+    const scrolls = el => {
+        const overflow = getComputedStyle(el)[vertical ? "overflowY" : "overflowX"];
+        return /auto|scroll|overlay/.test(overflow) && state(el).max > 0;
+    };
+    let el = document.elementFromPoint(x, y);
+    while (el && el !== root && el !== document.body && !scrolls(el)) {
+        el = el.parentElement || (el.getRootNode() && el.getRootNode().host) || null;
+    }
+    let box = null;
+    if (el && el !== root && el !== document.body) {
+        const cls = (typeof el.className === "string" && el.className.trim().split(/\\s+/)[0]) || "";
+        const name = "<" + el.tagName.toLowerCase() + (el.id ? "#" + el.id : cls ? "." + cls : "") + ">";
+        box = {name, ...state(el)};
+    }
+    return {
+        page: {...state(root), x: Math.round(scrollX), y: Math.round(scrollY), height: root.scrollHeight},
+        box,
+    };
+}"""
 
 _DEFAULT_SESSION = "default"
 
@@ -427,16 +528,21 @@ def _flatten_tree(node, indent=0) -> List[str]:
         parts[0] = f"[{ref}] {tag}"
 
     # Inline attributes
-    for attr in ("type", "name", "href", "alt", "role", "ariaLabel", "placeholder", "value"):
+    for attr in ("type", "name", "href", "src", "alt", "role", "ariaLabel", "placeholder", "value"):
         val = node.get(attr)
         if val:
             # Truncate long values
             s = str(val)
-            if len(s) > 80:
+            if s.startswith("data:"):
+                s = s[:s.find(",") + 1] + "..." if "," in s[:60] else s[:20] + "..."
+            elif attr == "src" and len(s) > 80:
+                # The file name at the end tells images apart; keep both ends.
+                s = s[:40] + "..." + s[-37:]
+            elif len(s) > 80:
                 s = s[:77] + "..."
             parts.append(f'{attr}="{s}"')
 
-    for flag in ("disabled", "checked", "selected"):
+    for flag in ("disabled", "readonly", "checked", "selected"):
         if node.get(flag):
             parts.append(flag)
 
@@ -1857,16 +1963,40 @@ class BrowserService:
             if ref is not None:
                 with self._ref_element(ref) as element:
                     tag = element.evaluate("el => el.tagName.toLowerCase()")
-                    element.click(timeout=timeout)
+                    outcome = self._click_through(element, timeout)
                 page.wait_for_timeout(500)
-                return {"clicked": True, "tag": tag}
+                return {"clicked": True, "tag": tag, **outcome}
             elif selector:
-                page.click(selector, timeout=timeout)
-                return {"clicked": True, "selector": selector}
+                outcome = self._click_through(page.locator(selector).first, timeout)
+                return {"clicked": True, "selector": selector, **outcome}
             else:
                 return {"error": "Provide either ref (from snapshot) or selector"}
         except Exception as e:
             return {"error": f"Click failed: {e}"}
+
+    @staticmethod
+    def _click_through(target, timeout) -> Dict[str, Any]:
+        """Click *target*, falling back to a DOM click when another element covers it.
+
+        A real click goes to whatever is on top, so a leftover mask or banner
+        makes Playwright retry until the timeout. el.click() skips hit testing;
+        the caller is told what was in the way, since it may be a dialog that
+        expects an answer first.
+        """
+        try:
+            target.click(timeout=timeout)
+            return {}
+        except Exception as e:
+            match = re.search(r"(<[^\n]*?>)[^\n]*? intercepts pointer events", str(e))
+            if not match:
+                raise
+        # The element is known to exist by now. A short wait keeps the click
+        # inside the budget _submit() waits for, which the attempt used up.
+        if hasattr(target, "wait_for"):
+            cover = target.evaluate(_DOM_CLICK_JS, timeout=2000)
+        else:
+            cover = target.evaluate(_DOM_CLICK_JS)
+        return {"covered_by": (cover or match.group(1))[:120]}
 
     def fill(self, text: str, ref: Optional[int] = None,
              selector: Optional[str] = None, timeout: int = 5000) -> Dict[str, Any]:
@@ -1877,15 +2007,52 @@ class BrowserService:
         try:
             if ref is not None:
                 with self._ref_element(ref) as element:
-                    element.fill(text, timeout=timeout)
+                    self._fill_checked(element, text, timeout)
                 return {"filled": True, "ref": ref, "text": text}
             elif selector:
-                page.fill(selector, text, timeout=timeout)
+                self._fill_checked(page.locator(selector).first, text, timeout)
                 return {"filled": True, "selector": selector, "text": text}
             else:
                 return {"error": "Provide either ref (from snapshot) or selector"}
         except Exception as e:
             return {"error": f"Fill failed: {e}"}
+
+    @staticmethod
+    def _fill_checked(target, text, timeout):
+        """Fill *target*, saying up front why it cannot be filled.
+
+        Playwright waits out the whole timeout on a disabled or read-only field
+        and then reports only "not editable", which leaves the agent guessing.
+        """
+        # A locator waits for its element to appear; a ref's handle already has it.
+        # Both waits share one timeout so the fill stays inside _submit()'s budget.
+        deadline = time.monotonic() + timeout / 1000
+        is_locator = hasattr(target, "wait_for")
+        state = (target.evaluate(_FIELD_STATE_JS, timeout=timeout) if is_locator
+                 else target.evaluate(_FIELD_STATE_JS))
+        name = f"<{state['tag']}{' type=' + state['type'] if state['tag'] == 'input' else ''}>"
+        if state["tag"] == "select":
+            raise ValueError(f"{name} is a dropdown; use the select action")
+        if state["tag"] == "input" and state["type"] in ("checkbox", "radio", "button", "submit"):
+            raise ValueError(f"{name} is not a text field; use click")
+        if state["tag"] == "input" and state["type"] == "file":
+            raise ValueError(f"{name} takes files; use the upload action")
+        if not state["editable"]:
+            raise ValueError(
+                f"{name} is not a text field. Take a snapshot and fill the input inside it, "
+                "or click it first if it opens an editor"
+            )
+        if state["disabled"]:
+            raise ValueError(
+                f"{name} is disabled. Something else on the page usually has to happen first "
+                "(another field, a checkbox, a login)"
+            )
+        if state["readonly"]:
+            raise ValueError(
+                f"{name} is read-only; it is probably set by a picker (date, region, ...). "
+                "Click it and choose from what opens"
+            )
+        target.fill(text, timeout=max(1, round((deadline - time.monotonic()) * 1000)))
 
     def select(self, value: str, ref: Optional[int] = None,
                selector: Optional[str] = None, timeout: int = 5000) -> Dict[str, Any]:
@@ -1907,10 +2074,35 @@ class BrowserService:
         except Exception as e:
             return {"error": f"Select failed: {e}"}
 
-    def scroll(self, direction: str = "down", amount: int = 500) -> Dict[str, Any]:
-        return self._submit(self._do_scroll, direction, amount)
+    def scroll(self, direction: str = "down", amount: int = 500, ref: Optional[int] = None,
+               selector: Optional[str] = None) -> Dict[str, Any]:
+        return self._submit(self._do_scroll, direction, amount, ref, selector)
 
-    def _do_scroll(self, direction, amount) -> Dict[str, Any]:
+    def _scroll_point(self, page, ref, selector):
+        """Where to turn the wheel: over the target, else mid-viewport.
+
+        The wheel scrolls whatever is under the pointer, and the pointer starts
+        in the top-left corner, often over a fixed header that scrolls nothing.
+        """
+        box = None
+        if ref is not None:
+            with self._ref_element(ref) as element:
+                element.scroll_into_view_if_needed(timeout=5000)
+                box = element.bounding_box()
+        elif selector:
+            target = page.locator(selector).first
+            target.scroll_into_view_if_needed(timeout=5000)
+            box = target.bounding_box()
+        size = page.evaluate("() => [innerWidth, innerHeight]")
+        if not box:
+            return size[0] / 2, size[1] / 2
+        # The middle of the part that is on screen.
+        left, top = max(box["x"], 0), max(box["y"], 0)
+        right = min(box["x"] + box["width"], size[0] - 1)
+        bottom = min(box["y"] + box["height"], size[1] - 1)
+        return (left + right) / 2, (top + bottom) / 2
+
+    def _do_scroll(self, direction, amount, ref=None, selector=None) -> Dict[str, Any]:
         page = self._current_page()
         delta_map = {
             "down": (0, amount),
@@ -1919,20 +2111,32 @@ class BrowserService:
             "left": (-amount, 0),
         }
         dx, dy = delta_map.get(direction, (0, amount))
+        vertical = dx == 0
         try:
+            x, y = self._scroll_point(page, ref, selector)
+            before = page.evaluate(_SCROLL_STATE_JS, [x, y, vertical])
+            page.mouse.move(x, y)
             page.mouse.wheel(dx, dy)
             page.wait_for_timeout(300)
-            scroll_info = page.evaluate("""
-                () => ({
-                    scrollX: window.scrollX,
-                    scrollY: window.scrollY,
-                    scrollHeight: document.documentElement.scrollHeight,
-                    clientHeight: document.documentElement.clientHeight
-                })
-            """)
-            return {"scrolled": direction, "amount": amount, **scroll_info}
+            after = page.evaluate(_SCROLL_STATE_JS, [x, y, vertical])
         except Exception as e:
             return {"error": f"Scroll failed: {e}"}
+
+        inner = after.get("box")
+        inner_moved = bool(inner and before.get("box") and inner["pos"] != before["box"]["pos"])
+        page_moved = after["page"]["pos"] != before["page"]["pos"]
+        moved = inner if inner_moved else after["page"] if page_moved else (inner or after["page"])
+        return {
+            "scrolled": direction,
+            "amount": amount,
+            "moved": inner_moved or page_moved,
+            "target": moved.get("name", "page"),
+            "position": moved["pos"],
+            "max": moved["max"],
+            "scrollX": after["page"]["x"],
+            "scrollY": after["page"]["y"],
+            "scrollHeight": after["page"]["height"],
+        }
 
     def wait(self, selector: Optional[str] = None, timeout: int = 5000,
              state: str = "visible", text: Optional[str] = None) -> Dict[str, Any]:
