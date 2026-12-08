@@ -21,7 +21,8 @@ function formatTime(date) {
 function escapeHtml(str) {
     const div = document.createElement('div');
     div.appendChild(document.createTextNode(str));
-    return div.innerHTML;
+    // Quotes too: the result is also used inside attribute values.
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function ChannelsHandler_maskSecret(val) {

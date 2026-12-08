@@ -552,6 +552,12 @@ class McpClient:
             if "id" not in data:
                 logger.debug(f"[MCP:{self.name}] notification skipped: {data.get('method', '?')}")
                 continue
+            if "method" in data:
+                # A request from the server. Its id is in the server's own
+                # numbering and may equal ours, so it must never be taken for
+                # the response we are waiting on.
+                self._answer_stdio_server_request(data)
+                continue
             # Verify response id matches request id to avoid consuming a stale
             # response left over from a previously failed/timed-out request.
             if data.get("id") != expected_id:
@@ -561,6 +567,30 @@ class McpClient:
                 )
                 continue
             return data
+
+    def _answer_stdio_server_request(self, request: dict) -> None:
+        """Reply to a server-to-client request seen while awaiting a response.
+
+        ``ping`` may be sent by either side at any time and must be answered.
+        The client advertises no capabilities, so anything else (sampling,
+        roots, elicitation) is answered as an unknown method rather than left
+        hanging. Runs under ``_call_lock``, the lock that guards stdin.
+        """
+        method = request.get("method")
+        if method == "ping":
+            reply = {"jsonrpc": "2.0", "id": request["id"], "result": {}}
+        else:
+            logger.debug(f"[MCP:{self.name}] unsupported server request: {method}")
+            reply = {
+                "jsonrpc": "2.0",
+                "id": request["id"],
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            }
+        try:
+            self._proc.stdin.write(json.dumps(reply) + "\n")
+            self._proc.stdin.flush()
+        except Exception as e:
+            logger.debug(f"[MCP:{self.name}] could not answer server {method}: {e}")
 
     # ------------------------------------------------------------------
     # SSE transport
@@ -1145,8 +1175,9 @@ class McpClient:
                         msg = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
-                    # Skip notifications / mismatched ids
-                    if "id" not in msg:
+                    # Skip notifications, and requests from the server: their
+                    # ids are the server's own and may equal ours.
+                    if "id" not in msg or "method" in msg:
                         continue
                     if expected_id is None or msg.get("id") == expected_id:
                         return msg

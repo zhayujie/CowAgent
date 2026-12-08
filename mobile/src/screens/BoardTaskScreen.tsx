@@ -40,7 +40,7 @@ import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {STREAM_FLUSH_INTERVAL_MS} from '../config/defaults';
 import {subscribeChat} from '../realtime/chatStream';
-import {relTime, stamp, taskTitle, userText, viaLabel} from '../utils/board';
+import {isStopped, relTime, stamp, taskTitle, userText, viaLabel} from '../utils/board';
 import {clockTime} from '../utils/format';
 import {applyLiveEvent, settleLive, startLive, type LiveReply} from '../utils/liveReply';
 import {useForeground} from '../utils/useForeground';
@@ -363,8 +363,9 @@ export function BoardTaskScreen({navigation, route}: Props) {
     refresh();
   }, focused);
 
-  // Asked after only while it runs with nothing streaming: between rounds, or until its stream shows up.
-  const waitingForStream = task?.status === 'running' && !live;
+  // Asked after only while it runs (or winds down from a stop) with nothing streaming: between rounds,
+  // or until its stream shows up.
+  const waitingForStream = (task?.status === 'running' || task?.status === 'stopping') && !live;
   useEffect(() => {
     if (!focused || !waitingForStream) {
       return;
@@ -466,7 +467,7 @@ export function BoardTaskScreen({navigation, route}: Props) {
   const prompt = task.prompt || '';
   const longPrompt = prompt.length > DESC_FOLD;
   const placeholder: MessageKey =
-    task.status === 'running'
+    task.status === 'running' || task.status === 'stopping'
       ? 'board_reply_ph_running'
       : task.status === 'queued' || task.status === 'waiting'
       ? 'board_reply_ph_more'
@@ -662,6 +663,10 @@ function Timeline({
     items.push(<Notice key="tail" icon={faHourglassHalf} text={tr('board_detail_queued')} />);
   } else if (task.status === 'running' && !live) {
     items.push(<Notice key="tail" spinner text={tr('board_detail_running')} />);
+  } else if (task.status === 'stopping') {
+    items.push(<Notice key="tail" spinner text={tr('board_status_stopping')} />);
+  } else if (isStopped(task, rounds.reduce((n, r) => n + r.approvals.filter(a => a.status === 'pending').length, 0))) {
+    items.push(<EventRow key="tail" icon={faHand} tone="warn" line={tr('board_event_stopped')} at={task.updated_at} />);
   } else if (task.status === 'failed') {
     items.push(
       <EventRow key="tail" icon={faCircleXmark} tone="danger" line={tr('board_event_failed')} at={task.finished_at || task.updated_at}>

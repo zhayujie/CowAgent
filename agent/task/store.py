@@ -25,8 +25,10 @@ DONE = "done"
 FAILED = "failed"
 CANCELLED = "cancelled"
 
-TASK_STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, CANCELLED)
-ACTIVE_STATUSES = (QUEUED, RUNNING, WAITING)
+# Asked to stop while running; becomes cancelled once the run has ended.
+STOPPING = "stopping"
+TASK_STATUSES = (QUEUED, RUNNING, WAITING, DONE, FAILED, CANCELLED, STOPPING)
+ACTIVE_STATUSES = (QUEUED, RUNNING, WAITING, STOPPING)
 FINISHED_STATUSES = (DONE, FAILED, CANCELLED)
 
 # ``error_kind`` of a run that used up the per-run step limit (``agent_max_steps``)
@@ -363,10 +365,11 @@ class TaskStore:
         offset: int = 0,
         before: Optional[Tuple[float, int]] = None,
         finished_after: Optional[float] = None,
+        schedule_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Most recently updated first. ``before`` (an ``updated_at, id`` pair from
         the last row seen) pages without the gaps an offset leaves when rows move."""
-        where, params = self._task_filter(statuses, agent_id, source, finished_after=finished_after)
+        where, params = self._task_filter(statuses, agent_id, source, schedule_id, finished_after)
         if before is not None:
             where += (" AND " if where else " WHERE ") + "(updated_at < ? OR (updated_at = ? AND id < ?))"
             params.extend([float(before[0]), float(before[0]), int(before[1])])
@@ -448,16 +451,23 @@ class TaskStore:
 
     def append_pending_input(self, task_id: int, text: str, display: str = "",
                              *, reopen_finished: bool = False) -> Optional[str]:
-        """Queue input and, for a user follow-up, reopen a task that just finished."""
+        """Queue input and, for a user follow-up, reopen a task that just finished
+        or whose reply the user stopped. A task still stopping takes none."""
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-                if row is None:
+                if row is None or (reopen_finished and row["status"] == STOPPING):
                     return None
                 mode = "queued"
-                if reopen_finished and row["status"] in FINISHED_STATUSES:
+                if reopen_finished and row["status"] == WAITING and not conn.execute(
+                        "SELECT 1 FROM approvals WHERE task_id = ? AND status = ? LIMIT 1",
+                        (task_id, PENDING)).fetchone():
+                    # Waiting on the user, not an approval: this carries it on.
+                    conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (QUEUED, task_id))
+                    mode = "reopened"
+                elif reopen_finished and row["status"] in FINISHED_STATUSES:
                     origin = self._task_row(row)["origin"]
                     origin["follow_up"] = True
                     conn.execute(
@@ -479,8 +489,10 @@ class TaskStore:
                 conn.close()
 
     def complete_round(self, task_id: int, result: Optional[str], error: str = "",
-                       kind: str = "", *, read_on_done: bool = False) -> Optional[dict]:
-        """Settle a round against the approvals and follow-ups present at commit time."""
+                       kind: str = "", cancelled: bool = False, *,
+                       read_on_done: bool = False) -> Optional[dict]:
+        """Settle a round against the approvals and follow-ups present at commit time.
+        A ``cancelled`` round (the user stopped its reply) waits for the user."""
         with self._lock:
             conn = self._connect()
             try:
@@ -504,6 +516,8 @@ class TaskStore:
                     status = WAITING
                 elif row["pending_input"]:
                     status = QUEUED
+                elif cancelled:
+                    status = WAITING
                 elif error or result is None:
                     status = FAILED
                 else:
@@ -580,13 +594,19 @@ class TaskStore:
         return [t for t in (self.get_task(tid) for tid in claimed) if t]
 
     def requeue_interrupted(self) -> int:
-        """Tasks left running by a previous process go back to the queue."""
+        """Tasks left running by a previous process go back to the queue; one
+        it was stopping has stopped with it."""
         with self._lock:
             conn = self._connect()
             try:
+                now = time.time()
                 cur = conn.execute(
                     "UPDATE tasks SET status = ?, updated_at = ? WHERE status = ?",
-                    (QUEUED, time.time(), RUNNING),
+                    (QUEUED, now, RUNNING),
+                )
+                conn.execute(
+                    "UPDATE tasks SET status = ?, updated_at = ?, finished_at = ? WHERE status = ?",
+                    (CANCELLED, now, now, STOPPING),
                 )
                 conn.commit()
                 return cur.rowcount
@@ -798,6 +818,27 @@ class TaskStore:
 
     def pending_for_task(self, task_id: int) -> List[Dict[str, Any]]:
         return self.list_approvals(status=PENDING, task_id=task_id)
+
+    def tasks_awaiting_approval(self, task_ids) -> set:
+        """Which of ``task_ids`` have an approval still pending."""
+        ids = [int(i) for i in task_ids]
+        if not ids:
+            return set()
+        with self._lock:
+            conn = self._connect()
+            try:
+                found = set()
+                for start in range(0, len(ids), 500):
+                    chunk = ids[start:start + 500]
+                    rows = conn.execute(
+                        f"SELECT DISTINCT task_id FROM approvals WHERE status = ? "
+                        f"AND task_id IN ({','.join('?' * len(chunk))})",
+                        (PENDING, *chunk),
+                    ).fetchall()
+                    found.update(row[0] for row in rows)
+                return found
+            finally:
+                conn.close()
 
     def decide_approval(
         self,

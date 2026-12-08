@@ -21,7 +21,7 @@ import {describeConnectError} from '../store/serverStore';
 import {useTaskInboxStore} from '../store/taskInboxStore';
 import {keepCards, peekCard} from '../store/viewCache';
 import {makeStyles, useTheme} from '../theme/theme';
-import {isActive, sourceLabel, stamp, statusLabel, taskDuration} from '../utils/board';
+import {isActive, isStopped, sourceLabel, stamp, statusLabel, taskDuration} from '../utils/board';
 import {useForeground} from '../utils/useForeground';
 
 type Props = StackScreenProps<RootStackParamList, 'BoardTaskInfo'>;
@@ -156,7 +156,10 @@ export function BoardTaskInfoScreen({navigation, route}: Props) {
       <PageHeader title={tr('board_info')} onBack={navigation.goBack} background={t.grouped} />
       <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 28}]}>
         <SettingCard>
-          <SettingRow title={tr('board_meta_status')} right={<StatusPill status={task.status} label={statusLabel(task.status)} />} />
+          <SettingRow
+            title={tr('board_meta_status')}
+            right={<StatusPill status={task.status} label={isStopped(task) ? tr('board_status_stopped') : statusLabel(task.status)} />}
+          />
           <SettingRow
             title={tr('board_meta_agent')}
             value={agent?.name || task.agent_id || 'Agent'}

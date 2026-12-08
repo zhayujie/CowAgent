@@ -391,12 +391,17 @@ function isCancelMarker(text) {
     return /^\s*_\(Cancelled(?: by user)?\)_\s*$/.test(text || '');
 }
 
-// Status line closing a reply's steps: stopped by the user, cut off before
-// its answer, or still running elsewhere.
+// Status line for stopped, interrupted, running or output-limited replies.
 function replyStatusHtml(kind) {
-    const icon = { cancelled: 'fa-circle-stop', interrupted: 'fa-circle-exclamation', running: 'fa-hourglass-half' }[kind];
-    const label = t({ cancelled: 'reply_cancelled', interrupted: 'reply_interrupted', running: 'reply_running' }[kind]);
-    return `<div class="agent-step agent-status-step"><i class="fas ${icon}"></i><span>${escapeHtml(label)}</span></div>`;
+    const icon = { cancelled: 'fa-circle-stop', interrupted: 'fa-circle-exclamation', running: 'fa-hourglass-half', truncated: 'fa-circle-exclamation' }[kind];
+    const label = t(`reply_${kind}`);
+    return `<div class="agent-step agent-status-step" data-reply-status="${escapeHtml(kind)}"><i class="fas ${icon}"></i><span>${escapeHtml(label)}</span></div>`;
+}
+
+function showOutputTruncation(el) {
+    if (!el.querySelector('[data-reply-status="truncated"]')) {
+        el.querySelector('.answer-content').insertAdjacentHTML('afterend', replyStatusHtml('truncated'));
+    }
 }
 
 // Cosmetic translator for cancel markers persisted in history.
@@ -640,6 +645,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
         </div>
     `;
     el.querySelector('.answer-content').dataset.rawMd = displayContent;
+    if (msg?.extras?.output_truncated) showOutputTruncation(el);
     // Existing TTS attachment (history replay): mount the player up-front.
     const existingAudio = msg && msg.extras && msg.extras.audio && msg.extras.audio.url;
     if (existingAudio) {
@@ -852,8 +858,8 @@ function addUserMessage(content, timestamp, attachments) {
     scrollChatToBottom(true);
 }
 
-function addBotMessage(content, timestamp, requestId) {
-    const el = createBotMessageEl(content, timestamp, requestId);
+function addBotMessage(content, timestamp, requestId, msg) {
+    const el = createBotMessageEl(content, timestamp, requestId, msg);
     messagesDiv.appendChild(el);
     refreshChatScrollControls();
     _updateScrollToBottomBtn();
