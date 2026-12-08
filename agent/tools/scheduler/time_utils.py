@@ -6,19 +6,9 @@ Tasks without a declared timezone intentionally keep the scheduler's legacy
 naive local-time behaviour so existing stored tasks are not reinterpreted.
 """
 from croniter import croniter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-# zoneinfo joined the standard library in Python 3.9. Without it, only named
-# IANA timezones are unavailable; legacy naive-local tasks keep working.
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:
-    try:
-        from backports.zoneinfo import ZoneInfo
-    except ImportError:
-        ZoneInfo = None
-
-UTC = timezone.utc
+from common.timezone import UTC, ZoneInfo as ZoneInfo, resolve_timezone
 
 # Fields whose persisted values are scheduling instants. Other metadata such
 # as created_at/updated_at is not needed by the comparison path and is left
@@ -34,24 +24,6 @@ SCHEDULE_TIMESTAMP_FIELDS = (
 def utc_now() -> datetime:
     """Return the current instant in UTC."""
     return datetime.now(UTC)
-
-
-def resolve_timezone(name=None):
-    """Resolve an optional IANA name, defaulting to the server-local zone.
-
-    Prefer :func:`task_timezone` for scheduler tasks.  Scheduler tasks use a
-    ``None`` return value as an explicit signal that they must stay on the
-    legacy naive-local code path.
-    """
-    if name is None:
-        return datetime.now().astimezone().tzinfo
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("timezone must be a non-empty IANA name")
-    if ZoneInfo is None:
-        raise ValueError(
-            "IANA timezones require Python 3.9+ or the backports.zoneinfo package"
-        )
-    return ZoneInfo(name.strip())
 
 
 def task_timezone(task: dict):
