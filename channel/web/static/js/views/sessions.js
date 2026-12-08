@@ -100,6 +100,7 @@ function _applyInputTooltips() {
     // otherwise both would pop at once.
     set('attach-btn', 'tip_attach');
     set('steer-btn', 'steer_active');
+    if (typeof renderMessageQueue === 'function') renderMessageQueue();
     set('session-toggle-btn', 'session_history', 'bottom');
     set('artifacts-toggle-btn', 'artifacts_title', 'bottom');
     set('workspace-toggle-btn', 'ws_toggle', 'bottom');
@@ -109,8 +110,9 @@ function _applyInputTooltips() {
     // tooltip follows the current locale.
     set('optimize-btn', 'optimize_idle_title');
     set('mic-btn', 'mic_idle_title');
-    // Send button only carries a tooltip while it acts as the cancel button.
-    _setBtnTooltip(sendBtn, sendBtnMode === 'cancel' ? t('tip_cancel') : '');
+    // Send button only carries a tooltip while a reply runs (stop or queue).
+    if (sendBtnMode === 'cancel') renderRunningSendBtn();
+    else _setBtnTooltip(sendBtn, '');
     // The permission / model chips carry translated labels and tooltips, so they
     // are repainted here too (this runs on every language switch).
     _renderPermissionChip();
@@ -607,6 +609,8 @@ function _reattachStream(sid) {
         delete sessionActiveRequest[key];
         refreshSessionStatus();
         resetSendBtnSendMode();
+        // Ended out of sight: its waiting messages hold until the user resumes.
+        if (typeof onTurnSettled === 'function') onTurnSettled(key, 'background');
         return false;
     }
 

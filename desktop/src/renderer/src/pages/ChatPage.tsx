@@ -21,6 +21,7 @@ import { t, getLang } from '../i18n'
 import apiClient from '../api/client'
 import type { Attachment, ChatMessage } from '../types'
 import { useChatStore } from '../store/chatStore'
+import { useMessageQueueStore } from '../store/messageQueueStore'
 import { useSessionStore, sessionOwner } from '../store/sessionStore'
 import { useAgentStore } from '../store/agentStore'
 import { useWorkspaceStore } from '../store/workspaceStore'
@@ -130,6 +131,13 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
   useEffect(() => {
     apiClient.setBaseUrl(baseUrl)
   }, [baseUrl])
+
+  // A waiting list only sends on its own while its conversation is on screen.
+  useEffect(() => {
+    const { setViewing } = useMessageQueueStore.getState()
+    setViewing(activeId)
+    return () => setViewing(null)
+  }, [activeId])
 
   // Load history when switching to a session that hasn't been loaded yet.
   useEffect(() => {
@@ -585,7 +593,10 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
         {showScrollToBottom && (
           // Same px-4 gutter and max-w-3xl column as the composer card, so the
           // button's right edge lines up with it.
-          <div className="pointer-events-none sticky bottom-3 z-20 -mt-8 h-8 px-4">
+          <div
+            className="pointer-events-none sticky bottom-3 z-20 -mt-8 h-8 px-4"
+            style={{ bottom: 'calc(0.75rem + var(--message-queue-space, 0px))' }}
+          >
             <div className="mx-auto flex h-full max-w-3xl justify-end">
               <button
                 type="button"

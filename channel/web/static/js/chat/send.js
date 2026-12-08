@@ -105,12 +105,37 @@ function sendMessage() {
         ? formatQuotedMessage(quoteText, rawText)
         : rawText;
 
+    const queued = shouldQueueMessage(text);
+    // An upload still in flight has no path yet; a waiting message could not
+    // pick it up later.
+    if (queued && uploadingCount > 0) {
+        _wsToast(t('queue_uploading'));
+        return;
+    }
+
+    const attachments = [...pendingAttachments];
+    if (queued && !enqueueMessage(text, attachments)) return;
+
     if (rawText) {
         inputHistory.push(rawText);
         historyIdx = -1;
         historySavedDraft = '';
     }
 
+    chatInput.value = '';
+    resetComposerHeight();
+    pendingAttachments = [];
+    renderAttachmentPreview();
+    if (typeof clearComposerQuote === 'function') clearComposerQuote();
+    saveComposerDraft();
+    if (queued) return;
+
+    dispatchMessage(text, attachments);
+}
+
+// Post one user turn and stream its reply. The composer is not touched here:
+// a waiting message goes out through this too, while the user may be typing.
+function dispatchMessage(text, attachments) {
     const ws = document.getElementById('welcome-screen');
     const isFirstMessage = !!ws;
     if (ws) ws.remove();
@@ -120,19 +145,14 @@ function sendMessage() {
     renderComposerIdentity();
 
     const timestamp = new Date();
-    const attachments = [...pendingAttachments];
     addUserMessage(text, timestamp, attachments);
 
     const loadingEl = addLoadingIndicator();
 
-    chatInput.value = '';
-    resetComposerHeight();
-    pendingAttachments = [];
-    renderAttachmentPreview();
-    if (typeof clearComposerQuote === 'function') clearComposerQuote();
-    saveComposerDraft();
     sendBtn.disabled = true;
     if (typeof resetTurnArtifacts === 'function') resetTurnArtifacts();
+    const dispatchKey = runtimeSessionKey(sessionId);
+    dispatchingKeys.add(dispatchKey);
 
     const body = { session_id: sessionId, message: text, stream: true, timestamp: timestamp.toISOString(), lang: currentLang };
     // Naming somebody hands them the turn. Sent explicitly because the composer
@@ -172,16 +192,22 @@ function sendMessage() {
                     // render as a bot bubble and skip SSE entirely.
                     loadingEl.remove();
                     addBotMessage(data.inline_reply, new Date());
+                    dispatchingKeys.delete(dispatchKey);
+                    onTurnSettled(dispatchKey, 'done');
                 } else if (data.stream) {
                     setSendBtnCancelMode(data.request_id);
                     startSSE(data.request_id, loadingEl, timestamp);
+                    dispatchingKeys.delete(dispatchKey);
                 } else {
                     loadingContainers[data.request_id] = loadingEl;
+                    dispatchingKeys.delete(dispatchKey);
+                    onTurnSettled(dispatchKey, 'done');
                 }
             } else {
                 loadingEl.remove();
                 addBotMessage(t('error_send'), new Date());
                 resetSendBtnSendMode();
+                onDispatchFailed(dispatchKey);
             }
         })
         .catch(err => {
@@ -189,6 +215,7 @@ function sendMessage() {
                 loadingEl.remove();
                 addBotMessage(t('error_timeout'), new Date());
                 resetSendBtnSendMode();
+                onDispatchFailed(dispatchKey);
                 return;
             }
             if (attempt < MAX_RETRIES) {
@@ -199,6 +226,7 @@ function sendMessage() {
             loadingEl.remove();
             addBotMessage(t('error_send'), new Date());
             resetSendBtnSendMode();
+            onDispatchFailed(dispatchKey);
         });
     }
 
@@ -292,6 +320,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
             delete sessionActiveRequest[ownerKey];
             updateEditButtonsState();
             refreshSessionStatus();
+            onTurnSettled(ownerKey, cancelled ? 'stopped' : (mainDone ? 'done' : 'failed'));
         }
         delete streamBuffers[requestId];
     };

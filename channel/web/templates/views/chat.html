@@ -86,6 +86,10 @@
                     <!-- Chat Input -->
                     <div id="chat-composer" class="flex-shrink-0 border-t border-slate-200 dark:border-white/10 bg-panel px-4 py-3">
                         <div class="max-w-3xl mx-auto">
+                            <!-- Waiting list: floats above the composer; messages sent while a reply runs, posted one by one after it -->
+                            <div class="message-queue-anchor">
+                                <div id="message-queue" class="message-queue hidden" aria-live="polite"></div>
+                            </div>
                             <!-- Composer card: text on top, session controls along the bottom -->
                             <div id="composer-card" class="composer-card">
                                 <!-- Quoted excerpt preview: shown above attachments when replying to selected text -->
