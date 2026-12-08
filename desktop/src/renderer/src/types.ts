@@ -1061,6 +1061,18 @@ export interface ToolInfo {
   description: string
 }
 
+export interface BrowserSettings {
+  status: string
+  message?: string
+  runtime: 'local' | 'container'
+  max_tabs: number
+  /** Seconds; 0 never closes. */
+  idle_timeout: number
+  configured: { max_tabs: boolean; idle_timeout: boolean }
+  defaults: { max_tabs: number; idle_timeout: number }
+  limits: { max_tabs: number; idle_timeout: number }
+}
+
 export interface SkillInfo {
   name: string
   display_name?: string

@@ -14,10 +14,13 @@ import uuid
 import queue
 import signal
 import threading
+import time
 from contextlib import contextmanager
 from typing import Optional, Dict, Any, List, Callable
 
+from agent.tools.browser import browser_settings
 from common.log import logger
+from common.runtime_identity import current_identity
 from common.utils import expand_path, is_cloud_deployment, memory_headroom_mb
 
 
@@ -237,6 +240,49 @@ _SNAPSHOT_JS = """
 # to a single string transfer; Python then json.loads it. Behaviour identical.
 _SNAPSHOT_JS_STR = "selector => JSON.stringify((%s)(selector))" % _SNAPSHOT_JS.strip()
 
+# Records when a person last touched the page, so the idle timer does not close
+# a window someone is working in. Agent input counts too, which is harmless: the
+# agent's own actions already keep the timer alive.
+_INPUT_TRACKER_JS = """
+(() => {
+    if (window.__cowInputTracker) return;
+    window.__cowInputTracker = true;
+    const mark = (e) => {
+        if (!e.isTrusted) return;
+        const now = Date.now();
+        if (e.type === "mousemove" && now - (window.__cowLastInput || 0) < 5000) return;
+        window.__cowLastInput = now;
+    };
+    for (const type of ["pointerdown", "keydown", "wheel", "input", "touchstart", "mousemove"]) {
+        window.addEventListener(type, mark, {capture: true, passive: true});
+    }
+})();
+"""
+
+_DEFAULT_SESSION = "default"
+
+
+def _session_key() -> str:
+    """Which conversation the calling thread is working for."""
+    identity = current_identity()
+    if not identity.session_id:
+        return _DEFAULT_SESSION
+    return f"{identity.agent_id or ''}:{identity.session_id}"
+
+
+def _page_closed(page) -> bool:
+    is_closed = getattr(page, "is_closed", None)
+    if not callable(is_closed):
+        return False
+    try:
+        return bool(is_closed())
+    except Exception:
+        return True
+
+
+class BrowserTabError(RuntimeError):
+    """A tab request the agent can fix itself, reported as-is."""
+
 
 _BROWSER_DEAD_HINTS = (
     "has been closed",
@@ -411,6 +457,10 @@ def _flatten_tree(node, indent=0) -> List[str]:
     return lines
 
 
+# How often the idle browser thread lets Playwright read driver events (see
+# _pump_events); each turn is one cheap round trip to the driver.
+_IDLE_PUMP_S = 0.2
+
 # How long _submit() waits for one action. Model-supplied timeouts stay a bit
 # below it so Playwright gives up before the caller does; to Playwright,
 # timeout=0 means "no timeout".
@@ -434,11 +484,13 @@ class BrowserService:
 
     All Playwright operations are dispatched to a single long-lived thread via
     a task queue.  Callers from *any* worker thread can use the public API
-    safely.  An idle timer automatically shuts the browser down after
-    ``idle_timeout`` seconds of inactivity (default 300 = 5 min).
+    safely.  An idle timer shuts the browser down once neither the agent nor a
+    person has used it for ``idle_timeout`` seconds.
+
+    With ``max_tabs`` above 1 every conversation gets tabs of its own in the
+    shared window; at 1, all conversations share one tab as before.
     """
 
-    _IDLE_TIMEOUT_DEFAULT = 300  # seconds
     # Generous enough for a cold start on a loaded machine, while still bounding
     # how long a launch that will never finish can hold a caller.
     _STARTUP_TIMEOUT_DEFAULT = 60  # seconds
@@ -531,9 +583,26 @@ class BrowserService:
                 logger.debug(f"[Browser] Engine resolution skipped: {e}")
 
         # Idle auto-release
-        idle_cfg = self._config.get("idle_timeout")
-        self._idle_timeout: float = float(idle_cfg) if idle_cfg is not None else self._IDLE_TIMEOUT_DEFAULT
+        self._idle_timeout: float = browser_settings.idle_timeout(self._config)
         self._idle_timer: Optional[threading.Timer] = None
+        self._last_agent_activity = time.time()
+
+        # Tab bookkeeping, touched only on the background thread. Pages are
+        # keyed by object; tab ids are what the agent sees.
+        self._viewport: Optional[Dict[str, int]] = None
+        self._tab_owner: Dict[Any, str] = {}
+        self._active_tab: Dict[str, Any] = {}
+        self._tab_ids: Dict[Any, int] = {}
+        self._tab_seq = 0
+        self._tab_last_used: Dict[Any, float] = {}
+        self._tracked_pages: set = set()
+        self._agent_closed: set = set()
+        self._ref_owner: Dict[Any, str] = {}
+        self._last_user: Dict[Any, str] = {}
+        self._previous_shared_page = None
+        self._task_session: Optional[str] = None
+        self._notices: Dict[str, List[str]] = {}
+        self._notices_lock = threading.Lock()
 
         startup_cfg = self._config.get("startup_timeout")
         self._startup_timeout: float = (
@@ -607,8 +676,9 @@ class BrowserService:
         # up on from resuming once a replacement thread sets _alive again.
         while self._alive and self._thread is me:
             try:
-                task = task_queue.get(timeout=1.0)
+                task = task_queue.get(timeout=_IDLE_PUMP_S)
             except queue.Empty:
+                self._pump_events()
                 continue
             if task is None:
                 break
@@ -622,6 +692,31 @@ class BrowserService:
             logger.info("[Browser] Abandoned thread skipped browser shutdown")
         self._drain_queue(RuntimeError("Browser thread stopped"), task_queue)
         logger.info("[Browser] Background thread exited")
+
+    def _pump_events(self) -> None:
+        """Let Playwright read what the driver has queued while no action runs.
+
+        The sync API reads the driver's pipe only inside a call. A busy page that
+        someone is using fills the pipe between actions, the driver then blocks
+        writing to it, and every new tab hangs blank (it waits for the driver
+        before it may run) until the agent's next action.
+        """
+        if getattr(self, "_needs_restart", False):
+            return
+        page = getattr(self, "_page", None)
+        if page is None or _page_closed(page):
+            context = getattr(self, "_context", None)
+            try:
+                page = next((p for p in context.pages if not _page_closed(p)), None) if context else None
+            except Exception:
+                page = None
+        if page is None:
+            return
+        try:
+            page.wait_for_timeout(0)
+        except Exception as e:
+            if _is_browser_dead_error(e):
+                self._needs_restart = True
 
     def _run_task(self, task) -> None:
         """Run one queued task and publish its outcome on the caller's slot."""
@@ -643,6 +738,7 @@ class BrowserService:
             result_slot["event"].set()
             self._needs_restart = True
             return
+        self._task_session = result_slot.get("session")
         try:
             result_slot["value"] = fn(*args, **kwargs)
         except Exception as e:
@@ -654,6 +750,7 @@ class BrowserService:
                     "will relaunch on next request."
                 )
         finally:
+            self._task_session = None
             result_slot["event"].set()
         if self._driver_connection_lost():
             self._needs_restart = True
@@ -774,6 +871,12 @@ class BrowserService:
         viewport: Optional[Dict[str, int]] = None
         if self._headless or viewport_w or viewport_h:
             viewport = {"width": viewport_w or 1280, "height": viewport_h or 720}
+        self._viewport = viewport
+        if browser_settings.is_container_runtime() and self._max_tabs() > 1:
+            logger.warning(
+                f"[Browser] max_tabs={self._max_tabs()} in a container: every extra "
+                "tab adds memory pressure and can get the container killed"
+            )
         user_agent = (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -937,7 +1040,7 @@ class BrowserService:
         self._wire_close_listeners()
 
     def _wire_close_listeners(self):
-        """Mark needs_restart whenever the browser / context / page dies externally."""
+        """Track tabs, and mark needs_restart when the browser / context dies externally."""
         def _on_dead(_obj=None):
             self._needs_restart = True
 
@@ -946,10 +1049,339 @@ class BrowserService:
                 self._browser.on("disconnected", _on_dead)
             if self._context:
                 self._context.on("close", _on_dead)
+                self._context.on("page", self._track_page)
+                try:
+                    self._context.add_init_script(script=_INPUT_TRACKER_JS)
+                except Exception as e:
+                    logger.debug(f"[Browser] input tracker not installed: {e}")
+                for page in list(self._context.pages):
+                    self._track_page(page)
+                    # Tabs that predate the init script never ran it.
+                    try:
+                        page.evaluate(_INPUT_TRACKER_JS)
+                    except Exception:
+                        pass
             if self._page:
-                self._page.on("close", _on_dead)
+                self._track_page(self._page)
         except Exception as e:
             logger.debug(f"[Browser] Failed to wire close listeners: {e}")
+
+    # ------------------------------------------------------------------
+    # Tabs  (background thread only)
+    # ------------------------------------------------------------------
+
+    def _max_tabs(self) -> int:
+        return browser_settings.max_tabs(getattr(self, "_config", None))
+
+    def _track_page(self, page) -> None:
+        """Watch a tab for popups and closing; safe to call more than once."""
+        tracked = self._tracked_pages
+        if page in tracked:
+            return
+        tracked.add(page)
+        self._tab_seq += 1
+        self._tab_ids[page] = self._tab_seq
+        try:
+            page.on("close", self._on_page_closed)
+            page.on("popup", lambda popup, opener=page: self._on_popup(opener, popup))
+        except Exception as e:
+            logger.debug(f"[Browser] Failed to watch tab: {e}")
+
+    def _on_popup(self, opener, popup) -> None:
+        """A tab opened by one of ours follows its opener's owner and becomes current."""
+        self._track_page(popup)
+        owner = self._tab_owner.get(opener)
+        if self._context is None or self._max_tabs() <= 1:
+            if opener is self._page:
+                self._previous_shared_page = opener
+                self._page = popup
+                self._notify_all_users(
+                    opener, f"The page opened a new tab [{self._tab_ids.get(popup)}]; "
+                    "it is now the current tab."
+                )
+            return
+        if owner is None:
+            return
+        self._tab_owner[popup] = owner
+        self._active_tab[owner] = popup
+        self._tab_last_used[popup] = time.time()
+        self._add_notice(
+            owner, f"Your page opened a new tab [{self._tab_ids.get(popup)}]; it is now your "
+            "current tab. Use switch_tab to go back."
+        )
+
+    def _on_page_closed(self, page) -> None:
+        owner = self._tab_owner.pop(page, None)
+        tab_id = self._tab_ids.get(page)
+        if owner is not None and self._active_tab.get(owner) is page:
+            del self._active_tab[owner]
+        if page in self._agent_closed:
+            self._agent_closed.discard(page)
+        elif owner is not None:
+            self._add_notice(owner, f"Your tab [{tab_id}] was closed, probably by the user.")
+        for table in (self._tab_last_used, self._ref_owner, self._last_user):
+            table.pop(page, None)
+        self._tracked_pages.discard(page)
+        if page is self._page:
+            previous = self._previous_shared_page
+            self._previous_shared_page = None
+            self._page = previous if previous is not None and not _page_closed(previous) else None
+        context = self._context
+        if context is not None:
+            try:
+                if not [p for p in context.pages if not _page_closed(p)]:
+                    # Last tab gone: the window is gone too, so relaunch next time.
+                    self._needs_restart = True
+            except Exception:
+                self._needs_restart = True
+
+    def _add_notice(self, session: str, text: str) -> None:
+        with self._notices_lock:
+            self._notices.setdefault(session, []).append(text)
+
+    def _notify_all_users(self, page, text: str) -> None:
+        user = self._last_user.get(page)
+        if user is not None:
+            self._add_notice(user, text)
+
+    def take_notices(self) -> List[str]:
+        """Messages queued for the calling conversation since its last action."""
+        lock = getattr(self, "_notices_lock", None)
+        if lock is None:
+            return []
+        with lock:
+            return self._notices.pop(_session_key(), [])
+
+    def _owned_tabs(self, session: str) -> List[Any]:
+        return [p for p, owner in self._tab_owner.items() if owner == session and not _page_closed(p)]
+
+    def _last_touched(self, page) -> float:
+        """When the agent or a person last used *page*, in epoch seconds."""
+        touched = self._tab_last_used.get(page, 0.0)
+        try:
+            stamp = page.evaluate("() => window.__cowLastInput || 0")
+            touched = max(touched, float(stamp or 0) / 1000.0)
+        except Exception:
+            pass
+        return touched
+
+    def _open_tab(self, session: str):
+        """Open a tab for *session*, within the max_tabs budget for agent tabs.
+
+        At the limit, the least recently used tab of another conversation is
+        closed to make room, so conversations that went quiet never lock out new ones.
+        """
+        limit = self._max_tabs()
+        owned = [p for p in self._tab_owner if not _page_closed(p)]
+        reclaim = None
+        if len(owned) >= limit:
+            others = [p for p in owned if self._tab_owner.get(p) != session]
+            if not others:
+                raise BrowserTabError(
+                    f"Tab limit reached ({limit} agent tabs open, all of them yours). "
+                    "Close tabs you no longer need with close_tab, or reuse one with switch_tab."
+                )
+            reclaim = min(others, key=self._last_touched)
+        page = self._context.new_page()
+        self._track_page(page)
+        if self._viewport:
+            try:
+                page.set_viewport_size(self._viewport)
+            except Exception:
+                pass
+        self._tab_owner[page] = session
+        self._active_tab[session] = page
+        self._tab_last_used[page] = time.time()
+        if reclaim is not None:
+            # Closed only after the new tab exists, so the window never loses its last tab.
+            self._add_notice(
+                self._tab_owner.get(reclaim),
+                f"Your tab [{self._tab_ids.get(reclaim)}] was closed to make room for another "
+                f"conversation (max_tabs={limit}). Navigate again if you still need the page."
+            )
+            self._agent_closed.add(reclaim)
+            try:
+                reclaim.close()
+            except Exception as e:
+                logger.debug(f"[Browser] Failed to close reclaimed tab: {e}")
+        return page
+
+    def _claimable_initial_page(self):
+        """The blank tab the browser starts with, if nobody has used it yet."""
+        page = getattr(self, "_page", None)
+        if page is None or _page_closed(page) or page in self._tab_owner:
+            return None
+        try:
+            url = page.url or ""
+        except Exception:
+            return None
+        if url in ("", "about:blank") or url.startswith(("chrome://newtab", "edge://newtab")):
+            return page
+        return None
+
+    def _current_page(self):
+        """The tab the calling conversation is working in, opening one when needed."""
+        session = getattr(self, "_task_session", None) or _DEFAULT_SESSION
+        context = getattr(self, "_context", None)
+        if context is None:
+            return self._page
+        if self._max_tabs() <= 1:
+            page = self._page
+            if page is None or _page_closed(page):
+                page = self._page = context.new_page()
+                self._track_page(page)
+            previous = self._last_user.get(page)
+            if previous is not None and previous != session:
+                self._add_notice(
+                    session, "Another conversation used the browser since your last action, "
+                    "so the page may have changed. Take a snapshot before using element refs."
+                )
+            self._last_user[page] = session
+            return page
+
+        page = self._active_tab.get(session)
+        if page is None or _page_closed(page):
+            mine = self._owned_tabs(session)
+            if mine:
+                page = max(mine, key=lambda p: self._tab_last_used.get(p, 0))
+                self._active_tab[session] = page
+            else:
+                page = self._claimable_initial_page()
+                if page is not None:
+                    self._tab_owner[page] = session
+                    self._active_tab[session] = page
+                else:
+                    page = self._open_tab(session)
+        self._tab_last_used[page] = time.time()
+        self._last_user[page] = session
+        return page
+
+    def _tab_line(self, page, session: str) -> str:
+        tab_id = self._tab_ids.get(page, "?")
+        owner = self._tab_owner.get(page)
+        if owner is not None and owner != session:
+            return f"  [{tab_id}] (in use by another conversation)"
+        try:
+            title = page.title()
+        except Exception:
+            title = ""
+        try:
+            url = page.url
+        except Exception:
+            url = ""
+        if owner == session:
+            marker = "* " if self._active_tab.get(session) is page else "  "
+            label = "yours, current" if marker == "* " else "yours"
+        else:
+            marker, label = "  ", "not owned by a conversation, e.g. opened by the user"
+        return f"{marker}[{tab_id}] {title or '(untitled)'} ({url}) — {label}"
+
+    def _do_list_tabs(self) -> str:
+        session = self._task_session or _DEFAULT_SESSION
+        context = self._context
+        pages = [p for p in (context.pages if context else [self._page]) if p and not _page_closed(p)]
+        for page in pages:
+            self._track_page(page)
+        limit = self._max_tabs()
+        if limit <= 1:
+            page = self._current_page()
+            return (
+                f"Single-tab mode (max_tabs=1): all conversations share one tab and "
+                f"navigate replaces it.\n* [{self._tab_ids.get(page, '?')}] "
+                f"{page.title() or '(untitled)'} ({page.url})"
+            )
+        owned = len([p for p in pages if p in self._tab_owner])
+        lines = [f"Tabs: {len(pages)} open, {owned}/{limit} agent tabs"]
+        lines.extend(self._tab_line(p, session) for p in sorted(pages, key=lambda p: self._tab_ids.get(p, 0)))
+        if session not in self._active_tab:
+            lines.append("You have no tab yet; the next action opens one.")
+        return "\n".join(lines)
+
+    def _find_tab(self, tab_id: int):
+        for page, known_id in self._tab_ids.items():
+            if known_id == tab_id and not _page_closed(page):
+                return page
+        raise BrowserTabError(f"No open tab [{tab_id}]. Use the tabs action to list them.")
+
+    def _require_multi_tab(self) -> None:
+        if self._context is None or self._max_tabs() <= 1:
+            raise BrowserTabError(
+                "This deployment runs a single browser tab (max_tabs=1), so tabs cannot "
+                "be opened or switched; navigate replaces the current page."
+            )
+
+    def _do_new_tab(self) -> Dict[str, Any]:
+        self._require_multi_tab()
+        session = self._task_session or _DEFAULT_SESSION
+        page = self._open_tab(session)
+        return {"tab_id": self._tab_ids.get(page)}
+
+    def _do_switch_tab(self, tab_id: int) -> Dict[str, Any]:
+        self._require_multi_tab()
+        session = self._task_session or _DEFAULT_SESSION
+        page = self._find_tab(tab_id)
+        owner = self._tab_owner.get(page)
+        if owner is not None and owner != session:
+            raise BrowserTabError(f"Tab [{tab_id}] belongs to another conversation.")
+        self._tab_owner[page] = session
+        self._active_tab[session] = page
+        self._tab_last_used[page] = time.time()
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass
+        return {"tab_id": tab_id, "url": page.url, "title": page.title()}
+
+    def _do_close_tab(self, tab_id: Optional[int]) -> Dict[str, Any]:
+        """Close one of the caller's tabs; report whether it was the last tab open."""
+        session = self._task_session or _DEFAULT_SESSION
+        context = self._context
+        if context is None:
+            return {"closed": None, "last": False}
+        if self._max_tabs() <= 1:
+            page = self._page
+            if page is None or _page_closed(page):
+                return {"closed": None, "last": True}
+            if self._last_user.get(page) not in (None, session):
+                return {"closed": None, "last": False, "shared": True}
+            return {"closed": self._tab_ids.get(page), "last": True}
+        if tab_id is None:
+            page = self._active_tab.get(session)
+            if page is None or _page_closed(page):
+                return {"closed": None, "last": False}
+        else:
+            page = self._find_tab(tab_id)
+            owner = self._tab_owner.get(page)
+            if owner != session:
+                raise BrowserTabError(
+                    f"Tab [{tab_id}] is not yours; only tabs this conversation opened can be closed."
+                )
+        closed_id = self._tab_ids.get(page)
+        remaining = [p for p in context.pages if p is not page and not _page_closed(p)]
+        if not remaining:
+            # Closing the last tab closes the window; let close() shut down cleanly.
+            return {"closed": closed_id, "last": True}
+        self._agent_closed.add(page)
+        page.close()
+        return {"closed": closed_id, "last": False}
+
+    def list_tabs(self) -> str:
+        return self._submit(self._do_list_tabs)
+
+    def new_tab(self) -> Dict[str, Any]:
+        return self._submit(self._do_new_tab)
+
+    def switch_tab(self, tab_id: int) -> Dict[str, Any]:
+        return self._submit(self._do_switch_tab, tab_id)
+
+    def close_tab(self, tab_id: Optional[int] = None) -> Dict[str, Any]:
+        """Close the caller's tab; closing the last tab shuts the browser down."""
+        if not self.is_running():
+            return {"closed": None, "last": True}
+        result = self._submit(self._do_close_tab, tab_id)
+        if result.get("last"):
+            self.close()
+        return result
 
     def _shutdown_browser(self):
         """Shut down Playwright resources on the background thread.
@@ -995,7 +1427,16 @@ class BrowserService:
         self._context = None
         self._browser = None
         self._playwright = None
+        self._reset_tab_state()
         logger.info("[Browser] Browser closed")
+
+    def _reset_tab_state(self) -> None:
+        for name in ("_tab_owner", "_active_tab", "_tab_ids", "_tab_last_used", "_ref_owner",
+                     "_last_user", "_tracked_pages", "_agent_closed"):
+            table = getattr(self, name, None)
+            if table is not None:
+                table.clear()
+        self._previous_shared_page = None
 
     def _close_handle(self, obj, label: str) -> None:
         if not obj:
@@ -1024,7 +1465,7 @@ class BrowserService:
 
         self._reset_idle_timer()
 
-        result_slot: Dict[str, Any] = {"event": threading.Event()}
+        result_slot: Dict[str, Any] = {"event": threading.Event(), "session": _session_key()}
         self._task_queue.put((fn, args, kwargs, result_slot))
 
         # Timeout prevents permanent hang if the background thread crashes
@@ -1046,10 +1487,19 @@ class BrowserService:
     # Idle auto-release
     # ------------------------------------------------------------------
 
+    def _idle_timeout_s(self) -> float:
+        """Live value from the running config, else the one this service started with."""
+        live = browser_settings.parse_idle_timeout(browser_settings.live_config().get("idle_timeout"))
+        return live if live is not None else self._idle_timeout
+
     def _reset_idle_timer(self):
+        self._last_agent_activity = time.time()
+        self._arm_idle_timer(self._idle_timeout_s())
+
+    def _arm_idle_timer(self, delay: float):
         self._cancel_idle_timer()
-        if self._idle_timeout > 0:
-            self._idle_timer = threading.Timer(self._idle_timeout, self._on_idle_timeout)
+        if delay > 0:
+            self._idle_timer = threading.Timer(delay, self._on_idle_timeout)
             self._idle_timer.daemon = True
             self._idle_timer.start()
 
@@ -1059,8 +1509,46 @@ class BrowserService:
             self._idle_timer = None
 
     def _on_idle_timeout(self):
-        logger.info(f"[Browser] Idle for {self._idle_timeout}s, auto-releasing browser")
+        timeout = self._idle_timeout_s()
+        if timeout <= 0:
+            return
+        last = max(self._last_agent_activity, self._last_human_input())
+        remaining = last + timeout - time.time()
+        if remaining > 1:
+            self._arm_idle_timer(remaining)
+            return
+        logger.info(f"[Browser] Idle for {timeout:.0f}s, auto-releasing browser")
         self.close()
+
+    def _last_human_input(self) -> float:
+        """Epoch seconds of the latest input a person gave any tab, or 0.
+
+        Asked on the background thread without counting as agent activity. A
+        headless browser has nobody at it, so it is not asked at all.
+        """
+        if self._headless is not False:
+            return 0.0
+        with self._lock:
+            alive = self._alive and self._thread is not None and self._thread.is_alive()
+        if not alive or self._needs_restart:
+            return 0.0
+        slot: Dict[str, Any] = {"event": threading.Event(), "session": None}
+        self._task_queue.put((self._do_read_human_input, (), {}, slot))
+        if not slot["event"].wait(timeout=10):
+            slot["abandoned"] = True
+            return 0.0
+        return float(slot.get("value") or 0.0)
+
+    def _do_read_human_input(self) -> float:
+        latest = 0.0
+        context = self._context
+        for page in (context.pages if context else []):
+            try:
+                stamp = page.evaluate("() => window.__cowLastInput || 0")
+                latest = max(latest, float(stamp or 0) / 1000.0)
+            except Exception:
+                continue
+        return latest
 
     # ------------------------------------------------------------------
     # Public lifecycle
@@ -1137,7 +1625,7 @@ class BrowserService:
         return self._submit(self._do_navigate, url, _clamp_timeout(timeout, 30000))
 
     def _do_navigate(self, url: str, timeout: int) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             status = resp.status if resp else None
@@ -1169,7 +1657,7 @@ class BrowserService:
         return self._submit(self._do_snapshot, selector)
 
     def _do_snapshot(self, selector: Optional[str] = None) -> str:
-        page = self._page
+        page = self._current_page()
         try:
             # Return a single JSON string (not a nested object) to avoid
             # Playwright's per-node serialization round trips, which are slow
@@ -1178,6 +1666,9 @@ class BrowserService:
             result = json.loads(raw) if isinstance(raw, str) else raw
         except Exception as e:
             return f"[Snapshot error: {e}]"
+        ref_owner = getattr(self, "_ref_owner", None)
+        if ref_owner is not None:
+            ref_owner[page] = getattr(self, "_task_session", None) or _DEFAULT_SESSION
 
         tree = result.get("tree")
         ref_count = result.get("refCount", 0)
@@ -1205,7 +1696,7 @@ class BrowserService:
         return self._submit(self._do_screenshot, full_page, cwd)
 
     def _do_screenshot(self, full_page: bool = False, cwd: str = "") -> str:
-        page = self._page
+        page = self._current_page()
         save_dir = self._get_screenshot_dir(cwd)
         filename = f"screenshot_{uuid.uuid4().hex[:8]}.png"
         filepath = os.path.join(save_dir, filename)
@@ -1219,7 +1710,15 @@ class BrowserService:
 
     @contextmanager
     def _ref_element(self, ref):
-        handle = self._page.evaluate_handle(
+        page = self._current_page()
+        snapshot_by = getattr(self, "_ref_owner", {}).get(page)
+        session = getattr(self, "_task_session", None) or _DEFAULT_SESSION
+        if snapshot_by is not None and snapshot_by != session:
+            raise ValueError(
+                f"ref {ref} is stale: another conversation took the latest snapshot of this "
+                "page. Run snapshot again before using refs."
+            )
+        handle = page.evaluate_handle(
             "ref => (window.__cowRefMap && window.__cowRefMap[ref]) || null", ref
         )
         try:
@@ -1231,7 +1730,7 @@ class BrowserService:
             handle.dispose()
 
     def _do_click(self, ref, selector, timeout) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             if ref is not None:
                 with self._ref_element(ref) as element:
@@ -1252,7 +1751,7 @@ class BrowserService:
         return self._submit(self._do_fill, text, ref, selector, _clamp_timeout(timeout, 5000))
 
     def _do_fill(self, text, ref, selector, timeout) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             if ref is not None:
                 with self._ref_element(ref) as element:
@@ -1271,7 +1770,7 @@ class BrowserService:
         return self._submit(self._do_select, value, ref, selector, _clamp_timeout(timeout, 5000))
 
     def _do_select(self, value, ref, selector, timeout) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             if ref is not None:
                 with self._ref_element(ref) as element:
@@ -1290,7 +1789,7 @@ class BrowserService:
         return self._submit(self._do_scroll, direction, amount)
 
     def _do_scroll(self, direction, amount) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         delta_map = {
             "down": (0, amount),
             "up": (0, -amount),
@@ -1318,7 +1817,7 @@ class BrowserService:
         return self._submit(self._do_wait, selector, _clamp_timeout(timeout, 5000), state)
 
     def _do_wait(self, selector, timeout, state) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             if selector:
                 page.wait_for_selector(selector, timeout=timeout, state=state)
@@ -1333,7 +1832,7 @@ class BrowserService:
         return self._submit(self._do_go_back)
 
     def _do_go_back(self) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             page.go_back(wait_until="domcontentloaded", timeout=10000)
             try:
@@ -1352,7 +1851,7 @@ class BrowserService:
         return self._submit(self._do_go_forward)
 
     def _do_go_forward(self) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             page.go_forward(wait_until="domcontentloaded", timeout=10000)
             try:
@@ -1371,7 +1870,7 @@ class BrowserService:
         return self._submit(self._do_get_text, selector)
 
     def _do_get_text(self, selector) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             text = page.text_content(selector, timeout=5000)
             return {"text": text or ""}
@@ -1382,7 +1881,7 @@ class BrowserService:
         return self._submit(self._do_evaluate, script)
 
     def _do_evaluate(self, script) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             result = page.evaluate(script)
             return {"result": result}
@@ -1401,7 +1900,7 @@ class BrowserService:
         return self._submit(self._do_press, key)
 
     def _do_press(self, key) -> Dict[str, Any]:
-        page = self._page
+        page = self._current_page()
         try:
             page.keyboard.press(key)
             page.wait_for_timeout(300)

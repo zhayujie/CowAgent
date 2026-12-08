@@ -1,0 +1,27 @@
+<div id="browser-settings-overlay" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <section role="dialog" aria-modal="true" aria-labelledby="browser-settings-title" class="bg-panel rounded-2xl shadow-xl w-full max-w-sm p-6">
+        <div class="flex items-center justify-between mb-5">
+            <h3 id="browser-settings-title" class="font-semibold" data-i18n="browser_settings_title">浏览器设置</h3>
+            <button type="button" id="browser-settings-close" aria-label="Close">×</button>
+        </div>
+        <div class="mb-4">
+            <div class="flex items-center gap-1.5">
+                <label for="browser-settings-max-tabs" class="text-sm font-medium" data-i18n="browser_settings_max_tabs">最大标签页数</label>
+                <span class="cfg-tip" data-tip-key="browser_settings_max_tabs_hint" data-tip-wrap><i class="fas fa-circle-info text-xs"></i></span>
+            </div>
+            <input id="browser-settings-max-tabs" type="number" min="1" step="1" inputmode="numeric" class="mt-1.5 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-transparent">
+        </div>
+        <div>
+            <div class="flex items-center gap-1.5">
+                <label for="browser-settings-idle" class="text-sm font-medium" data-i18n="browser_settings_idle">空闲自动关闭（分钟）</label>
+                <span class="cfg-tip" data-tip-key="browser_settings_idle_hint" data-tip-wrap><i class="fas fa-circle-info text-xs"></i></span>
+            </div>
+            <input id="browser-settings-idle" type="number" min="0" step="1" inputmode="numeric" class="mt-1.5 w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-transparent">
+        </div>
+        <p id="browser-settings-error" class="text-sm text-red-500 mt-3 empty:hidden" role="alert"></p>
+        <div class="flex justify-end gap-3 mt-6">
+            <button type="button" id="browser-settings-cancel" class="px-4 py-2 rounded-lg border border-slate-200 dark:border-white/10" data-i18n="cancel">取消</button>
+            <button type="button" id="browser-settings-save" class="px-4 py-2 rounded-lg bg-blue-500 text-white disabled:opacity-50" data-i18n="save">保存</button>
+        </div>
+    </section>
+</div>

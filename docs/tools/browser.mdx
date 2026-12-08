@@ -80,6 +80,36 @@ A typical browser workflow for the Agent:
 | `back` / `forward` | Browser back / forward | - |
 | `get_text` | Get an element's text content | `selector` |
 | `evaluate` | Run JavaScript | `script` |
+| `tabs` | List tabs | - |
+| `new_tab` | Open a new tab, optionally at a URL | `url` (optional) |
+| `switch_tab` | Switch to a tab | `tab_id` |
+| `close_tab` | Close one of your tabs | `tab_id` (optional, default: current tab) |
+
+`navigate` with `new_tab: true` opens the URL in a new tab and keeps the current page.
+
+## Tabs and Auto-Close
+
+All conversations share one browser window (and its logins). Each conversation works only in the tabs it opened, so they do not interfere; a tab a page opens belongs to the conversation that opened the page. The agent closes its tabs when done, and closing the last tab closes the browser.
+
+The browser closes once neither the agent nor a person has used it for the idle timeout. Clicking, typing or scrolling in the window restarts the countdown, so the browser is not closed while someone has taken over.
+
+| Option | Description | Local default | Container default |
+| --- | --- | --- | --- |
+| `max_tabs` | Total agent tabs (1-50); when full, the least recently used tab of another conversation is closed for the new one; at 1 every conversation shares one tab | 10 | 1 |
+| `idle_timeout` | Seconds of inactivity before the browser closes; 0 never closes it | 1800 | 300 |
+
+Containers are managed cloud and Docker deployments: they are headless, nobody can take over, and memory is tight, so they keep one tab and release it quickly. Both options can also be changed from **Browser settings** on the browser tool card in the console's Capabilities page, and apply immediately.
+
+```json
+{
+  "tools": {
+    "browser": {
+      "max_tabs": 5,
+      "idle_timeout": 900
+    }
+  }
+}
+```
 
 ## Use Cases
 

@@ -72,6 +72,7 @@ import type {
   RosterSnapshot,
   MenuDoc,
   ArtifactListItem,
+  BrowserSettings,
 } from '../types'
 import { getLang, t } from '../i18n'
 
@@ -1367,6 +1368,15 @@ class ApiClient {
   async getTools(): Promise<ToolInfo[]> {
     const data = await this.request<{ status: string; tools: ToolInfo[] }>('/api/tools')
     return data.tools
+  }
+
+  async getBrowserSettings(): Promise<BrowserSettings> {
+    return this.request('/api/tools/browser/settings')
+  }
+
+  /** `null` clears a value back to the deployment default. */
+  async saveBrowserSettings(updates: { max_tabs: number | null; idle_timeout: number | null }): Promise<BrowserSettings> {
+    return this.request('/api/tools/browser/settings', { method: 'POST', body: JSON.stringify(updates) })
   }
 
   // The global Skills page stays global (no agent scope), matching the web
