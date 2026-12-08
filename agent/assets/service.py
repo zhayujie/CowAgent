@@ -238,7 +238,8 @@ class AssetService:
                 from agent.assets.repo import compact
                 from dulwich.repo import Repo
 
-                compact(Repo(str(self.hub_path)).object_store)
+                with Repo(str(self.hub_path)) as hub_repo:
+                    compact(hub_repo.object_store)
 
     def sync_now(self) -> dict:
         from agent.assets.repo import AssetError

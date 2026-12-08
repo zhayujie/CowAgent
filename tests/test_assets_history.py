@@ -550,6 +550,36 @@ def test_the_hub_stops_hosting_and_keeps_its_history(tmp_path, monkeypatch):
     assert s.repo.log()[0]
 
 
+@pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="needs /dev/fd to count open files")
+def test_the_hub_closes_its_files_after_each_request(tmp_path):
+    import gc
+    import io
+
+    a, b, remote = pair(tmp_path)
+    shared = tmp_path / "shared.git"
+    for n in range(4):
+        write(a.root, "MEMORY.md", f"- note {n}\n")
+        sync_round(a, remote)
+    old, new = a.log()[0][-1]["id"].encode(), hub.head(shared)
+    env = {"REQUEST_METHOD": "GET", "QUERY_STRING": "service=git-upload-pack", "wsgi.input": io.BytesIO()}
+
+    def open_files():
+        return len(os.listdir("/dev/fd"))
+
+    gc.collect()
+    gc.disable()
+    try:
+        before = open_files()
+        for _ in range(30):
+            hub.head(shared)
+            hub.changed(shared, old, new)
+            assert hub.serve(shared, env, "/info/refs")[0].startswith("200")
+        after = open_files()
+    finally:
+        gc.enable()
+    assert after - before < 5
+
+
 def test_dream_keeps_lines_that_arrived_while_it_ran():
     from agent.memory.summarizer import _with_lines_added_since
 

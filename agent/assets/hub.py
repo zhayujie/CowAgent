@@ -25,13 +25,14 @@ def init(path: Path) -> None:
     if (path / "HEAD").is_file():
         return
     path.mkdir(parents=True, exist_ok=True)
-    repo = Repo.init_bare(str(path))
-    repo.refs.set_symbolic_ref(b"HEAD", BRANCH)
+    with Repo.init_bare(str(path)) as repo:
+        repo.refs.set_symbolic_ref(b"HEAD", BRANCH)
 
 
 def head(path: Path) -> Optional[bytes]:
     try:
-        return Repo(str(path)).refs[BRANCH]
+        with Repo(str(path)) as repo:
+            return repo.refs[BRANCH]
     except (KeyError, OSError):
         return None
 
@@ -41,23 +42,28 @@ def changed(path: Path, old: Optional[bytes], new: Optional[bytes]) -> List[str]
     ``new`` when ``old`` is unknown."""
     if not new or new == old:
         return []
-    repo = Repo(str(path))
-    store = repo.object_store
-    new_tree = store[new].tree
-    if not old or old not in store:
-        return sorted(e.path.decode("utf-8", "replace") for e in iter_tree_contents(store, new_tree))
-    out = set()
-    for ch in tree_changes(store, store[old].tree, new_tree):
-        entry = ch.new if ch.new and ch.new.path else ch.old
-        out.add(entry.path.decode("utf-8", "replace"))
-    return sorted(out)
+    with Repo(str(path)) as repo:
+        store = repo.object_store
+        new_tree = store[new].tree
+        if not old or old not in store:
+            return sorted(e.path.decode("utf-8", "replace") for e in iter_tree_contents(store, new_tree))
+        out = set()
+        for ch in tree_changes(store, store[old].tree, new_tree):
+            entry = ch.new if ch.new and ch.new.path else ch.old
+            out.add(entry.path.decode("utf-8", "replace"))
+        return sorted(out)
 
 
 def serve(path: Path, environ: dict, suffix: str) -> Tuple[str, List[Tuple[str, str]], bytes]:
     """Run one git HTTP request against ``path``; returns status, headers
     and the whole body. Repositories of notes are small, so the reply is
     gathered rather than streamed."""
-    app = make_wsgi_chain(DictBackend({"/": Repo(str(path))}))
+    with Repo(str(path)) as repo:
+        return _serve(repo, environ, suffix)
+
+
+def _serve(repo: Repo, environ: dict, suffix: str) -> Tuple[str, List[Tuple[str, str]], bytes]:
+    app = make_wsgi_chain(DictBackend({"/": repo}))
     env = dict(environ)
     env["PATH_INFO"] = suffix or "/"
     env["SCRIPT_NAME"] = ""
