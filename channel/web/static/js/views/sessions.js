@@ -99,7 +99,6 @@ function _applyInputTooltips() {
     // of the plain text tooltip, so it must not carry a data-tooltip here —
     // otherwise both would pop at once.
     set('attach-btn', 'tip_attach');
-    set('steer-btn', 'steer_active');
     if (typeof renderMessageQueue === 'function') renderMessageQueue();
     set('session-toggle-btn', 'session_history', 'bottom');
     set('artifacts-toggle-btn', 'artifacts_title', 'bottom');

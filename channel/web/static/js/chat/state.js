@@ -113,7 +113,6 @@ let historyLoading = false;
 
 const chatInput = document.getElementById('chat-input');
 const sendBtn = document.getElementById('send-btn');
-const steerBtn = document.getElementById('steer-btn');
 const messagesDiv = document.getElementById('chat-messages');
 const fileInput = document.getElementById('file-input');
 const folderInput = document.getElementById('folder-input');
@@ -708,7 +707,7 @@ function setSendBtnCancelMode(requestId) {
     activeRequestId = requestId;
     sendBtnMode = 'cancel';
     cancelRequested = false;
-    updateSteerBtnState();
+    renderRunningSendBtn();
 }
 
 function resetSendBtnSendMode() {
@@ -718,80 +717,11 @@ function resetSendBtnSendMode() {
     sendBtn.classList.remove('send-btn-cancel');
     _setBtnTooltip(sendBtn, '');
     _setSendBtnIcon('fa-paper-plane');
-    steerBtn.classList.add('hidden');
-    steerBtn.classList.remove('flex');
-    steerBtn.disabled = true;
     updateSendBtnState();
     // A turn just finished — refresh the mini pie (and the card if it's open)
     // so the context indicator tracks the latest usage in real time.
     if (typeof _ctxRefresh === 'function') { try { _ctxRefresh({}); } catch (_) {} }
 }
-
-function updateSteerBtnState() {
-    // Show the steer button only while a task is running AND the user has typed
-    // something to steer with — a blank composer keeps it hidden so the toolbar
-    // stays clean until there's actually guidance to send.
-    const running = sendBtnMode === 'cancel' && !!activeRequestId;
-    const hasQuote = typeof getComposerQuote === 'function' && !!getComposerQuote();
-    const hasText = !!(chatInput && chatInput.value.trim()) || hasQuote;
-    const active = running && hasText;
-    steerBtn.classList.toggle('hidden', !active);
-    steerBtn.classList.toggle('flex', active);
-    steerBtn.disabled = !active || uploadingCount > 0;
-    renderRunningSendBtn();
-}
-
-function steerActiveTask() {
-    const rawInstruction = chatInput.value.trim();
-    const quoteText = typeof getComposerQuote === 'function' ? getComposerQuote() : '';
-    const instruction = quoteText && typeof formatQuotedMessage === 'function'
-        ? formatQuotedMessage(quoteText, rawInstruction)
-        : rawInstruction;
-    if (!instruction || sendBtnMode !== 'cancel' || !activeRequestId) return;
-
-    if (rawInstruction) {
-        inputHistory.push(rawInstruction);
-        historyIdx = -1;
-        historySavedDraft = '';
-    }
-    // A blockquote must start its line, so the steer arrow goes before the follow-up text.
-    addUserMessage(quoteText
-        ? formatQuotedMessage(quoteText, rawInstruction ? `↪ ${rawInstruction}` : '')
-        : `↪ ${instruction}`, new Date());
-
-    chatInput.value = '';
-    resetComposerHeight();
-    if (typeof clearComposerQuote === 'function') clearComposerQuote();
-    saveComposerDraft();
-    updateSteerBtnState();
-
-    fetch('/message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            session_id: sessionId,
-            message: instruction,
-            steer: true,
-            stream: false,
-            lang: currentLang,
-        }),
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.status === 'success' && data.inline_reply) {
-            addBotMessage(data.inline_reply, new Date());
-        } else {
-            addBotMessage(t('error_send'), new Date());
-        }
-    })
-    .catch(err => {
-        console.warn('[steer] request failed', err);
-        addBotMessage(t('error_send'), new Date());
-    })
-    .finally(updateSteerBtnState);
-}
-
-steerBtn.addEventListener('click', steerActiveTask);
 
 function requestCancel() {
     const reqId = activeRequestId;
@@ -829,13 +759,12 @@ function updateSendBtnState() {
             resetSendBtnSendMode();
         } else {
             // Don't downgrade a genuinely active Cancel button on input edits.
-            updateSteerBtnState();
+            renderRunningSendBtn();
             return;
         }
     }
     const hasQuote = typeof getComposerQuote === 'function' && !!getComposerQuote();
     sendBtn.disabled = uploadingCount > 0 || (!chatInput.value.trim() && !hasQuote && pendingAttachments.length === 0);
-    updateSteerBtnState();
 }
 
 function renderAttachmentPreview() {

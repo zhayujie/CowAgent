@@ -347,16 +347,6 @@
 .composer-send-btn:hover:not(:disabled) { background: #35A55A; }
 .composer-send-btn:disabled { background: rgb(var(--cw-slate-300)); cursor: not-allowed; }
 .dark .composer-send-btn:disabled { background: rgb(var(--cw-slate-600)); }
-.composer-steer-btn {
-    background: transparent;
-    border: 1px solid #BBF0CD;
-    color: #35A55A;
-}
-.composer-steer-btn:hover:not(:disabled) { background: rgb(var(--cw-primary-50)); }
-.composer-steer-btn:disabled { background: transparent; border-color: rgb(var(--cw-slate-200)); color: rgb(var(--cw-slate-300)); }
-.dark .composer-steer-btn { border-color: rgb(var(--cw-primary-400) / 0.4); color: rgb(var(--cw-accent-ink)); }
-.dark .composer-steer-btn:hover:not(:disabled) { background: rgb(var(--cw-primary-400) / 0.14); }
-.dark .composer-steer-btn:disabled { border-color: rgba(255,255,255,0.12); color: rgb(var(--cw-slate-600)); }
 /* Waiting list: messages sent while a reply runs. A zero-height anchor lets it
    float over the bottom of the conversation, just above the composer border
    (py-3 + 8px gap), without changing the layout around it. Below the composer

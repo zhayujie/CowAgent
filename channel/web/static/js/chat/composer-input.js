@@ -269,8 +269,6 @@ function selectSlashCommand(idx) {
 chatInput.addEventListener('input', function() {
     autoResizeComposer();
     updateSendBtnState();
-    // Reveal/hide the steer button as the user types during a running turn.
-    updateSteerBtnState();
 
     const val = this.value;
     if (slashJustSelected) {

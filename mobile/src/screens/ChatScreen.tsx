@@ -1212,8 +1212,6 @@ export function ChatScreen({route, navigation}: Props) {
                 placeholder={shared ? tr('composer_placeholder_team') : tr('composer_placeholder')}
                 busy={busy}
                 onSend={sendText}
-                onSteer={active?.requestId ? steer : undefined}
-                steering={steering}
                 onStop={() => {
                   useChatStore.getState().cancel(sessionId).catch(() => undefined);
                 }}
