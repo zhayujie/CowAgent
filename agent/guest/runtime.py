@@ -467,7 +467,7 @@ class GuestService:
             raise GuestError(429, "You have reached today's question limit. Please come back tomorrow.",
                              "visitor_quota")
         running = sum(1 for t in self._turns.values() if t.slug == state.slug)
-        if running >= MAX_CONCURRENT_RUNS_PER_PROFILE:
+        if running >= int(limits.get("max_concurrent") or MAX_CONCURRENT_RUNS_PER_PROFILE):
             raise GuestError(429, "The assistant is busy right now, please retry shortly.", "busy")
 
     # --- turns ---------------------------------------------------------------

@@ -394,6 +394,33 @@ def test_daily_question_quota_is_per_visitor(guest_env):
     assert store.questions_today("demo", store.new_visitor_id()) == 0
 
 
+def test_the_per_ip_allowance_follows_the_page_setting(guest_env, monkeypatch):
+    from channel.web.core.guest_pages import get_pages
+    monkeypatch.setattr(get_pages(), "_ip_hits", {})
+    app = _app()
+    share = _create_confirmed(app, _owner_cookie(app), config_body={"name": "Demo", "limits": {"ip_rpm": 10}})
+    url = f"/share/{share['share_token']}/api/session"
+    assert [_post(app, url).status[:3] for _ in range(6)] == ["200"] * 5 + ["429"]
+
+
+def test_a_page_can_take_more_replies_at_once(guest_env):
+    from collections import deque
+    from types import SimpleNamespace
+    from agent.guest import runtime
+
+    service = runtime.GuestService()
+    service._turns = {str(i): SimpleNamespace(slug="demo") for i in range(runtime.MAX_CONCURRENT_RUNS_PER_PROFILE)}
+    session = SimpleNamespace(requests=deque(), turns=0)
+
+    def page(**limits):
+        return SimpleNamespace(slug="demo", effective={"limits": limits})
+
+    with pytest.raises(runtime.GuestError) as busy:
+        service._check_limits(page(), session, "v")
+    assert busy.value.reason == "busy"
+    service._check_limits(page(max_concurrent=runtime.MAX_CONCURRENT_RUNS_PER_PROFILE + 1), session, "v")
+
+
 def test_a_new_share_gets_a_generated_id_and_a_default_quota(guest_env):
     app = _app()
     cookie = _owner_cookie(app)
