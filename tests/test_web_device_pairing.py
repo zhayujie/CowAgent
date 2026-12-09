@@ -626,6 +626,7 @@ def _sync_pair(app, owner):
 
 
 def test_a_sync_pairing_gets_a_token_that_only_syncs(env, monkeypatch):
+    pytest.importorskip("dulwich")
     from agent.assets import service as assets_service
 
     hosted = []
