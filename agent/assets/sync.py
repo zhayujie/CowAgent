@@ -168,7 +168,8 @@ def _is_template(data: Optional[bytes], templates: set) -> bool:
     if not data:
         return True
     try:
-        return data.decode("utf-8").strip() in templates
+        # Windows writes the templates with CRLF.
+        return data.decode("utf-8").replace("\r\n", "\n").strip() in templates
     except UnicodeDecodeError:
         return False
 

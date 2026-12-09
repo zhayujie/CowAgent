@@ -580,6 +580,42 @@ def test_the_hub_closes_its_files_after_each_request(tmp_path):
     assert after - before < 5
 
 
+def test_a_large_push_reaches_the_hub_over_http(tmp_path, monkeypatch):
+    """Over a megabyte, dulwich pushes with a chunked body, which the web
+    server has already decoded by the time the hub reads it."""
+    import threading
+
+    cheroot_wsgi = pytest.importorskip("cheroot.wsgi")
+    from agent.assets import sync
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sync, "TIMEOUT", 10)
+    shared = tmp_path / "shared.git"
+    hub.init(shared)
+
+    def app(environ, start_response):
+        status, headers, body = hub.serve(shared, environ, environ.get("PATH_INFO", ""))
+        start_response(status, headers)
+        return [body]
+
+    server = cheroot_wsgi.Server(("127.0.0.1", 0), app)
+    server.prepare()
+    thread = threading.Thread(target=server.serve, daemon=True)
+    thread.start()
+    try:
+        a, b = make(tmp_path, "laptop"), make(tmp_path, "phone")
+        (a.root / "knowledge").mkdir()
+        (a.root / "knowledge" / "scan.bin").write_bytes(os.urandom(1_500_000))
+        url = f"http://127.0.0.1:{server.bind_addr[1]}/"
+        sync_round(a, Remote(url))
+        assert hub.head(shared) is not None
+        sync_round(b, Remote(url), joining=True)
+        assert (b.root / "knowledge" / "scan.bin").read_bytes() == (a.root / "knowledge" / "scan.bin").read_bytes()
+    finally:
+        server.stop()
+
+
 def test_dream_keeps_lines_that_arrived_while_it_ran():
     from agent.memory.summarizer import _with_lines_added_since
 
