@@ -872,6 +872,11 @@ class Agent:
                 with self.messages_lock:
                     self.messages.clear()
                     logger.info("[Agent] Cleared Agent message history after executor recovery")
+            elif executor.failed_transiently:
+                # The stored history already holds this run's query and steps;
+                # keep them here too, or a follow-up starts without them.
+                with self.messages_lock:
+                    self.messages = merge_run_history(base_messages, self.messages, executor.messages)
             raise
 
         # Sync executor's messages back to agent (thread-safe).

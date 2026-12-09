@@ -1,18 +1,19 @@
-import {faChevronRight} from '@fortawesome/free-solid-svg-icons';
+import {faChevronRight, faClockRotateLeft} from '@fortawesome/free-solid-svg-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
-import React, {useCallback, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Pressable, RefreshControl, SectionList, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {getMemoryFiles} from '../api/cowApi';
 import {AgentSheet} from '../components/AgentSheet';
 import {Icon} from '../components/Icon';
 import {SwipeTabs} from '../components/SwipeTabs';
-import {EmptyState, GroupLabel, PageHeader, Segmented} from '../components/ui';
+import {EmptyState, GroupLabel, IconButton, PageHeader, Segmented} from '../components/ui';
 import {tr, trf, type MessageKey} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {MemoryCategory, MemoryFile} from '../protocol/resources';
 import {agentParam, useViewedAgent} from '../store/agentStore';
+import {useAssetsStore} from '../store/assetsStore';
 import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -65,6 +66,11 @@ export function MemoryScreen({navigation}: Props) {
   const [error, setError] = useState<string | null>(null);
   const [agentSheet, setAgentSheet] = useState(false);
   const generation = useRef(0);
+  const historyOn = useAssetsStore(s => !!s.sync?.enabled);
+
+  useEffect(() => {
+    useAssetsStore.getState().load();
+  }, []);
 
   const load = useCallback(
     async (which: Tab, opts: {refresh?: boolean; page?: number} = {}) => {
@@ -140,6 +146,16 @@ export function MemoryScreen({navigation}: Props) {
         subtitle={viewed.multi ? viewed.agent?.name ?? viewed.agentId ?? undefined : undefined}
         onTitlePress={viewed.multi ? () => setAgentSheet(true) : undefined}
         onBack={navigation.goBack}
+        right={
+          historyOn ? (
+            <IconButton
+              icon={faClockRotateLeft}
+              label={tr('assets_history')}
+              size={13}
+              onPress={() => navigation.navigate('AssetsHistory')}
+            />
+          ) : undefined
+        }
       />
       <Segmented
         value={tab}

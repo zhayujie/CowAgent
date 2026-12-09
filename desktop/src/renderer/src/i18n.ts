@@ -2,6 +2,8 @@ import boardStrings from './locales/board'
 import taskDetailStrings from './locales/taskDetail'
 import scheduleStrings from './locales/schedule'
 import inboxStrings from './locales/inbox'
+import queueStrings from './locales/queue'
+import assetsStrings from './locales/assets'
 
 const translations: Record<string, Record<string, string>> = {
   zh: {
@@ -981,6 +983,17 @@ const translations: Record<string, Record<string, string>> = {
     skills_desc: '管理 Agent 可以调用的内置工具、MCP 工具和技能',
     skills_hub_btn: '探索技能广场',
     tools_section_title: '内置工具',
+    browser_settings_title: '浏览器设置',
+    browser_settings_max_tabs: '最大标签页数',
+    browser_settings_max_tabs_hint: '各会话打开的标签页总数上限。设为 1 时所有会话共用一个标签页。',
+    browser_settings_idle: '空闲自动关闭（分钟）',
+    browser_settings_idle_hint: 'Agent 和人都没有操作浏览器超过这个时间后自动关闭。',
+    browser_settings_container_warn: '容器环境中多开标签页会增加内存占用，可能导致容器崩溃。',
+    browser_settings_invalid: '请输入有效的数值：标签页 1-{tabs}，空闲时间 0-{idle} 分钟',
+    browser_settings_save: '保存',
+    browser_settings_cancel: '取消',
+    browser_settings_saved: '浏览器设置已保存',
+    browser_settings_error: '保存失败',
     skills_section_title: '技能',
     skills_installed_title: '已安装技能',
     skills_tab_tools: '工具与 MCP',
@@ -1214,6 +1227,11 @@ const translations: Record<string, Record<string, string>> = {
     channels_state_scanned: '已扫码',
     channels_weixin_note: '微信未登录，扫码后才能收发消息',
     channels_weixin_login: '扫码登录',
+    channels_unclaimed_note_all: '未绑定管理员，所有人都可以使用完整的 Agent',
+    channels_unclaimed_note_admins: '未绑定管理员，机器人暂不回复任何消息',
+    channels_unclaimed_note_guest: '未绑定管理员，所有成员均以访客权限使用',
+    channel_access_new_bot: '机器人默认只回复管理员，先把你自己的账号添加为管理员',
+    channels_unclaimed_action: '绑定管理员',
     channels_weixin_logged_in: '微信已登录，可以正常收发消息',
     channels_add_title: '接入',
     channels_type_added: '已接入',
@@ -2403,6 +2421,17 @@ const translations: Record<string, Record<string, string>> = {
     skills_desc: 'Manage the built-in tools, MCP tools, and skills your agent can use',
     skills_hub_btn: 'Skill Hub',
     tools_section_title: 'Built-in Tools',
+    browser_settings_title: 'Browser settings',
+    browser_settings_max_tabs: 'Maximum tabs',
+    browser_settings_max_tabs_hint: 'Total tabs all conversations can have open. At 1, every conversation shares one tab.',
+    browser_settings_idle: 'Close when idle (minutes)',
+    browser_settings_idle_hint: 'Closes the browser once neither the agent nor a person has used it for this long.',
+    browser_settings_container_warn: 'Extra tabs use more memory in a container and can get it killed.',
+    browser_settings_invalid: 'Enter valid numbers: tabs 1-{tabs}, idle time 0-{idle} minutes',
+    browser_settings_save: 'Save',
+    browser_settings_cancel: 'Cancel',
+    browser_settings_saved: 'Browser settings saved',
+    browser_settings_error: 'Save failed',
     skills_section_title: 'Skills',
     skills_installed_title: 'Installed skills',
     skills_tab_tools: 'Tools & MCP',
@@ -2637,6 +2666,11 @@ const translations: Record<string, Record<string, string>> = {
     channels_state_scanned: 'Scanned',
     channels_weixin_note: 'WeChat is logged out. Scan to send and receive messages again.',
     channels_weixin_login: 'Scan to log in',
+    channels_unclaimed_note_all: 'No admin yet. Everyone gets the full Agent.',
+    channels_unclaimed_note_admins: 'No admin yet. The bot answers no one for now.',
+    channels_unclaimed_note_guest: 'No admin yet. Everyone uses it as a guest.',
+    channel_access_new_bot: 'The bot answers only its admins at first. Add your own account as one.',
+    channels_unclaimed_action: 'Bind admin',
     channels_weixin_logged_in: 'WeChat is logged in and receiving messages.',
     channels_add_title: 'Add',
     channels_type_added: 'Already added',
@@ -2854,7 +2888,7 @@ const translations: Record<string, Record<string, string>> = {
   },
 }
 
-for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStrings]) {
+for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStrings, queueStrings, assetsStrings]) {
   Object.assign(translations.zh, extra.zh)
   Object.assign(translations.en, extra.en)
 }

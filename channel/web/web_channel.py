@@ -17,6 +17,10 @@ from channel.web.api.artifacts import (  # noqa: F401
     ArtifactAddHandler, ArtifactDeleteHandler, ArtifactPinHandler,
     ArtifactRenameHandler, ArtifactsHandler,
 )
+from channel.web.api.assets import (  # noqa: F401
+    AssetsCompareHandler, AssetsGitHandler, AssetsLeaveHandler, AssetsLogHandler, AssetsPeersHandler,
+    AssetsRestoreHandler, AssetsStatusHandler, AssetsSyncHandler, AssetsVersionHandler,
+)
 from channel.web.api.auth import (  # noqa: F401
     AuthCheckHandler, AuthLoginHandler, AuthLogoutHandler,
     McpOAuthCallbackHandler,
@@ -25,10 +29,11 @@ from channel.web.api.channels import (  # noqa: F401
     ChannelsHandler, FeishuRegisterHandler, WeixinQrHandler,
 )
 from channel.web.api.chat import (  # noqa: F401
-    CancelHandler, MessageHandler, PollHandler, StreamHandler,
+    CancelHandler, MessageHandler, PollHandler, StreamHandler, ToolConfirmHandler,
 )
 from channel.web.api.config import ConfigHandler, ExternalApiHandler  # noqa: F401
 from channel.web.api.bash_settings import BashSettingsHandler  # noqa: F401
+from channel.web.api.browser_settings import BrowserSettingsHandler  # noqa: F401
 from channel.web.api.devices import (  # noqa: F401
     AuthPairHandler, DeviceHandler, DeviceSelfHandler, DevicesHandler, DevicesRevokeOthersHandler,
     PairingHandler, PairingStatusHandler, WellKnownHandler,
@@ -116,6 +121,7 @@ URLS = (
     *GUEST_URLS,
     '/api/integrations', 'IntegrationsHandler',
     '/api/tools/bash/settings', 'BashSettingsHandler',
+    '/api/tools/browser/settings', 'BrowserSettingsHandler',
     '/auth/login', 'AuthLoginHandler',
     '/auth/check', 'AuthCheckHandler',
     '/auth/logout', 'AuthLogoutHandler',
@@ -127,6 +133,15 @@ URLS = (
     '/api/device', 'DeviceSelfHandler',
     '/api/devices/revoke_others', 'DevicesRevokeOthersHandler',
     '/api/devices/(d_[0-9a-f]+)', 'DeviceHandler',
+    '/api/assets/status', 'AssetsStatusHandler',
+    '/api/assets/sync', 'AssetsSyncHandler',
+    '/api/assets/log', 'AssetsLogHandler',
+    '/api/assets/versions/([0-9a-f]{40})', 'AssetsVersionHandler',
+    '/api/assets/restore', 'AssetsRestoreHandler',
+    '/api/assets/compare', 'AssetsCompareHandler',
+    '/api/assets/leave', 'AssetsLeaveHandler',
+    '/api/assets/peers', 'AssetsPeersHandler',
+    '/api/assets/git(/.*)?', 'AssetsGitHandler',
     '/instance-sw.js', 'InstanceWorkerHandler',
     '/message', 'MessageHandler',
     '/upload', 'UploadHandler',
@@ -160,6 +175,7 @@ URLS = (
     '/poll', 'PollHandler',
     '/stream', 'StreamHandler',
     '/cancel', 'CancelHandler',
+    '/api/tool_confirm', 'ToolConfirmHandler',
     '/v1/chat/completions', 'OpenAIChatCompletionsHandler',
     '/v1/models', 'OpenAIModelsHandler',
     '/config', 'ConfigHandler',

@@ -107,6 +107,14 @@ def decide(
 
 
 def _carry_out(approval: dict, approve: bool, note: str) -> None:
+    if approval.get("kind") == "asset_conflict":
+        try:
+            from agent.assets.conflicts import carry_out
+
+            carry_out(approval, approve)
+        except Exception as e:
+            logger.error(f"[Task] Settling asset conflict #{approval['id']} failed: {e}")
+        return
     try:
         _resume(approval, checkpoint_message(approval), _decision_display(approval, approve, note))
     except Exception as e:

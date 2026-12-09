@@ -215,17 +215,19 @@ export function Segmented<K extends string>({
   value,
   onChange,
   counts = 'active',
+  style,
 }: {
   options: {key: K; label: string; count?: number; icon?: IconDefinition}[];
   value: K;
   onChange: (key: K) => void;
   /** Which segments show their count: the selected one only, or every one. */
   counts?: 'active' | 'all';
+  style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
   const styles = useStyles();
   return (
-    <View style={styles.segment}>
+    <View style={[styles.segment, style]}>
       {options.map(o => {
         const active = value === o.key;
         return (

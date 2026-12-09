@@ -116,7 +116,7 @@ const InboxPanel: React.FC<InboxPanelProps> = ({ onClose, onOpenBoard }) => {
             {/* Headings only matter once both kinds are there. */}
             {approvals.length > 0 && results.length > 0 && <SectionHead label={t('inbox_approvals')} />}
             {approvals.map((appr) => (
-              <ApprovalCard key={appr.id} approval={appr} compact onDecided={onDecided} />
+              <ApprovalCard key={appr.id} approval={appr} compact onDecided={onDecided} onLeave={onClose} />
             ))}
             {results.length > 0 && (
               <SectionHead label={t('inbox_results')}>

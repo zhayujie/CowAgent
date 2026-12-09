@@ -1,4 +1,5 @@
 import type {ChatFile} from '../files/chatFile';
+import type {AssetFileStatus} from '../protocol/assets';
 import type {AgentCoreFile, CapabilityKey, MemoryCategory, ScheduledTask, TaskRun} from '../protocol/resources';
 
 export type RootStackParamList = {
@@ -41,9 +42,13 @@ export type RootStackParamList = {
   TaskEdit: {task?: ScheduledTask} | undefined;
   TaskRuns: {taskId?: string; title?: string} | undefined;
   TaskRun: {runId: string; run?: TaskRun};
-  Channels: undefined;
+  /** Chat apps, guest pages and the Chat API in one place. */
+  Integrations: undefined;
   /** `instanceId` picks one bot in multi-Agent mode; `add` opens the connect form for a new one. */
   Channel: {name: string; instanceId?: string; add?: boolean};
+  /** Who the channel's bot answers. */
+  /** `claim` opens on adding the first admin, as for a bot just connected. */
+  ChannelAccess: {name: string; instanceId?: string; claim?: boolean};
   Settings: undefined;
   Agents: undefined;
   AgentCreate: undefined;
@@ -57,11 +62,21 @@ export type RootStackParamList = {
   Runtime: undefined;
   Permissions: undefined;
   ExternalApi: undefined;
-  Access: undefined;
   Devices: undefined;
+  /** Versions of the synced assets; `path` keeps to the ones that changed that file. */
+  AssetsHistory: {path?: string} | undefined;
+  AssetsVersion: {id: string};
+  /** How `path` changed in version `id`; `restoreTo` is the version it goes back to ('' for none). */
+  AssetsFile: {id: string; path: string; status: AssetFileStatus; restoreTo: string};
+  /** A sync conflict waiting in the inbox, decided from the diff of each choice. */
+  AssetsConflict: {approvalId: number};
   GuestShares: undefined;
   /** No `slug` creates a page; `focus` jumps to the password field. */
   GuestShareEdit: {slug?: string; focus?: 'password'};
+  GuestShareEmbed: {slug: string};
+  /** Visitor conversations of one guest page. */
+  GuestShareLogs: {slug: string; name?: string};
+  GuestShareLog: {slug: string; sessionId: string};
   McpDetail: {name: string};
   McpEdit: {name?: string} | undefined;
   Logs: undefined;

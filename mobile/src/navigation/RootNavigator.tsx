@@ -5,7 +5,6 @@ import {newSessionId} from '../api/cowApi';
 import {Logo} from '../components/Logo';
 import {Sidebar} from '../components/Sidebar';
 import {useLangStore} from '../i18n';
-import {AccessScreen} from '../screens/AccessScreen';
 import {AgentCreateScreen} from '../screens/AgentCreateScreen';
 import {AgentDetailScreen} from '../screens/AgentDetailScreen';
 import {AgentFileScreen} from '../screens/AgentFileScreen';
@@ -13,11 +12,16 @@ import {AgentSkillsScreen} from '../screens/AgentSkillsScreen';
 import {AgentsScreen} from '../screens/AgentsScreen';
 import {ApprovalScreen} from '../screens/ApprovalScreen';
 import {ArtifactsScreen} from '../screens/ArtifactsScreen';
+import {AssetsConflictScreen} from '../screens/AssetsConflictScreen';
+import {AssetsFileScreen} from '../screens/AssetsFileScreen';
+import {AssetsHistoryScreen} from '../screens/AssetsHistoryScreen';
+import {AssetsVersionScreen} from '../screens/AssetsVersionScreen';
 import {BoardHistoryScreen} from '../screens/BoardHistoryScreen';
 import {BoardTaskCreateScreen} from '../screens/BoardTaskCreateScreen';
 import {BoardTaskInfoScreen} from '../screens/BoardTaskInfoScreen';
 import {BoardTaskScreen} from '../screens/BoardTaskScreen';
 import {CapabilityScreen} from '../screens/CapabilityScreen';
+import {ChannelAccessScreen} from '../screens/ChannelAccessScreen';
 import {ChannelScreen} from '../screens/ChannelScreen';
 import {ChannelsScreen} from '../screens/ChannelsScreen';
 import {ChatScreen} from '../screens/ChatScreen';
@@ -25,6 +29,8 @@ import {DevicesScreen} from '../screens/DevicesScreen';
 import {ExternalApiScreen} from '../screens/ExternalApiScreen';
 import {FilePreviewScreen} from '../screens/FilePreviewScreen';
 import {GuestShareEditScreen} from '../screens/GuestShareEditScreen';
+import {GuestShareEmbedScreen} from '../screens/GuestShareEmbedScreen';
+import {GuestShareLogScreen, GuestShareLogsScreen} from '../screens/GuestShareLogsScreen';
 import {GuestSharesScreen} from '../screens/GuestSharesScreen';
 import {InboxScreen} from '../screens/InboxScreen';
 import {KnowledgeDocScreen} from '../screens/KnowledgeDocScreen';
@@ -179,8 +185,9 @@ export function RootNavigator() {
                 <Stack.Screen name="BoardHistory" component={BoardHistoryScreen} />
                 <Stack.Screen name="Inbox" component={InboxScreen} />
                 <Stack.Screen name="Approval" component={ApprovalScreen} />
-                <Stack.Screen name="Channels" component={ChannelsScreen} />
+                <Stack.Screen name="Integrations" component={ChannelsScreen} />
                 <Stack.Screen name="Channel" component={ChannelScreen} />
+                <Stack.Screen name="ChannelAccess" component={ChannelAccessScreen} />
                 <Stack.Screen name="Settings" component={SettingsScreen} />
                 <Stack.Screen name="Agents" component={AgentsScreen} />
                 <Stack.Screen name="AgentCreate" component={AgentCreateScreen} />
@@ -193,10 +200,16 @@ export function RootNavigator() {
                 <Stack.Screen name="Runtime" component={RuntimeScreen} />
                 <Stack.Screen name="Permissions" component={PermissionsScreen} />
                 <Stack.Screen name="ExternalApi" component={ExternalApiScreen} />
-                <Stack.Screen name="Access" component={AccessScreen} />
                 <Stack.Screen name="Devices" component={DevicesScreen} />
+                <Stack.Screen name="AssetsHistory" component={AssetsHistoryScreen} />
+                <Stack.Screen name="AssetsVersion" component={AssetsVersionScreen} />
+                <Stack.Screen name="AssetsFile" component={AssetsFileScreen} />
+                <Stack.Screen name="AssetsConflict" component={AssetsConflictScreen} />
                 <Stack.Screen name="GuestShares" component={GuestSharesScreen} />
                 <Stack.Screen name="GuestShareEdit" component={GuestShareEditScreen} />
+                <Stack.Screen name="GuestShareEmbed" component={GuestShareEmbedScreen} />
+                <Stack.Screen name="GuestShareLogs" component={GuestShareLogsScreen} />
+                <Stack.Screen name="GuestShareLog" component={GuestShareLogScreen} />
                 <Stack.Screen name="McpDetail" component={McpDetailScreen} />
                 <Stack.Screen name="McpEdit" component={McpEditScreen} />
                 <Stack.Screen name="Logs" component={LogsScreen} />

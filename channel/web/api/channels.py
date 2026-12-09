@@ -539,7 +539,8 @@ class ChannelsHandler:
             applied[key] = value
 
         existing = self._parse_channel_list(conf().get("channel_type", ""))
-        if channel_name not in existing:
+        added = channel_name not in existing
+        if added:
             existing.append(channel_name)
         new_channel_type = ",".join(existing)
         local_config["channel_type"] = new_channel_type
@@ -590,13 +591,15 @@ class ChannelsHandler:
                 logger.error(f"[WebChannel] Failed to start channel '{channel_name}': {e}",
                              exc_info=True)
 
-        threading.Thread(target=_do_start, daemon=True).start()
         self._bind_setup_owner(channel_name, channel_name, applied)
+        needs_admin = self._setup_open_channel(channel_name, channel_name) if added else False
+        threading.Thread(target=_do_start, daemon=True).start()
 
         return json.dumps({
             "status": "success",
             "channel_type": new_channel_type,
             "downloading": downloading,
+            "needs_admin": needs_admin,
         }, ensure_ascii=False)
 
     def _handle_disconnect(self, channel_name: str):
@@ -732,12 +735,14 @@ class ChannelsHandler:
                     exc_info=True,
                 )
 
-        threading.Thread(target=_do_start, daemon=True).start()
         self._bind_setup_owner(channel_name, inst.instance_id, creds)
+        needs_admin = self._setup_open_channel(channel_name, inst.instance_id) if not instance_id else False
+        threading.Thread(target=_do_start, daemon=True).start()
         return json.dumps({
             "status": "success",
             "instance_id": inst.instance_id,
             "downloading": downloading,
+            "needs_admin": needs_admin,
         }, ensure_ascii=False)
 
     def _handle_instance_save(self, channel_name: str, instance_id: str, updates: dict):
@@ -824,10 +829,10 @@ class ChannelsHandler:
         """Mark cards whose other senders are not answered by the bound Agent,
         and those only their account's owner can message."""
         try:
-            from agent.guest import contacts, store
+            from agent.guest import contacts
             for card in cards:
                 card["personal"] = contacts.is_personal(card["name"])
-                card["access_others"] = store.channel_access(card.get(key) or "")["others"]
+                card.update(contacts.access_summary(card["name"], card.get(key) or ""))
         except Exception as e:
             logger.warning(f"[WebChannel] Channel access lookup failed: {e}")
 
@@ -850,14 +855,16 @@ class ChannelsHandler:
                                    name=body.get("name", ""))
             elif action == "access_set_others":
                 guest = body.get("guest")
-                contacts.set_others(instance_id, body.get("others", ""), guest if isinstance(guest, dict) else None)
+                contacts.set_others(instance_id, body.get("others", ""), guest if isinstance(guest, dict) else None,
+                                    channel_type=channel_name)
             elif action != "access_get":
                 return json.dumps({"status": "error", "message": f"unknown action: {action}"})
         except ValueError as e:
             return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
         mgr = self._channel_mgr()
         live = mgr.get_channel(instance_id) if mgr else None
-        return json.dumps({"status": "success", **contacts.channel_view(instance_id, live)}, ensure_ascii=False)
+        return json.dumps({"status": "success", **contacts.channel_view(instance_id, live, channel_name)},
+                          ensure_ascii=False)
 
     @staticmethod
     def _handle_contacts_list(body: dict):
@@ -877,6 +884,15 @@ class ChannelsHandler:
         except ValueError as e:
             return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
         return json.dumps({"status": "success", "contact": contact}, ensure_ascii=False)
+
+    @staticmethod
+    def _setup_open_channel(channel_name: str, instance_id: str) -> bool:
+        try:
+            from agent.guest import contacts
+            return contacts.setup_open_channel(channel_name, instance_id)
+        except Exception as e:
+            logger.warning(f"[WebChannel] Could not set up access for {instance_id}: {e}")
+            return False
 
     @staticmethod
     def _bind_setup_owner(channel_name: str, instance_id: str, updates: dict) -> None:

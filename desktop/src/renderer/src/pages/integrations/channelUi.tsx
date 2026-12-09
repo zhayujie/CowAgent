@@ -73,6 +73,16 @@ export interface ChannelRow extends ChannelInfo {
 export const channelTitle = (ch: ChannelRow) =>
   ch.isInstance ? ch.instance_name || localizedLabel(ch.label) : localizedLabel(ch.label)
 
+/** What connecting a channel answers that the page acts on. */
+export type ConnectResult = { instance_id?: string; needs_admin?: boolean }
+
+/** The note on a channel nobody has been made the admin of, by what everyone else gets. */
+export const UNCLAIMED_NOTES: Record<string, string> = {
+  '': 'channels_unclaimed_note_all',
+  blocked: 'channels_unclaimed_note_admins',
+  guest: 'channels_unclaimed_note_guest',
+}
+
 export const accessSummary = (ch: ChannelInfo) => {
   if (ch.personal) return t('channel_access_sum_owner')
   if (ch.access_others === 'blocked') return t('channel_access_sum_admins')

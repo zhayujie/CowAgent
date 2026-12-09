@@ -7,6 +7,29 @@ description: "Memory and knowledge commands: run memory dream to distill recent 
 
 Manage the Agent's long-term memory system.
 
+### memory status
+
+Show the current memory index status, including database path, indexed files and chunks (total and embedded), active embedding provider / model / dimension, and warnings when vectors are missing, mismatched in dimension, or built with an older chunker.
+
+```text
+/memory status
+```
+
+- Alias: `/memory info`
+- Requires the Agent to be initialized (send a normal message first if not yet started)
+
+### memory rebuild-index
+
+Clear and rebuild the vector index for all memory and knowledge files using the current embedding configuration in `config.json`. Required after switching the embedding provider or model.
+
+```text
+/memory rebuild-index
+```
+
+- Aliases: `/memory rebuild_index`, `/memory rebuild`
+- Runs asynchronously in the background on local channels and notifies you in chat when complete
+- Requires the Agent to be initialized and an embedding provider configured in `config.json`
+
 ### memory dream
 
 Manually trigger memory distillation (Deep Dream) — consolidate recent daily memories into MEMORY.md and generate a dream diary.

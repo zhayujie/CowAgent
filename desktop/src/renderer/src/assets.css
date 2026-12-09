@@ -1,0 +1,136 @@
+/* Data sync (Settings > Devices) and the change history: the topology picture,
+   the devices' lines beside the history, and diffs. */
+
+/* ---- The picture: where the data lives on top, the devices below ---- */
+.sync-topo { position: relative; height: 300px; }
+.sync-topo-svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.sync-topo-edge { fill: none; stroke: var(--border-strong); stroke-width: 1.25; }
+.sync-topo-edge.is-live { stroke: color-mix(in srgb, var(--accent) 60%, transparent); }
+.sync-topo-edge.is-off { stroke-dasharray: 3 5; }
+.sync-topo-dot { fill: var(--accent); }
+
+.sync-topo-node {
+  position: absolute;
+  width: 128px;
+  margin-left: -64px;
+  margin-top: -26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.sync-topo-disc {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+}
+.sync-topo-name {
+  max-width: 100%;
+  margin-top: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-topo-sub {
+  max-width: 100%;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-topo-node.is-hub { width: 160px; margin-left: -80px; margin-top: -30px; }
+.sync-topo-node.is-hub .sync-topo-disc {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-surface));
+}
+.sync-topo-node.is-self .sync-topo-disc {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 0.5px var(--accent);
+}
+.sync-topo-node.is-off .sync-topo-disc { opacity: 0.5; }
+.sync-topo-node.is-off .sync-topo-name { color: var(--text-tertiary); }
+.sync-topo-node.is-more .sync-topo-disc { border-style: dashed; }
+.sync-topo-node.is-add { cursor: pointer; }
+.sync-topo-node.is-add .sync-topo-disc {
+  border-style: dashed;
+  color: var(--text-tertiary);
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+.sync-topo-node.is-add:hover .sync-topo-disc { color: var(--accent); border-color: var(--accent); }
+.sync-topo-node.is-add .sync-topo-name { font-weight: 500; color: var(--text-secondary); }
+.sync-topo-moon {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6366f1;
+  background: var(--bg-surface);
+  border: 1px solid rgb(99 102 241 / 0.3);
+}
+.sync-topo-tag {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  background: var(--bg-surface);
+}
+
+/* ---- The devices' lines beside the history ---- */
+.assets-graph { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.assets-graph line { stroke-width: 1.5; stroke-linecap: round; }
+.assets-graph circle { stroke-width: 1.5; }
+.assets-graph circle.is-merge { fill: var(--bg-elevated); stroke-width: 2; }
+
+/* ---- Diffs ---- */
+.assets-diff {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+.assets-diff td { padding: 0 10px; vertical-align: top; }
+.assets-diff td:nth-child(1),
+.assets-diff td:nth-child(2) {
+  width: 1%;
+  min-width: 42px;
+  text-align: right;
+  color: var(--text-disabled);
+  user-select: none;
+}
+.assets-diff td:nth-child(3) { white-space: pre-wrap; word-break: break-word; color: var(--text-primary); }
+.assets-diff tr.is-add { background: rgb(16 185 129 / 0.12); }
+.assets-diff tr.is-del { background: rgb(239 68 68 / 0.11); }
+.assets-diff tr.is-hunk td { color: var(--text-disabled); background: rgb(59 130 246 / 0.07); }

@@ -63,6 +63,17 @@ def is_personal(channel_type: str) -> bool:
     return channel_type in PERSONAL_CHANNELS
 
 
+# Bots anyone may find and message: a Telegram bot by its username, a Discord
+# bot from any server it is in. One connected from the console answers only its
+# admins; one with no saved access settings (set up before this, or only in
+# config.json) gives everyone else the guest assistant, not the bound Agent.
+OPEN_CHANNELS = frozenset({"telegram", "discord"})
+
+
+def default_others(channel_type: str) -> str:
+    return GUEST if channel_type in OPEN_CHANNELS else ""
+
+
 @dataclass(frozen=True)
 class Access:
     """What one inbound message is treated as."""
@@ -276,15 +287,23 @@ def _load_policies() -> Dict[str, Dict[str, Any]]:
             for iid, row in store.all_channel_access().items()}
 
 
-def _policy(instance_id: str) -> Dict[str, Any]:
+def _policy(instance_id: str, channel_type: str = "") -> Dict[str, Any]:
     global _policies
     with _policies_lock:
         if _policies is None:
             _policies = _load_policies()
         found = _policies.get(instance_id)
     if found is None:
-        return {"others": "", "guest": normalize_guest({})}
+        return {"others": default_others(channel_type), "guest": normalize_guest({})}
     return {"others": found["others"], "guest": dict(found["guest"])}
+
+
+def _has_policy(instance_id: str) -> bool:
+    global _policies
+    with _policies_lock:
+        if _policies is None:
+            _policies = _load_policies()
+        return instance_id in _policies
 
 
 def _set_policy(instance_id: str, others: str, guest: Dict[str, Any]) -> None:
@@ -304,8 +323,8 @@ def _closed_on_failure(context) -> Optional[Access]:
                 or context.get("is_scheduled_task"):
             return None
         with _policies_lock:
-            known = (_policies or {}).get(instance_id) or {}
-        if not known.get("others"):
+            known = (_policies or {}).get(instance_id)
+        if not (known["others"] if known else default_others(channel_type)):
             return None
         return Access(role=BLOCKED, channel_type=channel_type, instance_id=instance_id)
     except Exception:
@@ -333,7 +352,7 @@ def _resolve(context, channel=None) -> Optional[Access]:
         if answer is not None:
             return replace(base, role=ADMIN, reply=answer)
 
-    policy = _policy(instance_id)
+    policy = _policy(instance_id, channel_type)
     contact = store.get_contact(instance_id, sender) if sender else None
     if contact and contact.get("role") == ADMIN:
         access = replace(base, role=ADMIN)
@@ -343,7 +362,55 @@ def _resolve(context, channel=None) -> Optional[Access]:
         access = replace(base, role=BLOCKED)
     else:
         access = base
+    if access.role != ADMIN and not is_group:
+        # The owner messaging an unclaimed bot gets a fresh code in the terminal.
+        warn_if_unclaimed(channel_type, instance_id)
     return _plugin_rewrite(access, name, msg)
+
+
+def is_unclaimed(channel_type: str, instance_id: str) -> bool:
+    """An open channel nobody has been made the admin of yet."""
+    return channel_type in OPEN_CHANNELS and not store.contacts_with_role(instance_id or channel_type, ADMIN)
+
+
+def warn_if_unclaimed(channel_type: str, instance_id: str) -> None:
+    """Warn about an unclaimed open channel and print a claim code to the
+    terminal, unless one is still open. Printed, not logged, like any secret."""
+    instance_id = instance_id or channel_type
+    if not is_unclaimed(channel_type, instance_id):
+        return
+    with _claims_lock:
+        claim = _claims.get(instance_id)
+        if claim and not claim["claimed_by"] and time.time() < claim["expires"]:
+            return
+    code = new_claim(instance_id)["code"]
+    others = _policy(instance_id, channel_type)["others"]
+    zh_mode, en_mode = {
+        GUEST: ("所有成员均以访客权限使用", "everyone uses it as a guest"),
+        BLOCKED: ("机器人暂不回复任何消息", "the bot answers no one for now"),
+    }.get(others, ("所有人都可以使用完整的 Agent", "everyone gets the full Agent"))
+    logger.warning(i18n.t(
+        f"[Contacts] {instance_id} 未绑定管理员，{zh_mode}。在私聊中把终端打印的认领码发给机器人即可成为管理员"
+        f"（{CLAIM_TTL // 60} 分钟内有效，过期后私聊机器人会重新打印），也可以在控制台通道的访问权限中绑定。",
+        f"[Contacts] {instance_id} has no admin yet, so {en_mode}. Send the bot the claim code printed in the "
+        f"terminal in a private chat to become its admin (valid for {CLAIM_TTL // 60} minutes; messaging the bot "
+        f"afterwards prints a new one), or bind one on the channel's Access tab in the console."))
+    try:
+        print(i18n.t(f"[Contacts] {instance_id} 认领码：/claim {code}",
+                     f"[Contacts] Claim code for {instance_id}: /claim {code}"), flush=True)
+    except Exception:
+        pass
+
+
+def setup_open_channel(channel_type: str, instance_id: str) -> bool:
+    """An open channel just connected from the console answers only its
+    admins, unless access was already set. Whether it still needs an admin."""
+    instance_id = instance_id or channel_type
+    if channel_type not in OPEN_CHANNELS:
+        return False
+    if not _has_policy(instance_id):
+        _set_policy(instance_id, BLOCKED, normalize_guest({}))
+    return is_unclaimed(channel_type, instance_id)
 
 
 def _plugin_rewrite(access: Access, sender_name: str, msg: Any) -> Access:
@@ -532,9 +599,9 @@ def contact_view(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def channel_view(instance_id: str, channel=None) -> Dict[str, Any]:
+def channel_view(instance_id: str, channel=None, channel_type: str = "") -> Dict[str, Any]:
     """Everything the console shows for one channel's access settings."""
-    policy = _policy(instance_id)
+    policy = _policy(instance_id, channel_type)
     people = [contact_view(r) for r in store.list_contacts(instance_id, limit=200) if r["kind"] == "user"]
     admins = [contact_view(r) for r in store.contacts_with_role(instance_id, ADMIN)]
     return {
@@ -543,7 +610,16 @@ def channel_view(instance_id: str, channel=None) -> Dict[str, Any]:
         "admins": admins,
         "contacts": [p for p in people if p["role"] != ADMIN],
         "suggested": None if admins else suggested_admin(instance_id, channel),
+        "unclaimed": channel_type in OPEN_CHANNELS and not admins,
     }
+
+
+def access_summary(channel_type: str, instance_id: str) -> Dict[str, Any]:
+    """What a channel card shows: what everyone else gets, and whether an
+    open channel still has nobody as its admin."""
+    instance_id = instance_id or channel_type
+    return {"access_others": _policy(instance_id, channel_type)["others"],
+            "access_unclaimed": is_unclaimed(channel_type, instance_id)}
 
 
 def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[str, Any]]:
@@ -636,13 +712,14 @@ def set_admin(channel_type: str, instance_id: str, external_id: str, admin: bool
     store.set_contact_role(channel_type, instance_id, external_id, ADMIN if admin else "", name=str(name or "").strip())
 
 
-def set_others(instance_id: str, others: str, guest: Optional[Dict[str, Any]] = None) -> None:
+def set_others(instance_id: str, others: str, guest: Optional[Dict[str, Any]] = None,
+               channel_type: str = "") -> None:
     """Set what everyone else gets. ``guest`` replaces the GUEST settings;
     None keeps the current ones, which survive switching to another mode."""
     others = str(others or "")
     if others not in OTHERS_MODES:
         raise ValueError(f"unknown mode: {others}")
-    current = _policy(instance_id)
+    current = _policy(instance_id, channel_type)
     # Restricting an open channel with no admin would lock the owner out too.
     if others and not current["others"] and not store.contacts_with_role(instance_id, ADMIN):
         raise ValueError(i18n.t("请先添加管理员", "Add an admin first"))

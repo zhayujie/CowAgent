@@ -3,6 +3,7 @@
 
 import json
 import sqlite3
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -172,7 +173,15 @@ def test_summary_waits_until_the_counts_move(store):
     from channel.web.api import tasks as api
 
     tag = _call(api.TaskSummaryHandler, "GET")["etag"]
-    with patch.object(api.time, "sleep", side_effect=lambda _s: store.create_task("new", "p")):
+    # time.sleep is process-wide: other threads must keep sleeping, not add tasks.
+    caller, real_sleep = threading.get_ident(), time.sleep
+
+    def sleep(seconds):
+        if threading.get_ident() != caller:
+            return real_sleep(seconds)
+        store.create_task("new", "p")
+
+    with patch.object(api.time, "sleep", side_effect=sleep):
         moved = _call(api.TaskSummaryHandler, "GET", params={"wait": "5", "etag": tag})
     assert moved["etag"] != tag
     assert moved["counts"][st.QUEUED] == 1

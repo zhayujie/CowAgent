@@ -160,6 +160,63 @@ def test_the_task_list_tells_a_stopped_reply_from_an_open_approval(store):
 
 # --- stopping a task ----------------------------------------------------------
 
+@pytest.mark.parametrize("stop_before_launch", [True, False], ids=["claimed", "dispatched"])
+def test_stopped_task_never_starts_agent_work(store, stop_before_launch):
+    from bridge.agent_bridge import AgentBridge
+
+    task = _running(store)
+    active = runner.TaskRunner()
+    bridge = SimpleNamespace(agent_registry=SimpleNamespace(default_agent_id="main"),
+                             _cancel_key=AgentBridge._cancel_key)
+    with patch.object(runner, "get_runner", return_value=active), \
+            patch.object(runner, "_get_bridge", return_value=bridge), \
+            patch.object(runner, "_run_agent", return_value=_reply()) as run_agent, \
+            patch.object(threading.Thread, "start", autospec=True) as start:
+        if stop_before_launch:
+            assert runner.cancel_task(task["id"])
+        active._launch(task)
+        if not stop_before_launch:
+            assert runner.cancel_task(task["id"])
+            assert store.get_task(task["id"])["status"] == st.STOPPING
+        start.call_args.args[0].run()
+
+    run_agent.assert_not_called()
+    assert store.get_task(task["id"])["status"] == st.CANCELLED
+    assert not active.is_active(task["id"])
+
+
+def test_stop_during_agent_setup_reaches_the_bridge_cancel_event(store, monkeypatch):
+    from agent.protocol.cancel import CancelTokenRegistry
+    from bridge.agent_bridge import AgentBridge
+
+    task = _running(store, agent_id="research")
+    active = runner.TaskRunner()
+    registry = CancelTokenRegistry()
+    monkeypatch.setattr("agent.protocol.cancel._registry", registry)
+    session_key = AgentBridge._cancel_key("research", task["session_id"], "main")
+    observed = []
+
+    def agent_reply(prompt, context, on_event):
+        key = AgentBridge._cancel_key("research", context["request_id"], "main")
+        stopped = runner.cancel_task(task["id"])
+        # The bridge registers the request after preparing the turn.
+        event = registry.register(key, session_id=session_key)
+        observed.append((key, stopped, event.is_set(), registry.has_active(session_key)))
+        return _reply(cancelled=event.is_set())
+
+    bridge = SimpleNamespace(agent_registry=SimpleNamespace(default_agent_id="main"),
+                             _cancel_key=AgentBridge._cancel_key, agent_reply=agent_reply)
+    with patch.object(runner, "get_runner", return_value=active), \
+            patch.object(runner, "_get_bridge", return_value=bridge), \
+            patch("agent.task.origin.serving_web_channel", return_value=None), \
+            patch.object(threading.Thread, "start", threading.Thread.run):
+        active._launch(task)
+    (key, stopped, signalled, session_registered), = observed
+    assert stopped and signalled and session_registered
+    assert store.get_task(task["id"])["status"] == st.CANCELLED
+    assert registry.get_event(key) is None and not registry.has_active(session_key)
+
+
 def test_a_run_in_flight_is_stopping_until_it_ends(store):
     task = _running(store)
     active = MagicMock()
@@ -182,9 +239,14 @@ def test_a_run_in_flight_is_stopping_until_it_ends(store):
 
 
 def test_a_run_that_crashes_while_stopping_still_ends_cancelled(store):
-    task = _running(store, status=st.STOPPING)
-    with patch("agent.task.runner._run_agent", side_effect=RuntimeError("boom")):
-        runner.TaskRunner()._run(store.get_task(task["id"]), "a1", "tok")
+    task = _running(store)
+
+    def stop_then_fail(*args):
+        store.update_task(task["id"], status=st.STOPPING)
+        raise RuntimeError("boom")
+
+    with patch("agent.task.runner._run_agent", side_effect=stop_then_fail):
+        runner.TaskRunner()._run(task, "a1", "tok")
     assert store.get_task(task["id"])["status"] == st.CANCELLED
 
 

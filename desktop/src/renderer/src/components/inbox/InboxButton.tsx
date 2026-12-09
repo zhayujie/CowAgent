@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Inbox } from 'lucide-react'
 import { t } from '../../i18n'
 import { useTaskStore } from '../../store/taskStore'
+import { useAssetsStore } from '../../store/assetsStore'
 import InboxPanel from './InboxPanel'
 
 interface InboxButtonProps {
@@ -35,6 +36,15 @@ const InboxButton: React.FC<InboxButtonProps> = ({ buttonClass }) => {
   useEffect(() => {
     if (!enabled) setOpen(false)
   }, [enabled])
+
+  // Asked to open from elsewhere, e.g. the data sync card's pending conflicts.
+  const inboxRequest = useAssetsStore((s) => s.inboxRequest)
+  const seenRequest = useRef(inboxRequest)
+  useEffect(() => {
+    if (inboxRequest === seenRequest.current) return
+    seenRequest.current = inboxRequest
+    setOpen(true)
+  }, [inboxRequest])
 
   // The panel is portaled to <body> so no titlebar or themed panel can clip or
   // cover it; keep it pinned under the button.

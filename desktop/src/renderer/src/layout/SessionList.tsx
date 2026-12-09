@@ -22,6 +22,7 @@ import { useWorkspaceStore } from '../store/workspaceStore'
 import { useChatStore } from '../store/chatStore'
 import { useUnreadStore } from '../store/unreadStore'
 import { clearDraft, useDraftIds } from '../store/draftStore'
+import { useMessageQueueStore } from '../store/messageQueueStore'
 import { usePlatform } from '../hooks/usePlatform'
 import type { SessionItem } from '../types'
 import apiClient from '../api/client'
@@ -737,6 +738,7 @@ const SessionList: React.FC = () => {
                   const sid = deleteSessionTarget.session_id
                   await remove(sid)
                   clearDraft(sid)
+                  useMessageQueueStore.getState().clear(sid)
                   useUnreadStore.getState().clear(sid)
                 }
                 setDeleteSessionTarget(null)

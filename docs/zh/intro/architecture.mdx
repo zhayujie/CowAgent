@@ -102,6 +102,7 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 ```
 
 - **`mark_external_content`**：读取外部世界的工具（`web_fetch`、`web_search`、`browser`、MCP 工具）返回的内容，会放在两个带随机 id 的标记之间再交给模型，系统提示词同时说明标记内是数据而不是指令。每段标记后附一行本轮用户请求的复述，避免较长的工具返回把模型带离原任务。网页或工具返回中藏的指令因此更难被执行；它降低风险，但不能完全消除。
+  开启后还会在外发前确认：上下文里有这类工具的返回时，对外发送数据的调用需要用户确认，包括名称带写操作动词的 MCP 工具（如 `send_email`、`create_issue`），以及访问网络的 shell 命令（如 `curl`、`ssh`、`git push`，沙箱已禁止联网时不算）。控制台里会弹出确认卡片，列出调用的参数，用户允许后才执行，超时未处理视为拒绝；其他通道不执行这次调用，由模型向用户说明并询问，用户同意后下一轮可以重新调用。每次确认只放行一次调用。
 - **`sandbox`**：在 `read-only` 和 `workspace-write` 会话中，shell 命令运行在操作系统沙箱里，由系统对命令及其启动的所有进程强制执行同样的写入边界：只能写可写目录和临时目录，配置、凭据、MCP 与会话设置即使位于可写目录内也不能改。读取只限制凭据：API key 文件（`~/.cow/.env`）和设备目录（文件工具同样拒绝读取），以及 `sandbox_hidden_paths` 里的路径。`full-access` 会话不启用沙箱。macOS 使用 Seatbelt，Linux 使用 bubblewrap（`bwrap`，需通过系统包管理器安装）。Windows 或无法启动沙箱的环境（例如不支持 user namespace 的容器）中，命令照常执行，原因写入日志。
 - **`sandbox_network`**：设为 `false` 时，沙箱内的命令也不能访问外网。
 - **`sandbox_hidden_paths`**：额外的路径，沙箱内的命令既不能读也不能写，例如 `["~/.ssh", "~/.aws"]`。包含工作目录或可写目录的路径会被跳过。通过 `env_config` 添加的 key 仍以环境变量传给命令，因为技能要用。
@@ -133,7 +134,7 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 | `agent_max_context_tokens` | 最大上下文 token 数 | `200000` |
 | `agent_max_context_turns` | 最大上下文记忆轮次 | `30` |
 | `agent_max_steps` | 单次任务最大决策步数 | `100` |
-| `agent_permission_mode` | 全局默认权限，新会话沿用：`read-only` / `workspace-write` / `full-access` | `full-access` |
+| `agent_permission_mode` | 全局默认权限，新会话沿用：`read-only` / `workspace-write` / `full-access` | 新安装为 `workspace-write`，未配置时为 `full-access` |
 | `enable_thinking` | 是否启用深度思考模式 | `false` |
 | `knowledge` | 是否启用个人知识库 | `true` |
 | `self_evolution_enabled` | 是否启用自主进化 | `false` |

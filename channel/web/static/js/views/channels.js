@@ -187,6 +187,12 @@ function _channelAccessSummary(ch) {
     return t('channel_access_sum_all');
 }
 
+const _UNCLAIMED_NOTES = {
+    '': 'channels_unclaimed_note_all',
+    blocked: 'channels_unclaimed_note_admins',
+    guest: 'channels_unclaimed_note_guest',
+};
+
 function channelRowHtml(ch) {
     const iid = _attr(ch.iid);
     const waiting = _weixinWaiting(ch);
@@ -219,6 +225,9 @@ function channelRowHtml(ch) {
         </div>${waiting ? `<div class="intg-note">
             <span>${escapeHtml(t('channels_weixin_note'))}</span>
             <button type="button" data-act="weixin-login" data-id="${iid}">${escapeHtml(t('channels_weixin_login'))}</button>
+        </div>` : ch.access_unclaimed ? `<div class="intg-note">
+            <span>${escapeHtml(t(_UNCLAIMED_NOTES[ch.access_others || ''] || _UNCLAIMED_NOTES['']))}</span>
+            <button type="button" data-act="bind-admin" data-id="${iid}">${escapeHtml(t('channels_unclaimed_action'))}</button>
         </div>` : ''}`;
 }
 
@@ -257,6 +266,7 @@ const _SHARE_ROW_ACTIONS = ['confirm', 'reset-link', 'enable', 'disable', 'delet
 
 function _integrationAction(act, id, e) {
     if (act === 'weixin-login') return openChannelDetail(id, 'conn');
+    if (act === 'bind-admin') return openChannelDetail(id, 'access');
     if (act === 'settings') return setChannelsTab('settings');
     if (act === 'console-password') return goToConsolePassword();
     if (act === 'share-menu') return toggleShareMenu(e, id);
@@ -397,18 +407,26 @@ function submitAddChannel() {
     .then(r => r.json())
     .then(data => {
         if (data.status !== 'success') throw new Error(data.message || t('channels_connect_error'));
-        onChannelConnected(chName, 0);
+        onChannelConnected(chName, 0, data);
     })
     .catch(e => { restore(); _wsToast(e.message || t('channels_connect_error')); });
 }
 
 // A connect finished, from the add dialog or a re-scan in the detail dialog.
 // `delay` leaves a scan's success mark on screen for a moment.
-function onChannelConnected(chName, delay) {
+// A bot that answers only its admins opens straight on adding the first one.
+function onChannelConnected(chName, delay, res) {
     setTimeout(() => {
         const ch = channelsData.find(c => c.name === chName);
         closeAddIntegration();
-        if (_chDetail) closeChannelDetail(); else loadChannelsView();
+        if (res && res.needs_admin) {
+            const iid = res.instance_id || chName;
+            loadChannelsView().then(() => {
+                if (!_findChannelRow(iid)) return;
+                openChannelDetail(iid, 'access');
+                openChannelAdminDialog('new');
+            });
+        } else if (_chDetail) closeChannelDetail(); else loadChannelsView();
         if (ch) _wsToast(t('channels_connected_toast').replace('{name}', channelLabel(ch)));
     }, delay || 0);
 }
@@ -775,7 +793,9 @@ function openChannelAdminDialog(needed) {
             if (c) _addChannelAdmin(c.id, c.name || '');
         });
     }
-    document.getElementById('channel-admin-need').classList.toggle('hidden', !needed);
+    const need = document.getElementById('channel-admin-need');
+    need.textContent = t(needed === 'new' ? 'channel_access_new_bot' : 'channel_access_need_admin');
+    need.classList.toggle('hidden', !needed);
 
     const data = _chAccess.data || {};
     const suggested = data.suggested;

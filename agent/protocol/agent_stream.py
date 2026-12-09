@@ -511,6 +511,10 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # Set when the run fails because the model could not be reached or was
+        # overloaded rather than because of what was sent: the run stays in the
+        # history so a follow-up can carry it on.
+        self.failed_transiently = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success) tuples
@@ -521,6 +525,10 @@ class AgentStreamExecutor:
         # Absolute paths already reported as artifacts, so a write-then-edit
         # sequence on the same file only surfaces one card in the UI.
         self._emitted_artifacts = set()
+
+        # Outbound calls the previous turn held for the user's answer; each may
+        # run once in this turn (see agent.security.outbound).
+        self._outbound_grants = set()
 
         # Provider usage summed over every model call of this run; StepWriter
         # stamps it on the stored answer.
@@ -1189,6 +1197,11 @@ class AgentStreamExecutor:
         self.messages.append(self.run_user_message)
         self._run_images = None
         self._run_images_disabled = False
+        try:
+            from agent.security import outbound
+            self._outbound_grants = outbound.take_refused(self.agent)
+        except Exception as e:
+            logger.warning(f"[Outbound] Could not read held calls: {e}")
 
         # Trim context ONCE before the agent loop starts, not during tool steps.
         # This ensures tool_use/tool_result chains created during the current run
@@ -2360,6 +2373,8 @@ class AgentStreamExecutor:
                     _exhausted=spent,
                 )
 
+            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
+
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link
             # reads as "that one model is broken" when in fact each one was
@@ -2714,6 +2729,18 @@ class AgentStreamExecutor:
             self._emit_event("tool_execution_end", {"tool_call_id": tool_id, "tool_name": tool_name, **result})
             return result
 
+        held = self._outbound_hold(tool_name, arguments)
+        if held:
+            result = {"status": "error", "result": held, "execution_time": 0}
+            self._emit_event("tool_execution_start", {
+                "tool_call_id": tool_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+            })
+            self._emit_event("tool_execution_end", {"tool_call_id": tool_id, "tool_name": tool_name, **result})
+            # Not a tool failure, for the same reason as a permission refusal.
+            return result
+
         # Check for consecutive failures (retry protection)
         should_stop, stop_reason, is_critical, repetition_block = self._check_consecutive_failures(tool_name, arguments)
         if should_stop:
@@ -2884,6 +2911,62 @@ class AgentStreamExecutor:
         except Exception as e:
             logger.warning(f"[Permission] Check skipped for {tool_name}: {e}")
             return None
+
+    def _outbound_hold(self, tool_name: str, arguments: Dict) -> Optional[str]:
+        """Why this call did not run, when it sends data out after the
+        conversation read external content and the user did not allow it;
+        None when it may run. See agent.security.outbound.
+
+        Never raises: a broken check lets the call through as before.
+        """
+        try:
+            from agent.security import outbound
+
+            if not outbound.enabled():
+                return None
+            tool = (self.tools or {}).get(tool_name)
+            bash_tool = (self.tools or {}).get("bash")
+            shell = getattr(bash_tool, "windows_shell", None) if getattr(bash_tool, "_IS_WIN", False) else None
+            if not outbound.sends_out(tool, tool_name, arguments, agent=self.agent, shell=shell):
+                return None
+            if not outbound.read_external(self.messages, self.tools):
+                return None
+            if tool_name in self._outbound_grants:
+                self._outbound_grants.discard(tool_name)
+                return None
+            if not self._can_show_confirm_card():
+                outbound.remember_refused(self.agent, tool_name)
+                logger.info(f"🔐 Outbound call {tool_name} held for the user's confirmation")
+                return outbound.ASK_MESSAGE
+
+            confirm_id = outbound.open_request()
+            self._emit_event("tool_confirm_request", {
+                "confirm_id": confirm_id,
+                "tool_name": tool_name,
+                "summary": redact_secrets(outbound.summary(tool_name, arguments)),
+            })
+            allowed = outbound.wait(confirm_id, self.cancel_event)
+            self._emit_event("tool_confirm_resolved", {"confirm_id": confirm_id, "allowed": allowed is True})
+            logger.info(f"🔐 Outbound call {tool_name} {'allowed' if allowed else 'not allowed'} by the user")
+            if allowed:
+                return None
+            return outbound.DECLINED_MESSAGE if allowed is False else outbound.UNANSWERED_MESSAGE
+        except Exception as e:
+            logger.warning(f"[Outbound] Check skipped for {tool_name}: {e}")
+            return None
+
+    def _can_show_confirm_card(self) -> bool:
+        """A person is watching this run in a client that renders confirm cards."""
+        context = getattr(self.agent, "_current_context", None)
+        if context is None or not self.on_event:
+            return False
+        try:
+            if not context.get("tool_confirm"):
+                return False
+            return not (context.get("is_task") or context.get("is_scheduled_task")
+                        or context.get("is_delegated_task"))
+        except Exception:
+            return False
 
     def _build_tool_not_found_message(self, tool_name: str) -> str:
         """Build a helpful error message when a tool is not found.

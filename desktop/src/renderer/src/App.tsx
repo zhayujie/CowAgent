@@ -23,6 +23,8 @@ import { initUpdateListener } from './store/updateStore'
 import { useOnboardingStore } from './store/onboardingStore'
 import OnboardingWizard from './components/OnboardingWizard'
 import AddInstanceDialog from './components/instances/AddInstanceDialog'
+import AssetsHistoryDialog from './components/assets/AssetsHistoryDialog'
+import AssetsConflictDialog from './components/assets/AssetsConflictDialog'
 import RemoteProblem, { type RemoteProblemReason } from './components/instances/RemoteProblem'
 import { checkRemote, useInstanceStore } from './store/instanceStore'
 import apiClient from './api/client'
@@ -352,6 +354,8 @@ const App: React.FC = () => {
       <Lightbox />
       <ConfirmDialog />
       <AddInstanceDialog />
+      <AssetsHistoryDialog />
+      <AssetsConflictDialog />
       <MenuEditor />
       <NavRail onLangChange={handleLangChange} />
 

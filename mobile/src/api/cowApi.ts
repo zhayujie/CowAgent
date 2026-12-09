@@ -1,4 +1,12 @@
 import {getLang} from '../i18n';
+import type {
+  AssetCompare,
+  AssetFileDiff,
+  AssetsSync,
+  AssetVersion,
+  AssetVersionDetail,
+  SyncAction,
+} from '../protocol/assets';
 import type {ServerInfo} from '../protocol/envelope';
 import type {
   HistoryPage,
@@ -15,8 +23,10 @@ import type {
   BoardTasksPage,
   CapabilityKey,
   CatalogModel,
+  ChannelAccess,
   ChannelsResponse,
   ConfigUpdates,
+  Contact,
   ContextUsage,
   DeviceInstance,
   DeviceList,
@@ -26,6 +36,8 @@ import type {
   GlobalConfig,
   GuestShare,
   GuestShareConfig,
+  GuestShareRecord,
+  GuestShareSession,
   GuestSharesOverview,
   InboxPage,
   IntegrationsState,
@@ -72,7 +84,7 @@ import type {
 import {HTTP_TIMEOUT_MS} from '../config/defaults';
 import {appendFile, type PickedFile} from '../media/types';
 import {omit} from '../utils/object';
-import {ApiError, http, normalizeBaseUrl} from './http';
+import {ApiError, http, normalizeBaseUrl, type HttpClient} from './http';
 import {deviceInfo} from './pairing';
 import {openEventStream, type EventStreamHandle} from './sse';
 
@@ -548,6 +560,14 @@ export async function setGuestSharePassword(slug: string, password: string) {
   return http.request<{share: GuestShare}>(`${shareSlug(slug)}/password`, {body: {password}});
 }
 
+export async function getGuestShareLogs(slug: string) {
+  return http.request<{sessions?: GuestShareSession[]}>(`${shareSlug(slug)}/logs`);
+}
+
+export async function getGuestShareLog(slug: string, sessionId: string) {
+  return http.request<{records?: GuestShareRecord[]}>(`${shareSlug(slug)}/logs/${encodeURIComponent(sessionId)}`);
+}
+
 export async function getExternalApi() {
   return http.request<ExternalApiState>('/api/external_api');
 }
@@ -960,6 +980,70 @@ export async function getChannels() {
   return http.request<ChannelsResponse>(`/api/channels?lang=${getLang()}`);
 }
 
+export async function listContacts(source = '', search = '') {
+  return http.request<{
+    status: string;
+    contacts?: Contact[];
+    sources?: string[];
+    profiles?: {slug: string; name: string}[];
+    message?: string;
+  }>('/api/channels', {body: {action: 'contacts_list', source, query: search}});
+}
+
+/** `instanceId` empty means the channel's only bot. Personal channels reject these. */
+function channelAccessCall<T>(action: string, channel: string, instanceId: string, extra: Record<string, unknown> = {}) {
+  return http.request<T>('/api/channels', {body: {action, channel, instance_id: instanceId, ...extra}});
+}
+
+export async function getChannelAccess(channel: string, instanceId: string) {
+  return channelAccessCall<ChannelAccess>('access_get', channel, instanceId);
+}
+
+/** `guest` replaces the guest settings; leaving it out keeps them. */
+export async function setChannelOthers(
+  channel: string,
+  instanceId: string,
+  others: ChannelAccess['others'],
+  guest?: ChannelAccess['guest'],
+) {
+  return channelAccessCall<ChannelAccess>('access_set_others', channel, instanceId, guest ? {others, guest} : {others});
+}
+
+export async function setChannelAdmin(channel: string, instanceId: string, id: string, admin: boolean, name = '') {
+  return channelAccessCall<ChannelAccess>('access_set_admin', channel, instanceId, {id, admin, name});
+}
+
+/** A one-time code; whoever sends `/claim <code>` to the bot privately becomes an admin. */
+export async function startChannelClaim(channel: string, instanceId: string) {
+  return channelAccessCall<{code: string; expires_in: number}>('access_claim', channel, instanceId);
+}
+
+export async function getChannelClaim(channel: string, instanceId: string) {
+  return channelAccessCall<{pending: boolean; claimed_by: {id: string; name?: string} | null}>(
+    'access_claim_status',
+    channel,
+    instanceId,
+  );
+}
+
+/** An empty name or avatar clears that override. */
+export async function setContactAlias(
+  contact: Pick<Contact, 'instance_id' | 'id' | 'kind'>,
+  name: string,
+  avatar: string,
+) {
+  return http.request<{status: string; contact?: Contact; message?: string}>('/api/channels', {
+    body: {
+      action: 'contacts_set_alias',
+      instance_id: contact.instance_id,
+      id: contact.id,
+      kind: contact.kind,
+      name,
+      avatar,
+    },
+  });
+}
+
 export type ChannelAction = 'save' | 'connect' | 'disconnect';
 
 /**
@@ -976,7 +1060,10 @@ export async function channelAction(
   if (instanceId !== undefined) {
     body.instance_id = instanceId;
   }
-  return http.request<{status: string; instance_id?: string; downloading?: boolean}>('/api/channels', {body});
+  return http.request<{status: string; instance_id?: string; downloading?: boolean; needs_admin?: boolean}>(
+    '/api/channels',
+    {body},
+  );
 }
 
 export async function renameChannelInstance(channel: string, instanceId: string, name: string) {
@@ -1044,6 +1131,58 @@ export async function getPairing(id: string) {
   return http.request<{state: 'pending' | 'paired' | 'expired'; device?: PairedDevice}>(
     `/api/pairing/${encodeURIComponent(id)}`,
   );
+}
+
+// Asset sync and change history. Refusals come back as ApiError('server') whose
+// body carries `reason` (and `paths` for a revert blocked by later changes).
+
+export async function getAssetsStatus() {
+  return http.request<{sync: AssetsSync}>('/api/assets/status');
+}
+
+export async function assetsSync(body: SyncAction, client: HttpClient = http) {
+  // Joining tries every address in the link, each with its own probe and pairing wait.
+  const timeoutMs = body.action === 'join' ? 90_000 : 30_000;
+  return client.request<{sync?: AssetsSync}>('/api/assets/sync', {body, timeoutMs});
+}
+
+/** Newest first; with `path`, only the versions that changed that file. */
+export async function getAssetsLog(limit: number, offset = 0, path = '') {
+  return http.request<{versions: AssetVersion[]; more?: boolean}>(
+    `/api/assets/log?${query({limit, offset, path: path || undefined})}`,
+  );
+}
+
+/** A version and the files it changed, without their diffs: one file's diff is fetched when opened. */
+export async function getAssetsVersion(id: string) {
+  return http.request<{version: AssetVersionDetail}>(`/api/assets/versions/${encodeURIComponent(id)}?diffs=0`);
+}
+
+export async function getAssetsFileDiff(id: string, path: string): Promise<AssetFileDiff> {
+  const res = await http.request<{file?: AssetFileDiff; version?: AssetVersionDetail}>(
+    `/api/assets/versions/${encodeURIComponent(id)}?${query({path})}`,
+  );
+  // A server from before per-file diffs answers with the whole version.
+  const file = res.file ?? res.version?.files.find(f => f.path === path);
+  if (!file || !Array.isArray(file.lines)) {
+    throw new ApiError('invalid_response', 'No diff for this file');
+  }
+  return file as AssetFileDiff;
+}
+
+export async function revertAssetsVersion(id: string) {
+  return http.request<{version?: string}>(`/api/assets/versions/${encodeURIComponent(id)}`, {
+    body: {action: 'revert'},
+  });
+}
+
+/** Puts `path` back as it was in `version`. */
+export async function restoreAsset(path: string, version: string) {
+  return http.request<{version?: string}>('/api/assets/restore', {body: {path, version}});
+}
+
+export async function compareAsset(path: string, blob: string) {
+  return http.request<{compare: AssetCompare}>(`/api/assets/compare?${query({path, blob})}`);
 }
 
 /** Absolute URL for a server-relative path such as an artifact preview. */

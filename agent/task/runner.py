@@ -134,8 +134,21 @@ class TaskRunner:
             self._active[task["id"]] = cancel_key
             if task.get("source") == st.SOURCE_SCHEDULE:
                 self._scheduled.add(task["id"])
+
+        def run():
+            from agent.protocol import get_cancel_registry
+
+            registry = get_cancel_registry()
+            session_id = task.get("session_id") or st.task_session_id(task["id"])
+            session_key = agent_bridge._cancel_key(agent_id, session_id, default_id)
+            registry.register(cancel_key, session_id=session_key)
+            try:
+                self._run(task, agent_id, token)
+            finally:
+                registry.unregister(cancel_key)
+
         threading.Thread(
-            target=self._run, args=(task, agent_id, token), daemon=True,
+            target=run, daemon=True,
             name=f"task-{task['id']}",
         ).start()
 
@@ -143,6 +156,11 @@ class TaskRunner:
         task_id = task["id"]
         store = st.get_task_store()
         try:
+            # Stops before registration are already in the store. Later stops
+            # set the same event the bridge will get when it registers this run.
+            current = store.get_task(task_id)
+            if current is None or current["status"] != st.RUNNING:
+                return
             task["pending_input"], task["pending_display"] = store.take_pending_input(task_id)
             prompt = _build_prompt(task)
             logger.info(f"[Task] #{task_id} running (round {task.get('run_count')})")

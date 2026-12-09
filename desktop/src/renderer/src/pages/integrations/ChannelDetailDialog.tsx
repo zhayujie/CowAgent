@@ -22,11 +22,12 @@ const ChannelDetailDialog: React.FC<{
   // only multi-instance types have.
   projectEditable: boolean
   tab?: DetailTab
+  claim?: boolean
   onClose: () => void
   // Refresh the list behind the dialog without closing it.
   onReload: () => void
   onNotice: (text: string) => void
-}> = ({ channel, multiAgent, projectEditable, tab: initialTab, onClose, onReload, onNotice }) => {
+}> = ({ channel, multiAgent, projectEditable, tab: initialTab, claim, onClose, onReload, onNotice }) => {
   const team = multiAgent && !!channel.instance_id
   const tabs = [
     { value: 'conn' as const, label: t('channel_detail_conn') },
@@ -91,7 +92,7 @@ const ChannelDetailDialog: React.FC<{
             onSaved={onReload}
           />
         )}
-        {shown === 'access' && <ChannelAccess channel={channel} onNotice={onNotice} />}
+        {shown === 'access' && <ChannelAccess channel={channel} claim={claim} onNotice={onNotice} />}
         {shown === 'agent' && (
           // Leaves room for the agent picker's menu inside the scrolling body.
           <div className={`space-y-6 ${team ? 'min-h-[21rem]' : ''}`}>

@@ -4,14 +4,11 @@ import {
   ArrowRight,
   ArrowRightLeft,
   Clock,
-  Globe,
   HelpCircle,
   Info,
   Laptop,
   Loader2,
   LogOut,
-  Monitor,
-  MonitorSmartphone,
   Pencil,
   Plus,
   QrCode,
@@ -33,6 +30,9 @@ import apiClient, {
 import { instanceHost, type Instance } from '../../api/instances'
 import { askConfirm } from '../../store/confirmStore'
 import { guardDocEditors } from '../../store/docEditorStore'
+import { useAssetsStore } from '../../store/assetsStore'
+import SyncCard from '../../components/assets/SyncCard'
+import { PlatformIcon } from '../../components/assets/parts'
 import { useInstanceStore, type InstanceStatus } from '../../store/instanceStore'
 import { StatusDot } from '../../components/instances/InstanceSwitcher'
 import { failureText } from '../../components/instances/failure'
@@ -90,13 +90,6 @@ const CardTitle: React.FC<{ text: string; tip: string }> = ({ text, tip }) => (
     <HelpTip text={tip} />
   </span>
 )
-
-function DeviceIcon({ platform, size = 15 }: { platform: string; size?: number }) {
-  if (platform === 'desktop') return <Monitor size={size} />
-  if (platform === 'web') return <Globe size={size} />
-  if (['ios', 'android', 'harmony'].includes(platform)) return <Smartphone size={size} />
-  return <MonitorSmartphone size={size} />
-}
 
 const Chip: React.FC<{ tone?: 'accent' | 'online' | 'plain'; children: React.ReactNode }> = ({
   tone = 'plain',
@@ -212,6 +205,7 @@ const DevicesTab: React.FC<{
   const [lan, setLan] = useState<string[]>([])
   const [pairing, setPairing] = useState<Pairing | null>(null)
   const [pairBusy, setPairBusy] = useState(false)
+  const assetsSupported = useAssetsStore((s) => s.supported)
   // `self`, `out:<id>` or `in:<id>`: the one name being edited.
   const [renaming, setRenaming] = useState('')
   const [toast, setToast] = useState<{ text: string; shown: boolean } | null>(null)
@@ -363,6 +357,7 @@ const DevicesTab: React.FC<{
           setPairing(null)
           notice(tf('devices_paired', { name: data.device?.name || '' }))
           void loadDevices()
+          void useAssetsStore.getState().load()
         } else if (data.state === 'expired') {
           setPairing({ ...cur, expired: true })
         }
@@ -477,6 +472,15 @@ const DevicesTab: React.FC<{
           </Btn>
         )}
       </div>
+
+      {assetsSupported && (
+        <SyncCard
+          selfName={name}
+          remote={!!instance}
+          notice={notice}
+          onDevicesChanged={() => void loadDevices()}
+        />
+      )}
 
       {/* Devices this computer connects to */}
       <Card
@@ -716,7 +720,7 @@ const DevicesTab: React.FC<{
                     }`}
                   >
                     <div className="relative w-9 h-9 rounded-lg bg-surface-2 text-content-secondary flex items-center justify-center flex-shrink-0">
-                      <DeviceIcon platform={d.platform} />
+                      <PlatformIcon platform={d.platform} />
                       {d.online && <StatusDot status="online" className="absolute -right-0.5 -bottom-0.5" />}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -727,6 +731,12 @@ const DevicesTab: React.FC<{
                           <span className="text-sm font-medium text-content truncate">{d.name}</span>
                         )}
                         {isCurrent && <Chip tone="accent">{t('devices_this')}</Chip>}
+                        {d.scope === 'sync' && (
+                          <Chip>
+                            <RotateCw size={9} />
+                            {t('devices_sync_only')}
+                          </Chip>
+                        )}
                       </div>
                       <div className="mt-0.5 text-xs text-content-tertiary truncate">
                         {joinMeta([

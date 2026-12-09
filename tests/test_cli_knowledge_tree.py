@@ -62,6 +62,7 @@ def invoke(tmp_path, documents, cycle=False, root_link=False, junction_boundary=
     if junction_boundary:
         (tmp_path / 'non-symbolic-link-boundary').touch()
     env = {
+        **{key: value for key, value in os.environ.items() if key.upper() in ('SYSTEMROOT','SYSTEMDRIVE','WINDIR','TEMP','TMP','COMSPEC','PATHEXT')},
         'PATH': os.environ.get('PATH', ''),
         'HOME': str(home), 'USERPROFILE': str(home), 'COW_DATA_DIR': str(data),
         'PYTHONPATH': os.pathsep.join([str(REPO), *sys.path]),

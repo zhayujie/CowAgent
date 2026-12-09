@@ -9,16 +9,20 @@ import {
   faCircleStop,
   faCircleXmark,
   faClock,
+  faCodeCompare,
   faDesktop,
   faForward,
   faHand,
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
+import {useNavigation} from '@react-navigation/native';
+import type {StackNavigationProp} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {ScrollView as GestureScrollView} from 'react-native-gesture-handler';
 import {getTaskInstances, getTaskRecipients} from '../api/cowApi';
 import {tr, trf} from '../i18n';
+import type {RootStackParamList} from '../navigation/types';
 import type {BoardStatus, CalendarStatus, TaskApproval, TaskInstance, TaskRecipient} from '../protocol/resources';
 import {describeConnectError} from '../store/serverStore';
 import {useTaskInboxStore} from '../store/taskInboxStore';
@@ -182,6 +186,8 @@ export function ApprovalReply({
   const t = useTheme();
   const styles = useStyles();
   const decide = useTaskInboxStore(s => s.decide);
+  const navigation = useNavigation<StackNavigationProp<RootStackParamList>>();
+  const conflict = approval.kind === 'asset_conflict';
   const [busy, setBusy] = useState<Busy>(null);
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState('');
@@ -206,7 +212,8 @@ export function ApprovalReply({
     }
   };
   const reject = () => (note.trim() ? answer('reject', note).catch(() => undefined) : setRejecting(true));
-  const rejectButton = (
+  // A conflict takes no note, and rejecting it would only keep the version in place.
+  const rejectButton = conflict ? null : (
     <SmallButton
       label={tr('approval_reject')}
       busy={busy === 'reject'}
@@ -219,17 +226,30 @@ export function ApprovalReply({
 
   return (
     <>
-      <TextInput
-        value={note}
-        onChangeText={setNote}
-        placeholder={compact ? tr('approval_note_short') : approval.note_hint || tr('approval_note_placeholder')}
-        placeholderTextColor={t.t4}
-        multiline={!compact}
-        maxLength={1000}
-        editable={busy === null}
-        returnKeyType={compact ? 'done' : undefined}
-        style={[styles.note, compact && styles.noteCompact]}
-      />
+      {!conflict && (
+        <TextInput
+          value={note}
+          onChangeText={setNote}
+          placeholder={compact ? tr('approval_note_short') : approval.note_hint || tr('approval_note_placeholder')}
+          placeholderTextColor={t.t4}
+          multiline={!compact}
+          maxLength={1000}
+          editable={busy === null}
+          returnKeyType={compact ? 'done' : undefined}
+          style={[styles.note, compact && styles.noteCompact]}
+        />
+      )}
+      {conflict && (
+        <View style={styles.approvalDiff}>
+          <SmallButton
+            label={tr('assets_conflict_view')}
+            icon={faCodeCompare}
+            disabled={busy !== null}
+            block
+            onPress={() => navigation.navigate('AssetsConflict', {approvalId: approval.id})}
+          />
+        </View>
+      )}
       {compact && !allOptions ? (
         <View style={styles.approvalActionsCompact}>
           {rejectButton}
@@ -613,6 +633,7 @@ const useStyles = makeStyles(t => ({
   },
   approvalActionsCompact: {flexDirection: 'row', gap: 10, marginTop: 10},
   approvalActionsStacked: {gap: 8, marginTop: 10},
+  approvalDiff: {marginTop: 10},
   btn: {
     flexDirection: 'row',
     alignItems: 'center',

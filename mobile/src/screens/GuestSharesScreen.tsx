@@ -4,6 +4,8 @@ import {
   faCircleCheck,
   faCirclePause,
   faCirclePlay,
+  faClockRotateLeft,
+  faCode,
   faCopy,
   faEllipsis,
   faPen,
@@ -16,7 +18,6 @@ import React, {useCallback, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {deleteGuestShare, getGuestShares, getIntegrations, guestShareAction, setGuestSharesEnabled} from '../api/cowApi';
-import {ApiError} from '../api/http';
 import {InfoRow, Section} from '../components/forms';
 import {Icon} from '../components/Icon';
 import {ChoiceSheet, ConfirmSheet, MONO, Notice, Toggle, type Choice} from '../components/settings';
@@ -31,34 +32,65 @@ import {activeServer, describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {copyText} from '../utils/clipboard';
-import {SHARE_DEFAULT_COLOR, shareChips, shareConfig, shareFailure, shareUrl, STATUS_LABEL} from '../utils/guestShares';
+import {describeShareError, SHARE_DEFAULT_COLOR, shareChips, shareConfig, shareUrl, STATUS_LABEL} from '../utils/guestShares';
 import {integrationBase} from '../utils/integrations';
 
 type Props = StackScreenProps<RootStackParamList, 'GuestShares'>;
 
-type MenuKey = 'edit' | 'copy' | 'open' | 'reset-link' | 'disable' | 'enable' | 'delete';
-type Risky = 'reset-link' | 'disable' | 'delete';
+export type ShareMenuKey =
+  | 'edit'
+  | 'copy'
+  | 'open'
+  | 'embed'
+  | 'logs'
+  | 'reset-link'
+  | 'disable'
+  | 'enable'
+  | 'delete';
+export type ShareRisky = 'reset-link' | 'disable' | 'delete';
 
-export function describeShareError(e: unknown): string {
-  if (e instanceof ApiError && (e.kind === 'http' || e.kind === 'server')) {
-    return shareFailure(typeof e.body?.reason === 'string' ? e.body.reason : undefined, e.message);
-  }
-  return describeConnectError(e);
-}
-
-const CONFIRMS: Record<Risky, {title: MessageKey; label: MessageKey; message: MessageKey}> = {
+export const SHARE_CONFIRMS: Record<ShareRisky, {title: MessageKey; label: MessageKey; message: MessageKey}> = {
   'reset-link': {title: 'share_reset_link', label: 'share_reset', message: 'share_reset_link_confirm'},
   disable: {title: 'share_disable', label: 'share_disable', message: 'share_disable_confirm'},
   delete: {title: 'common_delete', label: 'common_delete', message: 'share_delete_confirm'},
 };
 
-const DONE: Record<string, MessageKey> = {
+export const SHARE_DONE: Record<'confirm' | 'enable' | ShareRisky, MessageKey> = {
   confirm: 'share_done_confirm',
   'reset-link': 'share_done_reset_link',
   disable: 'share_done_disable',
   enable: 'share_done_enable',
   delete: 'common_deleted',
 };
+
+/** The actions on one guest page; link actions only once it has a link. */
+export function shareMenuOptions(share: GuestShare, url: string): Choice<ShareMenuKey>[] {
+  return [
+    {key: 'edit', label: tr('common_edit'), icon: faPen},
+    ...(url
+      ? [
+          {key: 'copy' as const, label: tr('share_copy_link'), icon: faCopy},
+          {key: 'open' as const, label: tr('share_open_browser'), icon: faArrowUpRightFromSquare},
+          {key: 'embed' as const, label: tr('share_embed'), icon: faCode},
+        ]
+      : []),
+    {key: 'logs', label: tr('share_logs'), icon: faClockRotateLeft},
+    ...(url
+      ? [
+          {
+            key: 'reset-link' as const,
+            label: tr('share_reset_link'),
+            desc: tr('share_reset_link_desc'),
+            icon: faArrowRotateRight,
+          },
+        ]
+      : []),
+    share.disabled
+      ? {key: 'enable' as const, label: tr('share_enable'), icon: faCirclePlay}
+      : {key: 'disable' as const, label: tr('share_disable'), desc: tr('share_disable_desc'), icon: faCirclePause},
+    {key: 'delete', label: tr('common_delete'), icon: faTrashCan},
+  ];
+}
 
 export function GuestSharesScreen({navigation}: Props) {
   const t = useTheme();
@@ -69,7 +101,7 @@ export function GuestSharesScreen({navigation}: Props) {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [menu, setMenu] = useState<GuestShare | null>(null);
-  const [confirm, setConfirm] = useState<{share: GuestShare; action: Risky} | null>(null);
+  const [confirm, setConfirm] = useState<{share: GuestShare; action: ShareRisky} | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -120,7 +152,7 @@ export function GuestSharesScreen({navigation}: Props) {
     }
   };
 
-  const run = async (share: GuestShare, action: 'confirm' | 'enable' | Risky) => {
+  const run = async (share: GuestShare, action: 'confirm' | 'enable' | ShareRisky) => {
     try {
       if (action === 'delete') {
         await deleteGuestShare(share.slug);
@@ -129,7 +161,7 @@ export function GuestSharesScreen({navigation}: Props) {
         replace((await guestShareAction(share.slug, action)).share);
       }
       setConfirm(null);
-      showToast(tr(DONE[action]));
+      showToast(tr(SHARE_DONE[action]));
     } catch (e) {
       showToast(describeShareError(e));
     }
@@ -145,30 +177,7 @@ export function GuestSharesScreen({navigation}: Props) {
 
   const edit = (share: GuestShare, focus?: 'password') => navigation.navigate('GuestShareEdit', {slug: share.slug, focus});
 
-  const menuOptions = (share: GuestShare): Choice<MenuKey>[] => {
-    const url = shareUrl(share, base);
-    return [
-      {key: 'edit', label: tr('common_edit'), icon: faPen},
-      ...(url
-        ? [
-            {key: 'copy' as const, label: tr('share_copy_link'), icon: faCopy},
-            {key: 'open' as const, label: tr('share_open_browser'), icon: faArrowUpRightFromSquare},
-            {
-              key: 'reset-link' as const,
-              label: tr('share_reset_link'),
-              desc: tr('share_reset_link_desc'),
-              icon: faArrowRotateRight,
-            },
-          ]
-        : []),
-      share.disabled
-        ? {key: 'enable' as const, label: tr('share_enable'), icon: faCirclePlay}
-        : {key: 'disable' as const, label: tr('share_disable'), desc: tr('share_disable_desc'), icon: faCirclePause},
-      {key: 'delete', label: tr('common_delete'), icon: faTrashCan},
-    ];
-  };
-
-  const onMenu = (key: MenuKey) => {
+  const onMenu = (key: ShareMenuKey) => {
     const share = menu;
     setMenu(null);
     if (!share) {
@@ -181,6 +190,10 @@ export function GuestSharesScreen({navigation}: Props) {
       copy(url);
     } else if (key === 'open') {
       open(url);
+    } else if (key === 'embed') {
+      navigation.navigate('GuestShareEmbed', {slug: share.slug});
+    } else if (key === 'logs') {
+      navigation.navigate('GuestShareLogs', {slug: share.slug, name: share.name});
     } else if (key === 'enable') {
       run(share, 'enable');
     } else {
@@ -244,28 +257,41 @@ export function GuestSharesScreen({navigation}: Props) {
       <ChoiceSheet
         visible={!!menu}
         title={menu?.name || menu?.slug || ''}
-        options={menu ? menuOptions(menu) : []}
+        options={menu ? shareMenuOptions(menu, shareUrl(menu, base)) : []}
         onSelect={onMenu}
         onClose={() => setMenu(null)}
       />
-      <ConfirmSheet
-        visible={!!confirm}
-        title={
-          confirm
-            ? trf('share_confirm_title', {
-                action: tr(CONFIRMS[confirm.action].title),
-                name: confirm.share.name || confirm.share.slug,
-              })
-            : ''
-        }
-        message={confirm ? trf(CONFIRMS[confirm.action].message, {name: confirm.share.name || confirm.share.slug}) : ''}
-        confirmLabel={confirm ? tr(CONFIRMS[confirm.action].label) : ''}
-        danger
+      <ShareConfirmSheet
+        confirm={confirm}
         onConfirm={() => (confirm ? run(confirm.share, confirm.action) : undefined)}
         onClose={() => setConfirm(null)}
       />
       <ToastHost bottom={insets.bottom + 28} />
     </View>
+  );
+}
+
+export function ShareConfirmSheet({
+  confirm,
+  onConfirm,
+  onClose,
+}: {
+  confirm: {share: GuestShare; action: ShareRisky} | null;
+  onConfirm: () => Promise<void> | void;
+  onClose: () => void;
+}) {
+  const name = confirm ? confirm.share.name || confirm.share.slug : '';
+  const copy = confirm ? SHARE_CONFIRMS[confirm.action] : null;
+  return (
+    <ConfirmSheet
+      visible={!!confirm}
+      title={copy ? trf('share_confirm_title', {action: tr(copy.title), name}) : ''}
+      message={copy ? trf(copy.message, {name}) : ''}
+      confirmLabel={copy ? tr(copy.label) : ''}
+      danger
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   );
 }
 

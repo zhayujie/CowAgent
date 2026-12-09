@@ -238,8 +238,10 @@ def _discover_models(provider_id: str, api_key: str, api_base: str) -> List[Dict
             "x-api-key": api_key,
             "anthropic-version": "2023-06-01",
         }
+        # Both list APIs paginate (20 rows here, 50 on Gemini by default).
+        params = {"limit": 1000}
     elif provider_id == "gemini":
-        params = {"key": api_key}
+        params = {"key": api_key, "pageSize": 1000}
     elif api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 

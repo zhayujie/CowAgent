@@ -23,6 +23,15 @@ import type {
   TaskTargetRef,
 } from '../taskTypes'
 import type {
+  AssetCompare,
+  AssetFileDiff,
+  AssetsResult,
+  AssetsSync,
+  AssetVersion,
+  AssetVersionDetail,
+  SyncAction,
+} from '../assetsTypes'
+import type {
   ConfigData,
   ChannelInfo,
   ChannelAccessView,
@@ -72,6 +81,7 @@ import type {
   RosterSnapshot,
   MenuDoc,
   ArtifactListItem,
+  BrowserSettings,
 } from '../types'
 import { getLang, t } from '../i18n'
 
@@ -118,6 +128,9 @@ export interface PairedDevice {
   via?: 'pairing' | 'password'
   /** The web page it calls from, for a browser console on another address. */
   origin?: string
+  /** `sync`: another CowAgent that joined this one's asset sync and may do nothing else. */
+  scope?: '' | 'sync'
+  instance_id?: string
   last_ip?: string
   online?: boolean
 }
@@ -1058,6 +1071,62 @@ class ApiClient {
     return this.request(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 
+  // ---------------------------------------------------------
+  // Asset sync and change history
+  // ---------------------------------------------------------
+
+  // Assets belong to the device, not an Agent: an explicit empty agent_id
+  // keeps the active Agent off these requests.
+
+  async getAssetsStatus(): Promise<AssetsResult & { sync?: AssetsSync }> {
+    return this.request('/api/assets/status?agent_id=')
+  }
+
+  async assetsSync(body: SyncAction): Promise<AssetsResult & { sync?: AssetsSync }> {
+    return this.request('/api/assets/sync', { method: 'POST', body: JSON.stringify({ agent_id: '', ...body }) })
+  }
+
+  /** Newest first; with `path`, only the versions that changed that file. */
+  async getAssetsLog(limit: number, offset = 0, path = ''): Promise<AssetsResult & { versions?: AssetVersion[]; more?: boolean }> {
+    const qs = new URLSearchParams({ agent_id: '', limit: String(limit), offset: String(offset) })
+    if (path) qs.set('path', path)
+    return this.request(`/api/assets/log?${qs.toString()}`)
+  }
+
+  /** A version and the files it changed, without their diffs: one file's diff is fetched when opened. */
+  async getAssetsVersion(id: string): Promise<AssetsResult & { version?: AssetVersionDetail }> {
+    return this.request(`/api/assets/versions/${encodeURIComponent(id)}?agent_id=&diffs=0`)
+  }
+
+  async getAssetsFileDiff(id: string, path: string): Promise<AssetFileDiff> {
+    const qs = new URLSearchParams({ agent_id: '', path })
+    const data: AssetsResult & { file?: AssetFileDiff; version?: AssetVersionDetail } = await this.request(
+      `/api/assets/versions/${encodeURIComponent(id)}?${qs.toString()}`,
+    )
+    if (data.status !== 'success') throw new Error(data.message || 'request failed')
+    // A server from before per-file diffs answers with the whole version.
+    const file = data.file ?? data.version?.files.find((f) => f.path === path)
+    if (!file || !Array.isArray(file.lines)) throw new Error('No diff for this file')
+    return file as AssetFileDiff
+  }
+
+  async revertAssetsVersion(id: string): Promise<AssetsResult & { version?: string }> {
+    return this.request(`/api/assets/versions/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: JSON.stringify({ agent_id: '', action: 'revert' }),
+    })
+  }
+
+  /** Puts `path` back as it was in `version`. */
+  async restoreAsset(path: string, version: string): Promise<AssetsResult & { version?: string }> {
+    return this.request('/api/assets/restore', { method: 'POST', body: JSON.stringify({ agent_id: '', path, version }) })
+  }
+
+  async compareAsset(path: string, blob: string): Promise<AssetsResult & { compare?: AssetCompare }> {
+    const qs = new URLSearchParams({ agent_id: '', path, blob })
+    return this.request(`/api/assets/compare?${qs.toString()}`)
+  }
+
   /** Guest pages belong to the instance, not an Agent, and their errors carry a reason code. */
   private async shareRequest<T>(path: string, method = 'GET', body?: unknown | FormData): Promise<T> {
     const isForm = body instanceof FormData
@@ -1367,6 +1436,15 @@ class ApiClient {
   async getTools(): Promise<ToolInfo[]> {
     const data = await this.request<{ status: string; tools: ToolInfo[] }>('/api/tools')
     return data.tools
+  }
+
+  async getBrowserSettings(): Promise<BrowserSettings> {
+    return this.request('/api/tools/browser/settings')
+  }
+
+  /** `null` clears a value back to the deployment default. */
+  async saveBrowserSettings(updates: { max_tabs: number | null; idle_timeout: number | null }): Promise<BrowserSettings> {
+    return this.request('/api/tools/browser/settings', { method: 'POST', body: JSON.stringify(updates) })
   }
 
   // The global Skills page stays global (no agent scope), matching the web

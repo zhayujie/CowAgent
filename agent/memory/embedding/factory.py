@@ -187,7 +187,8 @@ def _init_explicit_provider(provider_key: str):
     api_key = _resolve_api_key(provider_key)
     api_base = _resolve_api_base(provider_key, meta["default_base_url"])
 
-    if not api_key:
+    # Custom endpoints may need no auth (e.g. Ollama, LM Studio).
+    if not api_key and not provider_key.startswith("custom:"):
         logger.error(
             f"[EmbeddingFactory] embedding_provider='{provider_key}' is set but its "
             f"API key is missing. Memory will run in keyword-only mode."

@@ -22,9 +22,16 @@ const NOTE_INLINE =
  * daily allowance set here. Admins only matter once access is restricted, so
  * their list shows only then.
  */
-const ChannelAccess: React.FC<{ channel: ChannelRow; onNotice: (text: string) => void }> = ({ channel, onNotice }) => {
+const ChannelAccess: React.FC<{
+  channel: ChannelRow
+  // Open on adding the first admin, as for a bot just connected.
+  claim?: boolean
+  onNotice: (text: string) => void
+}> = ({ channel, claim = false, onNotice }) => {
   const [data, setData] = useState<ChannelAccessView | null>(null)
-  const [adminDialog, setAdminDialog] = useState<{ needed: boolean } | null>(null)
+  const [adminDialog, setAdminDialog] = useState<{ note?: string } | null>(
+    claim ? { note: 'channel_access_new_bot' } : null
+  )
   const [daily, setDaily] = useState('')
   // The mode to apply once the first admin is added.
   const pendingRef = useRef<Mode | null>(null)
@@ -78,7 +85,7 @@ const ChannelAccess: React.FC<{ channel: ChannelRow; onNotice: (text: string) =>
     // Restricting with no admin would lock everyone out, the owner included.
     if (mode && !data.admins.length) {
       pendingRef.current = mode
-      setAdminDialog({ needed: true })
+      setAdminDialog({ note: 'channel_access_need_admin' })
       return
     }
     applyOthers(mode)
@@ -221,7 +228,7 @@ const ChannelAccess: React.FC<{ channel: ChannelRow; onNotice: (text: string) =>
             </SectionTitle>
             <button
               type="button"
-              onClick={() => setAdminDialog({ needed: false })}
+              onClick={() => setAdminDialog({})}
               className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:text-accent-hover cursor-pointer"
             >
               <Plus size={13} />
@@ -254,7 +261,7 @@ const ChannelAccess: React.FC<{ channel: ChannelRow; onNotice: (text: string) =>
 
       {adminDialog && (
         <AdminDialog
-          needed={adminDialog.needed}
+          note={adminDialog.note}
           data={data}
           call={call}
           onAdded={onAdminAdded}
@@ -274,13 +281,13 @@ const ChannelAccess: React.FC<{ channel: ChannelRow; onNotice: (text: string) =>
  * account is theirs; someone who already messaged it can also be picked.
  */
 const AdminDialog: React.FC<{
-  needed: boolean
+  note?: string
   data: ChannelAccessView
   call: Call
   onAdded: (name: string, data: ChannelAccessView) => void
   onNotice: (text: string) => void
   onClose: () => void
-}> = ({ needed, data, call, onAdded, onNotice, onClose }) => {
+}> = ({ note, data, call, onAdded, onNotice, onClose }) => {
   const [code, setCode] = useState('')
   const [claim, setClaim] = useState<{ state: 'loading' | 'waiting' | 'expired' | 'error'; text?: string }>({ state: 'loading' })
   const [round, setRound] = useState(0)
@@ -334,7 +341,7 @@ const AdminDialog: React.FC<{
 
   return (
     <Modal open elevated title={t('channel_admin_title')} onClose={onClose}>
-      {needed && <p className={NOTE_INLINE}>{t('channel_access_need_admin')}</p>}
+      {note && <p className={NOTE_INLINE}>{t(note)}</p>}
       <div>
         <SectionTitle>{t('channel_admin_way_code')}</SectionTitle>
         <p className="text-sm text-content-secondary">{t('channel_admin_code_tip')}</p>
