@@ -267,6 +267,9 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             
             logger.info(f"[CHATGPT] Calling vision API with model: {model}")
             
+            # Reasoning models reject max_tokens on /v1/chat/completions
+            token_key = "max_completion_tokens" if self._is_gpt5_reasoning_model(model) else "max_tokens"
+
             # Call OpenAI-compatible API via HTTP
             if self._use_responses_for_plain_calls():
                 response = self._responses_as_chat_completion(
@@ -282,7 +285,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                     api_base=api_base or None,
                     model=model,
                     messages=messages,
-                    max_tokens=1000,
+                    **{token_key: 1000},
                 )
 
             content = response["choices"][0]["message"]["content"]
