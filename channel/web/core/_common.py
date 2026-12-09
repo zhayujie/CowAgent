@@ -34,6 +34,7 @@ import web
 from bridge.context import ContextType
 from channel.chat_message import ChatMessage
 from common.channel_registry import get_channel_manager
+from common.deployment import is_app_bundled
 from common.log import logger
 from common.utils import constant_time_equals
 from config import conf, get_data_root, get_device_dir, read_config_template
@@ -126,7 +127,11 @@ def _read_config_file_for_write() -> dict:
     if os.path.exists(config_path):
         with open(config_path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
-    return read_config_template()
+    seed = read_config_template()
+    if seed and not is_app_bundled():
+        # Same as load_config: a deployment that ran without config.json keeps full-access.
+        seed["agent_permission_mode"] = "full-access"
+    return seed
 
 
 @contextlib.contextmanager

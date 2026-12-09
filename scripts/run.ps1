@@ -749,6 +749,8 @@ function New-ConfigFile {
         agent_max_context_tokens  = 200000
         agent_max_context_turns   = 30
         agent_max_steps           = 100
+        # New installs write only inside the workspace (matches run.sh).
+        agent_permission_mode     = "workspace-write"
         # New installs opt into self-evolution (matches run.sh).
         self_evolution_enabled    = $true
     }
