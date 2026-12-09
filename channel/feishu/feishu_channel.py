@@ -319,14 +319,6 @@ class FeiShuChanel(ChatChannel):
         conf()["group_name_white_list"] = ["ALL_GROUP"]
         conf()["single_chat_prefix"] = [""]
 
-        # 验证配置
-        if self.feishu_event_mode == 'websocket':
-            try:
-                _ensure_lark_imported()
-            except ImportError as e:
-                logger.error(f"[FeiShu] websocket mode requires lark_oapi: {e}")
-                raise Exception("lark_oapi not installed / could not be installed")
-
     def startup(self):
         # Recorded here, at the very top, rather than once the connection is up:
         # cold start plus the long-connection handshake can take a minute or two,
@@ -353,6 +345,19 @@ class FeiShuChanel(ChatChannel):
                 self.feishu_app_secret = self.cfg('feishu_app_secret')
             else:
                 err = "[FeiShu] feishu_app_id 与 feishu_app_secret 缺失，无法启动通道"
+                logger.error(err)
+                self.report_startup_error(err)
+                return
+
+        # Imported here, on this channel's own thread, not in __init__: channels
+        # are constructed one after another on the main thread before any of
+        # them starts, so a slow cold import there kept the web console from
+        # binding and tripped the desktop startup watchdog.
+        if self.feishu_event_mode == 'websocket':
+            try:
+                _ensure_lark_imported()
+            except ImportError as e:
+                err = f"[FeiShu] websocket mode requires lark_oapi: {e}"
                 logger.error(err)
                 self.report_startup_error(err)
                 return
