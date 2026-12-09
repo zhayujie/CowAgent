@@ -248,6 +248,15 @@ class BaseTool:
         # Only tools in post-process stage will be automatically executed
         return self.stage == ToolStage.POST_PROCESS
 
+    def run_end(self, final_response: str, cancelled: bool) -> None:
+        """
+        Called once the agent's turn is over, whether or not this tool was used,
+        so a tool can wind down what it left running for the user to see.
+
+        By default, this method does nothing.
+        """
+        pass
+
     def close(self):
         """
         Close any resources used by the tool.
