@@ -2,10 +2,9 @@
 // way any site embeds one. Chinese pages get the Chinese assistant, every
 // other page the English one. `?chat=open` opens the window on arrival.
 (function () {
-  var HOST = 'https://ask.cowagent.ai';
   var SHARES = {
-    zh: { token: 'uyc00EYyjB3eym5_uhGdixkF', title: 'CowAgent 开源助手' },
-    en: { token: 'c2CAAU0eKg5U-W-mOY6JAF8u', title: 'CowAgent Assistant' }
+    zh: { host: 'https://ask.cowagent.cn', token: 'uyc00EYyjB3eym5_uhGdixkF', title: 'CowAgent 开源助手' },
+    en: { host: 'https://zkre42cvs3xs-chat.cowagent.page', token: 'uvDAQQmjmg8w7o3Lq_J6MrK4', title: 'CowAgent Assistant' }
   };
   var current = '';
 
@@ -20,8 +19,8 @@
     current = lang;
     var share = SHARES[lang];
     var script = document.createElement('script');
-    script.src = HOST + '/assets/guest/embed.js';
-    script.setAttribute('data-share-url', HOST + '/share/' + share.token);
+    script.src = share.host + '/assets/guest/embed.js';
+    script.setAttribute('data-share-url', share.host + '/share/' + share.token);
     script.setAttribute('data-title', share.title);
     if (open) script.setAttribute('data-open', 'true');
     document.body.appendChild(script);
