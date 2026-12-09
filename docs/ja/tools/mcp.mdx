@@ -51,9 +51,10 @@ MCP コミュニティ標準に完全準拠しており、Claude Desktop / Curso
 | `env` | 任意 | サブプロセスの環境変数。API Key などに利用 |
 | `url` | SSE / Streamable HTTP | リモートエンドポイントの URL（`command` と二者択一） |
 | `type` | リモート | リモートトランスポート種別：`sse` または `streamable-http`（既定は `sse`） |
-| `headers` | 任意 | リモートリクエストの追加 HTTP ヘッダ（`Authorization` など）。Streamable HTTP のみ |
+| `headers` | 任意 | リモートリクエストの追加 HTTP ヘッダ（`Authorization` など）。SSE と Streamable HTTP の両方で利用可能 |
 | `scope` | 任意 | OAuth スコープ。OAuth 認可が必要なリモート server のみ使用（任意） |
 | `disabled` | 任意 | `true` のとき該当サーバーをスキップ。一時的に無効化したいときに便利 |
+| `timeout` | 任意 | サーバーごとのリクエストタイムアウト（正の整数、秒単位、既定は `120`） |
 
 ### 完全な例
 
