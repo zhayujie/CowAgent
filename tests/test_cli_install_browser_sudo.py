@@ -10,9 +10,13 @@ root and sudo is actually present.
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from cli.commands import install
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="sudo and apt-get are POSIX-only")
 
 
 def test_root_does_not_prefix_sudo(monkeypatch):
