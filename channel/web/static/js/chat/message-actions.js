@@ -26,6 +26,7 @@ function sendVoiceMessage(text, audioUrl) {
         session_id: sessionId,
         message: text,
         stream: true,
+        tool_confirm: true,
         timestamp: timestamp.toISOString(),
         is_voice: true,
         lang: currentLang,

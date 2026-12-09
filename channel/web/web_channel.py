@@ -29,7 +29,7 @@ from channel.web.api.channels import (  # noqa: F401
     ChannelsHandler, FeishuRegisterHandler, WeixinQrHandler,
 )
 from channel.web.api.chat import (  # noqa: F401
-    CancelHandler, MessageHandler, PollHandler, StreamHandler,
+    CancelHandler, MessageHandler, PollHandler, StreamHandler, ToolConfirmHandler,
 )
 from channel.web.api.config import ConfigHandler, ExternalApiHandler  # noqa: F401
 from channel.web.api.bash_settings import BashSettingsHandler  # noqa: F401
@@ -175,6 +175,7 @@ URLS = (
     '/poll', 'PollHandler',
     '/stream', 'StreamHandler',
     '/cancel', 'CancelHandler',
+    '/api/tool_confirm', 'ToolConfirmHandler',
     '/v1/chat/completions', 'OpenAIChatCompletionsHandler',
     '/v1/models', 'OpenAIModelsHandler',
     '/config', 'ConfigHandler',

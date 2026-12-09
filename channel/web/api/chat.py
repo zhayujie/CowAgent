@@ -5,6 +5,8 @@ the SSE state; these routes hand a request to it and stream back what it
 produces.
 """
 
+import json
+
 import web
 
 from channel.web.core._common import _require_auth
@@ -37,6 +39,26 @@ class CancelHandler:
     def POST(self):
         _require_auth()
         return WebChannel().cancel_request()
+
+
+class ToolConfirmHandler:
+    """The user's answer on a confirm card: {"confirm_id": "...", "allow": bool}."""
+
+    def POST(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            data = json.loads(web.data() or b"{}")
+        except (TypeError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        from agent.security import outbound
+
+        settled = outbound.decide(str(data.get("confirm_id") or ""), data.get("allow") is True)
+        if not settled:
+            return json.dumps({"status": "error", "message": "confirmation not found or already answered"})
+        return json.dumps({"status": "success"})
 
 
 class StreamHandler:

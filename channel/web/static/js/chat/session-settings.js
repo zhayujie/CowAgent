@@ -207,6 +207,52 @@ function _appendPermissionDeniedHint(toolEl, mode) {
     toolEl.parentElement.insertBefore(hint, toolEl.nextElementSibling);
 }
 
+// A call that sends data out after the conversation read external content
+// waits here until the user allows or declines it.
+function _appendToolConfirmCard(stepsEl, item) {
+    if (!stepsEl || !item || !item.confirm_id) return;
+    if (document.querySelector(`.tool-confirm-card[data-confirm-id="${CSS.escape(item.confirm_id)}"]`)) return;
+    const card = document.createElement('div');
+    card.className = 'perm-denied-hint tool-confirm-card';
+    card.dataset.confirmId = item.confirm_id;
+    card.innerHTML = `
+        <div class="tool-confirm-row">
+            <i class="fas fa-shield-halved"></i>
+            <span class="perm-denied-text">${escapeHtml(t('tool_confirm_hint').replace('{name}', item.tool || 'tool'))}</span>
+            <span class="tool-confirm-actions">
+                <button type="button" class="tool-confirm-btn tool-confirm-decline">${escapeHtml(t('tool_confirm_decline'))}</button>
+                <button type="button" class="perm-denied-btn tool-confirm-allow">${escapeHtml(t('tool_confirm_allow'))}</button>
+            </span>
+        </div>
+        ${item.summary ? `<pre class="tool-confirm-summary">${escapeHtml(String(item.summary))}</pre>` : ''}`;
+    const answer = (allow) => {
+        card.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        fetch('/api/tool_confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirm_id: item.confirm_id, allow: allow }),
+        }).then(r => r.json()).then(data => {
+            if (!data || data.status !== 'success') _settleToolConfirmCard(item.confirm_id, false);
+        }).catch(() => {
+            card.querySelectorAll('button').forEach(b => { b.disabled = false; });
+        });
+    };
+    card.querySelector('.tool-confirm-allow').addEventListener('click', (e) => { e.stopPropagation(); answer(true); });
+    card.querySelector('.tool-confirm-decline').addEventListener('click', (e) => { e.stopPropagation(); answer(false); });
+    stepsEl.appendChild(card);
+}
+
+function _settleToolConfirmCard(confirmId, allowed) {
+    if (!confirmId) return;
+    const card = document.querySelector(`.tool-confirm-card[data-confirm-id="${CSS.escape(confirmId)}"]`);
+    if (!card) return;
+    const actions = card.querySelector('.tool-confirm-actions');
+    if (actions) {
+        actions.innerHTML = `<span class="tool-confirm-state">${escapeHtml(t(allowed ? 'tool_confirm_allowed' : 'tool_confirm_declined'))}</span>`;
+    }
+    card.classList.add('settled');
+}
+
 function toggleModelSelector(event) {
     if (event) { event.preventDefault(); event.stopPropagation(); }
     const menu = _modelMenu();
