@@ -41,7 +41,7 @@ from channel.feishu.feishu_scheduler_card import (
     handle_scheduler_action,
     tasks_for_receivers,
 )
-from common import state_dir, utils
+from common import i18n, state_dir, utils
 from common.expired_dict import ExpiredDict
 from common.log import logger
 from common.media_download import MAX_FILE_BYTES, MAX_IMAGE_BYTES, download_bytes, download_to_file
@@ -124,25 +124,29 @@ def _print_qr_to_terminal(qr_url: str):
         qr.print_ascii(out=buf, invert=True)
         qr_lines = buf.getvalue().splitlines()
     except ImportError:
-        qr_lines = ["(未安装 qrcode 包，无法渲染 ASCII 二维码：pip install qrcode)"]
+        qr_lines = [i18n.t("(未安装 qrcode 包，无法渲染 ASCII 二维码：pip install qrcode)",
+                           "(The qrcode package is not installed, so no ASCII QR code: pip install qrcode)")]
     except Exception as e:
-        qr_lines = [f"(渲染二维码失败：{e})"]
+        qr_lines = [i18n.t(f"(渲染二维码失败：{e})", f"(Failed to render the QR code: {e})")]
 
     header = "=" * 60
     banner = [
         "",
         header,
-        "  飞书一键创建应用：请使用 飞书 App 扫描下方二维码",
-        "  （二维码 10 分钟内有效，仅供一次扫描）",
+        i18n.t("  飞书一键创建应用：请使用 飞书 App 扫描下方二维码",
+               "  One-click Feishu app: scan the QR code below with the Feishu app"),
+        i18n.t("  （二维码 10 分钟内有效，仅供一次扫描）",
+               "  (valid for 10 minutes, one scan only)"),
         header,
     ]
     footer = [
-        f"  或点击链接创建: {qr_url}",
-        "  等待扫码...",
+        i18n.t(f"  或点击链接创建: {qr_url}", f"  Or create it from the link: {qr_url}"),
+        i18n.t("  等待扫码...", "  Waiting for the scan..."),
         "",
     ]
     full = banner + qr_lines + footer
-    logger.info("[FeiShu] One-click 飞书应用创建二维码（请用飞书 App 扫码）：\n" + "\n".join(full))
+    logger.info(i18n.t("[FeiShu] 飞书一键创建应用二维码（请用飞书 App 扫码）：\n",
+                       "[FeiShu] One-click Feishu app QR code (scan it with the Feishu app):\n") + "\n".join(full))
 
 
 def _persist_feishu_credentials(app_id: str, app_secret: str) -> bool:
@@ -212,14 +216,16 @@ def _register_via_qr_in_terminal() -> bool:
             installed = _pkg_version("lark-oapi")
         except Exception:
             installed = "unknown"
-        logger.error(
+        logger.error(i18n.t(
             f"[FeiShu] 当前 lark-oapi 版本 ({installed}) 不支持一键创建应用，需要 >= 1.5.5。"
-            "请执行 pip install -U 'lark-oapi>=1.5.5' 后重试，或手动在 config.json 中填入凭据。"
-        )
+            "请执行 pip install -U 'lark-oapi>=1.5.5' 后重试，或手动在 config.json 中填入凭据。",
+            f"[FeiShu] lark-oapi {installed} cannot create the app in one click; it needs >= 1.5.5. "
+            "Run pip install -U 'lark-oapi>=1.5.5' and retry, or fill in the credentials in config.json."
+        ))
         return False
 
-    logger.info("[FeiShu] 检测到尚未配置 feishu_app_id / feishu_app_secret，"
-                "正在向飞书申请一键创建应用...")
+    logger.info(i18n.t("[FeiShu] 检测到尚未配置 feishu_app_id / feishu_app_secret，正在向飞书申请一键创建应用...",
+                       "[FeiShu] feishu_app_id / feishu_app_secret are not set; requesting a one-click app from Feishu..."))
 
     def _on_qr(info):
         url = info.get("url", "")
@@ -242,28 +248,31 @@ def _register_via_qr_in_terminal() -> bool:
     except Exception as e:
         err_cls = e.__class__.__name__
         if "Expired" in err_cls:
-            logger.error("[FeiShu] 二维码已过期，请重启程序后重试。")
+            logger.error(i18n.t("[FeiShu] 二维码已过期，请重启程序后重试。", "[FeiShu] The QR code expired; restart and try again."))
         elif "Denied" in err_cls:
-            logger.error("[FeiShu] 已取消授权。")
+            logger.error(i18n.t("[FeiShu] 已取消授权。", "[FeiShu] Authorization was cancelled."))
         else:
-            logger.error(f"[FeiShu] 一键创建失败：{e}")
+            logger.error(i18n.t(f"[FeiShu] 一键创建失败：{e}", f"[FeiShu] One-click creation failed: {e}"))
         return False
 
     app_id = result.get("client_id", "")
     app_secret = result.get("client_secret", "")
     if not app_id or not app_secret:
-        logger.error("[FeiShu] 创建结果缺少 app_id/app_secret，无法继续。")
+        logger.error(i18n.t("[FeiShu] 创建结果缺少 app_id/app_secret，无法继续。",
+                            "[FeiShu] The result has no app_id/app_secret; cannot continue."))
         return False
 
     if not _persist_feishu_credentials(app_id, app_secret):
         logger.error(
-            "[FeiShu] 应用创建成功但写入 config.json 失败，请手动复制以下值到配置文件：\n"
-            f"        feishu_app_id     = {app_id}\n"
+            i18n.t("[FeiShu] 应用创建成功但写入 config.json 失败，请手动复制以下值到配置文件：\n",
+                   "[FeiShu] The app was created but config.json could not be written; copy these values into it:\n")
+            + f"        feishu_app_id     = {app_id}\n"
             f"        feishu_app_secret = {app_secret}"
         )
         return False
 
-    logger.info(f"[FeiShu] 应用创建成功，凭据已写入 config.json (app_id={app_id})。")
+    logger.info(i18n.t(f"[FeiShu] 应用创建成功，凭据已写入 config.json (app_id={app_id})。",
+                       f"[FeiShu] App created; credentials written to config.json (app_id={app_id})."))
     return True
 
 
