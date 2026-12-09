@@ -1,6 +1,5 @@
 import {faFolder, faFolderOpen, faKeyboard} from '@fortawesome/free-regular-svg-icons';
 import {
-  faArrowTurnUp,
   faArrowUp,
   faMicrochip,
   faMicrophone,
@@ -27,7 +26,7 @@ import type {AgentBadge, PermissionMode, WorkspaceHit} from '../protocol/resourc
 import type {PendingAttachment} from '../store/composerStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
-import {canSteerDraft, matchMention, matchSlash} from '../utils/composerCommands';
+import {matchMention, matchSlash} from '../utils/composerCommands';
 import {kindFromName} from '../utils/format';
 import {AgentAvatar} from './AgentAvatar';
 import {KindTile} from './ArtifactStrip';
@@ -49,9 +48,9 @@ interface Props {
   busy: boolean;
   /** Returning false keeps the typed text in the box. */
   onSend: (text: string) => boolean | void;
-  onSteer?: () => void;
-  steering: boolean;
   onStop: () => void;
+  /** While a reply runs: holds the text for after it. Returning false keeps it in the box. */
+  onQueue?: (text: string) => boolean | void;
   onVoice: (rec: Recording) => void;
   /** A voice message is still being turned into text. */
   transcribing: boolean;
@@ -93,9 +92,8 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
     placeholder,
     busy,
     onSend,
-    onSteer,
-    steering,
     onStop,
+    onQueue,
     onVoice,
     transcribing,
     attachments,
@@ -128,8 +126,10 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
   const uploading = attachments.some(a => a.status === 'uploading');
   const ready = attachments.some(a => a.status === 'done');
   const hasContent = text.trim().length > 0 || ready || uploading;
-  const steerDisabled = steering || transcribing || attachments.length > 0;
-  const canSend = (text.trim().length > 0 || ready) && !uploading && !busy && !transcribing && !steering;
+  const canSend = (text.trim().length > 0 || ready) && !uploading && !busy && !transcribing;
+  // While a reply runs, the one button queues what was written, or stops the reply when there is nothing.
+  const queueing = busy && !!onQueue && !voiceMode && hasContent;
+  const canQueue = queueing && !uploading && !transcribing;
 
   const commands = useMemo(() => matchSlash(text), [text]);
   const mention = useMemo(
@@ -202,6 +202,14 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
       return;
     }
     if (onSend(text.trim()) === false) {
+      return;
+    }
+    onChangeText('');
+    setHeight(MIN_HEIGHT);
+  };
+
+  const queue = () => {
+    if (!onQueue || onQueue(text.trim()) === false) {
       return;
     }
     onChangeText('');
@@ -345,17 +353,21 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
 
           <View style={styles.spacer} />
 
-          {onSteer && !voiceMode && canSteerDraft(text) && (
+          {queueing ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={tr('composer_steer')}
-              disabled={steerDisabled}
-              onPress={onSteer}
-              style={({pressed}) => [styles.tool, pressed && styles.toolPressed]}>
-              <Icon icon={faArrowTurnUp} size={18} color={steerDisabled ? t.t3 : t.accent} />
+              accessibilityLabel={uploading ? tr('composer_uploading_a11y') : tr('queue_add')}
+              onPress={queue}
+              disabled={!canQueue}
+              hitSlop={6}
+              style={({pressed}) => [styles.send, !canQueue && styles.sendOff, pressed && styles.pressed]}>
+              {uploading ? (
+                <ActivityIndicator size="small" color={t.t3} />
+              ) : (
+                <Icon icon={faArrowUp} size={16} color={canQueue ? t.onAccent : t.t3} />
+              )}
             </Pressable>
-          )}
-          {busy ? (
+          ) : busy ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr('composer_stop')}

@@ -23,8 +23,10 @@ import type {
   BoardTasksPage,
   CapabilityKey,
   CatalogModel,
+  ChannelAccess,
   ChannelsResponse,
   ConfigUpdates,
+  Contact,
   ContextUsage,
   DeviceInstance,
   DeviceList,
@@ -34,6 +36,8 @@ import type {
   GlobalConfig,
   GuestShare,
   GuestShareConfig,
+  GuestShareRecord,
+  GuestShareSession,
   GuestSharesOverview,
   InboxPage,
   IntegrationsState,
@@ -556,6 +560,14 @@ export async function setGuestSharePassword(slug: string, password: string) {
   return http.request<{share: GuestShare}>(`${shareSlug(slug)}/password`, {body: {password}});
 }
 
+export async function getGuestShareLogs(slug: string) {
+  return http.request<{sessions?: GuestShareSession[]}>(`${shareSlug(slug)}/logs`);
+}
+
+export async function getGuestShareLog(slug: string, sessionId: string) {
+  return http.request<{records?: GuestShareRecord[]}>(`${shareSlug(slug)}/logs/${encodeURIComponent(sessionId)}`);
+}
+
 export async function getExternalApi() {
   return http.request<ExternalApiState>('/api/external_api');
 }
@@ -966,6 +978,70 @@ export async function importKnowledge(files: PickedFile[], targetCategory: strin
 
 export async function getChannels() {
   return http.request<ChannelsResponse>(`/api/channels?lang=${getLang()}`);
+}
+
+export async function listContacts(source = '', search = '') {
+  return http.request<{
+    status: string;
+    contacts?: Contact[];
+    sources?: string[];
+    profiles?: {slug: string; name: string}[];
+    message?: string;
+  }>('/api/channels', {body: {action: 'contacts_list', source, query: search}});
+}
+
+/** `instanceId` empty means the channel's only bot. Personal channels reject these. */
+function channelAccessCall<T>(action: string, channel: string, instanceId: string, extra: Record<string, unknown> = {}) {
+  return http.request<T>('/api/channels', {body: {action, channel, instance_id: instanceId, ...extra}});
+}
+
+export async function getChannelAccess(channel: string, instanceId: string) {
+  return channelAccessCall<ChannelAccess>('access_get', channel, instanceId);
+}
+
+/** `guest` replaces the guest settings; leaving it out keeps them. */
+export async function setChannelOthers(
+  channel: string,
+  instanceId: string,
+  others: ChannelAccess['others'],
+  guest?: ChannelAccess['guest'],
+) {
+  return channelAccessCall<ChannelAccess>('access_set_others', channel, instanceId, guest ? {others, guest} : {others});
+}
+
+export async function setChannelAdmin(channel: string, instanceId: string, id: string, admin: boolean, name = '') {
+  return channelAccessCall<ChannelAccess>('access_set_admin', channel, instanceId, {id, admin, name});
+}
+
+/** A one-time code; whoever sends `/claim <code>` to the bot privately becomes an admin. */
+export async function startChannelClaim(channel: string, instanceId: string) {
+  return channelAccessCall<{code: string; expires_in: number}>('access_claim', channel, instanceId);
+}
+
+export async function getChannelClaim(channel: string, instanceId: string) {
+  return channelAccessCall<{pending: boolean; claimed_by: {id: string; name?: string} | null}>(
+    'access_claim_status',
+    channel,
+    instanceId,
+  );
+}
+
+/** An empty name or avatar clears that override. */
+export async function setContactAlias(
+  contact: Pick<Contact, 'instance_id' | 'id' | 'kind'>,
+  name: string,
+  avatar: string,
+) {
+  return http.request<{status: string; contact?: Contact; message?: string}>('/api/channels', {
+    body: {
+      action: 'contacts_set_alias',
+      instance_id: contact.instance_id,
+      id: contact.id,
+      kind: contact.kind,
+      name,
+      avatar,
+    },
+  });
 }
 
 export type ChannelAction = 'save' | 'connect' | 'disconnect';

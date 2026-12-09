@@ -220,6 +220,14 @@ def _is_message_format_error(error_str_lower: str) -> bool:
     )
 
 
+def output_limit_notice() -> str:
+    """Localized suffix for chat channels that render plain text."""
+    return "\n\n" + _t(
+        "[回复达到模型输出上限，内容不完整。]",
+        "[The reply reached the model's output limit and is incomplete.]",
+    )
+
+
 def _truncate_reasoning_for_storage(text: str) -> str:
     """Trim long reasoning to head + tail with an omission marker.
 
@@ -437,6 +445,9 @@ class AgentStreamExecutor:
     4. Repeat until no more tool calls
     """
 
+    # Set per run in __init__; the default covers executors built without it.
+    cancel_event = None
+
     def __init__(
             self,
             agent,  # Agent instance
@@ -450,6 +461,7 @@ class AgentStreamExecutor:
             cancel_event=None,
             steer_inbox=None,
             allow_empty_response: bool = False,
+            show_output_limit_notice: bool = False,
     ):
         """
         Initialize stream executor
@@ -473,6 +485,8 @@ class AgentStreamExecutor:
                 outcome and is returned as-is instead of being replaced with
                 fallback text. Set for runs with no human waiting on a reply
                 (scheduled tasks), where silence can be the intended result.
+            show_output_limit_notice: Add a notice to displayed chat replies
+                that were cut short by the model's output limit.
         """
         self.agent = agent
         self.model = model
@@ -485,6 +499,7 @@ class AgentStreamExecutor:
         self.cancel_event = cancel_event
         self.steer_inbox = steer_inbox
         self.allow_empty_response = allow_empty_response
+        self.show_output_limit_notice = show_output_limit_notice
 
         # Message history - use provided messages or create new list
         self.messages = messages if messages is not None else []
@@ -496,6 +511,10 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # Set when the run fails because the model could not be reached or was
+        # overloaded rather than because of what was sent: the run stays in the
+        # history so a follow-up can carry it on.
+        self.failed_transiently = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success) tuples
@@ -1253,6 +1272,7 @@ class AgentStreamExecutor:
         cancelled = False
         # An answer on the last allowed turn also leaves turn == max_turns.
         finished_with_answer = False
+        self.output_truncated = False
         try:
             while turn < self.max_turns:
                 # Check at the very top of every turn so a cancel arriving
@@ -1368,6 +1388,9 @@ class AgentStreamExecutor:
                             })
                             continue
                         logger.debug(f"✅ Done (no tool calls, stop_reason={stop_reason or 'none'})")
+                        self.output_truncated = stop_reason in ("length", "max_tokens") and bool(
+                            assistant_msg and assistant_msg.strip()
+                        )
                         self._emit_event("turn_end", {
                             "turn": turn,
                             "has_tool_calls": False,
@@ -1589,9 +1612,15 @@ class AgentStreamExecutor:
                 
                 # Call LLM one more time to get summary (without retry to avoid loops)
                 try:
-                    summary_response, summary_tools, _ = self._call_llm_stream(retry_on_empty=False)
+                    summary_response, summary_tools, summary_stop_reason = self._call_llm_stream(
+                        retry_on_empty=False
+                    )
                     if summary_response:
                         final_response = summary_response
+                        self.output_truncated = (
+                            not summary_tools and bool(summary_response.strip())
+                            and summary_stop_reason in ("length", "max_tokens")
+                        )
                         logger.info(f"💭 Summary: {summary_response[:150]}{'...' if len(summary_response) > 150 else ''}")
                     else:
                         # Fallback if model still doesn't respond
@@ -1616,6 +1645,11 @@ class AgentStreamExecutor:
                     # A hint injected by the last tool turn was consumed by this
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
+
+            if self.show_output_limit_notice and self.output_truncated:
+                notice = output_limit_notice()
+                final_response = final_response.rstrip() + notice
+                self._emit_event("message_update", {"delta": notice})
 
         except AgentCancelledError:
             # User-initiated stop: wind down message history cleanly so the
@@ -1646,7 +1680,11 @@ class AgentStreamExecutor:
                 # Emit before agent_end so channels can mark UI as cancelled
                 self._emit_event("agent_cancelled", {"final_response": final_response})
             logger.info(f"[Agent] 🏁 Done ({turn} turns)" + (" [cancelled]" if cancelled else ""))
-            self._emit_event("agent_end", {"final_response": final_response, "cancelled": cancelled})
+            self._emit_event("agent_end", {
+                "final_response": final_response,
+                "cancelled": cancelled,
+                "output_truncated": self.output_truncated,
+            })
             from agent import plugin
             plugin.turn_end(agent=self.agent, final_response=final_response, cancelled=cancelled)
 
@@ -2154,6 +2192,9 @@ class AgentStreamExecutor:
             raise
 
         except Exception as e:
+            # A run the user stopped winds down as cancelled rather than
+            # retrying, falling back or failing on whatever error came last.
+            self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
 
@@ -2288,7 +2329,11 @@ class AgentStreamExecutor:
                 
                 logger.warning(f"⚠️ LLM API error (attempt {retry_count + 1}/{link_retries}): {e}")
                 logger.info(f"Retrying in {wait_time}s...")
-                time.sleep(wait_time)
+                if self.cancel_event is not None:
+                    self.cancel_event.wait(wait_time)
+                else:
+                    time.sleep(wait_time)
+                self._check_cancelled()
                 return self._call_llm_stream(
                     retry_on_empty=retry_on_empty, 
                     retry_count=retry_count + 1,
@@ -2318,6 +2363,8 @@ class AgentStreamExecutor:
                     _on_fallback=True,      # one attempt, then the next link
                     _exhausted=spent,
                 )
+
+            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
 
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link

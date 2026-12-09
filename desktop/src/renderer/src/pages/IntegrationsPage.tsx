@@ -274,6 +274,11 @@ const IntegrationsPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
             {t('channels_weixin_note')}
           </IntgNote>
         )}
+        {pending !== 'scanning' && ch.access_unclaimed && (
+          <IntgNote action={{ label: t('channels_unclaimed_action'), onClick: () => setDetail({ iid: ch.iid, tab: 'access' }) }}>
+            {t('channels_unclaimed_note')}
+          </IntgNote>
+        )}
       </React.Fragment>
     )
   }

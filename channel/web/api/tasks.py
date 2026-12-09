@@ -134,6 +134,7 @@ class TasksHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
+            from agent.task import store as st
             from agent.task.store import get_task_store
 
             params = web.input(agent_id='', limit='200', status='', source='', offset='0', before='',
@@ -153,9 +154,14 @@ class TasksHandler:
             before = _parse_cursor(params.before)
             offset = 0 if before else _int_param(params.offset, 0, 0, 1_000_000)
             tasks = store.list_tasks(limit=limit, offset=offset, before=before, **filters)
+            awaiting = store.tasks_awaiting_approval(t["id"] for t in tasks if t["status"] == st.WAITING)
+            cards = [_task_card(t) for t in tasks]
+            for card in cards:
+                if card["status"] == st.WAITING:
+                    card["awaiting_approval"] = card["id"] in awaiting
             return _ok(
                 enabled=True,
-                tasks=[_task_card(t) for t in tasks],
+                tasks=cards,
                 cursor=_cursor(tasks[-1], "updated_at") if len(tasks) >= limit else None,
                 total=store.count_tasks(**filters),
                 counts=store.count_by_status(),
@@ -391,6 +397,7 @@ class TaskDetailHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
+            from agent.task import store as st
             from agent.task.store import get_task_store
 
             store = get_task_store()
@@ -403,6 +410,8 @@ class TaskDetailHandler:
             view["pending_display"] = task.get("pending_display") or ""
             view["origin"] = task.get("origin") or {}
             view["origin"].pop("context_summary", None)
+            if task["status"] == st.WAITING:
+                view["awaiting_approval"] = bool(store.tasks_awaiting_approval([task["id"]]))
             parent = store.get_task(task["parent_id"]) if task.get("parent_id") else None
             view["parent"] = _task_ref(parent) if parent else None
             view["children"] = [_task_ref(t) for t in store.list_children(task["id"])]

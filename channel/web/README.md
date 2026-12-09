@@ -325,6 +325,7 @@ auth), see `tests/test_web_console_routing.py`.
 | `chat/composer-input.js` | Drag-and-drop upload, paste, slash command menu, input key handling |
 | `chat/message-actions.js` | Voice messages, copy, editing a sent message |
 | `chat/send.js` | Send, regenerate, SSE streaming with polling fallback |
+| `chat/send-queue.js` | Waiting list above the composer: messages sent while a reply runs are held per conversation and posted one by one after it ends; paused by a stop or a failure |
 | `chat/scheduler-notify.js` | Cross-session notifications from scheduled tasks |
 | `chat/render.js` | Message DOM: user/bot bubbles, steps, voice pills, history rendering |
 | `chat/timeline.js` | Message navigator: header button listing the conversation's questions, click one to jump to it |

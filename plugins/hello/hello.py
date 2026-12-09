@@ -40,7 +40,7 @@ class Hello(Plugin):
             self.handlers[Event.ON_HANDLE_CONTEXT] = self.on_handle_context
         except Exception as e:
             logger.error(f"[Hello]初始化异常：{e}")
-            raise "[Hello] init failed, ignore "
+            raise RuntimeError("[Hello] init failed, ignore") from e
 
     def on_handle_context(self, e_context: EventContext):
         if e_context["context"].type not in [

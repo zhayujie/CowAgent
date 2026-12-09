@@ -966,8 +966,10 @@ class AgentBridge:
         except Exception:
             return None
 
-    def _speak_on_peer(self, query: str, session_id: str, host_agent_id: str, peer,
-                       channel_type: str = "") -> Reply:
+    def _speak_on_peer(
+        self, query: str, session_id: str, host_agent_id: str, peer,
+        channel_type: str = "", show_output_limit_notice: bool = False,
+    ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
         The conversation stays the owner's — same session, same transcript — and
@@ -1020,10 +1022,18 @@ class AgentBridge:
             {"role": "user", "content": [{"type": "text", "text": query}]},
             {"role": "assistant", "content": [{"type": "text", "text": content}]},
         ]
+        if result.output_truncated:
+            turn[-1]["extras"] = {"output_truncated": True}
+            if show_output_limit_notice:
+                from agent.protocol.agent_stream import output_limit_notice
+
+                content += output_limit_notice()
         self._persist_messages(
             session_id, self._attribute_to_speaker(turn, peer.id), channel_type, owner.id
         )
-        return Reply(ReplyType.TEXT, content)
+        reply = Reply(ReplyType.TEXT, content)
+        reply.output_truncated = result.output_truncated
+        return reply
 
     @staticmethod
     def _session_members(session_id: str, host_agent_id: str) -> list:
@@ -1715,6 +1725,12 @@ class AgentBridge:
                 session_id = context.kwargs.get("session_id") or context.get("session_id")
                 request_id = context.kwargs.get("request_id") or context.get("request_id")
 
+            channel_type = (context.get("channel_type") or "") if context else ""
+            background = bool(context and (context.get("is_scheduled_task") or context.get("is_task")))
+            show_output_limit_notice = bool(
+                channel_type and channel_type not in ("web", "agent", "openai_api")
+                and not background and not context.get("is_delegated_task")
+            )
             resolved_agent_id = (
                 self.route_context(context)
                 if context is not None
@@ -1739,10 +1755,13 @@ class AgentBridge:
             addressed = (context.get("speaker_agent_id") if context else "") or ""
             remote_speaker = self._peer_speaker(addressed, resolved_agent_id)
             if remote_speaker is not None:
-                return self._speak_on_peer(
+                reply = self._speak_on_peer(
                     query, session_id, resolved_agent_id, remote_speaker,
-                    channel_type=(context.get("channel_type") or "") if context else "",
+                    channel_type=channel_type, show_output_limit_notice=show_output_limit_notice,
                 )
+                if channel_type == "web":
+                    context["output_truncated"] = getattr(reply, "output_truncated", False)
+                return reply
             speaker_agent_id = self._resolve_speaker(resolved_agent_id, context)
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
@@ -1839,7 +1858,6 @@ class AgentBridge:
             filtered_tools = original_tools
             
             excluded_tools = excluded_tools_for(context)
-            background = bool(context and (context.get("is_scheduled_task") or context.get("is_task")))
             if excluded_tools and any(tool.name in excluded_tools for tool in agent.tools):
                 filtered_tools = [tool for tool in agent.tools if tool.name not in excluded_tools]
                 agent.tools = filtered_tools
@@ -1913,8 +1931,6 @@ class AgentBridge:
                 if user_seq is not None:
                     event_handler.handle_event({"type": "user_stored", "data": {"user_seq": user_seq}})
 
-            channel_type = (context.get("channel_type") or "") if context else ""
-
             def write_reply(messages: list):
                 # Stamp every reply with its author, the owner's included. In a
                 # shared conversation a guest reconstructs "who said what" from
@@ -1941,6 +1957,8 @@ class AgentBridge:
                 # turn_end may rely on the step being in the transcript.
                 if writer is not None and event.get("type") == "turn_end":
                     writer.step()
+                if channel_type == "web" and event.get("type") == "agent_end":
+                    context["output_truncated"] = bool(event.get("data", {}).get("output_truncated"))
                 event_handler.handle_event(event)
 
             # Mark this session as mid-run so the self-evolution idle scan does
@@ -1968,6 +1986,7 @@ class AgentBridge:
                     # the scheduler sends no message at all.
                     allow_empty_response=bool(context and context.get("is_scheduled_task")),
                     on_executor=writer.bind if writer is not None else None,
+                    show_output_limit_notice=show_output_limit_notice,
                 )
             except Exception:
                 # Keep the steps finished before the failure.
@@ -2069,9 +2088,14 @@ class AgentBridge:
                     ]
                     if extras:
                         reply.extra_replies = extras
+                    reply.cancelled = run_status == "cancelled"
                     return reply
-            
-            return Reply(ReplyType.TEXT, response)
+
+            reply = Reply(ReplyType.TEXT, response)
+            # Callers that act on a finished run (the task runner) tell a stop
+            # from a completed answer by this.
+            reply.cancelled = run_status == "cancelled"
+            return reply
             
         except Exception as e:
             logger.error(f"Agent reply error: {e}")

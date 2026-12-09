@@ -18,6 +18,7 @@ import type {ServerEnvelope, ServerInfo} from '../protocol/envelope';
 import {realtime, type RealtimeStatus} from '../realtime/RealtimeClient';
 import {readJSON, removeKey, writeJSON} from '../storage/kv';
 import {secureStore} from '../storage/secureStore';
+import {describeConnectError} from '../utils/errors';
 import {loadChatResume} from './chatResume';
 import {resetServerData} from './reset';
 
@@ -73,23 +74,6 @@ interface ServerState {
   expireIfSignedOut: () => Promise<void>;
 }
 
-let passwordChange: Promise<unknown> | null = null;
-
-/**
- * Requests answered after the server switched passwords but before this
- * device holds the new token fail with the old one; their 401s wait for this.
- */
-export async function changingPassword<T>(work: Promise<T>): Promise<T> {
-  passwordChange = work;
-  try {
-    return await work;
-  } finally {
-    if (passwordChange === work) {
-      passwordChange = null;
-    }
-  }
-}
-
 const SERVERS_KEY = 'servers';
 const tokenKey = (serverId: string) => `token:${serverId}`;
 const seqKey = (serverId: string) => `seq:${serverId}`;
@@ -118,25 +102,7 @@ function serverIdFor(baseUrl: string): string {
   return baseUrl.toLowerCase();
 }
 
-export function describeConnectError(e: unknown): string {
-  if (e instanceof ApiError) {
-    switch (e.kind) {
-      case 'timeout':
-        return tr('login_err_timeout');
-      case 'network':
-        return tr('login_err_network');
-      case 'unauthorized':
-        return tr('login_err_unauthorized');
-      case 'invalid_response':
-        return tr('login_err_not_cow');
-      case 'server':
-        return e.message;
-      default:
-        return trf('login_err_server_status', {status: e.status ?? tr('common_unknown')});
-    }
-  }
-  return e instanceof Error ? e.message : String(e);
-}
+export {describeConnectError};
 
 const DISCOVER_FAILURES: Record<DiscoverFailure, MessageKey> = {
   unreachable: 'connect_err_unreachable_host',
@@ -504,9 +470,6 @@ export const useServerStore = create<ServerState>((set, get) => ({
   },
 
   expireIfSignedOut: async () => {
-    if (passwordChange) {
-      await passwordChange.catch(() => undefined);
-    }
     // A failed check (offline, timeout) is no proof the token is dead.
     const dead = await checkAuth().then(
       r => r.auth_required && !r.authenticated,

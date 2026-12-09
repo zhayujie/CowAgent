@@ -824,10 +824,10 @@ class ChannelsHandler:
         """Mark cards whose other senders are not answered by the bound Agent,
         and those only their account's owner can message."""
         try:
-            from agent.guest import contacts, store
+            from agent.guest import contacts
             for card in cards:
                 card["personal"] = contacts.is_personal(card["name"])
-                card["access_others"] = store.channel_access(card.get(key) or "")["others"]
+                card.update(contacts.access_summary(card["name"], card.get(key) or ""))
         except Exception as e:
             logger.warning(f"[WebChannel] Channel access lookup failed: {e}")
 
@@ -850,14 +850,16 @@ class ChannelsHandler:
                                    name=body.get("name", ""))
             elif action == "access_set_others":
                 guest = body.get("guest")
-                contacts.set_others(instance_id, body.get("others", ""), guest if isinstance(guest, dict) else None)
+                contacts.set_others(instance_id, body.get("others", ""), guest if isinstance(guest, dict) else None,
+                                    channel_type=channel_name)
             elif action != "access_get":
                 return json.dumps({"status": "error", "message": f"unknown action: {action}"})
         except ValueError as e:
             return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
         mgr = self._channel_mgr()
         live = mgr.get_channel(instance_id) if mgr else None
-        return json.dumps({"status": "success", **contacts.channel_view(instance_id, live)}, ensure_ascii=False)
+        return json.dumps({"status": "success", **contacts.channel_view(instance_id, live, channel_name)},
+                          ensure_ascii=False)
 
     @staticmethod
     def _handle_contacts_list(body: dict):

@@ -952,6 +952,8 @@ export interface ChannelInfo {
   personal?: boolean
   // Who else gets answered: '' everyone, 'blocked' nobody, 'guest' with limits.
   access_others?: '' | 'blocked' | 'guest'
+  /** An open channel (Telegram, Discord) nobody has been made the admin of yet. */
+  access_unclaimed?: boolean
 }
 
 /** Someone a channel or guest page has met, as the console lists them. */
@@ -1059,6 +1061,18 @@ export type AgentAction =
 export interface ToolInfo {
   name: string
   description: string
+}
+
+export interface BrowserSettings {
+  status: string
+  message?: string
+  runtime: 'local' | 'container'
+  max_tabs: number
+  /** Seconds; 0 never closes. */
+  idle_timeout: number
+  configured: { max_tabs: boolean; idle_timeout: boolean }
+  defaults: { max_tabs: number; idle_timeout: number }
+  limits: { max_tabs: number; idle_timeout: number }
 }
 
 export interface SkillInfo {

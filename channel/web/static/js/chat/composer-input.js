@@ -13,7 +13,7 @@ chatInputArea.addEventListener('click', (event) => {
     if (!(target instanceof Element) || target === chatInput) return;
     const excluded = target.closest([
         'button', 'input', 'select', 'a', '[role="button"]', 'textarea',
-        '.attachment-preview', '.attach-menu', '.slash-menu', '.mention-menu',
+        '.quote-preview', '.attachment-preview', '.attach-menu', '.slash-menu', '.mention-menu',
         '.workspace-selector-menu', '.composer-menu',
     ].join(', '));
     if (excluded) return;
@@ -269,8 +269,6 @@ function selectSlashCommand(idx) {
 chatInput.addEventListener('input', function() {
     autoResizeComposer();
     updateSendBtnState();
-    // Reveal/hide the steer button as the user types during a running turn.
-    updateSteerBtnState();
 
     const val = this.value;
     if (slashJustSelected) {
@@ -287,6 +285,13 @@ chatInput.addEventListener('keydown', function(e) {
 
     if (e.key === 'Escape' && isAttachMenuVisible()) {
         hideAttachMenu();
+        return;
+    }
+
+    if (e.key === 'Escape' && !isSlashMenuVisible()
+        && typeof getComposerQuote === 'function' && getComposerQuote()) {
+        e.preventDefault();
+        clearComposerQuote();
         return;
     }
 

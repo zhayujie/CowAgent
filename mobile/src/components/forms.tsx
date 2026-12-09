@@ -22,25 +22,33 @@ export function Section({
   title,
   action,
   footer,
+  info,
   children,
   style,
+  groupStyle,
 }: {
   title?: string;
   action?: ReactNode;
   footer?: string;
+  /** A line under the title describing what the section holds, like a settings group label. */
+  info?: string;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
+  groupStyle?: StyleProp<ViewStyle>;
 }) {
   const styles = useStyles();
   return (
     <View style={[styles.section, style]}>
-      {(!!title || !!action) && (
+      {(!!title || !!action || !!info) && (
         <View style={styles.sectionHead}>
-          <Text style={styles.sectionTitle}>{title}</Text>
-          {action}
+          <View style={styles.sectionHeadRow}>
+            <Text style={styles.sectionTitle}>{title}</Text>
+            {action}
+          </View>
+          {!!info && <Text style={styles.sectionDesc}>{info}</Text>}
         </View>
       )}
-      <View style={styles.group}>{children}</View>
+      <View style={[styles.group, groupStyle]}>{children}</View>
       {!!footer && <Text style={styles.footer}>{footer}</Text>}
     </View>
   );
@@ -286,8 +294,10 @@ const useStyles = makeStyles(t => ({
   sheetRow: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: radius.sm},
   sheetName: {fontSize: 15, color: t.t1},
   section: {marginTop: 22},
-  sectionHead: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, marginBottom: 10, minHeight: 20},
+  sectionHead: {paddingHorizontal: 18, marginBottom: 10},
+  sectionHeadRow: {flexDirection: 'row', alignItems: 'center', minHeight: 20},
   sectionTitle: {flex: 1, fontSize: 16, fontWeight: '600', letterSpacing: -0.2, color: t.t1},
+  sectionDesc: {fontSize: 13, lineHeight: 18, color: t.t3, marginTop: 3},
   group: {
     marginHorizontal: 14,
     borderRadius: radius.md,

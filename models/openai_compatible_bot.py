@@ -158,9 +158,11 @@ class OpenAICompatibleBot:
                 for key in ("temperature", "top_p", "frequency_penalty", "presence_penalty"):
                     request_params.pop(key, None)
             
-            # Add max_tokens if specified
+            # Add max_tokens if specified. Reasoning models reject max_tokens
+            # on /v1/chat/completions and require max_completion_tokens.
             if kwargs.get("max_tokens"):
-                request_params["max_tokens"] = kwargs["max_tokens"]
+                token_key = "max_completion_tokens" if is_gpt5_reasoning else "max_tokens"
+                request_params[token_key] = kwargs["max_tokens"]
             
             # Add tools if provided
             if tools:

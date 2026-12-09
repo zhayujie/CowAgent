@@ -114,3 +114,14 @@ class TestAuthenticateLockout(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_temporary_password_is_printed_but_kept_out_of_the_log(monkeypatch, capsys, caplog):
+    import logging
+    from plugins.godcmd import godcmd as godcmd_module
+
+    monkeypatch.setattr(godcmd_module.Plugin, "load_config", lambda self: {"password": "", "admin_users": []})
+    with caplog.at_level(logging.INFO):
+        plugin = godcmd_module.Godcmd()
+    assert plugin.temp_password in capsys.readouterr().out
+    assert plugin.temp_password not in caplog.text

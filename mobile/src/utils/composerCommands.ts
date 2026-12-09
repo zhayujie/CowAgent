@@ -37,7 +37,7 @@ export function matchSlash(text: string) {
   return hits.length === 1 && hits[0].cmd === text ? [] : hits;
 }
 
-/** A steer button can submit plain guidance or an explicit /steer with an argument. */
+/** Whether a draft carries guidance for a steer: plain text, or an explicit /steer with an argument. */
 export function canSteerDraft(text: string): boolean {
   const draft = text.trim();
   return draft.startsWith('/') ? /^\/steer\s+\S/i.test(draft) : draft.length > 0;

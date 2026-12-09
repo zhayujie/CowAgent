@@ -53,6 +53,11 @@ class WebChannel(ChatChannel):
     SSE_POST_DONE_TAIL_SECONDS = 60
     SSE_COMPLETED_TTL_SECONDS = 60
     SSE_IDLE_TIMEOUT_SECONDS = 1800
+    # Requests without an SSE log (``stream: false`` polling, scheduler pushes)
+    # never reach _drop_sse_request; the janitor forgets them this long after
+    # it first sees them. A reply that comes later still reaches its session
+    # through the context, so this only bounds the bookkeeping.
+    UNTRACKED_REQUEST_TTL_SECONDS = 3600
     # Two parts (file + relative path) per file of a folder upload.
     MAX_UPLOAD_PARTS = 20000
 
@@ -111,7 +116,7 @@ class WebChannel(ChatChannel):
             ).encode("utf-8"))
             state.events.append((item, encoded_size))
             state.total_bytes += encoded_size
-            state.last_active = time.time()
+            state.last_active = time.monotonic()
 
             # Keep at least the newest event even if it alone exceeds the byte
             # budget. Cursor expiry is reported explicitly by stream_response.
@@ -178,7 +183,9 @@ class WebChannel(ChatChannel):
                 logger.error("No request_id found in context, cannot send message")
                 return
 
-            session_id = self.request_to_session.get(request_id)
+            # The context's receiver is the session for both chat turns and
+            # scheduler pushes; it covers a request the janitor already forgot.
+            session_id = self.request_to_session.get(request_id) or context.get("receiver")
             if not session_id:
                 logger.error(f"No session_id found for request {request_id}")
                 return
@@ -226,6 +233,7 @@ class WebChannel(ChatChannel):
                             "user_seq": seqs.get("user_seq"),
                             "bot_seq": seqs.get("bot_seq"),
                             "usage": seqs.get("usage"),
+                            "output_truncated": context.get("output_truncated", False),
                         })
                         if published:
                             self._publish_sse_event(
@@ -263,6 +271,7 @@ class WebChannel(ChatChannel):
                     "user_seq": seqs.get("user_seq"),
                     "bot_seq": seqs.get("bot_seq"),
                     "usage": seqs.get("usage"),
+                    "output_truncated": context.get("output_truncated", False),
                 })
                 logger.debug(f"SSE done sent for request {request_id}")
                 # Auto-trigger TTS once the bot finishes its text reply. The
@@ -313,7 +322,8 @@ class WebChannel(ChatChannel):
                     "type": str(reply.type),
                     "content": content,
                     "timestamp": time.time(),
-                    "request_id": request_id
+                    "request_id": request_id,
+                    "output_truncated": context.get("output_truncated", False),
                 }
                 self.session_queues[session_queue_key].put(response_data)
                 logger.debug(f"Response sent to poll queue for session {session_id}, request {request_id}")
@@ -1260,7 +1270,7 @@ class WebChannel(ChatChannel):
 
     def _sweep_sse_streams(self, now: Optional[float] = None) -> int:
         """Finalize overdue tails and reclaim expired SSE replay logs."""
-        now = time.time() if now is None else now
+        now = time.monotonic() if now is None else now
         with self._sse_streams_lock:
             states = list(self.sse_streams.items())
 
@@ -1300,6 +1310,36 @@ class WebChannel(ChatChannel):
             self._drop_sse_request(request_id)
         return len(stale)
 
+    def _sweep_untracked_requests(self, now: Optional[float] = None) -> int:
+        """Forget request ids that have no SSE log once they are old enough.
+
+        ``_drop_sse_request`` only runs for requests with an SSE log, so the
+        ``request_to_session`` / ``request_to_agent`` entries of polling-mode
+        and scheduler requests used to stay for the life of the process.
+        """
+        now = time.time() if now is None else now
+        ttl = self.UNTRACKED_REQUEST_TTL_SECONDS
+        with self._sse_streams_lock:
+            first_seen = getattr(self, "_untracked_request_seen", None)
+            if first_seen is None:
+                first_seen = self._untracked_request_seen = {}
+            known = set(self.request_to_session) | set(self.request_to_agent)
+            for request_id in [r for r in first_seen if r not in known]:
+                first_seen.pop(request_id, None)
+            expired = []
+            for request_id in known:
+                if request_id in self.sse_streams:
+                    # Reclaimed with its log by _sweep_sse_streams.
+                    first_seen.pop(request_id, None)
+                    continue
+                if now - first_seen.setdefault(request_id, now) >= ttl:
+                    expired.append(request_id)
+            for request_id in expired:
+                self.request_to_session.pop(request_id, None)
+                self.request_to_agent.pop(request_id, None)
+                first_seen.pop(request_id, None)
+        return len(expired)
+
     def _start_sse_janitor(self):
         """Start a background thread that reclaims orphaned SSE logs.
 
@@ -1324,6 +1364,15 @@ class WebChannel(ChatChannel):
                         )
                 except Exception as e:
                     logger.warning(f"[WebChannel] SSE janitor error: {e}")
+                try:
+                    forgotten = self._sweep_untracked_requests()
+                    if forgotten:
+                        logger.debug(
+                            f"[WebChannel] SSE janitor forgot {forgotten} "
+                            f"non-streaming request(s)"
+                        )
+                except Exception as e:
+                    logger.warning(f"[WebChannel] request janitor error: {e}")
 
         t = threading.Thread(target=_sweep, name="sse-janitor", daemon=True)
         t.start()
@@ -1350,7 +1399,7 @@ class WebChannel(ChatChannel):
         except (TypeError, ValueError):
             cursor = 0
         idle_timeout = 600  # 10 minutes without any real event
-        deadline = time.time() + idle_timeout
+        deadline = time.monotonic() + idle_timeout
         # A cancel only takes effect at the agent's next checkpoint, so the run
         # keeps emitting events (tool results, the partial reply) for a while
         # after the user presses Stop. Stay open for them, just not for the
@@ -1359,11 +1408,11 @@ class WebChannel(ChatChannel):
         cancelled = False
 
         try:
-            while time.time() < deadline:
+            while time.monotonic() < deadline:
                 resync_payload = None
                 force_stream_end = False
                 with state.condition:
-                    now = time.time()
+                    now = time.monotonic()
                     state.last_active = now
                     force_stream_end = (
                         state.main_done
@@ -1419,7 +1468,7 @@ class WebChannel(ChatChannel):
                     continue
 
                 for item in pending:
-                    deadline = time.time() + (
+                    deadline = time.monotonic() + (
                         CANCEL_GRACE_SECONDS if cancelled else idle_timeout
                     )
                     payload = json.dumps(item, ensure_ascii=False)
@@ -1430,7 +1479,7 @@ class WebChannel(ChatChannel):
                     cursor = item["seq"]
                     if item.get("type") == "cancelled":
                         cancelled = True
-                        deadline = time.time() + CANCEL_GRACE_SECONDS
+                        deadline = time.monotonic() + CANCEL_GRACE_SECONDS
                     if item.get("type") == "stream_end":
                         return
         except GeneratorExit:
@@ -1564,7 +1613,8 @@ class WebChannel(ChatChannel):
                     "has_content": True,
                     "content": response["content"],
                     "request_id": response["request_id"],
-                    "timestamp": response["timestamp"]
+                    "timestamp": response["timestamp"],
+                    "output_truncated": response.get("output_truncated", False),
                 })
 
             except Empty:
@@ -1759,8 +1809,8 @@ class WebChannel(ChatChannel):
                 return
             # serve() returns as soon as stop() begins; the old socket closes
             # a moment later, and the port is not free until it has.
-            deadline = time.time() + 5
-            while getattr(server, "socket", None) is not None and time.time() < deadline:
+            deadline = time.monotonic() + 5
+            while getattr(server, "socket", None) is not None and time.monotonic() < deadline:
                 time.sleep(0.05)
             target, on_bound = target[:2], target[2]
             server = self._bind_again(build, target, (host, port))

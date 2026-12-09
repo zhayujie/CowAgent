@@ -4,9 +4,21 @@ import type {BoardSource, BoardStatus, BoardTask, CalendarStatus} from '../proto
 import type {Palette} from '../theme/palette';
 import {formatDuration, fullTime, shortTime, toDate} from './format';
 
-const ACTIVE_STATUSES: BoardStatus[] = ['queued', 'running', 'waiting'];
+const ACTIVE_STATUSES: BoardStatus[] = ['queued', 'running', 'stopping', 'waiting'];
 
 export const isActive = (status: BoardStatus) => ACTIVE_STATUSES.includes(status);
+
+/** Waiting on the user to carry on a reply they stopped, not on an approval. A server that does not
+ * say is judged by the pending approvals given, and without them the task waits on an approval. */
+export function isStopped(task: Pick<BoardTask, 'status' | 'awaiting_approval'>, pendingApprovals?: number): boolean {
+  if (task.status !== 'waiting') {
+    return false;
+  }
+  if (typeof task.awaiting_approval === 'boolean') {
+    return !task.awaiting_approval;
+  }
+  return pendingApprovals === 0;
+}
 
 /** `tr` of a key built from a server value, or the value itself when the app has no copy for it. */
 function known(key: string, fallback: string): string {
@@ -26,6 +38,7 @@ export const viaLabel = (via: string | null | undefined) => (via ? known(`approv
 export function statusColor(t: Palette, status: BoardStatus | CalendarStatus | (string & {})): string {
   switch (status) {
     case 'running':
+    case 'stopping':
       return t.run;
     case 'waiting':
       return t.warn;
@@ -54,6 +67,7 @@ export function slotTone(t: Palette, status: CalendarStatus | (string & {})): Sl
     case 'scheduled':
       return {bg: d ? 'rgba(51,112,255,0.16)' : 'rgba(51,112,255,0.08)', bar: '#3370FF', ink: d ? '#7EA6FF' : '#245BDB'};
     case 'running':
+    case 'stopping':
       return {bg: d ? 'rgba(51,112,255,0.24)' : 'rgba(51,112,255,0.16)', bar: '#3370FF', ink: d ? '#7EA6FF' : '#245BDB'};
     case 'waiting':
       return {bg: d ? 'rgba(245,158,11,0.18)' : 'rgba(245,158,11,0.12)', bar: '#F59E0B', ink: d ? '#F5B544' : '#B26A00'};

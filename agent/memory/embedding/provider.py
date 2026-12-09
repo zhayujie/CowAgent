@@ -182,7 +182,7 @@ EMBEDDING_VENDORS = {
         "max_batch_size": 64,
     },
     # Custom provider — any OpenAI-compatible /embeddings endpoint. The
-    # user must supply api_key + api_base + model via the web console
+    # user must supply api_base + model (api_key is optional) via the web console
     # (stored in custom_providers list or legacy custom_api_key / custom_api_base).
     # Dimensions defaults to 1024 but can be overridden via config's
     # embedding_dimensions. No dim-param support assumption — safest
@@ -230,11 +230,12 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         query_instruction: str = "",
         max_batch_size: int = 256,
         source_tagged: Optional[bool] = None,
+        require_api_key: bool = True,
     ):
         """
         Args:
             model: Model name (e.g. text-embedding-3-small, text-embedding-v4, embedding-3)
-            api_key: API key (required)
+            api_key: API key (required unless require_api_key is False)
             api_base: API base URL (defaults to OpenAI)
             extra_headers: Optional extra HTTP headers
             dimensions: Target output dimension. Required when supports_dim_param
@@ -245,6 +246,8 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             query_instruction: Optional prefix prepended to query texts only
             max_batch_size: Max items per /embeddings request; embed_batch
                 auto-paginates above this.
+            require_api_key: False for endpoints that may need no auth; no
+                Authorization header is sent when the key is empty.
         """
         self.model = model
         self.api_key = api_key
@@ -260,7 +263,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         self.query_instruction = query_instruction or ""
         self.max_batch_size = max(1, int(max_batch_size or 1))
 
-        if not self.api_key or self.api_key in ["", "YOUR API KEY", "YOUR_API_KEY"]:
+        if require_api_key and (not self.api_key or self.api_key in ["", "YOUR API KEY", "YOUR_API_KEY"]):
             raise ValueError("Embedding API key is not configured")
 
         if dimensions is not None and dimensions > 0:
@@ -300,9 +303,10 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         url = f"{self.api_base}/embeddings"
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.api_key}",
             **self._request_headers(),
         }
+        if self.api_key:
+            headers = {"Authorization": f"Bearer {self.api_key}", **headers}
         data = {
             "input": self._sanitize_input(input_data),
             "model": self.model,
@@ -602,4 +606,5 @@ def create_embedding_provider(
         query_instruction=meta["query_instruction"],
         max_batch_size=meta.get("max_batch_size", 256),
         source_tagged=source_tagged,
+        require_api_key=provider != "custom",
     )

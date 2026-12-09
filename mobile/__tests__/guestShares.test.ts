@@ -3,8 +3,10 @@ import {
   buildShareConfig,
   draftFromConfig,
   newShareDraft,
+  parseShareOrigins,
   SHARE_DEFAULT_TOOLS,
   shareChips,
+  shareEmbedCode,
   shareFailure,
   shareUrl,
   validateDraft,
@@ -121,4 +123,40 @@ it('shareFailure translates known reasons and messages', () => {
   expect(shareFailure('console_password', 'x')).toContain('不能与');
   expect(shareFailure(undefined, 'Not found')).toContain('不存在');
   expect(shareFailure(undefined, 'Something else')).toBe('Something else');
+});
+
+describe('shareEmbedCode', () => {
+  it('matches the console snippet, escaping quotes in the title', () => {
+    const code = shareEmbedCode(
+      share({name: 'Say "hi"', effective_config: {branding: {color: '#3b82f6'}}}),
+      'https://cow.example.com/',
+    );
+    expect(code).toBe(
+      [
+        '<script src="https://cow.example.com/assets/guest/embed.js"',
+        '  data-share-url="https://cow.example.com/share/tok"',
+        '  data-title="Say &quot;hi&quot;"',
+        '  data-color="#3b82f6"',
+        '  defer>',
+        '</script>',
+      ].join('\n'),
+    );
+  });
+
+  it('is empty until the page has a link', () => {
+    expect(shareEmbedCode(share({share_token: ''}), 'https://cow.example.com')).toBe('');
+  });
+});
+
+describe('parseShareOrigins', () => {
+  it('trims, lowercases, drops trailing slashes and duplicates', () => {
+    expect(parseShareOrigins(' https://A.com/ \n\nhttps://a.com\nhttp://localhost:3000')).toEqual([
+      'https://a.com',
+      'http://localhost:3000',
+    ]);
+  });
+
+  it('rejects anything with a path', () => {
+    expect(() => parseShareOrigins('https://a.com/page')).toThrow('https://a.com/page');
+  });
 });

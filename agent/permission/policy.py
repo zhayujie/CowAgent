@@ -138,9 +138,9 @@ _MUTATING_TOOLS = frozenset({"evolution_undo"})
 
 # Tools where only some sub-actions mutate: (argument name, mutating values).
 _ACTION_TOOLS: Dict[str, Tuple[str, frozenset]] = {
-    # Clicking, typing, pressing keys and running scripts act on the page;
-    # navigating and reading it does not.
-    "browser": ("action", frozenset({"click", "fill", "select", "press", "evaluate"})),
+    # Clicking, typing, pressing keys, uploading and running scripts act on the
+    # page; navigating and reading it does not.
+    "browser": ("action", frozenset({"click", "fill", "select", "press", "evaluate", "upload"})),
     "scheduler": ("action", frozenset({"create", "delete", "enable", "disable"})),
     "phone_calendar": ("action", frozenset({"create"})),
     "env_config": ("action", frozenset({"set", "delete"})),

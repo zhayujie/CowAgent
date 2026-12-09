@@ -151,6 +151,7 @@ def test_public_mutations_and_legacy_upgrade_preserve_fts(tmp_path, language, ac
     (workspace / 'knowledge/category').mkdir(parents=True)
     (data / 'config.json').write_text('{}', encoding='utf-8')
     env = {
+        **{key: value for key, value in os.environ.items() if key.upper() in ('SYSTEMROOT','SYSTEMDRIVE','WINDIR','TEMP','TMP','COMSPEC','PATHEXT')},
         'PATH': os.environ.get('PATH', ''),
         'HOME': str(home), 'USERPROFILE': str(home), 'COW_DATA_DIR': str(data),
         'PYTHONPATH': os.pathsep.join([str(REPO), *sys.path]),
@@ -158,6 +159,6 @@ def test_public_mutations_and_legacy_upgrade_preserve_fts(tmp_path, language, ac
     }
     child = subprocess.run([sys.executable, '-c', PROGRAM, str(workspace), language, action,
                             json.dumps(LEGACY_TRIGGERS)], cwd=tmp_path, env=env,
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert child.returncode == 0, child.stdout + child.stderr
     assert json.loads(child.stdout.splitlines()[-1])['passed']

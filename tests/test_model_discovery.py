@@ -74,7 +74,7 @@ def test_discover_gemini_uses_query_key_and_strips_models_prefix(monkeypatch):
 
     assert [m["name"] for m in models] == ["gemini-2.5-pro", "gemini-2.5-flash"]
     assert captured["url"] == "https://generativelanguage.googleapis.com/v1beta/models"
-    assert captured["params"] == {"key": "gm-key"}
+    assert captured["params"] == {"key": "gm-key", "pageSize": 1000}
 
 
 def test_discovery_surfaces_upstream_errors_without_leaking_the_key(monkeypatch):

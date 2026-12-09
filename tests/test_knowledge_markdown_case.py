@@ -100,6 +100,8 @@ def test_admitted_extension_case_survives_knowledge_consumers(tmp_path, extensio
     (workspace / 'knowledge/category').mkdir(parents=True)
     (data / 'config.json').write_text(json.dumps({'agent_workspace': str(workspace.resolve())}), encoding='utf-8')
     env = {
+        **{key: value for key, value in os.environ.items()
+           if key.upper() in ('SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT')},
         'PATH': os.environ.get('PATH', ''),
         'HOME': str(home), 'USERPROFILE': str(home), 'COW_DATA_DIR': str(data),
         'PYTHONPATH': os.pathsep.join([str(REPO), *sys.path]),
