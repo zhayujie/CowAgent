@@ -88,7 +88,7 @@ jobs:
           printf '%s' "$KEYSTORE" | base64 -d > "$COW_RELEASE_STORE_FILE"
           trap 'rm -f "$COW_RELEASE_STORE_FILE"' EXIT
           bash ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a \
-            -PcowAppVersion="$VER" -PcowPython="$(command -v python)" --console=plain
+            -PcowAppVersion="$VER" -PcowPython="$(command -v python)" -PcowAppControl=true --console=plain
           mkdir -p "$GITHUB_WORKSPACE/android-out"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/android-out/CowAgent-${VER}.apk"
 
