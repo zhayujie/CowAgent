@@ -2314,8 +2314,7 @@ class AgentBridge:
             display = context.get("display") if context else None
             if display:
                 user_msg["extras"] = {"display": display}
-            store.append_messages(session_id, [user_msg], channel_type=channel_type)
-            return True
+            return store.append_messages(session_id, [user_msg], channel_type=channel_type)
         except Exception as e:
             logger.warning(
                 f"[AgentBridge] Failed to pre-persist user message for session={session_id}: {e}"

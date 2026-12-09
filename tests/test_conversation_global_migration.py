@@ -17,6 +17,7 @@ Covers the three real-world upgrade paths the migration must survive:
 """
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -120,7 +121,7 @@ def test_single_agent_upgrade_keeps_history_with_zero_movement(tmp_path, restore
     assert Path(store._db_path) == default_ws / "memory" / "long-term" / "index.db"
 
 
-def test_adding_agent_after_single_agent_start_keeps_both_histories(tmp_path, restore_registry):
+def test_adding_agent_to_legacy_db_requires_restart_to_append(tmp_path, restore_registry, caplog, monkeypatch):
     default_ws = tmp_path / "default"
     registry = _install_registry(tmp_path, ["default"], "default")
     _seed_legacy_db(default_ws, "shared", "before adding research")
@@ -132,9 +133,23 @@ def test_adding_agent_after_single_agent_start_keeps_both_histories(tmp_path, re
     research = AgentProfile("research", "Research", str(tmp_path / "research"))
     set_agent_registry(AgentRegistry([*registry.list(), research], default_agent_id="default"))
     research_store = get_conversation_store(research.workspace)
-    assert research_store.append_messages("shared", [_message("from research")])
+    monkeypatch.setattr("common.log.logger.propagate", True)
+    with caplog.at_level("ERROR", logger="log"):
+        assert research_store.append_messages("shared", [_message("from research")]) is False
+        assert research_store.append_messages("brand-new", [_message("another session")]) is False
+    assert any("restart" in message.lower() and "research" in message for message in caplog.messages)
+    assert research_store.list_sessions()["total"] == 0
+    assert research_store.load_messages("shared") == []
+    assert research_store.load_messages("brand-new") == []
     assert default_store.append_messages("shared", [_message("after adding research")])
+    with closing(sqlite3.connect(default_store._db_path)) as conn:
+        assert [row[1] for row in conn.execute("PRAGMA table_info(sessions)") if row[5]] == ["session_id"]
 
+    clear_conversation_store_cache()
+    migrate_conversations_to_global(kickoff_async=False)
+    default_store = get_conversation_store(str(default_ws))
+    research_store = get_conversation_store(research.workspace)
+    assert research_store.append_messages("shared", [_message("from research")])
     assert [m["content"][0]["text"] for m in research_store.load_messages("shared")] == [
         "from research",
     ]

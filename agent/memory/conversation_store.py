@@ -18,7 +18,6 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -915,8 +914,9 @@ class ConversationStore:
                           key overrides it for that one message.
 
         Returns:
-            True when the messages were written, False when the session was
-            missing and ``create_if_missing`` is False.
+            True when the messages were written. An empty batch, a missing
+            session with ``create_if_missing=False``, or a non-default Agent
+            on a database with legacy keys returns False.
         """
         if not messages:
             return False
@@ -931,6 +931,13 @@ class ConversationStore:
             try:
                 with conn:
                     aid = self._agent_id
+                    if aid and not self._has_composite_session_key(conn):
+                        logger.error(
+                            f"[ConversationStore] Cannot save messages for Agent '{aid}' "
+                            "because the conversation database still uses single-Agent keys. "
+                            "Restart CowAgent to upgrade the database, then retry."
+                        )
+                        return False
                     if not create_if_missing:
                         exists = conn.execute(
                             "SELECT 1 FROM sessions WHERE agent_id = ? AND session_id = ?",
@@ -2800,6 +2807,11 @@ class ConversationStore:
         except Exception as e:
             logger.warning(f"[ConversationStore] Index creation failed: {e}")
 
+    @staticmethod
+    def _has_composite_session_key(conn: sqlite3.Connection) -> bool:
+        pk_cols = [row[1] for row in conn.execute("PRAGMA table_info(sessions)") if row[5]]
+        return pk_cols == ["agent_id", "session_id"]
+
     def _ensure_composite_key(self, conn: sqlite3.Connection) -> None:
         """Rebuild sessions/messages under composite ``(agent_id, session_id)`` keys.
 
@@ -2810,18 +2822,10 @@ class ConversationStore:
         the composite keys the current ``_DDL`` declares.
 
         Detected by inspecting the primary key of ``sessions``: a single-column
-        PK means the old shape. The rebuild is the classic SQLite
-        create-new / copy / drop / rename, wrapped in one transaction so an
-        interruption rolls back to the old shape rather than a half-migrated one.
-        Restricted by the caller to installs that actually need it (more than
-        one Agent), so the vast single-Agent majority never rebuilds.
+        PK means the old shape. Startup rebuilds the tables before serving
+        traffic, and only when the roster contains more than one Agent.
         """
-        pk_cols = [
-            row[1]
-            for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
-            if row[5]  # pk position, 0 when not part of the primary key
-        ]
-        if pk_cols == ["agent_id", "session_id"]:
+        if self._has_composite_session_key(conn):
             return  # already composite
         logger.info(
             "[ConversationStore] Rebuilding sessions/messages under composite "
@@ -3088,12 +3092,6 @@ def get_conversation_store(workspace_root=None) -> ConversationStore:
         store = _store_instances.get(key)
         if store is None:
             store = ConversationStore(db_path, agent_id=agent_id)
-            if agent_id:
-                # A second Agent can be added to a running single-Agent install.
-                # Hold the live default store's lock while upgrading its legacy keys.
-                owner = _store_instances.get(f"{db_path}::", store)
-                with owner._lock, closing(owner._raw_connect()) as conn:
-                    owner._ensure_composite_key(conn)
             _store_instances[key] = store
             logger.debug(
                 f"[ConversationStore] Using global DB at: {db_path} (agent_id={agent_id or 'default'})"
