@@ -64,8 +64,9 @@ def is_personal(channel_type: str) -> bool:
 
 
 # Bots anyone may find and message: a Telegram bot by its username, a Discord
-# bot from any server it is in. Unless an admin picks otherwise, everyone else
-# there gets the guest assistant, not the bound Agent.
+# bot from any server it is in. One connected from the console answers only its
+# admins; one with no saved access settings (set up before this, or only in
+# config.json) gives everyone else the guest assistant, not the bound Agent.
 OPEN_CHANNELS = frozenset({"telegram", "discord"})
 
 
@@ -297,6 +298,14 @@ def _policy(instance_id: str, channel_type: str = "") -> Dict[str, Any]:
     return {"others": found["others"], "guest": dict(found["guest"])}
 
 
+def _has_policy(instance_id: str) -> bool:
+    global _policies
+    with _policies_lock:
+        if _policies is None:
+            _policies = _load_policies()
+        return instance_id in _policies
+
+
 def _set_policy(instance_id: str, others: str, guest: Dict[str, Any]) -> None:
     global _policies
     store.set_channel_access(instance_id, others, json.dumps(guest, ensure_ascii=False))
@@ -377,20 +386,31 @@ def warn_if_unclaimed(channel_type: str, instance_id: str) -> None:
     code = new_claim(instance_id)["code"]
     others = _policy(instance_id, channel_type)["others"]
     zh_mode, en_mode = {
-        GUEST: ("会被当作受限访客", "get the guest assistant"),
-        BLOCKED: ("不会得到回复", "get no answer"),
-    }.get(others, ("可以使用完整的 Agent", "get the full Agent"))
+        GUEST: ("所有成员均以访客权限使用", "everyone uses it as a guest"),
+        BLOCKED: ("机器人暂不回复任何消息", "the bot answers no one for now"),
+    }.get(others, ("所有人都可以使用完整的 Agent", "everyone gets the full Agent"))
     logger.warning(i18n.t(
-        f"[Contacts] {instance_id} 还没有管理员，其他人{zh_mode}。在私聊里把终端打印的认领码发给机器人即可成为管理员"
-        f"（{CLAIM_TTL // 60} 分钟内有效，过期后私聊机器人会重新打印），也可以在控制台的通道访问设置里绑定。",
-        f"[Contacts] {instance_id} has no admin yet; everyone else will {en_mode}. Send the bot the claim code "
-        f"printed in the terminal in a private chat to become its admin (valid for {CLAIM_TTL // 60} minutes; "
-        f"messaging the bot afterwards prints a new one), or bind one in the console's channel access settings."))
+        f"[Contacts] {instance_id} 未绑定管理员，{zh_mode}。在私聊中把终端打印的认领码发给机器人即可成为管理员"
+        f"（{CLAIM_TTL // 60} 分钟内有效，过期后私聊机器人会重新打印），也可以在控制台通道的访问权限中绑定。",
+        f"[Contacts] {instance_id} has no admin yet, so {en_mode}. Send the bot the claim code printed in the "
+        f"terminal in a private chat to become its admin (valid for {CLAIM_TTL // 60} minutes; messaging the bot "
+        f"afterwards prints a new one), or bind one on the channel's Access tab in the console."))
     try:
         print(i18n.t(f"[Contacts] {instance_id} 认领码：/claim {code}",
                      f"[Contacts] Claim code for {instance_id}: /claim {code}"), flush=True)
     except Exception:
         pass
+
+
+def setup_open_channel(channel_type: str, instance_id: str) -> bool:
+    """An open channel just connected from the console answers only its
+    admins, unless access was already set. Whether it still needs an admin."""
+    instance_id = instance_id or channel_type
+    if channel_type not in OPEN_CHANNELS:
+        return False
+    if not _has_policy(instance_id):
+        _set_policy(instance_id, BLOCKED, normalize_guest({}))
+    return is_unclaimed(channel_type, instance_id)
 
 
 def _plugin_rewrite(access: Access, sender_name: str, msg: Any) -> Access:

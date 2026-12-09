@@ -539,7 +539,8 @@ class ChannelsHandler:
             applied[key] = value
 
         existing = self._parse_channel_list(conf().get("channel_type", ""))
-        if channel_name not in existing:
+        added = channel_name not in existing
+        if added:
             existing.append(channel_name)
         new_channel_type = ",".join(existing)
         local_config["channel_type"] = new_channel_type
@@ -590,13 +591,15 @@ class ChannelsHandler:
                 logger.error(f"[WebChannel] Failed to start channel '{channel_name}': {e}",
                              exc_info=True)
 
-        threading.Thread(target=_do_start, daemon=True).start()
         self._bind_setup_owner(channel_name, channel_name, applied)
+        needs_admin = self._setup_open_channel(channel_name, channel_name) if added else False
+        threading.Thread(target=_do_start, daemon=True).start()
 
         return json.dumps({
             "status": "success",
             "channel_type": new_channel_type,
             "downloading": downloading,
+            "needs_admin": needs_admin,
         }, ensure_ascii=False)
 
     def _handle_disconnect(self, channel_name: str):
@@ -732,12 +735,14 @@ class ChannelsHandler:
                     exc_info=True,
                 )
 
-        threading.Thread(target=_do_start, daemon=True).start()
         self._bind_setup_owner(channel_name, inst.instance_id, creds)
+        needs_admin = self._setup_open_channel(channel_name, inst.instance_id) if not instance_id else False
+        threading.Thread(target=_do_start, daemon=True).start()
         return json.dumps({
             "status": "success",
             "instance_id": inst.instance_id,
             "downloading": downloading,
+            "needs_admin": needs_admin,
         }, ensure_ascii=False)
 
     def _handle_instance_save(self, channel_name: str, instance_id: str, updates: dict):
@@ -879,6 +884,15 @@ class ChannelsHandler:
         except ValueError as e:
             return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
         return json.dumps({"status": "success", "contact": contact}, ensure_ascii=False)
+
+    @staticmethod
+    def _setup_open_channel(channel_name: str, instance_id: str) -> bool:
+        try:
+            from agent.guest import contacts
+            return contacts.setup_open_channel(channel_name, instance_id)
+        except Exception as e:
+            logger.warning(f"[WebChannel] Could not set up access for {instance_id}: {e}")
+            return False
 
     @staticmethod
     def _bind_setup_owner(channel_name: str, instance_id: str, updates: dict) -> None:
