@@ -117,6 +117,13 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
+/**
+ * Operating other apps (the phone_ui tool) runs through an accessibility service, which app
+ * stores review apart; only APKs handed out directly carry it. Build those with
+ * -PcowAppControl=true, which merges src/control/AndroidManifest.xml into the app.
+ */
+def appControl = (findProperty("cowAppControl") ?: "false").toString().toBoolean()
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -140,6 +147,10 @@ android {
     sourceSets {
         main {
             assets.srcDirs += kernelAssetsDir
+        }
+        if (appControl) {
+            debug.manifest.srcFile "src/control/AndroidManifest.xml"
+            release.manifest.srcFile "src/control/AndroidManifest.xml"
         }
     }
     signingConfigs {
