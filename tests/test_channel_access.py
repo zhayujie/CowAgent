@@ -203,6 +203,57 @@ def test_a_busy_database_holds_a_message_up_for_at_most_a_moment(env, monkeypatc
         worker.join()
 
 
+# -- open channels --------------------------------------------------------------
+
+def _tg(text, sender="u1", group=False):
+    return _ctx(text, sender=sender, group=group, instance="telegram", channel_type="telegram")
+
+
+def test_an_open_channel_treats_everyone_but_its_admin_as_a_guest(env, capsys):
+    assert contacts.resolve(_tg("hi", sender="stranger")).role == contacts.GUEST
+    assert contacts.resolve(_tg("hi", sender="u2", group=True)).role == contacts.GUEST
+    assert contacts.access_summary("telegram", "telegram") == {"access_others": contacts.GUEST,
+                                                               "access_unclaimed": True}
+    assert contacts.channel_view("telegram", channel_type="telegram")["unclaimed"] is True
+
+    assert contacts.claim_status("telegram")["pending"] is True
+    code = capsys.readouterr().out.split("/claim ")[1].split()[0]
+    assert contacts.resolve(_tg(f"/claim {code}", sender="boss")).role == contacts.ADMIN
+    assert contacts.resolve(_tg("hi", sender="boss")).role == contacts.ADMIN
+    assert contacts.resolve(_tg("hi", sender="stranger")).role == contacts.GUEST
+    assert contacts.access_summary("telegram", "telegram")["access_unclaimed"] is False
+    assert contacts.resolve(_ctx("hi", sender="stranger")).role == contacts.MEMBER
+
+
+def test_an_unclaimed_open_channel_warns_once_per_code_and_never_logs_it(env, capsys, monkeypatch):
+    logged = []
+    monkeypatch.setattr(contacts.logger, "warning", lambda msg, *a, **k: logged.append(msg))
+    contacts.warn_if_unclaimed("discord", "")
+    contacts.warn_if_unclaimed("discord", "discord")
+    contacts.resolve(_ctx("hi", sender="x", instance="discord", channel_type="discord"))
+    assert len(logged) == 1
+    code = capsys.readouterr().out.split("/claim ")[1].split()[0]
+    assert code not in logged[0]
+
+    contacts.warn_if_unclaimed("feishu", "feishu")
+    assert len(logged) == 1
+
+
+def test_an_open_channel_owner_may_still_let_everyone_in(env):
+    contacts.set_others("telegram", "", channel_type="telegram")
+    assert contacts.resolve(_tg("hi", sender="stranger")).role == contacts.MEMBER
+    with pytest.raises(ValueError):
+        contacts.set_others("telegram", contacts.BLOCKED, channel_type="telegram")
+
+
+def test_an_open_channel_stays_closed_when_its_check_fails(env, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(store, "get_contact", broken)
+    assert contacts.resolve(_tg("hi", sender="stranger")).role == contacts.BLOCKED
+
+
 def test_admins_can_be_picked_from_contacts(env):
     contacts.resolve(_ctx("hi", sender="u9", name="Nine"))
     contacts.set_admin("feishu", "feishu", "u9", True)
