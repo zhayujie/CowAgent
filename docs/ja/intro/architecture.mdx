@@ -120,7 +120,8 @@ Agent のシステムワークスペースはデフォルトで `~/cow` にあ�
   "agent_max_context_turns": 30,
   "agent_max_steps": 100,
   "agent_permission_mode": "full-access",
-  "cow_lang": "auto"
+  "cow_lang": "auto",
+  "timezone": ""
 }
 ```
 
@@ -135,3 +136,4 @@ Agent のシステムワークスペースはデフォルトで `~/cow` にあ�
 | `knowledge` | パーソナルナレッジベースの有効化 | `true` |
 | `self_evolution_enabled` | 自己進化の有効化（新規インストールではデフォルト有効） | `false` |
 | `cow_lang` | UI・コマンド文言・システムプロンプトなどの言語。`auto` で自動検出、`zh` / `en` も指定可 | `auto` |
+| `timezone` | 日次メモリ・プロンプト日付・`time` ツール・夜間フラッシュ・スケジュール既定値に使う IANA タイムゾーン（例：`Asia/Tokyo`、`America/Los_Angeles`）。空文字はサーバーのローカル時刻を使用し、Docker 環境では `TZ` の設定も利用可能 | `""` |

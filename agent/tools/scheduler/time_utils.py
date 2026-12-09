@@ -8,7 +8,12 @@ naive local-time behaviour so existing stored tasks are not reinterpreted.
 from croniter import croniter
 from datetime import datetime, timedelta
 
-from common.timezone import UTC, ZoneInfo as ZoneInfo, resolve_timezone
+from common.timezone import (
+    UTC,
+    ZoneInfo as ZoneInfo,
+    configured_timezone,
+    resolve_timezone,
+)
 
 # Fields whose persisted values are scheduling instants. Other metadata such
 # as created_at/updated_at is not needed by the comparison path and is left
@@ -27,15 +32,19 @@ def utc_now() -> datetime:
 
 
 def task_timezone(task: dict):
-    """Return the IANA zone declared by a task, or ``None`` for legacy mode.
+    """Return the IANA zone for a task, or ``None`` for legacy mode.
 
-    A stored schedule that is not a mapping (null, a string) declares no zone.
+    Uses ``schedule.timezone`` when declared; otherwise falls back to the
+    configured ``timezone`` setting (if set). A stored schedule that is not a
+    mapping (null, a string) declares no zone.
     """
     schedule = task.get("schedule")
     if not isinstance(schedule, dict):
         return None
     name = schedule.get("timezone")
-    return resolve_timezone(name) if name else None
+    if name:
+        return resolve_timezone(name)
+    return configured_timezone()
 
 
 def _parse_iso(value: str) -> datetime:

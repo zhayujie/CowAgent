@@ -1,13 +1,12 @@
 """Shared IANA timezone helpers for memory, prompts, time tools, and scheduler.
 
-When an explicit IANA timezone (or ``timezone`` in ``config.json``) is configured,
-wall-clock dates and times are computed with full IANA/DST rules via ``zoneinfo``.
-When unset, helpers fall back to the server-local aware timezone so existing
-deployments keep their legacy behavior.
+When ``timezone`` is set in ``config.json`` (or via the ``TIMEZONE`` env var),
+dates, times, and default task schedules follow that IANA zone with full DST
+rules. When empty/unset, callers keep their legacy server-local behavior.
 """
 
 from datetime import datetime, timezone, tzinfo
-from typing import Optional, Union
+from typing import Optional
 
 from common.log import logger
 
@@ -49,61 +48,28 @@ def get_configured_timezone_name() -> Optional[str]:
     return None
 
 
-def resolve_user_timezone(
-    tz: Optional[Union[str, tzinfo]] = None,
-) -> Optional[tzinfo]:
-    """Resolve an explicit or configured timezone; None means server-local.
+def configured_timezone() -> Optional[tzinfo]:
+    """Resolve the configured ``timezone`` setting, or None for server-local.
 
-    An explicit invalid timezone raises ValueError / ZoneInfoNotFoundError so
-    callers fail fast. An invalid ambient config value logs a warning and falls
-    back to server-local time so a typo in config.json does not break memory
-    writes or prompt building.
+    An invalid configured value logs a warning and falls back to None so a typo
+    in config.json does not break memory, prompts, or scheduling.
     """
-    if tz is not None:
-        if isinstance(tz, tzinfo):
-            return tz
-        if isinstance(tz, str) and not tz.strip():
-            tz = None
-        else:
-            return resolve_timezone(tz)
-
-    configured = get_configured_timezone_name()
-    if configured:
-        try:
-            return resolve_timezone(configured)
-        except Exception as e:
-            logger.warning(
-                f"[Timezone] Invalid configured timezone '{configured}', "
-                f"falling back to server-local time: {e}"
-            )
-    return None
+    name = get_configured_timezone_name()
+    if not name:
+        return None
+    try:
+        return resolve_timezone(name)
+    except Exception as e:
+        logger.warning(
+            f"[Timezone] Invalid configured timezone '{name}', "
+            f"falling back to server-local time: {e}"
+        )
+        return None
 
 
-def format_utc_offset(dt: datetime) -> str:
-    """Format an aware datetime's UTC offset as ``UTC±HH`` or ``UTC±HH:MM``."""
-    utcoffset = dt.utcoffset()
-    offset = int(utcoffset.total_seconds()) if utcoffset is not None else 0
-    sign = "+" if offset >= 0 else "-"
-    hours, minutes = divmod(abs(offset) // 60, 60)
-    return f"UTC{sign}{hours:02d}:{minutes:02d}" if minutes else f"UTC{sign}{hours:02d}"
-
-
-def now_in_timezone(
-    tz: Optional[Union[str, tzinfo]] = None,
-    now: Optional[datetime] = None,
-) -> datetime:
-    """Return a timezone-aware current (or converted) datetime in *tz*.
-
-    Precedence: explicit *tz* -> configured ``timezone`` -> server-local zone.
-    """
-    zone = resolve_user_timezone(tz)
-    if now is None:
-        if zone is not None:
-            return datetime.now(UTC).astimezone(zone)
-        return datetime.now().astimezone()
-
-    is_aware = now.tzinfo is not None and now.tzinfo.utcoffset(now) is not None
-    aware = now if is_aware else now.astimezone()
+def now_in_timezone() -> datetime:
+    """Return the current timezone-aware datetime in the configured or server-local zone."""
+    zone = configured_timezone()
     if zone is not None:
-        return aware.astimezone(zone)
-    return aware.astimezone()
+        return datetime.now(UTC).astimezone(zone)
+    return datetime.now().astimezone()

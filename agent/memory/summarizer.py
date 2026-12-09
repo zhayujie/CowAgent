@@ -10,12 +10,12 @@ Handles memory persistence when conversation context is trimmed or overflows:
 """
 
 import threading
-from typing import Optional, Callable, Any, List, Dict, Union
+from typing import Optional, Callable, Any, List, Dict
 from pathlib import Path
-from datetime import datetime, tzinfo
+from datetime import date, datetime
 from common.atomic_write import write_text_atomic
 from common.log import logger
-from common.timezone import now_in_timezone, resolve_user_timezone
+from common.timezone import now_in_timezone
 
 
 SUMMARIZE_SYSTEM_PROMPT_ZH = """你是一个对话记录助手。请将对话内容归纳为当天的日常记录。
@@ -207,16 +207,9 @@ class MemoryFlushManager:
         self,
         workspace_dir: Path,
         llm_model: Optional[Any] = None,
-        timezone: Optional[Union[str, tzinfo]] = None,
     ):
         self.workspace_dir = workspace_dir
         self.llm_model = llm_model
-        # Validate explicit timezone eagerly; None defers to config/server-local dynamically.
-        self._timezone: Optional[tzinfo] = (
-            resolve_user_timezone(timezone)
-            if timezone is not None and (not isinstance(timezone, str) or timezone.strip())
-            else None
-        )
         
         self.memory_dir = workspace_dir / "memory"
         self.memory_dir.mkdir(parents=True, exist_ok=True)
@@ -230,19 +223,10 @@ class MemoryFlushManager:
         self._daily_inflight_hashes: set = set()  # Day-level hashes dispatched, not yet settled
         self._last_dream_input_hash: str = ""  # "{date}:{daily_hash}" of last dream, for dedup
         self._last_flush_thread: Optional[threading.Thread] = None
-
-    def _now(
-        self,
-        now: Optional[datetime] = None,
-        timezone: Optional[Union[str, tzinfo]] = None,
-    ) -> datetime:
-        """Return a timezone-aware datetime in this manager's effective timezone."""
-        effective_tz = timezone if timezone is not None else self._timezone
-        return now_in_timezone(effective_tz, now=now)
     
     def get_today_memory_file(self, user_id: Optional[str] = None, ensure_exists: bool = False) -> Path:
         """Get today's memory file path: memory/YYYY-MM-DD.md"""
-        today = self._now().strftime("%Y-%m-%d")
+        today = now_in_timezone().strftime("%Y-%m-%d")
         
         if user_id:
             user_dir = self.memory_dir / "users" / user_id
@@ -408,7 +392,7 @@ class MemoryFlushManager:
                 except Exception as e:
                     logger.warning(f"[MemoryFlush] Context summary callback failed: {e}")
 
-            self.last_flush_timestamp = self._now()
+            self.last_flush_timestamp = now_in_timezone()
 
         except Exception as e:
             logger.warning(f"[MemoryFlush] Async flush failed (reason={reason}): {e}")
@@ -436,9 +420,9 @@ class MemoryFlushManager:
         if not summary:
             return False
         try:
-            now = self._now()
+            now = now_in_timezone()
             daily_file = ensure_daily_memory_file(
-                self.workspace_dir, user_id, timezone=now.tzinfo, now=now
+                self.workspace_dir, user_id, today=now.strftime("%Y-%m-%d")
             )
             time_str = now.strftime("%H:%M")
             headers = {
@@ -554,16 +538,15 @@ class MemoryFlushManager:
 
         logger.info(f"[DeepDream] Starting memory distillation (lookback={lookback_days} days)")
 
-        # Anchor the entire distillation run to a single instant and resolved
-        # timezone so a run crossing local midnight or a mid-run config change
-        # keeps daily reads, dedup key, and diary date on the same calendar day.
-        now = self._now()
-        run_tz = now.tzinfo
+        # Anchor the entire distillation run to a single calendar day so a run
+        # crossing local midnight keeps daily reads, dedup key, and diary date aligned.
+        now = now_in_timezone()
+        today_str = now.strftime("%Y-%m-%d")
 
         # Collect materials
         memory_content = self._read_main_memory(user_id)
         daily_content, has_content = self._read_recent_dailies(
-            user_id, lookback_days, now=now, timezone=run_tz
+            user_id, lookback_days, today=now.date()
         )
 
         if not has_content:
@@ -576,7 +559,6 @@ class MemoryFlushManager:
         # invalidate the hash on every subsequent call within the same window.
         import hashlib
         daily_hash = hashlib.md5(daily_content.encode("utf-8")).hexdigest()
-        today_str = now.strftime("%Y-%m-%d")
         dedup_key = f"{today_str}:{daily_hash}"
         if not force and dedup_key == self._last_dream_input_hash:
             logger.info("[DeepDream] Already dreamed today with same daily content, skipping")
@@ -666,7 +648,7 @@ class MemoryFlushManager:
         # Write dream diary
         if dream_diary:
             try:
-                self._write_dream_diary(dream_diary, user_id, now=now, timezone=run_tz)
+                self._write_dream_diary(dream_diary, user_id, today=today_str)
             except Exception as e:
                 logger.warning(f"[DeepDream] Failed to write dream diary: {e}")
 
@@ -687,8 +669,7 @@ class MemoryFlushManager:
         self,
         user_id: Optional[str] = None,
         lookback_days: int = 1,
-        now: Optional[datetime] = None,
-        timezone: Optional[Union[str, tzinfo]] = None,
+        today: Optional[date] = None,
     ) -> tuple:
         """
         Read recent daily memory files.
@@ -700,7 +681,7 @@ class MemoryFlushManager:
 
         parts = []
         has_content = False
-        today = self._now(now=now, timezone=timezone).date()
+        today = today or now_in_timezone().date()
 
         for offset in range(lookback_days):
             day = today - timedelta(days=offset)
@@ -742,8 +723,7 @@ class MemoryFlushManager:
         self,
         content: str,
         user_id: Optional[str] = None,
-        now: Optional[datetime] = None,
-        timezone: Optional[Union[str, tzinfo]] = None,
+        today: Optional[str] = None,
     ):
         """Write dream diary to memory/dreams/YYYY-MM-DD.md."""
         dreams_dir = self.memory_dir / "dreams"
@@ -751,7 +731,7 @@ class MemoryFlushManager:
             dreams_dir = self.memory_dir / "users" / user_id / "dreams"
         dreams_dir.mkdir(parents=True, exist_ok=True)
 
-        today = self._now(now=now, timezone=timezone).strftime("%Y-%m-%d")
+        today = today or now_in_timezone().strftime("%Y-%m-%d")
         diary_file = dreams_dir / f"{today}.md"
         write_text_atomic(diary_file, f"# Dream Diary: {today}\n\n{content}\n")
         logger.info(f"[DeepDream] Wrote dream diary to {diary_file}")
@@ -998,8 +978,7 @@ def create_memory_files_if_needed(workspace_dir: Path, user_id: Optional[str] = 
 def ensure_daily_memory_file(
     workspace_dir: Path,
     user_id: Optional[str] = None,
-    timezone: Optional[Union[str, tzinfo]] = None,
-    now: Optional[datetime] = None,
+    today: Optional[str] = None,
 ) -> Path:
     """
     Ensure today's daily memory file exists, creating it only when actually needed.
@@ -1008,8 +987,7 @@ def ensure_daily_memory_file(
     Args:
         workspace_dir: Workspace directory
         user_id: Optional user ID for user-specific files
-        timezone: Optional IANA timezone name or tzinfo (defaults to config/server-local)
-        now: Optional reference datetime (defaults to current instant)
+        today: Optional YYYY-MM-DD date string (defaults to current date in configured timezone)
         
     Returns:
         Path to today's memory file
@@ -1017,7 +995,7 @@ def ensure_daily_memory_file(
     memory_dir = workspace_dir / "memory"
     memory_dir.mkdir(parents=True, exist_ok=True)
     
-    today = now_in_timezone(timezone, now=now).strftime("%Y-%m-%d")
+    today = today or now_in_timezone().strftime("%Y-%m-%d")
     if user_id:
         user_dir = memory_dir / "users" / user_id
         user_dir.mkdir(parents=True, exist_ok=True)

@@ -24,9 +24,10 @@ available_setting = {
     # "zh" (Chinese) or "en" (English). An explicit value locks the language.
     # value: auto/en/zh
     "cow_lang": "auto",
-    # Optional IANA timezone name (e.g. "Asia/Shanghai", "America/New_York")
-    # used for daily memory dates, prompt dates, and the time tool.
-    # Empty string falls back to the host/server local timezone.
+    # Optional IANA timezone name (e.g. "Asia/Shanghai", "America/Los_Angeles")
+    # used as the default zone for daily memory dates, temporal decay, nightly
+    # flush, prompt dates, the time tool, and scheduled tasks. Empty string
+    # falls back to the host/server local timezone (Docker users can also set TZ).
     "timezone": "",
     # openai api config
     "open_ai_api_key": "",  # openai api key

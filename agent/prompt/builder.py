@@ -5,65 +5,13 @@ System Prompt Builder - 系统提示词构建器
 """
 
 from __future__ import annotations
-import inspect
 import os
 import re
-from datetime import tzinfo
-from typing import List, Dict, Optional, Any, Tuple, Union
+from typing import List, Dict, Optional, Any, Tuple
 from dataclasses import dataclass
 
 from common.log import logger
-from common.timezone import format_utc_offset, now_in_timezone, resolve_user_timezone
 from config import conf
-
-_UNSET = object()
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_WEEKDAYS_ZH = {
-    "Monday": "星期一", "Tuesday": "星期二", "Wednesday": "星期三",
-    "Thursday": "星期四", "Friday": "星期五", "Saturday": "星期六", "Sunday": "星期日",
-}
-
-
-def _resolve_identity_timezone(user_identity: Optional[Dict[str, str]]) -> Optional[tzinfo]:
-    """Resolve an optional IANA timezone from user_identity, ignoring free-form labels."""
-    if not isinstance(user_identity, dict):
-        return None
-    raw = user_identity.get("timezone")
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        return resolve_user_timezone(raw)
-    except Exception as e:
-        logger.debug(f"[PromptBuilder] Ignoring non-IANA user_identity timezone '{raw}': {e}")
-        return None
-
-
-def _callable_accepts_timezone(fn: Any) -> bool:
-    """Return True if *fn* accepts a ``timezone`` keyword argument."""
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return False
-    if "timezone" in params:
-        return params["timezone"].kind in (
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.KEYWORD_ONLY,
-        )
-    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-
-
-def _time_info_for_zone(zone: tzinfo, language: str) -> Dict[str, str]:
-    """Build a runtime time_info dict anchored to *zone*."""
-    now = now_in_timezone(zone)
-    weekday = now.strftime("%A")
-    if language != "en":
-        weekday = _WEEKDAYS_ZH.get(weekday, weekday)
-    return {
-        "date": now.strftime("%Y-%m-%d"),
-        "time": now.strftime("%H:%M:%S"),
-        "weekday": weekday,
-        "timezone": format_utc_offset(now),
-    }
 
 
 @dataclass
@@ -98,7 +46,6 @@ class PromptBuilder:
         runtime_info: Optional[Dict[str, Any]] = None,
         project_dir: Optional[str] = None,
         permission_mode: Optional[str] = None,
-        timezone: Optional[Union[str, tzinfo]] = None,
         **kwargs
     ) -> str:
         """
@@ -129,7 +76,6 @@ class PromptBuilder:
             runtime_info=runtime_info,
             project_dir=project_dir,
             permission_mode=permission_mode,
-            timezone=timezone,
             **kwargs
         )
 
@@ -146,7 +92,6 @@ def build_agent_system_prompt(
     runtime_info: Optional[Dict[str, Any]] = None,
     project_dir: Optional[str] = None,
     permission_mode: Optional[str] = None,
-    timezone: Optional[Union[str, tzinfo]] = None,
     **kwargs
 ) -> str:
     """
@@ -180,46 +125,6 @@ def build_agent_system_prompt(
     """
     sections = []
 
-    # Validate an explicit non-blank timezone eagerly so callers fail fast and
-    # both memory and runtime sections honor it consistently. Treat blank
-    # strings as unset so user_identity / config fallback still applies.
-    has_explicit_tz = timezone is not None and (
-        not isinstance(timezone, str) or bool(timezone.strip())
-    )
-    explicit_tz: Optional[tzinfo] = (
-        resolve_user_timezone(timezone) if has_explicit_tz else None
-    )
-
-    # Resolve dynamic time once so the memory section and runtime section
-    # always agree on "today", even across local midnight or custom time providers.
-    resolved_time_info: Any = _UNSET
-    today_date: Optional[str] = None
-    if runtime_info and callable(runtime_info.get("_get_current_time")):
-        get_time = runtime_info["_get_current_time"]
-        if explicit_tz is not None:
-            if _callable_accepts_timezone(get_time):
-                try:
-                    resolved_time_info = get_time(timezone=explicit_tz)
-                except Exception as e:
-                    logger.warning(f"[PromptBuilder] Failed to get dynamic time: {e}")
-                    resolved_time_info = None
-            else:
-                resolved_time_info = _time_info_for_zone(explicit_tz, language)
-        else:
-            try:
-                resolved_time_info = get_time()
-            except Exception as e:
-                logger.warning(f"[PromptBuilder] Failed to get dynamic time: {e}")
-                resolved_time_info = None
-        if isinstance(resolved_time_info, dict):
-            raw_date = resolved_time_info.get("date")
-            if isinstance(raw_date, str) and _ISO_DATE_RE.match(raw_date.strip()):
-                today_date = raw_date.strip()
-
-    effective_tz = (
-        explicit_tz if explicit_tz is not None else _resolve_identity_timezone(user_identity)
-    )
-
     # 1. Tooling (most important, goes first)
     if tools:
         sections.extend(_build_tooling_section(tools, language))
@@ -231,15 +136,7 @@ def build_agent_system_prompt(
     # 3. Memory (standalone memory capability)
     if memory_manager:
         sections.extend(
-            _build_memory_section(
-                memory_manager,
-                tools,
-                language,
-                workspace_dir,
-                project_dir,
-                today_date=today_date,
-                timezone=effective_tz,
-            )
+            _build_memory_section(memory_manager, tools, language, workspace_dir, project_dir)
         )
 
     # 3.5 Knowledge (structured knowledge base)
@@ -295,7 +192,7 @@ def build_agent_system_prompt(
 
     # 7. Runtime info (meta info, goes last)
     if runtime_info:
-        sections.extend(_build_runtime_section(runtime_info, language, time_info=resolved_time_info))
+        sections.extend(_build_runtime_section(runtime_info, language))
         sections.extend(_build_team_section(runtime_info, language))
 
     # 8. Response language (always appended, independent of the skeleton language)
@@ -577,16 +474,11 @@ def _build_memory_section(
     language: str,
     workspace_dir: str = "",
     project_dir: Optional[str] = None,
-    today_date: Optional[str] = None,
-    timezone: Optional[Union[str, tzinfo]] = None,
 ) -> List[str]:
     """Build the memory section.
 
     ``workspace_dir``/``project_dir`` let project-mode sessions keep memory paths
     anchored to ``workspace_dir`` (absolute) instead of the project cwd.
-    ``today_date`` pins the daily memory filename to the same authoritative date
-    injected by ``_build_runtime_section``; when omitted, falls back to the
-    explicit/configured/server-local timezone.
     """
     if not memory_manager:
         return []
@@ -605,8 +497,8 @@ def _build_memory_section(
     if not has_memory_tools:
         return []
 
-    date_str = today_date or now_in_timezone(timezone).strftime("%Y-%m-%d")
-    today_file = f"{date_str}.md"
+    from common.timezone import now_in_timezone
+    today_file = now_in_timezone().strftime("%Y-%m-%d") + ".md"
 
     if language == "en":
         lines = [
@@ -1187,11 +1079,7 @@ def _build_team_section(runtime_info: Dict[str, Any], language: str) -> List[str
     ]
 
 
-def _build_runtime_section(
-    runtime_info: Dict[str, Any],
-    language: str,
-    time_info: Any = _UNSET,
-) -> List[str]:
+def _build_runtime_section(runtime_info: Dict[str, Any], language: str) -> List[str]:
     """Build the runtime info section.
 
     Only the date goes here: the system prompt heads every request, so a
@@ -1208,15 +1096,9 @@ def _build_runtime_section(
         "",
     ]
 
-    if time_info is _UNSET and callable(runtime_info.get("_get_current_time")):
+    if callable(runtime_info.get("_get_current_time")):
         try:
             time_info = runtime_info["_get_current_time"]()
-        except Exception as e:
-            logger.warning(f"[PromptBuilder] Failed to get dynamic time: {e}")
-            time_info = None
-
-    if isinstance(time_info, dict):
-        try:
             date_label = "Current date" if is_en else "当前日期"
             lines.append(f"{date_label}: {time_info['date']} {time_info['weekday']} ({time_info['timezone']})")
             lines.append("")

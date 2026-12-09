@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from croniter import croniter
+from common.timezone import configured_timezone, get_configured_timezone_name
 from agent.tools.scheduler.time_utils import (
     display_local,
     format_scheduled_time,
@@ -329,6 +330,11 @@ class SchedulerTool(BaseTool):
 
         # Warn the user at creation time so a mistaken silent flag is easy to spot
         silent_desc = "\n🔇 静默模式: 执行后不会推送结果" if action.get("silent") else ""
+        next_run_str = (
+            display_local(task_data["next_run_at"], task_timezone(task_data)).strftime('%Y-%m-%d %H:%M:%S')
+            if task_data.get("next_run_at")
+            else "未知"
+        )
 
         return (
             f"✅ 定时任务创建成功\n\n"
@@ -337,7 +343,7 @@ class SchedulerTool(BaseTool):
             f"⏰ 调度: {schedule_desc}\n"
             f"👤 接收者: {receiver_desc}\n"
             f"{content_desc}{silent_desc}\n"
-            f"🕐 下次执行: {next_run.astimezone().strftime('%Y-%m-%d %H:%M:%S') if next_run else '未知'}"
+            f"🕐 下次执行: {next_run_str}"
         )
     
     def _caller_agent_id(self) -> str:
@@ -579,15 +585,20 @@ class SchedulerTool(BaseTool):
     ) -> Optional[dict]:
         """Parse and validate schedule configuration."""
         try:
-            zone = resolve_timezone(timezone_name) if timezone_name else None
+            if timezone_name:
+                zone = resolve_timezone(timezone_name)
+                effective_tz_name = timezone_name.strip()
+            else:
+                zone = configured_timezone()
+                effective_tz_name = get_configured_timezone_name() if zone is not None else None
 
             if schedule_type == "cron":
-                # Validate the cron expression and preserve the declared IANA
-                # zone. Without a declared zone, keep the legacy naive mode.
+                # Validate the cron expression and preserve the effective IANA
+                # zone. Without a zone, keep the legacy naive mode.
                 croniter(schedule_value)
                 schedule = {"type": "cron", "expression": schedule_value}
-                if timezone_name:
-                    schedule["timezone"] = timezone_name.strip()
+                if effective_tz_name:
+                    schedule["timezone"] = effective_tz_name
                 return schedule
 
             if schedule_type == "interval":
@@ -624,8 +635,8 @@ class SchedulerTool(BaseTool):
                         "type": "once",
                         "run_at": format_scheduled_time(target_time),
                     }
-                    if timezone_name:
-                        schedule["timezone"] = timezone_name.strip()
+                    if effective_tz_name:
+                        schedule["timezone"] = effective_tz_name
                     return schedule
 
                 parsed = parse_scheduled_time(schedule_value, zone)
@@ -640,8 +651,8 @@ class SchedulerTool(BaseTool):
                     run_at = parsed.isoformat()
 
                 schedule = {"type": "once", "run_at": run_at}
-                if timezone_name:
-                    schedule["timezone"] = timezone_name.strip()
+                if effective_tz_name:
+                    schedule["timezone"] = effective_tz_name
                 return schedule
 
             return None
@@ -708,7 +719,7 @@ class SchedulerTool(BaseTool):
         elif schedule_type == "once":
             run_at = schedule.get("run_at", "")
             try:
-                zone = resolve_timezone(schedule["timezone"]) if schedule.get("timezone") else None
+                zone = resolve_timezone(schedule["timezone"]) if schedule.get("timezone") else configured_timezone()
                 dt = display_local(run_at, zone)
                 return f"一次性 ({dt.strftime('%Y-%m-%d %H:%M')})"
             except Exception:

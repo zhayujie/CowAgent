@@ -1,5 +1,6 @@
 {
   "cow_lang": "auto",
+  "timezone": "",
   "channel_type": "web",
   "model": "deepseek-flash",
   "deepseek_api_key": "",
