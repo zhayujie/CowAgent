@@ -19,7 +19,7 @@ const zh = {
     '读取手环、手表等同步到手机健康中心的步数、睡眠、心率、血氧和运动记录；安卓需系统提供健康数据共享（Health Connect），只读不写',
   phone_tool_ui: '操作其他应用',
   phone_tool_ui_desc:
-    '经你同意后，在其他应用里替你点击、输入和滚动；需在系统无障碍设置里单独开启，屏幕顶部全程显示每一步，可随时接管；不操作支付、银行和聊天类应用',
+    '经你同意后，在其他应用里替你点击、输入和滚动；需在系统无障碍设置里单独开启，屏幕顶部全程显示每一步，可随时接管',
   phone_platforms: '支持 {platforms}',
   phone_platform_android: 'Android',
   phone_platform_ios: 'iOS',
@@ -79,7 +79,7 @@ const en: Record<keyof typeof zh, string> = {
     'Read steps, sleep, heart rate, blood oxygen and workouts synced into the phone health store; Android needs Health Connect; read-only',
   phone_tool_ui: 'Operate other apps',
   phone_tool_ui_desc:
-    'With your OK, taps, types and scrolls in another app for you; turned on separately in Accessibility settings, every step shown at the top, take over any time; never payment, banking or messaging apps',
+    'With your OK, taps, types and scrolls in another app for you; turned on separately in Accessibility settings, every step shown at the top, take over any time',
   phone_platforms: 'On {platforms}',
   phone_platform_android: 'Android',
   phone_platform_ios: 'iOS',

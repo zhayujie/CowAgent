@@ -4,7 +4,7 @@
     <string name="reply_channel">Replies</string>
     <string name="health_rationale_title">How health data is used</string>
     <string name="control_service_label">CowAgent app control</string>
-    <string name="control_service_description">When you ask CowAgent to work in an app, it can read that app\'s screen and tap, type and scroll for you. It asks you first every time, shows what it is doing at the top of the screen, and stops as soon as you tap Take over. It never operates payment, banking or messaging apps, and never reads or types passwords.</string>
+    <string name="control_service_description">When you ask CowAgent to work in an app, it can read that app\'s screen and tap, type and scroll for you. It asks you first every time, shows what it is doing at the top of the screen, and stops as soon as you tap Take over. It never reads or types passwords.</string>
     <string name="control_running">CowAgent is working in %1$s</string>
     <string name="control_step_start">Opened, getting started</string>
     <string name="control_step_read">Reading the screen</string>

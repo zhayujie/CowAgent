@@ -586,7 +586,7 @@ const ui: Handler = {
       throw new PhoneError('control_off');
     }
     const opened = await control!.start(str(args.app)).catch(e => {
-      throw nativeFailure(e, ['control_off', 'no_app', 'refused_app']);
+      throw nativeFailure(e, ['control_off', 'no_app', 'self_app']);
     });
     return JSON.parse(opened);
   },

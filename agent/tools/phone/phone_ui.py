@@ -14,8 +14,7 @@ _ERRORS = {
                    "Settings > Accessibility, then try again.",
     "not_started": "No app is being operated. Call start first; the user is asked to allow it.",
     "taken_over": "The user took over. Stop operating the app and tell them where you got to.",
-    "refused_app": "This app is never operated (payments, banking and messaging apps are off limits). "
-                   "Tell the user to do it themselves.",
+    "self_app": "CowAgent cannot operate itself.",
     "no_app": "No app with that name is installed.",
     "no_screen": "The screen cannot be read right now; try screen again in a moment.",
     "password_field": "That is a password field: ask the user to fill it in themselves.",
@@ -38,8 +37,8 @@ class PhoneUi(PhoneTool):
         "start opens the app by name and asks the user to allow it; then read the screen, which lists "
         "its elements by number, and tap, type into or scroll them; back goes back; call finish once "
         "done. Read the screen again after each step. The user sees every step and can take over at "
-        "any time, which ends it; when your reply ends they are offered the way back to the chat. Payment, banking and messaging apps are refused and "
-        "passwords are never read or typed. Never confirm a payment, purchase, sent message, deletion "
+        "any time, which ends it; when your reply ends they are offered the way back to the chat. Passwords are "
+        "never read or typed. Never confirm a payment, purchase, sent message, deletion "
         "or account change: stop before it and tell the user to finish it. Prefer phone_open when "
         "opening a link or starting a call is enough."
     )

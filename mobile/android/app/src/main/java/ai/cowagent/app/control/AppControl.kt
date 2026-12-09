@@ -20,28 +20,16 @@ class ControlError(val code: String, message: String = code) : Exception(message
 /**
  * Operates one other app at a time for the phone_ui tool. A session starts only
  * from the chat, after the user allowed it for that app, and ends when the agent's
- * turn ends, the user takes over or the screen leaves that app. Payment, banking
- * and messaging apps are never operated and password fields are never read or typed.
- * The kernel calls in from Python directly, so steps keep working while the chat
- * is in the background.
+ * turn ends, the user takes over or the screen leaves that app. Password fields are
+ * never read or typed. The kernel calls in from Python directly, so steps keep
+ * working while the chat is in the background.
+ *
+ * Only operate external apps that are authorized to be operated from outside.
  */
 object AppControl {
   private const val MAX_ELEMENTS = 80
   private const val TEXT_CHARS = 80
   private const val SETTLE_MS = 900L
-
-  // Apps the agent never operates, by package or by a name/package match. A build
-  // of your own may edit or empty both; password fields stay off limits either way.
-  private val REFUSED_PACKAGES = setOf(
-    "com.tencent.mm", "com.tencent.mobileqq", "com.tencent.tim", "com.tencent.wework",
-    "com.alibaba.android.rimet", "com.ss.android.lark",
-    "com.eg.android.AlipayGphone", "com.unionpay",
-    "com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall", "com.xunmeng.pinduoduo",
-    "com.sankuai.meituan", "com.android.vending", "com.google.android.apps.walletnfcrel",
-    "com.paypal.android.p2pmobile", "com.whatsapp", "org.telegram.messenger",
-    "com.facebook.orca", "org.thoughtcrime.securesms",
-  )
-  private val REFUSED_NAME = Regex("银行|支付|钱包|证券|理财|bank|wallet|\\bpay", RegexOption.IGNORE_CASE)
 
   private class Session(val pkg: String, val label: String) {
     var steps = 0
@@ -62,7 +50,7 @@ object AppControl {
   fun start(context: Context, query: String): JSONObject {
     val service = CowControlService.instance ?: throw ControlError("control_off")
     val (pkg, label) = findApp(context, query) ?: throw ControlError("no_app")
-    if (pkg == context.packageName || refused(pkg, label)) throw ControlError("refused_app")
+    if (pkg == context.packageName) throw ControlError("self_app")
     val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: throw ControlError("no_app")
     val s = Session(pkg, label)
     session = s
@@ -261,9 +249,6 @@ object AppControl {
       else -> "text"
     }
   }
-
-  private fun refused(pkg: String, label: String) =
-    pkg in REFUSED_PACKAGES || REFUSED_NAME.containsMatchIn(label) || REFUSED_NAME.containsMatchIn(pkg)
 
   private fun findApp(context: Context, query: String): Pair<String, String>? {
     val pm = context.packageManager
