@@ -37,7 +37,7 @@ const ChannelConnection: React.FC<{
   const [feishuScanning, setFeishuScanning] = useState(false)
   // Stored credentials mean the user most likely wants to edit them.
   const [mode, setMode] = useState<'scan' | 'manual'>(() =>
-    fields.some((f) => f.type !== 'bool' && !!f.value) ? 'manual' : 'scan'
+    fields.some((f) => (f.type === 'text' || f.type === 'secret') && !!f.value) ? 'manual' : 'scan'
   )
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, f.value != null ? String(f.value) : '']))
@@ -56,7 +56,7 @@ const ChannelConnection: React.FC<{
     fields.forEach((f) => {
       const v = values[f.key]
       if (f.type === 'secret' && masked[f.key]) return
-      if (v === '' || v == null) return
+      if (v == null || (v === '' && f.key !== 'feishu_owner_open_ids')) return
       cfg[f.key] = f.type === 'number' ? Number(v) : v
     })
     return cfg

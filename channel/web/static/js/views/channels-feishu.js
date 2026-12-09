@@ -231,7 +231,9 @@ function pollFeishuRegisterStatus(statusId) {
                             <p class="text-sm font-medium text-emerald-600 dark:text-emerald-400">${t('feishu_scan_success')}</p>
                         </div>`;
                 }
-                connectFeishuAfterRegister(data.app_id, data.app_secret);
+                const panel = statusEl?.closest('.feishu-panel');
+                const instanceId = panel?.dataset.active === '1' ? panel.dataset.iid : '';
+                connectFeishuAfterRegister(data.app_id, data.app_secret, instanceId);
             } else if (rs === 'expired') {
                 renderFeishuRegisterError(statusId, t('feishu_scan_expired'));
             } else if (rs === 'denied') {
@@ -248,13 +250,14 @@ function pollFeishuRegisterStatus(statusId) {
     }, 2000);
 }
 
-function connectFeishuAfterRegister(appId, appSecret) {
+function connectFeishuAfterRegister(appId, appSecret, instanceId) {
     fetch('/api/channels', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             action: 'connect',
             channel: 'feishu',
+            instance_id: instanceId,
             config: { feishu_app_id: appId, feishu_app_secret: appSecret }
         })
     })

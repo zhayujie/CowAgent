@@ -195,7 +195,7 @@ class ChatChannel(Channel):
         # The single point where an inbound message is bound to an identity.
         # Everything below reads it from the ambient context instead of being
         # handed a workspace path.
-        access = contacts.resolve(context, self)
+        access = context["access"] if "access" in context else contacts.resolve(context, self)
         context["access"] = access
         with use_identity(self._identity_for(context)), contacts.use_access(access):
             logger.debug("[chat_channel] handling context: {}".format(context))
@@ -579,6 +579,15 @@ class ChatChannel(Channel):
     def produce(self, context: Context):
         self.prepare_project_context(context)
         session_id = context["session_id"]
+        # Feishu shortcuts run before the worker. Use the same access decision
+        # for shortcuts and ordinary replies, including admin claim replies.
+        access = None
+        if context.get("channel_type") == "feishu" and context.content:
+            access = contacts.resolve(context, self)
+            context["access"] = access
+        restricted = access is not None and (
+            access.reply is not None or access.role in (contacts.BLOCKED, contacts.GUEST)
+        )
         try:
             from bridge.bridge import Bridge
             agent_bridge = Bridge().get_agent_bridge()
@@ -604,7 +613,7 @@ class ChatChannel(Channel):
             queue_key = session_id
 
         # Fast path: /cancel must not enter the queue.
-        if context.type == ContextType.TEXT and context.content:
+        if not restricted and context.type == ContextType.TEXT and context.content:
             stripped = context.content.strip().lower()
             if stripped in self._BYPASS_QUEUE_COMMANDS:
                 self._handle_cancel_command(context, session_id)
