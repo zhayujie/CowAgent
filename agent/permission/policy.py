@@ -162,11 +162,12 @@ _KNOWN_TOOLS = frozenset({
 
 # MCP tools arrive with names we have never seen. Rather than guess "safe", read
 # the verb: `create_issue` clearly writes, `list_repos` clearly does not.
-# Read-only mode only.
+# Read-only mode and outbound confirmation only.
 _MUTATING_NAME_RE = re.compile(
     r"(?:^|[_\-.])(create|new|add|insert|write|update|edit|modify|patch|set|put|post|"
     r"delete|remove|drop|destroy|purge|clear|reset|rename|move|upload|publish|deploy|"
-    r"send|submit|execute|exec|run|invoke|install|approve|merge|revoke|grant)"
+    r"send|submit|execute|exec|run|invoke|install|approve|merge|revoke|grant|"
+    r"reserve|book|order|buy|purchase|pay|transfer)"
     r"(?:$|[_\-.]|\d)",
     re.IGNORECASE,
 )
