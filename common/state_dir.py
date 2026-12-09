@@ -191,6 +191,11 @@ def menu_file(base=None) -> Path:
     return system_dir(base) / "menu.json"
 
 
+def assets_dir(base=None, ensure: bool = False) -> Path:
+    """Version history of the user's assets and how this device syncs it."""
+    return _ensure(system_dir(base) / "assets", ensure)
+
+
 def themes_dir(base=None) -> Path:
     """Console themes, one folder each; shared by the web and desktop clients."""
     return system_dir(base) / "themes"

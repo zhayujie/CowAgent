@@ -1,9 +1,6 @@
 import {
   faCheck,
   faClock,
-  faDesktop,
-  faGlobe,
-  faLaptop,
   faLink,
   faMobileScreen,
   faPen,
@@ -13,7 +10,6 @@ import {
   faTrashCan,
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
-import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
@@ -27,6 +23,7 @@ import {
   renameInstance,
 } from '../api/cowApi';
 import {ApiError, http} from '../api/http';
+import {platformIcon} from '../components/AssetParts';
 import {Icon} from '../components/Icon';
 import {hostOf, useLinkColor, useServerPicker} from '../components/ServerPicker';
 import {
@@ -43,12 +40,14 @@ import {
   TileButtons,
 } from '../components/settings';
 import {SHEET_DISMISS_MS, Sheet} from '../components/Sheet';
+import {SyncCard} from '../components/SyncCard';
 import {showToast, ToastHost} from '../components/Toast';
 import {PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
-import {setLocalDeviceName, systemDeviceName, useLocalDeviceName} from '../kernel/localKernel';
+import {localDeviceName, setLocalDeviceName, systemDeviceName, useLocalDeviceName} from '../kernel/localKernel';
 import type {RootStackParamList} from '../navigation/types';
 import type {DeviceList, PairedDevice, PairingCode} from '../protocol/resources';
+import {useAssetsStore} from '../store/assetsStore';
 import {useOverviewStore} from '../store/overviewStore';
 import {activeServer, describeConnectError, noteServerName, useLocalServer, useServerStore} from '../store/serverStore';
 import {radius} from '../theme/palette';
@@ -66,16 +65,6 @@ type Renaming = PairedDevice | 'current';
 const REFRESH_MS = 30_000;
 const PAIR_POLL_MS = 2_000;
 const QR_SIZE = 180;
-
-function platformIcon(platform: string): IconDefinition {
-  if (platform === 'ios' || platform === 'android' || platform === 'harmony') {
-    return faMobileScreen;
-  }
-  if (platform === 'desktop') {
-    return faLaptop;
-  }
-  return platform === 'web' ? faGlobe : faDesktop;
-}
 
 /** The last non-null value, so a closing sheet keeps its text while it slides away. */
 function useLingering<T>(value: T | null): T | null {
@@ -95,6 +84,7 @@ export function DevicesScreen({navigation}: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const local = useLocalServer();
+  const assetsUnsupported = useAssetsStore(s => s.unsupported);
   const agentVersion = useOverviewStore(s => s.version);
   const server = activeServer();
   const localName = useLocalDeviceName();
@@ -145,7 +135,7 @@ export function DevicesScreen({navigation}: Props) {
 
   const refresh = async () => {
     setRefreshing(true);
-    await load();
+    await Promise.all([load(), useAssetsStore.getState().load()]);
     setRefreshing(false);
   };
 
@@ -217,6 +207,7 @@ export function DevicesScreen({navigation}: Props) {
           setPairOpen(false);
           showToast(trf('devices_paired', {name: res.device?.name ?? ''}));
           load();
+          useAssetsStore.getState().load();
         } else if (res.state === 'expired') {
           setPairing(p => (p && p.pairing_id === pairingId ? {...p, expired: true} : p));
         }
@@ -277,6 +268,8 @@ export function DevicesScreen({navigation}: Props) {
     if (target === 'current') {
       if (local) {
         setLocalDeviceName(value);
+        // What the kernel calls itself is what devices syncing with it see.
+        renameInstance(localDeviceName()).catch(() => undefined);
         return;
       }
       if (value === list?.instance.name) {
@@ -378,6 +371,8 @@ export function DevicesScreen({navigation}: Props) {
     }
     return devices.map((d, i) => {
       const isCurrent = d.id === current;
+      const state = isCurrent ? tr('devices_this') : d.online ? tr('devices_online') : '';
+      const syncOnly = d.scope === 'sync';
       return (
         <SettingRow
           key={d.id}
@@ -386,10 +381,11 @@ export function DevicesScreen({navigation}: Props) {
           detail={deviceMeta(d)}
           value={isCurrent || d.online ? undefined : seenLabel(d)}
           right={
-            isCurrent ? (
-              <StatusTag label={tr('devices_this')} on />
-            ) : d.online ? (
-              <StatusTag label={tr('devices_online')} on />
+            state || syncOnly ? (
+              <View style={styles.tags}>
+                {!!state && <StatusTag label={state} on />}
+                {syncOnly && <StatusTag label={tr('devices_sync_only')} />}
+              </View>
             ) : undefined
           }
           onPress={() => setMenu(d)}
@@ -438,6 +434,18 @@ export function DevicesScreen({navigation}: Props) {
             )}
           </View>
         </SettingCard>
+
+        {!assetsUnsupported && (
+          <SyncCard
+            style={styles.sync}
+            selfName={currentName}
+            notice={showToast}
+            onDevicesChanged={load}
+            onHistory={() => navigation.navigate('AssetsHistory')}
+            onVersion={v => navigation.navigate('AssetsVersion', {id: v.id})}
+            onInbox={() => navigation.navigate('Inbox')}
+          />
+        )}
 
         <CardLabel desc={tr('devices_mine_note')}>{tr('devices_mine')}</CardLabel>
         <SettingCard>
@@ -668,6 +676,8 @@ const useStyles = makeStyles(t => ({
   dot: {width: 7, height: 7, borderRadius: 4},
   forget: {alignSelf: 'stretch', justifyContent: 'center', paddingLeft: 10},
   tiles: {marginHorizontal: 16, marginTop: 10},
+  tags: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  sync: {marginTop: 16},
   loading: {alignItems: 'center', paddingVertical: 24},
   empty: {alignItems: 'center', paddingVertical: 22},
   emptyText: {fontSize: 13, color: t.t3},

@@ -676,6 +676,12 @@ class AgentBridge:
         except Exception as e:
             logger.warning(f"[AgentBridge] Task runner init failed: {e}")
 
+        try:
+            from agent.assets.service import start as start_assets
+            start_assets(self)
+        except Exception as e:
+            logger.warning(f"[AgentBridge] Asset history init failed: {e}")
+
     def create_agent(self, system_prompt: str, tools: List = None, **kwargs) -> Agent:
         """
         Create the super agent with COW integration

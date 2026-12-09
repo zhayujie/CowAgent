@@ -47,3 +47,4 @@ discord.py
 # for it only where it can be installed.
 web.py; python_version < "3.10"
 web.py>=0.76; python_version >= "3.10"
+dulwich>=0.21.5

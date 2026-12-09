@@ -17,6 +17,10 @@ from channel.web.api.artifacts import (  # noqa: F401
     ArtifactAddHandler, ArtifactDeleteHandler, ArtifactPinHandler,
     ArtifactRenameHandler, ArtifactsHandler,
 )
+from channel.web.api.assets import (  # noqa: F401
+    AssetsCompareHandler, AssetsGitHandler, AssetsLeaveHandler, AssetsLogHandler, AssetsPeersHandler,
+    AssetsRestoreHandler, AssetsStatusHandler, AssetsSyncHandler, AssetsVersionHandler,
+)
 from channel.web.api.auth import (  # noqa: F401
     AuthCheckHandler, AuthLoginHandler, AuthLogoutHandler,
     McpOAuthCallbackHandler,
@@ -129,6 +133,15 @@ URLS = (
     '/api/device', 'DeviceSelfHandler',
     '/api/devices/revoke_others', 'DevicesRevokeOthersHandler',
     '/api/devices/(d_[0-9a-f]+)', 'DeviceHandler',
+    '/api/assets/status', 'AssetsStatusHandler',
+    '/api/assets/sync', 'AssetsSyncHandler',
+    '/api/assets/log', 'AssetsLogHandler',
+    '/api/assets/versions/([0-9a-f]{40})', 'AssetsVersionHandler',
+    '/api/assets/restore', 'AssetsRestoreHandler',
+    '/api/assets/compare', 'AssetsCompareHandler',
+    '/api/assets/leave', 'AssetsLeaveHandler',
+    '/api/assets/peers', 'AssetsPeersHandler',
+    '/api/assets/git(/.*)?', 'AssetsGitHandler',
     '/instance-sw.js', 'InstanceWorkerHandler',
     '/message', 'MessageHandler',
     '/upload', 'UploadHandler',

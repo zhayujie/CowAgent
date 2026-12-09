@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Check, ChevronDown, CircleCheck, CircleMinus, CircleX, ExternalLink, Hand } from 'lucide-react'
+import { Check, ChevronDown, CircleCheck, CircleMinus, CircleX, ExternalLink, GitCompareArrows, Hand } from 'lucide-react'
 import apiClient from '../../api/client'
+import { useAssetsStore } from '../../store/assetsStore'
 import { t } from '../../i18n'
 import Markdown from '../Markdown'
 import { Btn, Modal } from '../../pages/settings/primitives'
@@ -15,6 +16,8 @@ interface ApprovalCardProps {
   onDecided?: (approval: BoardApproval) => void
   /** The inbox's tighter layout. */
   compact?: boolean
+  /** Called before the card opens a dialog of its own, so a popover holding it can close. */
+  onLeave?: () => void
 }
 
 const NOTE_MAX_HEIGHT = 160
@@ -31,7 +34,7 @@ const chipBtn =
 const primaryBtn = `${chipBtn} border-transparent bg-accent text-accent-contrast hover:bg-accent-hover`
 const ghostBtn = `${chipBtn} border-strong text-content-secondary bg-surface hover:bg-surface-2`
 
-const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compact = false }) => {
+const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compact = false, onLeave }) => {
   const navigate = useNavigate()
   const [decided, setDecided] = useState<BoardApproval | null>(null)
   const [note, setNote] = useState('')
@@ -150,6 +153,21 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compac
         <div className="flex items-center gap-2 mt-2">
           {pending ? (
             <div className="flex items-center flex-wrap gap-1.5">
+              {/* A sync conflict is decided from its diff, which the card has no room for. */}
+              {view.kind === 'asset_conflict' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    onLeave?.()
+                    useAssetsStore.getState().openConflict(view)
+                  }}
+                  className={ghostBtn}
+                >
+                  <GitCompareArrows size={12} />
+                  {t('assets_conflict_view')}
+                </button>
+              )}
               {options.length ? (
                 options.map((label, i) => (
                   <button

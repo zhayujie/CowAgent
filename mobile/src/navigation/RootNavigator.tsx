@@ -12,6 +12,10 @@ import {AgentSkillsScreen} from '../screens/AgentSkillsScreen';
 import {AgentsScreen} from '../screens/AgentsScreen';
 import {ApprovalScreen} from '../screens/ApprovalScreen';
 import {ArtifactsScreen} from '../screens/ArtifactsScreen';
+import {AssetsConflictScreen} from '../screens/AssetsConflictScreen';
+import {AssetsFileScreen} from '../screens/AssetsFileScreen';
+import {AssetsHistoryScreen} from '../screens/AssetsHistoryScreen';
+import {AssetsVersionScreen} from '../screens/AssetsVersionScreen';
 import {BoardHistoryScreen} from '../screens/BoardHistoryScreen';
 import {BoardTaskCreateScreen} from '../screens/BoardTaskCreateScreen';
 import {BoardTaskInfoScreen} from '../screens/BoardTaskInfoScreen';
@@ -197,6 +201,10 @@ export function RootNavigator() {
                 <Stack.Screen name="Permissions" component={PermissionsScreen} />
                 <Stack.Screen name="ExternalApi" component={ExternalApiScreen} />
                 <Stack.Screen name="Devices" component={DevicesScreen} />
+                <Stack.Screen name="AssetsHistory" component={AssetsHistoryScreen} />
+                <Stack.Screen name="AssetsVersion" component={AssetsVersionScreen} />
+                <Stack.Screen name="AssetsFile" component={AssetsFileScreen} />
+                <Stack.Screen name="AssetsConflict" component={AssetsConflictScreen} />
                 <Stack.Screen name="GuestShares" component={GuestSharesScreen} />
                 <Stack.Screen name="GuestShareEdit" component={GuestShareEditScreen} />
                 <Stack.Screen name="GuestShareEmbed" component={GuestShareEmbedScreen} />

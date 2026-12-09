@@ -3,6 +3,7 @@ import taskDetailStrings from './locales/taskDetail'
 import scheduleStrings from './locales/schedule'
 import inboxStrings from './locales/inbox'
 import queueStrings from './locales/queue'
+import assetsStrings from './locales/assets'
 
 const translations: Record<string, Record<string, string>> = {
   zh: {
@@ -2881,7 +2882,7 @@ const translations: Record<string, Record<string, string>> = {
   },
 }
 
-for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStrings, queueStrings]) {
+for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStrings, queueStrings, assetsStrings]) {
   Object.assign(translations.zh, extra.zh)
   Object.assign(translations.en, extra.en)
 }

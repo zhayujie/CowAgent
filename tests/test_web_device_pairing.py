@@ -616,3 +616,41 @@ def test_last_use_is_written_sparingly(env, monkeypatch):
     for _ in range(5):
         assert devices.verify(token)
     assert writes == [] and os.stat(path).st_mtime_ns == before
+
+
+def _sync_pair(app, owner):
+    _, created = _call(app, "/api/pairing", "POST", {}, token=owner)
+    _, paired = _call(app, "/auth/pair", "POST", {
+        "code": created["code"], "scope": "sync", "device": {"name": "Laptop", "platform": "desktop"}})
+    return paired
+
+
+def test_a_sync_pairing_gets_a_token_that_only_syncs(env, monkeypatch):
+    pytest.importorskip("dulwich")
+    from agent.assets import service as assets_service
+
+    hosted = []
+
+    class _Service:
+        def prepare_hub(self):
+            hosted.append(True)
+
+    monkeypatch.setattr(assets_service, "get_service", lambda: _Service())
+    app = _app()
+    owner = _owner_token(app)
+    paired = _sync_pair(app, owner)
+    assert paired["status"] == "success" and paired["device"]["scope"] == "sync"
+    assert hosted == [True]
+    res, _ = _call(app, "/api/sessions", token=paired["token"])
+    assert res.status.startswith("401")
+    _, listed = _call(app, "/api/devices", token=owner)
+    assert [d["scope"] for d in listed["devices"] if d["name"] == "Laptop"] == ["sync"]
+
+
+def test_a_sync_pairing_is_refused_where_history_is_off(env, monkeypatch):
+    from agent.assets import service as assets_service
+
+    monkeypatch.setattr(assets_service, "get_service", lambda: None)
+    app = _app()
+    paired = _sync_pair(app, _owner_token(app))
+    assert paired["status"] == "error" and paired["reason"] == "sync_unavailable"

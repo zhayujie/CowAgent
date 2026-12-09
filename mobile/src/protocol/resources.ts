@@ -813,6 +813,9 @@ export interface TaskApproval {
   decided_at?: number;
   /** Only in the approvals list. */
   task_title?: string;
+  /** `asset_conflict`: a sync conflict, decided by picking a version of the file. */
+  kind?: string;
+  payload?: Record<string, unknown>;
 }
 
 /** `GET /api/tasks/inbox`: a finished task the user has not opened yet. */
@@ -940,6 +943,9 @@ export interface PairedDevice {
   origin?: string;
   last_ip?: string;
   online?: boolean;
+  /** `sync`: another CowAgent that only syncs data through this one. */
+  scope?: '' | 'sync';
+  instance_id?: string;
 }
 
 /** The server as a device. */

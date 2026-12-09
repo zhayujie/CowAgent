@@ -1220,8 +1220,16 @@ class AgentInitializer:
             """Get current model name dynamically from config"""
             return conf().get("model", "unknown")
 
+        def get_device():
+            import platform
+            from channel.web.core import identity
+
+            system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
+            return f"{identity.device_name()} ({system})" if system else identity.device_name()
+
         return {
             "_get_model": get_model,
+            "_get_device": get_device,
             "workspace": workspace_root,
             "channel": ", ".join(conf().get("channel_type")) if isinstance(conf().get("channel_type"), list) else conf().get("channel_type", "unknown"),
             "_get_current_time": current_time_info  # Dynamic time function

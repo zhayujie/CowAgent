@@ -263,7 +263,14 @@ function PendingCard({
     const id = approval.agent_id || s.defaultId || '';
     return s.agents.find(a => a.id === id) ?? s.roster.find(a => a.id === id);
   });
-  const source = approval.task_title || trf('inbox_from_task', {id: approval.task_id});
+  // A sync conflict or an Agent's own request has no task.
+  const source =
+    approval.task_title ||
+    (approval.task_id
+      ? trf('inbox_from_task', {id: approval.task_id})
+      : approval.kind === 'asset_conflict'
+        ? tr('sync_title')
+        : '');
   const summary = approval.summary?.trim() ?? '';
   const suggested = approval.options?.[0];
   const foldable = labelHeight > LABEL_FOLDED + 4 || detailsHeight > DETAILS_FOLDED + 4 || (approval.options?.length ?? 0) > 1;
@@ -274,7 +281,7 @@ function PendingCard({
           <AgentAvatar agent={agent} isDefault={!agent || agent.id === defaultId} size={20} />
           <Text style={styles.pendingSource} numberOfLines={1}>
             <Text style={styles.pendingAgent}>{agent?.name || approval.agent_id || 'Agent'}</Text>
-            {` · ${source}`}
+            {source ? ` · ${source}` : ''}
           </Text>
           <Text style={styles.pendingTime}>{relTime(approval.created_at)}</Text>
         </Pressable>

@@ -70,6 +70,7 @@
     <link rel="stylesheet" href="/assets/css/menu.css">
     <link rel="stylesheet" href="/assets/css/themes.css">
     <link rel="stylesheet" href="/assets/css/devices.css">
+    <link rel="stylesheet" href="/assets/css/assets.css">
     <link rel="stylesheet" href="/assets/css/tasks.css">
     <!-- Apply theme/lang before first paint to avoid flash of unstyled content.
          This runs synchronously in <head> so the correct class is on <html>
@@ -216,6 +217,7 @@
 <!--#include templates/modals/share-dialogs.html-->
 
 <!--#include templates/modals/instance-dialogs.html-->
+<!--#include templates/modals/assets-dialogs.html-->
 
     <!-- Split out of a single console.js. These are classic scripts, not
          modules: they share one global scope and `defer` runs them in this
@@ -291,6 +293,7 @@
     <script defer src="/assets/js/views/menu-editor.js"></script>
     <script defer src="/assets/js/views/shares.js"></script>
     <script defer src="/assets/js/views/devices.js"></script>
+    <script defer src="/assets/js/views/assets.js"></script>
 
     <!-- Last of the core layer rather than first, which is where it sat in
          console.js. It installs a window.fetch wrapper for 401 handling, and

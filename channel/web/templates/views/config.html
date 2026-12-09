@@ -346,6 +346,31 @@
                             <div id="config-panel-devices" class="grid gap-6 hidden">
                                 <div id="devices-self" class="dev-self"></div>
 
+                                <!-- Data sync: memory, skills, rules and knowledge kept the same
+                                     across devices. views/assets.js -->
+                                <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-6">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center flex-shrink-0">
+                                            <i class="fas fa-rotate text-blue-700 dark:text-blue-300 text-sm"></i>
+                                        </div>
+                                        <div class="min-w-0 flex-1">
+                                            <h3 class="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                                                <span data-i18n="sync_title">数据同步</span>
+                                                <span class="cfg-tip" data-tip-key="sync_tip" data-tip-float data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                                            </h3>
+                                            <p id="sync-sub" class="text-xs text-slate-400 dark:text-slate-500 mt-0.5 truncate"></p>
+                                        </div>
+                                        <div id="sync-actions" class="flex items-center gap-1.5 flex-shrink-0"></div>
+                                        <label class="relative inline-flex items-center cursor-pointer flex-shrink-0 ml-1">
+                                            <input id="sync-switch" type="checkbox" class="sr-only peer" onchange="onSyncSwitch(this)" disabled>
+                                            <div class="w-9 h-5 bg-slate-200 dark:bg-slate-700 peer-checked:bg-primary-400 rounded-full peer-disabled:opacity-50
+                                                        after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white
+                                                        after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"></div>
+                                        </label>
+                                    </div>
+                                    <div id="sync-body"></div>
+                                </div>
+
                                 <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-6">
                                     <div class="flex flex-col sm:flex-row sm:items-center gap-3 mb-3">
                                         <div class="flex items-center gap-3 min-w-0 flex-1">
