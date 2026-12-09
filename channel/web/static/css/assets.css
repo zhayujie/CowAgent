@@ -128,8 +128,20 @@
     border-bottom: 1px solid rgb(100 116 139 / 0.12);
 }
 .assets-file-head { flex-wrap: wrap; }
-.assets-file-head > .truncate { min-width: 160px; }
 .assets-file-head button { white-space: nowrap; }
+.assets-file-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 160px;
+    text-align: left;
+    cursor: pointer;
+}
+.assets-file-chevron { flex-shrink: 0; font-size: 10px; color: rgb(var(--cw-slate-400)); transition: transform 0.15s ease; }
+.assets-file.is-open .assets-file-chevron { transform: rotate(90deg); }
+.assets-file:not(.is-open) .assets-file-head { border-bottom: 0; }
+.assets-file:not(.is-open) .assets-file-body { display: none; }
 .dark .assets-file-head { background: rgba(255, 255, 255, 0.03); border-bottom-color: rgba(255, 255, 255, 0.06); }
 .assets-status {
     flex-shrink: 0;

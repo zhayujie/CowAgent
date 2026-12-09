@@ -117,6 +117,23 @@ def test_snapshot_records_only_changes(tmp_path):
     assert detail["files"][0]["lines"][-1] == "+two"
 
 
+def test_a_version_lists_its_files_and_diffs_one_at_a_time(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "MEMORY.md", "one\n")
+    write(repo.root, "USER.md", "name\n")
+    repo.snapshot()
+    write(repo.root, "MEMORY.md", "one\ntwo\n")
+    (repo.root / "USER.md").unlink()
+    sha = repo.snapshot()
+    listed = repo.detail(sha, diffs=False)["files"]
+    assert listed == [{"path": "MEMORY.md", "status": "modified"}, {"path": "USER.md", "status": "deleted"}]
+    one = repo.file_diff(sha, "MEMORY.md")
+    assert one["status"] == "modified" and one["added"] == 1 and one["lines"][-1] == "+two"
+    assert repo.file_diff(sha, "USER.md")["removed"] == 1
+    with pytest.raises(AssetError):
+        repo.file_diff(sha, "RULE.md")
+
+
 def test_revert_keeps_later_edits(tmp_path):
     repo = make(tmp_path, "a")
     write(repo.root, "RULE.md", "1\n2\n3\n4\n5\n6\n7\n")

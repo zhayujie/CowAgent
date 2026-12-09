@@ -14,7 +14,7 @@
    Classic script sharing the global scope. */
 
 let assetsSync = null;          // /api/assets/status .sync
-let assetsHistory = { versions: [], more: false, path: '', selected: '', loading: false };
+let assetsHistory = { versions: [], more: false, path: '', selected: '', loading: false, detail: null };
 let syncSetup = null;           // the turn-on dialog: { hub, members, url, token, link, code, busy, error }
 let syncDialog = null;          // the add-device dialog: { token, error }
 let syncProgress = {};          // instance item id (or 'self') -> 'busy' | 'ok' | error text
@@ -854,7 +854,7 @@ async function addSyncDevice(id) {
 // ---------------------------------------------------------------------------
 
 function openAssetsHistory(path) {
-    assetsHistory = { versions: [], more: false, path: path || '', selected: '', loading: false };
+    assetsHistory = { versions: [], more: false, path: path || '', selected: '', loading: false, detail: null };
     document.getElementById('assets-history-overlay').classList.remove('hidden');
     document.getElementById('assets-history-detail').innerHTML = '';
     _renderAssetsFilter();
@@ -1048,9 +1048,10 @@ function selectAssetsVersion(id) {
     _renderAssetsList();
     const box = document.getElementById('assets-history-detail');
     box.innerHTML = `<div class="py-10 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
-    fetch(`/api/assets/versions/${id}`).then(r => r.json()).then(data => {
+    fetch(`/api/assets/versions/${id}?diffs=0`).then(r => r.json()).then(data => {
         if (assetsHistory.selected !== id) return;
         if (data.status !== 'success') throw new Error(data.message || '');
+        assetsHistory.detail = data.version;
         _renderAssetsDetail(data.version);
     }).catch(() => {
         box.innerHTML = `<div class="py-10 text-center text-sm text-slate-400">${escapeHtml(t('assets_history_failed'))}</div>`;
@@ -1084,22 +1085,23 @@ function _renderAssetsDetail(v) {
     const when = new Date(v.time * 1000).toLocaleString();
     const files = v.files.map((f, i) => {
         const status = `<span class="assets-status is-${f.status}">${escapeHtml(t(`assets_status_${f.status}`))}</span>`;
-        const counts = (f.added || f.removed)
-            ? `<span class="text-emerald-600 dark:text-emerald-400">+${f.added}</span> <span class="text-red-500">−${f.removed}</span>` : '';
         // A deleted file is put back as it was just before; anything else as this version left it.
         const restoreTo = f.status === 'deleted' ? (v.parents[0] || '') : v.id;
         const restoreKey = f.status === 'deleted' ? 'assets_restore_deleted' : 'assets_restore';
         const pathArg = escapeHtml(JSON.stringify(f.path)).replace(/"/g, '&quot;');
         return `
-            <div class="assets-file">
+            <div class="assets-file" data-file="${i}">
                 <div class="assets-file-head">
-                    ${status}
-                    <span class="font-mono text-xs text-slate-700 dark:text-slate-200 truncate flex-1 min-w-0">${escapeHtml(f.path)}</span>
-                    <span class="text-xs font-mono whitespace-nowrap">${counts}</span>
+                    <button type="button" class="assets-file-toggle" onclick="toggleAssetsFile(${i})">
+                        <i class="fas fa-chevron-right assets-file-chevron"></i>
+                        ${status}
+                        <span class="font-mono text-xs text-slate-700 dark:text-slate-200 truncate">${escapeHtml(f.path)}</span>
+                    </button>
+                    <span class="text-xs font-mono whitespace-nowrap" data-counts></span>
                     <button class="${ASSETS_BTN} !py-1" onclick="filterAssetsHistory(${pathArg})">${escapeHtml(t('assets_file_history'))}</button>
                     ${restoreTo ? `<button class="${ASSETS_BTN} !py-1" data-idx="${i}" data-tooltip="${escapeHtml(t(`${restoreKey}_tip`))}" data-tip-float onclick="confirmAssetsRestore(${pathArg}, '${restoreTo}', '${restoreKey}')">${escapeHtml(t(restoreKey))}</button>` : ''}
                 </div>
-                ${_assetsDiff(f)}
+                <div class="assets-file-body"></div>
             </div>`;
     }).join('');
     const conflicts = (v.conflicts || []).length
@@ -1116,7 +1118,41 @@ function _renderAssetsDetail(v) {
         ${conflicts}
         ${first ? `<div class="mt-3 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-white/5 rounded-lg px-3 py-2">${escapeHtml(t('assets_first_note').replace('{name}', v.device_name || ''))}</div>` : ''}
         <div id="assets-detail-error" class="hidden mt-3 text-xs text-red-500"></div>
-        <div class="mt-4 grid gap-4">${files || `<div class="text-sm text-slate-400">${escapeHtml(t('assets_diff_empty'))}</div>`}</div>`;
+        <div class="mt-4 grid gap-3">${files || `<div class="text-sm text-slate-400">${escapeHtml(t('assets_diff_empty'))}</div>`}</div>`;
+    if (v.files.length <= ASSETS_OPEN_UP_TO) v.files.forEach((_, i) => toggleAssetsFile(i));
+}
+
+// A version changing this few files shows their diffs straight away; a larger one only when asked.
+const ASSETS_OPEN_UP_TO = 3;
+
+/** Opens or closes one changed file; its diff is fetched the first time it opens. */
+function toggleAssetsFile(i) {
+    const v = assetsHistory.detail;
+    const card = document.querySelector(`#assets-history-detail [data-file="${i}"]`);
+    if (!v || !card) return;
+    const open = card.classList.toggle('is-open');
+    if (open && !card.dataset.loaded) _loadAssetsFile(v, i, card);
+}
+
+function _loadAssetsFile(v, i, card) {
+    const body = card.querySelector('.assets-file-body');
+    card.dataset.loaded = 'loading';
+    body.innerHTML = `<div class="py-6 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
+    fetch(`/api/assets/versions/${v.id}?path=${encodeURIComponent(v.files[i].path)}`).then(r => r.json()).then(data => {
+        if (assetsHistory.detail !== v) return;
+        if (data.status !== 'success' || !data.file) throw new Error(data.message || '');
+        const file = data.file;
+        card.dataset.loaded = 'done';
+        body.innerHTML = _assetsDiff(file);
+        if (file.added || file.removed) {
+            card.querySelector('[data-counts]').innerHTML =
+                `<span class="text-emerald-600 dark:text-emerald-400">+${file.added}</span> <span class="text-red-500">−${file.removed}</span>`;
+        }
+    }).catch(() => {
+        if (assetsHistory.detail !== v) return;
+        delete card.dataset.loaded;
+        body.innerHTML = `<div class="assets-diff-note">${escapeHtml(t('assets_history_failed'))}</div>`;
+    });
 }
 
 function _assetsDetailError(message) {

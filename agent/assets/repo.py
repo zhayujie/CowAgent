@@ -378,13 +378,25 @@ class AssetRepo:
         page = shas[offset:offset + limit]
         return [self.describe(s) for s in page], len(shas) > offset + limit
 
-    def detail(self, sha: bytes) -> dict:
+    def detail(self, sha: bytes, diffs: bool = True) -> dict:
+        """One version and the files it changed; without ``diffs`` only their
+        paths, for a version too large to diff every file at once."""
         view = self.describe(sha, with_files=False)
         files = []
         for path, status, old, new in self.changes(sha):
-            files.append({"path": path, "status": status, **_diff(self.blob(old), self.blob(new))})
+            entry = {"path": path, "status": status}
+            if diffs:
+                entry.update(_diff(self.blob(old), self.blob(new)))
+            files.append(entry)
         view["files"] = files
         return view
+
+    def file_diff(self, sha: bytes, path: str) -> dict:
+        """How one file changed in a version."""
+        for changed, status, old, new in self.changes(sha):
+            if changed == path:
+                return {"path": changed, "status": status, **_diff(self.blob(old), self.blob(new))}
+        raise AssetError(f"{path} did not change in this version", "not_found")
 
     def last_change(self, commit_sha: bytes, path: str) -> Tuple[int, str]:
         """When ``path`` last changed in the history up to ``commit_sha``,
