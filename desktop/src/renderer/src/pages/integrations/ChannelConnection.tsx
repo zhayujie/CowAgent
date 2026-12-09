@@ -5,7 +5,7 @@ import apiClient from '../../api/client'
 import type { ChannelInfo } from '../../types'
 import { Btn } from '../settings/primitives'
 import QrScanPanel from '../../components/QrScanPanel'
-import { FieldRow, MASK_RE, ModeTab, pendingState } from './channelUi'
+import { FieldRow, MASK_RE, ModeTab, pendingState, type ConnectResult } from './channelUi'
 
 // Channels that connect via QR scanning rather than credential fields.
 const QR_PROVIDERS: Record<string, 'weixin' | 'feishu'> = { weixin: 'weixin', feishu: 'feishu' }
@@ -21,7 +21,7 @@ const ChannelConnection: React.FC<{
   adding?: boolean
   // Connect always mints a new instance rather than editing the existing one.
   newInstance?: boolean
-  onConnected: (notice?: string) => void
+  onConnected: (notice?: string, res?: ConnectResult) => void
   onSaved?: () => void
 }> = ({ channel, multiAgent, adding = false, newInstance = false, onConnected, onSaved }) => {
   const qrProvider = QR_PROVIDERS[channel.name]
@@ -83,7 +83,7 @@ const ChannelConnection: React.FC<{
       }
       if (adding) {
         // Feishu fetches its SDK bundle in the background on first enable.
-        onConnected(res.downloading ? t('feishu_sdk_downloading_hint') : undefined)
+        onConnected(res.downloading ? t('feishu_sdk_downloading_hint') : undefined, res as ConnectResult)
         return
       }
       setStatus({ text: t('channels_save_ok'), ok: true })

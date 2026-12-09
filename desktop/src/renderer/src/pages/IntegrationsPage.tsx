@@ -26,6 +26,7 @@ import {
   KindIcon,
   StateBadge,
   accessSummary,
+  UNCLAIMED_NOTES,
   channelTitle,
   pendingState,
   type ChannelRow,
@@ -71,7 +72,7 @@ const IntegrationsPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
   const [lan, setLan] = useState<string[]>([])
 
   const [adding, setAdding] = useState(false)
-  const [detail, setDetail] = useState<{ iid: string; tab?: DetailTab } | null>(null)
+  const [detail, setDetail] = useState<{ iid: string; tab?: DetailTab; claim?: boolean } | null>(null)
   const [apiOpen, setApiOpen] = useState(false)
   const [editor, setEditor] = useState<{ slug: string; focus?: 'password' } | null>(null)
   const [embedSlug, setEmbedSlug] = useState('')
@@ -276,7 +277,7 @@ const IntegrationsPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
         )}
         {pending !== 'scanning' && ch.access_unclaimed && (
           <IntgNote action={{ label: t('channels_unclaimed_action'), onClick: () => setDetail({ iid: ch.iid, tab: 'access' }) }}>
-            {t('channels_unclaimed_note')}
+            {t(UNCLAIMED_NOTES[ch.access_others || ''])}
           </IntgNote>
         )}
       </React.Fragment>
@@ -419,10 +420,13 @@ const IntegrationsPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
             setEditor({ slug: '' })
           }}
           onPickChatApi={() => void pickChatApi()}
-          onConnected={(ch, hint) => {
+          onConnected={(ch, hint, res) => {
             setAdding(false)
-            void loadChannels()
             notice(hint || tf('channels_connected_toast', { name: localizedLabel(ch.label) }))
+            // A bot that answers only its admins opens straight on adding the first one.
+            void loadChannels().then(() => {
+              if (res?.needs_admin) setDetail({ iid: res.instance_id || ch.name, tab: 'access', claim: true })
+            })
           }}
           onClose={() => setAdding(false)}
         />
@@ -433,6 +437,7 @@ const IntegrationsPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
           multiAgent={multiAgent}
           projectEditable={projectEditable(detailRow)}
           tab={detail.tab}
+          claim={detail.claim}
           onClose={() => {
             setDetail(null)
             void loadChannels(true)

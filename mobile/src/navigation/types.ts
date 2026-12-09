@@ -47,7 +47,8 @@ export type RootStackParamList = {
   /** `instanceId` picks one bot in multi-Agent mode; `add` opens the connect form for a new one. */
   Channel: {name: string; instanceId?: string; add?: boolean};
   /** Who the channel's bot answers. */
-  ChannelAccess: {name: string; instanceId?: string};
+  /** `claim` opens on adding the first admin, as for a bot just connected. */
+  ChannelAccess: {name: string; instanceId?: string; claim?: boolean};
   Settings: undefined;
   Agents: undefined;
   AgentCreate: undefined;

@@ -1060,7 +1060,10 @@ export async function channelAction(
   if (instanceId !== undefined) {
     body.instance_id = instanceId;
   }
-  return http.request<{status: string; instance_id?: string; downloading?: boolean}>('/api/channels', {body});
+  return http.request<{status: string; instance_id?: string; downloading?: boolean; needs_admin?: boolean}>(
+    '/api/channels',
+    {body},
+  );
 }
 
 export async function renameChannelInstance(channel: string, instanceId: string, name: string) {

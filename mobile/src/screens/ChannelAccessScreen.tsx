@@ -9,7 +9,7 @@ import {CardLabel, ConfirmSheet, FieldSheet, Footnote, MONO, SettingCard, Settin
 import {Sheet} from '../components/Sheet';
 import {showToast, ToastHost} from '../components/Toast';
 import {Chip, EmptyState, PageHeader} from '../components/ui';
-import {tr, trf} from '../i18n';
+import {tr, trf, type MessageKey} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {ChannelAccess} from '../protocol/resources';
 import {useChannelStore} from '../store/channelStore';
@@ -41,7 +41,8 @@ export function ChannelAccessScreen({navigation, route}: Props) {
   const reloadChannels = useChannelStore(s => s.load);
   const [data, setData] = useState<ChannelAccess | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!route.params.claim);
+  const fresh = useRef(!!route.params.claim);
   const [editingDaily, setEditingDaily] = useState(false);
   const [removing, setRemoving] = useState<Person | null>(null);
   // A restricting mode picked before there was an admin, applied once one is added.
@@ -121,6 +122,7 @@ export function ChannelAccessScreen({navigation, route}: Props) {
   };
 
   const onAdded = (who: string, next: ChannelAccess | null) => {
+    fresh.current = false;
     setAdding(false);
     if (next) {
       setData(next);
@@ -247,10 +249,11 @@ export function ChannelAccessScreen({navigation, route}: Props) {
         channel={channel}
         instanceId={instanceId}
         data={data}
-        needed={!!pending.current}
+        note={pending.current ? 'channel_access_need_admin' : fresh.current ? 'channel_access_new_bot' : undefined}
         onAdded={onAdded}
         onClose={() => {
           pending.current = null;
+          fresh.current = false;
           setAdding(false);
         }}
       />
@@ -283,7 +286,7 @@ function AddAdminSheet({
   channel,
   instanceId,
   data,
-  needed,
+  note,
   onAdded,
   onClose,
 }: {
@@ -291,7 +294,7 @@ function AddAdminSheet({
   channel: string;
   instanceId: string;
   data: ChannelAccess;
-  needed: boolean;
+  note?: MessageKey;
   /** `next` is null when the fresh settings could not be read. */
   onAdded: (who: string, next: ChannelAccess | null) => void;
   onClose: () => void;
@@ -373,7 +376,7 @@ function AddAdminSheet({
   return (
     <Sheet visible={visible} onClose={onClose} title={tr('channel_admin_title')}>
       <ScrollView style={styles.sheetBody} bounces={false} keyboardShouldPersistTaps="handled">
-        {needed && <Text style={styles.need}>{tr('channel_access_need_admin')}</Text>}
+        {note && <Text style={styles.need}>{tr(note)}</Text>}
 
         <Text style={styles.way}>{tr('channel_admin_way_code')}</Text>
         <Text style={styles.wayTip}>{tr('channel_admin_code_tip')}</Text>

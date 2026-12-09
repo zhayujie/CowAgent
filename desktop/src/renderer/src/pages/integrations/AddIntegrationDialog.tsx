@@ -5,7 +5,7 @@ import type { ChannelInfo } from '../../types'
 import Tooltip from '../../components/Tooltip'
 import { Modal } from '../settings/primitives'
 import ChannelConnection from './ChannelConnection'
-import { ChannelIcon, KindIcon } from './channelUi'
+import { ChannelIcon, KindIcon, type ConnectResult } from './channelUi'
 
 const TypeButton: React.FC<{
   icon: React.ReactNode
@@ -51,7 +51,7 @@ const AddIntegrationDialog: React.FC<{
   apiEnabled: boolean
   onPickGuestPage: () => void
   onPickChatApi: () => void
-  onConnected: (channel: ChannelInfo, notice?: string) => void
+  onConnected: (channel: ChannelInfo, notice?: string, res?: ConnectResult) => void
   onClose: () => void
 }> = ({ channels, multiAgent, isMultiInstanceType, apiEnabled, onPickGuestPage, onPickChatApi, onConnected, onClose }) => {
   const [picked, setPicked] = useState('')
@@ -97,7 +97,7 @@ const AddIntegrationDialog: React.FC<{
           multiAgent={multiAgent}
           adding
           newInstance={newInstance}
-          onConnected={(notice) => onConnected(channel, notice)}
+          onConnected={(notice, res) => onConnected(channel, notice, res)}
         />
       ) : (
         <div className="space-y-5">

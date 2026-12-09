@@ -162,6 +162,17 @@ export function ChannelScreen({navigation, route}: Props) {
     try {
       const res = await channelAction(action, params.name, buildChannelConfig(fields, values), instanceArg);
       if (action === 'connect') {
+        if (res.needs_admin) {
+          // A bot that answers only its admins opens straight on adding the first one.
+          await load();
+          showToast(trf('channel_connected_named', {name: label}));
+          navigation.replace('ChannelAccess', {
+            name: params.name,
+            instanceId: multiAgent && multiType ? res.instance_id : undefined,
+            claim: true,
+          });
+          return;
+        }
         await connected({instanceId: res.instance_id, downloading: res.downloading});
         return;
       }
