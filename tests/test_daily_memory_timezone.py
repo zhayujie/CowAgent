@@ -109,12 +109,16 @@ def test_invalid_timezone_logs_warning_and_falls_back(monkeypatch, caplog):
     instant = _utc("2026-12-08T02:25:00")
     _freeze_utc(monkeypatch, instant)
     monkeypatch.setitem(conf(), "timezone", "Invalid/Zone")
+    # common.log.logger disables propagation by default; enable it so caplog captures warnings.
+    monkeypatch.setattr(tz_utils.logger, "propagate", True)
 
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("WARNING", logger=tz_utils.logger.name):
         result = tz_utils.now_in_timezone()
 
     assert result == instant.astimezone()
     assert "Invalid/Zone" in caplog.text
+    # An invalid global timezone must not be persisted onto newly parsed schedules.
+    assert "timezone" not in SchedulerTool()._parse_schedule("once", "2026-12-08T19:00:00")
 
 
 def test_scheduler_and_daily_flush_follow_configured_timezone(monkeypatch):
@@ -136,6 +140,10 @@ def test_scheduler_and_daily_flush_follow_configured_timezone(monkeypatch):
         "expression": "0 19 * * *",
         "timezone": "America/Los_Angeles",
     }
+
+    rel_schedule = tool._parse_schedule("once", "+10m")
+    assert rel_schedule["timezone"] == "America/Los_Angeles"
+    assert rel_schedule["run_at"].endswith("+00:00")
 
     # Stored task with no schedule.timezone also inherits the configured timezone.
     implicit_task = {"id": "t1", "schedule": {"type": "cron", "expression": "0 19 * * *"}}
