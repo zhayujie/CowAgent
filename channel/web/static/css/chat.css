@@ -347,16 +347,141 @@
 .composer-send-btn:hover:not(:disabled) { background: #35A55A; }
 .composer-send-btn:disabled { background: rgb(var(--cw-slate-300)); cursor: not-allowed; }
 .dark .composer-send-btn:disabled { background: rgb(var(--cw-slate-600)); }
-.composer-steer-btn {
-    background: transparent;
-    border: 1px solid #BBF0CD;
-    color: #35A55A;
+/* Waiting list: messages sent while a reply runs. A zero-height anchor lets it
+   float over the bottom of the conversation, just above the composer border
+   (py-3 + 8px gap), without changing the layout around it. Below the composer
+   popovers (z 50+), which open over it. */
+.message-queue-anchor {
+    position: relative;
+    height: 0;
 }
-.composer-steer-btn:hover:not(:disabled) { background: rgb(var(--cw-primary-50)); }
-.composer-steer-btn:disabled { background: transparent; border-color: rgb(var(--cw-slate-200)); color: rgb(var(--cw-slate-300)); }
-.dark .composer-steer-btn { border-color: rgb(var(--cw-primary-400) / 0.4); color: rgb(var(--cw-accent-ink)); }
-.dark .composer-steer-btn:hover:not(:disabled) { background: rgb(var(--cw-primary-400) / 0.14); }
-.dark .composer-steer-btn:disabled { border-color: rgba(255,255,255,0.12); color: rgb(var(--cw-slate-600)); }
+.message-queue.hidden { display: none; }
+.message-queue {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 20px;
+    /* Lowest layer: popovers can be dismissed, the waiting list cannot. */
+    z-index: 0;
+    max-height: min(40vh, 280px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 6px 8px 8px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    border-radius: 14px;
+    background: rgb(var(--cw-slate-50));
+    box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.14), 0 2px 6px -2px rgba(0, 0, 0, 0.06);
+    font-size: 12.5px;
+}
+.dark .message-queue {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: rgb(var(--cw-panel));
+    box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.4), 0 2px 6px -2px rgba(0, 0, 0, 0.2);
+}
+.message-queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px 6px;
+    color: rgb(var(--cw-slate-500));
+}
+.message-queue.is-collapsed { padding-bottom: 6px; }
+.message-queue.is-collapsed .message-queue-head { padding-bottom: 0; }
+.message-queue-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.message-queue-title:hover { color: rgb(var(--cw-slate-700)); }
+.dark .message-queue-title:hover { color: rgb(var(--cw-slate-200)); }
+.message-queue-title i { font-size: 11px; color: rgb(var(--cw-primary-500)); }
+.message-queue-title .message-queue-chevron { width: 10px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
+.message-queue-title-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.message-queue-title.is-paused,
+.message-queue-title.is-paused i { color: #D97706; }
+.message-queue-ops { display: flex; gap: 10px; flex-shrink: 0; }
+.message-queue-op {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 12px;
+    color: rgb(var(--cw-slate-500));
+    cursor: pointer;
+}
+.message-queue-op:hover,
+.message-queue-op.is-primary { color: rgb(var(--cw-primary-500)); }
+.message-queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.message-queue-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px 5px 8px;
+    border-radius: 9px;
+    background: #fff;
+    color: rgb(var(--cw-slate-700));
+}
+.dark .message-queue-item {
+    background: rgba(255, 255, 255, 0.06);
+    color: rgb(var(--cw-slate-200));
+}
+.message-queue-index {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: rgb(var(--cw-primary-400) / 0.14);
+    color: rgb(var(--cw-primary-500));
+    font-size: 11px;
+    line-height: 18px;
+    text-align: center;
+}
+.message-queue-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.message-queue-attach {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: rgb(var(--cw-slate-400));
+}
+.message-queue-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: rgb(var(--cw-slate-400));
+    font-size: 11px;
+    cursor: pointer;
+}
+.message-queue-btn:hover { background: rgb(var(--cw-slate-200) / 0.7); color: rgb(var(--cw-slate-700)); }
+.dark .message-queue-btn:hover { background: rgba(255, 255, 255, 0.12); color: rgb(var(--cw-slate-100)); }
 
 /* Compact attachment chips/thumbnails so adding one barely grows the card. */
 .composer-card .att-thumb { width: 34px; height: 34px; }

@@ -12,6 +12,7 @@ import type {SessionItem, SpaceSummary} from '../protocol/events';
 import {readJSON, writeJSON} from '../storage/kv';
 import {DEFAULT_SPACE} from '../utils/sessionGroups';
 import {agentParam} from './agentStore';
+import {useMessageQueueStore} from './messageQueueStore';
 import {resetOnSignOut} from './reset';
 import {onServerEnvelope, useServerStore} from './serverStore';
 
@@ -181,6 +182,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
 
     remove: async session => {
       await deleteSession(session.session_id, agentParam(session.agent?.id));
+      useMessageQueueStore.getState().clear(session.session_id);
       const key = session.project?.path ?? DEFAULT_SPACE;
       set(s => ({
         sessions: s.sessions.filter(x => x.session_id !== session.session_id),

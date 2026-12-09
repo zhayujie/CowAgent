@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle } from 'react'
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle } from 'react'
 import {
   Plus,
   Paperclip,
@@ -10,11 +10,12 @@ import {
   Folder,
   Mic
 } from 'lucide-react'
-import { t } from '../i18n'
+import { t, tf, getLang } from '../i18n'
 import { product } from '@product'
 import type { Attachment, WorkspaceEntry, AgentBadge } from '../types'
 import AgentAvatar from './AgentAvatar'
 import { getDraft, setDraft, PREFILL_EVENT } from '../store/draftStore'
+import { sessionOwner } from '../store/sessionStore'
 import apiClient from '../api/client'
 import { PaperPlaneIcon } from './icons'
 import { WORKSPACE_DRAG_TYPE } from './FileTree'
@@ -27,6 +28,8 @@ import { useAgentStore, selectMultiAgent } from '../store/agentStore'
 import Tooltip from './Tooltip'
 import ContextUsagePopover from './ContextUsagePopover'
 import { useSessionSettingsStore, selectSharedConversation } from '../store/sessionSettingsStore'
+import MessageQueue from './MessageQueue'
+import { useMessageQueueStore, MESSAGE_QUEUE_MAX, type QueuedMessage } from '../store/messageQueueStore'
 
 export type ChatInputHandle = (text: string, attachments: Attachment[]) => void
 
@@ -427,22 +430,81 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
       setText(c.cmd)
       requestAnimationFrame(() => textareaRef.current?.focus())
     } else {
-      onSend(c.cmd.trim(), [])
+      if (!submitOrQueue(c.cmd.trim(), [])) return
       setText('')
       resetHeight()
     }
   }
 
-  const handleSubmit = useCallback(() => {
+  // The server answers a steer at once and feeds it to the running reply. Posted
+  // directly: going through the chat store would end that reply on screen.
+  const steerRunning = (message: string) => {
+    apiClient
+      .sendMessage(sessionId, message, {
+        stream: false,
+        agentId: sessionOwner(sessionId) || undefined,
+        lang: getLang(),
+      })
+      .then((res) => {
+        if (res.inline_reply) flashMicError(res.inline_reply)
+      })
+      .catch((e) => flashMicError(tf('steer_failed', { error: (e as Error).message })))
+  }
+
+  // While a reply runs a message waits in the list instead of being posted.
+  // "/cancel" and "/steer" act on the running reply, so they never wait.
+  // False when nothing was taken, leaving the composer as it is.
+  const submitOrQueue = (message: string, atts: Attachment[]): boolean => {
+    if (!isStreaming) {
+      onSend(message, atts)
+      return true
+    }
+    if (/^\/cancel$/i.test(message) && atts.length === 0) {
+      onStop()
+      return true
+    }
+    if (/^\/steer(\s|$)/i.test(message) && atts.length === 0) {
+      steerRunning(message)
+      return true
+    }
+    // An upload still in flight lands in the composer after the message left.
+    if (uploading) {
+      flashMicError(t('queue_uploading'))
+      return false
+    }
+    if (!useMessageQueueStore.getState().enqueue(sessionId, message, atts)) {
+      flashMicError(tf('queue_full', { count: MESSAGE_QUEUE_MAX }))
+      return false
+    }
+    return true
+  }
+
+  const handleSubmit = () => {
     const trimmed = text.trim()
     if (!trimmed && attachments.length === 0) return
-    if (isStreaming) return
-    onSend(trimmed, attachments)
+    if (!submitOrQueue(trimmed, attachments)) return
     setText('')
     setAttachments([])
     setSlashOpen(false)
     resetHeight()
-  }, [text, attachments, isStreaming, onSend])
+  }
+
+  const editQueued = (item: QueuedMessage) => {
+    if (text.trim() || attachments.length) {
+      flashMicError(t('queue_edit_busy'))
+      return
+    }
+    if (!useMessageQueueStore.getState().take(sessionId, item.id)) return
+    setText(item.text)
+    setAttachments(item.attachments)
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (el) {
+        el.focus()
+        autoSize(el)
+      }
+    })
+  }
 
   // The picker shows agents (group chats) then files; either being non-empty
   // keeps it open. `mentionCount` is the combined length for keyboard nav.
@@ -751,7 +813,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     }
   }, [])
 
-  const canSend = !isStreaming && !compacting && (!!text.trim() || attachments.length > 0)
+  const hasContent = !!text.trim() || attachments.length > 0
+  // While a reply runs, a non-empty composer sends into the waiting list and an
+  // empty one stops the reply, so one button covers send, queue and stop.
+  const showStop = isStreaming && !hasContent
+  const canSend = hasContent && !compacting && !(isStreaming && uploading)
 
   return (
     <div className="composer-bar flex-shrink-0 border-t border-default bg-surface px-4 py-3">
@@ -764,6 +830,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
           dragOver ? 'border-accent ring-2 ring-accent/30' : 'border-strong focus-within:border-accent'
         }`}
       >
+        <MessageQueue sessionId={sessionId} onEdit={editQueued} />
+
         {dragOver && (
           // accent-soft is a 12%-alpha tint, so it needs an opaque layer under
           // it — otherwise the textarea placeholder shows through the hint.
@@ -1034,7 +1102,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
                 </button>
               </Tooltip>
             )}
-            {isStreaming ? (
+            {showStop ? (
               <Tooltip label={t('msg_stop')}>
                 <button
                   onClick={onStop}
@@ -1044,10 +1112,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
                 </button>
               </Tooltip>
             ) : (
-              <Tooltip label={t('chat_send')}>
+              <Tooltip label={isStreaming ? t('queue_add') : t('chat_send')}>
                 <button
                   onClick={handleSubmit}
                   disabled={!canSend}
+                  aria-label={isStreaming ? t('queue_add') : t('chat_send')}
                   className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-btn bg-accent text-white hover:bg-accent-hover disabled:bg-surface-2 disabled:text-content-disabled disabled:cursor-not-allowed cursor-pointer transition-none [&_*]:transition-none relative -top-px"
                 >
                   <PaperPlaneIcon size={14} />

@@ -40,6 +40,7 @@ import {Intro} from '../components/Intro';
 import {LinkBanner} from '../components/LinkBanner';
 import {ListPinContext, ListShiftContext} from '../components/listAnchor';
 import {MessageItem} from '../components/MessageItem';
+import {MessageQueue} from '../components/MessageQueue';
 import {ServerSheet} from '../components/ServerSheet';
 import {SessionActions} from '../components/SessionActions';
 import {SessionSheet} from '../components/SessionSheet';
@@ -69,6 +70,7 @@ import {MAX_ATTACHMENTS, useComposerStore} from '../store/composerStore';
 import {useLayoutStore} from '../store/layoutStore';
 import {useLinkStore} from '../store/linkStore';
 import {useMenuStore} from '../store/menuStore';
+import {MESSAGE_QUEUE_MAX, onQueuedSend, useMessageQueueStore, type QueuedMessage} from '../store/messageQueueStore';
 import {useOverviewStore} from '../store/overviewStore';
 import {useProjectStore} from '../store/projectStore';
 import {useSessionSettingsStore} from '../store/sessionSettingsStore';
@@ -80,6 +82,7 @@ import {CHAT_WIDTH, PaneWidthProvider, usePaneWidth, useSidebarLayout} from '../
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {chatModelReady} from '../utils/capabilities';
+import {canSteerDraft} from '../utils/composerCommands';
 import type {Space} from '../utils/sessionGroups';
 import {AvoidKeyboard, TrackKeyboard} from '../components/AvoidKeyboard';
 
@@ -91,6 +94,10 @@ const OPTIMIZE_CONTEXT = 6;
 const AWAY_PX = 240;
 const HISTORY_MAX = 20;
 const TO_BOTTOM_RIGHT = 22;
+const TO_BOTTOM_GAP = 10;
+/** The waiting list lines up with the composer card, which the dock pads by this much. */
+const QUEUE_INSET = 12;
+const QUEUE_GAP = 8;
 /** Within this of the bottom, a new bubble is followed instead of held below the screen. */
 const FOLLOW_PX = 80;
 /**
@@ -626,6 +633,66 @@ export function ChatScreen({route, navigation}: Props) {
     }
   };
 
+  // Only a reply on screen sends the next waiting message; one that ends out of sight pauses its list.
+  useFocusEffect(
+    useCallback(() => {
+      const queue = useMessageQueueStore.getState();
+      queue.setViewing(sessionId);
+      return () => {
+        if (useMessageQueueStore.getState().viewing === sessionId) {
+          queue.setViewing(null);
+        }
+      };
+    }, [sessionId]),
+  );
+  useEffect(() => onQueuedSend(sid => sid === sessionId && toBottom()), [sessionId, toBottom]);
+
+  /** A message written while the reply runs waits for it; the commands the server answers at once do not. */
+  const queueText = (text: string) => {
+    if (/^\/cancel$/i.test(text) && !attachments.length) {
+      useChatStore.getState().cancel(sessionId).catch(() => undefined);
+      return true;
+    }
+    if (/^\/steer(\s|$)/i.test(text)) {
+      if (canSteerDraft(text)) {
+        steer();
+      }
+      return false;
+    }
+    if (attachments.some(a => a.status === 'uploading')) {
+      showToast(tr('queue_uploading'));
+      return false;
+    }
+    const queue = useMessageQueueStore.getState();
+    if (queue.isFull(sessionId)) {
+      showToast(trf('queue_full', {n: MESSAGE_QUEUE_MAX}));
+      return false;
+    }
+    const files = useComposerStore.getState().take();
+    if (!text && !files.length) {
+      return false;
+    }
+    return queue.enqueue(sessionId, text, files);
+  };
+
+  const editQueued = (item: QueuedMessage) => {
+    if (draft.trim() || attachments.length) {
+      showToast(tr('queue_edit_busy'));
+      return;
+    }
+    const taken = useMessageQueueStore.getState().take(sessionId, item.id);
+    if (!taken) {
+      return;
+    }
+    setDraft(taken.text);
+    useComposerStore.getState().restore(taken.attachments);
+    dock.current?.focus();
+  };
+  const [queueHeight, setQueueHeight] = useState(0);
+  // Android takes no touches outside a parent's bounds: the list never grows past the space above the composer.
+  const [bodyHeight, setBodyHeight] = useState(0);
+  const queueShown = useMessageQueueStore(s => !!s.queues[sessionId]?.items.length);
+
   const pickExample = useCallback((text: string) => {
     setDraft(text);
     dock.current?.focus();
@@ -1056,6 +1123,7 @@ export function ChatScreen({route, navigation}: Props) {
 
         <KeyboardBody style={styles.body} inset={insets.bottom}>
           <PaneWidthProvider width={columnWidth}>
+            <View style={styles.body} onLayout={e => setBodyHeight(e.nativeEvent.layout.height)}>
             {empty ? (
               loading ? (
                 <View style={styles.center}>
@@ -1102,7 +1170,11 @@ export function ChatScreen({route, navigation}: Props) {
                     <Animated.View
                       entering={FadeIn.duration(160)}
                       exiting={FadeOut.duration(120)}
-                      style={[styles.toBottom, {right: TO_BOTTOM_RIGHT + (paneWidth - columnWidth) / 2}]}>
+                      style={[
+                        styles.toBottom,
+                        {right: TO_BOTTOM_RIGHT + (paneWidth - columnWidth) / 2},
+                        queueShown && {bottom: TO_BOTTOM_GAP + queueHeight + QUEUE_GAP},
+                      ]}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={unread ? tr('chat_back_to_latest_unread') : tr('chat_back_to_latest')}
@@ -1118,6 +1190,20 @@ export function ChatScreen({route, navigation}: Props) {
               </ListShiftContext.Provider>
               </ListPinContext.Provider>
             )}
+            <MessageQueue
+              sessionId={sessionId}
+              onEdit={editQueued}
+              onLayout={e => setQueueHeight(e.nativeEvent.layout.height)}
+              style={[
+                styles.queue,
+                {
+                  left: QUEUE_INSET + (paneWidth - columnWidth) / 2,
+                  right: QUEUE_INSET + (paneWidth - columnWidth) / 2,
+                },
+                bodyHeight > 0 && {maxHeight: Math.max(0, bodyHeight - QUEUE_GAP * 2)},
+              ]}
+            />
+            </View>
             <View style={styles.column}>
               <Dock
                 ref={dock}
@@ -1126,11 +1212,10 @@ export function ChatScreen({route, navigation}: Props) {
                 placeholder={shared ? tr('composer_placeholder_team') : tr('composer_placeholder')}
                 busy={busy}
                 onSend={sendText}
-                onSteer={active?.requestId ? steer : undefined}
-                steering={steering}
                 onStop={() => {
                   useChatStore.getState().cancel(sessionId).catch(() => undefined);
                 }}
+                onQueue={queueText}
                 onVoice={sendVoice}
                 transcribing={transcribing}
                 attachments={attachments}
@@ -1349,7 +1434,8 @@ const useStyles = makeStyles(t => ({
   center: {flex: 1, alignItems: 'center', justifyContent: 'center'},
   // The list is inverted: flex-end is the visual top, so a short conversation starts there.
   list: {flexGrow: 1, justifyContent: 'flex-end', paddingTop: 20, paddingBottom: 8},
-  toBottom: {position: 'absolute', bottom: 10},
+  toBottom: {position: 'absolute', bottom: TO_BOTTOM_GAP},
+  queue: {position: 'absolute', bottom: QUEUE_GAP},
   // No elevation: Android draws a fading elevated circle's shadow as a jagged polygon.
   toBottomButton: {
     width: 32,

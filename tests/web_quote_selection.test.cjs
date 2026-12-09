@@ -170,6 +170,12 @@ function setup() {
         setSendBtnCancelMode() {},
         resetSendBtnSendMode() {},
         startSSE() {},
+        // chat/send-queue.js: nothing is running, so every message posts at once.
+        shouldQueueMessage: () => false,
+        dispatchingKeys: new Set(),
+        onTurnSettled() {},
+        onDispatchFailed() {},
+        runtimeSessionKey: sid => `default::${sid}`,
         addBotMessage() {},
         fetch(url, options) {
             sentRequests.push({ url, body: JSON.parse(options.body) });
