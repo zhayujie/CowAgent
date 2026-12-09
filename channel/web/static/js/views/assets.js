@@ -770,20 +770,10 @@ function _renderSyncDialog() {
                    ${_syncField('sync-add-token', t('assets_git_token'), syncDialog.token, '', 'syncDialog.token=this.value', 'password', t('sync_add_git_hint'))}
                </div>`
             : '';
-        // Only the main device itself can let a new device in by pairing code.
-        const incoming = sync.mode === 'hub'
-            ? `<div class="sync-label">${escapeHtml(t('devices_in_title'))}</div>
-               <div class="sync-pick"><div class="sync-pick-row is-static">
-                   <span class="dev-row-icon"><i class="fas fa-qrcode"></i></span>
-                   <span class="min-w-0 flex-1 text-xs text-slate-500 dark:text-slate-400">${escapeHtml(t('sync_add_incoming'))}</span>
-                   <span class="sync-pick-state"><button class="sync-btn is-small" onclick="syncLetConnect()">${escapeHtml(t('devices_let_connect'))}</button></span>
-               </div></div>`
-            : '';
         body = `${token}
             <div class="sync-label">${escapeHtml(t('devices_out_title'))}</div>
             <div id="sync-dialog-list"></div>
-            <button class="sync-link" onclick="syncConnectNew()"><i class="fas fa-plus"></i>${escapeHtml(t('devices_connect_other'))}</button>
-            ${incoming}`;
+            <button class="sync-link" onclick="syncConnectNew()"><i class="fas fa-plus"></i>${escapeHtml(t('devices_connect_other'))}</button>`;
     }
     box.innerHTML = `
         <div class="sync-dialog-head">
@@ -824,13 +814,6 @@ function syncConnectNew() {
             _renderSyncDialogList();
         },
     });
-}
-
-/** Let a new device in with this device's pairing code; it then turns sync on and enters the code. */
-function syncLetConnect() {
-    _closeSyncDialogs();
-    if (!devicePairing) startDevicePairing();
-    setTimeout(() => document.getElementById('devices-in-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
 }
 
 async function addSyncDevice(id) {
