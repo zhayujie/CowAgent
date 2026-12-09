@@ -58,7 +58,11 @@ export function ApprovalScreen({navigation, route}: Props) {
   const openTask = (id: number) => navigation.navigate('BoardTask', {taskId: id});
   const from = approval
     ? [
-        trf('inbox_from_task', {id: approval.task_id}) + (approval.task_title ? ` · ${approval.task_title}` : ''),
+        approval.task_id
+          ? trf('inbox_from_task', {id: approval.task_id}) + (approval.task_title ? ` · ${approval.task_title}` : '')
+          : approval.kind === 'asset_conflict'
+            ? tr('sync_title')
+            : '',
         relTime(approval.created_at),
       ]
         .filter(Boolean)
