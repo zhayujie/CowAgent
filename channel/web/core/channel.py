@@ -477,6 +477,21 @@ class WebChannel(ChatChannel):
                     payload["display"] = display
                 publish(payload)
 
+            elif event_type == "tool_confirm_request":
+                publish({
+                    "type": "tool_confirm",
+                    "confirm_id": data.get("confirm_id"),
+                    "tool": data.get("tool_name", "tool"),
+                    "summary": str(data.get("summary", "")),
+                })
+
+            elif event_type == "tool_confirm_resolved":
+                publish({
+                    "type": "tool_confirm_done",
+                    "confirm_id": data.get("confirm_id"),
+                    "allowed": bool(data.get("allowed")),
+                })
+
             elif event_type == "subagent_step":
                 # A tool call made by a sub agent, relayed so the card for
                 # that sub agent can show what it is doing instead of
@@ -1212,6 +1227,10 @@ class WebChannel(ChatChannel):
 
             if use_sse:
                 context["on_event"] = self._make_sse_callback(request_id)
+                # The client renders confirm cards, so a call that needs the
+                # user's go-ahead can wait on one (see agent.security.outbound).
+                if json_data.get("tool_confirm") is True:
+                    context["tool_confirm"] = True
 
             threading.Thread(target=self.produce, args=(context,)).start()
 

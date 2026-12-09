@@ -38,7 +38,7 @@ async function regenerateResponse(botMsgEl) {
 
     // Resend the message
     const timestamp = new Date();
-    const body = { session_id: sessionId, message: userContent, stream: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    const body = { session_id: sessionId, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
     const regenAddressed = addressedAgentId(userContent);
     if (regenAddressed) body.speaker_agent_id = regenAddressed;
 
@@ -154,7 +154,7 @@ function dispatchMessage(text, attachments) {
     const dispatchKey = runtimeSessionKey(sessionId);
     dispatchingKeys.add(dispatchKey);
 
-    const body = { session_id: sessionId, message: text, stream: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    const body = { session_id: sessionId, message: text, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
     // Naming somebody hands them the turn. Sent explicitly because the composer
     // already knows who it wrote, and the server re-checks it either way.
     const addressed = addressedAgentId(text);
@@ -619,6 +619,14 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     </div>` : ''}`;
                 stepsEl.appendChild(fallbackEl);
                 scrollChatToBottom();
+
+            } else if (item.type === 'tool_confirm') {
+                ensureBotEl();
+                _appendToolConfirmCard(stepsEl, item);
+                scrollChatToBottom();
+
+            } else if (item.type === 'tool_confirm_done') {
+                _settleToolConfirmCard(item.confirm_id, item.allowed);
 
             } else if (item.type === 'tool_start') {
                 ensureBotEl();
