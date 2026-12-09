@@ -153,11 +153,11 @@ export function accessSummary(c: ChannelInfo): string {
   if (c.personal) {
     return tr('channel_access_sum_owner');
   }
-  if (c.access_others === 'blocked') {
-    return tr('channel_access_sum_admins');
-  }
-  if (c.access_others === 'guest') {
-    return tr('channel_access_sum_guest');
-  }
-  return tr('channel_access_sum_all');
+  const who =
+    c.access_others === 'blocked'
+      ? tr('channel_access_sum_admins')
+      : c.access_others === 'guest'
+        ? tr('channel_access_sum_guest')
+        : tr('channel_access_sum_all');
+  return c.access_unclaimed ? `${who} · ${tr('channel_access_unclaimed')}` : who;
 }

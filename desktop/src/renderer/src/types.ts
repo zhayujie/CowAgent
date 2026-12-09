@@ -952,6 +952,8 @@ export interface ChannelInfo {
   personal?: boolean
   // Who else gets answered: '' everyone, 'blocked' nobody, 'guest' with limits.
   access_others?: '' | 'blocked' | 'guest'
+  /** An open channel (Telegram, Discord) nobody has been made the admin of yet. */
+  access_unclaimed?: boolean
 }
 
 /** Someone a channel or guest page has met, as the console lists them. */
