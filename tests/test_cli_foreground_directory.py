@@ -44,6 +44,7 @@ print("NATIVE_RESULT=" + json.dumps({"workspace": profile.workspace,
     "memory": path.read_text(encoding="utf-8") if path.is_file() else None}))
 ''', encoding="utf-8")
     env = {
+        **{key: value for key, value in os.environ.items() if key.upper() in ('SYSTEMROOT','SYSTEMDRIVE','WINDIR','TEMP','TMP','COMSPEC','PATHEXT')},
         "PATH": os.defpath, "HOME": str(home), "USERPROFILE": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
         "PYTHONDONTWRITEBYTECODE": "1",
