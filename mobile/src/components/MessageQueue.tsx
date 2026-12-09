@@ -1,9 +1,9 @@
 import {
+  faArrowTurnDown,
   faChevronDown,
   faChevronUp,
   faHourglassHalf,
   faPaperclip,
-  faPaperPlane,
   faPause,
   faPen,
   faTrashCan,
@@ -11,7 +11,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import React from 'react';
 import {Pressable, ScrollView, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native';
-import {tr, trf} from '../i18n';
+import {tr} from '../i18n';
 import {useMessageQueueStore, type QueuedMessage} from '../store/messageQueueStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -38,7 +38,6 @@ export function MessageQueue({sessionId, onEdit, style, onLayout}: Props) {
     return null;
   }
   const store = useMessageQueueStore.getState();
-  const n = items.length;
 
   return (
     <View style={[styles.wrap, style]} onLayout={onLayout}>
@@ -53,7 +52,7 @@ export function MessageQueue({sessionId, onEdit, style, onLayout}: Props) {
           <Icon icon={collapsed ? faChevronUp : faChevronDown} size={9} color={t.t3} />
           <Icon icon={paused ? faPause : faHourglassHalf} size={11} color={paused ? t.warn : t.accent} />
           <Text style={styles.title} numberOfLines={1}>
-            {trf(paused ? 'queue_paused' : 'queue_waiting', {n})}
+            {tr(paused ? 'queue_paused' : 'queue_waiting')}
           </Text>
         </Pressable>
         <Pressable
@@ -88,7 +87,8 @@ export function MessageQueue({sessionId, onEdit, style, onLayout}: Props) {
                 </View>
               )}
               <RowButton
-                icon={faPaperPlane}
+                icon={faArrowTurnDown}
+                rotate={90}
                 label={tr('queue_send_now')}
                 onPress={() => store.sendNow(sessionId, item.id).catch(() => undefined)}
               />
@@ -102,7 +102,17 @@ export function MessageQueue({sessionId, onEdit, style, onLayout}: Props) {
   );
 }
 
-function RowButton({icon, label, onPress}: {icon: IconDefinition; label: string; onPress: () => void}) {
+function RowButton({
+  icon,
+  rotate,
+  label,
+  onPress,
+}: {
+  icon: IconDefinition;
+  rotate?: number;
+  label: string;
+  onPress: () => void;
+}) {
   const t = useTheme();
   const styles = useStyles();
   return (
@@ -112,7 +122,7 @@ function RowButton({icon, label, onPress}: {icon: IconDefinition; label: string;
       onPress={onPress}
       hitSlop={4}
       style={({pressed}) => [styles.rowBtn, pressed && styles.rowBtnPressed]}>
-      <Icon icon={icon} size={12} color={t.t2} />
+      <Icon icon={icon} size={12} color={t.t2} rotate={rotate} />
     </Pressable>
   );
 }

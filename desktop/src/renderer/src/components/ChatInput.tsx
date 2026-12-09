@@ -10,11 +10,12 @@ import {
   Folder,
   Mic
 } from 'lucide-react'
-import { t, tf } from '../i18n'
+import { t, tf, getLang } from '../i18n'
 import { product } from '@product'
 import type { Attachment, WorkspaceEntry, AgentBadge } from '../types'
 import AgentAvatar from './AgentAvatar'
 import { getDraft, setDraft, PREFILL_EVENT } from '../store/draftStore'
+import { sessionOwner } from '../store/sessionStore'
 import apiClient from '../api/client'
 import { PaperPlaneIcon } from './icons'
 import { WORKSPACE_DRAG_TYPE } from './FileTree'
@@ -435,8 +436,23 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     }
   }
 
-  // While a reply runs a message waits in the list instead of being posted;
-  // "/cancel" acts on the running reply, so it stops it instead of waiting.
+  // The server answers a steer at once and feeds it to the running reply. Posted
+  // directly: going through the chat store would end that reply on screen.
+  const steerRunning = (message: string) => {
+    apiClient
+      .sendMessage(sessionId, message, {
+        stream: false,
+        agentId: sessionOwner(sessionId) || undefined,
+        lang: getLang(),
+      })
+      .then((res) => {
+        if (res.inline_reply) flashMicError(res.inline_reply)
+      })
+      .catch((e) => flashMicError(tf('steer_failed', { error: (e as Error).message })))
+  }
+
+  // While a reply runs a message waits in the list instead of being posted.
+  // "/cancel" and "/steer" act on the running reply, so they never wait.
   // False when nothing was taken, leaving the composer as it is.
   const submitOrQueue = (message: string, atts: Attachment[]): boolean => {
     if (!isStreaming) {
@@ -445,6 +461,10 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     }
     if (/^\/cancel$/i.test(message) && atts.length === 0) {
       onStop()
+      return true
+    }
+    if (/^\/steer(\s|$)/i.test(message) && atts.length === 0) {
+      steerRunning(message)
       return true
     }
     // An upload still in flight lands in the composer after the message left.

@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -34,7 +34,9 @@ export const useChatStore = {
 `
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const dir = await mkdtemp(path.join(tmpdir(), 'cow-message-queue-'))
+// macOS hands out /var/... for a path esbuild resolves as /private/var/...; one
+// spelling keeps the stub a single module for the test and the store alike.
+const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'cow-message-queue-')))
 const stubFile = path.join(dir, 'chatStore.stub.mjs')
 await writeFile(stubFile, CHAT_STUB)
 const outfile = path.join(dir, 'queue.mjs')
@@ -56,7 +58,22 @@ await build({
     },
   ],
 })
-const { useMessageQueueStore, MESSAGE_QUEUE_MAX, chat } = await import(pathToFileURL(outfile))
+// The store reads its saved lists when the module loads; importing the bundle
+// again under a new URL is a fresh start over the same storage.
+const storage = new Map()
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  writable: true,
+  value: {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: (k) => storage.delete(k),
+  },
+})
+let launches = 0
+const launch = () => import(`${pathToFileURL(outfile).href}?launch=${++launches}`)
+
+const { useMessageQueueStore, MESSAGE_QUEUE_MAX, chat } = await launch()
 test.after(() => rm(dir, { recursive: true, force: true }))
 
 const store = () => useMessageQueueStore.getState()
@@ -67,6 +84,7 @@ const busy = (sid) => {
 }
 
 beforeEach(() => {
+  storage.clear()
   useMessageQueueStore.setState({ queues: {}, viewing: 'a' })
   for (const k of Object.keys(chat.sessions)) delete chat.sessions[k]
   chat.sent.length = 0
@@ -168,6 +186,41 @@ test('the list is capped; take, remove and clear empty it', () => {
   assert.deepEqual(texts('a'), ['m2', 'm3', 'm4'])
   store().clear('a')
   assert.equal(store().queues.a, undefined)
+})
+
+test('waiting lists survive a restart, paused until the user resumes them', async () => {
+  busy('a')
+  store().enqueue('a', 'first', [{ file_path: '/tmp/x.png', file_name: 'x.png', file_type: 'image' }])
+  store().enqueue('a', 'second', [])
+
+  const next = await launch()
+  const restored = () => next.useMessageQueueStore.getState()
+  assert.deepEqual(restored().queues.a.items.map((i) => i.text), ['first', 'second'])
+  assert.equal(restored().queues.a.items[0].attachments[0].file_path, '/tmp/x.png')
+  assert.equal(restored().queues.a.paused, true)
+
+  // Even a reply that finishes normally does not send a restored list.
+  restored().setViewing('a')
+  next.chat.sessions.a = { isStreaming: true }
+  next.chat.endTurn('a', 'done')
+  await tick()
+  assert.equal(next.chat.sent.length, 0)
+
+  restored().resume('a')
+  assert.deepEqual(next.chat.sent.map((s) => s.text), ['first'])
+})
+
+test('an emptied list leaves nothing saved, and bad saved data is ignored', async () => {
+  busy('a')
+  store().enqueue('a', 'only', [])
+  assert.ok(storage.has('cow_message_queues'))
+  store().clear('a')
+  assert.equal(storage.has('cow_message_queues'), false)
+
+  storage.set('cow_message_queues', '{not json')
+  assert.deepEqual((await launch()).useMessageQueueStore.getState().queues, {})
+  storage.set('cow_message_queues', JSON.stringify({ a: { items: [{ id: 1 }, null] }, b: 'x' }))
+  assert.deepEqual((await launch()).useMessageQueueStore.getState().queues, {})
 })
 
 test('waiting lists are kept per conversation', async () => {

@@ -114,7 +114,7 @@ function sendMessage() {
     }
 
     const attachments = [...pendingAttachments];
-    if (queued && !enqueueMessage(text, attachments)) return;
+    if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText })) return;
 
     if (rawText) {
         inputHistory.push(rawText);
@@ -193,6 +193,9 @@ function dispatchMessage(text, attachments) {
                     loadingEl.remove();
                     addBotMessage(data.inline_reply, new Date());
                     dispatchingKeys.delete(dispatchKey);
+                    // A typed /steer answers here while its reply keeps running:
+                    // give the stop button back without waiting for a keystroke.
+                    updateSendBtnState();
                     onTurnSettled(dispatchKey, 'done');
                 } else if (data.stream) {
                     setSendBtnCancelMode(data.request_id);
@@ -315,15 +318,25 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
     // Per-request event buffer used to rebuild the bubble on re-attach.
     const buffer = streamBuffers[requestId] || { items: [], timestamp };
     streamBuffers[requestId] = buffer;
+    // The conversation is free again once the answer is stored ("done"): with
+    // auto TTS on, the stream stays open up to a minute longer for the audio,
+    // and the next message must not wait for that.
+    const releaseOwner = () => {
+        if (sessionActiveRequest[ownerKey] !== requestId) return;
+        delete sessionActiveRequest[ownerKey];
+        updateEditButtonsState();
+        refreshSessionStatus();
+        onTurnSettled(ownerKey, cancelled ? 'stopped' : (mainDone ? 'done' : 'failed'));
+    };
     const clearOwnerRequest = () => {
-        if (sessionActiveRequest[ownerKey] === requestId) {
-            delete sessionActiveRequest[ownerKey];
-            updateEditButtonsState();
-            refreshSessionStatus();
-            onTurnSettled(ownerKey, cancelled ? 'stopped' : (mainDone ? 'done' : 'failed'));
-        }
+        releaseOwner();
         delete streamBuffers[requestId];
     };
+    // After "done" the next turn may already own the composer and the view;
+    // only the audio tail of this one is left to handle then.
+    const ownsComposer = () => !mainDone || !(typeof isConversationBusy === 'function'
+        ? isConversationBusy(ownerKey)
+        : sessionActiveRequest[ownerKey]);
 
     const MAX_RECONNECTS = 10;
     const RECONNECT_BASE_MS = 1000;
@@ -831,6 +844,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 }
                 settlePendingTools();
                 resetSendBtnSendMode();
+                releaseOwner();
 
                 const finalTextRaw = item.content || accumulatedText;
                 // A stopped reply is already marked by its status line.
@@ -917,8 +931,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 if (currentEs) { currentEs.close(); }
                 delete activeStreams[requestId];
                 clearOwnerRequest();
-                resetSendBtnSendMode();
-                if (isActive()) reloadHistoryView();
+                if (ownsComposer()) {
+                    resetSendBtnSendMode();
+                    if (isActive()) reloadHistoryView();
+                }
 
             } else if (item.type === 'error') {
                 done = true;
@@ -937,10 +953,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 const unknown = item.reason === 'unknown_request';
                 if (unknown && !mainDone && !cancelled) {
                     if (isActive()) reloadHistoryView();
-                } else if (!cancelled && !unknown) {
+                } else if (!cancelled && !unknown && ownsComposer()) {
                     addBotMessage(t('error_send'), new Date());
                 }
-                resetSendBtnSendMode();
+                if (ownsComposer()) resetSendBtnSendMode();
             }
     }
 
@@ -991,6 +1007,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     notifyTaskFinished(ownerSession, 'done', item.content, ownerAgent);
                 }
                 markSessionUnread(ownerSession, ownerAgent);
+                releaseOwner();
+            } else if (item.type === 'cancelled') {
+                // Recorded here as well: a session in the background skips rendering.
+                cancelled = true;
             } else if (item.type === 'error') {
                 if (!cancelled && !mainDone) {
                     markSessionUnread(ownerSession, ownerAgent);
@@ -1073,8 +1093,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
             }
             // The message itself was accepted; only the live view dropped, and
             // the server may still finish and persist the reply.
-            if (!mainDone) addBotMessage(t('error_connection_lost'), new Date());
-            resetSendBtnSendMode();
+            if (ownsComposer()) {
+                if (!mainDone) addBotMessage(t('error_connection_lost'), new Date());
+                resetSendBtnSendMode();
+            }
         };
     }
 

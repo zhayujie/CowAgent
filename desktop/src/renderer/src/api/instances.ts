@@ -48,6 +48,7 @@ const SCOPED_KEYS = [
   'cow_collapsed_projects',
   'cow_session_owners',
   'cow_artifacts_scope',
+  'cow_message_queues',
 ]
 const SCOPED_PREFIXES = ['cow_session_id']
 

@@ -800,6 +800,7 @@ function deleteSession(sid, agentId) {
                 // After the switch, which files the composer under the
                 // deleted session on its way out.
                 dropSessionDraft(sid, owner);
+                if (typeof dropMessageQueue === 'function') dropMessageQueue(sid, owner);
                 clearSessionUnread(sid, owner);
             })
             .catch(() => {});

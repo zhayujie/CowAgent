@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react'
-import { ChevronDown, ChevronRight, Hourglass, Pause, Paperclip, Pencil, Trash2 } from 'lucide-react'
-import { t, tf } from '../i18n'
-import { PaperPlaneIcon } from './icons'
+import { ChevronDown, ChevronRight, CornerDownLeft, Hourglass, Pause, Paperclip, Pencil, Trash2 } from 'lucide-react'
+import { t } from '../i18n'
 import Tooltip from './Tooltip'
 import { useMessageQueueStore, type QueuedMessage } from '../store/messageQueueStore'
 
@@ -82,7 +81,7 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
           ) : (
             <Hourglass size={12} className="shrink-0 text-accent" />
           )}
-          <span className="truncate">{tf(paused ? 'queue_paused' : 'queue_waiting', { count: items.length })}</span>
+          <span className="truncate">{t(paused ? 'queue_paused' : 'queue_waiting')}</span>
         </button>
         <span className="flex shrink-0 gap-2.5 text-xs">
           <button
@@ -116,7 +115,7 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
                   </span>
                 )}
                 <ItemButton label={t('queue_send_now')} onClick={() => void sendNow(sessionId, item.id)}>
-                  <PaperPlaneIcon size={11} />
+                  <CornerDownLeft size={12} />
                 </ItemButton>
                 <ItemButton label={t('queue_edit')} onClick={() => onEdit(item)}>
                   <Pencil size={12} />

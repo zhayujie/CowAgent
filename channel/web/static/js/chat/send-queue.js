@@ -7,11 +7,15 @@
 // per conversation, and goes out as an ordinary turn once the reply before it
 // has finished. One at a time, in order.
 const MESSAGE_QUEUE_MAX = 5;
-// runtimeSessionKey -> { items: [{ id, text, attachments }], paused }
-const messageQueues = {};
+// Persisted like the drafts, so a reload or a closed tab loses nothing.
+const _QUEUES_KEY = 'cow_message_queues';
+// runtimeSessionKey -> { items: [{ id, text, raw, quote, attachments }], paused }
+// `text` is what gets sent; `raw` and `quote` are the composer parts it was built from.
+const messageQueues = _loadMessageQueues();
 // Conversations whose /message POST is in flight and has no stream yet.
 const dispatchingKeys = new Set();
-let _queueSeq = 0;
+let _queueSeq = Object.values(messageQueues)
+    .reduce((max, q) => Math.max(max, ...q.items.map(item => item.id)), 0);
 // Conversation whose reply was stopped so its first waiting message goes out at once.
 let _sendNowKey = null;
 const _QUEUE_COLLAPSED_KEY = 'cow_message_queue_collapsed';
@@ -23,6 +27,32 @@ const messageQueueEl = document.getElementById('message-queue');
 // Matches the server's fast paths: exactly "/cancel", or "/steer" plus text.
 function _bypassesQueue(text) {
     return /^\/(cancel$|steer(\s|$))/i.test(String(text || '').trim());
+}
+
+// Whatever was running before the reload is unknown now, so restored lists
+// wait for the user to resume them instead of sending on their own.
+function _loadMessageQueues() {
+    const queues = {};
+    try {
+        const stored = JSON.parse(localStorage.getItem(_QUEUES_KEY) || '{}');
+        Object.entries(stored && typeof stored === 'object' ? stored : {}).forEach(([key, q]) => {
+            const items = (q && Array.isArray(q.items) ? q.items : []).filter(
+                item => item && Number.isFinite(item.id) && typeof item.text === 'string'
+            ).map(item => ({ ...item, attachments: Array.isArray(item.attachments) ? item.attachments : [] }));
+            if (items.length) queues[key] = { items, paused: true };
+        });
+    } catch (_) {}
+    return queues;
+}
+
+function _persistMessageQueues() {
+    try {
+        if (Object.keys(messageQueues).length) {
+            localStorage.setItem(_QUEUES_KEY, JSON.stringify(messageQueues));
+        } else {
+            localStorage.removeItem(_QUEUES_KEY);
+        }
+    } catch (_) {}
 }
 
 function _queueOf(key, create) {
@@ -39,13 +69,21 @@ function shouldQueueMessage(text) {
     return isConversationBusy(runtimeSessionKey(sessionId)) && !_bypassesQueue(text);
 }
 
-function enqueueMessage(text, attachments) {
-    const queue = _queueOf(runtimeSessionKey(sessionId), true);
-    if (queue.items.length >= MESSAGE_QUEUE_MAX) {
+/** `parts` ({ raw, quote }) keeps a quoted message editable as it was written. */
+function enqueueMessage(text, attachments, parts) {
+    const key = runtimeSessionKey(sessionId);
+    const queued = _queueOf(key);
+    if (queued && queued.items.length >= MESSAGE_QUEUE_MAX) {
         _wsToast(t('queue_full').replace('{count}', MESSAGE_QUEUE_MAX));
         return false;
     }
-    queue.items.push({ id: ++_queueSeq, text, attachments: attachments || [] });
+    const item = { id: ++_queueSeq, text, attachments: attachments || [] };
+    if (parts && parts.quote) {
+        item.raw = parts.raw || '';
+        item.quote = parts.quote;
+    }
+    _queueOf(key, true).items.push(item);
+    _persistMessageQueues();
     renderMessageQueue();
     return true;
 }
@@ -56,6 +94,17 @@ function removeQueuedMessage(id) {
     if (!queue) return;
     queue.items = queue.items.filter(item => item.id !== id);
     if (!queue.items.length) delete messageQueues[key];
+    _persistMessageQueues();
+    renderMessageQueue();
+}
+
+/** A deleted conversation takes its waiting messages with it. */
+function dropMessageQueue(sid, agentId) {
+    const key = runtimeSessionKey(sid, agentId || activeAgentId);
+    if (!messageQueues[key]) return;
+    delete messageQueues[key];
+    if (_sendNowKey === key) _sendNowKey = null;
+    _persistMessageQueues();
     renderMessageQueue();
 }
 
@@ -71,7 +120,12 @@ function editQueuedMessage(id) {
         return;
     }
     removeQueuedMessage(id);
-    chatInput.value = item.text;
+    if (item.quote && typeof setComposerQuote === 'function') {
+        chatInput.value = item.raw || '';
+        setComposerQuote(item.quote, { focus: false });
+    } else {
+        chatInput.value = item.text;
+    }
     pendingAttachments = item.attachments.slice();
     renderAttachmentPreview();
     autoResizeComposer();
@@ -84,6 +138,7 @@ function clearMessageQueue() {
     const key = runtimeSessionKey(sessionId);
     delete messageQueues[key];
     if (_sendNowKey === key) _sendNowKey = null;
+    _persistMessageQueues();
     renderMessageQueue();
 }
 
@@ -95,6 +150,7 @@ function resumeMessageQueue() {
     const queue = _queueOf(runtimeSessionKey(sessionId));
     if (!queue) return;
     queue.paused = false;
+    _persistMessageQueues();
     renderMessageQueue();
     scheduleQueueDrain();
 }
@@ -111,6 +167,7 @@ function sendQueuedMessageNow(id) {
     if (idx < 0) return;
     queue.items.unshift(queue.items.splice(idx, 1)[0]);
     queue.paused = false;
+    _persistMessageQueues();
     renderMessageQueue();
     if (!isConversationBusy(key)) {
         _drainMessageQueue();
@@ -124,6 +181,7 @@ function _pauseQueue(key) {
     const queue = _queueOf(key);
     if (!queue || !queue.items.length) return;
     queue.paused = true;
+    _persistMessageQueues();
     if (key === runtimeSessionKey(sessionId)) renderMessageQueue();
 }
 
@@ -161,6 +219,7 @@ function _drainMessageQueue() {
     if (!queue || queue.paused || !queue.items.length || isConversationBusy(key)) return;
     const next = queue.items.shift();
     if (!queue.items.length) delete messageQueues[key];
+    _persistMessageQueues();
     renderMessageQueue();
     dispatchMessage(next.text, next.attachments);
 }
@@ -185,8 +244,7 @@ function renderMessageQueue() {
         messageQueueEl.innerHTML = '';
         return;
     }
-    const count = queue.items.length;
-    const title = (queue.paused ? t('queue_paused') : t('queue_waiting')).replace('{count}', count);
+    const title = queue.paused ? t('queue_paused') : t('queue_waiting');
     const rows = queue.items.map((item, idx) => {
         const preview = _queuePreview(item.text);
         const attach = item.attachments.length
@@ -198,7 +256,7 @@ function renderMessageQueue() {
             ${attach}
             <button type="button" class="message-queue-btn" data-tip-float data-tooltip="${escapeHtml(t('queue_send_now'))}"
                     aria-label="${escapeHtml(t('queue_send_now'))}" onclick="sendQueuedMessageNow(${item.id})">
-                <i class="fas fa-paper-plane"></i>
+                <i class="fas fa-arrow-turn-down fa-rotate-90"></i>
             </button>
             <button type="button" class="message-queue-btn" data-tip-float data-tooltip="${escapeHtml(t('queue_edit'))}"
                     aria-label="${escapeHtml(t('queue_edit'))}" onclick="editQueuedMessage(${item.id})">

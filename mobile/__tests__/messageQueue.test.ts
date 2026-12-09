@@ -1,8 +1,10 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {cancelRequest, sendMessage} from '../src/api/cowApi';
 import {subscribeChat, type ChatStreamHandlers} from '../src/realtime/chatStream';
 import {useChatStore} from '../src/store/chatStore';
 import {MESSAGE_QUEUE_MAX, useMessageQueueStore} from '../src/store/messageQueueStore';
 import {resetServerData} from '../src/store/reset';
+import {useServerStore} from '../src/store/serverStore';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -154,4 +156,75 @@ it('drops every list along with the server data', () => {
   queue().enqueue('s2', 'b', []);
   resetServerData();
   expect(queue().queues).toEqual({});
+});
+
+describe('saved lists', () => {
+  const server = (id: string) => ({id, name: id, baseUrl: `http://${id}`, wsUrl: null}) as never;
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) {
+      await tick();
+    }
+  };
+  const signIn = async (activeId: string | null, authed = true) => {
+    useServerStore.setState({activeId, authed});
+    await flush();
+  };
+  const saved = async (id: string) => JSON.parse((await AsyncStorage.getItem(`cow:chat:queues:${id}`)) ?? 'null');
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    useServerStore.setState({servers: [server('A'), server('B')]});
+    await signIn('A');
+  });
+
+  afterEach(async () => {
+    resetServerData();
+    useServerStore.setState({servers: [], activeId: null, authed: false});
+    await flush();
+  });
+
+  it('come back paused, without sending, after the app is ended', async () => {
+    await startReply();
+    queue().enqueue('s1', 'first', []);
+    queue().enqueue('s1', 'second', []);
+    await flush();
+    expect((await saved('A')).s1.items.map((i: {text: string}) => i.text)).toEqual(['first', 'second']);
+
+    // The app ends: memory is gone, the saved copy is read on the next sign-in.
+    resetServerData();
+    await signIn('A', false);
+    useChatStore.setState({messages: {}, active: {}});
+    await signIn('A');
+    expect(waiting()).toEqual(['first', 'second']);
+    expect(queue().queues.s1.paused).toBe(true);
+    expect(sentTexts()).toEqual(['hi']);
+
+    queue().resume('s1');
+    expect(sentTexts()).toEqual(['hi', 'first']);
+  });
+
+  it('are kept per server and dropped with it', async () => {
+    queue().enqueue('s1', 'on A', []);
+    await flush();
+
+    resetServerData();
+    await signIn('B');
+    expect(queue().queues).toEqual({});
+    queue().enqueue('s9', 'on B', []);
+    await flush();
+    expect(Object.keys(await saved('A'))).toEqual(['s1']);
+    expect(Object.keys(await saved('B'))).toEqual(['s9']);
+
+    useServerStore.setState({servers: [server('B')]});
+    await flush();
+    expect(await saved('A')).toBeNull();
+  });
+
+  it('leave nothing saved once emptied', async () => {
+    queue().enqueue('s1', 'only', []);
+    await flush();
+    queue().clear('s1');
+    await flush();
+    expect(await saved('A')).toBeNull();
+  });
 });

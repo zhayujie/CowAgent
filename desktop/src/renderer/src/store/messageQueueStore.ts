@@ -10,10 +10,15 @@ import { useChatStore, onTurnEnd } from './chatStore'
  * Only a reply that finished normally, in the conversation on screen, lets the
  * next message go. After a stop or a failure the user decides, and a reply that
  * ended out of sight holds its list until the user resumes it.
+ *
+ * Lists are saved like the drafts, so a reload or a restart loses nothing. What
+ * was running before is unknown then, so a restored list stays paused until the
+ * user resumes it.
  */
 
 export const MESSAGE_QUEUE_MAX = 5
 const COLLAPSED_KEY = 'cow_message_queue_collapsed'
+const QUEUES_KEY = 'cow_message_queues'
 
 export interface QueuedMessage {
   id: string
@@ -59,16 +64,41 @@ function readCollapsed(): boolean {
   }
 }
 
+function readQueues(): Record<string, SessionQueue> {
+  const queues: Record<string, SessionQueue> = {}
+  try {
+    const stored = JSON.parse(localStorage.getItem(QUEUES_KEY) || '{}')
+    for (const [sid, q] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
+      const items = (Array.isArray((q as SessionQueue)?.items) ? (q as SessionQueue).items : [])
+        .filter((i) => i && typeof i.id === 'string' && typeof i.text === 'string')
+        .map((i) => ({ id: i.id, text: i.text, attachments: Array.isArray(i.attachments) ? i.attachments : [] }))
+      if (items.length) queues[sid] = { items, paused: true }
+    }
+  } catch {
+    /* unreadable: start with no lists */
+  }
+  return queues
+}
+
+function writeQueues(queues: Record<string, SessionQueue>): void {
+  try {
+    if (Object.keys(queues).length) localStorage.setItem(QUEUES_KEY, JSON.stringify(queues))
+    else localStorage.removeItem(QUEUES_KEY)
+  } catch {
+    /* quota exceeded or storage unavailable: lists stay in memory */
+  }
+}
+
 const isBusy = (sid: string) => !!useChatStore.getState().sessions[sid]?.isStreaming
 
 export const useMessageQueueStore = create<MessageQueueState>((set, get) => {
-  const setQueue = (sid: string, queue: SessionQueue | null) =>
-    set((st) => {
-      const queues = { ...st.queues }
-      if (queue && queue.items.length) queues[sid] = queue
-      else delete queues[sid]
-      return { queues }
-    })
+  const setQueue = (sid: string, queue: SessionQueue | null) => {
+    const queues = { ...get().queues }
+    if (queue && queue.items.length) queues[sid] = queue
+    else delete queues[sid]
+    set({ queues })
+    writeQueues(queues)
+  }
 
   const patchQueue = (sid: string, fn: (q: SessionQueue) => SessionQueue) => {
     const q = get().queues[sid]
@@ -100,7 +130,7 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => {
   })
 
   return {
-    queues: {},
+    queues: readQueues(),
     collapsed: readCollapsed(),
     viewing: null,
 

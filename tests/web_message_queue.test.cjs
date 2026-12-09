@@ -23,21 +23,32 @@ function makeClassList(initial = []) {
     };
 }
 
-function setup() {
+// Pass the same `storage` to a second setup() to stand for a page reload.
+function setup(storage = new Map()) {
     const queueEl = { classList: makeClassList(['message-queue', 'hidden']), innerHTML: '' };
     const dispatched = [];
     const toasts = [];
     let cancelRequests = 0;
+    let quote = '';
 
     const context = vm.createContext({
         document: { getElementById: id => (id === 'message-queue' ? queueEl : null) },
-        localStorage: { getItem: () => null, setItem() {} },
-        queueBtn: null,
+        localStorage: {
+            getItem: k => (storage.has(k) ? storage.get(k) : null),
+            setItem: (k, v) => storage.set(k, String(v)),
+            removeItem: k => storage.delete(k),
+        },
         sessionId: 'sess-a',
         activeAgentId: 'agent-1',
         sessionActiveRequest: {},
         chatInput: { value: '', focus() {} },
         pendingAttachments: [],
+        getComposerQuote: () => quote,
+        setComposerQuote: text => { quote = text; return true; },
+        renderAttachmentPreview() {},
+        autoResizeComposer() {},
+        saveComposerDraft() {},
+        updateSendBtnState() {},
         t: key => key,
         escapeHtml: s => String(s),
         _wsToast: msg => toasts.push(msg),
@@ -57,6 +68,8 @@ function setup() {
         queueEl,
         dispatched,
         toasts,
+        storage,
+        quote: () => quote,
         cancelRequests: () => cancelRequests,
         setBusy(on) {
             if (on) context.sessionActiveRequest[key] = 'req-running';
@@ -199,6 +212,70 @@ test('the list is capped, and removing or clearing it hides it', () => {
     env.context.clearMessageQueue();
     assert.equal(env.queue(), null);
     assert.equal(env.queueEl.classList.contains('hidden'), true);
+});
+
+test('waiting messages survive a reload, held until the user resumes them', () => {
+    const env = setup();
+    env.setBusy(true);
+    env.context.enqueueMessage('first', [{ file_path: '/tmp/a.png' }]);
+    env.context.enqueueMessage('second', []);
+
+    const reloaded = setup(env.storage);
+    assert.deepEqual(Array.from(reloaded.queue().items, i => i.text), ['first', 'second']);
+    assert.equal(reloaded.queue().items[0].attachments[0].file_path, '/tmp/a.png');
+    assert.equal(reloaded.queue().paused, true);
+    assert.equal(reloaded.queueEl.classList.contains('hidden'), true, 'renders once the page asks');
+
+    // New messages keep fresh ids next to the restored ones.
+    reloaded.setBusy(true);
+    reloaded.context.enqueueMessage('third', []);
+    const ids = Array.from(reloaded.queue().items, i => i.id);
+    assert.equal(new Set(ids).size, 3);
+
+    reloaded.setBusy(false);
+    reloaded.context.resumeMessageQueue();
+    assert.deepEqual(reloaded.dispatched.map(d => d.text), ['first']);
+});
+
+test('an emptied list leaves nothing behind, and bad stored data is ignored', () => {
+    const env = setup();
+    env.setBusy(true);
+    env.context.enqueueMessage('only', []);
+    assert.ok(env.storage.has('cow_message_queues'));
+    env.context.clearMessageQueue();
+    assert.equal(env.storage.has('cow_message_queues'), false);
+
+    const broken = setup(new Map([['cow_message_queues', '{not json']]));
+    assert.equal(broken.queue(), null);
+    const odd = setup(new Map([['cow_message_queues', JSON.stringify({ x: { items: [{ id: 'a' }, null] } })]]));
+    assert.equal(vm.runInContext('Object.keys(messageQueues).length', odd.context), 0);
+});
+
+test('editing a quoted message puts the quote back as a quote, not as markdown', () => {
+    const env = setup();
+    env.setBusy(true);
+    env.context.enqueueMessage('> picked line\n\nwhy?', [], { raw: 'why?', quote: 'picked line' });
+    env.context.enqueueMessage('plain', [], { raw: 'plain', quote: '' });
+
+    const [quoted, plain] = env.queue().items;
+    env.context.editQueuedMessage(quoted.id);
+    assert.equal(env.context.chatInput.value, 'why?');
+    assert.equal(env.quote(), 'picked line');
+
+    env.context.chatInput.value = '';
+    env.context.setComposerQuote('');
+    env.context.editQueuedMessage(plain.id);
+    assert.equal(env.context.chatInput.value, 'plain');
+    assert.equal(env.quote(), '');
+});
+
+test('deleting a conversation drops its waiting messages', () => {
+    const env = setup();
+    env.setBusy(true);
+    env.context.enqueueMessage('orphan', []);
+    env.context.dropMessageQueue('sess-a', 'agent-1');
+    assert.equal(env.queue(), null);
+    assert.equal(env.storage.has('cow_message_queues'), false);
 });
 
 test('waiting lists are kept per conversation', () => {

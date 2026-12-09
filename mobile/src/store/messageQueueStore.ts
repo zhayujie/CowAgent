@@ -1,8 +1,10 @@
 import {AppState} from 'react-native';
 import {create} from 'zustand';
+import {readJSON, removeKey, writeJSON} from '../storage/kv';
 import {useAgentStore} from './agentStore';
 import {MAX_REPLYING, onTurnEnd, useChatStore, type MessageAttachment} from './chatStore';
 import {onServerDataReset} from './reset';
+import {useServerStore} from './serverStore';
 
 /**
  * Waiting list for messages written while a reply is still running. They are
@@ -12,6 +14,10 @@ import {onServerDataReset} from './reset';
  * Only a reply that finished normally, in the session on screen with the app
  * in front, lets the next message go. After a stop or a failure the user
  * decides, and a reply that ended out of sight holds its list until resumed.
+ *
+ * Lists are saved per server, so an app the system ended in the background
+ * loses nothing. What was running before is unknown then, so a restored list
+ * stays paused until the user resumes it.
  */
 
 export const MESSAGE_QUEUE_MAX = 5;
@@ -62,17 +68,49 @@ let sendingNow: string | null = null;
 
 const isBusy = (sessionId: string) => !!useChatStore.getState().active[sessionId];
 
+const savedKey = (serverId: string) => `chat:queues:${serverId}`;
+// The server whose saved lists are loaded. Nothing is written before that, so
+// a list added while they still load cannot overwrite them.
+let savedFor: string | null = null;
+let loading: string | null = null;
+
+function saveQueues(queues: Record<string, SessionQueue>) {
+  if (!savedFor) {
+    return;
+  }
+  const done = Object.keys(queues).length
+    ? writeJSON(savedKey(savedFor), queues)
+    : removeKey(savedKey(savedFor));
+  done.catch(() => undefined);
+}
+
+function restoredQueues(stored: unknown): Record<string, SessionQueue> {
+  const queues: Record<string, SessionQueue> = {};
+  if (!stored || typeof stored !== 'object') {
+    return queues;
+  }
+  for (const [sessionId, q] of Object.entries(stored as Record<string, SessionQueue>)) {
+    const items = (Array.isArray(q?.items) ? q.items : [])
+      .filter(i => i && typeof i.id === 'string' && typeof i.text === 'string')
+      .map(i => ({id: i.id, text: i.text, attachments: Array.isArray(i.attachments) ? i.attachments : []}));
+    if (items.length) {
+      queues[sessionId] = {items, paused: true};
+    }
+  }
+  return queues;
+}
+
 export const useMessageQueueStore = create<MessageQueueState>((set, get) => {
-  const setQueue = (sessionId: string, queue: SessionQueue | null) =>
-    set(s => {
-      const queues = {...s.queues};
-      if (queue && queue.items.length) {
-        queues[sessionId] = queue;
-      } else {
-        delete queues[sessionId];
-      }
-      return {queues};
-    });
+  const setQueue = (sessionId: string, queue: SessionQueue | null) => {
+    const queues = {...get().queues};
+    if (queue && queue.items.length) {
+      queues[sessionId] = queue;
+    } else {
+      delete queues[sessionId];
+    }
+    set({queues});
+    saveQueues(queues);
+  };
 
   const patchQueue = (sessionId: string, fn: (q: SessionQueue) => SessionQueue) => {
     const q = get().queues[sessionId];
@@ -188,5 +226,51 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => {
   };
 });
 
-// Sessions belong to the server they were written on.
-onServerDataReset(() => useMessageQueueStore.setState({queues: {}}));
+const signedInServer = () => {
+  const {activeId, authed} = useServerStore.getState();
+  return authed ? activeId : null;
+};
+
+async function loadSaved(serverId: string) {
+  loading = serverId;
+  const stored = await readJSON<unknown>(savedKey(serverId), null);
+  if (loading !== serverId) {
+    return;
+  }
+  loading = null;
+  if (signedInServer() !== serverId) {
+    return;
+  }
+  // A list added while loading is newer than its saved copy.
+  const queues = {...restoredQueues(stored), ...useMessageQueueStore.getState().queues};
+  savedFor = serverId;
+  useMessageQueueStore.setState({queues});
+  saveQueues(queues);
+}
+
+function followServer() {
+  const serverId = signedInServer();
+  if (serverId && serverId !== savedFor && serverId !== loading) {
+    loadSaved(serverId).catch(() => undefined);
+  }
+}
+
+// Sessions belong to the server they were written on: leaving it drops its
+// lists from memory, and they come back when it is signed in to again.
+onServerDataReset(() => {
+  savedFor = null;
+  loading = null;
+  useMessageQueueStore.setState({queues: {}});
+});
+
+useServerStore.subscribe((s, prev) => {
+  prev.servers
+    .filter(old => !s.servers.some(x => x.id === old.id))
+    .forEach(gone => removeKey(savedKey(gone.id)).catch(() => undefined));
+  // Only a change of server or sign-in: leaving a server resets the data
+  // before it switches, and reloading on that would bring its lists back.
+  if (s.activeId !== prev.activeId || s.authed !== prev.authed) {
+    followServer();
+  }
+});
+followServer();
