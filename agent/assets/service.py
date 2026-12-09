@@ -443,6 +443,8 @@ class AssetService:
         from agent.assets import hub
         from agent.assets.sync import Remote, SyncError
 
+        if not _can_host():
+            raise SyncError("Other devices cannot reach this one; join one of them instead", "local_only")
         if self.mode() in (MODE_KERNEL, MODE_GIT):
             raise SyncError("This device syncs with another one", "is_client")
         if (self.hub_path / "HEAD").is_file():
@@ -605,10 +607,23 @@ def _platform() -> str:
         from common.deployment import is_mobile
 
         if is_mobile():
-            return "other"
+            import sys
+
+            # HarmonyOS builds its Python as Linux; the mobile kernel runs nowhere else.
+            return sys.platform if sys.platform in ("android", "ios") else "harmony"
     except Exception:
         pass
     return "desktop"
+
+
+def _can_host() -> bool:
+    """The phone's kernel listens on loopback only and sleeps with the app."""
+    try:
+        from common.deployment import is_mobile
+
+        return not is_mobile()
+    except Exception:
+        return True
 
 
 def _version() -> str:
@@ -659,6 +674,16 @@ def start(bridge=None) -> None:
     service = get_service()
     if service is not None:
         service.start(bridge)
+
+
+def renamed() -> None:
+    """The device got a new name: versions recorded from now on carry it."""
+    if _service is None:
+        return
+    try:
+        _service.repo.author = _author()
+    except Exception as e:
+        logger.debug(f"[Assets] Could not take the new device name: {e}")
 
 
 def hold() -> bool:

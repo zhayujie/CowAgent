@@ -1,4 +1,12 @@
 import {getLang} from '../i18n';
+import type {
+  AssetCompare,
+  AssetFileDiff,
+  AssetsSync,
+  AssetVersion,
+  AssetVersionDetail,
+  SyncAction,
+} from '../protocol/assets';
 import type {ServerInfo} from '../protocol/envelope';
 import type {
   HistoryPage,
@@ -72,7 +80,7 @@ import type {
 import {HTTP_TIMEOUT_MS} from '../config/defaults';
 import {appendFile, type PickedFile} from '../media/types';
 import {omit} from '../utils/object';
-import {ApiError, http, normalizeBaseUrl} from './http';
+import {ApiError, http, normalizeBaseUrl, type HttpClient} from './http';
 import {deviceInfo} from './pairing';
 import {openEventStream, type EventStreamHandle} from './sse';
 
@@ -1044,6 +1052,58 @@ export async function getPairing(id: string) {
   return http.request<{state: 'pending' | 'paired' | 'expired'; device?: PairedDevice}>(
     `/api/pairing/${encodeURIComponent(id)}`,
   );
+}
+
+// Asset sync and change history. Refusals come back as ApiError('server') whose
+// body carries `reason` (and `paths` for a revert blocked by later changes).
+
+export async function getAssetsStatus() {
+  return http.request<{sync: AssetsSync}>('/api/assets/status');
+}
+
+export async function assetsSync(body: SyncAction, client: HttpClient = http) {
+  // Joining tries every address in the link, each with its own probe and pairing wait.
+  const timeoutMs = body.action === 'join' ? 90_000 : 30_000;
+  return client.request<{sync?: AssetsSync}>('/api/assets/sync', {body, timeoutMs});
+}
+
+/** Newest first; with `path`, only the versions that changed that file. */
+export async function getAssetsLog(limit: number, offset = 0, path = '') {
+  return http.request<{versions: AssetVersion[]; more?: boolean}>(
+    `/api/assets/log?${query({limit, offset, path: path || undefined})}`,
+  );
+}
+
+/** A version and the files it changed, without their diffs: one file's diff is fetched when opened. */
+export async function getAssetsVersion(id: string) {
+  return http.request<{version: AssetVersionDetail}>(`/api/assets/versions/${encodeURIComponent(id)}?diffs=0`);
+}
+
+export async function getAssetsFileDiff(id: string, path: string): Promise<AssetFileDiff> {
+  const res = await http.request<{file?: AssetFileDiff; version?: AssetVersionDetail}>(
+    `/api/assets/versions/${encodeURIComponent(id)}?${query({path})}`,
+  );
+  // A server from before per-file diffs answers with the whole version.
+  const file = res.file ?? res.version?.files.find(f => f.path === path);
+  if (!file || !Array.isArray(file.lines)) {
+    throw new ApiError('invalid_response', 'No diff for this file');
+  }
+  return file as AssetFileDiff;
+}
+
+export async function revertAssetsVersion(id: string) {
+  return http.request<{version?: string}>(`/api/assets/versions/${encodeURIComponent(id)}`, {
+    body: {action: 'revert'},
+  });
+}
+
+/** Puts `path` back as it was in `version`. */
+export async function restoreAsset(path: string, version: string) {
+  return http.request<{version?: string}>('/api/assets/restore', {body: {path, version}});
+}
+
+export async function compareAsset(path: string, blob: string) {
+  return http.request<{compare: AssetCompare}>(`/api/assets/compare?${query({path, blob})}`);
 }
 
 /** Absolute URL for a server-relative path such as an artifact preview. */

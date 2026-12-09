@@ -23,6 +23,7 @@ import {RootNavigator} from './navigation/RootNavigator';
 import {useScheduledDeliveries} from './scheduler/deliveries';
 import {listenForShares} from './share/incoming';
 import {useTaskReminders} from './scheduler/reminders';
+import {useKernelAssetSync} from './store/assetsStore';
 import {useServerStore} from './store/serverStore';
 import {useTaskInboxWatch} from './store/taskInboxStore';
 import {paintNavigationBar, routeBackground} from './theme/systemBars';
@@ -105,6 +106,7 @@ function SchedulerWatch() {
   useScheduledDeliveries();
   useTaskReminders();
   useTaskInboxWatch();
+  useKernelAssetSync();
   return null;
 }
 

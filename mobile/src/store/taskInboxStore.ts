@@ -234,12 +234,15 @@ const clip = (text: string | undefined) => {
 };
 
 /** What an event says, or null when the user needn't hear of it. */
-function describe(ev: TaskEvent): {title: string; body: string; taskId: number} | null {
+function describe(ev: TaskEvent): {title: string; body: string; taskId: number; link?: string} | null {
   if (ev.type === 'approval') {
+    // An Agent's own request or a sync conflict has no task (task_id 0); the tap opens the approval.
+    const taskId = ev.task_id || 0;
     return {
       title: tr('board_notify_approval'),
       body: clip(ev.label || ev.summary),
-      taskId: ev.task_id ?? ev.id,
+      taskId,
+      link: taskId ? undefined : `approval:${ev.id}`,
     };
   }
   // A schedule's run reports through the schedule's own delivery.
@@ -262,7 +265,9 @@ function tell(ev: TaskEvent, away: boolean) {
     return;
   }
   if (away) {
-    notice('task', `board:${ev.type}:${ev.id}`, said.title, said.body, `task:${said.taskId}`).catch(() => undefined);
+    notice('task', `board:${ev.type}:${ev.id}`, said.title, said.body, said.link ?? `task:${said.taskId}`).catch(
+      () => undefined,
+    );
   } else if (watchedTask !== said.taskId) {
     showToast(said.body ? `${said.title} · ${said.body}` : said.title);
   }

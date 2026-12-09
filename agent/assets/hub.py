@@ -67,6 +67,9 @@ def _serve(repo: Repo, environ: dict, suffix: str) -> Tuple[str, List[Tuple[str,
     env = dict(environ)
     env["PATH_INFO"] = suffix or "/"
     env["SCRIPT_NAME"] = ""
+    # The WSGI server has already decoded a chunked body; dulwich would decode it
+    # again and wait for a chunk that never comes.
+    env.pop("HTTP_TRANSFER_ENCODING", None)
     chunks: List[bytes] = []
     started = {}
 

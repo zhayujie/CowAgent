@@ -117,6 +117,23 @@ def test_snapshot_records_only_changes(tmp_path):
     assert detail["files"][0]["lines"][-1] == "+two"
 
 
+def test_a_version_lists_its_files_and_diffs_one_at_a_time(tmp_path):
+    repo = make(tmp_path, "a")
+    write(repo.root, "MEMORY.md", "one\n")
+    write(repo.root, "USER.md", "name\n")
+    repo.snapshot()
+    write(repo.root, "MEMORY.md", "one\ntwo\n")
+    (repo.root / "USER.md").unlink()
+    sha = repo.snapshot()
+    listed = repo.detail(sha, diffs=False)["files"]
+    assert listed == [{"path": "MEMORY.md", "status": "modified"}, {"path": "USER.md", "status": "deleted"}]
+    one = repo.file_diff(sha, "MEMORY.md")
+    assert one["status"] == "modified" and one["added"] == 1 and one["lines"][-1] == "+two"
+    assert repo.file_diff(sha, "USER.md")["removed"] == 1
+    with pytest.raises(AssetError):
+        repo.file_diff(sha, "RULE.md")
+
+
 def test_revert_keeps_later_edits(tmp_path):
     repo = make(tmp_path, "a")
     write(repo.root, "RULE.md", "1\n2\n3\n4\n5\n6\n7\n")
@@ -531,6 +548,30 @@ def test_dream_and_evolution_show_as_their_own_changes(tmp_path, monkeypatch):
     assert len(s.repo.log()[0]) == 2
 
 
+def test_a_phone_joins_others_but_never_hosts(tmp_path, monkeypatch):
+    from agent.assets.sync import SyncError
+
+    svc, s = _service(tmp_path, monkeypatch)
+    monkeypatch.setenv("COW_DEPLOYMENT", "mobile")
+    monkeypatch.setattr("sys.platform", "android")
+    assert svc._platform() == "android"
+    monkeypatch.setattr("sys.platform", "linux")
+    assert svc._platform() == "harmony"
+    with pytest.raises(SyncError) as refused:
+        s.prepare_hub()
+    assert refused.value.reason == "local_only"
+    assert s.mode() == "local" and not s.hub_path.exists()
+
+
+def test_a_new_device_name_goes_on_the_next_versions(tmp_path, monkeypatch):
+    svc, s = _service(tmp_path, monkeypatch)
+    monkeypatch.setattr(svc, "_author", lambda: b"Pixel <pixel@cowagent>")
+    svc.renamed()
+    write(s.root, "USER.md", "name: Zhang\n")
+    s.repo.snapshot()
+    assert s.repo.log()[0][0]["device_name"] == "Pixel"
+
+
 def test_the_hub_stops_hosting_and_keeps_its_history(tmp_path, monkeypatch):
     from channel.web.core import devices
 
@@ -578,6 +619,42 @@ def test_the_hub_closes_its_files_after_each_request(tmp_path):
     finally:
         gc.enable()
     assert after - before < 5
+
+
+def test_a_large_push_reaches_the_hub_over_http(tmp_path, monkeypatch):
+    """Over a megabyte, dulwich pushes with a chunked body, which the web
+    server has already decoded by the time the hub reads it."""
+    import threading
+
+    cheroot_wsgi = pytest.importorskip("cheroot.wsgi")
+    from agent.assets import sync
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sync, "TIMEOUT", 10)
+    shared = tmp_path / "shared.git"
+    hub.init(shared)
+
+    def app(environ, start_response):
+        status, headers, body = hub.serve(shared, environ, environ.get("PATH_INFO", ""))
+        start_response(status, headers)
+        return [body]
+
+    server = cheroot_wsgi.Server(("127.0.0.1", 0), app)
+    server.prepare()
+    thread = threading.Thread(target=server.serve, daemon=True)
+    thread.start()
+    try:
+        a, b = make(tmp_path, "laptop"), make(tmp_path, "phone")
+        (a.root / "knowledge").mkdir()
+        (a.root / "knowledge" / "scan.bin").write_bytes(os.urandom(1_500_000))
+        url = f"http://127.0.0.1:{server.bind_addr[1]}/"
+        sync_round(a, Remote(url))
+        assert hub.head(shared) is not None
+        sync_round(b, Remote(url), joining=True)
+        assert (b.root / "knowledge" / "scan.bin").read_bytes() == (a.root / "knowledge" / "scan.bin").read_bytes()
+    finally:
+        server.stop()
 
 
 def test_dream_keeps_lines_that_arrived_while_it_ran():

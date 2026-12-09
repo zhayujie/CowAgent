@@ -530,6 +530,11 @@ export function noteServerName(name: string | undefined) {
   persist(next, activeId).catch(() => undefined);
 }
 
+/** The token this app holds for a saved server, to drive it without switching to it. */
+export function savedToken(id: string): Promise<string | null> {
+  return secureStore.get(tokenKey(id));
+}
+
 export function activeServer(): ServerProfile | undefined {
   const {servers, activeId} = useServerStore.getState();
   return servers.find(s => s.id === activeId);

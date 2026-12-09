@@ -1,4 +1,5 @@
 import type {ChatFile} from '../files/chatFile';
+import type {AssetFileStatus} from '../protocol/assets';
 import type {AgentCoreFile, CapabilityKey, MemoryCategory, ScheduledTask, TaskRun} from '../protocol/resources';
 
 export type RootStackParamList = {
@@ -59,6 +60,13 @@ export type RootStackParamList = {
   ExternalApi: undefined;
   Access: undefined;
   Devices: undefined;
+  /** Versions of the synced assets; `path` keeps to the ones that changed that file. */
+  AssetsHistory: {path?: string} | undefined;
+  AssetsVersion: {id: string};
+  /** How `path` changed in version `id`; `restoreTo` is the version it goes back to ('' for none). */
+  AssetsFile: {id: string; path: string; status: AssetFileStatus; restoreTo: string};
+  /** A sync conflict waiting in the inbox, decided from the diff of each choice. */
+  AssetsConflict: {approvalId: number};
   GuestShares: undefined;
   /** No `slug` creates a page; `focus` jumps to the password field. */
   GuestShareEdit: {slug?: string; focus?: 'password'};

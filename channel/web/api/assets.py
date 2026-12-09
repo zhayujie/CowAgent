@@ -135,15 +135,20 @@ class AssetsLogHandler:
 
 
 class AssetsVersionHandler:
-    """GET: one version with its diff. POST {action: revert}: undo it."""
+    """GET: one version with its diff (?diffs=0: only the files it changed;
+    ?path=: how that one file changed). POST {action: revert}: undo it."""
 
     def GET(self, sha):
         _require_auth()
         service = _service()
         if service is None:
             return _unavailable()
+        params = web.input(path="", diffs="1")
+        path = str(params.path or "").strip()
         try:
-            return _ok(version=service.repo.detail(_sha(sha)))
+            if path:
+                return _ok(file=service.repo.file_diff(_sha(sha), path))
+            return _ok(version=service.repo.detail(_sha(sha), diffs=params.diffs != "0"))
         except Exception as e:
             return _error(str(e), "not_found")
 

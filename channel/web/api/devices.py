@@ -282,6 +282,9 @@ class DeviceSelfHandler:
 
         # Empty goes back to the computer's name.
         save_config_values({"device_name": identity.clean_name(data.get("name"))})
+        from agent.assets import service as assets
+
+        assets.renamed()
         logger.info(f"[Devices] This device is now called {identity.device_name()}")
         return _json({"status": "success", "instance": _instance()})
 
