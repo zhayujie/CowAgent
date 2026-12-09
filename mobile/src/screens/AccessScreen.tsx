@@ -1,57 +1,48 @@
 import {faCertificate, faCopy, faTrashCan} from '@fortawesome/free-solid-svg-icons';
-import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useState} from 'react';
-import {Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {getIntegrations, savePublicUrl} from '../api/cowApi';
+import {Platform, Pressable, RefreshControl, ScrollView, Text} from 'react-native';
+import {savePublicUrl} from '../api/cowApi';
 import {InfoRow, Section} from '../components/forms';
 import {Icon} from '../components/Icon';
 import {ConfirmSheet, FieldSheet} from '../components/settings';
-import {showToast, ToastHost} from '../components/Toast';
-import {EmptyState, PageHeader} from '../components/ui';
+import {showToast} from '../components/Toast';
 import {caCertSupported, importCaCertificate, listCaCertificates, removeCaCertificate, type CaCert} from '../files/caCert';
 import {tr, trf} from '../i18n';
-import type {RootStackParamList} from '../navigation/types';
 import type {IntegrationsState} from '../protocol/resources';
-import {activeServer, describeConnectError} from '../store/serverStore';
+import {activeServer} from '../store/serverStore';
 import {makeStyles, useTheme} from '../theme/theme';
 import {copyText} from '../utils/clipboard';
 import {integrationBase} from '../utils/integrations';
 
-type Props = StackScreenProps<RootStackParamList, 'Access'>;
-
 const PUBLIC_URL_RE = /^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i;
 
-/** The listen address is left to the computer: changing it from a phone can lock that phone out. */
-export function AccessScreen({navigation}: Props) {
+/** Addresses and CA certs; also embedded as the Integrations › Settings tab. */
+export function AccessPanel({
+  state,
+  onReload,
+  refreshing,
+  onRefresh,
+  bottomPad,
+}: {
+  state: IntegrationsState;
+  onReload: () => Promise<void>;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  bottomPad?: number;
+}) {
   const t = useTheme();
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
-  const [state, setState] = useState<IntegrationsState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [certs, setCerts] = useState<CaCert[]>([]);
   const [removing, setRemoving] = useState<string | null>(null);
 
   const refreshCerts = useCallback(async () => setCerts(await listCaCertificates()), []);
 
-  const load = useCallback(async () => {
-    try {
-      setState(await getIntegrations());
-      setError(null);
-    } catch (e) {
-      setError(describeConnectError(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
   useEffect(() => {
     refreshCerts();
   }, [refreshCerts]);
+
+  const detected = integrationBase({public_url: '', lan_urls: state.lan_urls}, activeServer()?.baseUrl ?? '');
 
   const importCert = async () => {
     if (await importCaCertificate()) {
@@ -65,30 +56,13 @@ export function AccessScreen({navigation}: Props) {
     refreshCerts();
   };
 
-  if (!state) {
-    return (
-      <View style={styles.root}>
-        <PageHeader title={tr('access_title')} onBack={navigation.goBack} />
-        <EmptyState loading={!error} title={tr('common_load_failed')} hint={error ?? undefined} />
-      </View>
-    );
-  }
-
-  const detected = integrationBase({public_url: '', lan_urls: state.lan_urls}, activeServer()?.baseUrl ?? '');
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  };
-
   const savePublic = async (value: string) => {
     const url = value.replace(/\/+$/, '');
     if (url && !PUBLIC_URL_RE.test(url)) {
       throw new Error(tr('access_public_url_invalid'));
     }
     await savePublicUrl(url);
-    await load();
+    await onReload();
     showToast(tr(url ? 'access_public_url_saved' : 'access_public_url_auto_restored'));
   };
 
@@ -97,16 +71,18 @@ export function AccessScreen({navigation}: Props) {
   };
 
   return (
-    <View style={styles.root}>
-      <PageHeader title={tr('access_title')} onBack={navigation.goBack} />
+    <>
       <ScrollView
-        contentContainerStyle={{paddingBottom: insets.bottom + 32}}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.t3} colors={[t.green]} />}>
-        <Section footer={tr('access_public_url_footer')}>
+        contentContainerStyle={{paddingBottom: bottomPad ?? 32}}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={t.t3} colors={[t.green]} />
+          ) : undefined
+        }>
+        <Section groupStyle={styles.card}>
           <InfoRow
             first
             title={tr('access_public_url')}
-            hint={state.public_url ? undefined : tr('access_auto_detect')}
             value={state.public_url || detected}
             mono
             onPress={() => setEditing(true)}
@@ -114,7 +90,7 @@ export function AccessScreen({navigation}: Props) {
         </Section>
 
         {!!state.lan_urls.length && (
-          <Section title={tr('access_lan_urls')} footer={tr('access_lan_urls_footer')}>
+          <Section title={tr('access_lan_urls')} groupStyle={styles.card}>
             {state.lan_urls.map((url, i) => (
               <InfoRow
                 key={url}
@@ -131,7 +107,8 @@ export function AccessScreen({navigation}: Props) {
           <Section
             title={tr('access_ca_cert')}
             action={<Text style={styles.certCount}>{certs.length ? `+${certs.length}` : ''}</Text>}
-            footer={tr('access_ca_cert_footer')}>
+            footer={tr('access_ca_cert_footer')}
+            groupStyle={styles.card}>
             {certs.map((cert, i) => (
               <InfoRow
                 key={cert.name}
@@ -156,7 +133,7 @@ export function AccessScreen({navigation}: Props) {
               first={certs.length === 0}
               title={tr('access_ca_cert_add')}
               hint={certs.length ? undefined : tr('access_ca_cert_none')}
-              right={<Icon icon={faCertificate} size={15} color={t.accent} />}
+              right={<Icon icon={faCertificate} size={15} color={t.t2} />}
               onPress={importCert}
             />
           </Section>
@@ -168,7 +145,7 @@ export function AccessScreen({navigation}: Props) {
         title={tr('access_public_url')}
         initial={state.public_url}
         placeholder={detected || 'https://cow.example.com'}
-        hint={tr('access_public_url_hint')}
+        hint={tr('access_public_url_footer')}
         keyboardType="url"
         mono
         onSubmit={savePublic}
@@ -183,13 +160,12 @@ export function AccessScreen({navigation}: Props) {
         onConfirm={() => (removing ? removeCert(removing) : undefined)}
         onClose={() => setRemoving(null)}
       />
-      <ToastHost bottom={insets.bottom + 28} />
-    </View>
+    </>
   );
 }
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
+  card: {backgroundColor: t.bg0, borderColor: t.line2},
   certCount: {fontSize: 12, fontWeight: '600', color: t.t3},
   certRemove: {paddingVertical: 8, paddingLeft: 12},
 }));

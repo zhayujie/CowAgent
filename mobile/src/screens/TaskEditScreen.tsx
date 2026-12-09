@@ -7,6 +7,7 @@ import {
   createScheduledTask,
   deleteScheduledTask,
   getTaskInstances,
+  getTaskModels,
   getTaskRecipients,
   runTaskNow,
   type TaskDraft,
@@ -14,6 +15,7 @@ import {
 } from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
 import {ChannelIcon} from '../components/ChannelIcon';
+import {ModelSheet} from '../components/ComposerSheets';
 import {
   ActionButton,
   CardLabel,
@@ -31,7 +33,7 @@ import {IconButton, PageHeader} from '../components/ui';
 import {WheelColumn, WheelGroup} from '../components/WheelPicker';
 import {tr, trf, type MessageKey} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
-import type {ScheduleType, TaskAction, TaskActionType, TaskInstance, TaskRecipient, TaskSchedule} from '../protocol/resources';
+import type {ModelProvider, ScheduleType, TaskAction, TaskActionType, TaskInstance, TaskRecipient, TaskSchedule} from '../protocol/resources';
 import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -42,7 +44,7 @@ import {describeCron} from '../utils/schedule';
 import {webContentHeight} from '../utils/webTextarea';
 
 type Props = StackScreenProps<RootStackParamList, 'TaskEdit'>;
-type OpenSheet = 'schedule' | 'action' | 'instance' | 'recipient' | 'agent' | 'once' | 'delete' | 'run' | null;
+type OpenSheet = 'schedule' | 'action' | 'model' | 'instance' | 'recipient' | 'agent' | 'once' | 'delete' | 'run' | null;
 
 /** The instance choice that keeps a task's result in the console. */
 const CONSOLE = '__console__';
@@ -148,9 +150,15 @@ export function TaskEditScreen({navigation, route}: Props) {
     original.type === 'once' ? (original.run_at ? original.run_at.slice(0, 16) : formatOnce(defaultOnce())) : '',
   );
   const [actionType, setActionType] = useState<TaskActionType>(
-    origAction.type === 'agent_task' ? 'agent_task' : 'send_message',
+    !task || origAction.type === 'agent_task' ? 'agent_task' : 'send_message',
   );
   const [content, setContent] = useState(origAction.content || origAction.task_description || '');
+  const [model, setModel] = useState<{provider: string; model: string} | null>(
+    origAction.type === 'agent_task' && origAction.model
+      ? {provider: origAction.provider || '', model: origAction.model}
+      : null,
+  );
+  const [providers, setProviders] = useState<ModelProvider[] | null>(null);
 
   const [instances, setInstances] = useState<TaskInstance[] | null>(isWebTask ? [] : null);
   const [recipients, setRecipients] = useState<TaskRecipient[]>([]);
@@ -187,6 +195,19 @@ export function TaskEditScreen({navigation, route}: Props) {
       alive = false;
     };
   }, [isWebTask]);
+
+  useEffect(() => {
+    if (actionType === 'agent_task' && providers === null) {
+      getTaskModels().then(
+        res => setProviders(res.providers ?? []),
+        () => setProviders([]),
+      );
+    }
+  }, [actionType, providers]);
+
+  const modelLabel = model
+    ? providers?.find(p => p.id === model.provider)?.labels?.[model.model] || model.model
+    : tr('board_model_agent');
 
   const scoped = useMemo(() => recipients.filter(r => recipientInstance(r) === instanceId), [recipients, instanceId]);
   const instance = instances?.find(i => i.instance_id === instanceId);
@@ -227,7 +248,15 @@ export function TaskEditScreen({navigation, route}: Props) {
 
   const buildAction = (): TaskAction | string => {
     const body: TaskAction =
-      actionType === 'send_message' ? {type: actionType, content: content.trim()} : {type: actionType, task_description: content.trim()};
+      actionType === 'send_message'
+        ? // Clear any model a former agent task left behind; a send has none.
+          {type: actionType, content: content.trim(), model: undefined, provider: undefined}
+        : {
+            type: actionType,
+            task_description: content.trim(),
+            model: model?.model || '',
+            provider: model?.model ? model.provider || '' : '',
+          };
     if (isWebTask) {
       return {
         ...origAction,
@@ -452,6 +481,9 @@ export function TaskEditScreen({navigation, route}: Props) {
           <CardLabel>{tr('task_group_delivery')}</CardLabel>
           <SettingCard>
             <SettingRow title={tr('task_action_type')} value={actionLabel(actionType)} onPress={() => setSheet('action')} />
+            {actionType === 'agent_task' && (
+              <SettingRow title={tr('board_field_model')} value={modelLabel} onPress={() => setSheet('model')} />
+            )}
             {isWebTask ? (
               <>
                 <SettingRow title={tr('task_channel')} value={origAction.channel_type || 'web'} />
@@ -552,6 +584,19 @@ export function TaskEditScreen({navigation, route}: Props) {
           setError(null);
         }}
         onClose={() => setSheet(null)}
+      />
+      <ModelSheet
+        visible={sheet === 'model'}
+        onClose={() => setSheet(null)}
+        settings={
+          providers
+            ? {model: {model: model?.model ?? '', provider: model?.provider ?? '', source: model ? 'session' : 'global', providers}}
+            : undefined
+        }
+        onSelect={pick => {
+          setModel(pick);
+          setSheet(null);
+        }}
       />
       <ChoiceSheet
         visible={sheet === 'instance'}

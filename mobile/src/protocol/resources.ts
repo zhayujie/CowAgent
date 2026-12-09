@@ -117,6 +117,9 @@ export interface TaskAction {
   type?: TaskActionType | (string & {});
   content?: string;
   task_description?: string;
+  /** For an agent task: the model it runs on; empty runs it on the Agent's own model. */
+  model?: string;
+  provider?: string;
   channel_type?: string;
   instance_id?: string;
   receiver?: string;
@@ -329,6 +332,42 @@ export interface ChannelInfo {
   agent_id?: string;
   /** Teammates the owner may delegate to, in order. */
   members?: string[];
+  project_dir?: string;
+  /** Personal WeChat: only the account owner can message it. */
+  personal?: boolean;
+  /** Who else gets answered: '' everyone, 'blocked' nobody, 'guest' with limits. */
+  access_others?: '' | 'blocked' | 'guest';
+}
+
+/** Someone a channel or guest page has met. */
+export interface Contact {
+  id: string;
+  kind: 'user' | 'group';
+  channel_type: string;
+  instance_id: string;
+  /** The owner's alias when set, else the name the channel reported. */
+  name: string;
+  avatar: string;
+  alias: string;
+  alias_avatar: string;
+  channel_name: string;
+  channel_avatar: string;
+  role: string;
+  personal?: boolean;
+  messages: number;
+  last_seen: number;
+}
+
+/** Who a channel's bot answers: its admins always, everyone else by `others`. */
+export interface ChannelAccess {
+  others: '' | 'blocked' | 'guest';
+  /** What everyone else gets in `guest` mode; `daily_messages` 0 means no limit. */
+  guest: {tools: string[]; daily_messages: number};
+  admins: Contact[];
+  /** People who messaged the bot and are not admins yet. */
+  contacts: Contact[];
+  /** Someone the channel names as a likely admin, e.g. the app's owner; only while there are no admins. */
+  suggested: {id: string; name: string} | null;
 }
 
 export interface ChannelsResponse {
@@ -610,6 +649,32 @@ export interface GuestShare {
   logo_version?: string;
   raw_config?: GuestShareConfig;
   guest_md?: string;
+}
+
+/** One visitor conversation on a guest page, as its owner sees it. */
+export interface GuestShareSession {
+  session_id: string;
+  /** The latest question, cut at 120 characters. */
+  last: string;
+  questions: number;
+  created_at: number;
+  updated_at: number;
+  /** The visitor removed it on their side; the owner keeps the transcript. */
+  deleted: boolean;
+}
+
+/** A turn of a visitor conversation; `event` marks a clear or a delete by the visitor. */
+export interface GuestShareRecord {
+  role: 'user' | 'assistant' | 'event';
+  content?: string;
+  ts: number;
+  tokens?: number;
+  status?: string;
+  error?: string;
+  event?: string;
+  attachments?: string[];
+  files?: {path?: string; file_name?: string}[];
+  steps?: {type?: string; name?: string; is_error?: boolean}[];
 }
 
 export interface GuestSharesOverview {

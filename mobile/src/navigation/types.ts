@@ -41,9 +41,12 @@ export type RootStackParamList = {
   TaskEdit: {task?: ScheduledTask} | undefined;
   TaskRuns: {taskId?: string; title?: string} | undefined;
   TaskRun: {runId: string; run?: TaskRun};
-  Channels: undefined;
+  /** Chat apps, guest pages and the Chat API in one place. */
+  Integrations: undefined;
   /** `instanceId` picks one bot in multi-Agent mode; `add` opens the connect form for a new one. */
   Channel: {name: string; instanceId?: string; add?: boolean};
+  /** Who the channel's bot answers. */
+  ChannelAccess: {name: string; instanceId?: string};
   Settings: undefined;
   Agents: undefined;
   AgentCreate: undefined;
@@ -57,11 +60,14 @@ export type RootStackParamList = {
   Runtime: undefined;
   Permissions: undefined;
   ExternalApi: undefined;
-  Access: undefined;
   Devices: undefined;
   GuestShares: undefined;
   /** No `slug` creates a page; `focus` jumps to the password field. */
   GuestShareEdit: {slug?: string; focus?: 'password'};
+  GuestShareEmbed: {slug: string};
+  /** Visitor conversations of one guest page. */
+  GuestShareLogs: {slug: string; name?: string};
+  GuestShareLog: {slug: string; sessionId: string};
   McpDetail: {name: string};
   McpEdit: {name?: string} | undefined;
   Logs: undefined;
