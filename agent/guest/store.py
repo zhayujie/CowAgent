@@ -448,13 +448,13 @@ def new_session_id(visitor_id: str) -> str:
     return visitor_id + secrets.token_hex(6)
 
 
+def is_page_session_id(session_id: str) -> bool:
+    """Whether *session_id* was made by new_session_id, so it starts with its visitor's id."""
+    return isinstance(session_id, str) and len(session_id) == VISITOR_ID_LEN + 12 and session_id.isalnum()
+
+
 def owns_session(visitor_id: str, session_id: str) -> bool:
-    return (
-        isinstance(session_id, str)
-        and len(session_id) == VISITOR_ID_LEN + 12
-        and session_id.isalnum()
-        and session_id.startswith(visitor_id)
-    )
+    return is_page_session_id(session_id) and session_id.startswith(visitor_id)
 
 
 def issue_token(slug: str, visitor_id: str) -> str:
@@ -644,6 +644,15 @@ def last_activity(slug: str, session_id: str) -> Optional[float]:
     with _db() as conn:
         row = _session_row(conn, slug, session_id)
     return row["updated_at"] if row else None
+
+
+def visitor_last_activity(slug: str, visitor_id: str) -> Optional[float]:
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT MAX(updated_at) AS t FROM guest_sessions WHERE slug = ? AND visitor_id = ?",
+            (slug, visitor_id),
+        ).fetchone()
+    return row["t"] if row else None
 
 
 def is_deleted(slug: str, session_id: str) -> bool:

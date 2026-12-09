@@ -79,6 +79,6 @@ Feishu, DingTalk, Telegram and other channels can let guests chat in the same ki
 
 ## Security
 
-- The guest Agent can only reach the current conversation's scratch folder and the references and skills you picked. It never sees real paths and cannot step outside these folders.
+- The guest Agent can only reach the visitor's own folder and the references and skills you picked. It never sees real paths and cannot step outside these folders. The visitor's folder is kept across their conversations: with the write tools enabled, the Agent notes the visitor's name, preferences and the like in `MEMORY.md` there and loads it into each new conversation. Visitors never see each other's folders.
 - It cannot run commands. Network tools only reach the public internet; local and private network addresses are blocked.
 - Page settings live in `~/cow/guests/<page id>/`, so you can also ask your own Agent to change them. Changes that widen access, such as adding tools or references, turning on the network or removing the password, only take effect after you click **Confirm** in the console.
