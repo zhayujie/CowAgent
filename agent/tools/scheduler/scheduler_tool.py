@@ -693,17 +693,15 @@ class SchedulerTool(BaseTool):
         
         elif schedule_type == "interval":
             seconds = schedule.get("seconds", 0)
-            if seconds >= 86400:
-                days = seconds // 86400
-                return f"每 {days} 天"
-            elif seconds >= 3600:
-                hours = seconds // 3600
-                return f"每 {hours} 小时"
-            elif seconds >= 60:
-                minutes = seconds // 60
-                return f"每 {minutes} 分钟"
-            else:
-                return f"每 {seconds} 秒"
+            # Name every unit, not just the largest: flooring to it reported a
+            # 90-minute task as "every 1 hour" (the web console shows 1h 30m).
+            parts = []
+            remaining = seconds
+            for size, unit in ((86400, "天"), (3600, "小时"), (60, "分钟"), (1, "秒")):
+                amount, remaining = divmod(remaining, size)
+                if amount:
+                    parts.append(f"{amount} {unit}")
+            return f"每 {' '.join(parts) or f'{seconds} 秒'}"
         
         elif schedule_type == "once":
             run_at = schedule.get("run_at", "")
