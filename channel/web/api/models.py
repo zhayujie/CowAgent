@@ -169,6 +169,44 @@ def _capabilities_from_modalities(row: Dict[str, Any]) -> List[str]:
     return caps
 
 
+def _capabilities_from_model_disclosure(row: Dict[str, Any]) -> List[str]:
+    """Map IteraCompute-style model_disclosure metadata onto catalog tags."""
+    disclosure = row.get("model_disclosure")
+    if not isinstance(disclosure, dict):
+        return []
+    contract = disclosure.get("request_contract")
+    endpoints = (
+        [str(ep).lower() for ep in contract.get("gateway_endpoints") if ep]
+        if isinstance(contract, dict) and isinstance(contract.get("gateway_endpoints"), list)
+        else []
+    )
+    params = disclosure.get("model_parameters")
+    features = params.get("features") if isinstance(params, dict) and isinstance(params.get("features"), dict) else {}
+
+    has_chat = any("/chat/completions" in ep or "/responses" in ep or "/messages" in ep for ep in endpoints)
+    if endpoints and not has_chat:
+        caps: List[str] = []
+        if any("/videos" in ep for ep in endpoints):
+            caps.append("video")
+        if any("/images/" in ep for ep in endpoints):
+            caps.append("image")
+        if any("/audio/speech" in ep for ep in endpoints):
+            caps.append("tts")
+        if any("/audio/transcriptions" in ep for ep in endpoints):
+            caps.append("asr")
+        if any("/embeddings" in ep for ep in endpoints):
+            caps.append("embedding")
+        if caps:
+            return caps
+
+    if has_chat or features:
+        caps = ["text"]
+        if features.get("vision") is True:
+            caps.append("vision")
+        return caps
+    return []
+
+
 def _discovered_capabilities(name: str, row: Optional[Dict[str, Any]] = None) -> List[str]:
     """Tag a discovered model. Structured fields win; the name is the fallback.
 
@@ -181,6 +219,9 @@ def _discovered_capabilities(name: str, row: Optional[Dict[str, Any]] = None) ->
         from_mod = _capabilities_from_modalities(row)
         if from_mod:
             return from_mod
+        from_disclosure = _capabilities_from_model_disclosure(row)
+        if from_disclosure:
+            return from_disclosure
         methods = row.get("supportedGenerationMethods") or []
         if isinstance(methods, list) and any(
             str(method).lower().startswith("embed") for method in methods

@@ -47,6 +47,30 @@ _COWAGENT_MODELS = [
     "kimi-k3.1-pro", "kimi-k3",
 ]
 
+
+# Verified online chat models served by IteraCompute (https://api.iteracompute.com/v1/models).
+_ITERACOMPUTE_MODELS = [
+    "Auto",
+    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4-pro-0813",
+    "anthropic/claude-opus-5-5",
+    "anthropic/claude-sonnet-5-5",
+    "anthropic/claude-haiku-5-5",
+    "openai/gpt-6.2-sol",
+    "openai/gpt-6.2-astra",
+    "openai/gpt-6.1-sol",
+    "openai/gpt-6.1-terra",
+    "gemini/gemini-4-argon",
+    "gemini/gemini-4-hydrogen",
+    "gemini/gemini-3.8-flash",
+    "z-ai/glm-5.3",
+    "z-ai/glm-5.3-flash",
+    "moonshotai/kimi-k3.1-pro",
+    "minimax/minimax-m4",
+    "minimax/minimax-m3.1-flash",
+    "qwen/qwen4-max",
+]
+
 # Generic placeholder hints surfaced in the web console. We deliberately
 # show the version-path tail (e.g. "/v1") so users are reminded to type
 # the full base URL. The form is intentionally vague (`...../v1`) so it
@@ -184,6 +208,14 @@ PROVIDER_MODELS = OrderedDict([
         "api_base_default": "https://api.link-ai.tech/v1",
         "api_base_placeholder": "",
         "models": _RECOMMENDED_MODELS,
+    }),
+    ("iteracompute", {
+        "label": "IteraCompute",
+        "api_key_field": "iteracompute_api_key",
+        "api_base_key": "iteracompute_api_base",
+        "api_base_default": const.ITERACOMPUTE_API_BASE,
+        "api_base_placeholder": _PLACEHOLDER_V1,
+        "models": _ITERACOMPUTE_MODELS,
     }),
     ("custom", {
         "label": {"zh": "自定义", "en": "Custom"},

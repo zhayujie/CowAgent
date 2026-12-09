@@ -18,6 +18,7 @@ from models.bot import Bot
 from models.openai_compatible_bot import OpenAICompatibleBot
 from models.custom_provider import resolve_custom_credentials, resolve_custom_headers, parse_custom_bot_type
 from models.cowagent_provider import resolve_cowagent_credentials
+from models.iteracompute_provider import resolve_iteracompute_credentials
 from models.chatgpt.chat_gpt_session import ChatGPTSession
 from models.openai.open_ai_image import OpenAIImage
 from models.session_manager import SessionManager
@@ -51,6 +52,8 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             extra_headers = resolve_custom_headers(self._bot_type)
         elif self._bot_type == const.COWAGENT:
             self._api_key, self._api_base = resolve_cowagent_credentials()
+        elif self._bot_type == const.ITERACOMPUTE:
+            self._api_key, self._api_base = resolve_iteracompute_credentials()
         else:
             self._api_key = conf().get("open_ai_api_key")
             self._api_base = conf().get("open_ai_api_base") or None
@@ -101,6 +104,9 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
         elif self._bot_type == const.COWAGENT:
             api_key, api_base = resolve_cowagent_credentials()
             model = conf().get("model", "gpt-3.5-turbo")
+        elif self._bot_type == const.ITERACOMPUTE:
+            api_key, api_base = resolve_iteracompute_credentials()
+            model = conf().get("model", "deepseek/deepseek-v4.1-flash")
         else:
             api_key = conf().get("open_ai_api_key")
             api_base = conf().get("open_ai_api_base")
@@ -120,7 +126,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
         """``open_ai_api_type`` applies to the OpenAI endpoint only; custom
         providers keep the default routing. The CowAgent API serves every
         model, gpt-6 included, over Chat Completions."""
-        if self._bot_type == const.COWAGENT:
+        if self._bot_type in (const.COWAGENT, const.ITERACOMPUTE):
             return responses_adapter.API_TYPE_CHAT
         is_custom, _ = parse_custom_bot_type(self._bot_type)
         if is_custom:
@@ -244,6 +250,10 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                 cowagent_key, api_base = resolve_cowagent_credentials()
                 model = context.get("gpt_model") or conf().get("model", "gpt-4o")
                 api_key = context.get("openai_api_key") or cowagent_key
+            elif self._bot_type == const.ITERACOMPUTE:
+                iteracompute_key, api_base = resolve_iteracompute_credentials()
+                model = context.get("gpt_model") or conf().get("model", "deepseek/deepseek-v4.1-flash")
+                api_key = context.get("openai_api_key") or iteracompute_key
             else:
                 model = context.get("gpt_model") or conf().get("model", "gpt-4o")
                 api_key = context.get("openai_api_key") or conf().get("open_ai_api_key")
