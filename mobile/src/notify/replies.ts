@@ -1,6 +1,6 @@
 import {AppState} from 'react-native';
 import {tr, trf} from '../i18n';
-import {deviceModule} from '../media/cowNative';
+import {holdBackground} from '../media/backgroundHold';
 import {realtime} from '../realtime/RealtimeClient';
 import {useChatStore, type ChatMessage} from '../store/chatStore';
 import {useSessionStore} from '../store/sessionStore';
@@ -12,10 +12,9 @@ import {canNotify, notice} from './notice';
  * iOS gives about half a minute and HarmonyOS a few minutes, enough for a short reply.
  */
 
-const native = deviceModule<{holdBackground?(): void; releaseBackground?(): void}>();
-
 const BODY_MAX = 200;
 const TITLE_MAX = 40;
+const NOTICE_WAIT_MS = 10_000;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -52,6 +51,7 @@ async function tell(sessionId: string) {
 }
 
 let watching = false;
+let release: (() => void) | undefined;
 
 export function watchReplies(): void {
   if (watching || !canNotify()) {
@@ -72,10 +72,16 @@ export function watchReplies(): void {
     const replying = Object.keys(now).length > 0;
     realtime.holdInBackground(replying);
     if (replying) {
-      native?.holdBackground?.();
-    } else {
-      // iOS suspends the app once let go, so the notices go out first.
-      Promise.all(told).finally(() => native?.releaseBackground?.());
+      const held = release;
+      release = holdBackground();
+      held?.();
+    } else if (release) {
+      const done = release;
+      release = undefined;
+      // iOS suspends the app once let go, so the notices go out first, but a stuck one must
+      // not keep the shared hold forever.
+      const cap = new Promise(resolve => setTimeout(resolve, NOTICE_WAIT_MS));
+      Promise.race([Promise.all(told), cap]).finally(done);
     }
   });
 }
