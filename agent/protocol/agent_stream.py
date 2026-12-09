@@ -511,6 +511,10 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # Set when the run fails because the model could not be reached or was
+        # overloaded rather than because of what was sent: the run stays in the
+        # history so a follow-up can carry it on.
+        self.failed_transiently = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success) tuples
@@ -2359,6 +2363,8 @@ class AgentStreamExecutor:
                     _on_fallback=True,      # one attempt, then the next link
                     _exhausted=spent,
                 )
+
+            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
 
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link
