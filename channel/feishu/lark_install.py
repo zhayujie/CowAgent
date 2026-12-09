@@ -21,6 +21,7 @@ needs nothing but the import machinery, which works normally in a frozen build.
 For source / non-desktop installs ``lark_oapi`` comes from ``requirements.txt``
 and this module simply confirms it is importable.
 """
+import compileall
 import hashlib
 import importlib
 import importlib.util
@@ -30,6 +31,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import urllib.request
 import zipfile
 
@@ -65,6 +67,8 @@ DOWNLOAD_TIMEOUT = 120
 # Per-user, writable, persistent location. Mirrors the browser tool's ~/.cow
 # layout so everything CowAgent owns lives under one roof.
 _VENDOR_SUBDIR = os.path.join(".cow", "feishu_vendor")
+
+_precompile_lock = threading.Lock()
 
 
 def _install_error(reason: str = "") -> ImportError:
@@ -107,10 +111,44 @@ def needs_download() -> bool:
     return not is_available() and not os.path.isdir(vendor_dir())
 
 
+def _compiled_marker(path: str):
+    tag = sys.implementation.cache_tag
+    return os.path.join(path, f".compiled-{tag}") if tag else None
+
+
+def _precompile(path: str) -> None:
+    """Write .pyc files for the bundle once per interpreter version.
+
+    The frozen backend runs with ``sys.dont_write_bytecode`` set, so without
+    this every launch recompiles all ~800 SDK modules from source - slow
+    enough, on a cold disk under an antivirus scan, to push startup past the
+    desktop watchdog. ``compileall`` writes regardless of that flag, and the
+    import system still reads the cache it leaves behind.
+    """
+    marker = _compiled_marker(path)
+    if not marker:
+        return
+    with _precompile_lock:
+        if os.path.exists(marker):
+            return
+        try:
+            # workers must stay 1: a process pool would re-launch the frozen
+            # backend executable instead of a Python interpreter. The result is
+            # ignored on purpose: a module this interpreter cannot compile
+            # (newer syntax in a dependency) fails the same way on every run,
+            # so retrying would only redo the whole pass at each launch.
+            compileall.compile_dir(path, quiet=2, workers=1)
+            with open(marker, "w"):
+                pass
+        except Exception as exc:
+            logger.warning("[FeiShu] could not precompile the Feishu SDK bundle: %s", exc)
+
+
 def _activate(path: str) -> bool:
     """Put an unpacked bundle on sys.path and report whether it took effect."""
     if not os.path.isdir(path):
         return False
+    _precompile(path)
     if path not in sys.path:
         sys.path.insert(0, path)
         # find_spec consults cached finders, which were populated before the
@@ -170,6 +208,7 @@ def _provision(target: str) -> None:
     staging = tempfile.mkdtemp(prefix=".incomplete-", dir=parent)
     try:
         _safe_extract(payload, staging)
+        _precompile(staging)
         try:
             os.rename(staging, target)
         except OSError:
