@@ -5,6 +5,12 @@ description: "web_fetch 工具获取 HTTP / HTTPS 地址的内容：从网页提
 
 获取 HTTP/HTTPS URL 的内容。对网页提取可读文本，对文档文件（PDF、Word、Excel 等）自动下载并解析内容。
 
+## 在模型管理中配置
+
+在网页版、电脑版或手机版打开「模型管理 → 网页获取」。默认使用直接获取，也可以添加 DeepSeek、Olostep、SerpApi 或 Tavily 账号。每个账号可以设置显示名称、独立的 API Key 和厂商支持的参数。选择「指定」后可固定使用某个账号。选择「自动」后，优先使用已启用的专业后端。
+
+Tavily 使用 [Extract API](https://docs.tavily.com/documentation/api-reference/endpoint/extract)，支持基础或高级提取、Markdown 或纯文本，以及自定义超时。Olostep 支持设置渲染等待时间和正文格式。SerpApi 支持设置设备类型、缓存策略和正文筛选。
+
 ## 参数
 
 | 参数 | 类型 | 必填 | 说明 |

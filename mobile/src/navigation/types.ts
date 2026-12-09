@@ -1,5 +1,5 @@
 import type {ChatFile} from '../files/chatFile';
-import type {AgentCoreFile, CapabilityKey, MemoryCategory, ScheduledTask, TaskRun} from '../protocol/resources';
+import type {AgentCoreFile, CapabilityKey, MemoryCategory, ScheduledTask, TaskRun, WebCapability} from '../protocol/resources';
 
 export type RootStackParamList = {
   Login: undefined;
@@ -56,7 +56,7 @@ export type RootStackParamList = {
   AgentFile: {agentId: string; name: AgentCoreFile};
   Models: undefined;
   Capability: {key: CapabilityKey};
-  WebSearch: undefined;
+  WebSearch: {capability: WebCapability} | undefined;
   Runtime: undefined;
   Permissions: undefined;
   ExternalApi: undefined;

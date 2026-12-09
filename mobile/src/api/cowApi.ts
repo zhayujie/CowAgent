@@ -69,6 +69,8 @@ import type {
   UploadedFile,
   VersionInfo,
   VoiceReplyMode,
+  WebAccountAction,
+  WebCapability,
   WorkspaceHit,
   WorkspaceListing,
   WorkspaceText,
@@ -469,10 +471,14 @@ export async function setVoiceReplyMode(mode: VoiceReplyMode) {
   return http.request<{status: string}>('/api/models', {body: {action: 'set_voice_reply_mode', mode}});
 }
 
-export async function setSearchStrategy(strategy: 'auto' | 'fixed', provider?: string) {
+export async function setSearchStrategy(strategy: 'auto' | 'fixed', provider?: string, capability: WebCapability = 'search') {
   return http.request<{status: string}>('/api/models', {
-    body: {action: 'set_capability', capability: 'search', strategy, ...(provider ? {provider} : {})},
+    body: {action: 'set_capability', capability, strategy, ...(provider ? {provider} : {})},
   });
+}
+
+export async function changeWebAccount(capability: WebCapability, action: WebAccountAction) {
+  return http.request<{status: string}>('/api/models', {body: {capability, ...action}});
 }
 
 /** `anonymous` keyless mode exists for AnySearch and Keenable; SearXNG takes a URL instead of a key. */

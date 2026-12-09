@@ -553,6 +553,7 @@ export interface ModelsState {
     embedding?: CapabilityPick;
     image?: CapabilityPick;
     search?: SearchCapability;
+    fetch?: SearchCapability;
   };
 }
 
@@ -590,10 +591,35 @@ export interface SearchProviderMeta {
   needs_url?: boolean;
   url_masked?: string;
   api_base?: string;
+  vendor?: string;
+  fields?: WebProviderField[];
+  options?: Record<string, WebProviderValue>;
+  custom_account?: boolean;
+  disabled?: boolean;
+  needs_key?: boolean;
+  allows_anonymous?: boolean;
+  allows_api_base?: boolean;
 }
+
+export type WebProviderValue = string | boolean | number | string[];
+export interface WebProviderField {
+  key: string;
+  label: SearchProviderMeta['label'];
+  type: 'text' | 'list' | 'select' | 'boolean' | 'integer';
+  choices?: string[];
+  choice_labels?: Record<string, SearchProviderMeta['label']>;
+}
+export type WebProviderTemplate = Omit<SearchProviderMeta, 'configured' | 'needs_dedicated_key'>;
+export type WebCapability = 'search' | 'fetch';
+export type WebAccountAction =
+  | {action: 'set_web_account'; id?: string; vendor?: string; name: string; api_key?: string; api_base?: string;
+      url?: string; anonymous?: boolean; options: Record<string, WebProviderValue>}
+  | {action: 'set_web_account_enabled'; id: string; enabled: boolean}
+  | {action: 'delete_web_account'; id: string};
 
 export interface SearchCapability {
   providers: SearchProviderMeta[];
+  catalog?: WebProviderTemplate[];
   strategy: 'auto' | 'fixed';
   current_provider?: string;
   fixed_provider?: string;

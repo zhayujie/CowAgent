@@ -56,6 +56,7 @@ Credentials
 """
 
 import json
+from copy import copy
 import math
 import os
 from typing import Any, Dict, List, Optional
@@ -64,7 +65,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
-from agent.tools.utils import serpapi
+from agent.tools.utils import serpapi, web_providers as providers
 from common.log import logger
 from config import conf
 
@@ -80,6 +81,12 @@ DEFAULT_TIMEOUT = 30
 # firecrawl, context, specstream, olostep, searchapi, searxng, keenable (global index, keyless tier behind an explicit
 # opt-in), then serpapi so it never displaces an existing auto route.
 PROVIDER_ORDER = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi")
+_SEARCH_API_BASES = {
+    "deepseek": ("deepseek_api_base", "https://api.deepseek.com/v1"),
+    "zhipu": ("zhipu_ai_api_base", "https://open.bigmodel.cn/api/paas/v4"),
+    "qianfan": ("qianfan_api_base", "https://qianfan.baidubce.com/v2"),
+    "linkai": ("linkai_api_base", "https://api.link-ai.tech"),
+}
 
 PROVIDER_LABELS = {
     "bocha":   "Bocha",
@@ -130,6 +137,12 @@ def _conf_str(value, default: str = "") -> str:
 
 def _get_api_key(provider: str) -> str:
     """Resolve API key for a provider, with conf -> env fallback."""
+    record = providers.provider_defaults(_tools_web_search_conf(), provider)
+    if provider in providers.ANONYMOUS_PROVIDERS and record.get("anonymous") is True:
+        return ""
+    override = providers.string(record.get("api_key"))
+    if override:
+        return override
     if provider == "bocha":
         key = _conf_str(_tools_web_search_conf().get("bocha_api_key"), "")
         return key or os.environ.get("BOCHA_API_KEY", "").strip()
@@ -198,27 +211,26 @@ def anonymous_opt_in(value) -> bool:
 
 def _anysearch_anonymous_enabled() -> bool:
     """Check if AnySearch anonymous mode is enabled via config."""
-    return anonymous_opt_in(_tools_web_search_conf().get("anysearch_anonymous"))
+    block = _tools_web_search_conf()
+    return anonymous_opt_in(providers.provider_defaults(block, "anysearch").get("anonymous", block.get("anysearch_anonymous")))
 
 
 def _keenable_anonymous_enabled() -> bool:
     """Check if Keenable anonymous (keyless) mode is enabled via config."""
-    return anonymous_opt_in(_tools_web_search_conf().get("keenable_anonymous"))
+    block = _tools_web_search_conf()
+    return anonymous_opt_in(providers.provider_defaults(block, "keenable").get("anonymous", block.get("keenable_anonymous")))
 
 
 def _get_searxng_url() -> str:
     """Resolve SearXNG instance URL from config or environment."""
-    url = _conf_str(_tools_web_search_conf().get("searxng_url"), "")
+    block = _tools_web_search_conf()
+    url = providers.string(providers.provider_defaults(block, "searxng").get("url")) or _conf_str(block.get("searxng_url"))
     return url or os.environ.get("SEARXNG_URL", "").strip()
 
 
 def parse_provider_list(raw) -> List[str]:
     """Normalize a provider list config value (list, or comma-separated string)."""
-    if isinstance(raw, str):
-        raw = raw.split(",")
-    if not isinstance(raw, list):
-        return []
-    return [p.strip().lower() for p in raw if isinstance(p, str) and p.strip()]
+    return providers.provider_list(raw)
 
 
 def disabled_providers() -> List[str]:
@@ -234,18 +246,22 @@ def configured_providers() -> List[str]:
     tools.web_search.disabled_providers are skipped."""
     disabled = set(disabled_providers())
     result = []
+    accounts = providers.accounts(_tools_web_search_conf(), PROVIDER_ORDER)
     for p in PROVIDER_ORDER:
-        if p in disabled:
-            continue
-        if _get_api_key(p):
+        if p not in disabled and (
+            _get_api_key(p) or (p == "searxng" and _get_searxng_url())
+            or (p == "anysearch" and _anysearch_anonymous_enabled())
+            or (p == "keenable" and _keenable_anonymous_enabled())
+        ):
             result.append(p)
-        elif p == "anysearch" and _anysearch_anonymous_enabled():
-            result.append(p)
-        elif p == "searxng" and _get_searxng_url():
-            result.append(p)
-        elif p == "keenable" and _keenable_anonymous_enabled():
-            result.append(p)
+        for account_id, account in accounts.items():
+            credential = account.get("url" if p == "searxng" else "api_key")
+            if account["provider"] == p and account_id not in disabled and (
+                providers.string(credential) or (p in providers.ANONYMOUS_PROVIDERS and account.get("anonymous") is True)
+            ):
+                result.append(account_id)
     return result
+
 
 def _configured_strategy() -> str:
     return _conf_str(_tools_web_search_conf().get("strategy"), "auto").lower()
@@ -253,6 +269,12 @@ def _configured_strategy() -> str:
 
 def _configured_provider() -> str:
     return _conf_str(_tools_web_search_conf().get("provider"), "").lower()
+
+
+def _search_content_excerpt(content: str, max_results: int) -> str:
+    # Budget the opt-in page text across results so it cannot dominate the context.
+    limit = 32_000 // max(1, max_results)
+    return content if len(content) <= limit else content[:limit] + "\n[Content truncated]"
 
 
 class WebSearch(BaseTool):
@@ -293,8 +315,40 @@ class WebSearch(BaseTool):
         "required": ["query"]
     }
 
+    _account = None
+    _http_status = None
+
     def __init__(self, config: dict = None):
         self.config = config or {}
+
+    def _api_key(self, provider: str) -> str:
+        if self._account is not None:
+            return providers.string(self._account.get("api_key"))
+        return _get_api_key(provider)
+
+    def _api_base(self, provider: str) -> str:
+        if provider == "cowagent":
+            from models.cowagent_provider import default_cowagent_api_base, resolve_cowagent_credentials
+            default = default_cowagent_api_base()
+            legacy = resolve_cowagent_credentials()[1] if self._account is None else ""
+        else:
+            config_key, default = _SEARCH_API_BASES[provider]
+            legacy = _conf_str(conf().get(config_key)) if self._account is None else ""
+        if self._account is not None:
+            record = self._account
+        else:
+            record = providers.provider_defaults(_tools_web_search_conf(), provider)
+        return (providers.string(record.get("api_base")) or legacy or default).rstrip("/")
+
+    def _options(self, provider: str) -> dict:
+        block = _tools_web_search_conf()
+        record = self._account if self._account is not None else providers.provider_defaults(block, provider)
+        return providers.settings_options("web_search", block, provider, record, legacy=self._account is None)
+
+    def _request(self, send, *args, **kwargs):
+        response = send(*args, **kwargs)
+        self._http_status = response.status_code
+        return response
 
     @staticmethod
     def is_available() -> bool:
@@ -318,10 +372,18 @@ class WebSearch(BaseTool):
         if len(available) < 2:
             return schema
 
+        description = "Optional. Specifies the search backend. You may switch between providers when the user wants results from a particular source or from multiple sources."
+        accounts = providers.accounts(_tools_web_search_conf(), PROVIDER_ORDER)
+        names = {
+            account_id: providers.string(accounts[account_id].get("name")) or accounts[account_id]["provider"]
+            for account_id in available if account_id in accounts
+        }
+        if names:
+            description += " Configured account labels: " + json.dumps(names, ensure_ascii=False)
         schema["parameters"]["properties"]["provider"] = {
             "type": "string",
             "enum": available,
-            "description": "Optional. Specifies the search backend. You may switch between providers when the user wants results from a particular source or from multiple sources.",
+            "description": description,
         }
         return schema
 
@@ -343,16 +405,24 @@ class WebSearch(BaseTool):
         if not available:
             return None
 
+        accounts = providers.accounts(_tools_web_search_conf(), PROVIDER_ORDER)
         if requested:
             req = requested.strip().lower()
             if req in available:
                 return req
+            matching = next((item for item in available if accounts.get(item, {}).get("provider") == req), None)
+            if matching:
+                return matching
             logger.warning(f"[WebSearch] requested provider '{requested}' unavailable, falling back")
 
         if _configured_strategy() == "fixed":
             pinned = _configured_provider()
             if pinned in available:
                 return pinned
+            if pinned:
+                matching = next((item for item in available if accounts.get(item, {}).get("provider") == pinned), None)
+                if matching:
+                    return matching
             if pinned:
                 logger.warning(f"[WebSearch] pinned provider '{pinned}' unavailable, falling back to auto")
 
@@ -380,8 +450,8 @@ class WebSearch(BaseTool):
             return ToolResult.fail("Error: 'query' parameter is required")
 
         count = args.get("count", 10)
-        freshness = args.get("freshness", "noLimit")
-        summary = args.get("summary", False)
+        freshness = args.get("freshness")
+        summary = args.get("summary")
         if not isinstance(count, int) or count < 1 or count > 50:
             count = 10
 
@@ -406,6 +476,46 @@ class WebSearch(BaseTool):
             f"available={list(available)} query={q_preview!r} count={count} freshness={freshness}"
         )
 
+        accounts = providers.accounts(_tools_web_search_conf(), PROVIDER_ORDER)
+        vendor = accounts[provider]["provider"] if provider in accounts else provider
+        candidates = [provider]
+        if _configured_strategy() != "fixed":
+            candidates.extend(
+                account_id for account_id in available
+                if account_id != provider and (account_id == vendor or accounts.get(account_id, {}).get("provider") == vendor)
+            )
+        result = None
+        attempted_credentials = set()
+        for account_id in candidates:
+            call = copy(self)
+            call._account = accounts.get(account_id)
+            call._http_status = None
+            key = call._api_key(vendor) if len(candidates) > 1 else ""
+            if key:
+                base = call._api_base(vendor) if vendor in providers.BASE_URL_PROVIDERS else ""
+                if vendor == "deepseek":
+                    base = deepseek_tools_url(base, "search")
+                credential = (base, key)
+                if credential in attempted_credentials:
+                    continue
+                attempted_credentials.add(credential)
+            result = call._execute_provider(vendor, query, count, freshness, summary)
+            if result.status == "success":
+                if account_id in accounts and isinstance(result.result, dict):
+                    result.result["account_id"] = account_id
+                return result
+            if call._http_status not in providers.ACCOUNT_FAILURE_STATUSES and not (
+                vendor == "bocha" and call._http_status == 403
+            ):
+                return result
+        return result
+
+    def _execute_provider(self, provider, query, count, freshness, summary):
+        options = self._options(provider)
+        if freshness is None:
+            freshness = options.get("freshness", "noLimit") if provider != "context" else "noLimit"
+        if summary is None:
+            summary = options.get("summary", False)
         try:
             if provider == "bocha":
                 return self._search_bocha(query, count, freshness, summary)
@@ -457,7 +567,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_bocha(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
-        api_key = _get_api_key("bocha")
+        api_key = self._api_key("bocha")
         url = "https://api.bochaai.com/v1/web-search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -465,9 +575,10 @@ class WebSearch(BaseTool):
             "Accept": "application/json",
         }
         payload = {"query": query, "count": count, "freshness": freshness, "summary": summary}
+        payload.update({key: value for key, value in self._options("bocha").items() if key in ("include", "exclude")})
 
         logger.debug(f"[WebSearch] bocha: query='{query}', count={count}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid bocha API key.")
@@ -509,8 +620,8 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_zhipu(self, query: str, count: int, freshness: str) -> ToolResult:
-        api_key = _get_api_key("zhipu")
-        api_base = (conf().get("zhipu_ai_api_base") or "https://open.bigmodel.cn/api/paas/v4").rstrip("/")
+        api_key = self._api_key("zhipu")
+        api_base = self._api_base("zhipu")
         url = f"{api_base}/web_search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -520,9 +631,8 @@ class WebSearch(BaseTool):
         # Zhipu Web Search expects `search_query` <= 70 chars; truncate
         # gracefully so a long agent-supplied query doesn't get rejected.
         trimmed_query = (query or "")[:70]
-        engine = _conf_str(_tools_web_search_conf().get("zhipu_search_engine"), "search_pro").lower()
-        if engine not in ("search_std", "search_pro", "search_pro_sogou", "search_pro_quark"):
-            engine = "search_pro"
+        options = self._options("zhipu")
+        engine = options.get("search_engine", "search_pro")
 
         payload: Dict[str, Any] = {
             "search_engine": engine,
@@ -533,12 +643,10 @@ class WebSearch(BaseTool):
                 "oneDay", "oneWeek", "oneMonth", "oneYear", "noLimit"
             ) else "noLimit",
         }
-        content_size = _conf_str(_tools_web_search_conf().get("zhipu_content_size"), "").lower()
-        if content_size in ("medium", "high"):
-            payload["content_size"] = content_size
+        payload.update({key: options[key] for key in ("content_size", "search_domain_filter") if key in options})
 
         logger.debug(f"[WebSearch] zhipu: query='{trimmed_query}', count={payload['count']}, engine={engine}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Zhipu API key.")
@@ -572,8 +680,8 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_qianfan(self, query: str, count: int, freshness: str) -> ToolResult:
-        api_key = _get_api_key("qianfan")
-        api_base = (conf().get("qianfan_api_base") or "https://qianfan.baidubce.com/v2").rstrip("/")
+        api_key = self._api_key("qianfan")
+        api_base = self._api_base("qianfan")
         url = f"{api_base}/ai_search/web_search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -588,6 +696,12 @@ class WebSearch(BaseTool):
             "resource_type_filter": [{"type": "web", "top_k": count}],
         }
 
+        options = self._options("qianfan")
+        if "edition" in options:
+            payload["edition"] = options["edition"]
+        if "enable_rewrite" in options:
+            payload["query_policy"] = {"enable_rewrite": options["enable_rewrite"]}
+
         # Baidu AI Search expects freshness as a date-range filter, not a
         # named recency token. Translate our shared vocabulary into the
         # underlying page_time range expected by the API.
@@ -596,7 +710,7 @@ class WebSearch(BaseTool):
             payload["search_filter"] = search_filter
 
         logger.debug(f"[WebSearch] qianfan: query='{query}', count={count}, freshness={freshness!r}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Qianfan API key.")
@@ -641,8 +755,8 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_linkai(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
-        api_key = _get_api_key("linkai")
-        api_base = (conf().get("linkai_api_base") or "https://api.link-ai.tech").rstrip("/")
+        api_key = self._api_key("linkai")
+        api_base = self._api_base("linkai")
         url = f"{api_base}/v1/plugin/execute"
 
         from common.utils import get_cloud_headers
@@ -652,7 +766,7 @@ class WebSearch(BaseTool):
                    "args": {"query": query, "count": count, "freshness": freshness,
                             "summary": bool(summary)}}
         logger.debug(f"[WebSearch] linkai: query='{query}', count={count}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid LinkAI API key.")
@@ -709,8 +823,8 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_cowagent(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
-        from models.cowagent_provider import resolve_cowagent_credentials
-        api_key, api_base = resolve_cowagent_credentials()
+        api_key = self._api_key("cowagent")
+        api_base = self._api_base("cowagent")
         payload = {
             "query": query,
             "count": max(1, min(int(count or 10), 50)),
@@ -718,7 +832,7 @@ class WebSearch(BaseTool):
             "summary": bool(summary),
         }
         logger.debug(f"[WebSearch] cowagent: query='{query}', count={payload['count']}")
-        resp = requests.post(
+        resp = self._request(requests.post,
             f"{api_base}/search",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json=payload,
@@ -775,8 +889,8 @@ class WebSearch(BaseTool):
         return query
 
     def _search_deepseek(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
-        api_key = _get_api_key("deepseek")
-        url = deepseek_tools_url(conf().get("deepseek_api_base"), "search")
+        api_key = self._api_key("deepseek")
+        url = deepseek_tools_url(self._api_base("deepseek"), "search")
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -785,9 +899,12 @@ class WebSearch(BaseTool):
             "query": self._deepseek_build_query(query, freshness),
             "count": max(1, min(int(count or 10), 50)),
         }
+        options = self._options("deepseek")
+        if "need_content" in options:
+            payload["need_content"] = options["need_content"]
 
         logger.debug(f"[WebSearch] deepseek: query='{payload['query']}', count={payload['count']}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid DeepSeek API key.")
@@ -822,6 +939,8 @@ class WebSearch(BaseTool):
             # caller asked for summaries, matching the shared `summary` flag.
             if summary and it.get("summary"):
                 item["summary"] = it["summary"]
+            if options.get("need_content") and isinstance(it.get("content"), str):
+                item["content"] = _search_content_excerpt(it["content"], count)
             results.append(item)
         return ToolResult.success({
             "query": query, "backend": "deepseek",
@@ -833,7 +952,7 @@ class WebSearch(BaseTool):
             logger.warning(f"[WebSearch] anysearch does not support freshness ({freshness!r}); ignoring")
         if summary:
             logger.warning("[WebSearch] anysearch does not support summary; ignoring")
-        api_key = _get_api_key("anysearch")
+        api_key = self._api_key("anysearch")
         url = "https://api.anysearch.com/v1/search"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         # AnySearch also serves anonymous traffic with a daily free quota, so
@@ -844,16 +963,9 @@ class WebSearch(BaseTool):
         # AnySearch accepts 1-10 results; the shared tool schema allows 1-10.
         max_results = max(1, min(int(count or 10), 10))
         payload = {"query": query, "max_results": max_results, "format": "json"}
-        zone = _conf_str(_tools_web_search_conf().get("anysearch_zone"), "").lower()
-        if zone in ("cn", "intl"):
-            payload["zone"] = zone
-        # Forward any configured language; the API validates it. Whitelisting
-        # only zh-CN/en silently dropped every other language the user set.
-        language = _conf_str(_tools_web_search_conf().get("anysearch_language"), "")
-        if language:
-            payload["language"] = language
+        payload.update(self._options("anysearch"))
         logger.debug(f"[WebSearch] anysearch: query='{query}', max_results={max_results}, has_key={bool(api_key)}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         # request_id is echoed in a response header and/or the JSON body.
         # Capture it up front so every branch - including the error returns
@@ -1008,8 +1120,10 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_serply(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("serply")
-        path = urlencode({"q": query, "num": max(1, min(int(count or 10), 50))})
+        api_key = self._api_key("serply")
+        options = self._options("serply")
+        device = options.pop("device", None)
+        path = urlencode({"q": query, "num": max(1, min(int(count or 10), 50)), **options})
         headers = {
             "X-Api-Key": api_key,
             "Accept": "application/json",
@@ -1018,8 +1132,10 @@ class WebSearch(BaseTool):
             "User-Agent": "CowAgent",
         }
 
+        if device:
+            headers["X-User-Agent"] = device
         logger.debug(f"[WebSearch] serply: query='{query}', count={count}")
-        resp = requests.get(f"https://api.serply.io/v1/search/{path}", headers=headers, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.get, f"https://api.serply.io/v1/search/{path}", headers=headers, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Serply API key.")
@@ -1047,7 +1163,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_keenable(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
-        api_key = _get_api_key("keenable")
+        api_key = self._api_key("keenable")
         # Keenable serves anonymous traffic on a public endpoint that wants an
         # app title instead of a key (rate limited per IP: 10 requests/s,
         # 1000/hour). Reaching this branch without a key means the user set
@@ -1071,11 +1187,13 @@ class WebSearch(BaseTool):
             "snippet_max_length": 1000 if summary else 300,
         }
         payload.update(self._keenable_build_freshness_filter(freshness))
+        options = self._options("keenable")
+        payload.update({key: options[key] for key in ("site", "snippet_max_length") if key in options})
 
         logger.debug(
             f"[WebSearch] keenable: query='{query}', max_results={payload['max_results']}, keyed={bool(api_key)}"
         )
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Keenable API key.")
@@ -1121,16 +1239,15 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_tavily(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("tavily")
+        api_key = self._api_key("tavily")
         url = "https://api.tavily.com/search"
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
         max_results = max(1, min(int(count or 10), 20))
-        search_depth = _conf_str(_tools_web_search_conf().get("tavily_search_depth"), "basic").lower()
-        if search_depth not in ("basic", "advanced"):
-            search_depth = "basic"
+        options = self._options("tavily")
+        search_depth = options.get("search_depth", "basic")
 
         payload: Dict[str, Any] = {
             "api_key": api_key,
@@ -1138,19 +1255,20 @@ class WebSearch(BaseTool):
             "max_results": max_results,
             "search_depth": search_depth,
             "include_answer": False,
+            **options,
         }
 
         logger.debug(f"[WebSearch] tavily: query='{query}', max_results={max_results}, depth={search_depth}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT, allow_redirects=False)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Tavily API key.")
-        if resp.status_code == 402:
+        if resp.status_code in (402, 432, 433):
             return ToolResult.fail("Error: Tavily API quota exhausted. Check usage at https://tavily.com")
         if resp.status_code == 429:
             return ToolResult.fail("Error: Tavily API rate limit reached.")
         if resp.status_code != 200:
-            return ToolResult.fail(f"Error: Tavily API returned HTTP {resp.status_code}: {resp.text[:200]}")
+            return ToolResult.fail(f"Error: Tavily API returned HTTP {resp.status_code}: {serpapi.text(resp.text, api_key)[:200]}")
 
         data = resp.json()
         items = data.get("results") or []
@@ -1162,10 +1280,13 @@ class WebSearch(BaseTool):
                 "snippet": it.get("content") or it.get("snippet", ""),
                 "siteName": it.get("source") or "",
                 "score": it.get("score"),
+                **({"content": _search_content_excerpt(it["raw_content"], max_results)}
+                   if options.get("include_raw_content") and isinstance(it.get("raw_content"), str) else {}),
             })
         return ToolResult.success({
             "query": query, "backend": "tavily",
             "total": len(results), "count": len(results), "results": results,
+            **({"answer": data["answer"]} if options.get("include_answer") and data.get("answer") else {}),
         })
 
     # ------------------------------------------------------------------
@@ -1173,7 +1294,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_outcrawl(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("outcrawl")
+        api_key = self._api_key("outcrawl")
         url = "https://api.outcrawl.ai/v1/search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -1184,7 +1305,7 @@ class WebSearch(BaseTool):
         payload: Dict[str, Any] = {"query": query, "limit": limit}
 
         logger.debug(f"[WebSearch] outcrawl: query='{query}', limit={limit}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Outcrawl API key.")
@@ -1211,7 +1332,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_firecrawl(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("firecrawl")
+        api_key = self._api_key("firecrawl")
         url = "https://api.firecrawl.dev/v2/search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -1219,10 +1340,17 @@ class WebSearch(BaseTool):
             "Accept": "application/json",
         }
         limit = max(1, min(int(count or 10), 20))
-        payload: Dict[str, Any] = {"query": query, "limit": limit, "origin": "cowagent"}
+        options = self._options("firecrawl")
+        category = options.pop("category", None)
+        for key in ("include_domains", "exclude_domains"):
+            if key in options:
+                options[{"include_domains": "includeDomains", "exclude_domains": "excludeDomains"}[key]] = options.pop(key)
+        payload: Dict[str, Any] = {"query": query, "limit": limit, "origin": "cowagent", **options}
+        if category:
+            payload["categories"] = [category]
 
         logger.debug(f"[WebSearch] firecrawl: query='{query}', limit={limit}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Firecrawl API key.")
@@ -1255,14 +1383,19 @@ class WebSearch(BaseTool):
     def _search_context(self, query: str, count: int) -> ToolResult:
         if len(query) > 500:
             return ToolResult.fail("Error: Context.dev search queries must be at most 500 characters.")
+        options = self._options("context")
+        for key, api_key in (("include_domains", "includeDomains"), ("exclude_domains", "excludeDomains")):
+            if key in options:
+                options[api_key] = options.pop(key)
         try:
-            resp = requests.post(
-                "https://api.context.dev/v1/web/search",
-                headers={"Authorization": f"Bearer {_get_api_key('context')}", "Content-Type": "application/json"},
+            resp = self._request(
+                requests.post, "https://api.context.dev/v1/web/search",
+                headers={"Authorization": f"Bearer {self._api_key('context')}", "Content-Type": "application/json"},
                 json={
                     "query": query, "numResults": count,
                     "highlightsOptions": {"enabled": True, "maxCharacters": 1000},
                     "timeoutOpts": {"milliseconds": 25000, "behavior": "fail"},
+                    **options,
                 },
                 timeout=DEFAULT_TIMEOUT, allow_redirects=False,
             )
@@ -1320,7 +1453,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_specstream(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("specstream")
+        api_key = self._api_key("specstream")
         url = "https://api.specstream.ai/v1/web-search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -1330,7 +1463,7 @@ class WebSearch(BaseTool):
         limit = max(1, min(int(count or 10), 20))
 
         logger.debug(f"[WebSearch] specstream: query='{query}', limit={limit}")
-        resp = requests.get(url, headers=headers, params={"q": query}, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.get, url, headers=headers, params={"q": query}, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid SpecStream API key.")
@@ -1363,7 +1496,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_olostep(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("olostep")
+        api_key = self._api_key("olostep")
         url = "https://api.olostep.com/v1/searches"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -1374,8 +1507,9 @@ class WebSearch(BaseTool):
         limit = max(1, min(int(count or 10), 25))
         payload: Dict[str, Any] = {"query": query, "limit": limit}
 
+        payload.update(self._options("olostep"))
         logger.debug(f"[WebSearch] olostep: query='{query}', limit={limit}")
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.post, url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid Olostep API key.")
@@ -1404,7 +1538,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_searchapi(self, query: str, count: int) -> ToolResult:
-        api_key = _get_api_key("searchapi")
+        api_key = self._api_key("searchapi")
         url = "https://www.searchapi.io/api/v1/search"
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -1416,7 +1550,7 @@ class WebSearch(BaseTool):
         limit = max(1, min(int(count or 10), 50))
 
         logger.debug(f"[WebSearch] searchapi: query='{query}', limit={limit}")
-        resp = requests.get(url, headers=headers, params={"engine": "google", "q": query}, timeout=DEFAULT_TIMEOUT)
+        resp = self._request(requests.get, url, headers=headers, params={"engine": "google", "q": query, **self._options("searchapi")}, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: Invalid SearchApi API key.")
@@ -1445,12 +1579,13 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_serpapi(self, query: str, count: int) -> ToolResult:
-        key = _get_api_key("serpapi")
+        key = self._api_key("serpapi")
         try:
-            data = serpapi.request_json({"engine": "google", "q": query}, key,
+            data = serpapi.request_json({"engine": "google", "q": query, **self._options("serpapi")}, key,
                                         connect_timeout=DEFAULT_TIMEOUT, read_timeout=DEFAULT_TIMEOUT,
                                         max_bytes=2 * 1024 * 1024, read_seconds=DEFAULT_TIMEOUT)
         except serpapi.SerpApiError as e:
+            self._http_status = e.status_code
             return ToolResult.fail(f"Error: {e}")
 
         pages = data.get("organic_results", [] if "search_metadata" in data else None)
@@ -1487,7 +1622,7 @@ class WebSearch(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_searxng(self, query: str, count: int) -> ToolResult:
-        base_url = _get_searxng_url().rstrip("/")
+        base_url = (providers.string(self._account.get("url")) if self._account is not None else _get_searxng_url()).rstrip("/")
         if not base_url:
             return ToolResult.fail("Error: SearXNG instance URL not configured. Set tools.web_search.searxng_url or SEARXNG_URL.")
 
@@ -1496,12 +1631,7 @@ class WebSearch(BaseTool):
             "format": "json",
             "pageno": 1,
         }
-        language = _conf_str(_tools_web_search_conf().get("searxng_language"), "")
-        if language:
-            params["language"] = language
-        categories = _conf_str(_tools_web_search_conf().get("searxng_categories"), "general")
-        if categories:
-            params["categories"] = categories
+        params.update({"categories": "general", **self._options("searxng")})
 
         url = f"{base_url}/search?{urlencode(params)}"
         headers = {
@@ -1509,8 +1639,8 @@ class WebSearch(BaseTool):
             "User-Agent": "CowAgent",
         }
 
-        logger.debug(f"[WebSearch] searxng: query='{query}', instance={base_url}")
-        resp = requests.get(url, headers=headers, timeout=DEFAULT_TIMEOUT)
+        logger.debug(f"[WebSearch] searxng: query='{query}', instance={providers.display_http_url(base_url)}")
+        resp = self._request(requests.get, url, headers=headers, timeout=DEFAULT_TIMEOUT)
 
         if resp.status_code == 401:
             return ToolResult.fail("Error: SearXNG instance requires authentication.")

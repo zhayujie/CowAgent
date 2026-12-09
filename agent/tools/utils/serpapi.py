@@ -13,6 +13,10 @@ from common.media_download import MediaTooLargeError, read_response
 class SerpApiError(Exception):
     """Safe to show to the caller; never includes a request URL or response body."""
 
+    def __init__(self, message, status_code=None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def api_key(config: dict) -> str:
     tools = config.get("tools")
@@ -35,10 +39,10 @@ def _check_status(response, **kwargs):
     # Reject before Requests can read a redirect body to prepare Response.next.
     response.close()
     if status == 401:
-        raise SerpApiError("Invalid SerpApi API key.")
+        raise SerpApiError("Invalid SerpApi API key.", status)
     if status == 429:
-        raise SerpApiError("SerpApi rate limit or quota reached.")
-    raise SerpApiError(f"SerpApi returned HTTP {status}.")
+        raise SerpApiError("SerpApi rate limit or quota reached.", status)
+    raise SerpApiError(f"SerpApi returned HTTP {status}.", status)
 
 
 def request_json(params: dict, key: str, *, connect_timeout: int, read_timeout: int,

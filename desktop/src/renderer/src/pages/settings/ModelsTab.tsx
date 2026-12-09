@@ -27,6 +27,7 @@ import type {
 } from '../../types'
 import { Card, Field, Dropdown, TextInput, Modal, Btn, MASK_RE } from './primitives'
 import CapabilityCard from './CapabilityCard'
+import WebProviderCard from './WebProviderCard'
 import { ChatFallbackButton } from './ChatFallbackCard'
 import {
   ModelCatalogEditor,
@@ -247,8 +248,9 @@ const ModelsTab: React.FC<ModelsTabProps> = ({ baseUrl }) => {
         onSave={(p, m) => run('embedding', { action: 'set_capability', capability: 'embedding', provider_id: p, model: m })}
       />
 
-      {/* Search — bespoke */}
-      <SearchCard
+      {caps.search.catalog ? (
+        <WebProviderCard capability="search" state={caps.search} onChanged={load} />
+      ) : <SearchCard
         state={caps.search}
         busy={busy === 'search'}
         status={statusMap.search}
@@ -275,7 +277,8 @@ const ModelsTab: React.FC<ModelsTabProps> = ({ baseUrl }) => {
         keyStatus={statusMap.search_key}
         keyBusy={busy === 'search_key'}
         onEditVendor={setVendorEditId}
-      />
+      />}
+      {caps.fetch?.catalog && <WebProviderCard capability="fetch" state={caps.fetch} onChanged={load} />}
     </div>
   )
 }

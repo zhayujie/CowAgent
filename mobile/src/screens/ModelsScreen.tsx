@@ -32,7 +32,7 @@ import {showToast, ToastHost} from '../components/Toast';
 import {EmptyState, PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
-import type {CapabilityKey, FallbackLink, ModelsState, ProviderEntry} from '../protocol/resources';
+import type {CapabilityKey, FallbackLink, ModelsState, ProviderEntry, SearchCapability} from '../protocol/resources';
 import {useConfigStore} from '../store/configStore';
 import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
@@ -44,8 +44,7 @@ type Props = StackScreenProps<RootStackParamList, 'Models'>;
 const OTHER_CAPABILITIES: CapabilityKey[] = ['vision', 'image', 'asr', 'tts', 'embedding'];
 const CUSTOM_VENDOR = '__custom__';
 
-function searchSummary(state: ModelsState): string {
-  const search = state.capabilities.search;
+function webCapabilitySummary(search?: SearchCapability): string {
   if (!search) {
     return '';
   }
@@ -346,7 +345,7 @@ export function ModelsScreen({navigation}: Props) {
           <SettingRow icon={faPlus} title={tr('settings_add_vendor')} onPress={() => setAdding(true)} last />
         </SettingCard>
 
-        {(capabilities.length > 0 || !!state.capabilities.search) && (
+        {(capabilities.length > 0 || !!state.capabilities.search || !!state.capabilities.fetch) && (
           <>
             <CardLabel>{tr('settings_other_capabilities')}</CardLabel>
             <SettingCard>
@@ -356,14 +355,22 @@ export function ModelsScreen({navigation}: Props) {
                   title={CAPABILITY_META[key].title}
                   value={capabilitySummary(state, key)}
                   onPress={() => navigation.navigate('Capability', {key})}
-                  last={i === capabilities.length - 1 && !state.capabilities.search}
+                  last={i === capabilities.length - 1 && !state.capabilities.search && !state.capabilities.fetch}
                 />
               ))}
               {!!state.capabilities.search && (
                 <SettingRow
                   title={tr('settings_web_search')}
-                  value={searchSummary(state)}
+                  value={webCapabilitySummary(state.capabilities.search)}
                   onPress={() => navigation.navigate('WebSearch')}
+                  last={!state.capabilities.fetch}
+                />
+              )}
+              {!!state.capabilities.fetch && (
+                <SettingRow
+                  title={tr('settings_web_fetch')}
+                  value={webCapabilitySummary(state.capabilities.fetch)}
+                  onPress={() => navigation.navigate('WebSearch', {capability: 'fetch'})}
                   last
                 />
               )}
