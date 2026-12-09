@@ -219,6 +219,9 @@ function channelRowHtml(ch) {
         </div>${waiting ? `<div class="intg-note">
             <span>${escapeHtml(t('channels_weixin_note'))}</span>
             <button type="button" data-act="weixin-login" data-id="${iid}">${escapeHtml(t('channels_weixin_login'))}</button>
+        </div>` : ch.access_unclaimed ? `<div class="intg-note">
+            <span>${escapeHtml(t('channels_unclaimed_note'))}</span>
+            <button type="button" data-act="bind-admin" data-id="${iid}">${escapeHtml(t('channels_unclaimed_action'))}</button>
         </div>` : ''}`;
 }
 
@@ -257,6 +260,7 @@ const _SHARE_ROW_ACTIONS = ['confirm', 'reset-link', 'enable', 'disable', 'delet
 
 function _integrationAction(act, id, e) {
     if (act === 'weixin-login') return openChannelDetail(id, 'conn');
+    if (act === 'bind-admin') return openChannelDetail(id, 'access');
     if (act === 'settings') return setChannelsTab('settings');
     if (act === 'console-password') return goToConsolePassword();
     if (act === 'share-menu') return toggleShareMenu(e, id);
