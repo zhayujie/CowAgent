@@ -47,7 +47,7 @@ Choose who can use a channel on the **Access** tab of its details:
 
 The last two modes need an admin first: send the bot the `/claim <code>` shown in the console in a private chat, or pick someone who has messaged the bot. A Feishu app created by QR code makes the scanner its admin automatically. Personal WeChat can only be used by the account owner and has no access settings.
 
-Anyone can find a Telegram or Discord bot, so these channels default to **Guests with limits**. Until an admin is bound, startup logs a warning and the terminal prints a `/claim <code>`; send it to the bot in a private chat to become its admin.
+Anyone can find a Telegram or Discord bot. One connected from the console starts as **Admins only** and takes you straight to adding an admin; one connected earlier or only set in `config.json`, with no access settings saved, defaults to **Guests with limits**. Until an admin is bound, startup logs a warning and the terminal prints a `/claim <code>`; send it to the bot in a private chat to become its admin.
 
 ### Users
 
