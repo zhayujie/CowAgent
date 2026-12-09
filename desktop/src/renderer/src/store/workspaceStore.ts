@@ -47,6 +47,14 @@ interface WorkspaceState {
   width: number
   /** File currently shown in the preview tab. */
   current: WorkspaceEntry | null
+  /**
+   * Bumped whenever the file on screen should be read from disk again.
+   *
+   * A preview URL is stable for a path (its signature only covers the
+   * directory), so re-previewing a rewritten file would otherwise leave an
+   * iframe showing the document it loaded the first time.
+   */
+  previewSeq: number
   previewError: string | null
   /**
    * Set once the user closes the panel by hand. While true we stop
@@ -89,6 +97,8 @@ interface WorkspaceState {
 
   /** `origin` marks a file a conversation produced, so the panel can lead to it in the artifacts view. */
   preview: (target: WorkspaceEntry | Artifact | string, opts?: { origin?: ArtifactOrigin }) => Promise<void>
+  /** Re-read the current file from disk, keeping the entry it was opened with. */
+  refreshPreview: () => void
   openLink: (path: string) => Promise<void>
   addTurnArtifact: (a: Artifact) => void
   resetTurnArtifacts: () => void
@@ -140,6 +150,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   tab: 'preview',
   width: readWidth(),
   current: null,
+  previewSeq: 0,
   previewError: null,
   autoOpenSuppressed: false,
   turnArtifacts: [],
@@ -271,8 +282,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     if (entry && opts?.origin) entry = { ...entry, origin: opts.origin }
-    set({ open: true, tab: 'preview', current: entry, previewError: null, edit: null })
+    // Bumped even when the path is unchanged: the Agent may have rewritten the
+    // file since it was last shown, and its URLs don't encode the contents.
+    set((s) => ({
+      open: true,
+      tab: 'preview',
+      current: entry,
+      previewError: null,
+      edit: null,
+      previewSeq: s.previewSeq + 1,
+    }))
   },
+
+  refreshPreview: () => set((s) => ({ previewSeq: s.previewSeq + 1 })),
 
   /**
    * Open a workspace file referenced by a link in a rendered message. Agent

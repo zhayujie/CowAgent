@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Eye, FolderTree, ExternalLink, Download, Link2, Check, X,
-  Pencil, Save, RotateCcw, Loader2, AlertTriangle, Layers, FolderOpen,
+  Pencil, Save, RotateCcw, RotateCw, Loader2, AlertTriangle, Layers, FolderOpen,
 } from 'lucide-react'
 import { t } from '../i18n'
 import apiClient from '../api/client'
@@ -51,12 +51,13 @@ const IconButton: React.FC<{ onClick: () => void; title: string; children: React
 const WorkspacePanel: React.FC = () => {
   const navigate = useNavigate()
   const { isMac } = usePlatform()
-  const { open, tab, width, current, previewError, edit, editNotice } = useWorkspaceStore()
+  const { open, tab, width, current, previewSeq, previewError, edit, editNotice } = useWorkspaceStore()
   const dismissEditNotice = useWorkspaceStore((s) => s.dismissEditNotice)
   const setTab = useWorkspaceStore((s) => s.setTab)
   const setWidth = useWorkspaceStore((s) => s.setWidth)
   const closePanel = useWorkspaceStore((s) => s.closePanel)
   const startEdit = useWorkspaceStore((s) => s.startEdit)
+  const refreshPreview = useWorkspaceStore((s) => s.refreshPreview)
   const saveEdit = useWorkspaceStore((s) => s.saveEdit)
   const cancelEdit = useWorkspaceStore((s) => s.cancelEdit)
   const [copied, setCopied] = useState(false)
@@ -193,6 +194,11 @@ const WorkspacePanel: React.FC = () => {
                 <Pencil size={13} />
               </IconButton>
             )}
+            {showFileActions && (
+              <IconButton onClick={refreshPreview} title={t('ws_refresh')}>
+                <RotateCw size={13} />
+              </IconButton>
+            )}
             {/* Only files a conversation produced have a place in the artifacts view. */}
             {showFileActions && current.origin && current.abs_path && (
               <IconButton onClick={viewInArtifacts} title={t('artifacts_view_in')}>
@@ -259,7 +265,14 @@ const WorkspacePanel: React.FC = () => {
               // reseeds it, instead of keeping the previous file's text.
               <FileEditor key={edit.file.path} edit={edit} textareaRef={editorRef} />
             ) : (
-              <FilePreview file={current} error={previewError} />
+              // Keyed so re-previewing a rewritten file (or the refresh button)
+              // remounts the viewer: its URL is unchanged, so React would
+              // otherwise keep the document the iframe loaded first.
+              <FilePreview
+                key={`${current?.path ?? ''}:${previewSeq}`}
+                file={current}
+                error={previewError}
+              />
             )}
           </div>
         </div>
