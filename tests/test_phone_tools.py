@@ -392,3 +392,85 @@ def test_phone_routes_answer_the_app_alone(monkeypatch, mobile, loopback, authed
     else:
         with pytest.raises(Refused, match=expected):
             api._guard()
+
+
+class _Control:
+    """Stands in for the Android app's AppControl."""
+
+    def __init__(self, ready=True, answers=None, active=False):
+        self._ready = ready
+        self._active = active
+        self.calls = []
+        self.answers = answers or {}
+        self.summaries = []
+
+    def ready(self):
+        return self._ready
+
+    def active(self):
+        return self._active
+
+    def done(self, summary):
+        self.summaries.append(summary)
+
+    def call(self, action, args):
+        import json
+        self.calls.append((action, json.loads(args)))
+        return json.dumps(self.answers.get(action, {"ok": True}))
+
+
+def _ui(monkeypatch, control):
+    from agent.tools.phone import phone_ui
+    monkeypatch.setattr(phone_ui, "_control", lambda: control)
+    return _tool(phone_ui.PhoneUi)
+
+
+def test_ui_starts_through_the_app_then_steps_go_to_the_controller(phone, monkeypatch):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {"app": "Settings"}})
+    control = _Control(answers={"screen": {"app": "Settings", "elements": [{"n": 1, "text": "Storage"}]}})
+    tool = _ui(monkeypatch, control)
+
+    started = tool.execute({"action": "start", "app": "Settings"})
+    assert started.status == "success" and started.result["app"] == "Settings"
+    assert seen[0]["tool"] == "phone_ui" and seen[0]["args"] == {"app": "Settings"}
+
+    assert tool.execute({"action": "screen"}).result["elements"][0]["text"] == "Storage"
+    assert tool.execute({"action": "tap", "element": "1"}).status == "success"
+    assert tool.execute({"action": "scroll", "direction": "UP"}).status == "success"
+    assert control.calls == [("screen", {}), ("tap", {"element": 1}), ("scroll", {"direction": "up"})]
+
+
+def test_ui_reports_why_a_step_did_not_run(phone, monkeypatch):
+    off = _ui(monkeypatch, _Control(ready=False)).execute({"action": "screen"})
+    assert off.status == "error" and "Accessibility" in off.result
+
+    tool = _ui(monkeypatch, _Control(answers={"tap": {"error": "taken_over"}}))
+    taken = tool.execute({"action": "tap", "element": 2})
+    assert taken.status == "error" and "took over" in taken.result
+    assert tool.execute({"action": "tap"}).status == "error"
+    assert tool.execute({"action": "swipe"}).status == "error"
+
+    assert _ui(monkeypatch, None).execute({"action": "screen"}).status == "error"
+
+
+def test_ui_hands_back_with_the_reply_once_the_turn_ends(phone, monkeypatch):
+    control = _Control(active=True)
+    tool = _ui(monkeypatch, control)
+    tool.run_end("\n## **Storage**: 41 GB of [128 GB](https://x) used\nDetails follow.", False)
+    assert control.summaries == ["Storage: 41 GB of 128 GB used"]
+
+    tool.run_end("x" * 100, False)
+    assert len(control.summaries[-1]) == 60 and control.summaries[-1].endswith("…")
+
+    idle = _Control(active=False)
+    _ui(monkeypatch, idle).run_end("Done.", False)
+    assert idle.summaries == []
+    _ui(monkeypatch, None).run_end("Done.", False)
+
+
+def test_ui_only_reads_in_read_only_mode():
+    from agent.permission.policy import READ_ONLY, check_tool_call
+
+    assert check_tool_call(READ_ONLY, "phone_ui", {"action": "screen"}).allowed
+    assert not check_tool_call(READ_ONLY, "phone_ui", {"action": "tap", "element": 1}).allowed
