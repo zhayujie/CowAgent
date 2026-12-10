@@ -36,7 +36,7 @@ from common.media_download import MAX_IMAGE_BYTES, MediaTooLargeError, read_resp
 from common.utils import expand_path
 from config import conf
 
-DEFAULT_MODEL = const.GPT_41_MINI
+DEFAULT_MODEL = const.GPT_54_MINI
 DEFAULT_TIMEOUT = 180
 MAX_TOKENS = 4000
 COMPRESS_THRESHOLD = 3 * 1_048_576  # 3 MB; base64 stays under the common 5 MB per-image limit
