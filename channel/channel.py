@@ -127,6 +127,11 @@ class Channel(object):
     def report_startup_success(self):
         self._startup_error = None
         self._startup_event.set()
+        try:
+            from agent.guest.contacts import warn_if_unclaimed
+            warn_if_unclaimed(self.channel_type, self.instance_id or self.channel_type)
+        except Exception as e:
+            logger.debug(f"[{self.channel_type}] Admin check skipped: {e}")
 
     def report_startup_error(self, error: str):
         self._startup_error = error

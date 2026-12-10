@@ -75,18 +75,20 @@ _SKIP_DIR_NAMES = {
     "target", "vendor", ".tox", "coverage", ".idea",
 }
 
+# PowerShell ends a single-quoted string at any of these, not only at the
+# ASCII apostrophe, and a doubled one stands for itself (matches read.py).
+_PS_SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
 def _ps_quote(value: str) -> str:
     """Escape a value for a PowerShell single-quoted string literal (quotes
     included).
 
-    A PowerShell single-quoted string ends at the FIRST unescaped quote, and
-    the only escape it has is a doubled one. A path or glob holding an
-    apostrophe (`O'Brien`, `John's Project`) therefore used to close the
-    literal early and made PowerShell reject the whole script with
-    "The string is missing the terminator: '." - the model then got a
-    successful search reporting zero matches for text that was there.
+    A PowerShell single-quoted string ends at the FIRST unescaped single-quote
+    delimiter (ASCII `'` or Unicode `\u2018`-`\u201b`), and the only escape it
+    has is doubling that character.
     """
-    return "'" + value.replace("'", "''") + "'"
+    return "'" + "".join(c * 2 if c in _PS_SINGLE_QUOTES else c for c in value) + "'"
 
 
 def _brace_group(pattern: str):
@@ -487,6 +489,17 @@ class SearchFiles(BaseTool):
                 return True
         return any(c == self._cow_dir or c.startswith(self._cow_dir + "/") for c in candidates)
 
+    def _credential_filter(self):
+        """``_is_credential_path`` memoized per file, for parsing tool output."""
+        seen: Dict[str, bool] = {}
+
+        def blocked(path: str) -> bool:
+            if path not in seen:
+                seen[path] = self._is_credential_path(path)
+            return seen[path]
+
+        return blocked
+
     def _rel(self, file_path: str, root: str) -> str:
         # Always emit forward slashes so paths are consistent across platforms
         # (Windows os.path.relpath yields 'sub\\b.py') and safe to feed back
@@ -501,6 +514,10 @@ class SearchFiles(BaseTool):
     # ------------------------------------------------------------- rg backend
     def _backend_rg(self, opts: "_SearchOptions") -> "_BackendResult":
         cmd = ["rg", "--null", "--line-number", "--no-heading", "--with-filename", "--color", "never"]
+        # The other backends search hidden files and dirs (e.g. .github/), and
+        # rg skips them by default, so opt in here. The globs below still keep
+        # .git, .venv and the other skipped dirs out unless no_ignore is set.
+        cmd.append("--hidden")
         # Exclude the same VCS/dependency dirs the other backends hardcode, so a
         # repo WITHOUT a .gitignore still gives identical results across backends
         # (rg alone would otherwise only skip what .gitignore lists).
@@ -580,7 +597,7 @@ class SearchFiles(BaseTool):
             f"$ErrorActionPreference='SilentlyContinue';"
             f"Get-ChildItem -LiteralPath {_ps_quote(opts.root)} -Recurse -File {glob_filter}"
             f"{prune}"
-            f"| Select-String -Pattern @'\n{opts.pattern}\n'@ {ci} "
+            f"| Select-String -Pattern {_ps_quote(opts.pattern)} {ci} "
             f"| ForEach-Object {{ \"$($_.Path)`t$($_.LineNumber):$($_.Line)\" }}"
         )
         cmd = [shell, "-NoProfile", "-NonInteractive", "-Command", script]
@@ -614,12 +631,16 @@ class SearchFiles(BaseTool):
         path (drive letter); line:content is split on the first ':' after it."""
         content_rows: List[dict] = []
         counts: Dict[str, int] = {}
+        blocked = self._credential_filter()
         for line in lines:
             if not line or "\t" not in line:
                 continue
             path_part, rest = line.split("\t", 1)
             head, sep, body = rest.partition(":")
             if not sep or not head.isdigit():
+                continue
+            # Get-ChildItem walks into ~/.cow when the root contains it.
+            if blocked(path_part):
                 continue
             rel = self._rel(path_part, opts.root)
             counts[rel] = counts.get(rel, 0) + 1
@@ -665,6 +686,9 @@ class SearchFiles(BaseTool):
         """Both external tools delimit filenames with NUL, never ':' or LF."""
         rows: List[dict] = []
         counts: Dict[str, int] = {}
+        # grep -r walks into ~/.cow when the root contains it; the python
+        # walker never yields those files, so their rows are dropped here.
+        blocked = self._credential_filter()
         offset = 0
         while offset < len(output):
             separator = output.find("\0", offset)
@@ -673,7 +697,8 @@ class SearchFiles(BaseTool):
             path = output[offset:separator]
             offset = separator + 1
             if opts.output_mode == "files":
-                rows.append({"file": self._rel(path, opts.root)})
+                if not blocked(path):
+                    rows.append({"file": self._rel(path, opts.root)})
                 continue
             end = output.find("\n", offset)
             if end < 0:
@@ -682,6 +707,8 @@ class SearchFiles(BaseTool):
             if body.endswith("\r"):
                 body = body[:-1]
             offset = end + 1
+            if blocked(path):
+                continue
             if opts.output_mode == "count" and not count_from_content:
                 if body.isdigit() and int(body) > 0:
                     rows.append({"file": self._rel(path, opts.root), "count": int(body)})

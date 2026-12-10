@@ -34,6 +34,7 @@ import web
 from bridge.context import ContextType
 from channel.chat_message import ChatMessage
 from common.channel_registry import get_channel_manager
+from common.deployment import is_app_bundled
 from common.log import logger
 from common.utils import constant_time_equals
 from config import conf, get_data_root, get_device_dir, read_config_template
@@ -102,7 +103,7 @@ class SSEStreamState:
     events: deque = field(default_factory=deque)
     next_seq: int = 1
     total_bytes: int = 0
-    last_active: float = field(default_factory=time.time)
+    last_active: float = field(default_factory=time.monotonic)
     main_done: bool = False
     main_done_at: Optional[float] = None
     stream_complete: bool = False
@@ -126,7 +127,11 @@ def _read_config_file_for_write() -> dict:
     if os.path.exists(config_path):
         with open(config_path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
-    return read_config_template()
+    seed = read_config_template()
+    if seed and not is_app_bundled():
+        # Same as load_config: a deployment that ran without config.json keeps full-access.
+        seed["agent_permission_mode"] = "full-access"
+    return seed
 
 
 @contextlib.contextmanager
@@ -440,7 +445,9 @@ def _verify_device_token(token: str) -> bool:
 
     if not token or not token.startswith(devices.TOKEN_PREFIX):
         return False
-    return devices.verify(token, ip=_client_ip()) is not None
+    device = devices.verify(token, ip=_client_ip())
+    # A sync token only syncs; it never signs in to the console.
+    return device is not None and not device.get("scope")
 
 
 def _qr_data_uri(data: str) -> str:

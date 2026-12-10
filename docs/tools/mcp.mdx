@@ -51,10 +51,11 @@ Fully compatible with the MCP community standard, identical to Claude Desktop / 
 | `env` | No | Environment variables for the subprocess, commonly used for API keys |
 | `url` | SSE / Streamable HTTP | Remote endpoint URL (alternative to `command`) |
 | `type` | Remote | Remote transport type: `sse` or `streamable-http` (defaults to `sse`) |
-| `headers` | No | Extra HTTP headers for remote requests (e.g. `Authorization`); Streamable HTTP only |
+| `headers` | No | Extra HTTP headers for remote requests (e.g. `Authorization`); supported for both SSE and Streamable HTTP |
 | `scope` | No | OAuth scope, only for remote servers that require OAuth authorization (optional) |
 | `tool_name_prefix` | No | String prepended to this server's tool names in CowAgent, e.g. `myserver_`. Defaults to an empty string. Include any separator in the prefix. Use a unique prefix to avoid collisions with built-in tools or other servers. |
 | `disabled` | No | When `true`, this server is skipped — handy for temporary disabling |
+| `timeout` | No | Per-server request timeout in seconds (positive integer, defaults to `120`) |
 
 ### Full Example
 

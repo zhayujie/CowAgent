@@ -13,6 +13,7 @@ let cfgProviderValue = '';
 let cfgModelValue = '';
 let cfgReasoningEffortValue = 'high';
 let configReasoningByModel = {};
+let cfgSavedPermission = '';
 // Remembers the custom model name the user typed per provider, so switching
 // away from a provider (which rebuilds its model dropdown) and back does not
 // lose an unsaved custom model. Keyed by provider id.
@@ -24,6 +25,24 @@ let configCustomModelByProvider = {};
 let capabilityCustomModelMemory = {};
 // Keyed by capabilityId -> provider id active before the current switch.
 let capabilityLastProviderId = {};
+
+// Open the settings page at one field: its whole card scrolled into view (so
+// the heading shows, not just the field), then the field focused and
+// briefly highlighted.
+function openConfigField(cardId, fieldId) {
+    if (typeof navigateTo === 'function') navigateTo('config');
+    setTimeout(() => {
+        const card = document.getElementById(cardId);
+        const el = document.getElementById(fieldId);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (el) {
+            el.focus({ preventScroll: true });
+            el.classList.add('cfg-field-highlight');
+            setTimeout(() => el.classList.remove('cfg-field-highlight'), 2000);
+        }
+    }, 250);
+}
 
 // --- Custom dropdown helper ---
 function initDropdown(el, options, selectedValue, onChange, opts) {
@@ -217,10 +236,7 @@ function initConfigView(data) {
         );
     }
 
-    // Default permission mode for new conversations. Applied on pick, like the
-    // language selector: the card's save button belongs to the password field,
-    // and a security default that silently waited for a save would be worse than
-    // one that takes effect immediately.
+    // Default permission mode for new conversations, saved with the card's button.
     const permEl = document.getElementById('cfg-permission');
     if (permEl) {
         const offered = data.permission_modes && data.permission_modes.length
@@ -229,7 +245,8 @@ function initConfigView(data) {
         const permOpts = Object.keys(PERMISSION_META)
             .filter(mode => offered.includes(mode))
             .map(mode => ({ value: mode, label: t(PERMISSION_META[mode].key) }));
-        initDropdown(permEl, permOpts, data.agent_permission_mode || 'full-access', saveGlobalPermission);
+        cfgSavedPermission = data.agent_permission_mode || 'full-access';
+        initDropdown(permEl, permOpts, cfgSavedPermission, null);
     }
 
     const pwdInput = document.getElementById('cfg-password');
@@ -599,9 +616,6 @@ function saveAgentConfig() {
     .then(r => r.json())
     .then(data => {
         if (data.status === 'success') {
-            // Reflect the merged map so a later model switch shows/uses the
-            // just-saved value instead of a stale in-memory one.
-            configReasoningByModel = mergedEffortByModel;
             showStatus('cfg-agent-status', 'config_saved', false);
         } else {
             showStatus('cfg-agent-status', 'config_save_error', true);
@@ -609,26 +623,6 @@ function saveAgentConfig() {
     })
     .catch(() => showStatus('cfg-agent-status', 'config_save_error', true))
     .finally(() => { btn.disabled = false; });
-}
-
-// Persist the instance-wide default permission mode. Sessions that never pinned
-// their own follow it, so the composer chip is refreshed afterwards.
-function saveGlobalPermission(mode) {
-    fetch('/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { agent_permission_mode: mode } })
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.status === 'success') {
-            showStatus('cfg-password-status', 'config_saved', false);
-            refreshSessionSettings();
-        } else {
-            showStatus('cfg-password-status', 'config_save_error', true);
-        }
-    })
-    .catch(() => showStatus('cfg-password-status', 'config_save_error', true));
 }
 
 const PASSWORD_MIN_LENGTH = 6;
@@ -666,60 +660,75 @@ function updatePasswordStrength(pwd) {
     el.textContent = t(`config_password_${level}`);
 }
 
-function savePasswordConfig() {
+// Saves the default permission and the access password, whichever changed.
+function saveSecurityConfig() {
+    const updates = {};
+    const permEl = document.getElementById('cfg-permission');
+    const mode = permEl ? getDropdownValue(permEl) : '';
+    if (mode && mode !== cfgSavedPermission) updates.agent_permission_mode = mode;
+
     const input = document.getElementById('cfg-password');
-    if (input.dataset.masked === '1') {
-        showStatus('cfg-password-status', 'config_saved', false);
-        return;
-    }
+    const pwdShown = !document.getElementById('cfg-password-row').classList.contains('hidden');
     const newPwd = input.value.trim();
-    if (newPwd && passwordStrength(newPwd) === 'short') {
-        showStatus('cfg-password-status', 'config_password_short', true);
+    // Edited: a new password typed, or the one set before cleared.
+    const pwdChanged = pwdShown && input.dataset.masked !== '1' && !!(newPwd || input.dataset.maskedVal);
+    if (pwdChanged) {
+        if (newPwd && passwordStrength(newPwd) === 'short') {
+            showStatus('cfg-security-status', 'config_password_short', true);
+            return;
+        }
+        updates.web_password = newPwd;
+    }
+    if (!Object.keys(updates).length) {
+        showStatus('cfg-security-status', 'config_saved', false);
         return;
     }
-    const btn = document.getElementById('cfg-password-save');
+    const btn = document.getElementById('cfg-security-save');
     btn.disabled = true;
     fetch('/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { web_password: newPwd } })
+        body: JSON.stringify({ updates })
     })
     .then(r => r.json())
     .then(data => {
-        console.log('[Password Config] Response:', data); // Debug
-        if (data.status === 'success') {
-            updatePasswordStrength('');
-            if (newPwd) {
-                showStatus('cfg-password-status', 'config_password_changed', false);
-                // Mark as masked so user needs to re-enter to change again
-                input.dataset.masked = '1';
-                input.dataset.maskedVal = newPwd;
-                input.value = '••••••••';
-                input.classList.add('cfg-key-masked');
-                
-                // Show logout button since password is now enabled
-                const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.remove('hidden');
-            } else {
-                input.dataset.masked = '';
-                input.dataset.maskedVal = '';
-                input.classList.remove('cfg-key-masked');
-                
-                // Show security warning if password was cleared with public host
-                if (data.warning === 'password_cleared_with_public_host') {
-                    showStatus('cfg-password-status', 'config_password_security_warning', true);
-                } else {
-                    showStatus('cfg-password-status', 'config_password_cleared', false);
-                }
-                
-                const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.add('hidden');
-            }
+        if (data.status !== 'success') {
+            showStatus('cfg-security-status', 'config_save_error', true);
+            return;
+        }
+        if (updates.agent_permission_mode) {
+            cfgSavedPermission = mode;
+            // Sessions that never pinned their own follow the default.
+            refreshSessionSettings();
+        }
+        if (!pwdChanged) {
+            showStatus('cfg-security-status', 'config_saved', false);
+            return;
+        }
+        updatePasswordStrength('');
+        const logoutBtn = document.getElementById('logout-btn-header');
+        if (newPwd) {
+            showStatus('cfg-security-status', 'config_password_changed', false);
+            // Mark as masked so user needs to re-enter to change again
+            input.dataset.masked = '1';
+            input.dataset.maskedVal = newPwd;
+            input.value = '••••••••';
+            input.classList.add('cfg-key-masked');
+            if (logoutBtn) logoutBtn.classList.remove('hidden');
         } else {
-            showStatus('cfg-password-status', 'config_save_error', true);
+            input.dataset.masked = '';
+            input.dataset.maskedVal = '';
+            input.classList.remove('cfg-key-masked');
+            // Show security warning if password was cleared with public host
+            if (data.warning === 'password_cleared_with_public_host') {
+                showStatus('cfg-security-status', 'config_password_security_warning', true);
+            } else {
+                showStatus('cfg-security-status', 'config_password_cleared', false);
+            }
+            if (logoutBtn) logoutBtn.classList.add('hidden');
         }
     })
-    .catch(() => showStatus('cfg-password-status', 'config_save_error', true))
+    .catch(() => showStatus('cfg-security-status', 'config_save_error', true))
     .finally(() => { btn.disabled = false; });
 }
 
@@ -729,10 +738,9 @@ function loadConfigView() {
         appConfig = data;
         initConfigView(data);
     }).catch(() => {});
-    loadExternalApi();
 }
 
-// ---- Chat API card: the OpenAI-compatible /v1 endpoint ----------------------
+// ---- Chat API: the OpenAI-compatible /v1 endpoint, an entry in Integrations --
 
 let externalApiState = { enabled: false, api_key: '' };
 let externalApiLang = 'curl';
@@ -778,11 +786,10 @@ function externalApiExample(lang, reveal) {
 
 function renderExternalApi() {
     const s = externalApiState;
+    renderIntegrations();
     const docs = document.getElementById('cfg-api-docs');
-    if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/extensions/chat-api';
-    document.getElementById('cfg-api-enabled').checked = !!s.enabled;
-    document.getElementById('cfg-api-detail').classList.toggle('hidden', !s.enabled);
-    if (!s.enabled) return;
+    if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/channels/chat-api';
+    if (!s.enabled || !document.getElementById('cfg-api-token')) return;
     document.getElementById('cfg-api-base-url').value = `${integrationBaseUrl()}/v1`;
     document.getElementById('cfg-api-token').value = s.api_key || '';
     document.querySelectorAll('.cfg-api-lang').forEach(btn => {
@@ -792,7 +799,7 @@ function renderExternalApi() {
 }
 
 function loadExternalApi() {
-    fetch('/api/external_api').then(r => r.json()).then(data => {
+    return fetch('/api/external_api').then(r => r.json()).then(data => {
         if (data.status !== 'success') return;
         externalApiState = data;
         renderExternalApi();
@@ -813,16 +820,38 @@ function _postExternalApi(action) {
     .finally(renderExternalApi);
 }
 
-function onExternalApiToggle(input) {
-    // The switch keeps its state until the user confirms either way.
-    const enable = input.checked;
-    input.checked = !enable;
+function openExternalApi() {
+    const overlay = document.getElementById('intg-api-overlay');
+    if (!overlay._bound) {
+        overlay._bound = true;
+        overlay.addEventListener('click', e => { if (e.target === overlay) closeExternalApi(); });
+    }
+    renderExternalApi();
+    overlay.classList.remove('hidden');
+}
+
+function closeExternalApi() {
+    document.getElementById('intg-api-overlay').classList.add('hidden');
+}
+
+/** Turn it on from the add dialog, then show the key and examples. */
+function pickAddChatApi() {
+    closeAddIntegration();
     showConfirmDialog({
-        title: t(enable ? 'config_api_enable' : 'config_api_disable'),
-        message: t(enable ? 'config_api_enable_confirm' : 'config_api_disable_confirm'),
-        okText: t(enable ? 'config_api_enable_ok' : 'config_api_disable_ok'),
-        tone: enable ? 'primary' : 'danger',
-        onConfirm: () => _postExternalApi(enable ? 'enable' : 'disable'),
+        title: t('config_api_enable'),
+        message: t('config_api_enable_confirm'),
+        okText: t('config_api_enable_ok'),
+        onConfirm: () => _postExternalApi('enable').then(() => { if (externalApiState.enabled) openExternalApi(); }),
+    });
+}
+
+function disableExternalApi() {
+    showConfirmDialog({
+        title: t('config_api_disable'),
+        message: t('config_api_disable_confirm'),
+        okText: t('config_api_disable_ok'),
+        tone: 'danger',
+        onConfirm: () => _postExternalApi('disable').then(closeExternalApi),
     });
 }
 
@@ -860,12 +889,11 @@ function copyExternalApiField(id, btn) {
 }
 
 function switchConfigTab(tab) {
-    ['basic', 'models', 'integrations', 'devices'].forEach(name => {
+    ['basic', 'models', 'devices'].forEach(name => {
         document.getElementById(`config-tab-${name}`)?.classList.toggle('active', name === tab);
         document.getElementById(`config-panel-${name}`)?.classList.toggle('hidden', name !== tab);
     });
     if (tab === 'models') loadModelsView();
-    if (tab === 'integrations') loadIntegrationsView();
     if (tab === 'devices') loadDevicesView();
     else stopDevicesView();
     // Re-pull /config when returning to Basic: a provider added on the Models

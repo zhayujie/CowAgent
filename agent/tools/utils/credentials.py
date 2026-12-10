@@ -66,19 +66,39 @@ def is_credential_path(absolute_path: str) -> bool:
             return True
 
     # 2. The credential file itself, following symlinks on both sides.
-    env_real = os.path.realpath(expand_path("~/.cow/.env")).replace(os.sep, "/")
+    env_real = os.path.realpath(_credential_file()).replace(os.sep, "/")
     if env_real in candidates:
         return True
 
     # 3. Anything in a device directory, this instance's or another's on the
     # same machine (their keys would let the agent in there).
-    from config import get_device_base_dir, get_device_dir
-
-    for root in {get_device_dir(create=False), get_device_base_dir(), expand_path("~/.cow/device")}:
+    for root in _device_dirs():
         root_real = os.path.realpath(root).replace(os.sep, "/")
         if any(c == root_real or c.startswith(root_real + "/") for c in candidates):
             return True
     return False
+
+
+def _credential_file() -> str:
+    return expand_path("~/.cow/.env")
+
+
+def _device_dirs() -> List[str]:
+    from config import get_device_base_dir, get_device_dir
+
+    return list({get_device_dir(create=False), get_device_base_dir(), expand_path("~/.cow/device")})
+
+
+def credential_paths() -> List[str]:
+    """The concrete paths behind :func:`is_credential_path`: the credential
+    file and the device directories.
+
+    The shell sandbox hides these from commands, so a shell reaches no more
+    than the file tools do. ``/proc/<pid>/environ`` is a pattern rather than a
+    path; the sandbox runs commands in a PID namespace of their own, where the
+    agent's process is not visible.
+    """
+    return [_credential_file(), *_device_dirs()]
 
 
 def _is_secret_name(name: str) -> bool:
@@ -133,8 +153,27 @@ def known_secrets() -> List[str]:
         pass
     values += [v for k, v in _dotenv_pairs(expand_path("~/.cow/.env")) if _is_secret_name(k)]
     values += [v for k, v in os.environ.items() if _is_secret_name(k)]
-    unique = {v for v in values if isinstance(v, str) and len(v) >= _MIN_SECRET_LEN}
+    # A value that is part of the home or workspace path (a token set to the
+    # login name, say) is no secret, and masking it would break every file
+    # path a tool reports.
+    local_paths = _local_paths()
+    unique = {
+        v for v in values
+        if isinstance(v, str) and len(v) >= _MIN_SECRET_LEN
+        and not any(v in p for p in local_paths)
+    }
     return sorted(unique, key=len, reverse=True)
+
+
+def _local_paths() -> List[str]:
+    paths = [expand_path("~")]
+    try:
+        from common.state_dir import real_state_root
+
+        paths.append(real_state_root())
+    except Exception:
+        pass
+    return [p for p in paths if p]
 
 
 def redact_secrets(text: str) -> str:

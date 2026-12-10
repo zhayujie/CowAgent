@@ -1,4 +1,4 @@
-/* Integrations tab: the public address shown in links, and guest pages
+/* Integrations view: the public address shown in links, and guest pages
    (shareable chat pages backed by profiles under guests/). Creates and edits
    them, hands out the link and the embed snippet, and shows what visitors
    asked. These are classic scripts sharing one global scope; see
@@ -79,12 +79,10 @@ function _isLoopback(host) {
     return /^(localhost|127\.|::1$)/.test(host);
 }
 
-function loadIntegrationsView() {
-    fetch('/api/integrations').then(r => r.json()).then(data => {
+function loadIntegrationsAddress() {
+    return fetch('/api/integrations').then(r => r.json()).then(data => {
         if (data.status === 'success') _applyIntegrations(data);
     }).catch(() => {});
-    loadExternalApi();
-    loadSharesView();
 }
 
 function _applyIntegrations(data) {
@@ -93,7 +91,7 @@ function _applyIntegrations(data) {
     integrationsListen = data;
     _renderPublicUrl();
     renderExternalApi();
-    if (sharesFeature) renderSharesView();
+    renderIntegrations();
 }
 
 function _renderPublicUrl() {
@@ -333,18 +331,10 @@ function _shareLines(text) {
     return String(text || '').split('\n').map(s => s.trim()).filter(Boolean);
 }
 
-/** The model a share answers on, as a short label for the list. */
-function _shareModelLabel(cfg) {
-    if (cfg.model) return cfg.model;
-    return (typeof appConfig !== 'undefined' && appConfig && appConfig.model) || t('shares_model_default_short');
-}
-
 // =====================================================================
 // List
 // =====================================================================
 function loadSharesView() {
-    const container = document.getElementById('shares-content');
-    if (!container) return Promise.resolve();
     return _shareApi('').then(data => {
         sharesFeature = data.feature || {};
         sharesList = data.shares || [];
@@ -352,184 +342,109 @@ function loadSharesView() {
         sharesSkills = data.skills || [];
         sharesRefSuggestions = data.references || [];
         renderSharesView();
-    }).catch(() => {
-        document.getElementById('shares-detail').classList.remove('hidden');
-        container.innerHTML = `<p class="text-sm text-red-400 py-4 text-center">${escapeHtml(t('shares_load_failed'))}</p>`;
-    });
+    }).catch(() => {});
 }
 
 function renderSharesView() {
-    const feature = sharesFeature || {};
-    const banner = document.getElementById('shares-feature');
-    const container = document.getElementById('shares-content');
-    document.getElementById('shares-switch').checked = !!feature.enabled;
-    document.getElementById('shares-detail').classList.toggle('hidden', !feature.enabled);
-    banner.innerHTML = '';
-    banner.className = '';
-    if (!feature.enabled) {
-        container.innerHTML = '';
-        return;
-    }
+    renderIntegrations();
+}
 
-    if (feature.reason === 'public_url_required') {
-        banner.className = 'mb-3';
-        banner.innerHTML = `
-            <div class="share-callout items-center">
-                <i class="fas fa-globe" style="margin-top:0"></i>
-                <span class="flex-1">${escapeHtml(t('shares_need_public_url'))}</span>
-            </div>`;
-    } else if (feature.reason === 'web_password_required') {
-        banner.className = 'mb-3';
-        banner.innerHTML = `
-            <div class="share-callout items-center">
-                <i class="fas fa-lock" style="margin-top:0"></i>
-                <span class="flex-1">${escapeHtml(t('shares_need_console_password'))}</span>
-                <button onclick="goToConsolePassword()" class="share-action !text-amber-700 dark:!text-amber-300 hover:!bg-amber-100 dark:hover:!bg-amber-500/10 flex-shrink-0">
-                    ${escapeHtml(t('shares_go_settings'))}<i class="fas fa-arrow-right"></i>
-                </button>
-            </div>`;
-    }
-    container.innerHTML = sharesList.map(shareCardHtml).join('');
+/** What keeps the pages from opening, shown above them in the list. */
+function shareFeatureNotice() {
+    const feature = sharesFeature || {};
+    const callout = (icon, text, act, label) => `
+        <div class="share-callout items-center mb-2">
+            <i class="fas ${icon}" style="margin-top:0"></i>
+            <span class="flex-1">${escapeHtml(text)}</span>
+            ${act ? `<button type="button" data-act="${act}" class="share-action !text-amber-700 dark:!text-amber-300 hover:!bg-amber-100 dark:hover:!bg-amber-500/10 flex-shrink-0">
+                ${escapeHtml(label)}<i class="fas fa-arrow-right"></i>
+            </button>` : ''}
+        </div>`;
+    if (feature.reason === 'public_url_required') return callout('fa-globe', t('shares_need_public_url'), 'settings', t('shares_go_settings'));
+    if (feature.reason === 'web_password_required') return callout('fa-lock', t('shares_need_console_password'), 'console-password', t('shares_go_settings'));
+    return '';
 }
 
 function goToConsolePassword() {
-    switchConfigTab('basic');
-    const input = document.getElementById('cfg-password');
-    if (!input) return;
-    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(() => input.focus({ preventScroll: true }), 300);
+    if (navigateTo('config', 'basic') === false) return;
+    setTimeout(() => {
+        const input = document.getElementById('cfg-password');
+        if (!input) return;
+        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => input.focus({ preventScroll: true }), 300);
+    }, 50);
 }
 
-const _SHARE_STATUS = {
-    active:           { dot: 'bg-primary-400', text: 'text-primary-500', key: 'shares_status_active' },
-    unconfirmed:      { dot: 'bg-amber-400',   text: 'text-amber-500',   key: 'shares_status_unconfirmed' },
-    password_missing: { dot: 'bg-amber-400',   text: 'text-amber-500',   key: 'shares_status_password_missing' },
-    disabled:         { dot: 'bg-slate-300 dark:bg-slate-600', text: 'text-slate-400', key: 'shares_status_disabled' },
-    expired:          { dot: 'bg-slate-300 dark:bg-slate-600', text: 'text-slate-400', key: 'shares_status_expired' },
+function pickAddGuestPage() {
+    closeAddIntegration();
+    openShareEditor();
+}
+
+const _SHARE_STATE = {
+    active: 'on', unconfirmed: 'wait', password_missing: 'wait', disabled: '', expired: '',
 };
 
-function shareCardHtml(share) {
-    const slug = escapeHtml(share.slug);
-    const st = _SHARE_STATUS[share.status] || _SHARE_STATUS.disabled;
+function shareRowHtml(share) {
+    const slug = _attr(share.slug);
     const cfg = share.effective_config || share.file_config || {};
     const url = _shareUrl(share);
-    const live = share.status === 'active';
+    const state = _SHARE_STATE[share.status] || '';
+    const stateText = t('shares_status_' + (share.status in _SHARE_STATE ? share.status : 'disabled'));
 
-    const chips = [];
-    const access = cfg.access || {};
-    chips.push(access.password_required
-        ? `<span class="share-chip"><i class="fas fa-lock"></i>${escapeHtml(t('shares_chip_password'))}</span>`
-        : `<span class="share-chip"><i class="fas fa-lock-open"></i>${escapeHtml(t('shares_chip_public'))}</span>`);
-    const quota = (cfg.limits || {}).daily_messages;
-    chips.push(`<span class="share-chip"><i class="fas fa-comment-dots"></i>${escapeHtml(quota
-        ? t('shares_chip_quota').replace('{n}', quota) : t('shares_chip_quota_unlimited'))}</span>`);
-    const tools = cfg.tools || [];
-    chips.push(`<span class="share-chip"><i class="fas fa-screwdriver-wrench"></i>${escapeHtml(t('shares_chip_tools').replace('{n}', tools.length))}</span>`);
-    const refs = (cfg.references || []).map(r => r.path);
-    if (refs.length) {
-        chips.push(`<span class="share-chip" title="${escapeHtml(refs.join('\n'))}"><i class="fas fa-book"></i>${escapeHtml(t('shares_chip_paths').replace('{n}', refs.length))}</span>`);
+    const aside = [];
+    if ((cfg.access || {}).password_required) {
+        aside.push(`<span class="intg-chip" title="${_attr(t('shares_chip_password'))}"><i class="fas fa-lock"></i></span>`);
     }
-    if (cfg.expires_at) chips.push(`<span class="share-chip"><i class="fas fa-hourglass-half"></i>${escapeHtml(t('shares_chip_expires').replace('{d}', cfg.expires_at))}</span>`);
-    if ((access.allowed_origins || []).length) {
-        chips.push(`<span class="share-chip" title="${escapeHtml(access.allowed_origins.join('\n'))}"><i class="fas fa-code"></i>${escapeHtml(t('shares_chip_embed').replace('{n}', access.allowed_origins.length))}</span>`);
+    if (url) {
+        aside.push(`<button type="button" class="share-icon-btn" data-act="share-copy" data-id="${slug}"
+            data-tip-float data-tooltip="${_attr(t('shares_copy_link'))}" data-tooltip-pos="bottom"><i class="fas fa-copy text-xs"></i></button>`);
     }
+    aside.push(`<span class="intg-state${state ? ' is-' + state : ''}"><i></i>${escapeHtml(stateText)}</span>`);
+    aside.push(`<div class="share-menu-wrap">
+        <button type="button" class="share-icon-btn" data-act="share-menu" data-id="${slug}" aria-label="more"><i class="fas fa-ellipsis"></i></button>
+        <div class="share-menu hidden" id="share-menu-${slug}">
+            <button class="share-menu-item" data-act="share-edit" data-id="${slug}"><i class="fas fa-pen"></i>${escapeHtml(t('shares_edit'))}</button>
+            ${url ? `<a class="share-menu-item" href="${_attr(url)}" target="_blank" rel="noopener"><i class="fas fa-arrow-up-right-from-square"></i>${escapeHtml(t('shares_open'))}</a>
+            <button class="share-menu-item" data-act="share-embed" data-id="${slug}"><i class="fas fa-code"></i>${escapeHtml(t('shares_embed'))}</button>` : ''}
+            <button class="share-menu-item" data-act="share-logs" data-id="${slug}"><i class="fas fa-clock-rotate-left"></i>${escapeHtml(t('shares_logs'))}</button>
+            <div class="share-menu-sep"></div>
+            <button class="share-menu-item" data-act="share-reset-link" data-id="${slug}"><i class="fas fa-rotate"></i>${escapeHtml(t('shares_reset_link'))}</button>
+            ${share.disabled
+                ? `<button class="share-menu-item" data-act="share-enable" data-id="${slug}"><i class="fas fa-play"></i>${escapeHtml(t('shares_enable'))}</button>`
+                : `<button class="share-menu-item" data-act="share-disable" data-id="${slug}"><i class="fas fa-pause"></i>${escapeHtml(t('shares_disable'))}</button>`}
+            <div class="share-menu-sep"></div>
+            <button class="share-menu-item is-danger" data-act="share-delete" data-id="${slug}"><i class="fas fa-trash-can"></i>${escapeHtml(t('shares_delete'))}</button>
+        </div>
+    </div>`);
 
-    const callouts = [];
-    if (share.status === 'unconfirmed' || (share.pending || []).length) {
-        const items = (share.pending || []).map(p => `<li>${escapeHtml(p)}</li>`).join('');
-        const msg = (share.pending || []).length ? t('shares_pending') : t('shares_unconfirmed');
-        callouts.push(`
-            <div class="share-callout">
-                <i class="fas fa-circle-exclamation"></i>
-                <div class="flex-1 min-w-0">
-                    <div>${escapeHtml(msg)}</div>
-                    ${items ? `<ul>${items}</ul>` : ''}
-                </div>
-                <button onclick="shareAction('${slug}', 'confirm')"
-                        class="self-center px-3 py-1.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-xs font-medium cursor-pointer transition-colors flex-shrink-0">
-                    ${escapeHtml(t('shares_confirm'))}
-                </button>
-            </div>`);
+    const notes = [];
+    const pending = share.pending || [];
+    if (share.status === 'unconfirmed' || pending.length) {
+        notes.push(`<div class="intg-note" title="${_attr(pending.join('\n'))}">
+            <span>${escapeHtml(pending.length ? t('shares_pending') : t('shares_unconfirmed'))}</span>
+            <button type="button" data-act="share-confirm" data-id="${slug}">${escapeHtml(t('shares_confirm'))}</button>
+        </div>`);
     }
     if (share.status === 'password_missing') {
-        callouts.push(`
-            <div class="share-callout items-center">
-                <i class="fas fa-key" style="margin-top:0"></i>
-                <span class="flex-1">${escapeHtml(t('shares_password_missing'))}</span>
-                <button onclick="openShareEditor('${slug}', 'password')"
-                        class="px-3 py-1.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-xs font-medium cursor-pointer transition-colors flex-shrink-0">
-                    ${escapeHtml(t('shares_set_password'))}
-                </button>
-            </div>`);
+        notes.push(`<div class="intg-note">
+            <span>${escapeHtml(t('shares_password_missing'))}</span>
+            <button type="button" data-act="share-password" data-id="${slug}">${escapeHtml(t('shares_set_password'))}</button>
+        </div>`);
     }
     if ((share.notices || []).length) {
-        callouts.push(`
-            <div class="share-callout is-info">
-                <i class="fas fa-circle-info"></i>
-                <div class="flex-1 min-w-0">
-                    <div>${escapeHtml(t('shares_notices'))}</div>
-                    <ul>${share.notices.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
-                </div>
-            </div>`);
+        notes.push(`<div class="intg-note is-info">
+            <span>${escapeHtml(t('shares_notices'))} <span class="mono">${escapeHtml(share.notices.join(' · '))}</span></span>
+        </div>`);
     }
 
-    const linkRow = url
-        ? `<div class="share-link${live ? '' : ' is-muted'}">
-                <span class="share-link-url" title="${escapeHtml(url)}">${escapeHtml(url)}</span>
-                <button class="share-icon-btn" onclick="copyShareLink('${slug}')" data-tip-float data-tooltip="${escapeHtml(t('shares_copy_link'))}" data-tooltip-pos="bottom">
-                    <i class="fas fa-copy text-xs"></i>
-                </button>
-                <a class="share-icon-btn" href="${escapeHtml(url)}" target="_blank" rel="noopener" data-tip-float data-tooltip="${escapeHtml(t('shares_open'))}" data-tooltip-pos="bottom">
-                    <i class="fas fa-arrow-up-right-from-square text-xs"></i>
-                </a>
-            </div>`
-        : `<div class="share-link is-muted"><span class="share-link-url">${escapeHtml(t('shares_no_link'))}</span></div>`;
-
-    return `
-        <div class="share-item" id="share-card-${slug}">
-            <div class="flex items-center gap-3">
-                <img class="share-item-logo" src="${escapeHtml(_shareLogoSrc(share))}" alt="">
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-2 min-w-0">
-                        <span class="font-medium text-slate-800 dark:text-slate-100 truncate">${escapeHtml(share.name || share.slug)}</span>
-                        <span class="w-1.5 h-1.5 rounded-full flex-shrink-0 ${st.dot}"></span>
-                        <span class="text-xs ${st.text} flex-shrink-0">${escapeHtml(t(st.key))}</span>
-                    </div>
-                    <div class="share-item-sub"><span>${escapeHtml(_shareModelLabel(cfg))}</span></div>
-                </div>
-                <button onclick="openShareEditor('${slug}')"
-                        class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300
-                               hover:bg-slate-200 dark:hover:bg-white/10 cursor-pointer transition-colors flex-shrink-0">
-                    ${escapeHtml(t('shares_edit'))}
-                </button>
-                <div class="share-menu-wrap flex-shrink-0">
-                    <button class="share-icon-btn" onclick="toggleShareMenu(event, '${slug}')" aria-label="more">
-                        <i class="fas fa-ellipsis"></i>
-                    </button>
-                    <div class="share-menu hidden" id="share-menu-${slug}">
-                        <button class="share-menu-item" onclick="shareAction('${slug}', 'reset-link')"><i class="fas fa-rotate"></i>${escapeHtml(t('shares_reset_link'))}</button>
-                        ${share.disabled
-                            ? `<button class="share-menu-item" onclick="shareAction('${slug}', 'enable')"><i class="fas fa-play"></i>${escapeHtml(t('shares_enable'))}</button>`
-                            : `<button class="share-menu-item" onclick="shareAction('${slug}', 'disable')"><i class="fas fa-pause"></i>${escapeHtml(t('shares_disable'))}</button>`}
-                        <div class="share-menu-sep"></div>
-                        <button class="share-menu-item is-danger" onclick="shareAction('${slug}', 'delete')"><i class="fas fa-trash-can"></i>${escapeHtml(t('shares_delete'))}</button>
-                    </div>
-                </div>
+    return `<div class="intg-row" id="share-card-${slug}" data-open="share" data-id="${slug}">
+            <span class="intg-icon"><img src="${_attr(_shareLogoSrc(share))}" alt=""></span>
+            <div class="intg-main">
+                <div class="intg-name"><span>${escapeHtml(share.name || share.slug)}</span></div>
+                <span class="intg-sub">${url ? `<span class="mono">${escapeHtml(url)}</span>` : escapeHtml(t('shares_no_link'))}</span>
             </div>
-            <div class="mt-4 space-y-3">
-                ${linkRow}
-                <div class="share-meta">${chips.join('')}</div>
-                ${callouts.join('')}
-            </div>
-            <div class="flex flex-wrap items-center gap-1 mt-3 pt-2 -mx-2 border-t border-slate-100 dark:border-white/5">
-                <button class="share-action" onclick="openShareEmbed('${slug}')"${url ? '' : ' disabled style="opacity:.4;cursor:not-allowed"'}>
-                    <i class="fas fa-code"></i>${escapeHtml(t('shares_embed'))}
-                </button>
-                <button class="share-action" onclick="openShareLogs('${slug}')">
-                    <i class="fas fa-clock-rotate-left"></i>${escapeHtml(t('shares_logs'))}
-                </button>
-            </div>
-        </div>`;
+            <div class="intg-aside">${aside.join('')}</div>
+        </div>${notes.join('')}`;
 }
 
 function _findShare(slug) {
@@ -557,19 +472,6 @@ function closeShareMenus() {
 document.addEventListener('click', (e) => {
     if (!e.target.closest('.share-menu-wrap')) closeShareMenus();
 });
-
-function toggleSharesFeature(enabled) {
-    _shareApi('', { method: 'PUT', json: { enabled } })
-        .then(data => {
-            sharesFeature = data.feature || sharesFeature;
-            if (enabled) return loadSharesView();
-            renderSharesView();
-        })
-        .catch(err => {
-            _shareToast(err.message);
-            renderSharesView();
-        });
-}
 
 function copyShareLink(slug) {
     const share = _findShare(slug);

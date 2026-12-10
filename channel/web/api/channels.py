@@ -365,6 +365,8 @@ class ChannelsHandler:
                 view = instance_views.get(ch["name"], {})
                 ch["project_dir"] = view.get("project_dir", "")
                 ch["session_namespace"] = view.get("session_namespace", False)
+            self._attach_access(channels, "name")
+            self._attach_access(instance_cards, "instance_id")
             multi_agent = self._multi_agent_mode()
             payload = {
                 "status": "success",
@@ -389,6 +391,10 @@ class ChannelsHandler:
             action = body.get("action")
             channel_name = body.get("channel")
 
+            if action == "contacts_list":
+                return self._handle_contacts_list(body)
+            if action == "contacts_set_alias":
+                return self._handle_contacts_set_alias(body)
             if not action or not channel_name:
                 return json.dumps({"status": "error", "message": "action and channel required"})
 
@@ -403,6 +409,8 @@ class ChannelsHandler:
             instance_id = (body.get("instance_id") or "").strip()
             if action == "set_project":
                 return self._handle_set_project(channel_name, instance_id, body.get("project_dir", ""))
+            if action.startswith("access_"):
+                return self._handle_access(action, channel_name, instance_id or channel_name, body)
             # A multi-instance-ready type (feishu) is only an *instance* when it
             # carries an instance_id (connect with an empty id creates one). But
             # the same type can still be active the legacy way — enabled in
@@ -531,7 +539,8 @@ class ChannelsHandler:
             applied[key] = value
 
         existing = self._parse_channel_list(conf().get("channel_type", ""))
-        if channel_name not in existing:
+        added = channel_name not in existing
+        if added:
             existing.append(channel_name)
         new_channel_type = ",".join(existing)
         local_config["channel_type"] = new_channel_type
@@ -582,12 +591,15 @@ class ChannelsHandler:
                 logger.error(f"[WebChannel] Failed to start channel '{channel_name}': {e}",
                              exc_info=True)
 
+        self._bind_setup_owner(channel_name, channel_name, applied)
+        needs_admin = self._setup_open_channel(channel_name, channel_name) if added else False
         threading.Thread(target=_do_start, daemon=True).start()
 
         return json.dumps({
             "status": "success",
             "channel_type": new_channel_type,
             "downloading": downloading,
+            "needs_admin": needs_admin,
         }, ensure_ascii=False)
 
     def _handle_disconnect(self, channel_name: str):
@@ -653,11 +665,30 @@ class ChannelsHandler:
             creds[key] = value
         return creds
 
+    def _bot_already_connected(self, channel_name: str, creds: dict) -> bool:
+        """Whether a running instance already uses this bot. A type's first
+        field (app id, client id or token) names the bot."""
+        from agent import team
+        from channel.channel_instances import resolve_channel_instances
+
+        fields = self.CHANNEL_DEFS[channel_name]["fields"]
+        key = fields[0]["key"] if fields else ""
+        value = str(creds.get(key) or "").strip() if key else ""
+        if not value:
+            return False
+        return any(inst.channel_type == channel_name and str(inst.credentials.get(key) or "").strip() == value
+                   for inst in resolve_channel_instances(team.resolve(conf())))
+
     def _handle_instance_connect(self, channel_name: str, instance_id: str, updates: dict):
         """Create (empty id) or reconnect a channel instance, stored in team.json."""
         from channel.channel_instances import upsert_instance
 
         creds = self._clean_credentials(channel_name, updates)
+        if not instance_id and self._bot_already_connected(channel_name, creds):
+            from common import i18n
+            return json.dumps({"status": "error",
+                               "message": i18n.t("这个机器人已经接入过了", "This bot is already connected")},
+                              ensure_ascii=False)
         # Weixin scans its token during the QR flow (before the instance exists),
         # which lands in the global config. Fold it into this instance's own
         # credentials so the instance is self-contained: it stays logged in
@@ -704,11 +735,14 @@ class ChannelsHandler:
                     exc_info=True,
                 )
 
+        self._bind_setup_owner(channel_name, inst.instance_id, creds)
+        needs_admin = self._setup_open_channel(channel_name, inst.instance_id) if not instance_id else False
         threading.Thread(target=_do_start, daemon=True).start()
         return json.dumps({
             "status": "success",
             "instance_id": inst.instance_id,
             "downloading": downloading,
+            "needs_admin": needs_admin,
         }, ensure_ascii=False)
 
     def _handle_instance_save(self, channel_name: str, instance_id: str, updates: dict):
@@ -789,6 +823,87 @@ class ChannelsHandler:
         except ValueError as e:
             return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
         return json.dumps({"status": "success", "project_dir": inst.project_dir}, ensure_ascii=False)
+
+    @staticmethod
+    def _attach_access(cards: list, key: str) -> None:
+        """Mark cards whose other senders are not answered by the bound Agent,
+        and those only their account's owner can message."""
+        try:
+            from agent.guest import contacts
+            for card in cards:
+                card["personal"] = contacts.is_personal(card["name"])
+                card.update(contacts.access_summary(card["name"], card.get(key) or ""))
+        except Exception as e:
+            logger.warning(f"[WebChannel] Channel access lookup failed: {e}")
+
+    def _handle_access(self, action: str, channel_name: str, instance_id: str, body: dict):
+        """Who may talk to one channel's bot: its admins, and everyone else."""
+        from agent.guest import contacts
+
+        if contacts.is_personal(channel_name):
+            from common import i18n
+            return json.dumps({"status": "error", "message": i18n.t("这个通道只有账号本人能发消息",
+                                                                    "Only the account owner can message this channel")},
+                              ensure_ascii=False)
+        try:
+            if action == "access_claim":
+                return json.dumps({"status": "success", **contacts.new_claim(instance_id)})
+            if action == "access_claim_status":
+                return json.dumps({"status": "success", **contacts.claim_status(instance_id)}, ensure_ascii=False)
+            if action == "access_set_admin":
+                contacts.set_admin(channel_name, instance_id, body.get("id"), bool(body.get("admin")),
+                                   name=body.get("name", ""))
+            elif action == "access_set_others":
+                guest = body.get("guest")
+                contacts.set_others(instance_id, body.get("others", ""), guest if isinstance(guest, dict) else None,
+                                    channel_type=channel_name)
+            elif action != "access_get":
+                return json.dumps({"status": "error", "message": f"unknown action: {action}"})
+        except ValueError as e:
+            return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        mgr = self._channel_mgr()
+        live = mgr.get_channel(instance_id) if mgr else None
+        return json.dumps({"status": "success", **contacts.channel_view(instance_id, live, channel_name)},
+                          ensure_ascii=False)
+
+    @staticmethod
+    def _handle_contacts_list(body: dict):
+        from agent.guest import contacts, store
+
+        people = contacts.directory(str(body.get("source") or ""), str(body.get("query") or ""))
+        return json.dumps({"status": "success", "contacts": people, "sources": store.contact_sources(),
+                           "profiles": contacts.guest_pages()}, ensure_ascii=False)
+
+    @staticmethod
+    def _handle_contacts_set_alias(body: dict):
+        from agent.guest import contacts
+
+        try:
+            contact = contacts.set_alias(body.get("instance_id", ""), body.get("id", ""), body.get("kind", "user"),
+                                         body.get("name", ""), body.get("avatar", ""))
+        except ValueError as e:
+            return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        return json.dumps({"status": "success", "contact": contact}, ensure_ascii=False)
+
+    @staticmethod
+    def _setup_open_channel(channel_name: str, instance_id: str) -> bool:
+        try:
+            from agent.guest import contacts
+            return contacts.setup_open_channel(channel_name, instance_id)
+        except Exception as e:
+            logger.warning(f"[WebChannel] Could not set up access for {instance_id}: {e}")
+            return False
+
+    @staticmethod
+    def _bind_setup_owner(channel_name: str, instance_id: str, updates: dict) -> None:
+        app_id = str((updates or {}).get("feishu_app_id") or "")
+        if channel_name != "feishu" or not app_id:
+            return
+        try:
+            from agent.guest import contacts
+            contacts.bind_setup_owner(channel_name, instance_id, app_id)
+        except Exception as e:
+            logger.warning(f"[WebChannel] Could not bind the setup owner of {instance_id}: {e}")
 
     def _handle_instance_disconnect(self, channel_name: str, instance_id: str):
         """Remove one instance record from team.json and stop its channel."""
@@ -1164,6 +1279,10 @@ class FeishuRegisterHandler:
                     cls._state["status"] = "done"
                     cls._state["app_id"] = result.get("client_id", "")
                     cls._state["app_secret"] = result.get("client_secret", "")
+                scanner = (result.get("user_info") or {}).get("open_id") or ""
+                if isinstance(scanner, str) and scanner.startswith("ou_"):
+                    from agent.guest import contacts
+                    contacts.remember_setup_owner("feishu", result.get("client_id", ""), scanner)
                 logger.info(f"[FeishuRegister] App created: app_id={result.get('client_id')}")
             except Exception as e:
                 err_msg = str(e)

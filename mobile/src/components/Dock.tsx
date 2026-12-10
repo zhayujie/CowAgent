@@ -31,6 +31,7 @@ import {kindFromName} from '../utils/format';
 import {AgentAvatar} from './AgentAvatar';
 import {KindTile} from './ArtifactStrip';
 import {PERMISSION_META} from './ComposerSheets';
+import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 import {HoldToTalk} from './VoiceInput';
 
@@ -48,6 +49,8 @@ interface Props {
   /** Returning false keeps the typed text in the box. */
   onSend: (text: string) => boolean | void;
   onStop: () => void;
+  /** While a reply runs: holds the text for after it. Returning false keeps it in the box. */
+  onQueue?: (text: string) => boolean | void;
   onVoice: (rec: Recording) => void;
   /** A voice message is still being turned into text. */
   transcribing: boolean;
@@ -90,6 +93,7 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
     busy,
     onSend,
     onStop,
+    onQueue,
     onVoice,
     transcribing,
     attachments,
@@ -123,6 +127,9 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
   const ready = attachments.some(a => a.status === 'done');
   const hasContent = text.trim().length > 0 || ready || uploading;
   const canSend = (text.trim().length > 0 || ready) && !uploading && !busy && !transcribing;
+  // While a reply runs, the one button queues what was written, or stops the reply when there is nothing.
+  const queueing = busy && !!onQueue && !voiceMode && hasContent;
+  const canQueue = queueing && !uploading && !transcribing;
 
   const commands = useMemo(() => matchSlash(text), [text]);
   const mention = useMemo(
@@ -201,6 +208,14 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
     setHeight(MIN_HEIGHT);
   };
 
+  const queue = () => {
+    if (!onQueue || onQueue(text.trim()) === false) {
+      return;
+    }
+    onChangeText('');
+    setHeight(MIN_HEIGHT);
+  };
+
   const toKeyboard = () => {
     setVoiceMode(false);
     // The text box mounts on the next render.
@@ -259,9 +274,7 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
 
       <View style={styles.card}>
         {attachments.length > 0 && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
+          <HorizontalScroll
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.tray}>
             {attachments.map(a => (
@@ -272,7 +285,7 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
                 onRetry={() => onRetryAttachment(a.id)}
               />
             ))}
-          </ScrollView>
+          </HorizontalScroll>
         )}
 
         {voiceMode ? (
@@ -340,7 +353,21 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
 
           <View style={styles.spacer} />
 
-          {busy ? (
+          {queueing ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={uploading ? tr('composer_uploading_a11y') : tr('queue_add')}
+              onPress={queue}
+              disabled={!canQueue}
+              hitSlop={6}
+              style={({pressed}) => [styles.send, !canQueue && styles.sendOff, pressed && styles.pressed]}>
+              {uploading ? (
+                <ActivityIndicator size="small" color={t.t3} />
+              ) : (
+                <Icon icon={faArrowUp} size={16} color={canQueue ? t.onAccent : t.t3} />
+              )}
+            </Pressable>
+          ) : busy ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr('composer_stop')}

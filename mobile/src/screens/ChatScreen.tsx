@@ -1,5 +1,5 @@
 import {faComments} from '@fortawesome/free-regular-svg-icons';
-import {faArrowDown, faChevronDown, faPlus} from '@fortawesome/free-solid-svg-icons';
+import {faArrowDown, faChevronDown, faInbox, faPlus} from '@fortawesome/free-solid-svg-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -18,11 +18,11 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import {Gesture, GestureDetector} from 'react-native-gesture-handler';
+import {Gesture, GestureDetector, type GestureType} from 'react-native-gesture-handler';
 import Animated, {FadeIn, FadeOut, useSharedValue} from 'react-native-reanimated';
 import {scheduleOnRN} from 'react-native-worklets';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {getModels, newSessionId, optimizePrompt, searchWorkspace, serverUrl, transcribeVoice} from '../api/cowApi';
+import {getModels, newSessionId, optimizePrompt, searchWorkspace, serverUrl, steerSession, transcribeVoice} from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
 import {AgentSheet} from '../components/AgentSheet';
 import {
@@ -34,11 +34,13 @@ import {
 } from '../components/ComposerSheets';
 import {Dock, type DockHandle} from '../components/Dock';
 import {DrawerMenu, type DrawerRoute, type DrawerView} from '../components/DrawerMenu';
+import {DrawerSwipeContext} from '../components/HorizontalScroll';
 import {Icon} from '../components/Icon';
 import {Intro} from '../components/Intro';
 import {LinkBanner} from '../components/LinkBanner';
 import {ListPinContext, ListShiftContext} from '../components/listAnchor';
 import {MessageItem} from '../components/MessageItem';
+import {MessageQueue} from '../components/MessageQueue';
 import {ServerSheet} from '../components/ServerSheet';
 import {SessionActions} from '../components/SessionActions';
 import {SessionSheet} from '../components/SessionSheet';
@@ -68,16 +70,19 @@ import {MAX_ATTACHMENTS, useComposerStore} from '../store/composerStore';
 import {useLayoutStore} from '../store/layoutStore';
 import {useLinkStore} from '../store/linkStore';
 import {useMenuStore} from '../store/menuStore';
+import {MESSAGE_QUEUE_MAX, onQueuedSend, useMessageQueueStore, type QueuedMessage} from '../store/messageQueueStore';
 import {useOverviewStore} from '../store/overviewStore';
 import {useProjectStore} from '../store/projectStore';
 import {useSessionSettingsStore} from '../store/sessionSettingsStore';
 import {useServerStore} from '../store/serverStore';
 import {useSessionStore} from '../store/sessionStore';
+import {useTaskInboxStore} from '../store/taskInboxStore';
 import {takeIncomingShare, useIncomingShare} from '../share/incoming';
 import {CHAT_WIDTH, PaneWidthProvider, usePaneWidth, useSidebarLayout} from '../theme/layout';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {chatModelReady} from '../utils/capabilities';
+import {canSteerDraft} from '../utils/composerCommands';
 import type {Space} from '../utils/sessionGroups';
 import {AvoidKeyboard, TrackKeyboard} from '../components/AvoidKeyboard';
 
@@ -89,6 +94,10 @@ const OPTIMIZE_CONTEXT = 6;
 const AWAY_PX = 240;
 const HISTORY_MAX = 20;
 const TO_BOTTOM_RIGHT = 22;
+const TO_BOTTOM_GAP = 10;
+/** The waiting list lines up with the composer card, which the dock pads by this much. */
+const QUEUE_INSET = 12;
+const QUEUE_GAP = 8;
 /** Within this of the bottom, a new bubble is followed instead of held below the screen. */
 const FOLLOW_PX = 80;
 /**
@@ -121,7 +130,9 @@ export function ChatScreen({route, navigation}: Props) {
   const insets = useSafeAreaInsets();
   const messages = useChatStore(s => s.messages[sessionId] ?? EMPTY);
   const loading = useChatStore(s => !!s.loading[sessionId]);
-  const busy = useChatStore(s => !!s.active[sessionId]);
+  const active = useChatStore(s => s.active[sessionId]);
+  const busy = !!active;
+  const [steering, setSteering] = useState(false);
   const replying = useChatStore(s => Object.keys(s.active).sort().join('\n'));
   const pinned = useSessionStore(s => !!s.sessions.find(x => x.session_id === sessionId)?.pinned);
   const agent = useCurrentAgent();
@@ -602,6 +613,86 @@ export function ChatScreen({route, navigation}: Props) {
   );
   const sendText = useCallback((text: string) => send(text), [send]);
 
+  const steer = async () => {
+    if (steering || !useChatStore.getState().active[sessionId]?.requestId) {
+      return;
+    }
+    setSteering(true);
+    try {
+      const result = await steerSession(sessionId, draft.trim(), agentParam(currentAgentId));
+      if (useChatStore.getState().currentSessionId === sessionId && useServerStore.getState().activeId === serverId) {
+        showToast(result.inline_reply);
+        if (result.steered) {
+          setDraft(current => current === draft ? '' : current);
+        }
+      }
+    } catch (e) {
+      showToast(trf('chat_action_failed', {error: errorText(e)}));
+    } finally {
+      setSteering(false);
+    }
+  };
+
+  // Only a reply on screen sends the next waiting message; one that ends out of sight pauses its list.
+  useFocusEffect(
+    useCallback(() => {
+      const queue = useMessageQueueStore.getState();
+      queue.setViewing(sessionId);
+      return () => {
+        if (useMessageQueueStore.getState().viewing === sessionId) {
+          queue.setViewing(null);
+        }
+      };
+    }, [sessionId]),
+  );
+  useEffect(() => onQueuedSend(sid => sid === sessionId && toBottom()), [sessionId, toBottom]);
+
+  /** A message written while the reply runs waits for it; the commands the server answers at once do not. */
+  const queueText = (text: string) => {
+    if (/^\/cancel$/i.test(text) && !attachments.length) {
+      useChatStore.getState().cancel(sessionId).catch(() => undefined);
+      return true;
+    }
+    if (/^\/steer(\s|$)/i.test(text)) {
+      if (canSteerDraft(text)) {
+        steer();
+      }
+      return false;
+    }
+    if (attachments.some(a => a.status === 'uploading')) {
+      showToast(tr('queue_uploading'));
+      return false;
+    }
+    const queue = useMessageQueueStore.getState();
+    if (queue.isFull(sessionId)) {
+      showToast(trf('queue_full', {n: MESSAGE_QUEUE_MAX}));
+      return false;
+    }
+    const files = useComposerStore.getState().take();
+    if (!text && !files.length) {
+      return false;
+    }
+    return queue.enqueue(sessionId, text, files);
+  };
+
+  const editQueued = (item: QueuedMessage) => {
+    if (draft.trim() || attachments.length) {
+      showToast(tr('queue_edit_busy'));
+      return;
+    }
+    const taken = useMessageQueueStore.getState().take(sessionId, item.id);
+    if (!taken) {
+      return;
+    }
+    setDraft(taken.text);
+    useComposerStore.getState().restore(taken.attachments);
+    dock.current?.focus();
+  };
+  const [queueHeight, setQueueHeight] = useState(0);
+  // Android takes no touches outside a parent's bounds: the list never grows past the space above the composer.
+  const [bodyHeight, setBodyHeight] = useState(0);
+  const queueShown = useMessageQueueStore(s => !!s.queues[sessionId]?.items.length);
+
   const pickExample = useCallback((text: string) => {
     setDraft(text);
     dock.current?.focus();
@@ -857,24 +948,18 @@ export function ChatScreen({route, navigation}: Props) {
 
   // Swiping right anywhere pulls the features drawer out under the finger.
   // It runs as a native gesture so the message list cannot steal a sideways
-  // drag; sideways scrollers such as code blocks still win their own drags.
+  // drag; sideways scrollers such as code blocks keep their own drags instead,
+  // claiming them over the shared ref in `HorizontalScroll`, which is why that
+  // ref is handed down and why this gesture covers the whole screen.
   // Built once: a detector handed a new gesture can stop answering touches, so
   // what decides a touch lives in shared values instead of toggling `enabled`.
   // The callbacks are worklets: only there can a touch be failed outright.
   const drawerRef = useRef<SlideDrawerHandle>(null);
+  const swipeGesture = useRef<GestureType | undefined>(undefined);
   const swipeBlocked = useSharedValue(false);
-  const bandTop = useSharedValue(-1);
-  const bandBottom = useSharedValue(-1);
   useEffect(() => {
     swipeBlocked.value = drawerOpen || wide;
   }, [drawerOpen, wide, swipeBlocked]);
-  const onCardsBand = useCallback(
-    (band: {top: number; bottom: number} | null) => {
-      bandTop.value = band ? band.top : -1;
-      bandBottom.value = band ? band.bottom : -1;
-    },
-    [bandTop, bandBottom],
-  );
   const swipeStart = useCallback(() => {
     dock.current?.blur();
     setDrawerView('menu');
@@ -890,13 +975,13 @@ export function ChatScreen({route, navigation}: Props) {
   const drawerSwipe = useMemo(
     () =>
       Gesture.Pan()
+        .withRef(swipeGesture)
         .activeOffsetX(12)
         .failOffsetX(-12)
         .failOffsetY([-14, 14])
-        .onTouchesDown((e, manager) => {
+        .onTouchesDown((_e, manager) => {
           'worklet';
-          const y = e.allTouches[0]?.absoluteY ?? -1;
-          if (swipeBlocked.value || (y >= bandTop.value && y <= bandBottom.value)) {
+          if (swipeBlocked.value) {
             manager.fail();
           }
         })
@@ -912,7 +997,7 @@ export function ChatScreen({route, navigation}: Props) {
           'worklet';
           scheduleOnRN(swipeEnd, success, e.translationX, e.velocityX);
         }),
-    [swipeBlocked, bandTop, bandBottom, swipeStart, swipeMove, swipeEnd],
+    [swipeBlocked, swipeStart, swipeMove, swipeEnd],
   );
 
   // Inverted list keeps the newest message pinned to the bottom while streaming.
@@ -988,6 +1073,7 @@ export function ChatScreen({route, navigation}: Props) {
   const crew = team && teamSize > 0 ? [team.owner, ...team.members] : null;
 
   return (
+    <DrawerSwipeContext.Provider value={swipeGesture}>
     <GestureDetector gesture={drawerSwipe}>
       <View style={styles.root}>
         <View style={[styles.top, {paddingTop: insets.top + 6}]}>
@@ -1027,6 +1113,7 @@ export function ChatScreen({route, navigation}: Props) {
             <Icon icon={faChevronDown} size={8} color={t.t3} />
           </Pressable>
           <View style={styles.topRight}>
+            <InboxBell onPress={() => navigation.navigate('Inbox')} />
             {!empty && (
               <IconButton icon={faPlus} label={tr('session_new')} onPress={startNewChat} size={18} />
             )}
@@ -1036,6 +1123,7 @@ export function ChatScreen({route, navigation}: Props) {
 
         <KeyboardBody style={styles.body} inset={insets.bottom}>
           <PaneWidthProvider width={columnWidth}>
+            <View style={styles.body} onLayout={e => setBodyHeight(e.nativeEvent.layout.height)}>
             {empty ? (
               loading ? (
                 <View style={styles.center}>
@@ -1047,7 +1135,6 @@ export function ChatScreen({route, navigation}: Props) {
                     agent={agent}
                     isDefault={!agent || agent.id === defaultAgentId}
                     onPick={pickExample}
-                    onCardsBand={onCardsBand}
                     onSetupModel={modelMissing ? () => navigation.navigate('Models') : undefined}
                   />
                 </View>
@@ -1083,7 +1170,11 @@ export function ChatScreen({route, navigation}: Props) {
                     <Animated.View
                       entering={FadeIn.duration(160)}
                       exiting={FadeOut.duration(120)}
-                      style={[styles.toBottom, {right: TO_BOTTOM_RIGHT + (paneWidth - columnWidth) / 2}]}>
+                      style={[
+                        styles.toBottom,
+                        {right: TO_BOTTOM_RIGHT + (paneWidth - columnWidth) / 2},
+                        queueShown && {bottom: TO_BOTTOM_GAP + queueHeight + QUEUE_GAP},
+                      ]}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={unread ? tr('chat_back_to_latest_unread') : tr('chat_back_to_latest')}
@@ -1099,6 +1190,20 @@ export function ChatScreen({route, navigation}: Props) {
               </ListShiftContext.Provider>
               </ListPinContext.Provider>
             )}
+            <MessageQueue
+              sessionId={sessionId}
+              onEdit={editQueued}
+              onLayout={e => setQueueHeight(e.nativeEvent.layout.height)}
+              style={[
+                styles.queue,
+                {
+                  left: QUEUE_INSET + (paneWidth - columnWidth) / 2,
+                  right: QUEUE_INSET + (paneWidth - columnWidth) / 2,
+                },
+                bodyHeight > 0 && {maxHeight: Math.max(0, bodyHeight - QUEUE_GAP * 2)},
+              ]}
+            />
+            </View>
             <View style={styles.column}>
               <Dock
                 ref={dock}
@@ -1110,6 +1215,7 @@ export function ChatScreen({route, navigation}: Props) {
                 onStop={() => {
                   useChatStore.getState().cancel(sessionId).catch(() => undefined);
                 }}
+                onQueue={queueText}
                 onVoice={sendVoice}
                 transcribing={transcribing}
                 attachments={attachments}
@@ -1271,6 +1377,7 @@ export function ChatScreen({route, navigation}: Props) {
         />
       </View>
     </GestureDetector>
+    </DrawerSwipeContext.Provider>
   );
 }
 
@@ -1327,7 +1434,8 @@ const useStyles = makeStyles(t => ({
   center: {flex: 1, alignItems: 'center', justifyContent: 'center'},
   // The list is inverted: flex-end is the visual top, so a short conversation starts there.
   list: {flexGrow: 1, justifyContent: 'flex-end', paddingTop: 20, paddingBottom: 8},
-  toBottom: {position: 'absolute', bottom: 10},
+  toBottom: {position: 'absolute', bottom: TO_BOTTOM_GAP},
+  queue: {position: 'absolute', bottom: QUEUE_GAP},
   // No elevation: Android draws a fading elevated circle's shadow as a jagged polygon.
   toBottomButton: {
     width: 32,
@@ -1354,7 +1462,43 @@ const useStyles = makeStyles(t => ({
     borderWidth: 1.5,
     borderColor: t.isDark ? t.bg2 : t.bg0,
   },
+  bellCount: {
+    position: 'absolute',
+    top: 1,
+    right: 0,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.danger,
+    borderWidth: 1.5,
+    borderColor: t.bg0,
+  },
+  bellCountText: {fontSize: 9, lineHeight: 11, fontWeight: '700', color: '#FFFFFF', fontVariant: ['tabular-nums']},
 }));
+
+/** Only with background tasks on, as on the console: one count for approvals waiting and results not yet seen. */
+function InboxBell({onPress}: {onPress: () => void}) {
+  const t = useTheme();
+  const styles = useStyles();
+  const enabled = useTaskInboxStore(s => s.enabled);
+  const total = useTaskInboxStore(s => s.pending + s.unread);
+  if (!enabled) {
+    return null;
+  }
+  return (
+    <IconButton label={trf('inbox_a11y', {n: total})} onPress={onPress}>
+      <Icon icon={faInbox} size={16} color={t.t2} />
+      {total > 0 && (
+        <View style={styles.bellCount}>
+          <Text style={styles.bellCountText}>{total > 99 ? '99+' : total}</Text>
+        </View>
+      )}
+    </IconButton>
+  );
+}
 
 const STACK_MAX = 3;
 

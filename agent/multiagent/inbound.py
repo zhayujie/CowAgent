@@ -255,9 +255,14 @@ def _serve_speak(
     session_id = _speak_session_id(root_session_id)
     transcript = _attributed_history(payload.get("history"), local, target.id)
     spoken = []
+    output_truncated = False
 
     def relay(chunk) -> None:
+        nonlocal output_truncated
         if not isinstance(chunk, dict):
+            return
+        if chunk.get("chunk_type") == "finish_reason":
+            output_truncated = chunk.get("finish_reason") == "length"
             return
         if chunk.get("chunk_type") == "content":
             spoken.append(str(chunk.get("delta") or ""))
@@ -294,6 +299,7 @@ def _serve_speak(
         "request_id": request_id,
         "status": "done",
         "content": "".join(spoken),
+        "output_truncated": output_truncated,
         "agent_id": target.id,
         "agent_name": target.name,
         "duration": round(time.monotonic() - started_at, 3),

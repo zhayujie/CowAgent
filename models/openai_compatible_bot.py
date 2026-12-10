@@ -135,10 +135,14 @@ class OpenAICompatibleBot:
                 "messages": messages,
                 "temperature": kwargs.get("temperature", api_config.get('default_temperature', 0.9)),
                 "top_p": kwargs.get("top_p", api_config.get('default_top_p', 1.0)),
-                "frequency_penalty": kwargs.get("frequency_penalty", api_config.get('default_frequency_penalty', 0.0)),
-                "presence_penalty": kwargs.get("presence_penalty", api_config.get('default_presence_penalty', 0.0)),
                 "stream": stream
             }
+            # 0 is the spec default, and some compatible endpoints (e.g. Gemini's)
+            # reject the penalty fields outright, so only send a real value.
+            for key in ("frequency_penalty", "presence_penalty"):
+                value = kwargs.get(key, api_config.get(f"default_{key}", 0.0))
+                if value:
+                    request_params[key] = value
             # Ask for a final usage chunk on streaming calls so the agent can
             # surface a real prompt_tokens count (context-usage indicator)
             # instead of the char-based estimate. Providers that don't support
@@ -154,9 +158,11 @@ class OpenAICompatibleBot:
                 for key in ("temperature", "top_p", "frequency_penalty", "presence_penalty"):
                     request_params.pop(key, None)
             
-            # Add max_tokens if specified
+            # Add max_tokens if specified. Reasoning models reject max_tokens
+            # on /v1/chat/completions and require max_completion_tokens.
             if kwargs.get("max_tokens"):
-                request_params["max_tokens"] = kwargs["max_tokens"]
+                token_key = "max_completion_tokens" if is_gpt5_reasoning else "max_tokens"
+                request_params[token_key] = kwargs["max_tokens"]
             
             # Add tools if provided
             if tools:

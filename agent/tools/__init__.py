@@ -147,7 +147,8 @@ McpTool = _mcp_tools.get('McpTool')
 McpClientRegistry = _mcp_tools.get('McpClientRegistry')
 
 from agent.tools.phone import (
-    PhoneCalendar, PhoneContacts, PhoneDevice, PhoneLocation, PhoneOpen, PhonePhotos, PhoneShare,
+    PhoneCalendar, PhoneContacts, PhoneDevice, PhoneHealth, PhoneLocation, PhoneOpen, PhonePhotos, PhoneShare,
+    PhoneUi,
 )
 
 # Export all tools (including optional ones that might be None)
@@ -184,6 +185,8 @@ __all__ = [
     'PhonePhotos',
     'PhoneShare',
     'PhoneDevice',
+    'PhoneHealth',
+    'PhoneUi',
 ]
 
 """

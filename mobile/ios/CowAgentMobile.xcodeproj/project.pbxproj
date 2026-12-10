@@ -15,6 +15,7 @@
 		25D4EB80D4E9774B5B2734D8 /* Python.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A225B396E5B9994DB8D00F2B /* Python.xcframework */; };
 		3E9A41C2B7D05F6A8C1E2D47 /* CowDownloads.m in Sources */ = {isa = PBXBuildFile; fileRef = 6B2F8D13A94E07C5D1B3E8A6 /* CowDownloads.m */; };
 		4C7D2E91A5B3F06D8E1A2C59 /* CowDevice.m in Sources */ = {isa = PBXBuildFile; fileRef = 7A1E5C3D92B4F08E6D2C1B47 /* CowDevice.m */; };
+		5936BA12260620BA753D71E6 /* CowHealth.m in Sources */ = {isa = PBXBuildFile; fileRef = 8288B47D13E70D6A23178EE6 /* CowHealth.m */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		FD5F07978E133B4055451057 /* CowKernel.m in Sources */ = {isa = PBXBuildFile; fileRef = 850A7F5F9184E4CFBAA246E1 /* CowKernel.m */; };
@@ -46,6 +47,7 @@
 		6B2F8D13A94E07C5D1B3E8A6 /* CowDownloads.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = CowDownloads.m; path = CowAgentMobile/CowDownloads.m; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = CowAgentMobile/AppDelegate.swift; sourceTree = "<group>"; };
 		7A1E5C3D92B4F08E6D2C1B47 /* CowDevice.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = CowDevice.m; path = CowAgentMobile/CowDevice.m; sourceTree = "<group>"; };
+		8288B47D13E70D6A23178EE6 /* CowHealth.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = CowHealth.m; path = CowAgentMobile/CowHealth.m; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = CowAgentMobile/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		850A7F5F9184E4CFBAA246E1 /* CowKernel.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = CowKernel.m; path = CowAgentMobile/CowKernel.m; sourceTree = "<group>"; };
 		A225B396E5B9994DB8D00F2B /* Python.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.xcframework; name = Python.xcframework; path = "build/cow-python/Python.xcframework"; sourceTree = SOURCE_ROOT; };
@@ -77,6 +79,7 @@
 				850A7F5F9184E4CFBAA246E1 /* CowKernel.m */,
 				6B2F8D13A94E07C5D1B3E8A6 /* CowDownloads.m */,
 				7A1E5C3D92B4F08E6D2C1B47 /* CowDevice.m */,
+				8288B47D13E70D6A23178EE6 /* CowHealth.m */,
 			);
 			name = CowAgentMobile;
 			sourceTree = "<group>";
@@ -303,6 +306,7 @@
 				FD5F07978E133B4055451057 /* CowKernel.m in Sources */,
 				3E9A41C2B7D05F6A8C1E2D47 /* CowDownloads.m in Sources */,
 				4C7D2E91A5B3F06D8E1A2C59 /* CowDevice.m in Sources */,
+				5936BA12260620BA753D71E6 /* CowHealth.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -314,6 +318,7 @@
 			baseConfigurationReference = 3B4392A12AC88292D35C810B /* Pods-CowAgentMobile.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = CowAgentMobile/CowAgentMobile.entitlements;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 15;
 				ENABLE_BITCODE = NO;
@@ -343,6 +348,7 @@
 			baseConfigurationReference = 5709B34CF0A7D63546082F79 /* Pods-CowAgentMobile.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = CowAgentMobile/CowAgentMobile.entitlements;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 15;
 				INFOPLIST_FILE = CowAgentMobile/Info.plist;

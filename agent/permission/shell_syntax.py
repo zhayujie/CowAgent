@@ -1,0 +1,378 @@
+"""Reading a POSIX command line the way the shell will run it.
+
+The permission checks lex a line with ``shlex``, which is not a shell: it
+keeps ``"$(cmd)"`` as one word, chokes on an apostrophe inside a here-document,
+and reads ``$'-o'`` as ``$-o``. The helpers here rewrite a line into something
+``shlex`` reads faithfully, and pull out the commands it substitutes so they
+can be classified on their own. Anything that cannot be read statically comes
+back as None, so callers fail closed.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import List, Optional, Sequence, Tuple
+
+_OPERATOR_CHARS = set("<>&|;()")
+
+# shlex does not treat backquotes as quotes, so ``echo `cmd``` lexes as one
+# token; the substituted command has to become its own segment.
+_BACKTICK_RE = re.compile(r"(?<!\\)`([^`]*)`")
+
+# ``<(cmd)`` / ``>(cmd)``: shlex emits ``<(`` as a plain token.
+_PROCESS_SUBST_CHARS = frozenset({"<", ">"})
+
+# Placeholder for a substitution passed as an argument; neither gate reads it.
+SUBSTITUTION = "\x00"
+
+# Characters that end an unquoted shell word.
+_WORD_BREAK = frozenset(" \t\n;&|<>()")
+
+# Escapes bash decodes inside $'...'.
+_ANSI_C_ESCAPES = {
+    "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+    "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?",
+}
+
+_ANSI_C_HEX_WIDTH = {"x": 2, "u": 4, "U": 8}
+
+
+def is_operator(token: str) -> bool:
+    return bool(token) and all(ch in _OPERATOR_CHARS for ch in token)
+
+
+def long_option(name: str, options: Sequence[str]) -> Optional[str]:
+    """Resolve a long option as getopt_long does: exact, or a unique prefix."""
+    if name in options:
+        return name
+    matches = [option for option in options if option.startswith(name)]
+    return matches[0] if name and len(matches) == 1 else None
+
+
+def abbreviates(arg: str, options: Sequence[str]) -> bool:
+    """Whether ``--name[=value]`` could be any of ``options``, abbreviated or not."""
+    name = arg[2:].split("=", 1)[0] if arg.startswith("--") else ""
+    return bool(name) and any(option.startswith(name) for option in options)
+
+
+def backticks_to_substitutions(command: str) -> str:
+    return _BACKTICK_RE.sub(
+        lambda match: f"$({match.group(1).strip()})" if match.group(1).strip() else "",
+        command,
+    )
+
+
+def _closing_double_quote(text: str, i: int) -> int:
+    """Index just past the ``"`` that closes a string whose body starts at ``i``, or -1."""
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            i += 2
+            continue
+        if text.startswith("$(", i):
+            i = _matching_paren(text, i + 2)
+            if i < 0:
+                return -1
+            continue
+        if char == '"':
+            return i + 1
+        i += 1
+    return -1
+
+
+def _matching_paren(text: str, i: int) -> int:
+    """Index just past the ``)`` closing a group whose body starts at ``i``, or -1.
+
+    Quotes inside the group are skipped, so ``$(echo ")")`` closes where the
+    shell closes it.
+    """
+    depth = 1
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            i += 2
+            continue
+        if char == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                return -1
+            i = end + 1
+            continue
+        if char == '"':
+            i = _closing_double_quote(text, i + 1)
+            if i < 0:
+                return -1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    return -1
+
+
+def _decode_ansi_c(text: str, i: int) -> Tuple[Optional[str], int]:
+    """Decode the body of ``$'...'`` starting at ``text[i]``.
+
+    Returns the string bash passes and the index just past the closing quote,
+    or ``(None, len(text))`` when the quote never closes.
+    """
+    out: List[str] = []
+    while i < len(text):
+        char = text[i]
+        if char == "'":
+            # bash stops the word at a NUL byte.
+            return "".join(out).split("\x00", 1)[0], i + 1
+        if char != "\\" or i + 1 >= len(text):
+            out.append(char)
+            i += 1
+            continue
+        escape = text[i + 1]
+        if escape in _ANSI_C_ESCAPES:
+            out.append(_ANSI_C_ESCAPES[escape])
+            i += 2
+        elif escape in "01234567":
+            digits = re.match(r"[0-7]{1,3}", text[i + 1:]).group()
+            out.append(chr(int(digits, 8) & 0xFF))
+            i += 1 + len(digits)
+        elif escape in _ANSI_C_HEX_WIDTH:
+            match = re.match(r"[0-9A-Fa-f]{1,%d}" % _ANSI_C_HEX_WIDTH[escape], text[i + 2:])
+            if match:
+                out.append(chr(min(int(match.group(), 16), 0x10FFFF)))
+                i += 2 + len(match.group())
+            else:
+                out.append(text[i:i + 2])
+                i += 2
+        elif escape == "c" and i + 2 < len(text):
+            out.append(chr(ord(text[i + 2]) & 0x1F))
+            i += 3
+        else:
+            out.append(text[i:i + 2])
+            i += 2
+    return None, len(text)
+
+
+def _read_word(text: str, i: int) -> Tuple[Optional[str], bool, int]:
+    """Read the shell word at ``text[i]``: (unquoted text, whether quoted, end).
+
+    The text is None when the word cannot be read statically.
+    """
+    out: List[str] = []
+    quoted = False
+    while i < len(text) and text[i] not in _WORD_BREAK:
+        char = text[i]
+        if char in "$`":
+            return None, quoted, i
+        if char == "\\" and i + 1 < len(text):
+            out.append(text[i + 1])
+            quoted = True
+            i += 2
+            continue
+        if char in "'\"":
+            end = text.find(char, i + 1)
+            if end < 0:
+                return None, quoted, len(text)
+            out.append(text[i + 1:end])
+            quoted = True
+            i = end + 1
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out), quoted, i
+
+
+def _inner_substitutions(body: str) -> Optional[List[str]]:
+    """The ``$(...)`` commands run by text that is otherwise data: an unquoted
+    here-document body, or an arithmetic expression."""
+    body = backticks_to_substitutions(body)
+    found: List[str] = []
+    i = 0
+    while i < len(body):
+        if body[i] == "\\":
+            i += 2
+            continue
+        if body.startswith("$(", i) and not body.startswith("$((", i):
+            end = _matching_paren(body, i + 2)
+            if end < 0:
+                return None
+            found.append(body[i + 2:end - 1])
+            i = end
+            continue
+        i += 1
+    return found
+
+
+def normalize_line(
+    command: str, posix: bool = True, comments: bool = True,
+) -> Optional[Tuple[str, List[str]]]:
+    """Rewrite ``command`` into what the lexer below can read faithfully.
+
+    - here-document bodies are data, so they are dropped (an apostrophe in
+      prose used to fail the whole line); an unquoted body still runs its
+      ``$(...)``, and those commands are returned for classification;
+    - ``$'...'`` becomes the single-quoted string bash would pass, so
+      ``sort $'-o' f`` is read as ``sort -o f``;
+    - comments and backslash-newline continuations are removed, as the shell
+      does, so neither can shift what the scanners consider quoted.
+
+    The first two are POSIX syntax: PowerShell has none of it, and there
+    ``((x))`` is plain grouping, so ``posix`` turns them off. ``comments`` is
+    off for cmd, which has no ``#`` comment.
+
+    Returns None when the line cannot be read statically.
+    """
+    out: List[str] = []
+    expansions: List[str] = []
+    pending: List[Tuple[str, bool, bool]] = []
+    quote = ""
+    i, n = 0, len(command)
+    while i < n:
+        char = command[i]
+        if quote == "'":
+            out.append(char)
+            if char == "'":
+                quote = ""
+            i += 1
+            continue
+        if char == "\\" and command.startswith("\n", i + 1):
+            i += 2
+            continue
+        if char == "\\" and i + 1 < n:
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote == '"':
+            out.append(char)
+            if char == '"':
+                quote = ""
+            i += 1
+            continue
+        if comments and char == "#" and (i == 0 or command[i - 1] in _WORD_BREAK):
+            end = command.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if posix and command.startswith("$'", i):
+            value, i = _decode_ansi_c(command, i + 2)
+            if value is None:
+                return None
+            out.append("'" + value.replace("'", "'\"'\"'") + "'")
+            continue
+        if posix and command.startswith('$"', i):
+            # Locale translation: the string itself, double-quoted.
+            i += 1
+            continue
+        if posix and (command.startswith("$((", i) or command.startswith("((", i)):
+            # Arithmetic. It yields a number (or, as a command, a status), so
+            # it is replaced by one; only the commands it substitutes run.
+            start = command.index("(", i) + 1
+            end = _matching_paren(command, start)
+            found = _inner_substitutions(command[start:end - 1]) if end > 0 else None
+            if found is None:
+                return None
+            expansions.extend(found)
+            out.append("0" if char == "$" else "true")
+            i = end
+            continue
+        if posix and command.startswith("<<", i) and not command.startswith("<<<", i):
+            j = i + 2
+            strip_tabs = command.startswith("-", j)
+            j += int(strip_tabs)
+            while j < n and command[j] in " \t":
+                j += 1
+            word, quoted, end = _read_word(command, j)
+            if not word:
+                return None
+            pending.append((word, quoted, strip_tabs))
+            out.append(command[i:end])
+            i = end
+            continue
+        if char == "\n" and pending:
+            out.append(char)
+            i += 1
+            for word, quoted, strip_tabs in pending:
+                body: List[str] = []
+                while i < n:
+                    end = command.find("\n", i)
+                    end = n if end < 0 else end
+                    line = command[i:end]
+                    i = min(end + 1, n)
+                    if (line.lstrip("\t") if strip_tabs else line) == word:
+                        break
+                    body.append(line)
+                if not quoted:
+                    found = _inner_substitutions("\n".join(body))
+                    if found is None:
+                        return None
+                    expansions.extend(found)
+            pending = []
+            continue
+        if char in "'\"":
+            quote = char
+        out.append(char)
+        i += 1
+    return "".join(out), expansions
+
+
+def split_substitutions(command: str, posix: bool = True) -> Optional[Tuple[str, List[str]]]:
+    """Pull the bodies of ``<(...)``, ``>(...)`` and quoted ``$(...)`` out of ``command``.
+
+    Returns the outer line with each substitution collapsed to a placeholder,
+    plus the bodies to classify on their own, or None when one is unbalanced.
+    A bare ``$(...)`` is left to the lexer, which already splits it at the
+    parentheses; inside double quotes it would stay one opaque word, yet the
+    shell still runs it. Single quotes keep everything literal. Outside POSIX
+    shells ``$((`` is a subexpression holding a group, not arithmetic.
+    """
+    bodies: List[str] = []
+    out: List[str] = []
+    quote = ""
+    depth_in_quote = 0
+    substituted_in_quote = False
+    i, n = 0, len(command)
+    while i < n:
+        char = command[i]
+        if quote == "'":
+            out.append(char)
+            if char == "'":
+                quote = ""
+            i += 1
+            continue
+        if char == "\\" and i + 1 < n:
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        opener = 0
+        if quote == '"' and command.startswith("$(", i) and not (posix and command.startswith("$((", i)):
+            opener = 2
+        elif not quote and char in _PROCESS_SUBST_CHARS and command.startswith("(", i + 1):
+            opener = 2
+        if opener:
+            end = _matching_paren(command, i + opener)
+            if end < 0:
+                return None
+            bodies.append(command[i + opener:end - 1])
+            out.append(SUBSTITUTION)
+            substituted_in_quote = bool(quote)
+            i = end
+            continue
+        if quote == '"':
+            if char == '"':
+                quote = ""
+            elif char == "(":
+                depth_in_quote += 1
+            elif char == ")":
+                if depth_in_quote:
+                    depth_in_quote -= 1
+                elif substituted_in_quote:
+                    # A `)` the substitution before it did not open, as in
+                    # "$(case a in a) touch x;; esac)": the body was cut short.
+                    return None
+        elif char in "'\"":
+            quote = char
+            depth_in_quote = 0
+            substituted_in_quote = False
+        out.append(char)
+        i += 1
+    return "".join(out), bodies

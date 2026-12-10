@@ -214,15 +214,20 @@ export function Segmented<K extends string>({
   options,
   value,
   onChange,
+  counts = 'active',
+  style,
 }: {
   options: {key: K; label: string; count?: number; icon?: IconDefinition}[];
   value: K;
   onChange: (key: K) => void;
+  /** Which segments show their count: the selected one only, or every one. */
+  counts?: 'active' | 'all';
+  style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
   const styles = useStyles();
   return (
-    <View style={styles.segment}>
+    <View style={[styles.segment, style]}>
       {options.map(o => {
         const active = value === o.key;
         return (
@@ -235,7 +240,7 @@ export function Segmented<K extends string>({
             {o.icon && <Icon icon={o.icon} size={12} color={active ? t.t1 : t.t3} />}
             <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
               {o.label}
-              {active && o.count ? <Text style={styles.segmentCount}> {o.count}</Text> : null}
+              {(active || counts === 'all') && o.count ? <Text style={styles.segmentCount}> {o.count}</Text> : null}
             </Text>
           </Pressable>
         );

@@ -223,6 +223,31 @@ def upcoming_occurrences(task: dict, until: datetime, limit: int, now: datetime 
     return [a.timestamp() for a in found]
 
 
+def occurrences_between(task: dict, start: float, end: float, limit: int = 2000) -> list:
+    """The instants in ``[start, end)`` a cron or one-time schedule names, as
+    epoch seconds, whether or not the task is enabled. An interval schedule
+    counts from its last run, so its past slots are not known and it yields none.
+    """
+    schedule = task.get("schedule") if isinstance(task.get("schedule"), dict) else {}
+    kind = schedule.get("type")
+    zone = task_timezone(task)
+    found = []
+    if kind == "cron" and schedule.get("expression"):
+        at = datetime.fromtimestamp(start - 1) if zone is None else datetime.fromtimestamp(start - 1, UTC)
+        while len(found) < limit:
+            at = next_cron_occurrence(schedule["expression"], at, zone)
+            instant = at.timestamp()
+            if instant >= end:
+                break
+            if instant >= start:
+                found.append(instant)
+    elif kind == "once" and isinstance(schedule.get("run_at"), str):
+        instant = parse_scheduled_time(schedule["run_at"], zone).timestamp()
+        if start <= instant < end:
+            found.append(instant)
+    return found
+
+
 def display_local(value: str, zone=None) -> datetime:
     """Convert a persisted scheduling timestamp for display.
 

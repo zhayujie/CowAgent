@@ -512,6 +512,7 @@ class SkillService:
         os.makedirs(tmp_dir)
 
         try:
+            downloaded = 0
             for file_info in files:
                 url = file_info.get("url")
                 rel_path = file_info.get("path")
@@ -520,6 +521,11 @@ class SkillService:
                     continue
                 dest = self._safe_file_path(tmp_dir, rel_path)
                 self._download_file(url, dest)
+                downloaded += 1
+            # Every skipped entry would leave an empty temp dir; promoting it
+            # would erase the installed skill while dispatch still reports 200.
+            if not downloaded:
+                raise ValueError("skill url payload has no downloadable files")
             replace_directory(tmp_dir, skill_dir, move_source=True)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)

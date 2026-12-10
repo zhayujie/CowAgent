@@ -147,6 +147,8 @@ export interface FilePayload {
 export interface HistoryMessage {
   role: Role;
   content: string;
+  /** A user turn's text as the user wrote it, when `content` is what the Agent was given. */
+  display?: string;
   created_at: number;
   reasoning?: string;
   steps?: HistoryStep[];

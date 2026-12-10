@@ -18,12 +18,16 @@ from agent.plugin.manifest import Manifest
 # Lifecycle events a hook can attach to.
 MESSAGE_IN = "message.in"      # a user message reaches the kernel; may rewrite or answer it
 PROMPT_BUILD = "prompt.build"  # the system prompt is assembled; may add a short section
+TOOL_BEFORE = "tool.before"    # a tool is about to run; may refuse it, never allow more
 TOOL_AFTER = "tool.after"      # a tool returned; may rewrite the result the model reads
 REPLY_RENDER = "reply.render"  # a reply is about to go out on a channel; may rewrite it
 TURN_END = "turn.end"          # an agent run finished; observe only
+IDENTITY_RESOLVE = "identity.resolve"  # a channel sender's role is decided; may rewrite it
 
-EVENTS = frozenset({MESSAGE_IN, PROMPT_BUILD, TOOL_AFTER, REPLY_RENDER, TURN_END})
-MODIFY_EVENTS = frozenset({MESSAGE_IN, TOOL_AFTER, REPLY_RENDER})
+EVENTS = frozenset({MESSAGE_IN, PROMPT_BUILD, TOOL_BEFORE, TOOL_AFTER, REPLY_RENDER, TURN_END, IDENTITY_RESOLVE})
+MODIFY_EVENTS = frozenset({MESSAGE_IN, TOOL_BEFORE, TOOL_AFTER, REPLY_RENDER, IDENTITY_RESOLVE})
+# The permission a modify hook on each event needs; "hook.modify" for the rest.
+MODIFY_PERMISSION = {IDENTITY_RESOLVE: "identity"}
 
 
 class PluginError(Exception):
@@ -126,15 +130,16 @@ class PluginContext:
 
         Observe hooks run in the background and cannot change anything.
         Modify hooks run in line with a timeout and need ``hook.modify`` in
-        the manifest. ``channel`` limits ``message.in`` and ``reply.render``
-        to one channel type.
+        the manifest (``identity`` for ``identity.resolve``). ``channel``
+        limits ``message.in`` and ``reply.render`` to one channel type.
         """
         if event not in EVENTS:
             raise PluginError(f"unknown event {event!r}; known: {sorted(EVENTS)}")
         if modify and event not in MODIFY_EVENTS:
             raise PluginError(f"{event} cannot be modified")
-        if modify and "hook.modify" not in self.manifest.permissions:
-            raise PluginError(f"modify hook on {event} needs 'hook.modify' in permissions")
+        needed = MODIFY_PERMISSION.get(event, "hook.modify")
+        if modify and needed not in self.manifest.permissions:
+            raise PluginError(f"modify hook on {event} needs '{needed}' in permissions")
 
         def register(f):
             self.scope.hooks.append(Hook(self.id, event, f, modify, channel))

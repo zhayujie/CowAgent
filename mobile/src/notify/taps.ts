@@ -6,7 +6,8 @@ import {useAgentStore} from '../store/agentStore';
 import {useSessionStore} from '../store/sessionStore';
 
 /**
- * A tapped notification opens the chat it is about. The system hands the tap to the native side,
+ * A tapped notification opens the chat it is about, for `task:<id>` the background task, or for `approval:<id>` an approval
+ * no task asked for. The system hands the tap to the native side,
  * possibly before JS runs, and it is kept there until taken here on coming to the front.
  */
 
@@ -24,6 +25,20 @@ function openWanted() {
   }
   const sessionId = wanted;
   wanted = null;
+  const task = /^task:(\d+)$/.exec(sessionId);
+  if (task) {
+    const taskId = Number(task[1]);
+    const top = navigationRef.getCurrentRoute();
+    if (top?.name !== 'BoardTask' || (top.params as {taskId?: number} | undefined)?.taskId !== taskId) {
+      navigationRef.dispatch(StackActions.push('BoardTask', {taskId}));
+    }
+    return;
+  }
+  const approval = /^approval:(\d+)$/.exec(sessionId);
+  if (approval) {
+    navigationRef.dispatch(StackActions.push('Approval', {approvalId: Number(approval[1])}));
+    return;
+  }
   const agentId = useSessionStore.getState().sessions.find(s => s.session_id === sessionId)?.agent?.id;
   if (agentId) {
     useAgentStore.getState().select(agentId);

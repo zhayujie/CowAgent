@@ -113,7 +113,6 @@ let historyLoading = false;
 
 const chatInput = document.getElementById('chat-input');
 const sendBtn = document.getElementById('send-btn');
-const steerBtn = document.getElementById('steer-btn');
 const messagesDiv = document.getElementById('chat-messages');
 const fileInput = document.getElementById('file-input');
 const folderInput = document.getElementById('folder-input');
@@ -671,89 +670,58 @@ const inputHistory = [];
 let historyIdx = -1;
 let historySavedDraft = '';
 
-// While an SSE stream is in flight, the send button morphs into a cancel
-// button. Only one in-flight request is supported at a time.
+// While an SSE stream is in flight, the send button stops the reply when the
+// composer is empty and queues the message when it has content. Only one
+// in-flight request is supported at a time.
 let activeRequestId = null;
 let sendBtnMode = 'send'; // 'send' | 'cancel'
+let cancelRequested = false;
+
+function _composerHasContent() {
+    const hasQuote = typeof getComposerQuote === 'function' && !!getComposerQuote();
+    return !!(chatInput && chatInput.value.trim()) || hasQuote || pendingAttachments.length > 0;
+}
+
+function _setSendBtnIcon(icon) {
+    if (sendBtn.dataset.icon === icon) return;
+    sendBtn.dataset.icon = icon;
+    sendBtn.innerHTML = `<i class="fas ${icon} text-sm"></i>`;
+}
+
+function renderRunningSendBtn() {
+    if (sendBtnMode !== 'cancel') return;
+    const queueing = _composerHasContent();
+    sendBtn.classList.toggle('send-btn-cancel', !queueing);
+    if (queueing) {
+        sendBtn.disabled = uploadingCount > 0;
+        _setBtnTooltip(sendBtn, t('queue_add'));
+        _setSendBtnIcon('fa-paper-plane');
+    } else {
+        sendBtn.disabled = cancelRequested;
+        _setBtnTooltip(sendBtn, t(cancelRequested ? 'tip_cancelled' : 'tip_cancel'));
+        _setSendBtnIcon('fa-stop');
+    }
+}
 
 function setSendBtnCancelMode(requestId) {
     activeRequestId = requestId;
     sendBtnMode = 'cancel';
-    sendBtn.disabled = false;
-    sendBtn.classList.add('send-btn-cancel');
-    _setBtnTooltip(sendBtn, t('tip_cancel'));
-    sendBtn.innerHTML = '<i class="fas fa-stop text-sm"></i>';
-    updateSteerBtnState();
+    cancelRequested = false;
+    renderRunningSendBtn();
 }
 
 function resetSendBtnSendMode() {
     activeRequestId = null;
     sendBtnMode = 'send';
+    cancelRequested = false;
     sendBtn.classList.remove('send-btn-cancel');
     _setBtnTooltip(sendBtn, '');
-    sendBtn.innerHTML = '<i class="fas fa-paper-plane text-sm"></i>';
-    steerBtn.classList.add('hidden');
-    steerBtn.classList.remove('flex');
-    steerBtn.disabled = true;
+    _setSendBtnIcon('fa-paper-plane');
     updateSendBtnState();
     // A turn just finished — refresh the mini pie (and the card if it's open)
     // so the context indicator tracks the latest usage in real time.
     if (typeof _ctxRefresh === 'function') { try { _ctxRefresh({}); } catch (_) {} }
 }
-
-function updateSteerBtnState() {
-    // Show the steer button only while a task is running AND the user has typed
-    // something to steer with — a blank composer keeps it hidden so the toolbar
-    // stays clean until there's actually guidance to send.
-    const running = sendBtnMode === 'cancel' && !!activeRequestId;
-    const hasText = !!(chatInput && chatInput.value.trim());
-    const active = running && hasText;
-    steerBtn.classList.toggle('hidden', !active);
-    steerBtn.classList.toggle('flex', active);
-    steerBtn.disabled = !active || uploadingCount > 0;
-}
-
-function steerActiveTask() {
-    const instruction = chatInput.value.trim();
-    if (!instruction || sendBtnMode !== 'cancel' || !activeRequestId) return;
-
-    inputHistory.push(instruction);
-    historyIdx = -1;
-    historySavedDraft = '';
-    addUserMessage(`↪ ${instruction}`, new Date());
-
-    chatInput.value = '';
-    resetComposerHeight();
-    saveComposerDraft();
-    updateSteerBtnState();
-
-    fetch('/message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            session_id: sessionId,
-            message: instruction,
-            steer: true,
-            stream: false,
-            lang: currentLang,
-        }),
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.status === 'success' && data.inline_reply) {
-            addBotMessage(data.inline_reply, new Date());
-        } else {
-            addBotMessage(t('error_send'), new Date());
-        }
-    })
-    .catch(err => {
-        console.warn('[steer] request failed', err);
-        addBotMessage(t('error_send'), new Date());
-    })
-    .finally(updateSteerBtnState);
-}
-
-steerBtn.addEventListener('click', steerActiveTask);
 
 function requestCancel() {
     const reqId = activeRequestId;
@@ -767,14 +735,15 @@ function requestCancel() {
     });
     // Optimistic UI lock so the click visibly registers before the SSE
     // "cancelled" event arrives.
-    sendBtn.disabled = true;
-    _setBtnTooltip(sendBtn, t('tip_cancelled'));
+    cancelRequested = true;
+    renderRunningSendBtn();
 }
 
-// Button click is the only path to Cancel. Pressing Enter still calls
-// sendMessage() so users can submit "/cancel" as a regular slash command.
+// Button click on an empty composer is the only path to Cancel. Pressing Enter
+// still calls sendMessage() so users can submit "/cancel" as a regular slash
+// command; with content, the click queues it the same way.
 sendBtn.addEventListener('click', () => {
-    if (sendBtnMode === 'cancel') {
+    if (sendBtnMode === 'cancel' && !_composerHasContent()) {
         requestCancel();
     } else {
         sendMessage();
@@ -790,12 +759,12 @@ function updateSendBtnState() {
             resetSendBtnSendMode();
         } else {
             // Don't downgrade a genuinely active Cancel button on input edits.
-            updateSteerBtnState();
+            renderRunningSendBtn();
             return;
         }
     }
-    sendBtn.disabled = uploadingCount > 0 || (!chatInput.value.trim() && pendingAttachments.length === 0);
-    updateSteerBtnState();
+    const hasQuote = typeof getComposerQuote === 'function' && !!getComposerQuote();
+    sendBtn.disabled = uploadingCount > 0 || (!chatInput.value.trim() && !hasQuote && pendingAttachments.length === 0);
 }
 
 function renderAttachmentPreview() {

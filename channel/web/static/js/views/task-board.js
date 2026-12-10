@@ -3,13 +3,14 @@
    list. These are classic scripts sharing one global scope; see
    channel/web/README.md before changing the load order. */
 
-// Whether background tasks are on. Cached so a reload can draw the board tab
-// before the first summary arrives; approvals.js keeps it current.
-var taskFeatureEnabled = localStorage.getItem('cow_task_enabled') === '1';
+// Whether the instance has the board; one too old for it answers 404. Cached
+// so a reload can draw the board tab before the first summary arrives;
+// approvals.js keeps it current.
+var taskFeatureEnabled = localStorage.getItem('cow_task_enabled') !== '0';
 
 const BOARD_LANES = [
     { key: 'queued',  statuses: ['queued'],              label: 'board_lane_queued',  dot: 'dot-queued' },
-    { key: 'running', statuses: ['running'],             label: 'board_lane_running', dot: 'dot-running' },
+    { key: 'running', statuses: ['running', 'stopping'], label: 'board_lane_running', dot: 'dot-running' },
     { key: 'waiting', statuses: ['waiting'],             label: 'board_lane_waiting', dot: 'dot-waiting' },
     { key: 'done',    statuses: ['done'],                label: 'board_lane_done',    dot: 'dot-done',   days: 7 },
     { key: 'failed',  statuses: ['failed', 'cancelled'], label: 'board_lane_failed',  dot: 'dot-failed', days: 30 },
@@ -27,6 +28,7 @@ let boardCounts = {};
 let boardApprovals = [];
 let boardSettings = null;
 let boardLoading = false;
+let boardLoaded = false;
 let boardRefreshTimer = null;
 
 function setTaskFeatureEnabled(enabled) {
@@ -34,8 +36,7 @@ function setTaskFeatureEnabled(enabled) {
     const changed = enabled !== taskFeatureEnabled;
     taskFeatureEnabled = enabled;
     try {
-        if (enabled) localStorage.setItem('cow_task_enabled', '1');
-        else localStorage.removeItem('cow_task_enabled');
+        localStorage.setItem('cow_task_enabled', enabled ? '1' : '0');
     } catch (_) { /* private mode */ }
     const tab = document.getElementById('tasks-tab-board');
     if (tab) tab.classList.toggle('hidden', !enabled);
@@ -45,10 +46,11 @@ function setTaskFeatureEnabled(enabled) {
     if (!changed || typeof currentView === 'undefined' || currentView !== 'tasks') return;
     if (!enabled && tasksActiveTab === 'board') switchTasksTab('tasks');
     // Landed before we knew the board exists: on /scheduler/board, or on the
-    // view itself with no tab named, the board is where it should have opened.
+    // view itself with no tab named and the board picked last (or nothing
+    // picked yet), the board is where it should have opened.
     if (enabled && tasksActiveTab !== 'board') {
         const named = typeof _routeParse === 'function' ? _routeParse(location.pathname).tab : '';
-        if (!named || named === 'board') switchTasksTab('board');
+        if ((named || rememberedTasksTab() || 'board') === 'board') switchTasksTab('board');
     }
 }
 
@@ -81,7 +83,9 @@ function relabelTasksView(enabled) {
 // ---- Data -----------------------------------------------------------------
 
 function boardFetchJSON(url, options) {
-    return fetch(url, options).then(r => r.json()).then(data => {
+    return fetch(url, options).then(r => r.json().catch(() => {
+        throw new Error(`HTTP ${r.status}`);
+    })).then(data => {
         if (!data || data.status !== 'success') throw new Error((data && data.message) || 'request failed');
         return data;
     });
@@ -90,12 +94,20 @@ function boardFetchJSON(url, options) {
 function loadTaskBoard() {
     if (!taskFeatureEnabled || boardLoading) return;
     boardLoading = true;
-    const rosterReady = agentCatalog.length ? Promise.resolve() : loadAgentCatalog();
-    rosterReady.then(() => Promise.all([
+    const lanes = document.getElementById('board-lanes');
+    if (lanes && !boardLoaded) {
+        lanes.classList.add('is-loading');
+        lanes.innerHTML = `<div class="board-loading"><i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_loading'))}</div>`;
+    }
+    Promise.all([
         boardFetchJSON('/api/tasks?agent_id=&limit=300'),
         boardFetchJSON('/api/approvals?status=pending&agent_id='),
         boardSettings ? Promise.resolve({ settings: boardSettings }) : boardFetchJSON('/api/tasks/settings?agent_id=').catch(() => ({ settings: null })),
-    ])).then(([taskData, apprData, settingsData]) => {
+        // Cards fall back to the default face without the roster.
+        agentCatalog.length ? Promise.resolve() : loadAgentCatalog().catch(() => {}),
+    ]).then(([taskData, apprData, settingsData]) => {
+        boardLoaded = true;
+        if (lanes) lanes.classList.remove('is-loading');
         boardTasks = taskData.tasks || [];
         boardCounts = taskData.counts || {};
         boardApprovals = apprData.approvals || [];
@@ -104,9 +116,8 @@ function loadTaskBoard() {
         renderTaskBoard();
         if (typeof renderApprovalInbox === 'function') renderApprovalInbox(boardApprovals);
     }).catch(() => {
-        const lanes = document.getElementById('board-lanes');
-        if (lanes && !lanes.children.length) {
-            lanes.innerHTML = `<div class="board-lane-empty">${escapeHtml(t('board_load_failed'))}</div>`;
+        if (lanes && !boardLoaded) {
+            lanes.innerHTML = `<div class="board-loading">${escapeHtml(t('board_load_failed'))}</div>`;
         }
     }).finally(() => {
         boardLoading = false;
@@ -118,7 +129,7 @@ function loadTaskBoard() {
 function scheduleBoardRefresh() {
     clearTimeout(boardRefreshTimer);
     if (typeof currentView === 'undefined' || currentView !== 'tasks' || tasksActiveTab !== 'board') return;
-    const busy = boardTasks.some(task => task.status === 'running' || task.status === 'queued');
+    const busy = boardTasks.some(task => ['running', 'queued', 'stopping'].includes(task.status));
     boardRefreshTimer = setTimeout(() => {
         if (currentView === 'tasks' && tasksActiveTab === 'board' && !document.hidden) loadTaskBoard();
         else scheduleBoardRefresh();
@@ -149,6 +160,7 @@ const BOARD_SOURCES = {
     manual:   ['fa-hand-pointer', 'board_source_manual'],
     chat:     ['fa-comment-dots', 'board_source_chat'],
     schedule: ['fa-clock', 'board_source_schedule'],
+    task:     ['fa-sitemap', 'board_source_task'],
 };
 
 function boardSourceChip(task) {
@@ -176,6 +188,7 @@ function renderTaskBoard() {
     boardApprovals.forEach(appr => {
         if (appr.task_id) (approvalsByTask[appr.task_id] = approvalsByTask[appr.task_id] || []).push(appr);
     });
+    const conflicts = boardApprovals.filter(isBoardConflict);
 
     lanesEl.innerHTML = '';
     BOARD_LANES.forEach(lane => {
@@ -186,7 +199,8 @@ function renderTaskBoard() {
             const since = Date.now() / 1000 - lane.days * 86400;
             items = items.filter(task => (task.finished_at || task.updated_at) >= since);
         }
-        const total = items.length;
+        const extra = lane.key === 'waiting' ? conflicts : [];
+        const total = items.length + extra.length;
         const shown = finished ? items.slice(0, BOARD_FINISHED_LIMIT) : items;
         const allTime = finished ? lane.statuses.reduce((n, st) => n + (boardCounts[st] || 0), 0) : 0;
 
@@ -200,6 +214,7 @@ function renderTaskBoard() {
             </header>
             <div class="board-lane-body"></div>`;
         const body = laneEl.querySelector('.board-lane-body');
+        extra.forEach(appr => body.appendChild(renderBoardConflictCard(appr)));
         shown.forEach(task => body.appendChild(renderBoardCard(task, approvalsByTask[task.id] || [])));
         if (!total) {
             body.innerHTML = `<div class="board-lane-empty">${escapeHtml(t('board_lane_empty_' + lane.key))}</div>`;
@@ -252,7 +267,7 @@ function boardCardSub(task) {
 function renderBoardCard(task, approvals) {
     const card = document.createElement('article');
     const status = task.status;
-    const active = status === 'queued' || status === 'running' || status === 'waiting';
+    const active = ['queued', 'running', 'waiting', 'stopping'].includes(status);
     card.className = 'board-card'
         + (status === 'running' ? ' is-running' : '')
         + (status === 'cancelled' ? ' is-muted' : '');
@@ -262,7 +277,11 @@ function renderBoardCard(task, approvals) {
     const sub = boardCardSub(task);
 
     let callout = '';
-    if (status === 'waiting') {
+    if (status === 'stopping') {
+        callout = `<div class="board-card-callout is-stopping"><i class="fas fa-spinner fa-spin"></i><span>${escapeHtml(t('board_status_stopping'))}</span></div>`;
+    } else if (status === 'waiting' && !(task.awaiting_approval ?? approvals.length)) {
+        callout = `<div class="board-card-callout is-wait"><i class="fas fa-hand"></i><span>${escapeHtml(t('board_status_stopped'))}</span></div>`;
+    } else if (status === 'waiting') {
         const what = approvals.map(a => a.label).filter(Boolean).join('、');
         const label = t('board_wait_approval') + (what ? ` · ${what}` : '');
         callout = `<div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${escapeHtml(label)}</span></div>`;
@@ -281,7 +300,7 @@ function renderBoardCard(task, approvals) {
     }
 
     card.innerHTML = `
-        <button class="board-card-action" title="${escapeHtml(t(active ? 'board_cancel_task' : 'board_delete'))}">
+        <button class="board-card-action${status === 'stopping' ? ' hidden' : ''}" title="${escapeHtml(t(active ? 'board_cancel_task' : 'board_delete'))}">
             <i class="fas ${active ? 'fa-xmark' : 'fa-trash-can'}"></i>
         </button>
         <div class="board-card-head">${marker}<div class="board-card-title">${escapeHtml(task.title || '')}</div></div>
@@ -293,6 +312,27 @@ function renderBoardCard(task, approvals) {
         boardTaskAction(active ? 'cancel' : 'delete', task);
     });
     card.addEventListener('click', () => openBoardDetail(task.id));
+    return card;
+}
+
+// A sync conflict belongs to no task, yet waits on the user like one.
+function isBoardConflict(appr) {
+    return appr.kind === 'asset_conflict' && !appr.task_id;
+}
+
+function renderBoardConflictCard(appr) {
+    const card = document.createElement('article');
+    card.className = 'board-card';
+    const path = (appr.payload && appr.payload.path) || appr.label || '';
+    const summary = (appr.summary || '').replace(/`/g, '');
+    const label = t('assets_conflict_title') + (summary ? ` · ${summary}` : '');
+    card.innerHTML = `
+        <div class="board-card-head"><span class="board-card-dot dot-waiting"></span><div class="board-card-title">${escapeHtml(path)}</div></div>
+        <div class="board-card-sub"><i class="fas fa-rotate"></i><span>${escapeHtml(t('sync_title'))}</span><span class="sep">·</span><span>${escapeHtml(boardRelTime(appr.created_at))}</span></div>
+        <div class="board-card-callout is-wait"><i class="fas fa-code-compare"></i><span>${escapeHtml(label)}</span></div>`;
+    card.addEventListener('click', () => {
+        if (typeof openAssetsConflict === 'function') openAssetsConflict(appr);
+    });
     return card;
 }
 
@@ -367,7 +407,7 @@ function renderBoardHistoryList() {
     }
     list.innerHTML = '';
     boardHistory.items.forEach(task => {
-        const active = ['queued', 'running', 'waiting'].includes(task.status);
+        const active = ['queued', 'running', 'waiting', 'stopping'].includes(task.status);
         const when = active ? (task.started_at || task.created_at) : (task.finished_at || task.updated_at);
         const took = !active && task.started_at ? boardDuration(task.started_at, task.finished_at || task.updated_at) : '';
         const row = document.createElement('div');
@@ -467,6 +507,30 @@ function initBoardCreateFields() {
         const chats = [].concat(...cache.bots.map(b => b.chats));
         mount(chats.find(c => boardTargetKey(c) === remembered) || null);
     }).catch(() => mount(null));
+    mountBoardModelPicker(document.getElementById('board-task-model'));
+}
+
+// Empty runs the task on its Agent's own model; otherwise "<provider>\n<model>".
+// A picked model the catalog no longer lists stays shown.
+function mountBoardModelPicker(el, value = '') {
+    if (!el) return;
+    const fallback = [{ value: '', label: t('board_model_agent'), hint: '' }];
+    const paint = (options, picked) => {
+        if (picked && !options.some(o => o.value === picked)) {
+            options = options.concat([{ value: picked, label: picked.split('\n')[1] || picked, hint: '' }]);
+        }
+        initDropdown(el, options, picked, () => {});
+    };
+    paint(fallback, value);
+    boardFetchJSON('/api/tasks/models').then(data => {
+        const options = fallback.slice();
+        (data.providers || []).forEach(p => (p.models || []).forEach(m => options.push({
+            value: `${p.id}\n${m}`,
+            label: (p.labels && p.labels[m]) || m,
+            hint: localizedLabel(p.label),
+        })));
+        paint(options, getDropdownValue(el) || value);
+    }).catch(() => {});
 }
 
 function boardDropdownHtml(cls) {
@@ -640,6 +704,7 @@ function submitBoardTask() {
     const btn = document.getElementById('board-task-submit');
     btn.disabled = true;
     const agentId = getDropdownValue(document.getElementById('board-task-agent')) || activeAgentId || defaultAgentId || '';
+    const [provider, model] = (getDropdownValue(document.getElementById('board-task-model')) || '').split('\n');
     boardFetchJSON('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -649,11 +714,66 @@ function submitBoardTask() {
             target: boardCreateTarget ? boardCreateTarget.target() : null,
             checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value() : [],
             agent_id: agentId,
+            model: model || '',
+            provider: model ? provider : '',
         }),
     }).then(() => {
         const target = boardCreateTarget ? boardCreateTarget.target() : null;
         try { localStorage.setItem(BOARD_TARGET_STORE, boardTargetKey(target)); } catch (_) { /* private mode */ }
         closeBoardModal('board-task-modal-overlay');
+        loadTaskBoard();
+    }).catch(err => {
+        status.textContent = err.message || t('board_action_failed');
+    }).finally(() => { btn.disabled = false; });
+}
+
+// ---- Settings ---------------------------------------------------------------
+
+function openBoardSettingsModal() {
+    const overlay = boardModal('board-settings-modal-overlay');
+    if (!overlay) return;
+    const status = document.getElementById('board-settings-status');
+    status.textContent = '';
+    const chatCreate = document.getElementById('board-setting-chat-create');
+    const concurrency = document.getElementById('board-setting-concurrency');
+    const fill = (settings) => {
+        chatCreate.checked = settings.chat_create !== false;
+        concurrency.value = settings.max_concurrency || 5;
+    };
+    const shown = () => `${chatCreate.checked}|${concurrency.value}`;
+    if (boardSettings) fill(boardSettings);
+    const before = shown();
+    overlay.classList.remove('hidden');
+    // The file may have changed since the board loaded; take the fresh values
+    // unless the user has already started editing.
+    boardFetchJSON('/api/tasks/settings?agent_id=').then(data => {
+        boardSettings = data.settings;
+        if (shown() === before) fill(boardSettings);
+    }).catch(() => {});
+}
+
+function saveBoardSettings() {
+    const status = document.getElementById('board-settings-status');
+    const btn = document.getElementById('board-settings-save');
+    const raw = document.getElementById('board-setting-concurrency').value.trim();
+    const concurrency = Number(raw);
+    if (!/^\d+$/.test(raw) || concurrency < 1 || concurrency > 99) {
+        status.textContent = t('board_setting_concurrency_invalid');
+        return;
+    }
+    status.textContent = '';
+    btn.disabled = true;
+    boardFetchJSON('/api/tasks/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            chat_create: document.getElementById('board-setting-chat-create').checked,
+            max_concurrency: concurrency,
+        }),
+    }).then(data => {
+        boardSettings = data.settings;
+        closeBoardModal('board-settings-modal-overlay');
+        renderBoardSummary();
         loadTaskBoard();
     }).catch(err => {
         status.textContent = err.message || t('board_action_failed');
@@ -666,6 +786,7 @@ function boardTaskAction(action, target) {
     const run = () => boardFetchJSON(`/api/tasks/${task.id}/${action}`, { method: 'POST' })
         .then(() => {
             const showing = boardDetailShowing(task.id);
+            if (showing && action === 'cancel') haltBoardDetailStream();
             if (showing && action === 'delete') navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
             else if (showing) refreshBoardDetail(task.id);
             loadTaskBoard();
@@ -684,7 +805,8 @@ function boardTaskAction(action, target) {
 // ---- Wiring ------------------------------------------------------------------------
 
 (function wireTaskBoard() {
-    ['board-task-modal-overlay', 'board-history-modal-overlay', 'approval-decide-modal-overlay'].forEach(id => {
+    ['board-task-modal-overlay', 'board-history-modal-overlay', 'board-settings-modal-overlay',
+        'approval-decide-modal-overlay'].forEach(id => {
         const overlay = document.getElementById(id);
         if (!overlay) return;
         overlay.querySelectorAll('.board-modal-close').forEach(btn => btn.addEventListener('click', () => closeBoardModal(id)));
@@ -692,6 +814,8 @@ function boardTaskAction(action, target) {
     });
     const submit = document.getElementById('board-task-submit');
     if (submit) submit.addEventListener('click', submitBoardTask);
+    const saveSettings = document.getElementById('board-settings-save');
+    if (saveSettings) saveSettings.addEventListener('click', saveBoardSettings);
     const prompt = document.getElementById('board-task-prompt');
     if (prompt) prompt.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submitBoardTask();

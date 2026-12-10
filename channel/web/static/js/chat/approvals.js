@@ -1,11 +1,15 @@
-/* Approvals: the header bell and its inbox, the reject dialog, and the
-   light poll that keeps them (and the task board) current. These are classic scripts sharing
+/* Approvals and unread task results: the header bell and its inbox, the reject
+   dialog, and the light poll that keeps them (and the task board) current. These are classic scripts sharing
    one global scope; see channel/web/README.md before changing the load order. */
 
 const APPROVAL_POLL_MS = 10000;
 
 let approvalPending = [];
 let approvalPendingCount = -1;
+// Finished tasks the user has not opened yet, newest first.
+let inboxResults = [];
+let inboxUnreadCount = -1;
+let inboxBadgeCount = 0;
 let approvalSince = 0;
 let approvalPollTimer = null;
 let approvalDecideCtx = null;
@@ -23,25 +27,76 @@ function renderApprovalBlock(appr, opts) {
     const summary = appr.summary
         ? `<div class="approval-block-details msg-content${opts.compact ? ' is-compact' : ''}">${renderMarkdown(appr.summary)}</div>`
         : '';
+    const toggle = appr.summary
+        ? `<button type="button" class="approval-block-more hidden"><span>${escapeHtml(t('approval_more'))}</span><i class="fas fa-chevron-down"></i></button>`
+        : '';
+    // Options the Agent offers stand in for the plain approve; reject stays.
+    const options = Array.isArray(appr.options) ? appr.options : [];
+    const approveButtons = options.length
+        ? options.map((label, i) => `<button class="board-btn ${i === 0 ? 'board-btn-primary' : 'board-btn-ghost'}" data-act="approve" data-choice="${i}">${i === 0 ? '<i class="fas fa-check"></i>' : ''}${escapeHtml(label)}</button>`).join('')
+        : `<button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>`;
+    // A sync conflict is decided from its diff, which the card has no room for.
+    const viewDiff = appr.kind === 'asset_conflict' && typeof openAssetsConflict === 'function'
+        ? `<button class="board-btn board-btn-ghost" data-view="diff"><i class="fas fa-code-compare"></i>${escapeHtml(t('assets_conflict_view'))}</button>`
+        : '';
+    const hint = appr.note_hint || t('approval_note_placeholder');
     el.innerHTML = `
         <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
         ${summary}
-        <div class="approval-actions">
-            <button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>
-            <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
+        <textarea class="approval-note" rows="1" placeholder="${escapeHtml(hint)}"></textarea>
+        <div class="approval-block-foot">
+            <div class="approval-actions">
+                ${viewDiff}${approveButtons}
+                <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
+            </div>
+            ${toggle}
         </div>`;
+    const noteBox = el.querySelector('.approval-note');
+    noteBox.addEventListener('click', (e) => e.stopPropagation());
+    noteBox.addEventListener('input', () => {
+        noteBox.style.height = 'auto';
+        noteBox.style.height = `${Math.min(noteBox.scrollHeight, 160)}px`;
+    });
     el.querySelectorAll('[data-act]').forEach(btn => btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (btn.dataset.act === 'reject') openApprovalDecide(appr, el);
-        else quickApprove(appr, el);
+        const note = noteBox.value.trim();
+        if (btn.dataset.act === 'approve') decideInline(appr, el, 'approve', note, btn.dataset.choice);
+        else if (note) decideInline(appr, el, 'reject', note);
+        else openApprovalDecide(appr, el);
     }));
+    const view = el.querySelector('[data-view="diff"]');
+    if (view) view.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeApprovalInbox();
+        openAssetsConflict(appr);
+    });
+    const details = el.querySelector('.approval-block-details');
+    const more = el.querySelector('.approval-block-more');
+    if (details && more) {
+        more.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const open = details.classList.toggle('is-open');
+            more.classList.toggle('is-open', open);
+            more.querySelector('span').textContent = t(open ? 'approval_less' : 'approval_more');
+        });
+        // Measurable only once the block is on the page and showing (the
+        // inbox may build it while closed), so check whenever its size settles.
+        const fit = () => {
+            if (details.classList.contains('is-open')) return;
+            more.classList.toggle('hidden', details.scrollHeight <= details.clientHeight + 4);
+        };
+        if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(details);
+        else requestAnimationFrame(fit);
+    }
     return el;
 }
 
-function settleApprovalBlocks(approvalId, status) {
+function settleApprovalBlocks(approvalId, status, choice) {
     document.querySelectorAll(`.approval-block[data-approval-id="${approvalId}"]`).forEach(el => {
         if (el.dataset.pending !== '1') return;
         el.dataset.pending = '0';
+        const noteBox = el.querySelector('.approval-note');
+        if (noteBox) noteBox.remove();
         const actions = el.querySelector('.approval-actions');
         if (!actions) return;
         const map = {
@@ -51,7 +106,8 @@ function settleApprovalBlocks(approvalId, status) {
             handled:  ['is-expired', 'fa-circle-check', 'approval_state_handled'],
         };
         const [cls, icon, key] = map[status] || map.handled;
-        actions.innerHTML = `<span class="approval-state ${cls}"><i class="fas ${icon}"></i>${escapeHtml(t(key))}</span>`;
+        const picked = choice ? ` · ${choice}` : '';
+        actions.innerHTML = `<span class="approval-state ${cls}"><i class="fas ${icon}"></i>${escapeHtml(t(key) + picked)}</span>`;
     });
 }
 
@@ -75,7 +131,7 @@ function postApprovalDecision(appr, payload) {
         body: JSON.stringify(payload),
     }).then(r => r.json()).then(data => {
         if (!data || data.status !== 'success') throw new Error((data && data.message) || t('board_action_failed'));
-        settleApprovalBlocks(appr.id, data.approval && data.approval.status);
+        settleApprovalBlocks(appr.id, data.approval && data.approval.status, data.approval && data.approval.choice);
         refreshApprovals();
         if (typeof currentView !== 'undefined' && currentView === 'tasks' && tasksActiveTab === 'board') loadTaskBoard();
         if (typeof boardDetailShowing === 'function' && boardDetailShowing(appr.task_id)) refreshBoardDetail(appr.task_id);
@@ -84,9 +140,16 @@ function postApprovalDecision(appr, payload) {
 }
 
 function quickApprove(appr, el) {
+    decideInline(appr, el, 'approve', '');
+}
+
+// Approve, or reject with a note already written in the card.
+function decideInline(appr, el, decision, note, choice) {
     const buttons = el ? el.querySelectorAll('.approval-actions button') : [];
     buttons.forEach(b => { b.disabled = true; });
-    postApprovalDecision(appr, { decision: 'approve' })
+    const payload = note ? { decision, note } : { decision };
+    if (choice !== undefined && choice !== '') payload.choice = Number(choice);
+    postApprovalDecision(appr, payload)
         .catch(err => {
             buttons.forEach(b => { b.disabled = false; });
             setApprovalBlockError(el, err.message);
@@ -137,11 +200,13 @@ function renderApprovalInbox(list) {
 
     const listEl = document.getElementById('approval-inbox-list');
     if (!listEl) return;
-    if (!approvalPending.length) {
+    if (!approvalPending.length && !inboxResults.length) {
         listEl.innerHTML = `<div class="approval-inbox-empty"><i class="fas fa-circle-check"></i>${escapeHtml(t('inbox_empty'))}</div>`;
         return;
     }
     listEl.innerHTML = '';
+    // Headings only matter once both kinds are there.
+    if (approvalPending.length && inboxResults.length) listEl.appendChild(inboxSectionHead('inbox_approvals'));
     approvalPending.forEach(appr => {
         const item = document.createElement('div');
         item.className = 'inbox-item';
@@ -156,35 +221,107 @@ function renderApprovalInbox(list) {
         }
         listEl.appendChild(item);
     });
+    if (inboxResults.length) {
+        const head = inboxSectionHead('inbox_results');
+        const readAll = document.createElement('button');
+        readAll.type = 'button';
+        readAll.className = 'approval-inbox-link';
+        readAll.textContent = t('inbox_mark_all_read');
+        readAll.addEventListener('click', (e) => { e.stopPropagation(); markAllResultsRead(); });
+        head.appendChild(readAll);
+        listEl.appendChild(head);
+        inboxResults.forEach(res => listEl.appendChild(inboxResultEl(res)));
+    }
 }
 
+function inboxSectionHead(key) {
+    const el = document.createElement('div');
+    el.className = 'inbox-section-head';
+    el.innerHTML = `<span>${escapeHtml(t(key))}</span>`;
+    return el;
+}
+
+function inboxResultEl(res) {
+    const failed = res.status === 'failed';
+    const el = document.createElement('div');
+    el.className = 'inbox-result' + (failed ? ' is-failed' : '');
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
+    el.innerHTML = `
+        <i class="fas ${failed ? 'fa-circle-xmark' : 'fa-circle-check'} inbox-result-icon"></i>
+        <div class="inbox-result-body">
+            <div class="inbox-result-top">
+                <span class="inbox-result-title">#${res.id} ${escapeHtml(res.title || '')}</span>
+                <span class="inbox-result-time">${escapeHtml(boardRelTime(res.finished_at))}</span>
+            </div>
+            ${res.preview ? `<div class="inbox-result-preview">${escapeHtml(res.preview)}</div>` : ''}
+        </div>`;
+    const open = () => { closeApprovalInbox(); openBoardDetail(res.id); };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    return el;
+}
+
+// The bell counts both what waits on the user and what finished unseen; the
+// board tab counts approvals only.
 function setApprovalCount(count) {
+    approvalPendingCount = count;
+    if (typeof updateBoardTabBadge === 'function') updateBoardTabBadge(count);
+    updateInboxBadge();
+}
+
+function updateInboxBadge() {
+    const total = Math.max(approvalPendingCount, 0) + Math.max(inboxUnreadCount, 0);
     const badge = document.getElementById('approval-bell-badge');
     const btn = document.getElementById('approval-bell-btn');
     if (badge) {
-        badge.textContent = count > 99 ? '99+' : String(count);
-        badge.classList.toggle('hidden', !count);
+        badge.textContent = total > 99 ? '99+' : String(total);
+        badge.classList.toggle('hidden', !total);
     }
     if (btn) {
         // Re-trigger the nudge only when something new arrives.
-        if (count > Math.max(approvalPendingCount, 0)) {
+        if (total > inboxBadgeCount) {
             btn.classList.remove('has-pending');
             void btn.offsetWidth;
             btn.classList.add('has-pending');
-        } else if (!count) {
+        } else if (!total) {
             btn.classList.remove('has-pending');
         }
     }
-    approvalPendingCount = count;
-    if (typeof updateBoardTabBadge === 'function') updateBoardTabBadge(count);
+    inboxBadgeCount = total;
 }
 
 function refreshApprovals() {
-    return fetch('/api/approvals?status=pending&agent_id=')
-        .then(r => r.json())
-        .then(data => {
-            if (data && data.status === 'success') renderApprovalInbox(data.approvals || []);
-        })
+    const read = (url) => fetch(url).then(r => r.json()).catch(() => null);
+    return Promise.all([read('/api/approvals?status=pending&agent_id='), read('/api/tasks/inbox?agent_id=')])
+        .then(([approvals, inbox]) => {
+            if (inbox && inbox.status === 'success') {
+                inboxResults = inbox.results || [];
+                inboxUnreadCount = inbox.unread || 0;
+            }
+            if (approvals && approvals.status === 'success') renderApprovalInbox(approvals.approvals || []);
+            else if (inbox && inbox.status === 'success') renderApprovalInbox(approvalPending);
+        });
+}
+
+// Opening a finished task reads its result. Only while the page is in view:
+// a detail left open in a background tab has not been seen.
+const taskReadMarked = new Set();
+function markTaskResultRead(task) {
+    if (!task || document.hidden) return;
+    if (task.status !== 'done' && task.status !== 'failed') return;
+    if ((task.read_at || 0) >= (task.finished_at || 0)) return;
+    const key = `${task.id}:${task.finished_at}`;
+    if (taskReadMarked.has(key)) return;
+    taskReadMarked.add(key);
+    fetch(`/api/tasks/${task.id}/read`, { method: 'POST' })
+        .then(() => refreshApprovals())
+        .catch(() => taskReadMarked.delete(key));
+}
+
+function markAllResultsRead() {
+    fetch('/api/tasks/inbox', { method: 'POST' })
+        .then(() => refreshApprovals())
         .catch(() => {});
 }
 
@@ -258,7 +395,8 @@ function pollTaskSummary() {
             }
             const events = data.events || [];
             events.forEach(notifyTaskEvent);
-            if (events.length || data.pending_approvals !== approvalPendingCount) {
+            if (events.length || data.pending_approvals !== approvalPendingCount
+                    || data.unread_results !== inboxUnreadCount) {
                 refreshApprovals();
                 if (currentView === 'tasks' && tasksActiveTab === 'board') loadTaskBoard();
             }
@@ -282,6 +420,8 @@ function pollTaskSummary() {
     });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && approvalSince && taskFeatureEnabled) pollTaskSummary();
+        if (!document.hidden && typeof boardDetailTask !== 'undefined' && boardDetailTask
+                && currentView === 'task') markTaskResultRead(boardDetailTask);
     });
     // The first poll waits for /config (see initConfigView): an instance
     // without the feature gets no task request at all.

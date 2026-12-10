@@ -51,11 +51,11 @@ async function carryOut(req: PhoneRequest) {
     await loadTrusted();
     if (handler.ask && scope && !isTrusted(scope)) {
       const {action, target} = handler.ask(args);
-      const choice = await askConfirm(req.id, action, target ?? '');
+      const choice = await askConfirm(req.id, action, target ?? '', handler.everyTime);
       if (choice === 'deny') {
         throw new PhoneError('declined');
       }
-      if (choice === 'always') {
+      if (choice === 'always' && !handler.everyTime) {
         setTrusted(scope, true);
       }
     }

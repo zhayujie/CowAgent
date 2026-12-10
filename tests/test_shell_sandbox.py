@@ -202,3 +202,210 @@ def test_bash_sandbox_off_writes_anywhere(tmp_path, monkeypatch):
     with patch("config.conf", return_value={}):
         result = tool.execute({"command": f"echo x > {outside}/a.txt"})
     assert result.status == "success" and (outside / "a.txt").exists()
+
+
+# ---------------------------------------------------------------------------
+# Hidden paths: credentials stay out of reach of sandboxed commands
+# ---------------------------------------------------------------------------
+
+def _bwrap_usable() -> bool:
+    import shutil
+    import subprocess
+
+    bwrap = shutil.which("bwrap")
+    if not sys.platform.startswith("linux") or not bwrap:
+        return False
+    probe = subprocess.run([bwrap, *sandbox._BWRAP_BASE, "--", "/bin/true"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return probe.returncode == 0
+
+
+linux_bwrap = pytest.mark.skipif(not _bwrap_usable(), reason="needs Linux with a working bwrap")
+
+
+def test_credential_paths_are_what_the_file_tools_refuse():
+    from agent.tools.utils.credentials import credential_paths, is_credential_path
+
+    paths = credential_paths()
+    assert paths, "the credential file and the device directories"
+    for path in paths:
+        assert is_credential_path(path)
+    assert is_credential_path(os.path.join(paths[-1], "session.key"))
+
+
+def test_hidden_paths_setting_accepts_a_list_of_strings_only():
+    from agent.security.settings import security_settings
+
+    for raw, expected in (
+        (["~/.ssh", "~/.aws"], ["~/.ssh", "~/.aws"]),
+        ("~/.ssh", []),
+        (["~/.ssh", 1], []),
+        (None, []),
+    ):
+        with patch("config.conf", return_value={"agent_security": {"sandbox_hidden_paths": raw}}):
+            assert security_settings()["sandbox_hidden_paths"] == expected
+
+
+def test_hidden_paths_skip_missing_nested_and_working_directories(tmp_path, monkeypatch):
+    home, work = tmp_path / "home", tmp_path / "home" / "work"
+    secrets, nested = home / ".secrets", home / ".secrets" / "inner"
+    nested.mkdir(parents=True)
+    work.mkdir()
+    listed = [str(nested), str(secrets), str(home / "missing"), str(home), str(work)]
+    monkeypatch.setattr(sandbox, "_configured_hidden", lambda: listed)
+    with patch.object(sandbox.logger, "warning") as warn:
+        hidden = sandbox.hidden_paths([str(work)])
+    assert hidden == [os.path.realpath(secrets)]
+    assert warn.call_count == 2, "hiding the home or the work directory itself is refused and logged"
+
+
+def test_bwrap_binds_placeholders_over_hidden_paths_last(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    protected = root / "mcp.json"
+    protected.write_text("{}")
+    key_file, key_dir = tmp_path / "creds.env", tmp_path / "device"
+    key_file.write_text("K=v")
+    key_dir.mkdir()
+    args = sandbox.bwrap_args([str(root)], [str(protected)], True, str(root), [str(key_file), str(key_dir)])
+
+    holder, file, folder = sandbox._placeholders()
+    if sys.platform != "win32":
+        assert os.stat(file).st_mode & 0o777 == 0 and os.stat(folder).st_mode & 0o777 == 0
+    file_at = args.index(str(key_file)) - 2
+    dir_at = args.index(str(key_dir)) - 2
+    assert args[file_at:file_at + 3] == ["--ro-bind", file, str(key_file)]
+    assert args[dir_at:dir_at + 3] == ["--ro-bind", folder, str(key_dir)]
+    assert file_at > args.index(str(protected)), "hidden paths come after the protected files"
+    assert args[dir_at + 3:dir_at + 6] == ["--ro-bind", holder, holder], "the placeholders cannot be changed"
+
+
+def test_bwrap_without_hidden_paths_is_unchanged(tmp_path):
+    assert sandbox.bwrap_args([str(tmp_path)], [], True, None) == \
+        [*sandbox._BWRAP_BASE, "--bind", str(tmp_path), str(tmp_path)]
+
+
+def test_seatbelt_profile_denies_hidden_paths():
+    profile = sandbox.seatbelt_profile(["/w"], [], network=False, hidden=["/h/.env", '/h/a"b'])
+    assert '(deny file-read* file-write* (subpath "/h/.env") (subpath "/h/a\\"b"))' in profile
+    assert profile.index("(deny file-read*") > profile.index("(allow file-write*")
+    assert "file-read*" not in sandbox.seatbelt_profile(["/w"], [], network=True)
+
+
+def test_wrap_hides_credentials_and_listed_paths(tmp_path, monkeypatch):
+    root, creds, ssh = tmp_path / "root", tmp_path / "creds.env", tmp_path / "ssh"
+    root.mkdir()
+    ssh.mkdir()
+    creds.write_text("K=v")
+    monkeypatch.setattr("agent.tools.utils.credentials.credential_paths", lambda: [str(creds)])
+    raw = {"agent_security": {"sandbox": True, "sandbox_hidden_paths": [str(ssh)]}}
+    ok = SimpleNamespace(returncode=0, stderr=b"")
+    with patch.object(sandbox.shutil, "which", return_value="/usr/bin/bwrap"), \
+            patch.object(sandbox.subprocess, "run", return_value=ok):
+        argv = _wrap(raw, agent=_agent(roots=[str(root)]), platform="linux")
+    assert os.path.realpath(creds) in argv and os.path.realpath(ssh) in argv
+
+
+def _refusal_box(tmp_path, monkeypatch):
+    cow, project = tmp_path / ".cow", tmp_path / "project"
+    (cow / "device").mkdir(parents=True)
+    (cow / ".env").write_text("K=v")
+    project.mkdir()
+    (project / "link.env").symlink_to(cow / ".env")
+    monkeypatch.setattr(sandbox, "_configured_hidden", lambda: [str(cow / ".env"), str(cow / "device")])
+    return cow, project
+
+
+def test_refusal_naming_a_hidden_path_is_recognized(tmp_path, monkeypatch):
+    cow, project = _refusal_box(tmp_path, monkeypatch)
+    assert sandbox.mentions_hidden(f"cat: {cow}/.env: Operation not permitted", str(project))
+    assert sandbox.mentions_hidden(f"ls: cannot open directory '{cow}/device': Permission denied", str(project))
+    assert sandbox.mentions_hidden("cat: .env: Permission denied", str(cow))
+    assert sandbox.mentions_hidden("cat: link.env: Operation not permitted", str(project))
+
+
+def test_refusal_of_a_similar_name_is_not_a_hidden_path(tmp_path, monkeypatch):
+    _, project = _refusal_box(tmp_path, monkeypatch)
+    for line in (
+        "/bin/sh: .env: Operation not permitted",
+        "cp: ./project/.env.example: Permission denied",
+        "ls: /sys/devices/virtual: Permission denied",
+        "mkdir: /usr/local/device-tools: Permission denied",
+        "cat: notes.txt: Permission denied",
+        "Permission denied",
+    ):
+        assert not sandbox.mentions_hidden(line, str(project)), line
+    assert not sandbox.mentions_hidden(f"wrote {tmp_path}/.cow/.env", str(project))
+
+
+def _refused_bash(monkeypatch, cwd, stderr):
+    tool = Bash({"cwd": str(cwd)})
+    tool.context = _agent(roots=[str(cwd)])
+    monkeypatch.setattr(tool, "_sandboxed", lambda command: ["sandboxed", command])
+    monkeypatch.setattr(tool, "_run_streaming", lambda *a: SimpleNamespace(returncode=1, stdout="", stderr=stderr))
+    return tool.execute({"command": "true"})
+
+
+def test_bash_explains_a_hidden_path_refusal(tmp_path, monkeypatch):
+    cow, _ = _refusal_box(tmp_path, monkeypatch)
+    result = _refused_bash(monkeypatch, cow, "cat: .env: Permission denied")
+    assert result.status == "error"
+    assert "env_config" in result.result["output"]
+    assert "wider permission mode" not in result.result["output"]
+
+
+def test_bash_keeps_the_write_boundary_hint_for_a_project_env(tmp_path, monkeypatch):
+    _, project = _refusal_box(tmp_path, monkeypatch)
+    result = _refused_bash(monkeypatch, project, "/bin/sh: .env: Operation not permitted")
+    assert "wider permission mode" in result.result["output"]
+    assert "env_config" not in result.result["output"]
+
+
+def _hidden_box(tmp_path, monkeypatch):
+    root, home = tmp_path / "root", tmp_path / "home"
+    root.mkdir()
+    (home / "device" / "inst").mkdir(parents=True)
+    (home / "ssh").mkdir()
+    (home / "creds.env").write_text("DEMO_API_KEY=sk-demo-0000\n")
+    (home / "device" / "inst" / "console.key").write_text("device-key\n")
+    (home / "ssh" / "id_ed25519").write_text("PRIVATE\n")
+    (home / "notes.txt").write_text("plain\n")
+    (root / "link.env").symlink_to(home / "creds.env")
+    monkeypatch.setattr(sandbox, "_temp_dirs", lambda: [])
+    monkeypatch.setattr("agent.tools.utils.credentials.credential_paths",
+                        lambda: [str(home / "creds.env"), str(home / "device")])
+    tool = Bash({"cwd": str(root)})
+    tool.context = _agent(roots=[str(root)])
+    raw = {"agent_security": {"sandbox": True, "sandbox_hidden_paths": [str(home / "ssh")]}}
+    return tool, root, home, raw
+
+
+@linux_bwrap
+def test_bash_sandbox_hides_credential_files(tmp_path, monkeypatch):
+    tool, root, home, raw = _hidden_box(tmp_path, monkeypatch)
+    with patch("config.conf", return_value=raw):
+        refused = [tool.execute({"command": c}) for c in (
+            f"cat {home}/creds.env",
+            f"cd {home} && cat creds.env",
+            "cat link.env",
+            f"ls {home}/device",
+            f"cat {home}/device/inst/console.key",
+            f"cat {home}/ssh/id_ed25519",
+        )]
+        overwrite = tool.execute({"command": f"echo x > {home}/creds.env"})
+        plain = tool.execute({"command": f"cat {home}/notes.txt && echo ok > inside.txt"})
+    for result in refused:
+        assert result.status == "error" and "Permission denied" in result.result["output"]
+        assert "sk-demo" not in result.result["output"] and "PRIVATE" not in result.result["output"]
+    assert "env_config" in refused[0].result["output"]
+    assert overwrite.status == "error" and "sk-demo" in (home / "creds.env").read_text()
+    assert plain.status == "success" and "plain" in plain.result["output"]
+    assert (root / "inside.txt").exists()
+
+
+@linux_bwrap
+def test_bash_sandbox_off_reads_as_before(tmp_path, monkeypatch):
+    tool, _, home, _ = _hidden_box(tmp_path, monkeypatch)
+    with patch("config.conf", return_value={}):
+        result = tool.execute({"command": f"cat {home}/device/inst/console.key"})
+    assert result.status == "success" and "device-key" in result.result["output"]

@@ -17,6 +17,7 @@ import os
 import threading
 import time
 # -*- coding=utf-8 -*-
+from typing import Optional
 from urllib.parse import urlparse
 
 import requests
@@ -40,7 +41,7 @@ from channel.feishu.feishu_scheduler_card import (
     handle_scheduler_action,
     tasks_for_receivers,
 )
-from common import state_dir, utils
+from common import i18n, state_dir, utils
 from common.expired_dict import ExpiredDict
 from common.log import logger
 from common.media_download import MAX_FILE_BYTES, MAX_IMAGE_BYTES, download_bytes, download_to_file
@@ -123,25 +124,29 @@ def _print_qr_to_terminal(qr_url: str):
         qr.print_ascii(out=buf, invert=True)
         qr_lines = buf.getvalue().splitlines()
     except ImportError:
-        qr_lines = ["(未安装 qrcode 包，无法渲染 ASCII 二维码：pip install qrcode)"]
+        qr_lines = [i18n.t("(未安装 qrcode 包，无法渲染 ASCII 二维码：pip install qrcode)",
+                           "(The qrcode package is not installed, so no ASCII QR code: pip install qrcode)")]
     except Exception as e:
-        qr_lines = [f"(渲染二维码失败：{e})"]
+        qr_lines = [i18n.t(f"(渲染二维码失败：{e})", f"(Failed to render the QR code: {e})")]
 
     header = "=" * 60
     banner = [
         "",
         header,
-        "  飞书一键创建应用：请使用 飞书 App 扫描下方二维码",
-        "  （二维码 10 分钟内有效，仅供一次扫描）",
+        i18n.t("  飞书一键创建应用：请使用 飞书 App 扫描下方二维码",
+               "  One-click Feishu app: scan the QR code below with the Feishu app"),
+        i18n.t("  （二维码 10 分钟内有效，仅供一次扫描）",
+               "  (valid for 10 minutes, one scan only)"),
         header,
     ]
     footer = [
-        f"  或点击链接创建: {qr_url}",
-        "  等待扫码...",
+        i18n.t(f"  或点击链接创建: {qr_url}", f"  Or create it from the link: {qr_url}"),
+        i18n.t("  等待扫码...", "  Waiting for the scan..."),
         "",
     ]
     full = banner + qr_lines + footer
-    logger.info("[FeiShu] One-click 飞书应用创建二维码（请用飞书 App 扫码）：\n" + "\n".join(full))
+    logger.info(i18n.t("[FeiShu] 飞书一键创建应用二维码（请用飞书 App 扫码）：\n",
+                       "[FeiShu] One-click Feishu app QR code (scan it with the Feishu app):\n") + "\n".join(full))
 
 
 def _persist_feishu_credentials(app_id: str, app_secret: str) -> bool:
@@ -211,14 +216,16 @@ def _register_via_qr_in_terminal() -> bool:
             installed = _pkg_version("lark-oapi")
         except Exception:
             installed = "unknown"
-        logger.error(
+        logger.error(i18n.t(
             f"[FeiShu] 当前 lark-oapi 版本 ({installed}) 不支持一键创建应用，需要 >= 1.5.5。"
-            "请执行 pip install -U 'lark-oapi>=1.5.5' 后重试，或手动在 config.json 中填入凭据。"
-        )
+            "请执行 pip install -U 'lark-oapi>=1.5.5' 后重试，或手动在 config.json 中填入凭据。",
+            f"[FeiShu] lark-oapi {installed} cannot create the app in one click; it needs >= 1.5.5. "
+            "Run pip install -U 'lark-oapi>=1.5.5' and retry, or fill in the credentials in config.json."
+        ))
         return False
 
-    logger.info("[FeiShu] 检测到尚未配置 feishu_app_id / feishu_app_secret，"
-                "正在向飞书申请一键创建应用...")
+    logger.info(i18n.t("[FeiShu] 检测到尚未配置 feishu_app_id / feishu_app_secret，正在向飞书申请一键创建应用...",
+                       "[FeiShu] feishu_app_id / feishu_app_secret are not set; requesting a one-click app from Feishu..."))
 
     def _on_qr(info):
         url = info.get("url", "")
@@ -241,28 +248,31 @@ def _register_via_qr_in_terminal() -> bool:
     except Exception as e:
         err_cls = e.__class__.__name__
         if "Expired" in err_cls:
-            logger.error("[FeiShu] 二维码已过期，请重启程序后重试。")
+            logger.error(i18n.t("[FeiShu] 二维码已过期，请重启程序后重试。", "[FeiShu] The QR code expired; restart and try again."))
         elif "Denied" in err_cls:
-            logger.error("[FeiShu] 已取消授权。")
+            logger.error(i18n.t("[FeiShu] 已取消授权。", "[FeiShu] Authorization was cancelled."))
         else:
-            logger.error(f"[FeiShu] 一键创建失败：{e}")
+            logger.error(i18n.t(f"[FeiShu] 一键创建失败：{e}", f"[FeiShu] One-click creation failed: {e}"))
         return False
 
     app_id = result.get("client_id", "")
     app_secret = result.get("client_secret", "")
     if not app_id or not app_secret:
-        logger.error("[FeiShu] 创建结果缺少 app_id/app_secret，无法继续。")
+        logger.error(i18n.t("[FeiShu] 创建结果缺少 app_id/app_secret，无法继续。",
+                            "[FeiShu] The result has no app_id/app_secret; cannot continue."))
         return False
 
     if not _persist_feishu_credentials(app_id, app_secret):
         logger.error(
-            "[FeiShu] 应用创建成功但写入 config.json 失败，请手动复制以下值到配置文件：\n"
-            f"        feishu_app_id     = {app_id}\n"
+            i18n.t("[FeiShu] 应用创建成功但写入 config.json 失败，请手动复制以下值到配置文件：\n",
+                   "[FeiShu] The app was created but config.json could not be written; copy these values into it:\n")
+            + f"        feishu_app_id     = {app_id}\n"
             f"        feishu_app_secret = {app_secret}"
         )
         return False
 
-    logger.info(f"[FeiShu] 应用创建成功，凭据已写入 config.json (app_id={app_id})。")
+    logger.info(i18n.t(f"[FeiShu] 应用创建成功，凭据已写入 config.json (app_id={app_id})。",
+                       f"[FeiShu] App created; credentials written to config.json (app_id={app_id})."))
     return True
 
 
@@ -318,14 +328,6 @@ class FeiShuChanel(ChatChannel):
         conf()["group_name_white_list"] = ["ALL_GROUP"]
         conf()["single_chat_prefix"] = [""]
 
-        # 验证配置
-        if self.feishu_event_mode == 'websocket':
-            try:
-                _ensure_lark_imported()
-            except ImportError as e:
-                logger.error(f"[FeiShu] websocket mode requires lark_oapi: {e}")
-                raise Exception("lark_oapi not installed / could not be installed")
-
     def startup(self):
         # Recorded here, at the very top, rather than once the connection is up:
         # cold start plus the long-connection handshake can take a minute or two,
@@ -352,6 +354,19 @@ class FeiShuChanel(ChatChannel):
                 self.feishu_app_secret = self.cfg('feishu_app_secret')
             else:
                 err = "[FeiShu] feishu_app_id 与 feishu_app_secret 缺失，无法启动通道"
+                logger.error(err)
+                self.report_startup_error(err)
+                return
+
+        # Imported here, on this channel's own thread, not in __init__: channels
+        # are constructed one after another on the main thread before any of
+        # them starts, so a slow cold import there kept the web console from
+        # binding and tripped the desktop startup watchdog.
+        if self.feishu_event_mode == 'websocket':
+            try:
+                _ensure_lark_imported()
+            except ImportError as e:
+                err = f"[FeiShu] websocket mode requires lark_oapi: {e}"
                 logger.error(err)
                 self.report_startup_error(err)
                 return
@@ -768,10 +783,8 @@ class FeiShuChanel(ChatChannel):
             for receiver in (context.get("open_chat_id"), operator.get("open_id"))
             if receiver
         }
-        from agent.task.settings import is_enabled as tasks_enabled
-
         approval_action = feishu_approval_card.parse_action(action)
-        if approval_action is not None and tasks_enabled():
+        if approval_action is not None:
             response = feishu_approval_card.handle_action(
                 approval_action, callback_receivers, self.instance_id or ""
             )
@@ -2009,6 +2022,37 @@ class FeiShuChanel(ChatChannel):
                 push_queue.put(None)
 
         return on_event
+
+    def _open_api_get(self, path: str, params: dict) -> dict:
+        token = self.fetch_access_token()
+        if not token:
+            return {}
+        res = requests.get(self.feishu_domain + path, params=params,
+                           headers={"Authorization": "Bearer " + token}, timeout=(3, 5)).json()
+        if res.get("code") != 0:
+            logger.debug(f"[FeiShu] {path} unavailable: code={res.get('code')}, msg={res.get('msg')}")
+            return {}
+        return res.get("data") or {}
+
+    def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
+        """Name and avatar of a person (needs contact:user.base:readonly) or a
+        group (needs im:chat:readonly or a similar chat scope)."""
+        if kind == "group":
+            data = self._open_api_get(f"/open-apis/im/v1/chats/{external_id}", {})
+            return {"name": data.get("name") or "", "avatar": data.get("avatar") or ""} if data else None
+        data = self._open_api_get(f"/open-apis/contact/v3/users/{external_id}", {"user_id_type": "open_id"})
+        user = data.get("user") or {}
+        avatar = user.get("avatar") or {}
+        return {"name": user.get("name") or "", "avatar": avatar.get("avatar_72") or ""} if user else None
+
+    def suggest_admin(self) -> Optional[dict]:
+        """The app's owner, when it is a member of the organization."""
+        data = self._open_api_get(f"/open-apis/application/v6/applications/{self.feishu_app_id}",
+                                  {"lang": "zh_cn", "user_id_type": "open_id"})
+        owner = (data.get("app") or {}).get("owner") or {}
+        if owner.get("type") == 2 and str(owner.get("owner_id") or "").startswith("ou_"):
+            return {"id": owner["owner_id"]}
+        return None
 
     def fetch_access_token(self) -> str:
         url = self.feishu_domain + "/open-apis/auth/v3/tenant_access_token/internal/"

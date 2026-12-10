@@ -117,6 +117,9 @@ export interface TaskAction {
   type?: TaskActionType | (string & {});
   content?: string;
   task_description?: string;
+  /** For an agent task: the model it runs on; empty runs it on the Agent's own model. */
+  model?: string;
+  provider?: string;
   channel_type?: string;
   instance_id?: string;
   receiver?: string;
@@ -329,6 +332,44 @@ export interface ChannelInfo {
   agent_id?: string;
   /** Teammates the owner may delegate to, in order. */
   members?: string[];
+  project_dir?: string;
+  /** Personal WeChat: only the account owner can message it. */
+  personal?: boolean;
+  /** Who else gets answered: '' everyone, 'blocked' nobody, 'guest' with limits. */
+  access_others?: '' | 'blocked' | 'guest';
+  /** An open channel (Telegram, Discord) nobody has been made the admin of yet. */
+  access_unclaimed?: boolean;
+}
+
+/** Someone a channel or guest page has met. */
+export interface Contact {
+  id: string;
+  kind: 'user' | 'group';
+  channel_type: string;
+  instance_id: string;
+  /** The owner's alias when set, else the name the channel reported. */
+  name: string;
+  avatar: string;
+  alias: string;
+  alias_avatar: string;
+  channel_name: string;
+  channel_avatar: string;
+  role: string;
+  personal?: boolean;
+  messages: number;
+  last_seen: number;
+}
+
+/** Who a channel's bot answers: its admins always, everyone else by `others`. */
+export interface ChannelAccess {
+  others: '' | 'blocked' | 'guest';
+  /** What everyone else gets in `guest` mode; `daily_messages` 0 means no limit. */
+  guest: {tools: string[]; daily_messages: number};
+  admins: Contact[];
+  /** People who messaged the bot and are not admins yet. */
+  contacts: Contact[];
+  /** Someone the channel names as a likely admin, e.g. the app's owner; only while there are no admins. */
+  suggested: {id: string; name: string} | null;
 }
 
 export interface ChannelsResponse {
@@ -612,6 +653,32 @@ export interface GuestShare {
   guest_md?: string;
 }
 
+/** One visitor conversation on a guest page, as its owner sees it. */
+export interface GuestShareSession {
+  session_id: string;
+  /** The latest question, cut at 120 characters. */
+  last: string;
+  questions: number;
+  created_at: number;
+  updated_at: number;
+  /** The visitor removed it on their side; the owner keeps the transcript. */
+  deleted: boolean;
+}
+
+/** A turn of a visitor conversation; `event` marks a clear or a delete by the visitor. */
+export interface GuestShareRecord {
+  role: 'user' | 'assistant' | 'event';
+  content?: string;
+  ts: number;
+  tokens?: number;
+  status?: string;
+  error?: string;
+  event?: string;
+  attachments?: string[];
+  files?: {path?: string; file_name?: string}[];
+  steps?: {type?: string; name?: string; is_error?: boolean}[];
+}
+
 export interface GuestSharesOverview {
   feature: {enabled: boolean; web_password_set: boolean; serving: boolean; reason?: string};
   shares: GuestShare[];
@@ -664,6 +731,172 @@ export interface TaskRun {
   trigger?: string;
   output_preview?: string;
   full_output?: string | null;
+  /** The board task a run went through, and whether it is still there to open. */
+  background_task_id?: number | null;
+  background_task_exists?: boolean;
+}
+
+export type BoardStatus = 'queued' | 'running' | 'stopping' | 'waiting' | 'done' | 'failed' | 'cancelled';
+export type BoardSource = 'manual' | 'chat' | 'schedule';
+
+/** Where a background task reports, as the server words it. */
+export interface BoardTarget {
+  console: boolean;
+  label: string;
+  channel_type?: string;
+  instance_id?: string;
+  receiver?: string;
+  is_group?: boolean;
+  name?: string;
+}
+
+/** `GET /api/tasks`: a background task as the board shows it. Times are epoch seconds, 0 when not yet. */
+export interface BoardTask {
+  id: number;
+  agent_id: string;
+  title: string;
+  prompt: string;
+  status: BoardStatus;
+  source: BoardSource | (string & {});
+  schedule_id?: string;
+  session_id: string;
+  checkpoints: string[];
+  notify_level?: string;
+  error?: string;
+  run_count: number;
+  created_at: number;
+  updated_at: number;
+  started_at: number;
+  finished_at: number;
+  read_at?: number;
+  origin_channel?: string;
+  target: BoardTarget;
+  /** Empty runs it on its Agent's own model. */
+  model?: string;
+  provider?: string;
+  result_preview?: string;
+  /** On a waiting task: an approval is open. False means the user stopped its reply. */
+  awaiting_approval?: boolean;
+  /** Only `GET /api/tasks/<id>` carries these. */
+  result?: string;
+  pending_display?: string;
+}
+
+export interface BoardTasksPage {
+  enabled: boolean;
+  tasks: BoardTask[];
+  total: number;
+  counts: Partial<Record<BoardStatus, number>>;
+  pending_approvals: number;
+  /** Where the next page starts; null on the last one, absent on a server that pages by offset only. */
+  cursor?: string | null;
+}
+
+/** A point where a task stopped to ask the user. */
+export interface TaskApproval {
+  id: number;
+  task_id: number;
+  label: string;
+  summary: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | (string & {});
+  agent_id?: string;
+  /** Answers the Agent offers in place of a plain approve, recommended first. */
+  options?: string[];
+  /** Placeholder for the note box, saying what input would help. */
+  note_hint?: string;
+  /** The option picked on approval. */
+  choice?: string;
+  decision_note?: string;
+  /** `web`, `feishu`, `dingtalk`, `im`, … */
+  decided_via?: string;
+  created_at: number;
+  decided_at?: number;
+  /** Only in the approvals list. */
+  task_title?: string;
+  /** `asset_conflict`: a sync conflict, decided by picking a version of the file. */
+  kind?: string;
+  payload?: Record<string, unknown>;
+}
+
+/** `GET /api/tasks/inbox`: a finished task the user has not opened yet. */
+export interface InboxResult {
+  id: number;
+  title: string;
+  status: 'done' | 'failed' | (string & {});
+  source: string;
+  finished_at: number;
+  agent_id: string;
+  preview: string;
+}
+
+/** What happened since the last `GET /api/tasks/summary`. */
+export interface TaskEvent {
+  type: 'approval' | 'task_done' | 'task_failed' | (string & {});
+  id: number;
+  task_id?: number;
+  label?: string;
+  summary?: string;
+  title?: string;
+  source?: string;
+  notify_level?: string;
+  origin_channel?: string;
+}
+
+export interface TaskSummary {
+  enabled: boolean;
+  pending_approvals: number;
+  /** Missing on a server from before the inbox. */
+  unread_results?: number;
+  counts?: Partial<Record<BoardStatus, number>>;
+  events: TaskEvent[];
+  now: number;
+  /** Sent back with `wait` to hold the request until something moves; absent on an older server. */
+  etag?: string;
+}
+
+export interface InboxPage {
+  results: InboxResult[];
+  unread: number;
+  /** As on `BoardTasksPage`. */
+  cursor?: string | null;
+}
+
+export type CalendarStatus = 'scheduled' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'missed';
+
+/** One slot of a schedule in the span asked for, with what became of it. `day` indexes the bounds. */
+export interface CalendarItem {
+  schedule_id: string | null;
+  name: string;
+  agent_id: string;
+  action_type: string;
+  at: number;
+  status: CalendarStatus | (string & {});
+  trigger: string;
+  board_task_id: number | null;
+  run: TaskRun | null;
+  day: number;
+  made_up_at?: number;
+  blocked_by?: number;
+}
+
+/** A schedule firing too often on one day to list slot by slot. */
+export interface CalendarSummary {
+  schedule_id: string | null;
+  name: string;
+  agent_id: string;
+  day: number;
+  count: number;
+  counts: Partial<Record<CalendarStatus, number>>;
+  first_at: number;
+  every_seconds?: number | null;
+}
+
+/** `GET /api/scheduler/calendar`. */
+export interface ScheduleCalendar {
+  schedules: ScheduledTask[];
+  items: CalendarItem[];
+  summaries: CalendarSummary[];
+  now: number;
 }
 
 export interface VersionInfo {
@@ -710,6 +943,9 @@ export interface PairedDevice {
   origin?: string;
   last_ip?: string;
   online?: boolean;
+  /** `sync`: another CowAgent that only syncs data through this one. */
+  scope?: '' | 'sync';
+  instance_id?: string;
 }
 
 /** The server as a device. */

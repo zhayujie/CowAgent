@@ -12,7 +12,10 @@ starts:
 - read-only: writes only to the temp directory.
 - full-access: no sandbox; the user chose to give the Agent the machine.
 
-Reads are not restricted. ``sandbox_network: false`` also cuts outbound
+Reads are restricted only for credentials: the paths the file tools already
+refuse (``agent.tools.utils.credentials.credential_paths``) and any listed in
+``sandbox_hidden_paths`` can be neither read nor written, in every mode the
+sandbox covers. ``sandbox_network: false`` also cuts outbound
 network access. macOS uses Seatbelt (``sandbox-exec``), Linux uses
 bubblewrap (``bwrap``). Where neither works (Windows, a container without
 user namespaces, bwrap not installed) commands run exactly as they would
@@ -25,12 +28,13 @@ module, and the python tool runs in-process.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any, List, Optional, Sequence, Union
+from typing import Any, List, Optional, Sequence, Tuple, Union
 
 from common.log import logger
 
@@ -99,6 +103,71 @@ def boundary(agent: Any) -> Optional[dict]:
     return {"mode": mode, "writable": _unique(writable), "protected": _unique(protected)}
 
 
+def _inside(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+def _configured_hidden() -> List[str]:
+    from agent.tools.utils.credentials import credential_paths
+
+    listed = security_settings().get("sandbox_hidden_paths") or []
+    return [*credential_paths(), *(os.path.expandvars(p) for p in listed if p.strip())]
+
+
+def hidden_paths(keep: Sequence[str]) -> List[str]:
+    """Existing paths that sandboxed commands may neither read nor write.
+
+    A path that is, or holds, one of ``keep`` (the writable directories and
+    the working directory) is skipped with a warning: hiding it would hide the
+    session's own work. A path inside another hidden one is dropped, since the
+    outer one already covers it.
+    """
+    keep = [k for k in (_real(k) for k in keep) if k]
+    out: List[str] = []
+    for path in sorted(_unique(_real(p) for p in _configured_hidden()), key=len):
+        if not os.path.exists(path) or any(_inside(path, h) for h in out):
+            continue
+        if any(_inside(k, path) for k in keep):
+            _log_once(f"hide-{path}", f"[Sandbox] not hiding {path}: it holds the working or a writable directory")
+            continue
+        out.append(path)
+    return out
+
+
+_QUOTED = re.compile(r"['\"`‘]([^'\"`’]+)['\"’]")
+
+
+def _refused_candidates(line: str) -> set:
+    """Parts of a refusal line that may be the refused path: quoted strings,
+    ``: ``-separated fields (unquoted paths with spaces) and single words."""
+    fields = [f.strip() for f in line.split(": ")]
+    words = re.split(r"[\s:'\"`‘’]+", line)
+    return {c for c in (*_QUOTED.findall(line), *fields, *words) if c}
+
+
+def mentions_hidden(text: str, cwd: Optional[str] = None) -> bool:
+    """Whether a refusal in ``text`` names a hidden path. Relative paths are
+    resolved against ``cwd``; symlinks are followed."""
+    try:
+        hidden = hidden_paths([cwd] if cwd else [])
+        if not hidden:
+            return False
+        base = cwd or os.getcwd()
+        for line in text.splitlines():
+            if "Permission denied" not in line and "Operation not permitted" not in line:
+                continue
+            for candidate in _refused_candidates(line):
+                path = _real(os.path.join(base, os.path.expanduser(candidate)))
+                if path and any(_inside(path, h) for h in hidden):
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 # ---------------------------------------------------------------------------
 # macOS: Seatbelt
 # ---------------------------------------------------------------------------
@@ -107,9 +176,11 @@ def _sb_str(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def seatbelt_profile(writable: Sequence[str], protected: Sequence[str], network: bool) -> str:
+def seatbelt_profile(writable: Sequence[str], protected: Sequence[str], network: bool,
+                     hidden: Sequence[str] = ()) -> str:
     """Allow everything, then take writes away except under ``writable``
-    minus ``protected``. The later, more specific rule wins in Seatbelt."""
+    minus ``protected``, then take reads and writes of ``hidden`` away. The
+    later, more specific rule wins in Seatbelt."""
     keep_out = "".join(f" (require-not (subpath {_sb_str(p)}))" for p in protected)
     roots = "".join(
         f" (require-all (subpath {_sb_str(w)}){keep_out})" if keep_out else f" (subpath {_sb_str(w)})"
@@ -121,6 +192,8 @@ def seatbelt_profile(writable: Sequence[str], protected: Sequence[str], network:
         "(deny file-write*)",
         f'(allow file-write* (subpath "/dev"){roots})',
     ]
+    if hidden:
+        rules.append("(deny file-read* file-write*" + "".join(f" (subpath {_sb_str(h)})" for h in hidden) + ")")
     if not network:
         rules.append("(deny network-outbound (remote ip))")
     return "".join(rules)
@@ -133,7 +206,31 @@ def seatbelt_profile(writable: Sequence[str], protected: Sequence[str], network:
 _BWRAP_BASE = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "--die-with-parent"]
 
 
-def bwrap_args(writable: Sequence[str], protected: Sequence[str], network: bool, cwd: Optional[str]) -> List[str]:
+_placeholder_lock = threading.Lock()
+_placeholder_root: Optional[str] = None
+
+
+def _placeholders() -> Tuple[str, str, str]:
+    """An empty file and an empty directory, both mode 000, and the directory
+    holding them. Bound over a hidden path they make every read and write of
+    it fail with "Permission denied", on any bubblewrap version."""
+    global _placeholder_root
+    with _placeholder_lock:
+        root = _placeholder_root
+        if not root or not os.path.isdir(root):
+            root = _placeholder_root = tempfile.mkdtemp(prefix="cow-sandbox-")
+        file, folder = os.path.join(root, "file"), os.path.join(root, "dir")
+        if not os.path.exists(file):
+            open(file, "w").close()
+        if not os.path.exists(folder):
+            os.mkdir(folder)
+        os.chmod(file, 0)
+        os.chmod(folder, 0)
+        return root, file, folder
+
+
+def bwrap_args(writable: Sequence[str], protected: Sequence[str], network: bool, cwd: Optional[str],
+               hidden: Sequence[str] = ()) -> List[str]:
     args = list(_BWRAP_BASE)
     if not network:
         args.append("--unshare-net")
@@ -144,6 +241,14 @@ def bwrap_args(writable: Sequence[str], protected: Sequence[str], network: bool,
     for p in protected:
         if os.path.exists(p):
             args += ["--ro-bind", p, p]
+    # Bound last so they cover the roots and protected files they sit in.
+    if hidden:
+        root, file, folder = _placeholders()
+        for h in hidden:
+            args += ["--ro-bind", folder if os.path.isdir(h) else file, h]
+        # The placeholders sit in the temp directory, which is writable: keep
+        # a command from changing their mode or filling the empty directory.
+        args += ["--ro-bind", root, root]
     if cwd and os.path.isdir(cwd):
         args += ["--chdir", cwd]
     return args
@@ -199,11 +304,12 @@ def wrap(
         inner = [SHELL, "-c", command] if isinstance(command, str) else list(command)
         if network is None:
             network = settings.get("sandbox_network") is not False
+        hidden = hidden_paths([*bounds["writable"], *([cwd] if cwd else [])])
         if sys.platform == "darwin":
             if not os.path.exists(SANDBOX_EXEC):
                 _log_once("seatbelt", "[Sandbox] sandbox-exec not found; shell commands run without the sandbox")
                 return None
-            profile = seatbelt_profile(bounds["writable"], bounds["protected"], network)
+            profile = seatbelt_profile(bounds["writable"], bounds["protected"], network, hidden)
             return [SANDBOX_EXEC, "-p", profile, *inner]
         if sys.platform.startswith("linux"):
             bwrap = shutil.which("bwrap")
@@ -212,7 +318,8 @@ def wrap(
                 return None
             if not _bwrap_works(bwrap):
                 return None
-            return [bwrap, *bwrap_args(bounds["writable"], bounds["protected"], network, cwd), "--", *inner]
+            args = bwrap_args(bounds["writable"], bounds["protected"], network, cwd, hidden)
+            return [bwrap, *args, "--", *inner]
         _log_once("platform", f"[Sandbox] not supported on {sys.platform}; shell commands run without the sandbox")
         return None
     except Exception as e:

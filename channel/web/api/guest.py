@@ -11,8 +11,8 @@ Two credential families that never mix:
   view) sit behind ``_require_auth`` like the rest of the console. Confirming a
   widened profile is only possible here.
 
-Every visitor endpoint answers 404 while the feature is off, while the
-console has no password, or for a token that names no confirmed profile, so
+Every visitor endpoint answers 404 while the console has no password, or for
+a token that names no confirmed profile, so
 a probe learns nothing about which profiles exist.
 """
 
@@ -88,7 +88,24 @@ def _body() -> dict:
     return data
 
 
+def _retire_feature_switch() -> None:
+    """Older versions had one switch for all shares, and turning it off left
+    each share active. Those shares must not come back online now that the
+    switch is gone, so the first request after an upgrade pauses them."""
+    from config import conf
+
+    settings = conf().get("guest_share")
+    if not isinstance(settings, dict) or settings.get("enabled") is not False:
+        return
+    from channel.web.api.integrations import save_config_values
+
+    share_mod.pause_all()
+    save_config_values({"guest_share": {k: v for k, v in settings.items() if k != "enabled"}})
+    logger.info("[GuestShare] Paused the shares the old instance-wide switch was hiding")
+
+
 def _load_share(share_token: str, require_active: bool = True):
+    _retire_feature_switch()
     if not share_mod.feature_status()["serving"]:
         _fail(404, "Not found")
     state = share_mod.resolve_by_token(share_token)
@@ -105,6 +122,13 @@ def _visitor(state) -> str:
     if not visitor_id:
         _fail(401, "Session expired, please reload the page.", "session_invalid")
     return visitor_id
+
+
+def _ip_allowed(state, kind: str, share: float = 1.0) -> bool:
+    """The client IP's per-minute allowance for ``kind``: a share of the page's ``ip_rpm``."""
+    limits = (getattr(state, "effective", None) or {}).get("limits") or {}
+    rpm = int(limits.get("ip_rpm") or 60)
+    return get_pages().allow_ip(f"{kind}:{_client_ip()}", max(1, round(rpm * share)))
 
 
 def _query(name: str) -> str:
@@ -251,7 +275,7 @@ class GuestSessionHandler:
     def POST(self, share_token):
         state = _load_share(share_token)
         client = _client_ip()
-        if not get_pages().allow_ip(f"session:{client}", 30):
+        if not _ip_allowed(state, "session", 1 / 2):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         data = _body()
         previous = str(data.get("token") or "")
@@ -290,7 +314,7 @@ class GuestConversationsHandler:
     def POST(self, share_token):
         state = _load_share(share_token)
         visitor_id = _visitor(state)
-        if not get_pages().allow_ip(f"conv:{_client_ip()}", 30):
+        if not _ip_allowed(state, "conv", 1 / 2):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         return _json({"status": "success", "session_id": store.new_session_id(visitor_id)})
 
@@ -328,7 +352,7 @@ class GuestMessageHandler:
         visitor_id = _visitor(state)
         session_id = _owned_session(state, visitor_id)
         pages = get_pages()
-        if not pages.allow_ip(f"msg:{_client_ip()}", 60):
+        if not _ip_allowed(state, "msg"):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         data = _body()
         attachments = data.get("attachments") or []
@@ -341,6 +365,10 @@ class GuestMessageHandler:
             )
         except GuestError as e:
             _fail(e.code, e.message, e.reason)
+        try:
+            store.touch_contact("web", state.slug, external_id=visitor_id, count=True)
+        except Exception as e:
+            logger.warning(f"[GuestShare] Could not record a visitor: {e}")
         return _json({"status": "success", "request_id": request_id})
 
 
@@ -375,7 +403,7 @@ class GuestUploadHandler:
     def POST(self, share_token):
         state = _load_share(share_token)
         session_id = _owned_session(state, _visitor(state))
-        if not get_pages().allow_ip(f"upload:{_client_ip()}", 20):
+        if not _ip_allowed(state, "upload", 1 / 3):
             _fail(429, "Too many uploads, please wait a moment.", "rate_limited")
         limits = state.effective.get("limits") or {}
         max_bytes = int(limits.get("max_upload_mb") or 20) * 1024 * 1024
@@ -423,7 +451,7 @@ class GuestVoiceHandler:
         _visitor(state)
         if not _asr_available():
             _fail(404, "Voice input is not available.", "voice_unavailable")
-        if not get_pages().allow_ip(f"asr:{_client_ip()}", 20):
+        if not _ip_allowed(state, "asr", 1 / 3):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         # Same pre-check as the upload handler: reject on the declared length
         # before multipart parsing, which otherwise spills the oversized body
@@ -525,9 +553,8 @@ def _owner_view(state, detail: bool = False) -> dict:
 class GuestSharesHandler:
     def GET(self):
         _require_auth()
+        _retire_feature_switch()
         feature = share_mod.feature_status()
-        if feature["enabled"]:
-            ensure_guests_readme()
         shares = []
         for slug in list_slugs():
             state = share_mod.resolve(slug)
@@ -566,16 +593,12 @@ class GuestSharesHandler:
         return _json({"status": "success", "share": _owner_view(state, detail=True)})
 
     def PUT(self):
-        """Switch the feature itself on or off (``guest_share.enabled``)."""
+        """The old instance-wide switch, for clients that still show it:
+        turning it off pauses every share, turning it on changes nothing."""
         _require_auth()
-        from channel.web.api.integrations import save_config_values
-        from config import conf
-
-        enabled = _body().get("enabled") is True
-        section = dict(conf().get("guest_share") or {})
-        section["enabled"] = enabled
-        save_config_values({"guest_share": section})
-        logger.info(f"[GuestShare] Feature {'enabled' if enabled else 'disabled'} from the console")
+        if _body().get("enabled") is False:
+            share_mod.pause_all()
+            logger.info("[GuestShare] All shares paused from the console")
         return _json({"status": "success", "feature": share_mod.feature_status()})
 
 

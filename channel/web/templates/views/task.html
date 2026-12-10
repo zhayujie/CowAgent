@@ -4,18 +4,23 @@
                  the user's follow-ups, every approval), and its properties
                  alongside. -->
             <div id="view-task" class="view">
-                <div id="task-page-scroll" class="flex-1 min-w-0 overflow-y-auto p-6">
-                    <div class="td-page">
-                        <button id="task-page-back" class="td-back">
-                            <i class="fas fa-arrow-left"></i><span data-i18n="task_page_back">返回任务看板</span>
-                        </button>
+                <div class="td-shell">
+                    <div id="task-page" class="td-page">
+                        <div class="td-bar">
+                            <button id="task-page-back" class="td-back">
+                                <i class="fas fa-arrow-left"></i><span data-i18n="task_page_back">返回任务看板</span>
+                            </button>
+                            <button id="task-side-toggle" class="td-side-toggle is-active" type="button" aria-pressed="true">
+                                <i class="fas fa-table-columns"></i><span data-i18n="task_props">详情</span>
+                            </button>
+                        </div>
                         <header class="td-head">
                             <div id="board-detail-icon" class="td-head-icon"></div>
-                            <div class="min-w-0 flex-1">
+                            <div class="td-head-text">
                                 <h1 id="board-detail-title" class="td-title"></h1>
                                 <div id="board-detail-sub" class="td-sub"></div>
                             </div>
-                            <div id="board-detail-actions" class="flex items-center gap-1.5 flex-shrink-0">
+                            <div id="board-detail-actions" class="td-head-actions">
                                 <button id="board-detail-cancel" class="hidden bd-head-btn">
                                     <i class="fas fa-stop"></i><span data-i18n="board_cancel_task">停止任务</span>
                                 </button>
@@ -27,28 +32,30 @@
                                 </button>
                             </div>
                         </header>
-                        <div class="td-layout">
-                            <main class="td-main">
+                        <main class="td-main">
+                            <div id="task-page-scroll" class="td-scroll">
                                 <div id="board-detail-post"></div>
                                 <div id="board-detail-chat" class="td-activity"></div>
-                                <div id="board-detail-composer" class="td-composer hidden">
-                                    <div class="composer-card">
-                                        <div class="composer-identity-row">
-                                            <textarea id="board-detail-input" class="composer-textarea" rows="1"></textarea>
-                                        </div>
-                                        <div class="composer-toolbar">
-                                            <span id="board-detail-hint" class="text-xs text-slate-400 dark:text-slate-500 truncate"></span>
-                                            <div class="composer-group composer-group-end">
-                                                <button id="board-detail-send" class="composer-send-btn" disabled>
-                                                    <i class="fas fa-paper-plane text-sm"></i>
-                                                </button>
-                                            </div>
+                            </div>
+                            <div id="board-detail-composer" class="td-composer hidden">
+                                <div class="composer-card">
+                                    <div class="composer-identity-row">
+                                        <textarea id="board-detail-input" class="composer-textarea" rows="1"></textarea>
+                                    </div>
+                                    <div class="composer-toolbar">
+                                        <span id="board-detail-hint" class="text-xs text-slate-400 dark:text-slate-500 truncate"></span>
+                                        <div class="composer-group composer-group-end">
+                                            <button id="board-detail-send" class="composer-send-btn" disabled>
+                                                <i class="fas fa-paper-plane text-sm"></i>
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
-                            </main>
-                            <aside id="board-detail-side" class="td-side"></aside>
-                        </div>
+                            </div>
+                        </main>
+                        <!-- Properties; above the activity when the page is narrow, and
+                             out of the way while hidden or a file preview is open -->
+                        <aside id="board-detail-side" class="td-side"></aside>
                     </div>
                 </div>
                 <!-- A file the task produced, opened beside it -->

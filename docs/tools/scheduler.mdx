@@ -33,13 +33,55 @@ Create and manage scheduled tasks with natural language:
 - "Send me a weather report every morning at 9 AM"
 - "Check server status every 2 hours"
 - "Remind me about the meeting tomorrow at 3 PM"
+- "Move the weather report to 8:30"
 - "Show all scheduled tasks"
+
+## Create a task in the console
+
+In the Web console or the Desktop app, open **Tasks → Scheduled** and click
+**New scheduled task**. The channel defaults to **Console only**: nothing is
+sent to a chat platform; the result shows up in the run history, and agent
+tasks also land on the task board. With **Task
+notifications** on in settings, a system notification pops up when a run
+finishes, and clicking it opens the result. In
+multi-agent mode you can also pick which agent runs the task. Pick a channel
+and receiver only when the result should go to Feishu, DingTalk and the like.
+
+## Week view
+
+At the top left of the scheduled tasks tab you can switch between **Week** (the
+default) and **List**. The week view has a column per day from Monday to Sunday and a row per hour.
+Each run is one line by default, with a dot for its status and the name in red
+when it failed or was missed; the icon at the top right switches to cards, which
+also spell out the status and the Agent that runs it. Only hours with something
+scheduled get a row of their own; a stretch of empty hours folds into one line
+that opens on click.
+
+You can create tasks from the week view too: hover an empty cell, click **+**
+and pick **Every** that weekday, **Every weekday** or **Every day** at that
+hour (for a one-time task, switch the schedule type in the form); or click **+** on an hour in the time column for a task that runs
+every day at that hour. The create and edit dialog spells common cron
+expressions out in words (such as "Runs every Monday, Wednesday, Friday at
+08:30") so you can check them.
+
+Colours show the status:
+
+| Status | Meaning |
+| --- | --- |
+| Scheduled | Not yet due |
+| Running / Waiting / Done / Failed | What actually ran. A run handed to a background task opens that task's page on the board, otherwise the run's details; cards in the run history do the same |
+| Skipped | The previous run was still going, so this one did not start |
+| Missed | The service was not running then. It is not run afterwards on its own; open it and click **Run now** to make it up |
+
+Tasks that run more than 6 times a day are not drawn slot by slot; they sit in
+the "Frequent" row above the grid with the day's run count.
 
 ## Test-run an existing task
 
 Open the task in the authenticated Web console or Desktop app and click **Run
-now**. After you confirm the delivery, CowAgent queues one immediate execution
-to the task's configured channel and receiver. This user-initiated action is not
+now**. After you confirm, CowAgent queues one immediate execution
+to the task's configured channel and receiver (a console-only task's result
+stays in the console). This user-initiated action is not
 exposed to the agent's scheduler tool.
 
 Manual execution works for disabled tasks and does not enable, delete, or
@@ -78,13 +120,21 @@ Scheduled tasks run inside an isolated session (so internal planning and tool ca
 
 ## Context inside scheduled task execution
 
-The isolated session for scheduled tasks retains a few recent runs of conversation history, so you can naturally do "compare with last time" or "continue from previous conclusion". To prevent prompts from growing unbounded for high-frequency tasks (e.g. a 5-minute monitor), history is auto-trimmed:
+Every run starts with a clean context: it sees neither the conversation that
+created the task nor earlier runs, only the task description (long-term memory
+and workspace files are available as usual). An agent task's run is a task of
+its own on the board, and a follow-up on its page affects only that run.
 
-```
-scheduler_keep_turns = max(1, agent_max_context_turns / 5)
-```
+So write the description in full: the file paths, accounts and output format
+it needs, and any requirement mentioned in the conversation. For anything
+carried from one run to the next (deduplication, comparing with last time),
+name the file it lives in, which each run reads and updates.
 
-`agent_max_context_turns` defaults to `30`, so each scheduled run keeps the most recent **6 turns** of history by default. Increase `agent_max_context_turns` if you need longer memory.
+To change what later runs do, just say so in the chat, e.g. "add overseas
+data to the daily report from now on". The agent updates the task itself (its
+description, schedule or name) rather than only remembering it in that chat.
+The delivery target cannot be changed this way; delete the task and create a
+new one.
 
 <Note>
 For group-chat scenarios (Feishu / WeCom group bots / DingTalk, etc.), the user's real `session_id` looks like `user_id:group_id` — different from `receiver`. Scheduler records the correct `session_id` when a task is created. For older `tasks.json` entries missing this field, the runtime falls back to `receiver`, matching legacy behavior.

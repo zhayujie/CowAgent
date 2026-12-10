@@ -98,6 +98,10 @@ class AgentInitializer:
     - System prompt building
     """
     
+    _daily_flush_lock = threading.Lock()
+    _daily_flush_started = False
+    _daily_flush_initializer = None
+
     def __init__(self, bridge, agent_bridge):
         """
         Initialize agent initializer
@@ -288,9 +292,8 @@ class AgentInitializer:
             # without opening on a long run of replayed history. A shared
             # conversation is reread before every turn, so its window is the
             # live context each speaker gets and stays at half.
-            # Scheduler tasks run on a stable isolated session and can fire many
-            # times a day, so they keep a smaller window: enough to see the last
-            # few runs for trend / dedup logic while keeping prompt cost bounded.
+            # A scheduler session only holds earlier runs of one task, and each
+            # run starts without them, so it keeps a small window.
             if session_id.startswith("scheduler_"):
                 restore_turns = max(1, max_turns // 4)
             elif shared:
@@ -856,10 +859,15 @@ class AgentInitializer:
             except (TypeError, ValueError):
                 logger.warning("[AgentInitializer] Invalid memory.hit_boost_* values, boost disabled")
                 weight, cap = 0.0, 1.25
+            snippet_chars = memory_settings.get("snippet_max_chars", 500)
+            if not isinstance(snippet_chars, int) or isinstance(snippet_chars, bool) or snippet_chars < 1:
+                logger.warning("[AgentInitializer] Invalid memory.snippet_max_chars, using 500")
+                snippet_chars = 500
             memory_config = MemoryConfig(
                 workspace_root=workspace_root,
                 hit_boost_weight=weight,
                 hit_boost_max=cap,
+                snippet_max_chars=snippet_chars,
             )
             # Publish per workspace, not process-wide: this runs once per Agent,
             # and a single global slot would leave the last one to initialize
@@ -1212,8 +1220,16 @@ class AgentInitializer:
             """Get current model name dynamically from config"""
             return conf().get("model", "unknown")
 
+        def get_device():
+            import platform
+            from channel.web.core import identity
+
+            system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
+            return f"{identity.device_name()} ({system})" if system else identity.device_name()
+
         return {
             "_get_model": get_model,
+            "_get_device": get_device,
             "workspace": workspace_root,
             "channel": ", ".join(conf().get("channel_type")) if isinstance(conf().get("channel_type"), list) else conf().get("channel_type", "unknown"),
             "_get_current_time": current_time_info  # Dynamic time function
@@ -1221,8 +1237,15 @@ class AgentInitializer:
     
     def _migrate_config_to_env(self, workspace_root: str):
         """Migrate API keys from config.json to .env file"""
+        from agent.tools.env_config.env_config import ENV_FILE_LOCK
+
+        with ENV_FILE_LOCK:
+            self._sync_config_keys_to_env()
+
+    def _sync_config_keys_to_env(self):
         from config import conf
-        
+        from common.atomic_write import write_text_atomic
+
         key_mapping = {
             "open_ai_api_key": "OPENAI_API_KEY",
             "open_ai_api_base": "OPENAI_API_BASE",
@@ -1271,12 +1294,19 @@ class AgentInitializer:
                 env_dir = os.path.dirname(env_file)
                 os.makedirs(env_dir, exist_ok=True)
 
-                # Rewrite the entire .env file to ensure consistency
-                with open(env_file, 'w', encoding='utf-8') as f:
-                    f.write('# Environment variables for agent\n')
-                    f.write('# Auto-managed - synced from config.json on startup\n\n')
-                    for key, value in sorted(existing_env_vars.items()):
-                        f.write(f'{key}={value}\n')
+                # Readers run concurrently (every bash call loads this file), so
+                # it must never be seen truncated or half-written.
+                lines = [
+                    '# Environment variables for agent',
+                    '# Auto-managed - synced from config.json on startup',
+                    '',
+                ]
+                lines.extend(f'{key}={value}' for key, value in sorted(existing_env_vars.items()))
+                write_text_atomic(env_file, '\n'.join(lines) + '\n')
+                try:
+                    os.chmod(env_file, 0o600)
+                except OSError:
+                    pass
 
                 logger.info("[AgentInitializer] Synced API keys from config.json to .env")
             except Exception as e:
@@ -1284,9 +1314,13 @@ class AgentInitializer:
 
     def _start_daily_flush_timer(self):
         """Start a background thread that flushes all agents' memory daily at 23:55."""
-        if getattr(self.agent_bridge, '_daily_flush_started', False):
-            return
-        self.agent_bridge._daily_flush_started = True
+        # One loop per process: reset_bot() creates a new initializer, and the
+        # running loop must flush through it instead of a second loop starting.
+        with AgentInitializer._daily_flush_lock:
+            AgentInitializer._daily_flush_initializer = self
+            if AgentInitializer._daily_flush_started:
+                return
+            AgentInitializer._daily_flush_started = True
 
         import threading
 
@@ -1306,7 +1340,7 @@ class AgentInitializer:
                     logger.info(f"[DailyFlush] Next flush at {target.strftime('%Y-%m-%d %H:%M:%S')} (in {wait_seconds/3600:.1f}h)")
                     time.sleep(wait_seconds)
 
-                    self._flush_all_agents()
+                    AgentInitializer._daily_flush_initializer._flush_all_agents()
                     # Record the scheduled date: a run that crosses midnight must
                     # not mark the new day as already done.
                     last_run_date = target.date()

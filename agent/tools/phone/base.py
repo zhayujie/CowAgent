@@ -18,6 +18,10 @@ _ERRORS = {
     "location_off": "Location is turned off on the phone. Ask the user to turn it on and retry.",
     "no_fix": "The phone could not determine its location right now. Suggest retrying outdoors or later.",
     "no_calendar": "The phone has no calendar that events can be added to.",
+    "health_unavailable": "This phone has no health store the app can read "
+                          "(on Android that means Health Connect is missing).",
+    "health_blocked": "Access to this health data is off for the app. Ask the user to allow it "
+                      "in the phone's health settings, then retry.",
 }
 
 

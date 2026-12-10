@@ -2,7 +2,7 @@ import importlib
 import importlib.util
 import threading
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 from agent.tools.base_tool import BaseTool
 from agent.tools.phone.base import PhoneTool
 from common.deployment import is_mobile
@@ -18,10 +18,6 @@ _MOBILE_ONLY_TOOLS = frozenset({"python"})
 
 
 def _available_here(tool_name: str, cls: type) -> bool:
-    from agent.task.settings import TOOL_NAMES as TASK_TOOLS, is_enabled as tasks_enabled
-
-    if tool_name in TASK_TOOLS and not tasks_enabled():
-        return False
     if is_mobile():
         return tool_name not in _MOBILE_UNAVAILABLE_TOOLS
     # The mobile app carries these out on its phone; nothing else can.
@@ -46,6 +42,16 @@ def _normalize_mcp_configs(raw) -> list:
             result.append(entry)
         return result
     return []
+
+
+def tool_allowlist(agent) -> Optional[frozenset]:
+    """The tool names ``agent`` is limited to, or None. ``agent`` may be an
+    Agent or the stream executor wrapping one."""
+    for owner in (agent, getattr(agent, "agent", None)):
+        allowlist = getattr(owner, "tool_allowlist", None)
+        if isinstance(allowlist, (set, frozenset, list, tuple)):
+            return frozenset(allowlist)
+    return None
 
 
 class ToolManager:
@@ -712,6 +718,10 @@ class ToolManager:
 
         from agent.tools.mcp.mcp_tool import McpTool
         current = self._mcp_tool_instances
+        # A sub agent kept to a `tools` list only gets the MCP tools it names.
+        allowlist = tool_allowlist(agent)
+        if allowlist is not None:
+            current = {name: tool for name, tool in current.items() if name in allowlist}
         registry_names = set(current.keys())
 
         agent_tools = agent.tools
@@ -860,7 +870,10 @@ class ToolManager:
             else:
                 tool_instance = tool_class()
                 if hasattr(self, 'tool_configs') and name in self.tool_configs:
-                    tool_instance.config = self.tool_configs[name]
+                    # A copy: tools write per-run values (cwd) into their config,
+                    # and this dict is the live config that gets saved to disk.
+                    tool_config = self.tool_configs[name]
+                    tool_instance.config = dict(tool_config) if isinstance(tool_config, dict) else tool_config
 
             return tool_instance
 

@@ -221,7 +221,7 @@ def discover_metadata(resource_url: str, www_authenticate: str = "") -> Optional
     # 2) Authorization-server metadata (RFC 8414). Fall back to the resource
     #    origin when the resource did not advertise a separate auth server.
     base = auth_server or _origin(resource_url)
-    asm = _fetch_as_metadata(base)
+    asm = _issuer_metadata(base, _fetch_as_metadata(base))
     if not asm:
         return None
 
@@ -262,6 +262,34 @@ def _parse_resource_metadata_url(www_authenticate: str) -> Optional[str]:
         if sep in rest:
             rest = rest.split(sep, 1)[0]
     return rest or None
+
+
+def _issuer_metadata(base: str, asm: Optional[dict]) -> Optional[dict]:
+    """The metadata of the issuer ``asm`` names, fetched from ``base``.
+
+    The callback compares the authorization response's ``iss`` with this
+    issuer (RFC 9207), so it must not be taken on another server's word: when
+    ``base`` names a different issuer (an MCP server relaying its
+    authorization server's metadata), only the metadata that issuer publishes
+    itself is used.
+    """
+    if not asm:
+        return None
+    issuer = asm.get("issuer")
+    if not isinstance(issuer, str) or not issuer:
+        asm["issuer"] = base
+        return asm
+    if issuer.rstrip("/") == base.rstrip("/"):
+        return asm
+    own = _fetch_as_metadata(issuer)
+    own_issuer = own.get("issuer") if own else None
+    if not isinstance(own_issuer, str) or own_issuer.rstrip("/") != issuer.rstrip("/"):
+        logger.warning(
+            f"[MCP-OAuth] Metadata at {base} names issuer {issuer}, "
+            f"which does not publish matching metadata itself"
+        )
+        return None
+    return own
 
 
 def _fetch_as_metadata(base: str) -> Optional[dict]:
@@ -429,9 +457,27 @@ class OAuthHandler:
         _register_pending(state, self)
         return f"{self.metadata['authorization_endpoint']}?{urllib.parse.urlencode(params)}"
 
-    def finish_authorization(self, code: str) -> bool:
-        """Exchange an authorization code for tokens."""
+    def _issuer_error(self, iss: Optional[str]) -> Optional[str]:
+        """Why an authorization response carrying ``iss`` must not be
+        redeemed (RFC 9207), or None. Issuers are compared exactly."""
+        expected = self.metadata.get("issuer")
+        if iss is None:
+            if self.metadata.get("authorization_response_iss_parameter_supported") is True:
+                return f"no iss in the response, though {expected} sends one"
+            return None
+        if expected and iss != expected:
+            return f"response issued by {iss!r}, expected {expected!r}"
+        return None
+
+    def finish_authorization(self, code: str, iss: Optional[str] = None) -> bool:
+        """Exchange an authorization code for tokens. ``iss`` is the
+        response's issuer parameter, None when it had none."""
         if not self.metadata.get("token_endpoint") or not self._verifier:
+            return False
+        error = self._issuer_error(iss)
+        if error:
+            logger.warning(f"[MCP-OAuth:{self.server_name}] authorization rejected: {error}")
+            self._verifier = None
             return False
         fields = {
             "grant_type": "authorization_code",

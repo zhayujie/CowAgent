@@ -1,4 +1,5 @@
 import type {ChatFile} from '../files/chatFile';
+import type {AssetFileStatus} from '../protocol/assets';
 import type {AgentCoreFile, CapabilityKey, MemoryCategory, ScheduledTask, TaskRun} from '../protocol/resources';
 
 export type RootStackParamList = {
@@ -26,14 +27,28 @@ export type RootStackParamList = {
   /** One folder of where the chat works; each level deeper is another page, so going back goes up. */
   /** Without `sessionId` it shows the Agent's own workspace. */
   Workspace: {sessionId?: string; agentId?: string; path?: string; name?: string};
-  Tasks: undefined;
+  /** `tab` opens on the board or the schedules; the board only shows with background tasks on. */
+  Tasks: {tab?: 'board' | 'tasks'} | undefined;
+  /** A background task with its activity; polls while it runs. */
+  BoardTask: {taskId: number};
+  BoardTaskInfo: {taskId: number};
+  BoardTaskCreate: undefined;
+  /** Every background task, filtered, beyond the board's recent ones. */
+  BoardHistory: {status?: string} | undefined;
+  /** Approvals waiting on the user and results not yet seen. */
+  Inbox: undefined;
+  Approval: {approvalId: number};
   /** Without `task` the form creates a new one. */
   TaskEdit: {task?: ScheduledTask} | undefined;
   TaskRuns: {taskId?: string; title?: string} | undefined;
   TaskRun: {runId: string; run?: TaskRun};
-  Channels: undefined;
+  /** Chat apps, guest pages and the Chat API in one place. */
+  Integrations: undefined;
   /** `instanceId` picks one bot in multi-Agent mode; `add` opens the connect form for a new one. */
   Channel: {name: string; instanceId?: string; add?: boolean};
+  /** Who the channel's bot answers. */
+  /** `claim` opens on adding the first admin, as for a bot just connected. */
+  ChannelAccess: {name: string; instanceId?: string; claim?: boolean};
   Settings: undefined;
   Agents: undefined;
   AgentCreate: undefined;
@@ -47,11 +62,21 @@ export type RootStackParamList = {
   Runtime: undefined;
   Permissions: undefined;
   ExternalApi: undefined;
-  Access: undefined;
   Devices: undefined;
+  /** Versions of the synced assets; `path` keeps to the ones that changed that file. */
+  AssetsHistory: {path?: string} | undefined;
+  AssetsVersion: {id: string};
+  /** How `path` changed in version `id`; `restoreTo` is the version it goes back to ('' for none). */
+  AssetsFile: {id: string; path: string; status: AssetFileStatus; restoreTo: string};
+  /** A sync conflict waiting in the inbox, decided from the diff of each choice. */
+  AssetsConflict: {approvalId: number};
   GuestShares: undefined;
   /** No `slug` creates a page; `focus` jumps to the password field. */
   GuestShareEdit: {slug?: string; focus?: 'password'};
+  GuestShareEmbed: {slug: string};
+  /** Visitor conversations of one guest page. */
+  GuestShareLogs: {slug: string; name?: string};
+  GuestShareLog: {slug: string; sessionId: string};
   McpDetail: {name: string};
   McpEdit: {name?: string} | undefined;
   Logs: undefined;

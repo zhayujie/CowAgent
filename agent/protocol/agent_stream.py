@@ -138,6 +138,25 @@ def _unreachable_message(error_str: str) -> str:
     )
 
 
+def format_tool_calls_for_log(tool_calls, tools) -> str:
+    """One log line for a turn's tool calls: long values cut short, credentials left out."""
+    rendered = []
+    for tc in tool_calls:
+        args = tc.get('arguments') or {}
+        if not isinstance(args, dict):
+            rendered.append(tc['name'])
+            continue
+        secret = getattr((tools or {}).get(tc['name']), "secret_params", ())
+        parts = []
+        for k, v in args.items():
+            v_str = "***" if k in secret else str(v)
+            if len(v_str) > 200:
+                v_str = v_str[:200] + f"...({len(v_str)} chars)"
+            parts.append(f"{k}={v_str}")
+        rendered.append(f"{tc['name']}({', '.join(parts)})" if parts else tc['name'])
+    return ', '.join(rendered)
+
+
 # Image references the channels append to the user query, e.g. "[图片: tmp/a.png]".
 _IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]")
 _IMAGE_ATTACHED = (
@@ -168,6 +187,18 @@ def _user_text(content) -> str:
     )
 
 
+def _is_silent_reply(msg) -> bool:
+    """An assistant message with no visible text and no tool call (at most thinking)."""
+    if not isinstance(msg, dict) or msg.get("role") != "assistant":
+        return False
+    content = msg.get("content")
+    if isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" for b in content
+    ):
+        return False
+    return not _user_text(content).strip()
+
+
 def _is_context_overflow(error_str_lower: str) -> bool:
     if "[context_overflow]" in error_str_lower:
         return True
@@ -186,6 +217,14 @@ def _is_message_format_error(error_str_lower: str) -> bool:
         _RE_HTTP_400.search(error_str_lower)
         or "invalid_request" in error_str_lower
         or "invalidparameter" in error_str_lower
+    )
+
+
+def output_limit_notice() -> str:
+    """Localized suffix for chat channels that render plain text."""
+    return "\n\n" + _t(
+        "[回复达到模型输出上限，内容不完整。]",
+        "[The reply reached the model's output limit and is incomplete.]",
     )
 
 
@@ -296,15 +335,18 @@ def _cut_off_message(cause: str, tool_name: Optional[str]) -> str:
     return message
 
 
-def build_tools_schema(tools: list) -> list:
+def build_tools_schema(tools: list, agent=None) -> list:
     """Build the tool definitions handed to the LLM.
 
     Prefer get_json_schema() when it yields real properties (lets tools augment
     schema at runtime), otherwise fall back to the static `tool.params` (MCP
-    tools rely on this).
+    tools rely on this). With ``agent``, each tool is bound to it first, so a
+    tool that describes itself per run sees the run before it is ever called.
     """
     tools_schema = []
     for tool in tools or []:
+        if agent is not None:
+            tool.context = agent
         if tool.name == "bash" and callable(getattr(tool, "refresh_runtime_config", None)):
             tool.refresh_runtime_config()
         input_schema = tool.params
@@ -328,6 +370,11 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
 
     On JSONDecodeError: detect truncation first (skip repair, surface max_tokens hint);
     otherwise try json-repair for escape issues; finally fall back to the raw decoder error.
+
+    Invalid JSON with no finish reason at all is also treated as cut off: the
+    stream ended before the provider's final chunk, so the arguments may stop
+    at any point, including right after a ``}`` inside a string value, which
+    json-repair would close into a complete-looking but truncated call.
     """
     truncated_by_limit = finish_reason in ("length", "max_tokens")
     if not args_str:
@@ -340,8 +387,13 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
     try:
         return json.loads(args_str), None
     except json.JSONDecodeError as e:
-        if truncated_by_limit or not args_str.rstrip().endswith("}"):
-            cause = "the output token limit" if truncated_by_limit else "arguments ending mid-JSON"
+        if truncated_by_limit or not finish_reason or not args_str.rstrip().endswith("}"):
+            if truncated_by_limit:
+                cause = "the output token limit"
+            elif not finish_reason:
+                cause = "the reply ending before the model finished"
+            else:
+                cause = "arguments ending mid-JSON"
             return {}, _cut_off_message(cause, tool_name)
         if _HAS_JSON_REPAIR:
             try:
@@ -393,6 +445,9 @@ class AgentStreamExecutor:
     4. Repeat until no more tool calls
     """
 
+    # Set per run in __init__; the default covers executors built without it.
+    cancel_event = None
+
     def __init__(
             self,
             agent,  # Agent instance
@@ -406,6 +461,7 @@ class AgentStreamExecutor:
             cancel_event=None,
             steer_inbox=None,
             allow_empty_response: bool = False,
+            show_output_limit_notice: bool = False,
     ):
         """
         Initialize stream executor
@@ -429,6 +485,8 @@ class AgentStreamExecutor:
                 outcome and is returned as-is instead of being replaced with
                 fallback text. Set for runs with no human waiting on a reply
                 (scheduled tasks), where silence can be the intended result.
+            show_output_limit_notice: Add a notice to displayed chat replies
+                that were cut short by the model's output limit.
         """
         self.agent = agent
         self.model = model
@@ -441,6 +499,7 @@ class AgentStreamExecutor:
         self.cancel_event = cancel_event
         self.steer_inbox = steer_inbox
         self.allow_empty_response = allow_empty_response
+        self.show_output_limit_notice = show_output_limit_notice
 
         # Message history - use provided messages or create new list
         self.messages = messages if messages is not None else []
@@ -452,6 +511,10 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # Set when the run fails because the model could not be reached or was
+        # overloaded rather than because of what was sent: the run stays in the
+        # history so a follow-up can carry it on.
+        self.failed_transiently = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success) tuples
@@ -462,6 +525,10 @@ class AgentStreamExecutor:
         # Absolute paths already reported as artifacts, so a write-then-edit
         # sequence on the same file only surfaces one card in the UI.
         self._emitted_artifacts = set()
+
+        # Outbound calls the previous turn held for the user's answer; each may
+        # run once in this turn (see agent.security.outbound).
+        self._outbound_grants = set()
 
         # Provider usage summed over every model call of this run; StepWriter
         # stamps it on the stored answer.
@@ -1090,6 +1157,23 @@ class AgentStreamExecutor:
             return
         self.messages[:] = [msg for msg in self.messages if msg is not hint]
 
+    def _drop_superseded_reply(self, reply) -> None:
+        """Remove an empty reply that another assistant message now directly follows.
+
+        Claude merges adjacent assistant messages, and rejects the merge once
+        it becomes the latest one when the empty reply held signed thinking:
+        that thinking no longer matches the response it came from. The empty
+        reply showed the user nothing, so nothing is lost.
+        """
+        if reply is None:
+            return
+        for idx, msg in enumerate(self.messages):
+            if msg is reply:
+                following = self.messages[idx + 1] if idx + 1 < len(self.messages) else None
+                if isinstance(following, dict) and following.get("role") == "assistant":
+                    del self.messages[idx]
+                return
+
     def run_stream(self, user_message: str) -> str:
         """
         Execute streaming reasoning loop
@@ -1113,6 +1197,11 @@ class AgentStreamExecutor:
         self.messages.append(self.run_user_message)
         self._run_images = None
         self._run_images_disabled = False
+        try:
+            from agent.security import outbound
+            self._outbound_grants = outbound.take_refused(self.agent)
+        except Exception as e:
+            logger.warning(f"[Outbound] Could not read held calls: {e}")
 
         # Trim context ONCE before the agent loop starts, not during tool steps.
         # This ensures tool_use/tool_result chains created during the current run
@@ -1192,6 +1281,7 @@ class AgentStreamExecutor:
         cancelled = False
         # An answer on the last allowed turn also leaves turn == max_turns.
         finished_with_answer = False
+        self.output_truncated = False
         try:
             while turn < self.max_turns:
                 # Check at the very top of every turn so a cancel arriving
@@ -1254,6 +1344,7 @@ class AgentStreamExecutor:
                                     "text": self._explicit_response_prompt()
                                 }]
                             }
+                            silent_reply = self.messages[-1] if self.messages and _is_silent_reply(self.messages[-1]) else None
                             self.messages.append(prompt_msg)
 
                             # The prompt must never reach persisted history, even
@@ -1264,6 +1355,7 @@ class AgentStreamExecutor:
                             finally:
                                 self.messages[:] = [m for m in self.messages if m is not prompt_msg]
                                 logger.debug("[Agent] Removed injected explicit-response prompt from message history")
+                                self._drop_superseded_reply(silent_reply)
                             final_response = assistant_msg
                             
                             # If LLM responded with tool_calls instead of text, fall through
@@ -1305,6 +1397,9 @@ class AgentStreamExecutor:
                             })
                             continue
                         logger.debug(f"✅ Done (no tool calls, stop_reason={stop_reason or 'none'})")
+                        self.output_truncated = stop_reason in ("length", "max_tokens") and bool(
+                            assistant_msg and assistant_msg.strip()
+                        )
                         self._emit_event("turn_end", {
                             "turn": turn,
                             "has_tool_calls": False,
@@ -1313,29 +1408,12 @@ class AgentStreamExecutor:
                         finished_with_answer = True
                         break
 
-                # Log tool calls with arguments (truncate long values like base64)
-                tool_calls_str = []
-                for tc in tool_calls:
-                    args = tc.get('arguments') or {}
-                    if isinstance(args, dict):
-                        parts = []
-                        for k, v in args.items():
-                            v_str = str(v)
-                            if len(v_str) > 200:
-                                v_str = v_str[:200] + f"...({len(v_str)} chars)"
-                            parts.append(f"{k}={v_str}")
-                        args_str = ', '.join(parts)
-                        if args_str:
-                            tool_calls_str.append(f"{tc['name']}({args_str})")
-                        else:
-                            tool_calls_str.append(tc['name'])
-                    else:
-                        tool_calls_str.append(tc['name'])
-                logger.info(f"🔧 {', '.join(tool_calls_str)}")
+                logger.info(f"🔧 {format_tool_calls_for_log(tool_calls, self.tools)}")
 
                 # Execute tools
                 tool_results = []
                 tool_result_blocks = []
+                loop_suspected = False
 
                 try:
                     already_run = self._run_parallel_calls(tool_calls)
@@ -1486,11 +1564,7 @@ class AgentStreamExecutor:
                                     f"⚠️  Detected potential loop: '{tool_name}' called {recent_success_count} times "
                                     f"with same args. Adding hint to LLM to provide final response."
                                 )
-                                # Add a gentle hint message to guide LLM to respond.
-                                # It is temporary: the next model call sees it and
-                                # then drops it, so it never becomes a user turn in
-                                # the persisted conversation.
-                                self._inject_loop_hint()
+                                loop_suspected = True
                     elif tool_calls:
                         # If we have tool_calls but no tool_result_blocks (unexpected error),
                         # create error results for all tool calls to maintain message integrity
@@ -1514,10 +1588,21 @@ class AgentStreamExecutor:
                     "tool_count": len(tool_calls),
                     "stop_reason": stop_reason
                 })
+                if loop_suspected:
+                    # Only after turn_end: the step stored there must not include
+                    # the hint, which the next model call reads and then drops.
+                    self._inject_loop_hint()
 
             if turn >= self.max_turns and not finished_with_answer:
                 logger.warning(f"⚠️  Reached max decision step limit: {self.max_turns}")
                 self._drain_and_close_steering()
+                # Tells whoever started the run that it stopped short, not finished.
+                run_context = getattr(self.agent, "_current_context", None)
+                if run_context is not None:
+                    try:
+                        run_context["step_limit_reached"] = self.max_turns
+                    except Exception:
+                        pass
                 
                 # Force model to summarize without tool calls
                 logger.info("[Agent] Requesting summary from LLM after reaching max steps...")
@@ -1536,9 +1621,15 @@ class AgentStreamExecutor:
                 
                 # Call LLM one more time to get summary (without retry to avoid loops)
                 try:
-                    summary_response, summary_tools, _ = self._call_llm_stream(retry_on_empty=False)
+                    summary_response, summary_tools, summary_stop_reason = self._call_llm_stream(
+                        retry_on_empty=False
+                    )
                     if summary_response:
                         final_response = summary_response
+                        self.output_truncated = (
+                            not summary_tools and bool(summary_response.strip())
+                            and summary_stop_reason in ("length", "max_tokens")
+                        )
                         logger.info(f"💭 Summary: {summary_response[:150]}{'...' if len(summary_response) > 150 else ''}")
                     else:
                         # Fallback if model still doesn't respond
@@ -1563,6 +1654,11 @@ class AgentStreamExecutor:
                     # A hint injected by the last tool turn was consumed by this
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
+
+            if self.show_output_limit_notice and self.output_truncated:
+                notice = output_limit_notice()
+                final_response = final_response.rstrip() + notice
+                self._emit_event("message_update", {"delta": notice})
 
         except AgentCancelledError:
             # User-initiated stop: wind down message history cleanly so the
@@ -1593,9 +1689,21 @@ class AgentStreamExecutor:
                 # Emit before agent_end so channels can mark UI as cancelled
                 self._emit_event("agent_cancelled", {"final_response": final_response})
             logger.info(f"[Agent] 🏁 Done ({turn} turns)" + (" [cancelled]" if cancelled else ""))
-            self._emit_event("agent_end", {"final_response": final_response, "cancelled": cancelled})
+            self._emit_event("agent_end", {
+                "final_response": final_response,
+                "cancelled": cancelled,
+                "output_truncated": self.output_truncated,
+            })
+            for tool in (self.tools or {}).values():
+                run_end = getattr(tool, "run_end", None)
+                if run_end is None:
+                    continue
+                try:
+                    run_end(final_response or "", cancelled)
+                except Exception as e:
+                    logger.warning(f"[Agent] {getattr(tool, 'name', tool)} run_end failed: {e}")
             from agent import plugin
-            plugin.turn_end(final_response=final_response, cancelled=cancelled)
+            plugin.turn_end(agent=self.agent, final_response=final_response, cancelled=cancelled)
 
         return final_response
 
@@ -1797,6 +1905,15 @@ class AgentStreamExecutor:
         the recovery paths above already rewrite the history for them.
         """
         model = getattr(self, "model", None)
+        run_context = getattr(getattr(self, "agent", None), "_current_context", None)
+        drop_pin = getattr(model, "drop_session_pin", None)
+        if run_context is not None and run_context.get("is_task") and callable(drop_pin):
+            # A task that picked a model falls back to its Agent's own first.
+            try:
+                if drop_pin():
+                    return True
+            except Exception as e:
+                logger.warning(f"[Agent] could not leave the task's model: {e}")
         use_fallback = getattr(model, "use_fallback", None)
         if not callable(use_fallback):
             return False
@@ -1864,7 +1981,7 @@ class AgentStreamExecutor:
         # has no tools at all, which is what LLMRequest expects.
         tools_schema = None
         if self.tools:
-            tools_schema = build_tools_schema(self._select_tools_for_injection())
+            tools_schema = build_tools_schema(self._select_tools_for_injection(), agent=self.agent)
 
         # Debug: dump the full system prompt and messages sent to the LLM.
         # Gated behind `debug` config to avoid flooding normal logs.
@@ -2092,6 +2209,9 @@ class AgentStreamExecutor:
             raise
 
         except Exception as e:
+            # A run the user stopped winds down as cancelled rather than
+            # retrying, falling back or failing on whatever error came last.
+            self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
 
@@ -2226,7 +2346,11 @@ class AgentStreamExecutor:
                 
                 logger.warning(f"⚠️ LLM API error (attempt {retry_count + 1}/{link_retries}): {e}")
                 logger.info(f"Retrying in {wait_time}s...")
-                time.sleep(wait_time)
+                if self.cancel_event is not None:
+                    self.cancel_event.wait(wait_time)
+                else:
+                    time.sleep(wait_time)
+                self._check_cancelled()
                 return self._call_llm_stream(
                     retry_on_empty=retry_on_empty, 
                     retry_count=retry_count + 1,
@@ -2256,6 +2380,8 @@ class AgentStreamExecutor:
                     _on_fallback=True,      # one attempt, then the next link
                     _exhausted=spent,
                 )
+
+            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
 
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link
@@ -2598,6 +2724,31 @@ class AgentStreamExecutor:
             # failure limit that aborts the conversation.
             return result
 
+        # Plugins may refuse a call the kernel allowed, never allow one it refused.
+        from agent import plugin
+        refusal = plugin.before_tool(tool_name, arguments, agent=self.agent)
+        if refusal:
+            result = {"status": "error", "result": refusal, "execution_time": 0}
+            self._emit_event("tool_execution_start", {
+                "tool_call_id": tool_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+            })
+            self._emit_event("tool_execution_end", {"tool_call_id": tool_id, "tool_name": tool_name, **result})
+            return result
+
+        held = self._outbound_hold(tool_name, arguments)
+        if held:
+            result = {"status": "error", "result": held, "execution_time": 0}
+            self._emit_event("tool_execution_start", {
+                "tool_call_id": tool_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+            })
+            self._emit_event("tool_execution_end", {"tool_call_id": tool_id, "tool_name": tool_name, **result})
+            # Not a tool failure, for the same reason as a permission refusal.
+            return result
+
         # Check for consecutive failures (retry protection)
         should_stop, stop_reason, is_critical, repetition_block = self._check_consecutive_failures(tool_name, arguments)
         if should_stop:
@@ -2768,6 +2919,62 @@ class AgentStreamExecutor:
         except Exception as e:
             logger.warning(f"[Permission] Check skipped for {tool_name}: {e}")
             return None
+
+    def _outbound_hold(self, tool_name: str, arguments: Dict) -> Optional[str]:
+        """Why this call did not run, when it sends data out after the
+        conversation read external content and the user did not allow it;
+        None when it may run. See agent.security.outbound.
+
+        Never raises: a broken check lets the call through as before.
+        """
+        try:
+            from agent.security import outbound
+
+            if not outbound.enabled():
+                return None
+            tool = (self.tools or {}).get(tool_name)
+            bash_tool = (self.tools or {}).get("bash")
+            shell = getattr(bash_tool, "windows_shell", None) if getattr(bash_tool, "_IS_WIN", False) else None
+            if not outbound.sends_out(tool, tool_name, arguments, agent=self.agent, shell=shell):
+                return None
+            if not outbound.read_external(self.messages, self.tools):
+                return None
+            if tool_name in self._outbound_grants:
+                self._outbound_grants.discard(tool_name)
+                return None
+            if not self._can_show_confirm_card():
+                outbound.remember_refused(self.agent, tool_name)
+                logger.info(f"🔐 Outbound call {tool_name} held for the user's confirmation")
+                return outbound.ASK_MESSAGE
+
+            confirm_id = outbound.open_request()
+            self._emit_event("tool_confirm_request", {
+                "confirm_id": confirm_id,
+                "tool_name": tool_name,
+                "summary": redact_secrets(outbound.summary(tool_name, arguments)),
+            })
+            allowed = outbound.wait(confirm_id, self.cancel_event)
+            self._emit_event("tool_confirm_resolved", {"confirm_id": confirm_id, "allowed": allowed is True})
+            logger.info(f"🔐 Outbound call {tool_name} {'allowed' if allowed else 'not allowed'} by the user")
+            if allowed:
+                return None
+            return outbound.DECLINED_MESSAGE if allowed is False else outbound.UNANSWERED_MESSAGE
+        except Exception as e:
+            logger.warning(f"[Outbound] Check skipped for {tool_name}: {e}")
+            return None
+
+    def _can_show_confirm_card(self) -> bool:
+        """A person is watching this run in a client that renders confirm cards."""
+        context = getattr(self.agent, "_current_context", None)
+        if context is None or not self.on_event:
+            return False
+        try:
+            if not context.get("tool_confirm"):
+                return False
+            return not (context.get("is_task") or context.get("is_scheduled_task")
+                        or context.get("is_delegated_task"))
+        except Exception:
+            return False
 
     def _build_tool_not_found_message(self, tool_name: str) -> str:
         """Build a helpful error message when a tool is not found.

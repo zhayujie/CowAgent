@@ -10,7 +10,7 @@ from agent.guest.access import LoginLimiter
 from bridge.bridge import Bridge
 from bridge.context import ContextType
 from bridge.reply import Reply, ReplyType
-from common import const
+from common import const, i18n
 from common.atomic_write import write_json_atomic
 from config import conf, load_config, global_config
 from plugins import *
@@ -218,7 +218,14 @@ class Godcmd(Plugin):
                 logger.warning(f"[Godcmd] cannot write {config_path}: {e}")
         if gconf["password"] == "":
             self.temp_password = _generate_temp_password()
-            logger.info("[Godcmd] 因未设置口令，本次的临时口令为%s。" % self.temp_password)
+            # Printed rather than logged so the password stays out of run.log.
+            logger.info(i18n.t("[Godcmd] 未设置口令，本次的临时口令已打印在终端。",
+                               "[Godcmd] No password set; this run's temporary password is printed in the terminal."))
+            try:
+                print(i18n.t(f"[Godcmd] 临时口令：{self.temp_password}",
+                             f"[Godcmd] Temporary password: {self.temp_password}"), flush=True)
+            except Exception:
+                pass
         else:
             self.temp_password = None
         custom_commands = conf().get("clear_memory_commands", [])

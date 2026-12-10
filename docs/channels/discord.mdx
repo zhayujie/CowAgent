@@ -42,7 +42,7 @@ Reading message text in both DMs and channels depends on this privileged intent.
 
 <Tabs>
   <Tab title="Web Console (Recommended)">
-    Open the Web Console (default `http://127.0.0.1:9899`), go to **Channels**, click **Add Channel**, choose **Discord**, paste the Bot Token, and click connect.
+    Open the Web Console (default `http://127.0.0.1:9899`), go to **Integrations**, click **Add**, choose **Discord**, paste the Bot Token, and click connect.
   </Tab>
   <Tab title="Config File">
     Add the following to `config.json` and start Cow:
@@ -68,6 +68,10 @@ The integration is ready when you see logs like:
 [Discord] Bot logged in as CowAgent#1234 (id=123456789)
 [Discord] ✅ Discord bot ready, listening for messages
 ```
+
+<Warning>
+  Every member of a server the bot is in can mention it or send it a direct message, and with **Public Bot** on in the developer portal, anyone with the invite link can add it to their own server. By default everyone gets the guest assistant; connecting it from the console takes you straight to adding an admin, after which you get the full Agent. You can also open the bot's profile in Discord and send it the `/claim <code>` printed in the terminal as a direct message. See [Access](/channels#access).
+</Warning>
 
 ## 2. Capabilities
 

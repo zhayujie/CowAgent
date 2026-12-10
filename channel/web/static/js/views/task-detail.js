@@ -11,10 +11,21 @@ let boardDetailStream = null;
 let boardDetailPollTimer = null;
 let boardDetailSending = false;
 let boardDetailRounds = 0;
+// The follow-up just sent, until the transcript has it: a scheduled task's
+// round stores its message only with the first step, after the run took it
+// off the task, so neither source shows it in between.
+let boardDetailSentReply = null;
 // Traces the user unfolded stay unfolded when the page redraws.
 const boardDetailOpenTraces = new Set();
+// Runs the user stopped (request id -> task id). The page lets go of them at
+// once, while the run may take a moment to reach a point where it can stop.
+const boardDetailHalted = new Map();
+// A stopped run is still winding down: keep reading until it is stored.
+let boardDetailHaltWaiting = false;
 
 const BOARD_DETAIL_POLL_MS = 3000;
+// A queued round is picked up within a second; catch its stream as it starts.
+const BOARD_DETAIL_QUEUED_POLL_MS = 1000;
 const BOARD_DETAIL_PAGE = 100;
 // A decision's line in the transcript (agent/task/approval.py, and the
 // "已通过审批 #N" of earlier versions); the approval entry already says it,
@@ -28,6 +39,7 @@ const BOARD_STATUS_META = {
     done:      { icon: 'fa-circle-check', tint: 'bg-primary-50 dark:bg-primary-900/20', color: 'text-primary-500', label: 'board_lane_done' },
     failed:    { icon: 'fa-circle-xmark', tint: 'bg-red-50 dark:bg-red-500/10', color: 'text-red-500', label: 'board_status_failed' },
     cancelled: { icon: 'fa-ban', tint: 'bg-slate-100 dark:bg-white/10', color: 'text-slate-400', label: 'board_status_cancelled' },
+    stopping:  { icon: 'fa-spinner fa-spin', tint: 'bg-slate-100 dark:bg-white/10', color: 'text-slate-500', label: 'board_status_stopping' },
 };
 
 function boardDetailEl(id) { return document.getElementById(`board-detail-${id}`); }
@@ -37,8 +49,21 @@ function boardDetailShowing(taskId) {
         && !!boardDetailTask && boardDetailTask.id === taskId;
 }
 
+// Waiting with no approval open: the user stopped its reply, and it waits
+// for them to carry on.
+function boardTaskStopped(task) {
+    if (task.status !== 'waiting') return false;
+    if (typeof task.awaiting_approval === 'boolean') return !task.awaiting_approval;
+    const list = task._approvals;
+    return !!list && !list.some(a => a.status === 'pending');
+}
+
 function boardStatusText(task) {
-    if (task.status === 'waiting') return t('board_wait_approval');
+    if (task.status === 'waiting') {
+        // A related task (parent or split-off) comes without its approvals.
+        if (!task._approvals) return t('board_lane_waiting');
+        return t(boardTaskStopped(task) ? 'board_status_stopped' : 'board_wait_approval');
+    }
     return t((BOARD_STATUS_META[task.status] || BOARD_STATUS_META.queued).label);
 }
 
@@ -51,6 +76,15 @@ function setBoardDetailIcon(meta, icon) {
 function stopBoardDetailLive() {
     if (boardDetailPollTimer) { clearTimeout(boardDetailPollTimer); boardDetailPollTimer = null; }
     if (boardDetailStream) { boardDetailStream.stop(); boardDetailStream = null; }
+    boardDetailHaltWaiting = false;
+}
+
+// Ends the reply on the page right away, shown as stopped.
+function haltBoardDetailStream() {
+    const live = boardDetailStream;
+    if (!live) return;
+    boardDetailHalted.set(live.requestId, boardDetailTask && boardDetailTask.id);
+    live.halt();
 }
 
 function boardTaskAgent(task) {
@@ -61,15 +95,24 @@ function boardTaskAgent(task) {
 
 // Every way into a task (a board card, the inbox, a link in a chat) lands on
 // its page, so Back returns to wherever the user was.
-function openBoardDetail(taskId) {
+// The Tasks tab Back leads to; the board unless the opener names another.
+let taskPageReturnTab = '';
+
+function openBoardDetail(taskId, returnTab) {
     if (!taskId) return;
     if (typeof boardHistoryIsOpen === 'function' && boardHistoryIsOpen()) closeBoardModal('board-history-modal-overlay');
+    taskPageReturnTab = returnTab || '';
     navigateTo('task', String(taskId));
 }
 
 // Called by navigateTo for /task/<id>.
 function showTaskPage(taskId) {
     if (!taskId) { navigateTo('tasks'); return; }
+    const backLabel = document.querySelector('#task-page-back [data-i18n]');
+    if (backLabel) {
+        backLabel.dataset.i18n = { tasks: 'task_page_back_schedules', records: 'task_page_back_records' }[taskPageReturnTab] || 'task_page_back';
+        backLabel.textContent = t(backLabel.dataset.i18n);
+    }
     if (boardDetailTask && boardDetailTask.id === taskId) { refreshBoardDetail(taskId); return; }
     stopBoardDetailLive();
     boardDetailTask = null;
@@ -103,6 +146,29 @@ function leaveTaskPage() {
 let taskFilePreviewToken = 0;
 let taskFilePreviewMeta = null;
 
+// The properties column and a file preview never share the page: a preview
+// hides the column, and closing it brings back whatever the user chose.
+const TASK_SIDE_HIDDEN_KEY = 'cow_task_side_hidden';
+
+function applyTaskSide() {
+    const page = document.getElementById('task-page');
+    const pane = document.getElementById('task-file-preview');
+    if (!page || !pane) return;
+    const shown = localStorage.getItem(TASK_SIDE_HIDDEN_KEY) !== '1' && pane.classList.contains('hidden');
+    page.classList.toggle('side-hidden', !shown);
+    const toggle = document.getElementById('task-side-toggle');
+    toggle.classList.toggle('is-active', shown);
+    toggle.setAttribute('aria-pressed', String(shown));
+}
+
+function toggleTaskSide() {
+    const previewOpen = !document.getElementById('task-file-preview').classList.contains('hidden');
+    if (previewOpen || localStorage.getItem(TASK_SIDE_HIDDEN_KEY) === '1') localStorage.removeItem(TASK_SIDE_HIDDEN_KEY);
+    else localStorage.setItem(TASK_SIDE_HIDDEN_KEY, '1');
+    if (previewOpen) closeTaskFilePreview();
+    applyTaskSide();
+}
+
 async function openTaskFilePreview(target) {
     const token = ++taskFilePreviewToken;
     const pane = document.getElementById('task-file-preview');
@@ -115,6 +181,7 @@ async function openTaskFilePreview(target) {
     body.replaceChildren(stage);
     pane.classList.remove('hidden');
     pane.setAttribute('aria-hidden', 'false');
+    applyTaskSide();
     let meta = null;
     try {
         meta = await wsResolveMeta(typeof target === 'string' ? { path: target } : target);
@@ -147,10 +214,13 @@ function closeTaskFilePreview() {
     pane.classList.add('hidden');
     pane.setAttribute('aria-hidden', 'true');
     document.getElementById('task-file-body').innerHTML = '';
+    applyTaskSide();
 }
 
 function leaveTaskPageToBoard() {
-    navigateTo('tasks', taskFeatureEnabled ? 'board' : undefined);
+    const tab = taskPageReturnTab || (taskFeatureEnabled ? 'board' : undefined);
+    taskPageReturnTab = '';
+    navigateTo('tasks', tab);
 }
 
 // A task linked from a chat (its result, or the step that started it).
@@ -173,7 +243,9 @@ function refreshBoardDetail(taskId) {
         const prev = boardDetailTask && boardDetailTask.id === data.task.id ? boardDetailTask : null;
         const task = data.task;
         const approvals = data.approvals || [];
+        task._approvals = approvals;
         boardDetailTask = task;
+        if (typeof markTaskResultRead === 'function') markTaskResultRead(task);
         renderBoardDetailHead(task);
         renderBoardDetailPost(task);
         renderBoardDetailSide(task);
@@ -183,8 +255,7 @@ function refreshBoardDetail(taskId) {
         // without the console; reading the stored transcript catches both.
         const moved = !prev || prev.status !== task.status || prev.run_count !== task.run_count
             || (prev.pending_display || '') !== (task.pending_display || '')
-            || task.status === 'running' || boardApprovalsChanged(prev, approvals);
-        boardDetailTask._approvals = approvals;
+            || task.status === 'running' || boardDetailHaltWaiting || boardApprovalsChanged(prev, approvals);
         if (moved) return loadBoardTranscript(task, approvals, load);
         scheduleBoardDetailPoll(task);
     }).catch(err => {
@@ -201,11 +272,11 @@ function boardApprovalsChanged(prev, approvals) {
 function scheduleBoardDetailPoll(task) {
     if (boardDetailPollTimer) clearTimeout(boardDetailPollTimer);
     boardDetailPollTimer = null;
-    if (!['queued', 'running', 'waiting'].includes(task.status)) return;
+    if (!['queued', 'running', 'waiting', 'stopping'].includes(task.status) && !boardDetailHaltWaiting) return;
     boardDetailPollTimer = setTimeout(() => {
         boardDetailPollTimer = null;
         if (boardDetailShowing(task.id) && !boardDetailStream) refreshBoardDetail(task.id);
-    }, BOARD_DETAIL_POLL_MS);
+    }, ['queued', 'stopping'].includes(task.status) ? BOARD_DETAIL_QUEUED_POLL_MS : BOARD_DETAIL_POLL_MS);
 }
 
 // What the user wrote, without the lines that only record a decision.
@@ -225,11 +296,21 @@ function loadBoardTranscript(task, approvals, load) {
             const since = (task.created_at || 0) - 2;
             messages = messages.filter(m => (m.created_at || 0) >= since);
         }
-        const active = data && data.active_request;
+        let active = data && data.active_request;
+        // A stopped run of this task that has ended needs no remembering.
+        boardDetailHalted.forEach((taskId, requestId) => {
+            if (taskId === task.id && (!active || active.request_id !== requestId)) boardDetailHalted.delete(requestId);
+        });
+        // A task being stopped is not followed: what it still does is dropped.
+        const halted = !!active && (boardDetailHalted.has(active.request_id) || task.status === 'stopping');
+        if (halted) active = null;
+        boardDetailHaltWaiting = halted;
         const chat = boardDetailEl('chat');
         const scroller = document.getElementById('task-page-scroll');
         const sameTask = chat.dataset.taskId === String(task.id);
         const scrollTop = scroller.scrollTop;
+        // Whoever was following the end keeps seeing it as the redraw adds to it.
+        const stick = sameTask && boardDetailNearBottom();
         chat.dataset.taskId = String(task.id);
         chat.innerHTML = '';
 
@@ -258,7 +339,7 @@ function loadBoardTranscript(task, approvals, load) {
         });
         boardDetailRounds = rounds.length;
 
-        let resumeEl = null;
+        let liveEl = null;
         let lastReply = null;
         let lastShownUser = '';
         rounds.forEach((r, ri) => {
@@ -267,13 +348,14 @@ function loadBoardTranscript(task, approvals, load) {
                 lastShownUser = r.user;
             }
             r.replies.forEach(msg => {
+                if (halted && msg.run_state === 'running') msg = Object.assign({}, msg, { run_state: 'cancelled' });
                 const ts = new Date((msg.created_at || 0) * 1000);
                 const parts = splitAssistantTurn(msg);
                 parts.forEach((part, i) => {
                     const isLast = i === parts.length - 1;
                     const partMsg = msg.run_state && !isLast ? Object.assign({}, part.msg, { run_state: null }) : part.msg;
                     const el = boardAgentItem(partMsg, ts, part.peer, task, rounds.length > 1 ? ri + 1 : 0, `${task.id}:${ri}:${msg.id || msg.created_at}:${i}`);
-                    if (active && msg.run_state === 'running' && isLast && !part.peer) resumeEl = el;
+                    if (msg.run_state === 'running' && isLast && !part.peer) liveEl = el;
                     if (!part.peer) lastReply = el;
                     chat.appendChild(el);
                 });
@@ -285,14 +367,30 @@ function loadBoardTranscript(task, approvals, load) {
         const pendingText = boardUserText(task.pending_display);
         // History and pending_display can briefly both carry the same follow-up
         // when a round takes it; show it once.
+        let sent = boardDetailSentReply && boardDetailSentReply.taskId === task.id ? boardDetailSentReply : null;
+        if (sent && lastUserText.includes(sent.text)) sent = boardDetailSentReply = null;
         if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
             chat.appendChild(boardUserItem(pendingText, new Date(), true));
+        } else if (sent) {
+            chat.appendChild(boardUserItem(sent.text, sent.at));
         }
         if (task.status === 'done' && lastReply) markBoardResult(lastReply);
-        renderBoardActivityTail(task, !!active);
-        if (sameTask) scroller.scrollTop = scrollTop;
+        // The run in progress reads as in a chat: its reply so far with dots
+        // at the end, or the Agent's face with dots until it has one. One the
+        // user stopped is not waited on.
+        const going = (task.status === 'queued' || task.status === 'running') && !halted;
+        if (liveEl) {
+            liveEl.querySelectorAll('.agent-status-step').forEach(s => s.remove());
+            if (going) liveEl.querySelector('.msg-content').insertAdjacentHTML('beforeend', boardTypingDots());
+        } else if (going) {
+            chat.appendChild(boardPendingItem(task));
+        }
+        renderBoardActivityTail(task);
+        if (stick) scroller.scrollTop = scroller.scrollHeight;
+        else if (sameTask) scroller.scrollTop = scrollTop;
         if (active && active.request_id) {
-            boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, resumeEl);
+            boardDetailStream = followBoardStream(task, active.request_id, active.after_seq || 0, liveEl);
+            updateBoardDetailSend();
         } else {
             scheduleBoardDetailPoll(task);
         }
@@ -302,16 +400,41 @@ function loadBoardTranscript(task, approvals, load) {
     });
 }
 
-// Where the run stands now, after the last entry.
-function renderBoardActivityTail(task, streaming) {
+function boardTypingDots() {
+    return `<div class="td-typing">${'<span class="w-2 h-2 rounded-full bg-primary-400 animate-pulse-dot"></span>'.repeat(3)}</div>`;
+}
+
+// The Agent about to reply: its face and the typing dots, as in a chat.
+function boardPendingItem(task) {
+    const agent = boardTaskAgent(task);
+    const el = document.createElement('div');
+    el.className = 'td-item is-agent td-pending';
+    el.innerHTML = `
+        <div class="td-avatar">${agentAvatarHTML(agent, 32)}</div>
+        <div class="td-item-main">
+            ${boardItemHead(agent ? (agent.name || agent.id) : 'Agent', '', '')}
+            <div class="td-card msg-content">${boardTypingDots()}</div>
+        </div>`;
+    return el;
+}
+
+// How the run ended, or that it is stopping, after the last entry.
+function renderBoardActivityTail(task) {
     const chat = boardDetailEl('chat');
-    if (task.status === 'queued' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-hourglass-half"></i>${escapeHtml(t('board_detail_queued'))}`));
-    } else if (task.status === 'running' && !streaming) {
-        chat.insertAdjacentHTML('beforeend', boardDetailNotice(`<i class="fas fa-spinner fa-spin"></i>${escapeHtml(t('board_detail_running'))}`));
+    if (task.status === 'stopping') {
+        chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-spinner fa-spin', 'is-running',
+            escapeHtml(t('board_status_stopping')), '', task.updated_at));
+    } else if (boardTaskStopped(task)) {
+        chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-hand', 'is-pending',
+            escapeHtml(t('task_event_stopped')), '', task.updated_at));
     } else if (task.status === 'failed') {
+        const reason = task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '';
+        const fix = task.error_kind === 'step_limit'
+            ? `<button type="button" class="td-error-action" onclick="openConfigField('config-agent-card', 'cfg-max-steps')">
+                   <i class="fas fa-sliders"></i>${escapeHtml(t('board_adjust_max_steps'))}</button>`
+            : '';
         chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-circle-xmark', 'is-rejected',
-            escapeHtml(t('task_event_failed')), task.error ? `<div class="bd-box is-error mt-1.5">${escapeHtml(task.error)}</div>` : '', task.finished_at || task.updated_at));
+            escapeHtml(t('task_event_failed')), reason + fix, task.finished_at || task.updated_at));
     } else if (task.status === 'cancelled') {
         chat.insertAdjacentHTML('beforeend', boardEventHtml('fa-ban', 'is-expired',
             escapeHtml(t('task_event_cancelled')), '', task.finished_at || task.updated_at));
@@ -450,7 +573,7 @@ function boardApprovalItem(appr, task) {
     const [cls, icon, key] = BOARD_APPROVAL_OUTCOME[appr.status] || BOARD_APPROVAL_OUTCOME.expired;
     const title = `<div class="td-event-title">${escapeHtml(appr.label || '')}</div>`;
     const summary = appr.summary ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : '';
-    const outcome = [t(key), boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
+    const outcome = [t(key), appr.choice || '', boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
         .filter(Boolean).map(escapeHtml).join(' · ');
     const note = appr.decision_note ? `<div class="td-event-note">${escapeHtml(appr.decision_note)}</div>` : '';
     wrap.innerHTML = boardEventHtml('fa-hand', cls, line, `
@@ -481,16 +604,25 @@ function followBoardStream(task, requestId, afterSeq, resumeEl) {
     let es = null;
     let stopped = false;
     const live = {
+        requestId,
         stop() {
             stopped = true;
             if (es) es.close();
+        },
+        halt() {
+            if (stopped) return;
+            view.handle({ type: 'cancelled' });
+            finish();
         },
     };
     const finish = () => {
         if (stopped) return;
         live.stop();
         view.settle();
-        if (boardDetailStream === live) boardDetailStream = null;
+        if (boardDetailStream === live) {
+            boardDetailStream = null;
+            updateBoardDetailSend();
+        }
         // The stored copy replaces the streamed one, and picks up the next
         // round when a reply queued another.
         setTimeout(() => { if (boardDetailShowing(task.id)) { boardDetailTask = null; refreshBoardDetail(task.id); } }, 400);
@@ -534,7 +666,7 @@ function boardStreamView(task, resumeEl) {
 
     const ensure = () => {
         if (botEl) return;
-        chat.querySelectorAll('.td-notice').forEach(el => el.remove());
+        chat.querySelectorAll('.td-notice, .td-pending').forEach(el => el.remove());
         const roundNo = boardDetailRounds > 1 ? boardDetailRounds : 0;
         adopt(boardAgentItem({ content: '' }, new Date(), null, task, roundNo, ''));
         chat.appendChild(botEl);
@@ -550,7 +682,7 @@ function boardStreamView(task, resumeEl) {
             stepsEl.className = 'agent-steps';
             box.insertBefore(stepsEl, contentEl);
         }
-        box.querySelectorAll('.agent-status-step').forEach(s => s.remove());
+        box.querySelectorAll('.agent-status-step, .td-typing').forEach(s => s.remove());
         contentEl.classList.add('sse-streaming');
         // Watching it work is the point while it runs.
         el.classList.add('show-trace');
@@ -779,9 +911,9 @@ function renderBoardDetailHead(task) {
         `<span>${escapeHtml(t('task_updated').replace('{t}', boardRelTime(task.updated_at)))}</span>`,
     ];
     boardDetailEl('sub').innerHTML = sub.join('<span class="sep">·</span>');
-    const active = ['queued', 'running', 'waiting'].includes(task.status);
+    const active = ['queued', 'running', 'waiting', 'stopping'].includes(task.status);
     boardDetailEl('actions').classList.remove('hidden');
-    boardDetailEl('cancel').classList.toggle('hidden', !active);
+    boardDetailEl('cancel').classList.toggle('hidden', !active || task.status === 'stopping');
     boardDetailEl('retry').classList.toggle('hidden', active);
 }
 
@@ -794,7 +926,16 @@ function boardDescOrigin(task) {
         const agent = boardTaskAgent(task);
         return t('task_desc_from_chat').replace('{agent}', agent ? (agent.name || agent.id) : 'Agent');
     }
+    if (task.source === 'task' && task.parent_id) {
+        return t('task_desc_from_task').replace('{id}', String(task.parent_id));
+    }
     return t(task.source === 'schedule' ? 'task_desc_from_schedule' : 'task_desc_from_manual');
+}
+
+// A related task (the one this was split from, or one split from this) as a
+// link to its page, with where it stands.
+function boardTaskRef(ref) {
+    return `<a href="#" class="bd-task-ref" data-task-id="${ref.id}"><span class="bd-task-ref-title">#${ref.id} ${escapeHtml(ref.title || '')}</span><span class="bd-status is-${ref.status}">${escapeHtml(boardStatusText(ref))}</span></a>`;
 }
 
 function renderBoardDetailPost(task) {
@@ -802,7 +943,7 @@ function renderBoardDetailPost(task) {
     let foot = '';
     if (task.status === 'done' && task.result) {
         foot = `<button type="button" class="td-desc-jump is-done" data-jump="result"><i class="fas fa-circle-check"></i><span>${escapeHtml(t('task_done_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
-    } else if (task.status === 'waiting') {
+    } else if (task.status === 'waiting' && !boardTaskStopped(task)) {
         foot = `<button type="button" class="td-desc-jump is-wait" data-jump="pending"><i class="fas fa-hand"></i><span>${escapeHtml(t('task_wait_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
     }
     const key = `${task.id}:${task.prompt || ''}:${foot}`;
@@ -848,15 +989,20 @@ function boardSideFacts(rows) {
 
 function renderBoardDetailSide(task) {
     const rows = [
-        [t('board_meta_status'), `<span class="bd-status is-${task.status}">${escapeHtml(boardStatusText(task))}</span>`],
         [t('record_detail_agent'), boardOwner(task.agent_id)],
+        ...(task.model ? [[t('board_field_model'), escapeHtml(task.model)]] : []),
         [t('board_meta_source'), boardSourceChip(task)],
         [t('board_meta_created'), escapeHtml(new Date(task.created_at * 1000).toLocaleString())],
     ];
     if (task.started_at) {
-        rows.push([t('board_meta_duration'), escapeHtml(boardDuration(task.started_at, task.status === 'running' ? 0 : (task.finished_at || task.updated_at)))]);
+        rows.push([t('board_meta_duration'), escapeHtml(boardDuration(task.started_at, ['running', 'stopping'].includes(task.status) ? 0 : (task.finished_at || task.updated_at)))]);
     }
     if (task.run_count > 1) rows.push([t('board_meta_rounds'), String(task.run_count)]);
+    if (task.parent) rows.push([t('board_meta_parent'), boardTaskRef(task.parent)]);
+    if (task.children && task.children.length) {
+        rows.push([`${t('board_meta_children')} (${task.children.length})`,
+            `<div class="bd-task-refs">${task.children.map(boardTaskRef).join('')}</div>`]);
+    }
     const side = boardDetailEl('side');
     // The settings keep their own state (an open picker, a half-typed
     // approval point) across polls, so they are built once per task and
@@ -866,7 +1012,12 @@ function renderBoardDetailSide(task) {
         side.innerHTML = '<div id="bd-side-facts" class="bd-section"></div><div id="bd-side-settings"></div>';
         renderBoardDetailSettings(task);
     }
-    document.getElementById('bd-side-facts').innerHTML = boardSideFacts(rows);
+    const facts = document.getElementById('bd-side-facts');
+    facts.innerHTML = boardSideFacts(rows);
+    facts.querySelectorAll('.bd-task-ref').forEach(link => link.addEventListener('click', e => {
+        e.preventDefault();
+        openBoardDetail(Number(link.dataset.taskId), taskPageReturnTab);
+    }));
 }
 
 // Where the task reports and where it stops to ask, changed in place and
@@ -921,6 +1072,8 @@ function renderBoardDetailSettings(task) {
 function boardComposerMode(task) {
     if (task.status === 'running') return { hint: 'board_reply_hint_running', placeholder: 'board_reply_ph_running' };
     if (task.status === 'queued') return { hint: 'board_reply_hint_queued', placeholder: 'board_reply_ph_more' };
+    if (task.status === 'stopping') return { hint: 'board_reply_hint_stopping', placeholder: 'board_reply_ph_finished' };
+    if (boardTaskStopped(task)) return { hint: 'board_reply_hint_stopped', placeholder: 'board_reply_ph_finished' };
     if (task.status === 'waiting') return { hint: 'board_reply_hint_waiting', placeholder: 'board_reply_ph_more' };
     return { hint: 'board_reply_hint_finished', placeholder: 'board_reply_ph_finished' };
 }
@@ -933,9 +1086,46 @@ function renderBoardDetailComposer(task) {
     updateBoardDetailSend();
 }
 
+// While a reply streams in, an empty composer offers Stop, as the chat does:
+// it ends this reply, not the task, which takes follow-ups as before. Typing
+// turns it back into Send, which steers the round.
+function boardDetailCanStop() {
+    return !!boardDetailStream && !!boardDetailTask && !boardDetailEl('input').value.trim();
+}
+
 function updateBoardDetailSend() {
     const input = boardDetailEl('input');
-    boardDetailEl('send').disabled = boardDetailSending || !input.value.trim() || !boardDetailTask;
+    const send = boardDetailEl('send');
+    const stop = boardDetailCanStop();
+    send.classList.toggle('send-btn-cancel', stop);
+    send.innerHTML = `<i class="fas ${stop ? 'fa-stop' : 'fa-paper-plane'} text-sm"></i>`;
+    send.title = stop ? t('tip_cancel') : '';
+    send.disabled = !stop && (boardDetailSending || !boardDetailTask || boardDetailTask.status === 'stopping' || !input.value.trim());
+}
+
+function stopBoardDetailReply() {
+    const task = boardDetailTask;
+    const live = boardDetailStream;
+    if (!task || !live) return;
+    const requestId = live.requestId;
+    haltBoardDetailStream();
+    fetch('/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id: requestId, session_id: task.session_id, agent_id: task.agent_id || '', lang: currentLang }),
+    }).then(res => res.json()).then(data => {
+        // Answered either way; only a count says the run was reached.
+        if (!data || data.status !== 'success' || !data.cancelled) throw new Error('not cancelled');
+    }).catch(err => {
+        console.warn('[TaskBoard] stop failed:', err);
+        // Not stopped after all: follow the run again, and say so.
+        boardDetailHalted.delete(requestId);
+        if (!boardDetailShowing(task.id)) return;
+        boardDetailTask = null;
+        refreshBoardDetail(task.id).then(() => {
+            if (boardDetailShowing(task.id)) boardDetailEl('hint').textContent = t('board_stop_missed');
+        });
+    });
 }
 
 function sendBoardDetailReply() {
@@ -945,6 +1135,15 @@ function sendBoardDetailReply() {
     if (!task || !message || boardDetailSending) return;
     boardDetailSending = true;
     updateBoardDetailSend();
+    // A reply that starts a round shows at once with the Agent's dots under
+    // it, as in a chat; the refresh after the send redraws both for real.
+    const shown = [];
+    if (task.status !== 'running') {
+        const chat = boardDetailEl('chat');
+        chat.querySelectorAll('.td-pending').forEach(el => el.remove());
+        shown.push(chat.appendChild(boardUserItem(message, new Date())), chat.appendChild(boardPendingItem(task)));
+        scrollBoardDetailToEnd(true);
+    }
     boardFetchJSON(`/api/tasks/${task.id}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -952,7 +1151,9 @@ function sendBoardDetailReply() {
     }).then(data => {
         input.value = '';
         input.style.height = '';
+        input.style.overflowY = '';
         if (data.mode === 'steer') {
+            boardDetailEl('chat').querySelectorAll('.td-pending').forEach(el => el.remove());
             // The round may already show this follow-up above the live reply
             // (queued just as the run took it); don't add a second copy below.
             if (boardLastUserText() !== message) {
@@ -961,10 +1162,12 @@ function sendBoardDetailReply() {
             scrollBoardDetailToEnd(true);
             return;
         }
+        boardDetailSentReply = { taskId: task.id, text: boardUserText(message), at: new Date() };
         boardDetailTask = null;
         refreshBoardDetail(task.id).then(() => scrollBoardDetailToEnd(true));
         loadTaskBoard();
     }).catch(err => {
+        shown.forEach(el => el.remove());
         boardDetailEl('hint').textContent = err.message || t('board_action_failed');
     }).finally(() => {
         boardDetailSending = false;
@@ -976,6 +1179,7 @@ function autoGrowBoardDetailInput() {
     const input = boardDetailEl('input');
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
+    input.style.overflowY = input.scrollHeight > 200 ? 'auto' : 'hidden';
 }
 
 // ---- Wiring ------------------------------------------------------------------------
@@ -987,6 +1191,8 @@ function autoGrowBoardDetailInput() {
     boardDetailEl('retry').addEventListener('click', () => boardTaskAction('retry'));
     boardDetailEl('delete').addEventListener('click', () => boardTaskAction('delete'));
     document.getElementById('task-page-back').addEventListener('click', leaveTaskPageToBoard);
+    document.getElementById('task-side-toggle').addEventListener('click', toggleTaskSide);
+    applyTaskSide();
 
     document.getElementById('task-file-close').addEventListener('click', closeTaskFilePreview);
     document.getElementById('task-file-external').addEventListener('click', () => {
@@ -1013,7 +1219,10 @@ function autoGrowBoardDetailInput() {
             sendBoardDetailReply();
         }
     });
-    boardDetailEl('send').addEventListener('click', sendBoardDetailReply);
+    boardDetailEl('send').addEventListener('click', () => {
+        if (boardDetailCanStop()) stopBoardDetailReply();
+        else sendBoardDetailReply();
+    });
 
     // The chat's bubble actions are bound to its own message list.
     document.getElementById('view-task').addEventListener('click', (e) => {

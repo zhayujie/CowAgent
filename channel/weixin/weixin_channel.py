@@ -25,7 +25,7 @@ from channel.weixin.weixin_api import (
     DEFAULT_BASE_URL, CDN_BASE_URL,
 )
 from channel.weixin.weixin_message import WeixinMessage
-from common import state_dir
+from common import i18n, state_dir
 from common.expired_dict import ExpiredDict
 from common.log import logger
 from common.media_download import MAX_FILE_BYTES, remove_download, save_response
@@ -298,8 +298,10 @@ class WeixinChannel(ChatChannel):
         self._hold_login(token)
         self.login_status = self.LOGIN_STATUS_OK
 
-        logger.info(f"[Weixin] 微信通道已启动，凭证保存在 {self._credentials_path}，"
-                     f"如需重新扫码登录请删除该文件后重启")
+        logger.info(i18n.t(
+            f"[Weixin] 微信通道已启动，凭证保存在 {self._credentials_path}，如需重新扫码登录请删除该文件后重启",
+            f"[Weixin] WeChat channel started; credentials are saved in {self._credentials_path}. "
+            "Delete that file and restart to log in again."))
         self.report_startup_success()
 
         self._poll_loop()
@@ -316,7 +318,8 @@ class WeixinChannel(ChatChannel):
         self.login_status = self.LOGIN_STATUS_IDLE
         if not self._stop_event.is_set():
             logger.info("[Weixin] QR login ended without success, waiting for stop or reconnect...")
-            _console_print("  二维码登录超时，请通过控制台重新接入\n")
+            _console_print(i18n.t("  二维码登录超时，请通过控制台重新接入\n",
+                                  "  QR login timed out; reconnect from the console\n"))
             self._notify_cloud_status("error", self._login_error or "QR login timed out, please reconnect")
             self._stop_event.wait()
 
@@ -504,7 +507,8 @@ class WeixinChannel(ChatChannel):
     def _print_qr(qrcode_url: str):
         """Print QR code to terminal for scanning."""
         print("\n" + "=" * 60)
-        print("  请使用微信扫描二维码登录 (二维码约2分钟后过期)")
+        print(i18n.t("  请使用微信扫描二维码登录 (二维码约2分钟后过期)",
+                     "  Scan the QR code with WeChat to log in (expires in about 2 minutes)"))
         print("=" * 60)
         try:
             import qrcode as qr_lib
@@ -518,11 +522,13 @@ class WeixinChannel(ChatChannel):
                 print(buf.getvalue())
             except UnicodeEncodeError:
                 # Windows GBK terminals cannot render Unicode block characters
-                print("\n  (终端不支持显示二维码，请使用链接扫码)")
-                print(f"  二维码链接: {qrcode_url}\n")
+                print(i18n.t("\n  (终端不支持显示二维码，请使用链接扫码)",
+                             "\n  (This terminal cannot show the QR code; scan it from the link)"))
+                print(i18n.t(f"  二维码链接: {qrcode_url}\n", f"  QR code link: {qrcode_url}\n"))
         except ImportError:
-            print(f"\n  二维码链接: {qrcode_url}")
-            print("  (安装 'qrcode' 包可在终端显示二维码)\n")
+            print(i18n.t(f"\n  二维码链接: {qrcode_url}", f"\n  QR code link: {qrcode_url}"))
+            print(i18n.t("  (安装 'qrcode' 包可在终端显示二维码)\n",
+                         "  (Install the 'qrcode' package to show the QR code in the terminal)\n"))
 
     def _notify_cloud_qrcode(self, qrcode_url: str):
         """Send QR code URL to cloud console when running in cloud mode."""
@@ -589,10 +595,10 @@ class WeixinChannel(ChatChannel):
             return self._end_qr_login("No QR code returned from server")
 
         self._current_qr_url = qrcode_url
-        logger.info(f"[Weixin] 微信二维码链接: {qrcode_url}")
+        logger.info(i18n.t(f"[Weixin] 微信二维码链接: {qrcode_url}", f"[Weixin] WeChat QR code link: {qrcode_url}"))
         self._print_qr(qrcode_url)
         self._notify_cloud_qrcode(qrcode_url)
-        _console_print("  等待扫码...\n")
+        _console_print(i18n.t("  等待扫码...\n", "  Waiting for the scan...\n"))
 
         # Status polling may be redirected to another host after the scan; a
         # fresh code always starts over on the original one.
@@ -604,7 +610,8 @@ class WeixinChannel(ChatChannel):
         while not self._stop_event.is_set():
             if time.time() >= deadline:
                 logger.warning(f"[Weixin] QR login timed out after {QR_LOGIN_TIMEOUT_S}s")
-                _console_print(f"\n  二维码登录超时（{QR_LOGIN_TIMEOUT_S}s），请重启后重试")
+                _console_print(i18n.t(f"\n  二维码登录超时（{QR_LOGIN_TIMEOUT_S}s），请重启后重试",
+                                      f"\n  QR login timed out ({QR_LOGIN_TIMEOUT_S}s); restart and try again"))
                 return self._end_qr_login("QR login timed out, please reconnect")
 
             try:
@@ -620,7 +627,7 @@ class WeixinChannel(ChatChannel):
             elif status == "scaned":
                 self.login_status = self.LOGIN_STATUS_SCANNED
                 if not scanned_printed:
-                    _console_print("  已扫码，请在手机上确认...")
+                    _console_print(i18n.t("  已扫码，请在手机上确认...", "  Scanned; confirm on your phone..."))
                     scanned_printed = True
             elif status == "scaned_but_redirect":
                 redirect_host = (status_resp.get("redirect_host") or "").strip()
@@ -633,11 +640,13 @@ class WeixinChannel(ChatChannel):
                 refresh_count += 1
                 if refresh_count >= QR_MAX_REFRESHES:
                     logger.warning(f"[Weixin] QR code refreshed {QR_MAX_REFRESHES} times, giving up")
-                    _console_print(f"\n  二维码已刷新 {QR_MAX_REFRESHES} 次仍未扫码，请重启后重试")
+                    _console_print(i18n.t(f"\n  二维码已刷新 {QR_MAX_REFRESHES} 次仍未扫码，请重启后重试",
+                                          f"\n  Not scanned after {QR_MAX_REFRESHES} refreshes; restart and try again"))
                     return self._end_qr_login("QR code was not scanned in time, please reconnect")
                 if status == "verify_code_blocked":
                     logger.warning("[Weixin] Pairing code blocked after wrong attempts, refreshing QR code")
-                _console_print(f"  二维码已过期，正在刷新（{refresh_count}/{QR_MAX_REFRESHES}）...")
+                _console_print(i18n.t(f"  二维码已过期，正在刷新（{refresh_count}/{QR_MAX_REFRESHES}）...",
+                                      f"  QR code expired, refreshing ({refresh_count}/{QR_MAX_REFRESHES})..."))
                 try:
                     qr_resp = api.fetch_qr_code()
                     qrcode = qr_resp.get("qrcode", "")
@@ -652,7 +661,8 @@ class WeixinChannel(ChatChannel):
                     poll_api = api
                     scanned_printed = False
                     self._current_qr_url = qrcode_url
-                    logger.info(f"[Weixin] 微信二维码链接 ({refresh_count}/{QR_MAX_REFRESHES}): {qrcode_url}")
+                    logger.info(i18n.t(f"[Weixin] 微信二维码链接 ({refresh_count}/{QR_MAX_REFRESHES}): {qrcode_url}",
+                                       f"[Weixin] WeChat QR code link ({refresh_count}/{QR_MAX_REFRESHES}): {qrcode_url}"))
                     self._print_qr(qrcode_url)
                     self._notify_cloud_qrcode(qrcode_url)
                 except Exception as e:
@@ -662,7 +672,8 @@ class WeixinChannel(ChatChannel):
                 # The pairing code shown on the phone has no input path here, so
                 # waiting would only run into the timeout.
                 logger.warning("[Weixin] Login requires a pairing code, which is not supported")
-                _console_print("\n  微信要求输入配对码，当前版本暂不支持，请稍后重试")
+                _console_print(i18n.t("\n  微信要求输入配对码，当前版本暂不支持，请稍后重试",
+                                      "\n  WeChat asks for a pairing code, which this version does not support yet; try again later"))
                 return self._end_qr_login("Weixin requires a pairing code for this login, please retry later")
             elif status == "binded_redirect":
                 logger.warning("[Weixin] Scanned account is already bound, no new credentials issued")
@@ -678,7 +689,7 @@ class WeixinChannel(ChatChannel):
                     return self._end_qr_login("Login confirmed but no credentials returned")
 
                 self._current_qr_url = ""
-                _console_print(f"\n  ✅ 微信登录成功！bot_id={bot_id}")
+                _console_print(i18n.t(f"\n  ✅ 微信登录成功！bot_id={bot_id}", f"\n  ✅ WeChat login succeeded! bot_id={bot_id}"))
                 logger.info(f"[Weixin] Login confirmed: bot_id={bot_id}")
                 self._notify_cloud_connected()
 
@@ -732,7 +743,8 @@ class WeixinChannel(ChatChannel):
                         # network is what upstream risk control flags. A new
                         # attempt starts when the channel is restarted.
                         logger.error("[Weixin] Re-login failed, waiting for reconnect")
-                        _console_print("  微信登录已失效且重新扫码未完成，请通过控制台重新接入或重启\n")
+                        _console_print(i18n.t("  微信登录已失效且重新扫码未完成，请通过控制台重新接入或重启\n",
+                                                      "  WeChat login expired and the new scan did not finish; reconnect from the console or restart\n"))
                         self._notify_cloud_status(
                             "error",
                             self._login_error or "Weixin session expired, please reconnect",
@@ -1007,25 +1019,32 @@ class WeixinChannel(ChatChannel):
         # splits their text off before we get here, and doing it again would
         # duplicate the bubble.
         text_content = getattr(reply, "text_content", "") or ""
+        caption_sent = False
         if text_content and reply.type not in (ReplyType.TEXT, ReplyType.IMAGE_URL, ReplyType.IMAGE):
             self._send_text(text_content, receiver, context_token)
+            caption_sent = True
             time.sleep(0.3)
 
         if reply.type == ReplyType.TEXT:
             self._send_text(reply.content, receiver, context_token)
         elif reply.type in (ReplyType.IMAGE_URL, ReplyType.IMAGE):
-            self._send_image(reply.content, receiver, context_token)
+            self._send_image(reply.content, receiver, context_token,
+                             caption_sent=caption_sent)
         elif reply.type == ReplyType.FILE:
             if getattr(reply, "file_type", "") == "video":
-                self._send_video(reply.content, receiver, context_token)
+                self._send_video(reply.content, receiver, context_token,
+                                 caption_sent=caption_sent)
             else:
                 self._send_file(reply.content, receiver, context_token,
-                                file_name=getattr(reply, "file_name", ""))
+                                file_name=getattr(reply, "file_name", ""),
+                                caption_sent=caption_sent)
         elif reply.type in (ReplyType.VIDEO, ReplyType.VIDEO_URL):
-            self._send_video(reply.content, receiver, context_token)
+            self._send_video(reply.content, receiver, context_token,
+                             caption_sent=caption_sent)
         elif reply.type == ReplyType.VOICE:
             # ilink has no outbound voice item; deliver TTS as a file attachment.
-            self._send_file(reply.content, receiver, context_token)
+            self._send_file(reply.content, receiver, context_token,
+                            caption_sent=caption_sent)
         else:
             logger.warning(f"[Weixin] Unsupported reply type: {reply.type}, fallback to text")
             self._send_text(str(reply.content), receiver, context_token)
@@ -1067,6 +1086,36 @@ class WeixinChannel(ChatChannel):
             )
             return False
         return True
+
+    def _raise_if_refused(self, resp, receiver: str, kind: str,
+                          caption_sent: bool = False):
+        """Raise when the platform refused a media bubble.
+
+        ``_check_send_response`` reports a rejection as ``ret``/``errcode`` in an
+        HTTP 200 body, so calling it and dropping the verdict is what tells the
+        scheduler an image, file or video went out when it did not -- and the
+        scheduler deletes a one-time task on that word. A refusal surfaces the
+        same way a rejected text chunk does inside ``_send_text``.
+
+        ``caption_sent`` marks the one case where raising is wrong: the text
+        bubble that accompanies the media has already reached the user, so a
+        retry of ``send()`` -- ``ChatChannel._send`` and the scheduler's
+        ``_deliver_result`` both do that -- would deliver the caption again.
+        #4129/#4130 settled the same trade-off for text chunks: log a partial
+        delivery, raise only when nothing went out.
+        """
+        if self._check_send_response(resp, receiver):
+            return
+        reason = "ret={} errcode={}".format(resp.get("ret"), resp.get("errcode"))
+        if caption_sent:
+            logger.error(
+                f"[Weixin] {kind} refused for receiver={receiver}: {reason}; the "
+                f"caption already went out, so not raising -- a retry would repeat it"
+            )
+            return
+        raise RuntimeError(
+            "[Weixin] {} refused for receiver={}: {}".format(kind, receiver, reason)
+        )
 
     def _send_text(self, text: str, receiver: str, context_token: str):
         """Send ``text`` in chunks, raising when the platform refused all of them.
@@ -1133,7 +1182,8 @@ class WeixinChannel(ChatChannel):
             text = text[cut:].lstrip("\n")
         return chunks
 
-    def _send_image(self, img_path_or_url: str, receiver: str, context_token: str):
+    def _send_image(self, img_path_or_url: str, receiver: str, context_token: str,
+                    caption_sent: bool = False):
         local_path, downloaded = self._resolve_media(img_path_or_url)
         if not local_path:
             self._send_text("[Image send failed: file not found]", receiver, context_token)
@@ -1147,17 +1197,18 @@ class WeixinChannel(ChatChannel):
                 aes_key_b64=result["aes_key_b64"],
                 ciphertext_size=result["ciphertext_size"],
             )
-            self._check_send_response(resp, receiver)
-            logger.info(f"[Weixin] Image sent to {receiver}")
         except Exception as e:
             logger.error(f"[Weixin] Image send failed: {e}")
             self._send_text("[Image send failed]", receiver, context_token)
+            return
         finally:
             if downloaded:
                 remove_download(local_path)
+        self._raise_if_refused(resp, receiver, "image", caption_sent)
+        logger.info(f"[Weixin] Image sent to {receiver}")
 
     def _send_file(self, file_path_or_url: str, receiver: str, context_token: str,
-                   file_name: str = ""):
+                   file_name: str = "", caption_sent: bool = False):
         local_path, downloaded = self._resolve_media(file_path_or_url)
         if not local_path:
             self._send_text("[File send failed: file not found]", receiver, context_token)
@@ -1172,16 +1223,18 @@ class WeixinChannel(ChatChannel):
                 file_name=file_name or os.path.basename(local_path),
                 file_size=result["raw_size"],
             )
-            self._check_send_response(resp, receiver)
-            logger.info(f"[Weixin] File sent to {receiver}")
         except Exception as e:
             logger.error(f"[Weixin] File send failed: {e}")
             self._send_text("[File send failed]", receiver, context_token)
+            return
         finally:
             if downloaded:
                 remove_download(local_path)
+        self._raise_if_refused(resp, receiver, "file", caption_sent)
+        logger.info(f"[Weixin] File sent to {receiver}")
 
-    def _send_video(self, video_path_or_url: str, receiver: str, context_token: str):
+    def _send_video(self, video_path_or_url: str, receiver: str, context_token: str,
+                    caption_sent: bool = False):
         local_path, downloaded = self._resolve_media(video_path_or_url)
         if not local_path:
             self._send_text("[Video send failed: file not found]", receiver, context_token)
@@ -1195,14 +1248,15 @@ class WeixinChannel(ChatChannel):
                 aes_key_b64=result["aes_key_b64"],
                 ciphertext_size=result["ciphertext_size"],
             )
-            self._check_send_response(resp, receiver)
-            logger.info(f"[Weixin] Video sent to {receiver}")
         except Exception as e:
             logger.error(f"[Weixin] Video send failed: {e}")
             self._send_text("[Video send failed]", receiver, context_token)
+            return
         finally:
             if downloaded:
                 remove_download(local_path)
+        self._raise_if_refused(resp, receiver, "video", caption_sent)
+        logger.info(f"[Weixin] Video sent to {receiver}")
 
     @staticmethod
     def _resolve_media_path(path_or_url: str) -> str:

@@ -31,7 +31,7 @@ A pairing code is valid for 5 minutes and can be used once. The page tells you w
 </Frame>
 
 <Note>
-  Other devices must be able to reach the current CowAgent. If the service listens on this machine only (`127.0.0.1`), the page shows a hint; you can change the listen address under "Config → Integrations → Access URL". If it is accessed through a domain, set the display address, and the pairing QR code will use it first.
+  Other devices must be able to reach the current CowAgent. If the service listens on this machine only (`127.0.0.1`), the page shows a hint; you can change the listen address under "Integrations → Settings → Addresses". If it is accessed through a domain, set the display address, and the pairing QR code will use it first.
 </Note>
 
 ### Generate a Pairing Code on a Server
@@ -42,11 +42,13 @@ On a server without a graphical interface, run:
 cow pair
 ```
 
-The terminal shows the pairing code, the address, and a QR code, and waits for a device to connect. If the server's public address is not detected automatically, specify it with `--url`:
+The terminal shows the pairing code, the address, and a QR code, and waits for a device to connect. The addresses come from the machine's network interfaces, so a cloud server usually shows only its private address. Specify the public address or domain with `--url`:
 
 ```bash
 cow pair --url http://203.0.113.5:9899
 ```
+
+You can also set `web_public_url` in `config.json` (an IP or a domain); pairing codes then use that address first.
 
 Add `--no-wait` to print the pairing code only, without waiting for a connection.
 

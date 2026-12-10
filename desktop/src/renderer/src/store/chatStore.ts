@@ -67,6 +67,19 @@ interface ChatState {
 // EventSource instances kept outside the store (not serializable).
 const streams: Record<string, EventSource> = {}
 
+/** How a turn ended: answered, stopped by the user, or cut off by a failure. */
+export type TurnOutcome = 'done' | 'stopped' | 'failed'
+type TurnEndListener = (sid: string, outcome: TurnOutcome) => void
+const turnEndListeners = new Set<TurnEndListener>()
+
+/** Called once per turn, when its session stops streaming. Returns the unsubscribe. */
+export function onTurnEnd(fn: TurnEndListener): () => void {
+  turnEndListeners.add(fn)
+  return () => {
+    turnEndListeners.delete(fn)
+  }
+}
+
 // A backend restarting after a crash is back within seconds; after a minute
 // the history is left to load on the next visit to the session.
 const RELOAD_AFTER_DROP_ATTEMPTS = 30
@@ -334,6 +347,14 @@ export const useChatStore = create<ChatState>((set, get) => {
   const updateMsg = (sid: string, id: string, fn: (m: ChatMessage) => ChatMessage) =>
     patchMessages(sid, (msgs) => msgs.map((m) => (m.id === id ? fn(m) : m)))
 
+  // Free the session for the next turn and report how this one ended. Only the
+  // first call per turn reports; later ones (a tail event, onerror) are no-ops.
+  const endTurn = (sid: string, outcome: TurnOutcome) => {
+    if (!get().sessions[sid]?.isStreaming) return
+    patchSession(sid, { isStreaming: false, requestId: null })
+    turnEndListeners.forEach((fn) => fn(sid, outcome))
+  }
+
   /** Attach an EventSource for a request and wire all SSE events to a bot message. */
   const attachStream = (sid: string, requestId: string, botId: string) => {
     const es = apiClient.createSSEStream(requestId)
@@ -419,16 +440,16 @@ export const useChatStore = create<ChatState>((set, get) => {
     const detached = () => streams[sid] !== es
 
     // Mark the turn as complete: UI becomes interactive again immediately.
-    const completeTurn = () => {
-      if (!detached()) patchSession(sid, { isStreaming: false, requestId: null })
+    const completeTurn = (outcome: TurnOutcome) => {
+      if (!detached()) endTurn(sid, outcome)
       // Every bubble the turn was spoken in, not just the one it started in.
       patchMessages(sid, (msgs) =>
         msgs.map((m) => (opened.has(m.id) ? { ...m, isStreaming: false } : m))
       )
     }
 
-    const finishStream = () => {
-      completeTurn()
+    const finishStream = (outcome: TurnOutcome) => {
+      completeTurn(outcome)
       closeStream()
     }
 
@@ -560,6 +581,14 @@ export const useChatStore = create<ChatState>((set, get) => {
                 },
               },
             ],
+          }))
+          break
+
+        case 'model_fallback':
+          if (!data.model) break
+          updateMsg(sid, speaking(), (m) => ({
+            ...m,
+            steps: [...(m.steps || []), { type: 'fallback', fallback: { model: data.model!, reason: data.reason } }],
           }))
           break
 
@@ -724,7 +753,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             })
           }
           // The answer is final: free the UI now (don't wait for onerror).
-          completeTurn()
+          completeTurn('done')
           if (!stopped) {
             useUnreadStore.getState().mark(sid)
             notifyRunDone(sid, 'done', data.content || '')
@@ -744,7 +773,7 @@ export const useChatStore = create<ChatState>((set, get) => {
               extras: { ...(m.extras || {}), audio: data.audio_url },
             }))
           }
-          finishStream()
+          finishStream('done')
           break
 
         case 'error':
@@ -764,7 +793,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             useUnreadStore.getState().mark(sid)
             notifyRunDone(sid, 'error', data.message || 'stream error')
           }
-          finishStream()
+          finishStream('failed')
           break
       }
     }
@@ -773,14 +802,14 @@ export const useChatStore = create<ChatState>((set, get) => {
     // restarted): show what the backend kept of the reply instead of a bubble
     // frozen mid-way, or a step left spinning after a stop.
     const dropStream = () => {
-      finishStream()
+      finishStream('failed')
       void reloadAfterDrop(sid)
     }
 
     es.onerror = () => {
       flushDeltas()
       // Stream closed (often the normal end after `done`/tail). Finalize.
-      if (ended) finishStream()
+      if (ended) finishStream('done')
       else dropStream()
     }
   }
@@ -855,14 +884,14 @@ export const useChatStore = create<ChatState>((set, get) => {
           attachStream(sid, res.request_id, botId)
         } else if (res.inline_reply) {
           updateMsg(sid, botId, (m) => ({ ...m, content: res.inline_reply || '', isStreaming: false }))
-          patchSession(sid, { isStreaming: false })
+          endTurn(sid, 'done')
         } else {
           updateMsg(sid, botId, (m) => ({ ...m, error: res.message || 'send failed', isStreaming: false }))
-          patchSession(sid, { isStreaming: false })
+          endTurn(sid, 'failed')
         }
       } catch (err) {
         updateMsg(sid, botId, (m) => ({ ...m, error: `${err}`, isStreaming: false }))
-        patchSession(sid, { isStreaming: false })
+        endTurn(sid, 'failed')
       }
     },
 
@@ -883,8 +912,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         }
         return [...msgs]
       })
-      patchSession(sid, { isStreaming: false, requestId: null })
       delete streams[sid]
+      endTurn(sid, 'stopped')
       try {
         await apiClient.cancel({ requestId: s.requestId, sessionId: sid })
       } catch {

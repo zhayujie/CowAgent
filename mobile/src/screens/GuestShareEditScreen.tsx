@@ -1,22 +1,27 @@
-import {faCheck, faChevronDown, faChevronUp, faPlus, faSliders, faXmark} from '@fortawesome/free-solid-svg-icons';
+import {faCheck, faPlus, faXmark} from '@fortawesome/free-solid-svg-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
-import React, {useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, Text, View} from 'react-native';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {createGuestShare, getGuestShare, getGuestShares, setGuestSharePassword, updateGuestShare} from '../api/cowApi';
-import {InfoRow, InputRow, OptionRow, PickerSheet, Section, type PickerOption} from '../components/forms';
+import {InfoRow, InputRow, PickerSheet, Section, type PickerOption} from '../components/forms';
 import {Icon} from '../components/Icon';
 import {labelText} from '../components/ModelPicker';
-import {ActionButton, Toggle} from '../components/settings';
-import {showToast} from '../components/Toast';
+import {ActionButton, FieldSheet, Toggle} from '../components/settings';
+import {Sheet} from '../components/Sheet';
+import {showToast, ToastHost} from '../components/Toast';
 import {Chip, EmptyState, PageHeader} from '../components/ui';
+import {WheelColumn, WheelGroup} from '../components/WheelPicker';
 import {tr, trf} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {GuestShare, GuestSharesOverview} from '../protocol/resources';
 import {useConfigStore} from '../store/configStore';
+import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
+import {pad} from '../utils/format';
 import {
   buildShareConfig,
+  describeShareError,
   draftFromConfig,
   newShareDraft,
   SHARE_COLORS,
@@ -30,10 +35,26 @@ import {
   validateDraft,
   type ShareDraft,
 } from '../utils/guestShares';
-import {describeShareError} from './GuestSharesScreen';
 import {AvoidKeyboard} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'GuestShareEdit'>;
+type SheetKey =
+  | 'name'
+  | 'welcome'
+  | 'model'
+  | 'password'
+  | 'quota'
+  | 'expires'
+  | 'color'
+  | 'tools'
+  | 'skills'
+  | 'refs'
+  | 'rules'
+  | 'language'
+  | 'footer'
+  | null;
+
+const PASSWORD_MASK = '••••••';
 
 const referenceLabel = (r: {agent: string; category: string}) => {
   const kb = r.agent ? `${r.agent} · ${tr('share_ref_kb')}` : tr('share_ref_kb');
@@ -50,10 +71,9 @@ export function GuestShareEditScreen({navigation, route}: Props) {
   const [share, setShare] = useState<GuestShare | null>(null);
   const [draft, setDraft] = useState<ShareDraft | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [modelSheet, setModelSheet] = useState(false);
-  const [more, setMore] = useState(false);
+  const [sheet, setSheet] = useState<SheetKey>(null);
+  const focusDone = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -77,6 +97,14 @@ export function GuestShareEditScreen({navigation, route}: Props) {
     };
   }, [slug]);
 
+  // Opening with focus: 'password' (e.g. from a "set a password" prompt) jumps straight to the password sheet.
+  useEffect(() => {
+    if (!focusDone.current && draft && focus === 'password') {
+      focusDone.current = true;
+      setSheet('password');
+    }
+  }, [draft, focus]);
+
   const modelOptions = useMemo<PickerOption[]>(() => {
     const options: PickerOption[] = [{value: '', label: tr('share_default_model'), hint: defaultModel || undefined}];
     const seen = new Set<string>();
@@ -96,7 +124,7 @@ export function GuestShareEditScreen({navigation, route}: Props) {
   if (!draft || !overview) {
     return (
       <View style={styles.root}>
-        <PageHeader title={title} onBack={navigation.goBack} />
+        <PageHeader title={title} onBack={navigation.goBack} background={t.grouped} />
         <EmptyState loading={!loadError} title={tr('common_load_failed')} hint={loadError ?? undefined} />
       </View>
     );
@@ -105,6 +133,8 @@ export function GuestShareEditScreen({navigation, route}: Props) {
   const set = (patch: Partial<ShareDraft>) => setDraft({...draft, ...patch});
   const passwordSet = !!share?.password_set;
   const modelLabel = draft.model ? draft.model.slice(draft.model.indexOf('|') + 1) : tr('share_default_model');
+  const languageLabel = SHARE_LANGUAGES.find(l => l.value === draft.language)?.label ?? SHARE_LANGUAGES[0].label;
+  const passwordSummary = draft.password ? PASSWORD_MASK : passwordSet ? tr('share_password_isset') : tr('common_not_set');
   const skills = [
     ...overview.skills.filter(s => !s.needs_shell || draft.skills.includes(s.name)).map(s => s.name),
     ...draft.skills.filter(name => !overview.skills.some(s => s.name === name)),
@@ -124,11 +154,10 @@ export function GuestShareEditScreen({navigation, route}: Props) {
   const save = async () => {
     const problem = validateDraft(draft, passwordSet);
     if (problem) {
-      setError(problem);
+      showToast(problem);
       return;
     }
     setSaving(true);
-    setError(null);
     const config = buildShareConfig(draft, share?.raw_config);
     try {
       const saved = share
@@ -142,7 +171,7 @@ export function GuestShareEditScreen({navigation, route}: Props) {
       showToast(tr(slug ? 'common_saved' : 'share_created'));
       navigation.goBack();
     } catch (e) {
-      setError(describeShareError(e));
+      showToast(describeShareError(e));
       setSaving(false);
     }
   };
@@ -151,33 +180,23 @@ export function GuestShareEditScreen({navigation, route}: Props) {
     <View style={styles.root}>
       <PageHeader
         title={title}
-        subtitle={share ? share.name || share.slug : tr('share_new_desc')}
         onBack={navigation.goBack}
+        background={t.grouped}
       />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}} keyboardShouldPersistTaps="handled">
-          <Section title={tr('share_section_basic')}>
-            <InputRow
-              first
-              label={tr('common_name')}
-              value={draft.name}
-              onChangeText={name => set({name})}
-              placeholder={tr('share_name_ph')}
-              autoFocus={!slug}
-            />
-            <InfoRow title={tr('share_model')} value={modelLabel} mono={!!draft.model} onPress={() => setModelSheet(true)} />
-            <InputRow
-              label={tr('share_welcome')}
-              value={draft.welcome}
-              onChangeText={welcome => set({welcome})}
-              placeholder={tr('share_welcome_ph')}
-              multiline
+        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <Section groupStyle={styles.card} title={tr('share_section_basic')}>
+            <InfoRow first title={tr('common_name')} value={draft.name || tr('common_not_set')} onPress={() => setSheet('name')} />
+            <InfoRow title={tr('share_model')} value={modelLabel} mono={!!draft.model} onPress={() => setSheet('model')} />
+            <InfoRow
+              title={tr('share_welcome')}
+              value={draft.welcome || tr('common_not_set')}
+              onPress={() => setSheet('welcome')}
             />
           </Section>
 
-          <Section
-            title={trf('share_questions_count', {n: draft.questions.length, max: SHARE_MAX_QUESTIONS})}
-            footer={tr('share_questions_tip')}>
+          <Section groupStyle={styles.card}
+            title={trf('share_questions_count', {n: draft.questions.length, max: SHARE_MAX_QUESTIONS})}>
             {draft.questions.map((q, i) => (
               <InputRow
                 key={i}
@@ -202,13 +221,13 @@ export function GuestShareEditScreen({navigation, route}: Props) {
                 accessibilityRole="button"
                 onPress={() => set({questions: [...draft.questions, '']})}
                 style={({pressed}) => [styles.addRow, !!draft.questions.length && styles.divider, pressed && styles.pressed]}>
-                <Icon icon={faPlus} size={11} color={t.accent} />
+                <Icon icon={faPlus} size={12} color={t.t2} />
                 <Text style={styles.addText}>{tr('share_add_question')}</Text>
               </Pressable>
             )}
           </Section>
 
-          <Section title={tr('share_section_access')}>
+          <Section groupStyle={styles.card} title={tr('share_section_access')}>
             <InfoRow
               first
               title={tr('share_password')}
@@ -222,199 +241,434 @@ export function GuestShareEditScreen({navigation, route}: Props) {
               }
             />
             {draft.passwordRequired && (
-              <InputRow
-                value={draft.password}
-                onChangeText={password => set({password})}
-                placeholder={
-                  passwordSet ? tr('share_password_keep') : trf('share_password_new', {min: SHARE_PASSWORD_MIN})
-                }
-                secure
-                mono
-                autoFocus={focus === 'password'}
+              <InfoRow
+                title={tr('share_password_edit')}
+                value={passwordSummary}
+                mono={!!draft.password}
+                onPress={() => setSheet('password')}
               />
             )}
-            <InputRow
-              label={tr('share_quota')}
-              value={draft.quota}
-              onChangeText={quota => set({quota: quota.replace(/[^\d]/g, '')})}
-              placeholder={tr('share_quota_ph')}
-              keyboardType="number-pad"
+            <InfoRow
+              title={tr('share_quota')}
+              value={Number(draft.quota) > 0 ? draft.quota : tr('share_quota_none')}
+              onPress={() => setSheet('quota')}
             />
-            <InputRow
-              label={tr('share_expires')}
-              value={draft.expires}
-              onChangeText={expires => set({expires})}
-              placeholder={tr('share_expires_ph')}
-              keyboardType="numbers-and-punctuation"
-              mono
+            <InfoRow
+              title={tr('share_expires')}
+              value={draft.expires || tr('share_expires_forever')}
+              mono={!!draft.expires}
+              onPress={() => setSheet('expires')}
             />
           </Section>
 
-          <Section title={tr('share_color')} footer={tr('share_color_tip')}>
-            <View style={styles.swatches}>
-              {['', ...SHARE_COLORS].map(c => {
-                const active = draft.color === c;
-                return (
-                  <Pressable
-                    key={c || 'default'}
-                    accessibilityRole="radio"
-                    accessibilityLabel={c || tr('share_color_default')}
-                    accessibilityState={{selected: active}}
-                    onPress={() => set({color: c})}
-                    style={[styles.swatch, {backgroundColor: c || SHARE_DEFAULT_COLOR}, active && styles.swatchActive]}>
-                    {active && <Icon icon={faCheck} size={12} color="#fff" />}
-                  </Pressable>
-                );
-              })}
-            </View>
+          <Section groupStyle={styles.card} title={tr('share_section_content')}>
+            <InfoRow
+              first
+              title={tr('share_color')}
+              right={<View style={[styles.colorDot, {backgroundColor: draft.color || SHARE_DEFAULT_COLOR}]} />}
+              onPress={() => setSheet('color')}
+            />
+            <InfoRow
+              title={tr('share_tools')}
+              value={draft.tools.length ? trf('share_selected_count', {n: draft.tools.length}) : tr('common_not_set')}
+              onPress={() => setSheet('tools')}
+            />
+            <InfoRow
+              title={tr('share_skills')}
+              value={draft.skills.length ? trf('share_selected_count', {n: draft.skills.length}) : tr('common_not_set')}
+              onPress={() => setSheet('skills')}
+            />
+            <InfoRow
+              title={tr('share_refs')}
+              value={draft.references.length ? trf('share_selected_count', {n: draft.references.length}) : tr('common_not_set')}
+              onPress={() => setSheet('refs')}
+            />
+            <InfoRow
+              title={tr('share_rules')}
+              value={draft.rules.trim() || tr('common_not_set')}
+              onPress={() => setSheet('rules')}
+            />
+            <InfoRow title={tr('share_language')} value={languageLabel} onPress={() => setSheet('language')} />
+            <InfoRow
+              title={tr('share_footer')}
+              value={draft.footerText.trim() || tr('common_not_set')}
+              onPress={() => setSheet('footer')}
+            />
           </Section>
-
-          <Section style={styles.moreSection}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{expanded: more}}
-              onPress={() => setMore(v => !v)}
-              style={({pressed}) => [styles.moreRow, pressed && styles.pressed]}>
-              <View style={styles.moreIcon}>
-                <Icon icon={faSliders} size={14} color={t.accent} />
-              </View>
-              <View style={styles.moreText}>
-                <Text style={styles.moreTitle}>{tr('share_more')}</Text>
-                <Text style={styles.moreDesc} numberOfLines={1}>
-                  {tr('share_more_desc')}
-                </Text>
-              </View>
-              <Icon icon={more ? faChevronUp : faChevronDown} size={12} color={t.accent} />
-            </Pressable>
-          </Section>
-
-          {more && (
-            <>
-              <Section title={tr('share_tools')} footer={tr('share_tools_tip')}>
-                <View style={styles.chips}>
-                  {SHARE_TOOLS.map(id => (
-                    <Chip key={id} label={TOOL_LABEL[id] ?? id} active={draft.tools.includes(id)} onPress={() => set({tools: toggleIn(draft.tools, id)})} />
-                  ))}
-                </View>
-              </Section>
-
-              <Section title={tr('share_skills')} footer={tr('share_skills_tip')}>
-                {skills.length ? (
-                  <View style={styles.chips}>
-                    {skills.map(name => (
-                      <Chip key={name} label={name} active={draft.skills.includes(name)} onPress={() => set({skills: toggleIn(draft.skills, name)})} />
-                    ))}
-                  </View>
-                ) : (
-                  <Text style={styles.empty}>{tr('share_skills_empty')}</Text>
-                )}
-              </Section>
-
-              <Section title={tr('share_refs')} footer={tr('share_refs_tip')}>
-                {references.length ? (
-                  <View style={styles.chips}>
-                    {references.map(r => (
-                      <Chip
-                        key={r.path}
-                        label={r.label}
-                        active={draft.references.some(x => x.path === r.path)}
-                        onPress={() => toggleReference(r.path)}
-                      />
-                    ))}
-                  </View>
-                ) : (
-                  <Text style={styles.empty}>{tr('share_refs_empty')}</Text>
-                )}
-              </Section>
-
-              <Section title={tr('share_rules')} footer={tr('share_rules_tip')}>
-                <InputRow
-                  first
-                  value={draft.rules}
-                  onChangeText={rules => set({rules})}
-                  placeholder={tr('share_rules_ph')}
-                  multiline
-                />
-              </Section>
-
-              <Section title={tr('share_language')} footer={tr('share_language_tip')}>
-                {SHARE_LANGUAGES.map((l, i) => (
-                  <OptionRow key={l.value || 'auto'} first={i === 0} title={l.label} selected={draft.language === l.value} onPress={() => set({language: l.value})} />
-                ))}
-              </Section>
-
-              <Section title={tr('share_footer')}>
-                <InputRow
-                  first
-                  label={tr('share_footer_text')}
-                  value={draft.footerText}
-                  onChangeText={footerText => set({footerText})}
-                  placeholder={tr('share_footer_text_ph')}
-                />
-                <InputRow
-                  label={tr('share_footer_url')}
-                  value={draft.footerUrl}
-                  onChangeText={footerUrl => set({footerUrl})}
-                  placeholder={tr('share_footer_url_ph')}
-                  keyboardType="url"
-                  mono
-                />
-              </Section>
-            </>
-          )}
-
-          {!!error && <Text style={styles.error}>{error}</Text>}
+        </ScrollView>
+        <View style={[styles.footer, {paddingBottom: insets.bottom + 10}]}>
           <ActionButton
             label={tr(slug ? 'common_save' : 'share_create')}
             tone="primary"
             loading={saving}
             onPress={save}
-            style={styles.save}
           />
-        </ScrollView>
+        </View>
       </AvoidKeyboard>
 
+      <FieldSheet
+        visible={sheet === 'name'}
+        title={tr('common_name')}
+        initial={draft.name}
+        placeholder={tr('share_name_ph')}
+        allowEmpty={false}
+        onSubmit={name => set({name})}
+        onClose={() => setSheet(null)}
+      />
+
+      <FieldSheet
+        visible={sheet === 'welcome'}
+        title={tr('share_welcome')}
+        initial={draft.welcome}
+        placeholder={tr('share_welcome_ph')}
+        multiline
+        onSubmit={welcome => set({welcome})}
+        onClose={() => setSheet(null)}
+      />
+
       <PickerSheet
-        visible={modelSheet}
+        visible={sheet === 'model'}
         title={tr('share_model')}
         options={modelOptions}
         selected={draft.model}
         onSelect={model => {
-          setModelSheet(false);
+          setSheet(null);
           set({model});
         }}
-        onClose={() => setModelSheet(false)}
+        onClose={() => setSheet(null)}
       />
+
+      <FieldSheet
+        visible={sheet === 'password'}
+        title={tr('share_password_edit')}
+        initial={draft.password}
+        placeholder={passwordSet ? tr('share_password_keep') : trf('share_password_new', {min: SHARE_PASSWORD_MIN})}
+        secure
+        mono
+        onSubmit={password => set({password})}
+        onClose={() => setSheet(null)}
+      />
+
+      <FieldSheet
+        visible={sheet === 'quota'}
+        title={tr('share_quota')}
+        initial={draft.quota}
+        placeholder={tr('share_quota_ph')}
+        keyboardType="number-pad"
+        onSubmit={quota => set({quota: quota.replace(/[^\d]/g, '')})}
+        onClose={() => setSheet(null)}
+      />
+
+      <ExpiresSheet
+        visible={sheet === 'expires'}
+        value={draft.expires}
+        onChange={expires => set({expires})}
+        onClose={() => setSheet(null)}
+      />
+
+      <ColorSheet
+        visible={sheet === 'color'}
+        value={draft.color}
+        info={tr('share_color_tip')}
+        onChange={color => set({color})}
+        onClose={() => setSheet(null)}
+      />
+
+      <ChipSheet
+        visible={sheet === 'tools'}
+        title={tr('share_tools')}
+        info={tr('share_tools_tip')}
+        options={SHARE_TOOLS.map(id => ({id, label: TOOL_LABEL[id] ?? id}))}
+        selected={draft.tools}
+        onToggle={id => set({tools: toggleIn(draft.tools, id)})}
+        onClose={() => setSheet(null)}
+      />
+
+      <ChipSheet
+        visible={sheet === 'skills'}
+        title={tr('share_skills')}
+        info={tr('share_skills_tip')}
+        options={skills.map(name => ({id: name, label: name}))}
+        selected={draft.skills}
+        empty={tr('share_skills_empty')}
+        onToggle={name => set({skills: toggleIn(draft.skills, name)})}
+        onClose={() => setSheet(null)}
+      />
+
+      <ChipSheet
+        visible={sheet === 'refs'}
+        title={tr('share_refs')}
+        info={tr('share_refs_tip')}
+        options={references.map(r => ({id: r.path, label: r.label}))}
+        selected={draft.references.map(r => r.path)}
+        empty={tr('share_refs_empty')}
+        onToggle={toggleReference}
+        onClose={() => setSheet(null)}
+      />
+
+      <FieldSheet
+        visible={sheet === 'rules'}
+        title={tr('share_rules')}
+        initial={draft.rules}
+        placeholder={tr('share_rules_ph')}
+        hint={tr('share_rules_tip')}
+        multiline
+        onSubmit={rules => set({rules})}
+        onClose={() => setSheet(null)}
+      />
+
+      <PickerSheet
+        visible={sheet === 'language'}
+        title={tr('share_language')}
+        options={SHARE_LANGUAGES.map(l => ({value: l.value, label: l.label}))}
+        selected={draft.language}
+        onSelect={language => {
+          setSheet(null);
+          set({language});
+        }}
+        onClose={() => setSheet(null)}
+      />
+
+      <FooterSheet
+        visible={sheet === 'footer'}
+        text={draft.footerText}
+        url={draft.footerUrl}
+        onChangeText={footerText => set({footerText})}
+        onChangeUrl={footerUrl => set({footerUrl})}
+        onClose={() => setSheet(null)}
+      />
+
+      <ToastHost bottom={insets.bottom + 76} />
+    </View>
+  );
+}
+
+/** The theme color, picked from swatches in a sheet; the row shows the current one as a dot. */
+function ColorSheet({
+  visible,
+  value,
+  info,
+  onChange,
+  onClose,
+}: {
+  visible: boolean;
+  value: string;
+  info?: string;
+  onChange: (value: string) => void;
+  onClose: () => void;
+}) {
+  const styles = useStyles();
+  return (
+    <Sheet visible={visible} onClose={onClose} title={tr('share_color')}>
+      <View style={styles.sheetBody}>
+        {!!info && <Text style={styles.sheetInfo}>{info}</Text>}
+        <View style={styles.swatches}>
+          {['', ...SHARE_COLORS].map(c => {
+            const active = value === c;
+            return (
+              <Pressable
+                key={c || 'default'}
+                accessibilityRole="radio"
+                accessibilityLabel={c || tr('share_color_default')}
+                accessibilityState={{selected: active}}
+                onPress={() => {
+                  onChange(c);
+                  onClose();
+                }}
+                style={[styles.swatch, {backgroundColor: c || SHARE_DEFAULT_COLOR}, active && styles.swatchActive]}>
+                {active && <Icon icon={faCheck} size={12} color="#fff" />}
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </Sheet>
+  );
+}
+
+/** A multi-select of chips in a sheet; what's picked shows as a count on the row. */
+function ChipSheet({
+  visible,
+  title,
+  info,
+  options,
+  selected,
+  empty,
+  onToggle,
+  onClose,
+}: {
+  visible: boolean;
+  title: string;
+  info?: string;
+  options: {id: string; label: string}[];
+  selected: string[];
+  empty?: string;
+  onToggle: (id: string) => void;
+  onClose: () => void;
+}) {
+  const styles = useStyles();
+  return (
+    <Sheet visible={visible} onClose={onClose} title={title}>
+      <View style={styles.sheetBody}>
+        {!!info && <Text style={styles.sheetInfo}>{info}</Text>}
+        {options.length ? (
+          <View style={styles.chips}>
+            {options.map(o => (
+              <Chip key={o.id} label={o.label} active={selected.includes(o.id)} onPress={() => onToggle(o.id)} />
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.empty}>{empty}</Text>
+        )}
+      </View>
+    </Sheet>
+  );
+}
+
+/** The page footer's text and link, edited together. */
+function FooterSheet({
+  visible,
+  text,
+  url,
+  onChangeText,
+  onChangeUrl,
+  onClose,
+}: {
+  visible: boolean;
+  text: string;
+  url: string;
+  onChangeText: (value: string) => void;
+  onChangeUrl: (value: string) => void;
+  onClose: () => void;
+}) {
+  const styles = useStyles();
+  return (
+    <Sheet visible={visible} onClose={onClose} title={tr('share_footer')}>
+      <View style={styles.sheetBody}>
+        <View style={styles.sheetField}>
+          <InputRow
+            first
+            label={tr('share_footer_text')}
+            value={text}
+            onChangeText={onChangeText}
+            placeholder={tr('share_footer_text_ph')}
+          />
+          <InputRow
+            label={tr('share_footer_url')}
+            value={url}
+            onChangeText={onChangeUrl}
+            placeholder={tr('share_footer_url_ph')}
+            keyboardType="url"
+            mono
+          />
+        </View>
+        <ActionButton label={tr('common_done')} tone="primary" onPress={onClose} />
+      </View>
+    </Sheet>
+  );
+}
+
+const EXPIRES_YEARS = 10;
+
+/** Pick an expiry date by wheel, or clear it for no expiry. YYYY-MM-DD, matching the stored value. */
+function ExpiresSheet({
+  visible,
+  value,
+  onChange,
+  onClose,
+}: {
+  visible: boolean;
+  value: string;
+  onChange: (value: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet visible={visible} onClose={onClose} title={tr('share_expires')}>
+      <ExpiresWheels
+        value={value}
+        onDone={v => {
+          onChange(v);
+          onClose();
+        }}
+        onCancel={onClose}
+      />
+    </Sheet>
+  );
+}
+
+/** Mounted fresh on every open, so the wheels always start from the saved value. */
+function ExpiresWheels({value, onDone, onCancel}: {value: string; onDone: (value: string) => void; onCancel: () => void}) {
+  const styles = useStyles();
+  const thisYear = useMemo(() => new Date().getFullYear(), []);
+  const years = useMemo(() => Array.from({length: EXPIRES_YEARS + 1}, (_, i) => thisYear + i), [thisYear]);
+  const months = useMemo(() => Array.from({length: 12}, (_, i) => i + 1), []);
+
+  const parsed = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  const start = parsed ? new Date(+parsed[1], +parsed[2] - 1, +parsed[3]) : new Date();
+  const [year, setYear] = useState(Math.max(0, Math.min(EXPIRES_YEARS, start.getFullYear() - thisYear)));
+  const [month, setMonth] = useState(start.getMonth());
+  const [day, setDay] = useState(start.getDate() - 1);
+
+  // A short month pulls a late day back to its last day.
+  const daysInMonth = new Date(years[year], month + 1, 0).getDate();
+  const dayIndex = Math.min(day, daysInMonth - 1);
+  const dayItems = useMemo(() => Array.from({length: daysInMonth}, (_, i) => pad(i + 1)), [daysInMonth]);
+
+  const done = () => onDone(`${years[year]}-${pad(month + 1)}-${pad(dayIndex + 1)}`);
+
+  return (
+    <View style={styles.sheetBody}>
+      <WheelGroup>
+        <WheelColumn label={tr('share_wheel_year')} items={years.map(String)} index={year} onChange={setYear} flex={1.4} />
+        <WheelColumn label={tr('share_wheel_month')} items={months.map(m => pad(m))} index={month} onChange={setMonth} />
+        <WheelColumn label={tr('share_wheel_day')} items={dayItems} index={dayIndex} onChange={setDay} />
+      </WheelGroup>
+      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => onDone('')} style={styles.expiresClear}>
+        <Text style={styles.expiresClearText}>{tr('share_expires_forever')}</Text>
+      </Pressable>
+      <View style={styles.sheetActions}>
+        <ActionButton label={tr('common_cancel')} onPress={onCancel} style={styles.flex} />
+        <ActionButton label={tr('common_confirm')} tone="primary" onPress={done} style={styles.flex} />
+      </View>
     </View>
   );
 }
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
+  root: {flex: 1, backgroundColor: t.grouped},
   flex: {flex: 1},
+  sheetBody: {paddingHorizontal: 12, paddingTop: 4},
+  sheetInfo: {fontSize: 13, lineHeight: 18, color: t.t3, paddingHorizontal: 6, paddingTop: 2},
+  sheetField: {
+    backgroundColor: t.card,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: t.line1,
+    overflow: 'hidden',
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  sheetActions: {flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 4},
+  expiresClear: {alignSelf: 'center', paddingVertical: 10, marginTop: 4},
+  expiresClearText: {fontSize: 14, color: t.accent},
+  card: {marginHorizontal: 16, backgroundColor: t.card, borderWidth: t.isDark ? 1 : 0},
   divider: {borderTopWidth: 1, borderTopColor: t.line1},
   pressed: {backgroundColor: t.bg2},
   remove: {width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: t.bg2},
-  addRow: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 14},
-  addText: {fontSize: 14, fontWeight: '500', color: t.accent},
+  addRow: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 14},
+  addText: {fontSize: 15, color: t.t1},
+  colorDot: {width: 22, height: 22, borderRadius: 11},
   swatches: {flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingHorizontal: 14, paddingVertical: 14},
   swatch: {width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center'},
-  swatchActive: {borderWidth: 2, borderColor: t.bg1, transform: [{scale: 1.12}]},
-  moreSection: {marginTop: 14},
-  moreRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 13},
-  moreIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.accentSoft,
-  },
-  moreText: {flex: 1, minWidth: 0},
-  moreTitle: {fontSize: 15, fontWeight: '600', color: t.accent},
-  moreDesc: {fontSize: 12.5, color: t.t3, marginTop: 2},
+  swatchActive: {borderWidth: 2, borderColor: t.card, transform: [{scale: 1.12}]},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12},
   empty: {fontSize: 13, color: t.t3, paddingHorizontal: 14, paddingVertical: 14},
-  error: {fontSize: 13, lineHeight: 19, color: t.danger, paddingHorizontal: 18, paddingTop: 16},
-  save: {marginHorizontal: 14, marginTop: 20},
+  body: {paddingBottom: 28},
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: t.line1,
+    backgroundColor: t.grouped,
+  },
 }));

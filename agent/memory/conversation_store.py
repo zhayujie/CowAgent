@@ -239,18 +239,29 @@ CREATE TABLE IF NOT EXISTS _migration_meta (
 DEFAULT_MAX_AGE_DAYS: int = 30
 
 
+# The agent loop's one-call hint against repeating a tool. Earlier versions
+# stored it mid-run as a user turn; it was never the user's input.
+_LOOP_HINT_TEXTS = (
+    "工具已成功执行并返回结果。请基于这些信息向用户做出回复，不要重复调用相同的工具。",
+    "The tool already ran successfully and returned its result. Reply to the "
+    "user from that result; do not call the same tool with the same arguments again.",
+)
+
+
 def _is_visible_user_message(content: Any) -> bool:
     """
     Return True when a user-role message represents actual user input
     (not an internal tool_result injected by the agent loop).
     """
     if isinstance(content, str):
-        return bool(content.strip())
+        return bool(content.strip()) and content.strip() not in _LOOP_HINT_TEXTS
     if isinstance(content, list):
-        return any(
-            isinstance(b, dict) and b.get("type") == "text"
+        texts = [
+            (b.get("text") or "").strip()
             for b in content
-        )
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        return bool(texts) and not all(t in _LOOP_HINT_TEXTS for t in texts)
     return False
 
 
@@ -510,8 +521,14 @@ def _group_into_display_turns(
     # Pass 2: build display turns from each group
     # ------------------------------------------------------------------ #
     turns: List[Dict[str, Any]] = []
+    group_runs = [
+        (user_row[4] if user_row else "") or next((r[5] for r in reversed(rest) if r[5]), "")
+        for user_row, rest in groups
+    ]
+    # A run a steer split into several groups is still going only in its last.
+    last_group_of_run = {run_id: i for i, run_id in enumerate(group_runs) if run_id}
 
-    for user_row, rest in groups:
+    for group_index, (user_row, rest) in enumerate(groups):
         # User turn
         if user_row:
             content, created_at, u_extras, user_seq, _u_run = user_row
@@ -595,11 +612,10 @@ def _group_into_display_turns(
             if step.get("type") == "content":
                 step["content"] = _clean_display_text(step.get("content", ""))
 
+        run_id = group_runs[group_index]
         run_state = None
-        if unfinished_runs and not _ends_with_answer(rest):
-            run_id = (user_row[4] if user_row else "") or next(
-                (r[5] for r in reversed(rest) if r[5]), ""
-            )
+        if (unfinished_runs and last_group_of_run.get(run_id) == group_index
+                and not _ends_with_answer(rest)):
             run_state = unfinished_runs.get(run_id)
 
         if steps or final_text or run_state:
@@ -611,6 +627,8 @@ def _group_into_display_turns(
             }
             if run_state:
                 turn["run_state"] = run_state
+            if run_id:
+                turn["run_id"] = run_id
             if is_evolution:
                 turn["kind"] = "evolution"
             if merged_extras:
@@ -646,6 +664,65 @@ def page_window(page: Any, page_size: Any, default_page_size: int,
         page_size = default_page_size
     page_size = max(1, page_size)
     return max(1, page), min(page_size, cap) if cap else page_size
+
+
+class _ReusableConnection:
+    """A thread's cached connection, handed out by ``ConversationStore._connect``.
+
+    Behaves like the ``sqlite3.Connection`` it wraps, except that ``close()``
+    ends one operation instead of the connection: it rolls back whatever the
+    caller left uncommitted (what closing would have discarded) and returns the
+    connection for the thread's next call. Only the thread that opened it ever
+    uses it.
+    """
+
+    __slots__ = ("_conn", "identity", "in_use")
+
+    def __init__(self, conn: sqlite3.Connection, identity: tuple):
+        self._conn = conn
+        self.identity = identity
+        self.in_use = False
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def __enter__(self):
+        self._conn.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return self._conn.__exit__(exc_type, exc, tb)
+
+    def close(self) -> None:
+        if not self.in_use:
+            return
+        try:
+            if self._conn.in_transaction:
+                self._conn.rollback()
+        except sqlite3.Error:
+            # A connection that cannot even roll back is not worth keeping.
+            self.discard()
+            return
+        self.in_use = False
+
+    def discard(self) -> None:
+        """Really close the connection; the next call opens a new one."""
+        self.in_use = False
+        self.identity = ()
+        try:
+            self._conn.close()
+        except sqlite3.Error:
+            pass
+
+    def __del__(self):
+        # A sqlite3.Connection sits in a reference cycle with its statement
+        # cache, so dropping it only closes the file once the cyclic GC runs.
+        # This wrapper is freed as soon as its thread or store lets go of it,
+        # so close here instead of keeping the database open until then.
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
 
 class ConversationStore:
@@ -837,8 +914,9 @@ class ConversationStore:
                           key overrides it for that one message.
 
         Returns:
-            True when the messages were written, False when the session was
-            missing and ``create_if_missing`` is False.
+            True when the messages were written. An empty batch, a missing
+            session with ``create_if_missing=False``, or a non-default Agent
+            on a database with legacy keys returns False.
         """
         if not messages:
             return False
@@ -853,6 +931,13 @@ class ConversationStore:
             try:
                 with conn:
                     aid = self._agent_id
+                    if aid and not self._has_composite_session_key(conn):
+                        logger.error(
+                            f"[ConversationStore] Cannot save messages for Agent '{aid}' "
+                            "because the conversation database still uses single-Agent keys. "
+                            "Restart CowAgent to upgrade the database, then retry."
+                        )
+                        return False
                     if not create_if_missing:
                         exists = conn.execute(
                             "SELECT 1 FROM sessions WHERE agent_id = ? AND session_id = ?",
@@ -1429,9 +1514,11 @@ class ConversationStore:
         task_source: str = "",
         status: str = "running",
         extras: Optional[Dict[str, Any]] = None,
+        started_at: Optional[float] = None,
     ) -> bool:
         """Record the start of a run. Idempotent: a second call with the same
         run_id is ignored so a retried entry point does not duplicate the row.
+        ``started_at`` backdates a run recorded only once it is over.
 
         Returns True when a new row was written, False when it already existed.
         """
@@ -1441,7 +1528,7 @@ class ConversationStore:
             return False
         if status == "running":
             _live_runs.add(run_id)
-        now = int(time.time())
+        now = int(started_at or time.time())
         extras_json = (
             json.dumps(extras, ensure_ascii=False) if extras else ""
         )
@@ -1603,6 +1690,28 @@ class ConversationStore:
                 conn.close()
         return self._run_row_to_dict(row) if row else None
 
+    def get_runs(self, run_ids) -> Dict[str, Dict[str, Any]]:
+        """The runs among ``run_ids`` that exist, by id."""
+        ids = sorted({str(r) for r in (run_ids or ()) if r})
+        found: Dict[str, Dict[str, Any]] = {}
+        if not ids or not self._runs_ready:
+            return found
+        with self._lock:
+            conn = self._connect()
+            try:
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    rows = conn.execute(
+                        f"SELECT {self._RUN_COLUMNS} FROM runs WHERE run_id IN ({','.join('?' * len(chunk))})",
+                        chunk,
+                    ).fetchall()
+                    for row in rows:
+                        run = self._run_row_to_dict(row)
+                        found[run["run_id"]] = run
+            finally:
+                conn.close()
+        return found
+
     def list_runs(
         self,
         session_id: Optional[str] = None,
@@ -1614,13 +1723,18 @@ class ConversationStore:
         since: Optional[int] = None,
         limit: int = 100,
         offset: int = 0,
+        until: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """List runs, newest first, filtered by any combination of the given
         dimensions. ``parent_run_id=''`` selects top-level runs only.
 
         ``since`` keeps only runs that *started strictly after* the given epoch
-        seconds; it powers the client's cross-session scheduler poll, which asks
-        "any new executions since I last checked?" without re-fetching history.
+        seconds, or ended at or after it; it powers the client's cross-session
+        scheduler poll, which asks "any new executions since I last checked?"
+        without re-fetching history. The end counts because a run can be
+        recorded only once it is over (a scheduled background task), with a
+        start the poll has already moved past; clients dedupe by ``run_id``.
+        ``until`` keeps only runs that started before it.
 
         ``offset`` skips the first N rows for paging the history list ("load
         more"). Combined with the stable ``started_at DESC, run_id DESC`` order
@@ -1655,8 +1769,11 @@ class ConversationStore:
             clauses.append("status = ?")
             params.append(status)
         if since is not None:
-            clauses.append("started_at > ?")
-            params.append(since)
+            clauses.append("(started_at > ? OR ended_at >= ?)")
+            params.extend([since, since])
+        if until is not None:
+            clauses.append("started_at < ?")
+            params.append(until)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, limit))
         params.append(max(0, offset))
@@ -2690,6 +2807,11 @@ class ConversationStore:
         except Exception as e:
             logger.warning(f"[ConversationStore] Index creation failed: {e}")
 
+    @staticmethod
+    def _has_composite_session_key(conn: sqlite3.Connection) -> bool:
+        pk_cols = [row[1] for row in conn.execute("PRAGMA table_info(sessions)") if row[5]]
+        return pk_cols == ["agent_id", "session_id"]
+
     def _ensure_composite_key(self, conn: sqlite3.Connection) -> None:
         """Rebuild sessions/messages under composite ``(agent_id, session_id)`` keys.
 
@@ -2700,18 +2822,10 @@ class ConversationStore:
         the composite keys the current ``_DDL`` declares.
 
         Detected by inspecting the primary key of ``sessions``: a single-column
-        PK means the old shape. The rebuild is the classic SQLite
-        create-new / copy / drop / rename, wrapped in one transaction so an
-        interruption rolls back to the old shape rather than a half-migrated one.
-        Restricted by the caller to installs that actually need it (more than
-        one Agent), so the vast single-Agent majority never rebuilds.
+        PK means the old shape. Startup rebuilds the tables before serving
+        traffic, and only when the roster contains more than one Agent.
         """
-        pk_cols = [
-            row[1]
-            for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
-            if row[5]  # pk position, 0 when not part of the primary key
-        ]
-        if pk_cols == ["agent_id", "session_id"]:
+        if self._has_composite_session_key(conn):
             return  # already composite
         logger.info(
             "[ConversationStore] Rebuilding sessions/messages under composite "
@@ -2771,12 +2885,69 @@ class ConversationStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
+        """A connection for one operation; the caller closes it when done.
+
+        Each thread keeps one connection per store and gets it back on its next
+        call, so a query no longer pays for opening a database (and the schema
+        probe on a second connection) every time. Closing a reused connection
+        only ends the operation: it rolls back anything left uncommitted, as a
+        real close would, and keeps the connection for the next call.
+
+        A reused connection is dropped once the file behind ``_db_path`` is no
+        longer the one it was opened on, or the cached schema identity was
+        reset. While the connection holds the old file open its inode cannot
+        be handed out again, so the stat check alone tells the files apart; a
+        fresh connection still gets the full ``_ensure_schema`` probe.
+        """
+        local = self._thread_connections()
+        cached = getattr(local, "conn", None)
+        if cached is not None and not cached.in_use:
+            identity = self._db_identity()
+            if identity and identity == cached.identity == self._schema_identity:
+                cached.in_use = True
+                return cached
+            local.conn = None
+            cached.discard()
         with self._lock:
             self._ensure_schema()
-        return self._raw_connect()
+        if cached is not None and cached.in_use:
+            # A call made while this thread's connection is checked out (the
+            # store lock is reentrant). Sharing it would let the inner close
+            # roll back the outer operation, so this one gets its own.
+            return self._raw_connect()
+        # Only this thread uses the connection, but the wrapper may be freed
+        # (and so close it) on another thread, e.g. when the store is dropped.
+        conn = self._raw_connect(check_same_thread=False)
+        pooled = _ReusableConnection(conn, self._schema_identity)
+        local.conn = pooled
+        pooled.in_use = True
+        return pooled
 
-    def _raw_connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=10)
+    def _thread_connections(self) -> threading.local:
+        local = getattr(self, "_thread_local", None)
+        if local is None:
+            with self._lock:
+                local = getattr(self, "_thread_local", None)
+                if local is None:
+                    local = self._thread_local = threading.local()
+        return local
+
+    def close_thread_connection(self) -> None:
+        """Close the calling thread's cached connection, if it has one.
+
+        Other threads' connections close when those threads end or the store
+        is discarded.
+        """
+        local = self._thread_connections()
+        cached = getattr(local, "conn", None)
+        local.conn = None
+        if cached is not None:
+            cached.discard()
+
+    def _raw_connect(self, check_same_thread: bool = True) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            str(self._db_path), timeout=10, check_same_thread=check_same_thread
+        )
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn

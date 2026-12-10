@@ -34,13 +34,16 @@ class EventAction(Enum):
 
 
 class EventContext:
-    def __init__(self, event, econtext=dict()):
+    def __init__(self, event, econtext=None):
         self.event = event
-        self.econtext = econtext
+        self.econtext = {} if econtext is None else econtext
         self.action = EventAction.CONTINUE
 
     def __getitem__(self, key):
         return self.econtext[key]
+
+    def __contains__(self, key):
+        return key in self.econtext
 
     def __setitem__(self, key, value):
         self.econtext[key] = value

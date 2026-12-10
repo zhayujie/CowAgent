@@ -54,6 +54,25 @@ def test_short_values_are_not_treated_as_secrets(tmp_path, monkeypatch):
         assert redact_secrets("abc false") == "abc false"
 
 
+def test_values_inside_home_or_workspace_path_are_kept(tmp_path, monkeypatch):
+    home = tmp_path / "loginname"
+    home.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    workspace = tmp_path / "agent-workspace-dir"
+    monkeypatch.setattr("common.state_dir.real_state_root", lambda: str(workspace))
+    with patch.dict(config_module.config, {
+        "wechatmp_token": "loginname",
+        "app_secret": "agent-workspace",
+        "open_ai_api_key": _CONFIG_KEY,
+    }):
+        text = f'{{"files_written": ["{home}/cow/a.html", "{workspace}/b.md"]}} key={_CONFIG_KEY}'
+        out = redact_secrets(text)
+    assert f"{home}/cow/a.html" in out
+    assert f"{workspace}/b.md" in out
+    assert _CONFIG_KEY not in out
+
+
 def test_nested_config_values_are_collected():
     found = []
     credentials._config_secrets(

@@ -16,7 +16,7 @@ def workspace(tmp_path):
 
 
 def _api_url(workspace, rel):
-    return f"/api/file?path={quote(os.path.join(workspace, rel))}"
+    return f"/api/file?path={quote(os.path.join(workspace, *rel.split('/')))}"
 
 
 @pytest.mark.parametrize(

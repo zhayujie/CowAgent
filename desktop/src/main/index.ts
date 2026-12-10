@@ -826,8 +826,15 @@ function setupIPC() {
 
   // Show a native OS notification (e.g. a scheduler reminder or a finished
   // task). Clicking it brings the window forward and asks the renderer to open
-  // the given session.
-  ipcMain.handle('notify', (_event, payload: { title?: string; body?: string; sessionId?: string; silent?: boolean; force?: boolean }) => {
+  // the given session or app route.
+  ipcMain.handle('notify', (_event, payload: {
+    title?: string
+    body?: string
+    sessionId?: string
+    route?: string
+    silent?: boolean
+    force?: boolean
+  }) => {
     if (!Notification.isSupported() || !payload?.body) return false
     // Skip when the window is focused: the user is already watching, so a
     // notification (and sound) would just be noise, especially for short tasks.
@@ -852,6 +859,8 @@ function setupIPC() {
       }
       if (payload.sessionId) {
         mainWindow?.webContents.send('open-session', payload.sessionId)
+      } else if (payload.route) {
+        mainWindow?.webContents.send('open-route', payload.route)
       }
     })
     n.show()

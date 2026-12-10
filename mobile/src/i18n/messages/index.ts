@@ -1,4 +1,6 @@
 import access from './access';
+import assets from './assets';
+import board from './board';
 import chat from './chat';
 import common from './common';
 import connect from './connect';
@@ -11,7 +13,7 @@ import skills from './skills';
 import tasks from './tasks';
 
 /** One module per area, each with its own key prefix; __tests__/i18n.test.ts rejects keys defined twice. */
-export const MESSAGE_MODULES = {access, chat, common, connect, devices, files, knowledge, phone, settings, skills, tasks};
+export const MESSAGE_MODULES = {access, assets, board, chat, common, connect, devices, files, knowledge, phone, settings, skills, tasks};
 
 export const zh = {
   ...common.zh,
@@ -25,6 +27,8 @@ export const zh = {
   ...settings.zh,
   ...skills.zh,
   ...tasks.zh,
+  ...board.zh,
+  ...assets.zh,
 };
 
 export type MessageKey = keyof typeof zh;
@@ -41,4 +45,6 @@ export const en: Record<MessageKey, string> = {
   ...settings.en,
   ...skills.en,
   ...tasks.en,
+  ...board.en,
+  ...assets.en,
 };

@@ -20,4 +20,4 @@ def test_public_scheduler_with_relative_store(tmp_path, monkeypatch, path):
     assert len(tasks) == 1
     task = next(iter(tasks.values()))
     assert task["name"] == "owned reminder" and task["schedule"] == {"type": "interval", "seconds": 300}
-    assert json.loads((tmp_path / path).read_text())["tasks"] == tasks
+    assert json.loads((tmp_path / path).read_text(encoding="utf-8"))["tasks"] == tasks

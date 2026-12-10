@@ -1,4 +1,5 @@
 @import './highlight.css';
+@import './assets.css';
 
 @tailwind base;
 @tailwind components;

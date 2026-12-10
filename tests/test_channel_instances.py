@@ -492,3 +492,21 @@ def test_write_bootstraps_feishu_on_first_roster_write(tmp_path):
     assert len(by_type) == 1
     assert by_type[0].agent_id == "primary"
     assert by_type[0].credentials["feishu_app_id"] == "APP"
+
+
+def test_the_same_bot_cannot_be_connected_twice(monkeypatch):
+    import json
+    from agent import team
+    from channel.web.api import channels as api
+
+    running = [ci.ChannelInstance(instance_id="feishu-1", channel_type="feishu",
+                                  credentials={"feishu_app_id": "cli_a", "feishu_app_secret": "s"})]
+    monkeypatch.setattr(team, "resolve", lambda settings: settings)
+    monkeypatch.setattr(ci, "resolve_channel_instances", lambda settings: running)
+    handler = api.ChannelsHandler()
+
+    assert handler._bot_already_connected("feishu", {"feishu_app_id": " cli_a "})
+    assert not handler._bot_already_connected("feishu", {"feishu_app_id": "cli_b"})
+    assert not handler._bot_already_connected("dingtalk", {"dingtalk_client_id": "cli_a"})
+    out = json.loads(handler._handle_instance_connect("feishu", "", {"feishu_app_id": "cli_a"}))
+    assert out["status"] == "error"

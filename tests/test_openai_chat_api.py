@@ -993,7 +993,7 @@ def test_http_stream_returns_sse_body_and_done_marker(monkeypatch):
 def test_route_config_and_english_documentation_expose_the_public_api():
     root = Path(__file__).parents[1]
     config = json.loads((root / "config-template.json").read_text(encoding="utf-8"))
-    docs = (root / "docs/extensions/chat-api.mdx").read_text(encoding="utf-8")
+    docs = (root / "docs/channels/chat-api.mdx").read_text(encoding="utf-8")
 
     assert config["external_api_token"] == ""
     assert "POST /v1/chat/completions" in docs
@@ -1033,6 +1033,27 @@ def _complete(payload, run_chat, **kwargs):
         created=1700000000,
         **kwargs,
     )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_truncated_completion_reports_length_without_changing_reply_text(stream):
+    result = _complete(
+        {"messages": [{"role": "user", "content": "hello"}], "stream": stream},
+        _recording_runner([
+            {"chunk_type": "content", "delta": "partial reply"},
+            {"chunk_type": "finish_reason", "finish_reason": "length"},
+        ], []),
+    )
+    if stream:
+        choices = [item["choices"][0] for item in _sse_payloads(list(result))]
+        assert [item["delta"] for item in choices] == [
+            {"role": "assistant"}, {"content": "partial reply"}, {},
+        ]
+        assert [item["finish_reason"] for item in choices] == [None, None, "length"]
+    else:
+        choice = result["choices"][0]
+        assert choice["message"]["content"] == "partial reply"
+        assert choice["finish_reason"] == "length"
 
 
 def test_request_without_conversation_runs_once_on_the_history_it_carries():

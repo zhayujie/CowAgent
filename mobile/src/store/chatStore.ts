@@ -139,6 +139,17 @@ export function onToolDone(fn: (tool: string) => void): () => void {
   return () => toolDone.delete(fn);
 }
 
+/** How a reply left the screen: answered, stopped, or broken off by an error. */
+export type TurnOutcome = 'done' | 'stopped' | 'failed';
+
+const turnEnded = new Set<(sessionId: string, outcome: TurnOutcome) => void>();
+
+/** Told once each time a session's reply ends and its slot is free again. */
+export function onTurnEnd(fn: (sessionId: string, outcome: TurnOutcome) => void): () => void {
+  turnEnded.add(fn);
+  return () => turnEnded.delete(fn);
+}
+
 /** What retry and edit could do with a message, for the caller's toast. */
 export type MessageActionResult = 'ok' | 'busy' | 'unavailable';
 
@@ -275,7 +286,7 @@ function handoffOf(
  * inside the delegating Agent's turn, but live it read as the teammate answering
  * in a bubble of its own; replay it the same way.
  */
-function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessage[] {
+export function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessage[] {
   const id = `h-${m._seq ?? index}-${m.created_at}`;
   if (m.role === 'user') {
     const {text, attachments} = splitAttachments(m.content ?? '');
@@ -763,7 +774,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       /** Stopped by the user: the turn is over on screen while the server winds down. */
       stopped: false,
       unsubscribe: null as (() => void) | null,
-      finish: () => {
+      finish: (outcome: TurnOutcome) => {
         if (ctl.settled) {
           return;
         }
@@ -771,6 +782,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         bumpEpoch(sessionId);
         turn.ids.forEach(id => stopThinking(sessionId, id));
         flush();
+        const owned = get().active[sessionId]?.stop === ctl.stop;
         set(state => ({
           // After a sign-out the session may already be streaming a newer turn.
           active: state.active[sessionId]?.stop === ctl.stop ? without(state.active, sessionId) : state.active,
@@ -792,6 +804,9 @@ export const useChatStore = create<ChatState>((set, get) => {
               ),
           },
         }));
+        if (owned) {
+          turnEnded.forEach(fn => fn(sessionId, outcome));
+        }
       },
       stop: () => {
         if (ctl.settled) {
@@ -801,7 +816,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         // Left open, a late event would write into whatever server is signed in by then.
         ctl.unsubscribe?.();
         patch(sessionId, turn.current, m => ({...m, cancelled: true}));
-        ctl.finish();
+        ctl.finish('stopped');
       },
     };
     return ctl;
@@ -814,15 +829,23 @@ export const useChatStore = create<ChatState>((set, get) => {
     agentId: string | null | undefined,
     afterSeq = 0,
   ) => {
+    // Stopped elsewhere (another device, `/cancel`) or broken off before its answer.
+    let cancelled = false;
+    let errored = false;
     ctl.unsubscribe = subscribeChat(
       requestId,
       {
         onEvent: event => {
           applyEvent(turn, event);
+          if (event.type === 'cancelled') {
+            cancelled = true;
+          } else if (event.type === 'error') {
+            errored = true;
+          }
           // The answer is stored; with auto TTS on, `stream_end` waits up to a
           // minute for the audio. Free the composer now, as the web console does.
           if (event.type === 'done') {
-            ctl.finish();
+            ctl.finish(errored ? 'failed' : cancelled ? 'stopped' : 'done');
           }
         },
         onEnd: end => {
@@ -834,7 +857,8 @@ export const useChatStore = create<ChatState>((set, get) => {
           if (end.kind === 'failed') {
             patch(turn.sessionId, turn.current, m => ({...m, error: end.error}));
           }
-          ctl.finish();
+          // Ended without its `done`: whatever happened, the reply is not a whole answer.
+          ctl.finish(cancelled ? 'stopped' : 'failed');
           if (end.kind === 'resync') {
             get().loadHistory(turn.sessionId, agentId).catch(() => undefined);
           }
@@ -1005,7 +1029,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         }
         if (!res.request_id) {
           patch(sessionId, botMsg.id, m => ({...m, content: res.inline_reply ?? ''}));
-          ctl.finish();
+          ctl.finish('done');
           return;
         }
         if (res.speaker) {
@@ -1021,7 +1045,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           ...m,
           error: e instanceof Error ? e.message : String(e),
         }));
-        ctl.finish();
+        ctl.finish('failed');
       }
     },
 

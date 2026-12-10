@@ -25,9 +25,11 @@ let devicePairing = null;    // { pairing_id, code, link, urls, qr_image, expire
 let devicePairTimer = null;
 let devicesRefreshTimer = null;
 let devicesRenaming = '';    // 'self', an outgoing item id, or an incoming device id
+let devicesBrowsersOpen = false;
 
 function loadDevicesView() {
     _loadDevices();
+    loadAssetsSync();
     fetch('/api/integrations').then(r => r.json()).then(data => {
         if (data.status === 'success') devicesNet = data;
         renderDevicesPage();
@@ -38,6 +40,7 @@ function loadDevicesView() {
     devicesRefreshTimer = setInterval(() => {
         if (document.getElementById('config-panel-devices')?.offsetParent === null) return stopDevicesView();
         if (!devicesRenaming) _loadDevices();
+        loadAssetsSync();
     }, DEVICES_REFRESH_MS);
 }
 
@@ -64,6 +67,7 @@ function renderDevicesPage() {
     renderDevicesSelf();
     renderDevicesOut();
     renderDevicesIn();
+    if (typeof _syncInstancesChanged === 'function') _syncInstancesChanged();
 }
 
 /** What the device the console drives calls itself. */
@@ -264,7 +268,7 @@ function _devicesNotice() {
     if (!net || (devicesInstance && devicesInstance.managed)) return '';
     if (!_devicesReachable()) {
         return _devicesHint('fa-circle-info', muted, t('devices_local_only'),
-            _devicesHintAction(t('shares_go_settings'), "switchConfigTab('integrations')"));
+            _devicesHintAction(t('shares_go_settings'), "navigateTo('channels', 'settings')"));
     }
     if (!net.password_set) {
         return _devicesHint('fa-triangle-exclamation', 'text-amber-600 dark:text-amber-400', t('devices_no_password'),
@@ -345,6 +349,7 @@ function _pollDevicePairing() {
                 _shareToast(t('devices_paired').replace('{name}', name));
                 renderDevicesIn();
                 _loadDevices();
+                loadAssetsSync();
                 return;
             }
             if (data.state === 'expired') {
@@ -426,6 +431,11 @@ function _devicesShown() {
     return instanceActive() ? devicesList : devicesList.filter(d => d.id !== devicesCurrent);
 }
 
+/** Browsers on the console, by password or pairing: many and alike, so kept folded. */
+function _deviceIsBrowser(d) {
+    return (d.via === 'password' || d.platform === 'web') && d.id !== devicesCurrent;
+}
+
 function renderDevicesList() {
     const box = document.getElementById('devices-list');
     if (!box) return;
@@ -444,8 +454,49 @@ function renderDevicesList() {
         (b.id === devicesCurrent) - (a.id === devicesCurrent)
         || (b.online - a.online)
         || ((b.last_seen_at || b.created_at || 0) - (a.last_seen_at || a.created_at || 0)));
-    box.innerHTML = `<div class="divide-y divide-slate-100 dark:divide-white/5">${sorted.map(_deviceRow).join('')}</div>`;
+    const devices = sorted.filter(d => !_deviceIsBrowser(d));
+    const browsers = sorted.filter(_deviceIsBrowser);
+    box.innerHTML = `<div class="divide-y divide-slate-100 dark:divide-white/5">
+            ${devices.map(_deviceRow).join('')}
+            ${browsers.length ? _deviceBrowsersHtml(browsers) : ''}
+        </div>`;
     _devicesFocusRename(devicesRenaming);
+}
+
+function _deviceBrowsersHtml(browsers) {
+    const online = browsers.filter(d => d.online).length;
+    const seen = online ? t('devices_browsers_online').replace('{n}', online) : _deviceSeen(browsers[0]);
+    const head = `
+        <div class="dev-row dev-group-row" onclick="toggleDeviceBrowsers()">
+            <div class="dev-row-icon"><i class="fas fa-globe"></i>${online ? '<span class="instance-dot is-online"></span>' : ''}</div>
+            <div class="min-w-0 flex-1">
+                <div class="text-sm font-medium text-slate-700 dark:text-slate-200">${escapeHtml(t('devices_browsers'))}
+                    <span class="ml-1 text-slate-400 dark:text-slate-500 font-normal">${browsers.length}</span></div>
+                <div class="mt-0.5 text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(t('devices_browsers_desc'))}</div>
+            </div>
+            <div class="hidden sm:block text-xs ${online ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'} whitespace-nowrap">${escapeHtml(seen)}</div>
+            ${devicesBrowsersOpen ? `<button onclick="event.stopPropagation(); confirmRemoveBrowsers()" class="${DEVICES_BTN} hover:bg-slate-50 dark:hover:bg-white/5">${escapeHtml(t('devices_browsers_remove'))}</button>` : ''}
+            <i class="fas fa-chevron-${devicesBrowsersOpen ? 'up' : 'down'} text-[10px] text-slate-400 w-4 text-center"></i>
+        </div>`;
+    return head + (devicesBrowsersOpen ? `<div class="dev-group-body divide-y divide-slate-100 dark:divide-white/5">${browsers.map(_deviceRow).join('')}</div>` : '');
+}
+
+function toggleDeviceBrowsers() {
+    devicesBrowsersOpen = !devicesBrowsersOpen;
+    renderDevicesList();
+}
+
+function confirmRemoveBrowsers() {
+    const ids = devicesList.filter(_deviceIsBrowser).map(d => d.id);
+    if (!ids.length) return;
+    showConfirmDialog({
+        title: t('devices_browsers_remove'),
+        message: t('devices_browsers_remove_confirm').replace('{n}', ids.length),
+        okText: t('devices_remove'),
+        tone: 'danger',
+        onConfirm: () => Promise.all(ids.map(id => fetch(`/api/devices/${id}`, { method: 'DELETE' }).catch(() => {})))
+            .finally(_loadDevices),
+    });
 }
 
 function _deviceRow(d) {
@@ -463,7 +514,8 @@ function _deviceRow(d) {
         ? _devicesNameInput(d.name, `onDeviceRenameKey(event, '${d.id}')`, `commitDeviceRename('${d.id}')`)
         : `<span class="truncate">${escapeHtml(d.name)}</span>`;
     const badges = (current ? `<span class="dev-chip is-primary">${escapeHtml(t('devices_this'))}</span>` : '')
-        + (d.online && !current ? `<span class="dev-chip is-online">${escapeHtml(t('devices_online'))}</span>` : '');
+        + (d.online && !current ? `<span class="dev-chip is-online">${escapeHtml(t('devices_online'))}</span>` : '')
+        + (d.scope === 'sync' ? `<span class="dev-chip"><i class="fas fa-rotate text-[9px]"></i>${escapeHtml(t('devices_sync_only'))}</span>` : '');
     return `
         <div class="dev-row">
             <div class="dev-row-icon"><i class="${icon}"></i>${d.online ? '<span class="instance-dot is-online"></span>' : ''}</div>

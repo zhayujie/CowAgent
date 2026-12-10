@@ -76,6 +76,8 @@
 	<string>扫码连接电脑，或拍照后作为附件发给 Agent</string>
 	<key>NSContactsUsageDescription</key>
 	<string>你让 Agent 给某人打电话、发短信或邮件时，按名字查找对方的联系方式</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>你向 Agent 询问步数、睡眠、心率、血氧或运动记录时，读取所问日期内的健康数据，交给你配置的 AI 模型来回答，只读不写</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接部署在局域网电脑上的 CowAgent 服务</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

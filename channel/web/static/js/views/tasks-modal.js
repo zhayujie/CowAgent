@@ -19,6 +19,13 @@ let taskRecipientMap = {};
 let taskInstances = [];
 let taskAllRecipients = [];
 let selectedTaskInstanceId = '';
+// The "channel" option for a task whose result stays in the console (board, run
+// history, notification). It is stored as a Web action with no receiver.
+const TASK_CONSOLE_TARGET = '__console__';
+
+function isConsoleOnlyAction(action) {
+    return !!action && (action.channel_type || 'web') === 'web' && !String(action.receiver || '').trim();
+}
 
 // Convert an ISO timestamp into the datetime-local value for a task zone.
 function formatTaskDateTimeLocal(value, timeZone) {
@@ -109,10 +116,19 @@ function updateRecipientPreview() {
 function loadTaskInstances(preselect) {
     const instEl = document.getElementById('task-edit-instance');
     if (!instEl) return;
-    const preInstance = (preselect && preselect.instanceId) || '';
+    const preInstance = (preselect && preselect.instanceId) || TASK_CONSOLE_TARGET;
     const preReceiver = (preselect && preselect.receiver) || '';
-    selectedTaskInstanceId = preInstance;
+    const consoleOption = { value: TASK_CONSOLE_TARGET, label: t('board_target_console') };
+    const paint = (options, value) => initDropdown(instEl, options, value,
+        (iid) => applyTaskTarget(iid), { placeholder: t('task_instance_placeholder') });
     taskInstances = [];
+    // Console-only needs nothing fetched, so it is offered right away.
+    if (preInstance === TASK_CONSOLE_TARGET) {
+        paint([consoleOption], preInstance);
+        applyTaskTarget(preInstance);
+    } else {
+        selectedTaskInstanceId = preInstance;
+    }
     // Fetch instances and the full recipient directory in parallel; both feed
     // the two-step picker. The directory is shared across Agents.
     Promise.all([
@@ -122,35 +138,81 @@ function loadTaskInstances(preselect) {
         taskInstances = (instData && instData.status === 'success') ? (instData.instances || []) : [];
         taskAllRecipients = (recData && recData.status === 'success') ? (recData.recipients || []) : [];
 
-        const options = taskInstances.map(i => ({
+        const options = [consoleOption].concat(taskInstances.map(i => ({
             value: i.instance_id,
             label: i.name || i.instance_id,
             // Right side shows the channel type (left is the instance name).
             hint: i.channel_label || i.channel_type || '',
-        }));
-        if (options.length === 0) {
-            // No instances at all — leave the picker showing a placeholder and
-            // the recipient step hidden. Save will block with a clear message.
-            initDropdown(instEl, [], '', () => {}, { placeholder: t('task_instance_empty') });
-            filterTaskRecipients('');
-            return;
-        }
-        // Only preselect an instance we actually offer (it may have been removed).
-        const initialInstance = options.some(o => o.value === preInstance) ? preInstance : '';
-        selectedTaskInstanceId = initialInstance;
-        initDropdown(instEl, options, initialInstance, (iid) => {
-            selectedTaskInstanceId = iid;
-            filterTaskRecipients(iid);
-            // Ownership follows the delivery instance — repaint the header chip
-            // live so switching the channel never leaves a stale Agent showing.
-            refreshTaskOwnerChipFromInstance(iid);
-        }, { placeholder: t('task_instance_placeholder') });
-        // Restore the recipient too when editing; otherwise force an explicit
+        })));
+        // Keep a choice made while loading. Only preselect an instance we
+        // actually offer (it may have been removed); otherwise force an explicit
         // choice so the list is never silently scoped to an arbitrary instance.
-        filterTaskRecipients(initialInstance, initialInstance ? preReceiver : '');
-        // Sync the header chip to the initially-selected instance (edit mode).
-        if (initialInstance) refreshTaskOwnerChipFromInstance(initialInstance);
+        const wanted = selectedTaskInstanceId || preInstance;
+        const initial = options.some(o => o.value === wanted) ? wanted : '';
+        paint(options, initial);
+        applyTaskTarget(initial, initial === preInstance ? preReceiver : '');
     });
+}
+
+// Show the step that follows the chosen "channel": recipients for a channel
+// instance, the executing Agent for console-only.
+function applyTaskTarget(iid, preReceiver) {
+    selectedTaskInstanceId = iid;
+    const consoleOnly = iid === TASK_CONSOLE_TARGET;
+    filterTaskRecipients(consoleOnly ? '' : iid, preReceiver);
+    const pickable = consoleOnly && setupTaskAgentPicker();
+    document.getElementById('task-edit-agent-wrap').classList.toggle('hidden', !pickable);
+    if (consoleOnly) {
+        // The picker already names the Agent; the header chip would repeat it.
+        renderTaskOwnerChip(pickable ? '' : taskConsoleAgentId());
+    } else if (iid) {
+        // Ownership follows the delivery instance — repaint the header chip
+        // live so switching the channel never leaves a stale Agent showing.
+        refreshTaskOwnerChipFromInstance(iid);
+    }
+    syncTaskRunRow();
+}
+
+// The model is offered for agent tasks, beside the Agent picker when that shows.
+function syncTaskRunRow() {
+    const agentTask = getDropdownValue(document.getElementById('task-edit-action-type')) === 'agent_task';
+    const agentShown = !document.getElementById('task-edit-agent-wrap').classList.contains('hidden');
+    document.getElementById('task-edit-model-wrap').classList.toggle('hidden', !agentTask);
+    document.getElementById('task-edit-run-row').classList.toggle('hidden', !agentTask && !agentShown);
+}
+
+// Write the picked model into an agent task's action; empty clears it on save.
+function applyTaskModel(action) {
+    if (action.type !== 'agent_task') return;
+    const [provider = '', model = ''] = (getDropdownValue(document.getElementById('task-edit-model')) || '').split('\n');
+    action.model = model;
+    action.provider = model ? provider : '';
+}
+
+// The Agent a console-only task runs on: the task's own when editing one, else
+// the Agent in view, else the default.
+function taskConsoleAgentId() {
+    const el = document.getElementById('task-edit-agent');
+    const picked = el && !document.getElementById('task-edit-agent-wrap').classList.contains('hidden')
+        ? getDropdownValue(el) : '';
+    if (picked) return picked;
+    const agents = (agentCatalog || []).filter(a => a.enabled !== false);
+    const own = currentEditingTask && isConsoleOnlyAction(currentEditingTask.action)
+        ? currentEditingTask.agent_id : '';
+    return [own, activeAgentId, defaultAgentId].find(id => id && agents.some(a => a.id === id))
+        || (agents[0] && agents[0].id) || '';
+}
+
+// Fill the Agent picker; false when there is only one Agent to pick.
+function setupTaskAgentPicker() {
+    const el = document.getElementById('task-edit-agent');
+    const agents = (agentCatalog || []).filter(a => a.enabled !== false);
+    if (!el || !multiAgentMode() || agents.length < 2) return false;
+    if (el.dataset.ready === '1' && getDropdownValue(el)) return true;
+    initDropdown(el, agents.map(a => ({ value: a.id, label: a.name || a.id, agent: a })),
+        taskConsoleAgentId(), () => {}, { withAvatar: true });
+    el.dataset.ready = '1';
+    return true;
 }
 
 // Step 2: the recipient dropdown appears only after a channel is picked, listing
@@ -198,7 +260,7 @@ function filterTaskRecipients(instanceId, preReceiver) {
 // instance. Lets the user pull in a contact who just messaged the channel
 // without reopening the modal. A brief spin gives visual feedback.
 function refreshTaskRecipients() {
-    if (!selectedTaskInstanceId) return;
+    if (!selectedTaskInstanceId || selectedTaskInstanceId === TASK_CONSOLE_TARGET) return;
     const btn = document.getElementById('task-recipient-refresh');
     const icon = btn ? btn.querySelector('i') : null;
     if (icon) icon.classList.add('fa-spin');
@@ -212,9 +274,51 @@ function refreshTaskRecipients() {
         .finally(() => { if (icon) icon.classList.remove('fa-spin'); });
 }
 
+// A cron expression in words when it has a common shape (every day, given
+// weekdays, a weekday range, a day of the month, at fixed hours); '' otherwise.
+function describeCron(expr) {
+    const f = String(expr || '').trim().split(/\s+/);
+    if (f.length !== 5) return '';
+    const [min, hour, dom, mon, dow] = f;
+    if (!/^\d{1,2}$/.test(min) || !/^\d{1,2}(,\d{1,2})*$/.test(hour) || mon !== '*') return '';
+    const m = Number(min);
+    const hours = hour.split(',').map(Number);
+    if (m > 59 || hours.some(h => h > 23)) return '';
+    const time = hours.map(h => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`).join(t('cron_list_sep'));
+    const locale = currentLang === 'en' ? 'en-US' : (currentLang === 'zh-Hant' ? 'zh-TW' : 'zh-CN');
+    // 2026-01-04 is a Sunday; cron counts Sunday as 0 or 7.
+    const dayName = (d) => new Date(2026, 0, 4 + (d % 7)).toLocaleDateString(locale, { weekday: currentLang === 'en' ? 'long' : 'short' });
+    const fill = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, v), t(key));
+    if (dom === '*' && dow === '*') return fill('cron_desc_daily', { time });
+    if (dom === '*' && /^[0-7](,[0-7])*$/.test(dow)) {
+        const days = [...new Set(dow.split(',').map(d => Number(d) % 7))].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+        return fill('cron_desc_weekly', { days: days.map(dayName).join(t('cron_list_sep')), time });
+    }
+    const range = /^([0-7])-([0-7])$/.exec(dow);
+    if (dom === '*' && range && Number(range[1]) < Number(range[2])) {
+        if (range[1] === '1' && range[2] === '5') return fill('cron_desc_weekdays', { time });
+        return fill('cron_desc_range', { from: dayName(Number(range[1])), to: dayName(Number(range[2])), time });
+    }
+    if (/^\d{1,2}$/.test(dom) && Number(dom) >= 1 && Number(dom) <= 31 && dow === '*') {
+        return fill('cron_desc_monthly', { day: dom, time });
+    }
+    return '';
+}
+
+function updateCronDesc() {
+    const el = document.getElementById('task-edit-cron-desc');
+    if (!el) return;
+    const text = describeCron(document.getElementById('task-edit-cron-expression').value);
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+}
+
+document.getElementById('task-edit-cron-expression')?.addEventListener('input', updateCronDesc);
+
 // Open the modal in "create" mode: blank fields, recipient picker visible,
-// channel selector driven by the picker, no delete button.
-function openTaskCreateModal() {
+// channel selector driven by the picker, no delete button. `preset.cron`
+// seeds the schedule (the week view opens it from a time slot).
+function openTaskCreateModal(preset) {
     taskModalMode = 'create';
     currentEditingTask = null;
 
@@ -232,7 +336,7 @@ function openTaskCreateModal() {
     // Reset fields to sensible defaults.
     document.getElementById('task-edit-name').value = '';
     document.getElementById('task-edit-enabled').checked = true;
-    document.getElementById('task-edit-cron-expression').value = '';
+    document.getElementById('task-edit-cron-expression').value = (preset && preset.cron) || '';
     document.getElementById('task-edit-interval-seconds').value = '';
     document.getElementById('task-edit-once-time').value = '';
     document.getElementById('task-edit-content').value = '';
@@ -242,17 +346,17 @@ function openTaskCreateModal() {
     initTaskScheduleDropdown('cron');
     initTaskActionDropdown('agent_task');
 
-    // The "channel" cell holds the instance picker in create mode; the read-only
-    // channel-type is only for edit mode. The recipient picker appears under it
-    // once a channel is chosen (handled by filterTaskRecipients).
+    // The "channel" cell holds the instance picker; the read-only channel-type
+    // is only for editing a task created in a Web chat.
     document.getElementById('task-edit-instance-wrap').classList.remove('hidden');
     document.getElementById('task-edit-channel-wrap').classList.add('hidden');
 
-    // Two-step picker: choose the channel instance first, then a recipient
-    // within it. The owning Agent is derived server-side from that instance
-    // (an instance binds to one Agent).
+    // Console-only by default. Picking a channel instance instead reveals its
+    // recipients; the owning Agent is then derived server-side from the
+    // instance (an instance binds to one Agent).
+    delete document.getElementById('task-edit-agent').dataset.ready;
+    mountBoardModelPicker(document.getElementById('task-edit-model'));
     loadTaskInstances();
-    filterTaskRecipients('');
 
     updateTaskScheduleFields();
     updateTaskActionLabel();
@@ -393,24 +497,26 @@ function openTaskEditModal(task) {
     initTaskActionDropdown(action.type || 'send_message');
     receiverInput.value = action.receiver || '';
     contentInput.value = action.content || action.task_description || '';
+    mountBoardModelPicker(document.getElementById('task-edit-model'),
+        action.model ? `${action.provider || ''}\n${action.model}` : '');
 
     // Channel/recipient presentation depends on the task's channel:
-    //   - Web tasks target a chat session, not a switchable contact, so keep the
-    //     read-only channel-type display and no picker.
-    //   - IM tasks reuse the same two-step picker as create (instance + recipient),
-    //     preselected to the task's current values, so the channel instance and the
-    //     recipient can both be switched here just like when creating.
+    //   - A task created in a Web chat targets that chat session, not a
+    //     switchable contact, so keep the read-only channel-type display.
+    //   - Console-only and IM tasks reuse the create picker, preselected to the
+    //     task's current target, so it can be switched just like when creating.
     const channelType = action.channel_type || 'web';
-    if (channelType === 'web') {
+    delete document.getElementById('task-edit-agent').dataset.ready;
+    if (channelType === 'web' && !isConsoleOnlyAction(action)) {
         document.getElementById('task-edit-recipient-wrap').classList.add('hidden');
+        document.getElementById('task-edit-agent-wrap').classList.add('hidden');
         document.getElementById('task-edit-instance-wrap').classList.add('hidden');
         document.getElementById('task-edit-channel-wrap').classList.remove('hidden');
         loadTaskChannelOptions(channelType);
     } else {
         document.getElementById('task-edit-channel-wrap').classList.add('hidden');
         document.getElementById('task-edit-instance-wrap').classList.remove('hidden');
-        // filterTaskRecipients (called inside) toggles the recipient wrap visible.
-        loadTaskInstances({
+        loadTaskInstances(isConsoleOnlyAction(action) ? null : {
             instanceId: action.instance_id || action.channel_type || '',
             receiver: action.receiver || '',
         });
@@ -433,15 +539,11 @@ function updateTaskScheduleFields() {
     const cronWrap = document.getElementById('task-edit-cron-wrap');
     const intervalWrap = document.getElementById('task-edit-interval-wrap');
     const onceWrap = document.getElementById('task-edit-once-wrap');
-    const cronHint = document.getElementById('task-edit-cron-hint');
-    const intervalHint = document.getElementById('task-edit-interval-hint');
     
     cronWrap.classList.toggle('hidden', scheduleType !== 'cron');
     intervalWrap.classList.toggle('hidden', scheduleType !== 'interval');
     onceWrap.classList.toggle('hidden', scheduleType !== 'once');
-    
-    if (cronHint) cronHint.classList.toggle('hidden', scheduleType !== 'cron');
-    if (intervalHint) intervalHint.classList.toggle('hidden', scheduleType !== 'interval');
+    updateCronDesc();
 }
 
 function updateTaskActionLabel() {
@@ -458,6 +560,7 @@ function updateTaskActionLabel() {
         label.textContent = t('task_task_description');
         content.placeholder = t('task_task_description');
     }
+    syncTaskRunRow();
 }
 
 function saveTaskEdit() {
@@ -574,28 +677,36 @@ function saveTaskEdit() {
             showError(t('task_instance_required'));
             return;
         }
-        const recipientEl = document.getElementById('task-edit-recipient');
-        const key = recipientEl ? getDropdownValue(recipientEl) : '';
-        const recipient = taskRecipientMap[key];
-        if (!recipient) {
-            showError(t('task_recipient_required'));
-            return;
+        let action;
+        let agentId = '';
+        if (selectedTaskInstanceId === TASK_CONSOLE_TARGET) {
+            action = { type: actionType, channel_type: 'web', receiver: '' };
+            agentId = taskConsoleAgentId();
+        } else {
+            const recipientEl = document.getElementById('task-edit-recipient');
+            const key = recipientEl ? getDropdownValue(recipientEl) : '';
+            const recipient = taskRecipientMap[key];
+            if (!recipient) {
+                showError(t('task_recipient_required'));
+                return;
+            }
+            // The owning Agent is derived server-side from the recipient's channel
+            // instance (an instance binds to one Agent), so the client only names
+            // the instance + receiver. The instance is what delivery routes back
+            // through; two instances of one channel type are distinct targets.
+            action = {
+                type: actionType,
+                channel_type: recipient.channel_type,
+                instance_id: recipient.instance_id || recipient.channel_type,
+                receiver: recipient.receiver,
+            };
         }
-        // The owning Agent is derived server-side from the recipient's channel
-        // instance (an instance binds to one Agent), so the client only names
-        // the instance + receiver. The instance is what delivery routes back
-        // through; two instances of one channel type are distinct targets.
-        const action = {
-            type: actionType,
-            channel_type: recipient.channel_type,
-            instance_id: recipient.instance_id || recipient.channel_type,
-            receiver: recipient.receiver,
-        };
         if (actionType === 'send_message') {
             action.content = content;
         } else {
             action.task_description = content;
         }
+        applyTaskModel(action);
         saveBtn.disabled = true;
         fetch('/api/scheduler/create', {
             method: 'POST',
@@ -605,6 +716,7 @@ function saveTaskEdit() {
                 enabled: enabledInput.checked,
                 schedule: schedule,
                 action: action,
+                agent_id: agentId,
             })
         }).then(r => r.json()).then(res => {
             saveBtn.disabled = false;
@@ -622,7 +734,8 @@ function saveTaskEdit() {
 
     // --- Edit mode: update an existing task.
     const origAction = (currentEditingTask && currentEditingTask.action) || {};
-    const wasWeb = (origAction.channel_type || 'web') === 'web';
+    const wasWeb = (origAction.channel_type || 'web') === 'web' && !isConsoleOnlyAction(origAction);
+    let agentId = currentEditingTask.agent_id || '';
 
     const action = {
         type: actionType,
@@ -638,6 +751,7 @@ function saveTaskEdit() {
     } else {
         action.task_description = content;
     }
+    applyTaskModel(action);
     
     if (wasWeb) {
         // Web target isn't switchable: keep the original session receiver/channel.
@@ -646,6 +760,9 @@ function saveTaskEdit() {
         action.receiver_name = origAction.receiver_name || '';
         action.is_group = origAction.is_group || false;
         action.notify_session_id = origAction.notify_session_id || '';
+    } else if (selectedTaskInstanceId === TASK_CONSOLE_TARGET) {
+        action.channel_type = 'web';
+        agentId = taskConsoleAgentId();
     } else {
         // IM task: channel instance + recipient can be switched via the picker,
         // exactly like create. Read them back from the two-step selection.
@@ -683,7 +800,7 @@ function saveTaskEdit() {
     
     const payload = {
         task_id: currentEditingTask.id,
-        agent_id: currentEditingTask.agent_id || '',
+        agent_id: agentId,
         name: name,
         enabled: enabledInput.checked,
         schedule: schedule,

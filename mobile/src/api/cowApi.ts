@@ -1,4 +1,12 @@
 import {getLang} from '../i18n';
+import type {
+  AssetCompare,
+  AssetFileDiff,
+  AssetsSync,
+  AssetVersion,
+  AssetVersionDetail,
+  SyncAction,
+} from '../protocol/assets';
 import type {ServerInfo} from '../protocol/envelope';
 import type {
   HistoryPage,
@@ -11,10 +19,14 @@ import type {
   AgentProfile,
   AgentsResponse,
   ArtifactsPage,
+  BoardTask,
+  BoardTasksPage,
   CapabilityKey,
   CatalogModel,
+  ChannelAccess,
   ChannelsResponse,
   ConfigUpdates,
+  Contact,
   ContextUsage,
   DeviceInstance,
   DeviceList,
@@ -24,7 +36,10 @@ import type {
   GlobalConfig,
   GuestShare,
   GuestShareConfig,
+  GuestShareRecord,
+  GuestShareSession,
   GuestSharesOverview,
+  InboxPage,
   IntegrationsState,
   KnowledgeAction,
   KnowledgeDoc,
@@ -37,11 +52,13 @@ import type {
   MemoryContent,
   MemoryPage,
   MenuDoc,
+  ModelProvider,
   ModelsState,
   PairedDevice,
   PairingCode,
   ProjectState,
   QrPayload,
+  ScheduleCalendar,
   ScheduledTask,
   SessionSettings,
   Skill,
@@ -50,10 +67,12 @@ import type {
   SkillMarketSource,
   SkillPreview,
   TaskAction,
+  TaskApproval,
   TaskInstance,
   TaskRecipient,
   TaskRun,
   TaskSchedule,
+  TaskSummary,
   ToolInfo,
   UploadedFile,
   VersionInfo,
@@ -62,9 +81,10 @@ import type {
   WorkspaceListing,
   WorkspaceText,
 } from '../protocol/resources';
+import {HTTP_TIMEOUT_MS} from '../config/defaults';
 import {appendFile, type PickedFile} from '../media/types';
 import {omit} from '../utils/object';
-import {ApiError, http, normalizeBaseUrl} from './http';
+import {ApiError, http, normalizeBaseUrl, type HttpClient} from './http';
 import {deviceInfo} from './pairing';
 import {openEventStream, type EventStreamHandle} from './sse';
 
@@ -200,6 +220,13 @@ export async function sendMessage(
   });
 }
 
+/** Steering gets an inline reply while the original request keeps streaming. */
+export function steerSession(sessionId: string, message: string, agentId?: string) {
+  return http.request<{steered: boolean; inline_reply: string}>('/message', {
+    body: {session_id: sessionId, agent_id: agentId, message, steer: true, stream: false, lang: getLang()},
+  });
+}
+
 /** The agent travels in the query string: a form field would break the multipart parser. */
 export async function uploadAttachment(file: PickedFile, sessionId: string, agentId?: string) {
   const form = new FormData();
@@ -327,6 +354,13 @@ export type AgentPatch = Partial<
 export async function updateAgent(agentId: string, patch: AgentPatch, revision?: string) {
   return http.request<{revision?: string}>('/api/agents', {
     body: {action: 'update', id: agentId, revision, ...patch},
+  });
+}
+
+/** Removes the Agent for good: its workspace and conversations go with it. */
+export async function deleteAgent(agentId: string, revision?: string) {
+  return http.request<{revision?: string}>('/api/agents', {
+    body: {action: 'delete', id: agentId, revision},
   });
 }
 
@@ -524,6 +558,14 @@ export async function guestShareAction(slug: string, action: GuestShareAction) {
 
 export async function setGuestSharePassword(slug: string, password: string) {
   return http.request<{share: GuestShare}>(`${shareSlug(slug)}/password`, {body: {password}});
+}
+
+export async function getGuestShareLogs(slug: string) {
+  return http.request<{sessions?: GuestShareSession[]}>(`${shareSlug(slug)}/logs`);
+}
+
+export async function getGuestShareLog(slug: string, sessionId: string) {
+  return http.request<{records?: GuestShareRecord[]}>(`${shareSlug(slug)}/logs/${encodeURIComponent(sessionId)}`);
 }
 
 export async function getExternalApi() {
@@ -724,6 +766,8 @@ export interface TaskDraft {
   enabled: boolean;
   schedule: TaskSchedule;
   action: TaskAction;
+  /** Who runs a console-only task; a channel task follows its bot's Agent instead. */
+  agent_id?: string;
 }
 
 /** The recipient must already be in the trusted directory; the server fills in who they are. */
@@ -749,6 +793,105 @@ export async function getTaskInstances() {
 
 export async function getTaskRecipients() {
   return http.request<{recipients: TaskRecipient[]}>('/api/scheduler/recipients');
+}
+
+/** `bounds` are the local midnights around the days shown, at most 15 of them. */
+export async function getScheduleCalendar(bounds: number[]) {
+  return http.request<ScheduleCalendar>(`/api/scheduler/calendar?${query({bounds: bounds.join(',')})}`);
+}
+
+/** `finishedAfter` (epoch seconds) keeps to tasks finished since then, `total` included; older servers ignore it. */
+export async function getBoardTasks(
+  opts: {status?: string; source?: string; limit?: number; offset?: number; before?: string; finishedAfter?: number} = {},
+) {
+  return http.request<BoardTasksPage>(
+    `/api/tasks?${query({
+      limit: opts.limit ?? 300,
+      offset: opts.offset,
+      before: opts.before,
+      finished_after: opts.finishedAfter,
+      status: opts.status,
+      source: opts.source,
+    })}`,
+  );
+}
+
+export async function getBoardTask(taskId: number) {
+  return http.request<{task: BoardTask; approvals: TaskApproval[]}>(`/api/tasks/${taskId}`);
+}
+
+/** `target` null reports to the console only; `agentId` empty runs it as the default Agent. */
+export async function createBoardTask(fields: {
+  prompt: string;
+  title?: string;
+  agentId?: string;
+  target: {instance_id: string; receiver: string} | null;
+  checkpoints: string[];
+  /** Absent runs it on its Agent's own model. */
+  model?: {provider: string; model: string} | null;
+}) {
+  return http.request<{task: BoardTask}>('/api/tasks', {
+    body: {
+      prompt: fields.prompt,
+      title: fields.title,
+      agent_id: fields.agentId,
+      target: fields.target,
+      checkpoints: fields.checkpoints,
+      model: fields.model?.model ?? '',
+      provider: fields.model?.provider ?? '',
+    },
+  });
+}
+
+/** The models a new task can run on, as the chat's model switcher lists them. */
+export async function getTaskModels() {
+  return http.request<{providers: ModelProvider[]}>('/api/tasks/models');
+}
+
+export async function boardTaskAction(taskId: number, action: 'cancel' | 'retry' | 'delete' | 'read') {
+  return http.request<{status: string}>(`/api/tasks/${taskId}/${action}`, {body: {}});
+}
+
+export async function updateBoardTask(
+  taskId: number,
+  changes: {target?: {instance_id: string; receiver: string} | null; checkpoints?: string[]},
+) {
+  return http.request<{task: BoardTask}>(`/api/tasks/${taskId}/update`, {body: changes});
+}
+
+/** `steer`: the running round takes it after its current step; otherwise it queues or starts a round. */
+export async function replyBoardTask(taskId: number, message: string) {
+  return http.request<{mode: string}>(`/api/tasks/${taskId}/reply`, {body: {message}});
+}
+
+/** With `etag` from the last answer, the server holds the request up to `wait` seconds until the counts move. */
+export async function getTaskSummary(since: number, wait?: {seconds: number; etag: string}) {
+  return http.request<TaskSummary>(
+    `/api/tasks/summary?${query({since, wait: wait?.seconds, etag: wait?.etag})}`,
+    wait ? {timeoutMs: wait.seconds * 1000 + HTTP_TIMEOUT_MS} : undefined,
+  );
+}
+
+export async function getTaskInbox(opts: {before?: string; limit?: number} = {}) {
+  return http.request<InboxPage>(`/api/tasks/inbox?${query({limit: opts.limit, before: opts.before})}`);
+}
+
+export async function markInboxRead() {
+  return http.request<{marked: number}>('/api/tasks/inbox', {body: {}});
+}
+
+/** `cursor` (null on the last page) is absent on a server that returns one page only. */
+export async function getApprovals(status = 'pending', opts: {limit?: number; before?: string} = {}) {
+  return http.request<{approvals: TaskApproval[]; cursor?: string | null}>(
+    `/api/approvals?${query({status, limit: opts.limit, before: opts.before})}`,
+  );
+}
+
+/** `choice` is the index of the option picked, on an approval that offers some. */
+export async function decideApproval(approvalId: number, decision: 'approve' | 'reject', note = '', choice?: number) {
+  return http.request<{approval: TaskApproval}>(`/api/approvals/${approvalId}/decide`, {
+    body: {decision, note: note || undefined, choice},
+  });
 }
 
 export async function getMemoryFiles(opts: {
@@ -837,6 +980,70 @@ export async function getChannels() {
   return http.request<ChannelsResponse>(`/api/channels?lang=${getLang()}`);
 }
 
+export async function listContacts(source = '', search = '') {
+  return http.request<{
+    status: string;
+    contacts?: Contact[];
+    sources?: string[];
+    profiles?: {slug: string; name: string}[];
+    message?: string;
+  }>('/api/channels', {body: {action: 'contacts_list', source, query: search}});
+}
+
+/** `instanceId` empty means the channel's only bot. Personal channels reject these. */
+function channelAccessCall<T>(action: string, channel: string, instanceId: string, extra: Record<string, unknown> = {}) {
+  return http.request<T>('/api/channels', {body: {action, channel, instance_id: instanceId, ...extra}});
+}
+
+export async function getChannelAccess(channel: string, instanceId: string) {
+  return channelAccessCall<ChannelAccess>('access_get', channel, instanceId);
+}
+
+/** `guest` replaces the guest settings; leaving it out keeps them. */
+export async function setChannelOthers(
+  channel: string,
+  instanceId: string,
+  others: ChannelAccess['others'],
+  guest?: ChannelAccess['guest'],
+) {
+  return channelAccessCall<ChannelAccess>('access_set_others', channel, instanceId, guest ? {others, guest} : {others});
+}
+
+export async function setChannelAdmin(channel: string, instanceId: string, id: string, admin: boolean, name = '') {
+  return channelAccessCall<ChannelAccess>('access_set_admin', channel, instanceId, {id, admin, name});
+}
+
+/** A one-time code; whoever sends `/claim <code>` to the bot privately becomes an admin. */
+export async function startChannelClaim(channel: string, instanceId: string) {
+  return channelAccessCall<{code: string; expires_in: number}>('access_claim', channel, instanceId);
+}
+
+export async function getChannelClaim(channel: string, instanceId: string) {
+  return channelAccessCall<{pending: boolean; claimed_by: {id: string; name?: string} | null}>(
+    'access_claim_status',
+    channel,
+    instanceId,
+  );
+}
+
+/** An empty name or avatar clears that override. */
+export async function setContactAlias(
+  contact: Pick<Contact, 'instance_id' | 'id' | 'kind'>,
+  name: string,
+  avatar: string,
+) {
+  return http.request<{status: string; contact?: Contact; message?: string}>('/api/channels', {
+    body: {
+      action: 'contacts_set_alias',
+      instance_id: contact.instance_id,
+      id: contact.id,
+      kind: contact.kind,
+      name,
+      avatar,
+    },
+  });
+}
+
 export type ChannelAction = 'save' | 'connect' | 'disconnect';
 
 /**
@@ -853,7 +1060,10 @@ export async function channelAction(
   if (instanceId !== undefined) {
     body.instance_id = instanceId;
   }
-  return http.request<{status: string; instance_id?: string; downloading?: boolean}>('/api/channels', {body});
+  return http.request<{status: string; instance_id?: string; downloading?: boolean; needs_admin?: boolean}>(
+    '/api/channels',
+    {body},
+  );
 }
 
 export async function renameChannelInstance(channel: string, instanceId: string, name: string) {
@@ -921,6 +1131,58 @@ export async function getPairing(id: string) {
   return http.request<{state: 'pending' | 'paired' | 'expired'; device?: PairedDevice}>(
     `/api/pairing/${encodeURIComponent(id)}`,
   );
+}
+
+// Asset sync and change history. Refusals come back as ApiError('server') whose
+// body carries `reason` (and `paths` for a revert blocked by later changes).
+
+export async function getAssetsStatus() {
+  return http.request<{sync: AssetsSync}>('/api/assets/status');
+}
+
+export async function assetsSync(body: SyncAction, client: HttpClient = http) {
+  // Joining tries every address in the link, each with its own probe and pairing wait.
+  const timeoutMs = body.action === 'join' ? 90_000 : 30_000;
+  return client.request<{sync?: AssetsSync}>('/api/assets/sync', {body, timeoutMs});
+}
+
+/** Newest first; with `path`, only the versions that changed that file. */
+export async function getAssetsLog(limit: number, offset = 0, path = '') {
+  return http.request<{versions: AssetVersion[]; more?: boolean}>(
+    `/api/assets/log?${query({limit, offset, path: path || undefined})}`,
+  );
+}
+
+/** A version and the files it changed, without their diffs: one file's diff is fetched when opened. */
+export async function getAssetsVersion(id: string) {
+  return http.request<{version: AssetVersionDetail}>(`/api/assets/versions/${encodeURIComponent(id)}?diffs=0`);
+}
+
+export async function getAssetsFileDiff(id: string, path: string): Promise<AssetFileDiff> {
+  const res = await http.request<{file?: AssetFileDiff; version?: AssetVersionDetail}>(
+    `/api/assets/versions/${encodeURIComponent(id)}?${query({path})}`,
+  );
+  // A server from before per-file diffs answers with the whole version.
+  const file = res.file ?? res.version?.files.find(f => f.path === path);
+  if (!file || !Array.isArray(file.lines)) {
+    throw new ApiError('invalid_response', 'No diff for this file');
+  }
+  return file as AssetFileDiff;
+}
+
+export async function revertAssetsVersion(id: string) {
+  return http.request<{version?: string}>(`/api/assets/versions/${encodeURIComponent(id)}`, {
+    body: {action: 'revert'},
+  });
+}
+
+/** Puts `path` back as it was in `version`. */
+export async function restoreAsset(path: string, version: string) {
+  return http.request<{version?: string}>('/api/assets/restore', {body: {path, version}});
+}
+
+export async function compareAsset(path: string, blob: string) {
+  return http.request<{compare: AssetCompare}>(`/api/assets/compare?${query({path, blob})}`);
 }
 
 /** Absolute URL for a server-relative path such as an artifact preview. */

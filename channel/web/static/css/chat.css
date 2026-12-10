@@ -11,6 +11,115 @@
     text-overflow: ellipsis;
 }
 
+/* Selection-to-Quote Popover & Composer Preview */
+.quote-selection-popover {
+    position: fixed;
+    z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 9999px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    background: #fff;
+    color: rgb(var(--cw-slate-700));
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.quote-selection-popover:hover {
+    background: rgb(var(--cw-primary-400));
+    border-color: rgb(var(--cw-primary-400));
+    color: #fff;
+    transform: translateY(-1px);
+}
+.quote-selection-popover i {
+    font-size: 11px;
+    opacity: 0.85;
+}
+.quote-selection-popover.hidden { display: none; }
+.dark .quote-selection-popover {
+    background: rgb(var(--cw-slate-800));
+    border-color: rgba(255, 255, 255, 0.14);
+    color: rgb(var(--cw-slate-100));
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+}
+.dark .quote-selection-popover:hover {
+    background: rgb(var(--cw-primary-500));
+    border-color: rgb(var(--cw-primary-500));
+    color: #fff;
+}
+
+.quote-preview.hidden { display: none; }
+.quote-preview-inner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border-left: 3px solid rgb(var(--cw-primary-400));
+    background: rgb(var(--cw-primary-400) / 0.08);
+    color: rgb(var(--cw-slate-600));
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+.dark .quote-preview-inner {
+    background: rgb(var(--cw-primary-400) / 0.14);
+    color: rgb(var(--cw-slate-300));
+}
+.quote-preview-icon {
+    flex-shrink: 0;
+    margin-top: 3px;
+    font-size: 11px;
+    color: rgb(var(--cw-primary-500));
+}
+.quote-preview-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+.quote-preview-clear {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: rgb(var(--cw-slate-400));
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+.quote-preview-clear:hover {
+    background: rgb(var(--cw-slate-200) / 0.7);
+    color: rgb(var(--cw-slate-700));
+}
+.dark .quote-preview-clear:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: rgb(var(--cw-slate-100));
+}
+
+/* High-contrast blockquote rendering inside primary-colored user bubbles */
+.user-bubble blockquote {
+    border-left: 3px solid rgba(255, 255, 255, 0.75);
+    background: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.94);
+    margin: 0 0 0.6em 0;
+    padding: 0.4em 0.8em;
+    border-radius: 0 6px 6px 0;
+}
+.user-bubble blockquote p:last-child { margin-bottom: 0; }
+
 /* Attachment Preview Bar */
 /* Attachments sit on their own line at the top of the composer card, growing to
    the full card width and scrolling horizontally so chips never wrap. */
@@ -52,6 +161,7 @@
     background: rgb(var(--cw-slate-50));
     transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
+.composer-card .quote-preview,
 .composer-card .attachment-preview,
 .composer-card .attach-menu,
 .composer-card .slash-menu,
@@ -219,6 +329,39 @@
     color: rgb(var(--cw-slate-300));
 }
 .dark .perm-denied-hint > i { color: rgb(var(--cw-slate-400)); }
+.tool-confirm-card { flex-direction: column; align-items: stretch; gap: 6px; }
+.tool-confirm-row { display: flex; align-items: center; gap: 8px; }
+.tool-confirm-row > i { font-size: 12px; color: rgb(var(--cw-slate-500)); flex-shrink: 0; }
+.tool-confirm-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.tool-confirm-btn {
+    padding: 4px 12px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    border-radius: 8px;
+    background: transparent;
+    color: rgb(var(--cw-slate-600));
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+.tool-confirm-btn:hover { background: rgb(var(--cw-slate-100)); }
+.tool-confirm-actions button:disabled { opacity: 0.6; cursor: default; }
+.tool-confirm-state { font-size: 12px; color: rgb(var(--cw-slate-500)); }
+.tool-confirm-summary {
+    margin: 0;
+    padding: 6px 8px;
+    max-height: 160px;
+    overflow: auto;
+    border-radius: 6px;
+    background: rgb(var(--cw-slate-100));
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.dark .tool-confirm-row > i { color: rgb(var(--cw-slate-400)); }
+.dark .tool-confirm-btn { border-color: rgba(255, 255, 255, 0.12); color: rgb(var(--cw-slate-300)); }
+.dark .tool-confirm-btn:hover { background: rgba(255, 255, 255, 0.06); }
+.dark .tool-confirm-summary { background: rgba(255, 255, 255, 0.05); }
 
 .composer-send-btn {
     width: 32px;
@@ -237,16 +380,141 @@
 .composer-send-btn:hover:not(:disabled) { background: #35A55A; }
 .composer-send-btn:disabled { background: rgb(var(--cw-slate-300)); cursor: not-allowed; }
 .dark .composer-send-btn:disabled { background: rgb(var(--cw-slate-600)); }
-.composer-steer-btn {
-    background: transparent;
-    border: 1px solid #BBF0CD;
-    color: #35A55A;
+/* Waiting list: messages sent while a reply runs. A zero-height anchor lets it
+   sit on the composer card's top edge like a tray, over the bottom of the
+   conversation, without changing the layout around it. Below the composer
+   popovers (z 50+), which open over it. */
+.message-queue-anchor {
+    position: relative;
+    height: 0;
 }
-.composer-steer-btn:hover:not(:disabled) { background: rgb(var(--cw-primary-50)); }
-.composer-steer-btn:disabled { background: transparent; border-color: rgb(var(--cw-slate-200)); color: rgb(var(--cw-slate-300)); }
-.dark .composer-steer-btn { border-color: rgb(var(--cw-primary-400) / 0.4); color: rgb(var(--cw-accent-ink)); }
-.dark .composer-steer-btn:hover:not(:disabled) { background: rgb(var(--cw-primary-400) / 0.14); }
-.dark .composer-steer-btn:disabled { border-color: rgba(255,255,255,0.12); color: rgb(var(--cw-slate-600)); }
+.message-queue.hidden { display: none; }
+.message-queue {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 0;
+    /* Lowest layer: popovers can be dismissed, the waiting list cannot. */
+    z-index: 0;
+    max-height: min(40vh, 240px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 4px 6px 4px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    border-bottom: none;
+    border-radius: 12px 12px 0 0;
+    background: rgb(var(--cw-slate-50));
+    font-size: 12.5px;
+}
+.dark .message-queue {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.04)), rgb(var(--cw-panel));
+}
+/* Same fill as the composer card under it, focused or not. */
+.message-queue-anchor:has(+ .composer-card:focus-within) .message-queue { background: #fff; }
+.dark .message-queue-anchor:has(+ .composer-card:focus-within) .message-queue {
+    background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)), rgb(var(--cw-panel));
+}
+.message-queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px;
+    color: rgb(var(--cw-slate-400));
+}
+.message-queue-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: 11.5px;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.message-queue-title:hover { color: rgb(var(--cw-slate-600)); }
+.dark .message-queue-title:hover { color: rgb(var(--cw-slate-200)); }
+.message-queue-title .message-queue-chevron { width: 10px; font-size: 9px; color: rgb(var(--cw-slate-400)); }
+.message-queue-title-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.message-queue-title.is-paused { color: #B45309; }
+.dark .message-queue-title.is-paused { color: #FBBF24; }
+.message-queue-ops { display: flex; gap: 10px; flex-shrink: 0; }
+.message-queue-op {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 11.5px;
+    color: rgb(var(--cw-slate-400));
+    cursor: pointer;
+}
+.message-queue-op:hover,
+.message-queue-op.is-primary { color: rgb(var(--cw-primary-500)); }
+.message-queue-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0 0 2px;
+    list-style: none;
+}
+.message-queue-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 2px 0 4px;
+    border-radius: 7px;
+    color: rgb(var(--cw-slate-600));
+}
+.message-queue-item:hover { background: rgb(var(--cw-slate-200) / 0.5); color: rgb(var(--cw-slate-800)); }
+.dark .message-queue-item { color: rgb(var(--cw-slate-300)); }
+.dark .message-queue-item:hover { color: rgb(var(--cw-slate-100)); }
+.dark .message-queue-item:hover { background: rgba(255, 255, 255, 0.06); }
+.message-queue-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.message-queue-attach {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: rgb(var(--cw-slate-400));
+}
+/* Row actions show on hover or focus; always on touch screens. */
+.message-queue-actions {
+    display: flex;
+    flex-shrink: 0;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+.message-queue-item:hover .message-queue-actions,
+.message-queue-item:focus-within .message-queue-actions { opacity: 1; }
+@media (hover: none) {
+    .message-queue-actions { opacity: 1; }
+}
+.message-queue-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: rgb(var(--cw-slate-400));
+    font-size: 11px;
+    cursor: pointer;
+}
+.message-queue-btn:hover { background: rgb(var(--cw-slate-200) / 0.8); color: rgb(var(--cw-slate-700)); }
+.dark .message-queue-btn:hover { background: rgba(255, 255, 255, 0.12); color: rgb(var(--cw-slate-100)); }
 
 /* Compact attachment chips/thumbnails so adding one barely grows the card. */
 .composer-card .att-thumb { width: 34px; height: 34px; }
@@ -936,26 +1204,32 @@
    Match the look of the disabled send button (light grey block + white
    glyph) so it reads as the same visual element, just paused/idle from
    sending perspective and clickable to stop. */
-#send-btn.send-btn-cancel {
+#send-btn.send-btn-cancel,
+#board-detail-send.send-btn-cancel {
     background-color: rgb(203 213 225) !important; /* slate-300, == disabled send-btn */
     color: white !important;
 }
-#send-btn.send-btn-cancel:hover {
+#send-btn.send-btn-cancel:hover,
+#board-detail-send.send-btn-cancel:hover {
     background-color: rgb(148 163 184) !important; /* slate-400 */
 }
-#send-btn.send-btn-cancel:disabled {
+#send-btn.send-btn-cancel:disabled,
+#board-detail-send.send-btn-cancel:disabled {
     background-color: rgb(226 232 240) !important; /* slate-200, while stop is in flight */
     color: white !important;
     cursor: progress;
 }
-.dark #send-btn.send-btn-cancel {
+.dark #send-btn.send-btn-cancel,
+.dark #board-detail-send.send-btn-cancel {
     background-color: rgb(71 85 105) !important; /* slate-600, == dark disabled send-btn */
     color: white !important;
 }
-.dark #send-btn.send-btn-cancel:hover {
+.dark #send-btn.send-btn-cancel:hover,
+.dark #board-detail-send.send-btn-cancel:hover {
     background-color: rgb(100 116 139) !important; /* slate-500 */
 }
-.dark #send-btn.send-btn-cancel:disabled {
+.dark #send-btn.send-btn-cancel:disabled,
+.dark #board-detail-send.send-btn-cancel:disabled {
     background-color: rgb(51 65 85) !important; /* slate-700 */
     color: rgb(203 213 225) !important;
 }
@@ -1213,3 +1487,59 @@
 .dark .chat-scroll-to-bottom:hover {
     color: #4ade80;
 }
+
+/* A scheduled reply's link to the background task it ran as. */
+.msg-task-link {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    color: rgb(var(--cw-slate-400));
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+.msg-task-link i { font-size: 11px; }
+.msg-task-link .msg-task-link-arrow { font-size: 9px; opacity: 0; transition: opacity 0.15s ease; }
+.msg-task-link:hover { color: rgb(var(--cw-primary-500)); }
+.msg-task-link:hover .msg-task-link-arrow { opacity: 1; }
+.dark .msg-task-link { color: rgb(var(--cw-slate-500)); }
+.dark .msg-task-link:hover { color: rgb(var(--cw-primary-400)); }
+
+/* A background task the turn started; looks like the file cards beside it. */
+.msg-task-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 10px 0;
+    padding: 7px 12px;
+    border-radius: 10px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.msg-task-card:hover,
+.msg-task-card:focus-visible {
+    outline: none;
+    border-color: rgb(var(--cw-primary-400));
+    box-shadow: 0 2px 10px -2px rgb(var(--cw-primary-400) / 0.25);
+}
+.dark .msg-task-card { background: #232323; border-color: rgba(255, 255, 255, 0.1); }
+.dark .msg-task-card:hover { border-color: rgb(var(--cw-primary-400)); }
+.msg-task-card-icon { font-size: 13px; flex-shrink: 0; color: rgb(var(--cw-primary-500)); }
+.msg-task-card-name {
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgb(var(--cw-slate-700));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dark .msg-task-card-name { color: rgb(var(--cw-slate-200)); }
+.msg-task-card-id { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); }
+.msg-task-card-arrow { margin-left: 4px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
+.msg-task-card:hover .msg-task-card-arrow { color: rgb(var(--cw-primary-500)); }

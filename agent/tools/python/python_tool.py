@@ -84,6 +84,41 @@ def _mach_reader():
     return read
 
 
+def _windows_reader():
+    """The working set Windows would trim when memory gets tight."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    get_memory = psapi.GetProcessMemoryInfo
+    get_memory.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    get_memory.restype = wintypes.BOOL
+    process = kernel32.GetCurrentProcess()
+
+    def read() -> float:
+        counters = Counters()
+        if not get_memory(process, ctypes.byref(counters), ctypes.sizeof(counters)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return counters.WorkingSetSize / (1024 * 1024)
+    return read
+
+
 _memory_reader = None
 
 
@@ -92,7 +127,13 @@ def _memory_mb() -> Optional[float]:
     global _memory_reader
     if _memory_reader is None:
         _memory_reader = _peak_mb
-        for make in ((_mach_reader,) if sys.platform in ("darwin", "ios") else (_statm_reader,)):
+        if sys.platform == "win32":
+            candidates = (_windows_reader,)
+        elif sys.platform in ("darwin", "ios"):
+            candidates = (_mach_reader,)
+        else:
+            candidates = (_statm_reader,)
+        for make in candidates:
             try:
                 reader = make()
                 reader()

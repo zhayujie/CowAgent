@@ -325,21 +325,7 @@ function _ctxDoClear() {
 
 function _ctxDoAdjust() {
     _ctxHideCard && _ctxHideCard();
-    // Jump to the Agent config: scroll the whole Agent card into view (so its
-    // heading is visible, not just the field), then highlight + focus the
-    // budget input.
-    if (typeof navigateTo === 'function') navigateTo('config');
-    setTimeout(() => {
-        const card = document.getElementById('config-agent-card');
-        const el = document.getElementById('cfg-max-tokens');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        else if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (el) {
-            el.focus({ preventScroll: true });
-            el.classList.add('cfg-field-highlight');
-            setTimeout(() => el.classList.remove('cfg-field-highlight'), 2000);
-        }
-    }, 250);
+    openConfigField('config-agent-card', 'cfg-max-tokens');
 }
 
 // Synchronous compaction: lock the composer + show a spinner on the card, then

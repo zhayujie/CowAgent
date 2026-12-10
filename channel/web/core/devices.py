@@ -35,6 +35,9 @@ TOKEN_PREFIX = "cowd."
 MAX_DEVICES = 50
 PLATFORMS = ("ios", "android", "harmony", "web", "desktop", "other")
 VIA = ("pairing", "password")
+# A device with the "sync" scope may only sync assets (``/api/assets/git``),
+# not drive the console: another CowAgent that joined this one's sync.
+SCOPES = ("", "sync")
 # Last use is only for showing; writing it on every request would rewrite the
 # file under each poll.
 SEEN_WRITE_INTERVAL = 600
@@ -144,6 +147,8 @@ def public(device: dict) -> dict:
         "platform": device.get("platform"),
         "app_version": device.get("app_version") or "",
         "via": device.get("via") or "pairing",
+        "scope": device.get("scope") or "",
+        "instance_id": device.get("instance_id") or "",
         "origin": device.get("origin") or "",
         "last_ip": device.get("last_ip") or "",
         "created_at": device.get("created_at"),
@@ -152,8 +157,10 @@ def public(device: dict) -> dict:
     }
 
 
-def add(name, platform, app_version="", ip="", origin="", via="pairing") -> Tuple[dict, str]:
-    """Register a device; returns it and its token, which is never shown again."""
+def add(name, platform, app_version="", ip="", origin="", via="pairing", scope="",
+        instance_id="") -> Tuple[dict, str]:
+    """Register a device; returns it and its token, which is never shown again.
+    ``instance_id`` is the id of a CowAgent that signs in, when it says."""
     secret = secrets.token_urlsafe(32)
     now = int(time.time())
     device = {
@@ -163,6 +170,8 @@ def add(name, platform, app_version="", ip="", origin="", via="pairing") -> Tupl
         "app_version": str(app_version or "")[:30],
         "via": via if via in VIA else "pairing",
         "origin": normalize_origin(origin),
+        "scope": scope if scope in SCOPES else "",
+        "instance_id": str(instance_id or "")[:64],
         "secret_hash": _hash(secret),
         "created_at": now,
         "last_seen_at": now,

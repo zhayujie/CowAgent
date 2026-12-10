@@ -7,8 +7,8 @@ import {resetOnSignOut} from './reset';
 
 /** Mirrors MENU_DEFAULT / MENU_DEFAULT_HIDDEN / MENU_REQUIRED in the web console's core/menu.js. */
 const MENU_DEFAULT: {id: string; views: string[]}[] = [
-  {id: 'chat', views: ['chat', 'artifacts']},
-  {id: 'manage', views: ['agents', 'config', 'skills', 'memory', 'knowledge', 'channels', 'tasks']},
+  {id: 'chat', views: ['chat', 'tasks', 'artifacts']},
+  {id: 'manage', views: ['agents', 'config', 'skills', 'memory', 'knowledge', 'channels']},
   {id: 'monitor', views: ['logs']},
 ];
 const MENU_DEFAULT_HIDDEN = new Set(['artifacts']);
