@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
 from agent.guest import policy, store
-from agent.guest.paths import GuestPathError, PathGuard
+from agent.guest.paths import WORK, GuestPathError, PathGuard
 from agent.guest.share import ShareState
 from agent.guest.tools import build_guest_tools
 from agent.protocol.agent import Agent
@@ -43,6 +43,8 @@ from common.log import logger
 AGENT_IDLE_SECONDS = 60 * 60
 RESTORE_TURNS = 10
 MAX_CONCURRENT_RUNS_PER_PROFILE = 4
+MEMORY_FILE = "MEMORY.md"
+MEMORY_PROMPT_CHARS = 4000
 # Same budget the console's stream gives a tool result.
 MAX_TOOL_RESULT_CHARS = 2000
 _CANCEL_MARKER_RE = re.compile(r"_\(Cancelled(?: by user)?\)_")
@@ -335,6 +337,20 @@ def _apply_model(model, cfg: Dict[str, Any]) -> None:
         model.set_agent_default(cfg.get("provider") or None, cfg["model"])
 
 
+def _visitor_memory(guard: PathGuard) -> str:
+    """The visitor's MEMORY.md as the prompt carries it, cut to a bounded size."""
+    try:
+        real = guard.resolve(f"{WORK}/{MEMORY_FILE}")
+        with open(real, "rb") as f:
+            raw = f.read(MEMORY_PROMPT_CHARS * 4 + 1)
+    except (GuestPathError, OSError):
+        return ""
+    text = raw.decode("utf-8", errors="ignore").strip()
+    if len(text) > MEMORY_PROMPT_CHARS:
+        text = text[:MEMORY_PROMPT_CHARS] + "\n..."
+    return text
+
+
 def _check_id(value: str, what: str) -> None:
     if not isinstance(value, str) or not _ID_RE.match(value):
         raise GuestError(400, f"Invalid {what}.", f"invalid_{what.replace(' ', '_')}")
@@ -350,8 +366,14 @@ class GuestService:
     # --- sessions ------------------------------------------------------------
 
     def work_dir(self, slug: str, session_id: str) -> str:
+        """The visitor's folder, shared by all their conversations. A
+        conversation from before folders were per visitor keeps its own, and
+        so does a channel guest, whose session id does not carry a visitor id."""
         _check_id(session_id, "session id")
-        path = os.path.join(store.sessions_dir(slug), session_id)
+        base = store.sessions_dir(slug)
+        path = os.path.join(base, session_id)
+        if not os.path.isdir(path) and store.is_page_session_id(session_id):
+            path = os.path.join(base, session_id[:store.VISITOR_ID_LEN])
         os.makedirs(os.path.join(path, "uploads"), exist_ok=True)
         return path
 
@@ -389,6 +411,7 @@ class GuestService:
         guard = self.guard_for(state, session.session_id)
         tools = build_guest_tools(cfg, guard)
         mounts = guard.describe()
+        memory = _visitor_memory(guard) if any(t.name in ("write", "edit") for t in tools) else None
         skill_list = [{
             "name": s["name"],
             "description": s["description"],
@@ -414,6 +437,7 @@ class GuestService:
                 "skills": skill_list,
                 "notices": notices,
                 "language": language,
+                "memory": memory,
             },
             work_dir=guard.work_dir,
         )
@@ -467,7 +491,7 @@ class GuestService:
             raise GuestError(429, "You have reached today's question limit. Please come back tomorrow.",
                              "visitor_quota")
         running = sum(1 for t in self._turns.values() if t.slug == state.slug)
-        if running >= MAX_CONCURRENT_RUNS_PER_PROFILE:
+        if running >= int(limits.get("max_concurrent") or MAX_CONCURRENT_RUNS_PER_PROFILE):
             raise GuestError(429, "The assistant is busy right now, please retry shortly.", "busy")
 
     # --- turns ---------------------------------------------------------------
@@ -740,8 +764,10 @@ class GuestService:
                 session.agent.messages = []
 
     def delete_session(self, state: ShareState, session_id: str) -> None:
-        """Hide a conversation from its visitor and drop its files. The
-        transcript stays for the owner, marked as deleted."""
+        """Hide a conversation from its visitor. The transcript stays for the
+        owner, marked as deleted; files stay in the visitor's folder, which
+        their other conversations share, unless the conversation predates
+        per-visitor folders and has its own."""
         _check_id(session_id, "session id")
         with self._lock:
             session = self._sessions.pop((state.slug, session_id), None)
@@ -760,7 +786,7 @@ class GuestService:
             raise GuestError(413, "File is too large.", "too_large")
         guard = self.guard_for(state, session_id)
         if guard.work_usage_bytes() + len(content) > int(limits.get("max_work_mb") or 200) * 1024 * 1024:
-            raise GuestError(413, "This conversation's storage is full.", "storage_full")
+            raise GuestError(413, "Your storage space is full.", "storage_full")
         name = _SAFE_NAME_RE.sub("_", os.path.basename(str(name or "").replace("\\", "/"))).strip(" .") or "file"
         name = name[-120:]
         uploads = os.path.join(guard.work_dir, "uploads")
@@ -838,12 +864,16 @@ class GuestService:
             for name in names:
                 path = os.path.join(base, name)
                 with self._lock:
-                    live = (slug, name) in self._sessions
+                    live = any(s == slug and sid.startswith(name) for s, sid in self._sessions)
                 if live:
                     continue
                 # The directory's mtime only moves when an entry is added or
-                # removed; the conversation's own activity covers the rest.
-                stamps = [store.last_activity(slug, name) or 0]
+                # removed; the conversations' own activity covers the rest.
+                if len(name) == store.VISITOR_ID_LEN:
+                    activity = store.visitor_last_activity(slug, name)
+                else:
+                    activity = store.last_activity(slug, name)
+                stamps = [activity or 0]
                 try:
                     stamps.append(os.stat(path).st_mtime)
                 except OSError:

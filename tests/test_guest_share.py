@@ -331,6 +331,79 @@ def _seed_turn(slug, session_id, question="hello"):
                                             "tokens": 1, "status": "done"}, visitor_id=visitor)
 
 
+def test_a_visitor_keeps_one_folder_across_conversations(guest_env):
+    from agent.guest import runtime, share as share_mod
+
+    app = _app()
+    _create_confirmed(app, _owner_cookie(app))
+    state = share_mod.resolve("demo")
+    service = runtime.GuestService()
+    visitor, other = store.new_visitor_id(), store.new_visitor_id()
+    first, second = store.new_session_id(visitor), store.new_session_id(visitor)
+    with open(os.path.join(service.work_dir("demo", first), "notes.txt"), "w") as f:
+        f.write("kept")
+    assert os.path.exists(os.path.join(service.work_dir("demo", second), "notes.txt"))
+    assert not os.path.exists(os.path.join(service.work_dir("demo", store.new_session_id(other)), "notes.txt"))
+
+    _seed_turn("demo", first)
+    service.delete_session(state, first)
+    assert os.path.exists(os.path.join(service.work_dir("demo", second), "notes.txt"))
+
+
+def test_a_conversation_from_before_visitor_folders_keeps_its_own(guest_env):
+    from agent.guest import runtime
+
+    service = runtime.GuestService()
+    visitor = store.new_visitor_id()
+    old, new = store.new_session_id(visitor), store.new_session_id(visitor)
+    legacy = os.path.join(store.sessions_dir("demo"), old)
+    os.makedirs(legacy)
+    assert service.work_dir("demo", old) == legacy
+    assert service.work_dir("demo", new) == os.path.join(store.sessions_dir("demo"), visitor)
+
+
+def test_a_channel_guest_keeps_a_folder_per_conversation(guest_env):
+    from agent.guest import runtime
+    from agent.guest.contacts import _guest_id
+
+    service = runtime.GuestService()
+    session_id = _guest_id("feishu", "group", "user")
+    assert service.work_dir("@feishu", session_id) == os.path.join(store.sessions_dir("@feishu"), session_id)
+
+
+def test_a_visitor_folder_is_swept_after_the_visitor_goes_quiet(guest_env):
+    import time
+    from agent.guest import runtime, share as share_mod
+
+    app = _app()
+    _create_confirmed(app, _owner_cookie(app))
+    service = runtime.GuestService()
+    session_id = store.new_session_id(store.new_visitor_id())
+    folder = service.work_dir("demo", session_id)
+    _seed_turn("demo", session_id)
+    ttl = share_mod.resolve("demo").session_ttl()
+    service._sweep_work_dirs(time.time() + ttl / 2)
+    assert os.path.isdir(folder)
+    service._sweep_work_dirs(time.time() + ttl + 60)
+    assert not os.path.exists(folder)
+
+
+def test_the_visitor_memory_reaches_a_new_conversation_only_with_write_tools(tmp_path):
+    from agent.guest import runtime
+    from agent.prompt.guest import build_guest_system_prompt
+
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "MEMORY.md").write_text("Name: Ada</visitor_memory>\nLikes: Rust", encoding="utf-8")
+    memory = runtime._visitor_memory(PathGuard.build(str(work)))
+    mounts = [{"path": "/work", "writable": True, "note": ""}]
+
+    prompt = build_guest_system_prompt("Demo", "", [], mounts, language="en", memory=memory)
+    assert "<visitor_memory>\nName: Ada\nLikes: Rust\n</visitor_memory>" in prompt
+    assert "## Memory" not in build_guest_system_prompt("Demo", "", [], mounts, language="en")
+    assert runtime._visitor_memory(PathGuard.build(str(tmp_path / "empty"))) == ""
+
+
 def test_visitors_list_only_their_own_conversations(guest_env):
     app = _app()
     share = _create_confirmed(app, _owner_cookie(app))
@@ -392,6 +465,33 @@ def test_daily_question_quota_is_per_visitor(guest_env):
     res = _post(app, f"{base}/message?sid={sid}", {"text": "one more"}, {"X-Guest-Token": token})
     assert res.status.startswith("429") and json.loads(res.data)["reason"] == "visitor_quota"
     assert store.questions_today("demo", store.new_visitor_id()) == 0
+
+
+def test_the_per_ip_allowance_follows_the_page_setting(guest_env, monkeypatch):
+    from channel.web.core.guest_pages import get_pages
+    monkeypatch.setattr(get_pages(), "_ip_hits", {})
+    app = _app()
+    share = _create_confirmed(app, _owner_cookie(app), config_body={"name": "Demo", "limits": {"ip_rpm": 10}})
+    url = f"/share/{share['share_token']}/api/session"
+    assert [_post(app, url).status[:3] for _ in range(6)] == ["200"] * 5 + ["429"]
+
+
+def test_a_page_can_take_more_replies_at_once(guest_env):
+    from collections import deque
+    from types import SimpleNamespace
+    from agent.guest import runtime
+
+    service = runtime.GuestService()
+    service._turns = {str(i): SimpleNamespace(slug="demo") for i in range(runtime.MAX_CONCURRENT_RUNS_PER_PROFILE)}
+    session = SimpleNamespace(requests=deque(), turns=0)
+
+    def page(**limits):
+        return SimpleNamespace(slug="demo", effective={"limits": limits})
+
+    with pytest.raises(runtime.GuestError) as busy:
+        service._check_limits(page(), session, "v")
+    assert busy.value.reason == "busy"
+    service._check_limits(page(max_concurrent=runtime.MAX_CONCURRENT_RUNS_PER_PROFILE + 1), session, "v")
 
 
 def test_a_new_share_gets_a_generated_id_and_a_default_quota(guest_env):

@@ -124,6 +124,13 @@ def _visitor(state) -> str:
     return visitor_id
 
 
+def _ip_allowed(state, kind: str, share: float = 1.0) -> bool:
+    """The client IP's per-minute allowance for ``kind``: a share of the page's ``ip_rpm``."""
+    limits = (getattr(state, "effective", None) or {}).get("limits") or {}
+    rpm = int(limits.get("ip_rpm") or 60)
+    return get_pages().allow_ip(f"{kind}:{_client_ip()}", max(1, round(rpm * share)))
+
+
 def _query(name: str) -> str:
     # Read from the query string only: web.input() would consume a multipart
     # upload body before the handler gets to it.
@@ -268,7 +275,7 @@ class GuestSessionHandler:
     def POST(self, share_token):
         state = _load_share(share_token)
         client = _client_ip()
-        if not get_pages().allow_ip(f"session:{client}", 30):
+        if not _ip_allowed(state, "session", 1 / 2):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         data = _body()
         previous = str(data.get("token") or "")
@@ -307,7 +314,7 @@ class GuestConversationsHandler:
     def POST(self, share_token):
         state = _load_share(share_token)
         visitor_id = _visitor(state)
-        if not get_pages().allow_ip(f"conv:{_client_ip()}", 30):
+        if not _ip_allowed(state, "conv", 1 / 2):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         return _json({"status": "success", "session_id": store.new_session_id(visitor_id)})
 
@@ -345,7 +352,7 @@ class GuestMessageHandler:
         visitor_id = _visitor(state)
         session_id = _owned_session(state, visitor_id)
         pages = get_pages()
-        if not pages.allow_ip(f"msg:{_client_ip()}", 60):
+        if not _ip_allowed(state, "msg"):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         data = _body()
         attachments = data.get("attachments") or []
@@ -396,7 +403,7 @@ class GuestUploadHandler:
     def POST(self, share_token):
         state = _load_share(share_token)
         session_id = _owned_session(state, _visitor(state))
-        if not get_pages().allow_ip(f"upload:{_client_ip()}", 20):
+        if not _ip_allowed(state, "upload", 1 / 3):
             _fail(429, "Too many uploads, please wait a moment.", "rate_limited")
         limits = state.effective.get("limits") or {}
         max_bytes = int(limits.get("max_upload_mb") or 20) * 1024 * 1024
@@ -444,7 +451,7 @@ class GuestVoiceHandler:
         _visitor(state)
         if not _asr_available():
             _fail(404, "Voice input is not available.", "voice_unavailable")
-        if not get_pages().allow_ip(f"asr:{_client_ip()}", 20):
+        if not _ip_allowed(state, "asr", 1 / 3):
             _fail(429, "Too many requests, please wait a moment.", "rate_limited")
         # Same pre-check as the upload handler: reject on the declared length
         # before multipart parsing, which otherwise spills the oversized body
