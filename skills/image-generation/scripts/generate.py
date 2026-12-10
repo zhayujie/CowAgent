@@ -1315,7 +1315,7 @@ def main():
             print(json.dumps({
                 "error": (
                     "The selected custom image provider is missing or "
-                    "has no API key, API base, or model configured. "
+                    "has no API base or model configured. "
                     "Update it in the Models settings before retrying."
                 )
             }, ensure_ascii=False))
