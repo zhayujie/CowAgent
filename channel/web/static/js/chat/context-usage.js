@@ -313,21 +313,22 @@ function _ctxTurnActive() {
     return typeof sendBtnMode !== 'undefined' && sendBtnMode === 'cancel' && !!activeRequestId;
 }
 
+function _ctxClearBlocked() {
+    if (_ctxCompacting) return true;
+    if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return true; }
+    return false;
+}
+
 function _ctxDoClear() {
-    if (_ctxCompacting) return;
-    if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return; }
-    // A single stray click on this hover card dropped the whole
-    // conversation out of context, with no confirmation and no way back.
-    // Ask first; the guards are re-checked on confirm because the turn
-    // state can change while the dialog is open.
+    if (_ctxClearBlocked()) return;
     showConfirmDialog({
-        title: t('ctx_clear_confirm_title'),
-        message: t('ctx_clear_confirm_msg'),
-        okText: t('ctx_clear_confirm_ok'),
+        title: t('tip_clear_context'),
+        message: t('ctx_clear_confirm'),
+        okText: t('ctx_act_clear'),
         tone: 'danger',
-        onConfirm: function () {
-            if (_ctxCompacting) return;
-            if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return; }
+        onConfirm: () => {
+            // A reply may have started while the dialog was open.
+            if (_ctxClearBlocked()) return;
             clearContext();
             _ctxHideCard && _ctxHideCard();
             // clear_context drops the agent instance; reflect the empty state.
