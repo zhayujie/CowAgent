@@ -288,6 +288,9 @@ class OpenAIProvider(ImageProvider):
         self.model = model or self.DEFAULT_MODEL
 
     def _headers(self) -> dict:
+        # api_key is optional: local endpoints (Ollama, LM Studio) need no auth.
+        if not self.api_key:
+            return {}
         return {
             "Authorization": f"Bearer {self.api_key}",
         }
@@ -1152,7 +1155,8 @@ def _build_custom_provider(
     api_key = (config.get("api_key") or "").strip()
     api_base = (config.get("api_base") or "").strip()
     selected_model = model or (config.get("model") or "").strip()
-    if not api_key or not api_base or not selected_model:
+    # api_key is optional: local endpoints (Ollama, LM Studio) need no auth.
+    if not api_base or not selected_model:
         return None
 
     label = (config.get("name") or provider_id).strip()
