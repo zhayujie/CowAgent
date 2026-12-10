@@ -264,6 +264,13 @@ def test_a_bot_connected_from_the_console_answers_only_its_admins(env, capsys):
     assert contacts.resolve(_ctx("hi", sender="stranger")).role == contacts.MEMBER
 
 
+def test_a_discord_bot_connected_from_the_console_still_answers_everyone_as_a_guest(env):
+    assert contacts.setup_open_channel("discord", "discord-1") is True
+    assert store.channel_access("discord-1")["others"] == contacts.GUEST
+    dm = _ctx("hi", sender="stranger", instance="discord-1", channel_type="discord")
+    assert contacts.resolve(dm).role == contacts.GUEST
+
+
 def test_only_a_newly_connected_open_channel_is_set_up(env, monkeypatch):
     import channel.channel_instances as ci
     from channel.web.api import channels as api
@@ -288,8 +295,8 @@ def test_an_unclaimed_warning_says_what_everyone_else_gets(env, capsys, monkeypa
     monkeypatch.setattr(contacts.logger, "warning", lambda msg, *a, **k: logged.append(msg))
     monkeypatch.setattr(contacts.i18n, "get_language", lambda: "en")
     contacts.warn_if_unclaimed("telegram", "telegram")
-    contacts.setup_open_channel("discord", "discord")
-    contacts.warn_if_unclaimed("discord", "discord")
+    contacts.setup_open_channel("telegram", "telegram-1")
+    contacts.warn_if_unclaimed("telegram", "telegram-1")
     assert "everyone uses it as a guest" in logged[0]
     assert "the bot answers no one for now" in logged[1]
 

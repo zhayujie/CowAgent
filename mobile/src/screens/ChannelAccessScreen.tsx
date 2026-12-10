@@ -249,7 +249,15 @@ export function ChannelAccessScreen({navigation, route}: Props) {
         channel={channel}
         instanceId={instanceId}
         data={data}
-        note={pending.current ? 'channel_access_need_admin' : fresh.current ? 'channel_access_new_bot' : undefined}
+        note={
+          pending.current
+            ? 'channel_access_need_admin'
+            : fresh.current
+              ? mode === 'guest'
+                ? 'channel_access_new_bot_guest'
+                : 'channel_access_new_bot'
+              : undefined
+        }
         onAdded={onAdded}
         onClose={() => {
           pending.current = null;
@@ -379,7 +387,15 @@ function AddAdminSheet({
         {note && <Text style={styles.need}>{tr(note)}</Text>}
 
         <Text style={styles.way}>{tr('channel_admin_way_code')}</Text>
-        <Text style={styles.wayTip}>{tr('channel_admin_code_tip')}</Text>
+        <Text style={styles.wayTip}>
+          {tr(
+            channel === 'telegram'
+              ? 'channel_admin_code_tip_telegram'
+              : channel === 'discord'
+                ? 'channel_admin_code_tip_discord'
+                : 'channel_admin_code_tip',
+          )}
+        </Text>
         <Pressable
           accessibilityRole="button"
           disabled={!code}

@@ -422,9 +422,10 @@ function onChannelConnected(chName, delay, res) {
         if (res && res.needs_admin) {
             const iid = res.instance_id || chName;
             loadChannelsView().then(() => {
-                if (!_findChannelRow(iid)) return;
+                const row = _findChannelRow(iid);
+                if (!row) return;
                 openChannelDetail(iid, 'access');
-                openChannelAdminDialog('new');
+                openChannelAdminDialog(row.access_others === 'guest' ? 'new_guest' : 'new');
             });
         } else if (_chDetail) closeChannelDetail(); else loadChannelsView();
         if (ch) _wsToast(t('channels_connected_toast').replace('{name}', channelLabel(ch)));
@@ -775,6 +776,11 @@ function removeChannelAdmin(index) {
     });
 }
 
+// Where to send the code, for the apps whose private chat is easy to miss.
+function adminCodeTipKey(chName) {
+    return chName === 'telegram' || chName === 'discord' ? `channel_admin_code_tip_${chName}` : 'channel_admin_code_tip';
+}
+
 // Add an admin: a one-time code the person sends the bot privately proves the
 // account is theirs; someone who already messaged it can also be picked.
 function openChannelAdminDialog(needed) {
@@ -793,8 +799,10 @@ function openChannelAdminDialog(needed) {
             if (c) _addChannelAdmin(c.id, c.name || '');
         });
     }
+    document.getElementById('channel-admin-code-tip').textContent = t(adminCodeTipKey(_chAccess.chName));
     const need = document.getElementById('channel-admin-need');
-    need.textContent = t(needed === 'new' ? 'channel_access_new_bot' : 'channel_access_need_admin');
+    need.textContent = t({ new: 'channel_access_new_bot', new_guest: 'channel_access_new_bot_guest' }[needed]
+        || 'channel_access_need_admin');
     need.classList.toggle('hidden', !needed);
 
     const data = _chAccess.data || {};

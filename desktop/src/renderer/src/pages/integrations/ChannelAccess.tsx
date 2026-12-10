@@ -13,6 +13,9 @@ type AccessAction = Parameters<typeof apiClient.channelAccess>[0]
 type Call = <T = ChannelAccessView>(action?: AccessAction, extra?: Record<string, unknown>) => Promise<T>
 type Mode = ChannelAccessView['others']
 
+// Apps whose private chat is easy to miss get their own hint for where to send the code.
+const CODE_TIP_CHANNELS = new Set(['telegram', 'discord'])
+
 const NOTE_INLINE =
   'px-3 py-2 rounded-btn text-[13px] bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
 
@@ -30,7 +33,7 @@ const ChannelAccess: React.FC<{
 }> = ({ channel, claim = false, onNotice }) => {
   const [data, setData] = useState<ChannelAccessView | null>(null)
   const [adminDialog, setAdminDialog] = useState<{ note?: string } | null>(
-    claim ? { note: 'channel_access_new_bot' } : null
+    claim ? { note: channel.access_others === 'guest' ? 'channel_access_new_bot_guest' : 'channel_access_new_bot' } : null
   )
   const [daily, setDaily] = useState('')
   // The mode to apply once the first admin is added.
@@ -261,6 +264,7 @@ const ChannelAccess: React.FC<{
 
       {adminDialog && (
         <AdminDialog
+          channelName={channel.name}
           note={adminDialog.note}
           data={data}
           call={call}
@@ -281,13 +285,14 @@ const ChannelAccess: React.FC<{
  * account is theirs; someone who already messaged it can also be picked.
  */
 const AdminDialog: React.FC<{
+  channelName: string
   note?: string
   data: ChannelAccessView
   call: Call
   onAdded: (name: string, data: ChannelAccessView) => void
   onNotice: (text: string) => void
   onClose: () => void
-}> = ({ note, data, call, onAdded, onNotice, onClose }) => {
+}> = ({ channelName, note, data, call, onAdded, onNotice, onClose }) => {
   const [code, setCode] = useState('')
   const [claim, setClaim] = useState<{ state: 'loading' | 'waiting' | 'expired' | 'error'; text?: string }>({ state: 'loading' })
   const [round, setRound] = useState(0)
@@ -344,7 +349,9 @@ const AdminDialog: React.FC<{
       {note && <p className={NOTE_INLINE}>{t(note)}</p>}
       <div>
         <SectionTitle>{t('channel_admin_way_code')}</SectionTitle>
-        <p className="text-sm text-content-secondary">{t('channel_admin_code_tip')}</p>
+        <p className="text-sm text-content-secondary">
+          {t(CODE_TIP_CHANNELS.has(channelName) ? `channel_admin_code_tip_${channelName}` : 'channel_admin_code_tip')}
+        </p>
         <div className="flex items-center justify-between gap-2 mt-2 pl-3.5 pr-2 py-2.5 rounded-[10px] border border-default bg-surface-2">
           <code className="font-mono text-base font-semibold tracking-wide text-content">{full}</code>
           <Tooltip label={t('config_api_copy')}>

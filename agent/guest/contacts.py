@@ -63,11 +63,12 @@ def is_personal(channel_type: str) -> bool:
     return channel_type in PERSONAL_CHANNELS
 
 
-# Bots anyone may find and message: a Telegram bot by its username, a Discord
-# bot from any server it is in. One connected from the console answers only its
-# admins; one with no saved access settings (set up before this, or only in
-# config.json) gives everyone else the guest assistant, not the bound Agent.
+# Bots strangers can message: a Telegram bot anyone finds by its username, a
+# Discord bot anyone in a server it is in. Unless an admin picks otherwise,
+# everyone else gets the guest assistant, not the bound Agent; a Telegram bot
+# connected from the console answers only its admins at first.
 OPEN_CHANNELS = frozenset({"telegram", "discord"})
+_NEW_CHANNEL_OTHERS = {"telegram": BLOCKED}
 
 
 def default_others(channel_type: str) -> str:
@@ -403,13 +404,14 @@ def warn_if_unclaimed(channel_type: str, instance_id: str) -> None:
 
 
 def setup_open_channel(channel_type: str, instance_id: str) -> bool:
-    """An open channel just connected from the console answers only its
-    admins, unless access was already set. Whether it still needs an admin."""
+    """Settle the access of an open channel just connected from the console,
+    unless it was already set. Whether it still needs an admin."""
     instance_id = instance_id or channel_type
     if channel_type not in OPEN_CHANNELS:
         return False
     if not _has_policy(instance_id):
-        _set_policy(instance_id, BLOCKED, normalize_guest({}))
+        _set_policy(instance_id, _NEW_CHANNEL_OTHERS.get(channel_type, default_others(channel_type)),
+                    normalize_guest({}))
     return is_unclaimed(channel_type, instance_id)
 
 
