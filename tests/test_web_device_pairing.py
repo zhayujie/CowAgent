@@ -123,9 +123,11 @@ def test_a_source_deployment_keeps_device_state_out_of_the_project(tmp_path, mon
 
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows resolves "~" through USERPROFILE
     path = config.get_device_dir()
-    assert os.path.dirname(path) == os.path.join(str(tmp_path), ".cow", "device")
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
+    assert os.path.normpath(os.path.dirname(path)) == os.path.normpath(os.path.join(str(tmp_path), ".cow", "device"))
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
     assert not path.startswith(config.get_root())
     assert cli_utils.get_device_dir() == path
 
@@ -137,6 +139,7 @@ def test_an_unwritable_home_keeps_the_console_working(env, tmp_path, monkeypatch
     home.write_text("")
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows resolves "~" through USERPROFILE
     monkeypatch.setattr(local_control, "_key", "")
     local_control.publish("127.0.0.1", 9899, "http")
     local_control.withdraw()
@@ -157,6 +160,7 @@ def test_the_agent_cannot_reach_another_instances_device_directory(tmp_path, mon
 
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows resolves "~" through USERPROFILE
     other = tmp_path / ".cow" / "device"
     other.mkdir(parents=True)
     (other / "auth_secret").write_text("x")
@@ -392,6 +396,7 @@ def test_wrong_codes_lock_the_client_out(env):
     assert body["reason"] == "locked" and body["retry_after"] > 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="file modes are not POSIX permissions on Windows")
 def test_store_keeps_hashes_only_and_is_private(env):
     app = _app()
     _, paired = _pair(app, _owner_token(app))
