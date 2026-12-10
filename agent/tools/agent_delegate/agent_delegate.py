@@ -266,7 +266,8 @@ class AgentDelegateTool(BaseTool):
         "Delegate a task to a teammate in this team conversation and wait for "
         "its result. The teammates you can delegate to, and their IDs, are the "
         "ones listed in the team conversation section of your context. The "
-        "teammate works in its own workspace and returns a result to you."
+        "local teammate works in the conversation's project directory when "
+        "one is set. The teammate returns a result to you."
     )
     params = {
         "type": "object",
@@ -562,6 +563,15 @@ class AgentDelegateTool(BaseTool):
         delegated_context["delegation_depth"] = depth
         delegated_context["delegation_trace"] = [*trace, target.id]
         delegated_context["delegation_root_session"] = root_session_id
+        # Carry the local conversation's project lookup across nested hand-offs.
+        # Peers can supply a root session id for grouping, so project lookup
+        # uses this separate origin, set only by local delegation.
+        project_origin = context_values.get("delegated_project_origin")
+        source_session_id = context_values.get("session_id")
+        if not project_origin and source_session_id and not context_values.get("is_delegated_task"):
+            project_origin = (source_session_id, context_values.get("agent_id") or source.id)
+        if project_origin:
+            delegated_context["delegated_project_origin"] = project_origin
         # Carry the original team's roster down the chain so the teammate can
         # hand work onward to the same team — its private delegated session has
         # no members of its own. The source itself is included so a later hop

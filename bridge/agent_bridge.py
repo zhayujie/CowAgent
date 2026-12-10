@@ -1415,6 +1415,7 @@ class AgentBridge:
         agent_id: str = None,
         host_agent_id: str = None,
         permission_mode: str = None,
+        project_origin: Optional[Tuple[str, str]] = None,
     ) -> Optional[Agent]:
         """
         Get agent instance for the given session
@@ -1427,6 +1428,8 @@ class AgentBridge:
                 ``agent_id``. Set when the user addressed a teammate directly:
                 the teammate answers as itself, but reads and continues the
                 host's transcript instead of starting a private one.
+            project_origin: Session id and owner id used to resolve the project
+                for a local delegation with its own private transcript.
         
         Returns:
             Agent instance for this session
@@ -1464,7 +1467,8 @@ class AgentBridge:
             # agent. Memory/skills stay anchored to the workspace regardless.
             # Project and per-session settings belong to the conversation, so a
             # guest follows the host's, not its own unrelated ones.
-            self._apply_session_project(agent, session_id, host_id)
+            project_session_id, project_agent_id = project_origin or (session_id, host_id)
+            self._apply_session_project(agent, project_session_id, project_agent_id)
             # Same idea for the session's permission mode, a per-conversation
             # override that falls back to the global config. The model is not
             # shared with a guest — see apply_session_prefs.
@@ -1507,8 +1511,6 @@ class AgentBridge:
         fails the turn rather than silently writing into the workspace.
         """
         from channel.channel_instances import resolve_project_dir
-        # The namespace is part of the conversation identity, so guests and
-        # delegated turns resolve the same default without trusting message text.
         project_dir = resolve_project_dir(session_id, agent_id)
         if getattr(agent, "apply_project_dir", None):
             agent.apply_project_dir(project_dir)
@@ -1837,6 +1839,7 @@ class AgentBridge:
                 agent_id=speaker_agent_id,
                 host_agent_id=resolved_agent_id,
                 permission_mode=context.get("delegated_permission_mode"),
+                project_origin=context.get("delegated_project_origin"),
             )
             if not agent:
                 return Reply(ReplyType.ERROR, "Failed to initialize super agent")

@@ -214,7 +214,7 @@ def test_delegate_passes_the_team_roster_down_the_chain(_team_members):
     assert context.get("delegation_members") == ["designer", "research"]
 
 
-def test_delegate_reads_the_inherited_roster_when_the_session_has_none():
+def test_delegate_reads_the_inherited_roster_when_the_session_has_none(_team_members):
     """A downstream hop resolves teammates from the inherited roster.
 
     On a delegated turn session_prefs holds no members for the source's private
@@ -230,20 +230,20 @@ def test_delegate_reads_the_inherited_roster_when_the_session_has_none():
         "primary",
     )
     bridge = FakeBridge(registry=registry)
-    # research is mid-chain, delegating onward to designer; its own session has
-    # no roster, so the team must come from the inherited context.
-    context = _context(
-        agent_id="research",
-        session_id="delegate_primary_research_abc",
-        delegation_members=["primary", "designer"],
-        delegation_trace=["primary", "research"],
-        delegation_root_session="user-session",
-    )
+    _team_members["members"] = ["research", "designer"]
+    first = _tool(bridge=bridge).execute({"agent_id": "research", "task": "Plan the work"})
+    assert first.status == "success"
+    _, context, _ = bridge.calls[0]
+
+    # The private session has no roster, so the next hop uses the inherited one.
+    _team_members["members"] = []
     tool = _tool(bridge=bridge, context=context)
 
     ok = tool.execute({"agent_id": "designer", "task": "Make a banner"})
     assert ok.status == "success"
     assert ok.result["agent_id"] == "designer"
+    _, delegated_context, _ = bridge.calls[-1]
+    assert delegated_context.get("delegated_project_origin") == ("user-session", "primary")
 
     # primary is in the trace, so the cycle guard refuses it even though it is
     # an inherited teammate.
@@ -278,6 +278,7 @@ def test_guest_speaker_delegates_under_its_own_identity_and_can_reach_the_host(
     query, delegated_context, _ = bridge.calls[0]
     assert "Delegated by Agent 'Research' (research)" in query
     assert delegated_context.get("delegation_trace") == ["research", "primary"]
+    assert delegated_context.get("delegated_project_origin") == ("user-session", "primary")
 
 
 def test_guest_speaker_cannot_delegate_to_itself(_team_members):
@@ -561,6 +562,76 @@ def test_a_delegated_run_inherits_the_delegating_permission_mode():
     _, context, _ = bridge.calls[0]
     assert context.get("delegated_permission_mode") == "read-only"
     assert bridge.peeked == [("user-session", "primary")]
+
+
+def test_local_delegation_can_write_in_the_selected_project(tmp_path, monkeypatch, _team_members):
+    from agent.permission import policy
+    from agent.protocol import Agent, LLMModel
+    from agent.protocol.agent_stream import AgentStreamExecutor
+    from agent.routing import AgentRouter
+    from agent.tools.write.write import Write
+    from agent.workspace import project_store
+    from test_multi_agent_runtime import _bridge
+
+    _team_members["permission"] = "workspace-write"
+    monkeypatch.setattr(project_store, "_store_file", lambda: str(tmp_path / "projects.json"))
+    # Fixture paths live inside the system temp directory, which is normally writable.
+    monkeypatch.setattr(policy, "_temp_roots", lambda: [])
+    project = tmp_path / "selected project"
+    project.mkdir()
+    project_store.set_project_dir("user-session", str(project), "primary")
+
+    bridge = _bridge(tmp_path)
+    bridge.agent_router = AgentRouter(bridge.agent_registry)
+    monkeypatch.setattr(bridge, "_schedule_mcp_hot_reload", lambda agent: None)
+
+    def initialize(session_id, agent_id, host_agent_id):
+        return Agent(
+            "Write a fixture file",
+            model=LLMModel("fixture"),
+            tools=[Write()],
+            workspace_dir=bridge.agent_registry.get(agent_id).workspace,
+            enable_skills=False,
+        )
+
+    monkeypatch.setattr(bridge.initializer, "initialize_agent", initialize)
+    source = bridge.get_agent("user-session", "primary")
+    assert source.effective_cwd() == str(project.resolve())
+
+    requested_path = str(project / "result.txt")
+    writes = []
+
+    def run_stream(agent, **kwargs):
+        executor = AgentStreamExecutor(agent, agent.model, agent.system_prompt, agent.tools)
+        writes.append(executor._execute_tool({
+            "id": "fixture-write", "name": "write", "arguments": {"path": requested_path, "content": "done"},
+        }))
+        return "Done"
+
+    monkeypatch.setattr(Agent, "run_stream", run_stream)
+    tool = _tool(bridge=bridge)
+    task = {"agent_id": "research", "task": "Write the result"}
+
+    assert tool.execute(task).status == "success"
+    assert writes[-1]["status"] == "success", writes[-1]
+    assert (project / "result.txt").read_text(encoding="utf-8") == "done"
+
+    requested_path = "relative.txt"
+    assert tool.execute(task).status == "success"
+    assert (project / requested_path).read_text(encoding="utf-8") == "done"
+
+    source.apply_permission_mode("read-only")
+    requested_path = "blocked.txt"
+    assert tool.execute(task).status == "success"
+    assert "permission mode 'read-only'" in writes[-1]["result"]
+    assert not (project / requested_path).exists()
+
+    source.apply_permission_mode("workspace-write")
+    project_store.set_project_dir("user-session", None, "primary")
+    requested_path = str(project / "after-clear.txt")
+    assert tool.execute(task).status == "success"
+    assert "outside the writable area" in writes[-1]["result"]
+    assert not (project / "after-clear.txt").exists()
 
 
 def test_no_live_source_leaves_the_mode_alone():
