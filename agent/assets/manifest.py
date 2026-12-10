@@ -38,10 +38,15 @@ def _skip_file(name: str) -> bool:
     return name in _SKIP_FILES or name.startswith(".") or name.endswith(_SKIP_SUFFIXES)
 
 
+def _raise_walk_error(error: OSError) -> None:
+    # A partial listing would turn every unvisited file into a deletion.
+    raise error
+
+
 def _walk(root: Path, rel_prefix: str, md_only: bool) -> Iterator[Tuple[str, Path]]:
     if not root.is_dir() or root.is_symlink():
         return
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_raise_walk_error):
         dirnames[:] = sorted(d for d in dirnames
                              if d not in _SKIP_DIRS and not d.startswith(".")
                              and not os.path.islink(os.path.join(dirpath, d)))

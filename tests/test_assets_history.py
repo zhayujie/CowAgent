@@ -507,6 +507,45 @@ def test_unreadable_files_are_not_recorded_as_deleted(tmp_path, monkeypatch):
     assert "knowledge/big.md" in repo.entries(repo.head())
 
 
+def test_sync_retries_an_unreadable_directory_without_publishing_deletions(tmp_path, monkeypatch):
+    a, b, remote = pair(tmp_path)
+    note = "knowledge/notes/a.md"
+    write(a.root, note, "keep this note\n")
+    write(a.root, "MEMORY.md", "before\n")
+    sync_round(a, remote)
+    sync_round(b, remote)
+    before = a.head()
+    write(a.root, "MEMORY.md", "after\n")
+
+    scandir = os.scandir
+    blocked = (a.root / note).parent
+
+    def deny_directory(path):
+        if path == os.fspath(blocked):
+            raise PermissionError("cannot list notes")
+        return scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", deny_directory)
+        try:
+            sync_round(a, remote)
+        except PermissionError:
+            pass
+    sync_round(b, remote)
+    assert (b.root / note).is_file()
+    assert a.head() == remote.head() == before
+
+    sync_round(a, remote)
+    sync_round(b, remote)
+    assert read(b.root, note) == "keep this note\n"
+    assert read(b.root, "MEMORY.md") == "after\n"
+
+    (a.root / note).unlink()
+    sync_round(a, remote)
+    sync_round(b, remote)
+    assert not (b.root / note).exists()
+
+
 def test_an_empty_workspace_is_not_recorded(tmp_path):
     import shutil
 
