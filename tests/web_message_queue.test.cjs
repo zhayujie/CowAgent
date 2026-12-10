@@ -170,10 +170,12 @@ test('send now moves the message to the front and stops the reply without pausin
     env.context.sendQueuedMessageNow(idB);
     assert.equal(env.cancelRequests(), 1);
     assert.deepEqual(Array.from(env.queue().items, i => i.text), ['b', 'a']);
+    assert.equal(env.context.takesOverAfterStop(env.key), true);
 
     env.setBusy(false);
     env.context.onTurnSettled(env.key, 'stopped');
     assert.deepEqual(env.dispatched.map(d => d.text), ['b']);
+    assert.equal(env.context.takesOverAfterStop(env.key), false);
 });
 
 test('send now on an idle conversation posts straight away', () => {

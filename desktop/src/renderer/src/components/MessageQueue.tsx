@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import { ChevronDown, ChevronRight, CornerDownLeft, Hourglass, Pause, Paperclip, Pencil, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, CornerDownLeft, Paperclip, Pencil, X } from 'lucide-react'
 import { t } from '../i18n'
 import Tooltip from './Tooltip'
 import { useMessageQueueStore, type QueuedMessage } from '../store/messageQueueStore'
@@ -32,8 +32,8 @@ const ItemButton: React.FC<{ label: string; onClick: () => void; children: React
 )
 
 /**
- * The composer's waiting list. Floats just above the composer, over the bottom
- * of the conversation, so showing it never moves the layout around it.
+ * The composer's waiting list. Sits on the composer's top edge like a tray,
+ * over the bottom of the conversation, so showing it never moves the layout.
  */
 const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
   const queue = useMessageQueueStore((s) => s.queues[sessionId])
@@ -62,28 +62,27 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
     <div
       ref={ref}
       aria-live="polite"
-      className={`absolute bottom-[calc(100%+20px)] left-0 right-0 z-0 max-h-[min(40vh,280px)] overflow-y-auto overflow-x-hidden rounded-[14px] border border-default bg-elevated px-2 pt-1.5 shadow-lg text-[12.5px] ${
-        collapsed ? 'pb-1.5' : 'pb-2'
-      }`}
+      className="absolute bottom-full left-3.5 right-3.5 z-0 max-h-[min(40vh,240px)] overflow-y-auto overflow-x-hidden rounded-t-xl border border-b-0 border-default bg-inset px-1.5 py-1 text-[12.5px]"
     >
-      <div className={`flex items-center justify-between gap-2 px-0.5 text-content-secondary ${collapsed ? '' : 'pb-1.5'}`}>
+      <div className="flex items-center justify-between gap-2 px-1 py-0.5 text-[11.5px] text-content-tertiary">
         <button
           type="button"
           onClick={toggleCollapsed}
           aria-expanded={!collapsed}
           aria-label={toggleLabel}
           title={toggleLabel}
-          className={`flex min-w-0 cursor-pointer items-center gap-1.5 text-left hover:text-content ${paused ? 'text-warning' : ''}`}
+          className={`flex min-w-0 cursor-pointer items-center gap-1.5 text-left hover:text-content-secondary ${paused ? 'text-warning' : ''}`}
         >
-          {collapsed ? <ChevronRight size={12} className="shrink-0" /> : <ChevronDown size={12} className="shrink-0" />}
-          {paused ? (
-            <Pause size={12} className="shrink-0 text-warning" />
+          {collapsed ? (
+            <ChevronRight size={11} className="shrink-0 text-content-tertiary" />
           ) : (
-            <Hourglass size={12} className="shrink-0 text-accent" />
+            <ChevronDown size={11} className="shrink-0 text-content-tertiary" />
           )}
-          <span className="truncate">{t(paused ? 'queue_paused' : 'queue_waiting')}</span>
+          <span className="truncate">
+            {t(paused ? 'queue_paused_count' : 'queue_count').replace('{count}', String(items.length))}
+          </span>
         </button>
-        <span className="flex shrink-0 gap-2.5 text-xs">
+        <span className="flex shrink-0 gap-2.5">
           <button
             type="button"
             onClick={() => (paused ? resume(sessionId) : pause(sessionId))}
@@ -97,14 +96,11 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
         </span>
       </div>
       {!collapsed && (
-        <ol className="flex flex-col gap-1">
-          {items.map((item, idx) => {
+        <ol className="flex flex-col pb-0.5">
+          {items.map((item) => {
             const preview = item.text.replace(/\s+/g, ' ').trim()
             return (
-              <li key={item.id} className="flex items-center gap-2 rounded-[9px] bg-surface-2 py-1 pl-2 pr-1.5 text-content">
-                <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-accent-soft text-[11px] text-accent">
-                  {idx + 1}
-                </span>
+              <li key={item.id} className="group flex min-h-7 items-center gap-1.5 rounded-md pl-1 pr-0.5 text-content-secondary hover:bg-surface-2 hover:text-content">
                 <span className="min-w-0 flex-1 truncate" title={item.text}>
                   {preview || t('queue_attach_only')}
                 </span>
@@ -114,15 +110,17 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
                     {item.attachments.length}
                   </span>
                 )}
-                <ItemButton label={t('queue_send_now')} onClick={() => void sendNow(sessionId, item.id)}>
-                  <CornerDownLeft size={12} />
-                </ItemButton>
-                <ItemButton label={t('queue_edit')} onClick={() => onEdit(item)}>
-                  <Pencil size={12} />
-                </ItemButton>
-                <ItemButton label={t('queue_remove')} onClick={() => remove(sessionId, item.id)}>
-                  <Trash2 size={12} />
-                </ItemButton>
+                <span className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                  <ItemButton label={t('queue_send_now')} onClick={() => void sendNow(sessionId, item.id)}>
+                    <CornerDownLeft size={12} />
+                  </ItemButton>
+                  <ItemButton label={t('queue_edit')} onClick={() => onEdit(item)}>
+                    <Pencil size={12} />
+                  </ItemButton>
+                  <ItemButton label={t('queue_remove')} onClick={() => remove(sessionId, item.id)}>
+                    <X size={12} />
+                  </ItemButton>
+                </span>
               </li>
             )
           })}

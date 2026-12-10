@@ -157,8 +157,8 @@ function resumeMessageQueue() {
 
 /**
  * Send one waiting message without waiting for the reply: it moves to the
- * front and the running reply is stopped, since the backend answers a
- * conversation one turn at a time.
+ * front and the running reply is stopped. It goes out as soon as the stop is
+ * acknowledged; the backend runs it once the stopped turn has wound down.
  */
 function sendQueuedMessageNow(id) {
     const key = runtimeSessionKey(sessionId);
@@ -175,6 +175,11 @@ function sendQueuedMessageNow(id) {
     }
     _sendNowKey = key;
     requestCancel();
+}
+
+/** Whether a stopped reply of `key` hands the conversation to the next message at once. */
+function takesOverAfterStop(key) {
+    return key === _sendNowKey;
 }
 
 function _pauseQueue(key) {
@@ -244,28 +249,25 @@ function renderMessageQueue() {
         messageQueueEl.innerHTML = '';
         return;
     }
-    const title = queue.paused ? t('queue_paused') : t('queue_waiting');
-    const rows = queue.items.map((item, idx) => {
+    const count = String(queue.items.length);
+    const title = t(queue.paused ? 'queue_paused_count' : 'queue_count').replace('{count}', count);
+    const action = (icon, label, call) => `<button type="button" class="message-queue-btn" data-tip-float
+            data-tooltip="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" onclick="${call}">
+            <i class="fas ${icon}"></i>
+        </button>`;
+    const rows = queue.items.map(item => {
         const preview = _queuePreview(item.text);
         const attach = item.attachments.length
             ? `<span class="message-queue-attach"><i class="fas fa-paperclip"></i>${item.attachments.length}</span>`
             : '';
         return `<li class="message-queue-item">
-            <span class="message-queue-index">${idx + 1}</span>
             <span class="message-queue-text" title="${escapeHtml(item.text)}">${escapeHtml(preview || t('queue_attach_only'))}</span>
             ${attach}
-            <button type="button" class="message-queue-btn" data-tip-float data-tooltip="${escapeHtml(t('queue_send_now'))}"
-                    aria-label="${escapeHtml(t('queue_send_now'))}" onclick="sendQueuedMessageNow(${item.id})">
-                <i class="fas fa-arrow-turn-down fa-rotate-90"></i>
-            </button>
-            <button type="button" class="message-queue-btn" data-tip-float data-tooltip="${escapeHtml(t('queue_edit'))}"
-                    aria-label="${escapeHtml(t('queue_edit'))}" onclick="editQueuedMessage(${item.id})">
-                <i class="fas fa-pen"></i>
-            </button>
-            <button type="button" class="message-queue-btn" data-tip-float data-tooltip="${escapeHtml(t('queue_remove'))}"
-                    aria-label="${escapeHtml(t('queue_remove'))}" onclick="removeQueuedMessage(${item.id})">
-                <i class="fas fa-trash-can"></i>
-            </button>
+            <span class="message-queue-actions">
+                ${action('fa-arrow-turn-down fa-rotate-90', t('queue_send_now'), `sendQueuedMessageNow(${item.id})`)}
+                ${action('fa-pen', t('queue_edit'), `editQueuedMessage(${item.id})`)}
+                ${action('fa-xmark', t('queue_remove'), `removeQueuedMessage(${item.id})`)}
+            </span>
         </li>`;
     }).join('');
     const toggleLabel = t(_queueCollapsed ? 'queue_expand' : 'queue_collapse');
@@ -277,7 +279,6 @@ function renderMessageQueue() {
                     aria-expanded="${!_queueCollapsed}" aria-label="${escapeHtml(toggleLabel)}"
                     title="${escapeHtml(toggleLabel)}" onclick="toggleMessageQueue()">
                 <i class="fas fa-chevron-${_queueCollapsed ? 'right' : 'down'} message-queue-chevron"></i>
-                <i class="fas ${queue.paused ? 'fa-circle-pause' : 'fa-hourglass-half'}"></i>
                 <span class="message-queue-title-text">${escapeHtml(title)}</span>
             </button>
             <span class="message-queue-ops">

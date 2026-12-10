@@ -381,8 +381,8 @@
 .composer-send-btn:disabled { background: rgb(var(--cw-slate-300)); cursor: not-allowed; }
 .dark .composer-send-btn:disabled { background: rgb(var(--cw-slate-600)); }
 /* Waiting list: messages sent while a reply runs. A zero-height anchor lets it
-   float over the bottom of the conversation, just above the composer border
-   (py-3 + 8px gap), without changing the layout around it. Below the composer
+   sit on the composer card's top edge like a tray, over the bottom of the
+   conversation, without changing the layout around it. Below the composer
    popovers (z 50+), which open over it. */
 .message-queue-anchor {
     position: relative;
@@ -391,36 +391,38 @@
 .message-queue.hidden { display: none; }
 .message-queue {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 20px;
+    left: 14px;
+    right: 14px;
+    bottom: 0;
     /* Lowest layer: popovers can be dismissed, the waiting list cannot. */
     z-index: 0;
-    max-height: min(40vh, 280px);
+    max-height: min(40vh, 240px);
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 6px 8px 8px;
+    padding: 4px 6px 4px;
     border: 1px solid rgb(var(--cw-slate-200));
-    border-radius: 14px;
+    border-bottom: none;
+    border-radius: 12px 12px 0 0;
     background: rgb(var(--cw-slate-50));
-    box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.14), 0 2px 6px -2px rgba(0, 0, 0, 0.06);
     font-size: 12.5px;
 }
 .dark .message-queue {
     border-color: rgba(255, 255, 255, 0.12);
-    background: rgb(var(--cw-panel));
-    box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.4), 0 2px 6px -2px rgba(0, 0, 0, 0.2);
+    background: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.04)), rgb(var(--cw-panel));
+}
+/* Same fill as the composer card under it, focused or not. */
+.message-queue-anchor:has(+ .composer-card:focus-within) .message-queue { background: #fff; }
+.dark .message-queue-anchor:has(+ .composer-card:focus-within) .message-queue {
+    background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)), rgb(var(--cw-panel));
 }
 .message-queue-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 0 2px 6px;
-    color: rgb(var(--cw-slate-500));
+    padding: 2px 4px;
+    color: rgb(var(--cw-slate-400));
 }
-.message-queue.is-collapsed { padding-bottom: 6px; }
-.message-queue.is-collapsed .message-queue-head { padding-bottom: 0; }
 .message-queue-title {
     display: inline-flex;
     align-items: center;
@@ -429,25 +431,24 @@
     padding: 0;
     border: none;
     background: transparent;
-    font-size: inherit;
+    font-size: 11.5px;
     color: inherit;
     text-align: left;
     cursor: pointer;
 }
-.message-queue-title:hover { color: rgb(var(--cw-slate-700)); }
+.message-queue-title:hover { color: rgb(var(--cw-slate-600)); }
 .dark .message-queue-title:hover { color: rgb(var(--cw-slate-200)); }
-.message-queue-title i { font-size: 11px; color: rgb(var(--cw-primary-500)); }
-.message-queue-title .message-queue-chevron { width: 10px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
+.message-queue-title .message-queue-chevron { width: 10px; font-size: 9px; color: rgb(var(--cw-slate-400)); }
 .message-queue-title-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.message-queue-title.is-paused,
-.message-queue-title.is-paused i { color: #D97706; }
+.message-queue-title.is-paused { color: #B45309; }
+.dark .message-queue-title.is-paused { color: #FBBF24; }
 .message-queue-ops { display: flex; gap: 10px; flex-shrink: 0; }
 .message-queue-op {
     border: none;
     background: transparent;
     padding: 0;
-    font-size: 12px;
-    color: rgb(var(--cw-slate-500));
+    font-size: 11.5px;
+    color: rgb(var(--cw-slate-400));
     cursor: pointer;
 }
 .message-queue-op:hover,
@@ -455,35 +456,23 @@
 .message-queue-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
     margin: 0;
-    padding: 0;
+    padding: 0 0 2px;
     list-style: none;
 }
 .message-queue-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 6px 5px 8px;
-    border-radius: 9px;
-    background: #fff;
-    color: rgb(var(--cw-slate-700));
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 2px 0 4px;
+    border-radius: 7px;
+    color: rgb(var(--cw-slate-600));
 }
-.dark .message-queue-item {
-    background: rgba(255, 255, 255, 0.06);
-    color: rgb(var(--cw-slate-200));
-}
-.message-queue-index {
-    flex-shrink: 0;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: rgb(var(--cw-primary-400) / 0.14);
-    color: rgb(var(--cw-primary-500));
-    font-size: 11px;
-    line-height: 18px;
-    text-align: center;
-}
+.message-queue-item:hover { background: rgb(var(--cw-slate-200) / 0.5); color: rgb(var(--cw-slate-800)); }
+.dark .message-queue-item { color: rgb(var(--cw-slate-300)); }
+.dark .message-queue-item:hover { color: rgb(var(--cw-slate-100)); }
+.dark .message-queue-item:hover { background: rgba(255, 255, 255, 0.06); }
 .message-queue-text {
     flex: 1 1 auto;
     min-width: 0;
@@ -499,8 +488,19 @@
     font-size: 11px;
     color: rgb(var(--cw-slate-400));
 }
-.message-queue-btn {
+/* Row actions show on hover or focus; always on touch screens. */
+.message-queue-actions {
+    display: flex;
     flex-shrink: 0;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+.message-queue-item:hover .message-queue-actions,
+.message-queue-item:focus-within .message-queue-actions { opacity: 1; }
+@media (hover: none) {
+    .message-queue-actions { opacity: 1; }
+}
+.message-queue-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -513,7 +513,7 @@
     font-size: 11px;
     cursor: pointer;
 }
-.message-queue-btn:hover { background: rgb(var(--cw-slate-200) / 0.7); color: rgb(var(--cw-slate-700)); }
+.message-queue-btn:hover { background: rgb(var(--cw-slate-200) / 0.8); color: rgb(var(--cw-slate-700)); }
 .dark .message-queue-btn:hover { background: rgba(255, 255, 255, 0.12); color: rgb(var(--cw-slate-100)); }
 
 /* Compact attachment chips/thumbnails so adding one barely grows the card. */

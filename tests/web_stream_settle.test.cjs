@@ -86,6 +86,27 @@ test('a reply stopped by the user settles as stopped on its trailing "done"', ()
     assert.deepEqual(env.settled, [`${env.key}:stopped`]);
 });
 
+test('a stop asked for by "send now" frees the conversation at once', () => {
+    const env = setup();
+    env.context.takesOverAfterStop = key => key === env.key;
+    const es = env.start();
+    env.context.sessionId = 'sess-b';
+    env.emit(es, { type: 'cancelled', seq: 1 });
+    assert.equal(env.context.sessionActiveRequest[env.key], undefined);
+    assert.deepEqual(env.settled, [`${env.key}:stopped`]);
+
+    // The next message is streaming; the stopped turn winding down leaves it alone.
+    env.context.sessionId = 'sess-a';
+    env.context.sessionActiveRequest[env.key] = 'r2';
+    const resets = env.calls.reset;
+    env.emit(es, { type: 'done', content: '', seq: 2 });
+    env.emit(es, { type: 'error', content: 'late', seq: 3 });
+    assert.equal(env.calls.reset, resets);
+    assert.equal(env.calls.botMessages, 0);
+    assert.equal(env.context.sessionActiveRequest[env.key], 'r2');
+    assert.deepEqual(env.settled, [`${env.key}:stopped`]);
+});
+
 test('a conversation in the background is freed on "done" too', () => {
     const env = setup();
     const es = env.start();
