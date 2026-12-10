@@ -293,6 +293,14 @@ class Agent:
             pass
         bases = {self.workspace_dir} if self.workspace_dir else set()
         try:
+            from agent.registry import get_agent_registry
+
+            # A selected project can contain another Agent's workspace.
+            profiles = get_agent_registry().list(include_disabled=True)
+            bases.update(profile.workspace for profile in profiles if profile.workspace)
+        except Exception:
+            pass
+        try:
             from common.state_dir import shared_root
             from agent.workspace import project_store, session_prefs
             bases.add(str(shared_root()))
