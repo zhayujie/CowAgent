@@ -238,17 +238,18 @@
 }
 .dark .agent-modal-title { color: rgb(var(--cw-slate-100)); }
 /* The body scrolls when a form outgrows the viewport (e.g. small laptops or
-   narrow mobile widths) so the footer's action buttons stay reachable. While a
-   dropdown is open we let the body overflow so its menu can spill past the last
-   field instead of being clipped; the menu's own max-height (and drop-up flip)
-   keeps it inside the viewport. */
+   narrow mobile widths) so the footer's action buttons stay reachable. It keeps
+   scrolling while a dropdown is open (letting it overflow would reset the
+   scroll position); the menu opens towards the side of the body with room. */
 .agent-modal-body { padding: 12px 24px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
-.agent-modal-body:has(.cfg-dropdown.open) { overflow: visible; }
 .agent-modal-foot {
     display: flex; align-items: center; gap: 10px;
     padding: 16px 24px 20px; border-top: 1px solid rgb(var(--cw-slate-100));
     flex: 0 0 auto;
 }
+/* A long error wraps beside the buttons instead of squeezing them. */
+.agent-modal-foot > .agent-field-hint { flex: 1 1 auto; min-width: 0; margin-top: 0; overflow-wrap: anywhere; }
+.agent-modal-foot > .agent-btn { flex-shrink: 0; white-space: nowrap; }
 .dark .agent-modal-foot { border-color: rgba(255,255,255,.06); }
 
 /* Shared form vocabulary for the create modal and the detail drawer, so a
@@ -405,13 +406,53 @@
 .agent-btn-danger { color: #ef4444; background: transparent; }
 .agent-btn-danger:hover { color: #dc2626; }
 
-/* An Agent on an external engine: the program it runs on and whether it answers. */
-.agent-engine-panel {
-    border: 1px solid rgb(var(--cw-slate-200)); border-radius: 12px;
-    padding: 12px 14px 2px; margin-bottom: 14px; background: rgb(var(--cw-slate-50) / .6);
-}
-.dark .agent-engine-panel { border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.03); }
+/* An Agent on an external engine: whether it answers, then folded settings. */
+.agent-engine-status { margin: -6px 0 10px; }
 .agent-engine-status-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.agent-engine-more {
+    display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 0;
+    border: none; background: none; cursor: pointer;
+    font-size: 12.5px; color: rgb(var(--cw-slate-500));
+}
+.agent-engine-more:hover { color: rgb(var(--cw-slate-700)); }
+.dark .agent-engine-more:hover { color: rgb(var(--cw-slate-200)); }
+.agent-engine-more i { font-size: 9px; transition: transform .15s ease; }
+.agent-engine-more.open i { transform: rotate(90deg); }
+.agent-engine-advanced {
+    padding-left: 12px; margin-bottom: 4px;
+    border-left: 2px solid rgb(var(--cw-slate-200));
+}
+.dark .agent-engine-advanced { border-left-color: rgba(255,255,255,.08); }
+.agent-env-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 28px;
+    gap: 6px; align-items: center; margin-bottom: 6px;
+}
+.agent-env-row .agent-input { height: 36px; font-size: 13px; }
+.agent-env-ref {
+    display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; min-width: 0;
+    border-radius: 10px; border: 1px dashed rgb(var(--cw-primary-200));
+    background: rgb(var(--cw-primary-50)); color: rgb(var(--cw-primary-700));
+    font-size: 12.5px; white-space: nowrap; overflow: hidden;
+}
+.agent-env-ref span { overflow: hidden; text-overflow: ellipsis; }
+.agent-env-ref i { font-size: 11px; }
+.dark .agent-env-ref {
+    border-color: rgba(74, 222, 128, .3); background: rgba(74, 222, 128, .08); color: rgb(134, 239, 172);
+}
+.agent-env-remove {
+    width: 28px; height: 28px; border: none; border-radius: 8px; background: none; cursor: pointer;
+    color: rgb(var(--cw-slate-400)); font-size: 13px;
+}
+.agent-env-remove:hover { color: rgb(var(--cw-slate-700)); background: rgb(var(--cw-slate-100)); }
+.dark .agent-env-remove:hover { color: rgb(var(--cw-slate-200)); background: rgba(255,255,255,.06); }
+.agent-engine-links { display: flex; align-items: center; gap: 16px; }
+.agent-engine-link {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; margin-top: 2px;
+    border: none; background: none; cursor: pointer;
+    font-size: 12.5px; color: rgb(var(--cw-primary-600));
+}
+.agent-engine-link i { font-size: 10px; }
+.agent-engine-link:hover { color: rgb(var(--cw-primary-700)); }
 .agent-engine-status-text { font-size: 12.5px; color: rgb(var(--cw-slate-600)); min-width: 0; flex: 1 1 auto; }
 .dark .agent-engine-status-text { color: rgb(var(--cw-slate-300)); }
 .agent-engine-actions { display: flex; gap: 6px; flex-shrink: 0; }

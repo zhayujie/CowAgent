@@ -17,6 +17,7 @@ from the request.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import re
 import shutil
@@ -207,7 +208,9 @@ def job(job_id: str) -> Optional[dict]:
 
 
 def start_check(engine: Mapping, agent_id: str = "") -> dict:
-    key = agent_id or repr(sorted(dict(engine).items()))
+    # Keyed by the settings too: a check still running for the engine the
+    # Agent had before must not answer for the one it has now.
+    key = f"{agent_id}|{json.dumps(dict(engine), sort_keys=True, default=str)}"
     return start("check", key, lambda: check(engine, agent_id or "probe"))
 
 

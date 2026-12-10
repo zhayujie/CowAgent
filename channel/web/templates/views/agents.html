@@ -61,21 +61,6 @@
                             <h3 class="agent-modal-title" data-i18n="agents_create">创建智能体</h3>
                             <div class="agent-modal-body">
                                 <div class="agent-field">
-                                    <div class="agent-field-label-row">
-                                        <label class="agent-field-label" data-i18n="agents_engine">引擎</label>
-                                        <span class="agent-field-tip" data-i18n-tip="agents_engine_hint"><i class="fas fa-circle-info"></i></span>
-                                    </div>
-                                    <div id="agent-create-engine-kind" class="agent-seg" role="group">
-                                        <button type="button" class="agent-seg-btn active" data-kind="builtin">
-                                            <i class="fas fa-cow mr-1"></i><span data-i18n="agents_engine_builtin">CowAgent</span>
-                                        </button>
-                                        <button type="button" class="agent-seg-btn" data-kind="external">
-                                            <i class="fas fa-plug mr-1"></i><span data-i18n="agents_engine_external">外部 Agent</span>
-                                        </button>
-                                    </div>
-                                </div>
-                                <div id="agent-create-engine" class="agent-engine-panel hidden"></div>
-                                <div class="agent-field">
                                     <label class="agent-field-label" data-i18n="agents_name">名称</label>
                                     <input id="agent-create-name" data-i18n-placeholder="agents_name_placeholder" placeholder="智能体名称" class="agent-input">
                                 </div>
@@ -97,6 +82,20 @@
                                     </div>
                                     <textarea id="agent-create-description" rows="3" data-i18n-placeholder="agents_description_placeholder" placeholder="该智能体负责哪些工作、在什么场景被使用" class="agent-input agent-textarea"></textarea>
                                 </div>
+                                <div class="agent-field">
+                                    <div class="agent-field-label-row">
+                                        <label class="agent-field-label" data-i18n="agents_engine">引擎</label>
+                                        <span class="agent-field-tip" data-i18n-tip="agents_engine_hint"><i class="fas fa-circle-info"></i></span>
+                                    </div>
+                                    <div id="agent-create-engine-preset" class="cfg-dropdown" tabindex="0">
+                                        <div class="cfg-dropdown-selected">
+                                            <span class="cfg-dropdown-text">CowAgent</span>
+                                            <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                        </div>
+                                        <div class="cfg-dropdown-menu"></div>
+                                    </div>
+                                </div>
+                                <div id="agent-create-engine" class="hidden"></div>
                                 <div class="agent-field" data-builtin-only>
                                     <div class="agent-field-label-row">
                                         <label class="agent-field-label" data-i18n="agents_clone_label">从已有智能体复制</label>

@@ -102,6 +102,15 @@ function slugAgentId(name) {
     return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
 }
 
+// A generated id taken by another Agent gets a numbered suffix.
+function freeAgentId(base) {
+    if (!base || !findAgent(base)) return base;
+    for (let n = 2; ; n++) {
+        const id = `${base.slice(0, 28)}-${n}`;
+        if (!findAgent(id)) return id;
+    }
+}
+
 // An id for a name that yields no slug.
 function randomAgentId() {
     return 'agent-' + Math.random().toString(36).slice(2, 8);
@@ -335,19 +344,12 @@ function renderAgentDetail() {
         </div>`;
     const isDefault = agent.id === defaultAgentId;
     const external = !!agent.engine;
-    // Skills and core files shape CowAgent's own runtime; an external engine
-    // brings its own.
-    document.querySelectorAll('.agent-detail-tab').forEach(tab => {
-        if (tab.dataset.tab !== 'profile') tab.classList.toggle('hidden', external);
-    });
-    if (external && document.querySelector('.agent-detail-tab.active:not([data-tab="profile"])')) {
-        selectAgentDetailTab('profile');
-    }
     const runtimeFields = external ? `
         <div class="agent-field">
             ${fieldLabelWithTip(t('agents_engine'), t('agents_engine_hint'))}
-            <div class="agent-engine-panel">${engineFormHTML('agent-edit', agent.engine)}</div>
-        </div>` : `
+            ${engineDropdownHTML('agent-edit-engine-preset')}
+        </div>
+        <div class="agent-engine-settings">${engineFormHTML('agent-edit', agent.engine)}</div>` : `
         <div class="agent-field">
             <label class="agent-field-label">${escapeHtml(t('agents_model'))}</label>
             ${isDefault
@@ -586,8 +588,23 @@ let engineCatalog = null;
 // Last check per Agent id ('' is the create form): {state, result}.
 const engineChecks = {};
 const ENGINE_CUSTOM = '__custom';
-const ENGINE_PERMISSIONS = ['workspace-write', 'read-only', 'full-access'];
+// The create form's own runtime, listed first in the same picker.
+const ENGINE_BUILTIN = '__builtin';
+const ENGINE_PERMISSIONS = ['read-only', 'workspace-write', 'full-access'];
 const ENGINE_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode' };
+const ENGINE_ICONS = {
+    [ENGINE_BUILTIN]: 'cowagent', 'claude-code': 'claudeAPI', codex: 'codex',
+    gemini: 'gemini', opencode: 'opencode', [ENGINE_CUSTOM]: 'custom',
+};
+// Single-colour marks, inverted in dark mode to stay visible.
+const ENGINE_ICONS_DARK_INVERT = new Set(['opencode', 'custom']);
+// Variables each preset may read. Used when switching engines so the previous
+// one's keys (and addresses) are dropped even if the catalog omits env_names.
+const ENGINE_ENV_NAMES = {
+    'claude-code': ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL'],
+    codex: ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY'],
+    gemini: ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL'],
+};
 
 function engineApi(body) {
     return fetch('/api/agents', {
@@ -615,86 +632,236 @@ function enginePermissionLabel(mode) {
     return t('perm_' + mode.replace(/-/g, '_'));
 }
 
-function engineFormHTML(prefix, engine) {
-    engine = engine || {};
-    const env = Object.entries(engine.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
-    const command = (engine.command || []).concat(engine.args || []).join(' ');
-    const dropdown = id => `<div id="${id}" class="cfg-dropdown" tabindex="0">
+function engineDropdownHTML(id) {
+    return `<div id="${id}" class="cfg-dropdown" tabindex="0">
             <div class="cfg-dropdown-selected">
                 <span class="cfg-dropdown-text">--</span>
                 <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
             </div>
             <div class="cfg-dropdown-menu"></div>
         </div>`;
+}
+
+// What an external engine needs below its picker: the command for a custom
+// one, whether it answers, its variables, and the rarely changed settings.
+function engineFormHTML(prefix, engine) {
+    engine = engine || {};
+    const command = (engine.command || []).concat(engine.args || []).join(' ');
+    const mode = engine.permission_mode || 'workspace-write';
+    const share = engine.share_assets === false ? 'off' : 'on';
+    const advancedOpen = mode !== 'workspace-write' || share === 'off';
+    const seg = ENGINE_PERMISSIONS.map(m => `<button type="button" class="agent-seg-btn${m === mode ? ' active' : ''}"
+            data-mode="${m}">${escapeHtml(enginePermissionLabel(m))}</button>`).join('');
+    const shareSeg = ['on', 'off'].map(v => `<button type="button" class="agent-seg-btn${v === share ? ' active' : ''}"
+            data-mode="${v}">${escapeHtml(t(`agents_engine_share_${v}`))}</button>`).join('');
     return `
-        <div class="agent-field">
-            ${fieldLabelWithTip(t('agents_engine_preset'), t('agents_engine_preset_hint'))}
-            ${dropdown(`${prefix}-engine-preset`)}
-        </div>
         <div id="${prefix}-engine-command-field" class="agent-field${engine.preset || !engine.command ? ' hidden' : ''}">
             ${fieldLabelWithTip(t('agents_engine_command'), t('agents_engine_command_hint'))}
             <input id="${prefix}-engine-command" value="${escapeHtml(command)}"
                    placeholder="${escapeHtml(t('agents_engine_command_placeholder'))}" class="agent-input font-mono">
         </div>
-        <div class="agent-field"><div id="${prefix}-engine-status"></div></div>
-        <div class="agent-field">
-            ${fieldLabelWithTip(t('agents_engine_cwd'), t('agents_engine_cwd_hint'))}
-            <input id="${prefix}-engine-cwd" value="${escapeHtml(engine.cwd || '')}"
-                   placeholder="${escapeHtml(t('agents_engine_cwd_placeholder'))}" class="agent-input font-mono">
-        </div>
-        <div class="agent-field">
-            ${fieldLabelWithTip(t('agents_engine_permission'), t('agents_engine_permission_hint'))}
-            ${dropdown(`${prefix}-engine-permission`)}
-        </div>
+        <div id="${prefix}-engine-status" class="agent-engine-status"></div>
         <div class="agent-field">
             ${fieldLabelWithTip(t('agents_engine_env'), t('agents_engine_env_hint'))}
-            <textarea id="${prefix}-engine-env" rows="3" spellcheck="false"
-                      placeholder="${escapeHtml(t('agents_engine_env_placeholder'))}"
-                      class="agent-input agent-textarea font-mono">${escapeHtml(env)}</textarea>
+            <div id="${prefix}-engine-env" class="agent-env-list"></div>
+            <div class="agent-engine-links">
+                <button type="button" class="agent-engine-link" onclick="addEngineEnvRow('${prefix}')">
+                    <i class="fas fa-plus"></i><span>${escapeHtml(t('agents_engine_env_add'))}</span>
+                </button>
+                <button type="button" id="${prefix}-engine-env-link" class="agent-engine-link hidden" onclick="linkEngineEnv('${prefix}')">
+                    <i class="fas fa-link"></i><span>${escapeHtml(t('agents_engine_env_link'))}</span>
+                </button>
+            </div>
+        </div>
+        <button type="button" class="agent-engine-more${advancedOpen ? ' open' : ''}" onclick="toggleEngineAdvanced('${prefix}')">
+            <i class="fas fa-chevron-right"></i><span>${escapeHtml(t('agents_engine_advanced'))}</span>
+        </button>
+        <div id="${prefix}-engine-advanced" class="agent-engine-advanced${advancedOpen ? '' : ' hidden'}">
+            <div class="agent-field">
+                ${fieldLabelWithTip(t('agents_engine_permission'), t('agents_engine_permission_hint'))}
+                <div id="${prefix}-engine-permission" class="agent-seg" role="group" data-value="${mode}">${seg}</div>
+            </div>
+            <div class="agent-field">
+                ${fieldLabelWithTip(t('agents_engine_share'), t('agents_engine_share_hint'))}
+                <div id="${prefix}-engine-share" class="agent-seg" role="group" data-value="${share}">${shareSeg}</div>
+            </div>
         </div>`;
 }
 
-// Fill the dropdowns of a form drawn by engineFormHTML. ``key`` is the Agent
-// id the checks are kept under ('' for an Agent not created yet).
-function initEngineForm(prefix, engine, key, onPresetChange) {
-    engine = engine || {};
-    renderEngineStatus(prefix, key);
-    return loadEngineCatalog().then(catalog => {
-        const presetEl = document.getElementById(`${prefix}-engine-preset`);
-        if (!presetEl) return;
-        const opts = (catalog.presets || []).map(p => ({
-            value: p.id,
-            label: p.name,
-            hint: p.installed ? '' : t('agents_engine_not_installed_short'),
-        })).concat([{ value: ENGINE_CUSTOM, label: t('agents_engine_custom') }]);
-        const current = engine.preset || (engine.command ? ENGINE_CUSTOM : (opts[0] && opts[0].value));
-        initDropdown(presetEl, opts, current, value => {
-            document.getElementById(`${prefix}-engine-command-field`)?.classList.toggle('hidden', value !== ENGINE_CUSTOM);
-            delete engineChecks[key];
-            renderEngineStatus(prefix, key);
-            if (onPresetChange) onPresetChange(value);
-        });
-        const permEl = document.getElementById(`${prefix}-engine-permission`);
-        if (permEl) {
-            initDropdown(permEl, ENGINE_PERMISSIONS.map(m => ({ value: m, label: enginePermissionLabel(m) })),
-                engine.permission_mode || 'workspace-write', () => {});
-        }
-    }).catch(err => {
-        const box = document.getElementById(`${prefix}-engine-status`);
-        if (box) box.textContent = err.message;
-    });
+function toggleEngineAdvanced(prefix) {
+    const box = document.getElementById(`${prefix}-engine-advanced`);
+    if (!box) return;
+    const open = box.classList.toggle('hidden') === false;
+    box.previousElementSibling?.classList.toggle('open', open);
 }
 
-function parseEngineEnv(text) {
+// --- Environment variables: one row per KEY / value ---------------------
+// A value written as ${NAME} is a reference resolved when the program starts
+// (CowAgent's own settings, ~/.cow/.env or the environment); it shows as linked
+// instead of as text, so a key taken from the settings never reaches the page.
+const ENGINE_ENV_REF = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+// The variables last linked from a preset, per form: dropped when another
+// engine is picked, as long as the user has not edited them.
+const _engineEnvAuto = {};
+
+function enginePreset(id) {
+    return ((engineCatalog && engineCatalog.presets) || []).find(p => p.id === id) || null;
+}
+
+function engineEnvRowHTML(key, value, keyHint) {
+    const ref = ENGINE_ENV_REF.test(value || '');
+    const valueCell = ref
+        ? `<div class="agent-env-ref" data-ref="${escapeHtml(value)}"><i class="fas fa-link"></i><span>${escapeHtml(t('agents_engine_env_ref'))}</span></div>`
+        : `<input class="agent-input font-mono agent-env-value" value="${escapeHtml(value || '')}"
+                  placeholder="${escapeHtml(t('agents_engine_env_value'))}" spellcheck="false" autocomplete="off">`;
+    return `<div class="agent-env-row">
+            <input class="agent-input font-mono agent-env-key" value="${escapeHtml(key || '')}"
+                   placeholder="${escapeHtml(keyHint || 'KEY')}" spellcheck="false" autocomplete="off">
+            ${valueCell}
+            <button type="button" class="agent-env-remove" aria-label="${escapeHtml(t('agents_engine_env_remove'))}"
+                    onclick="removeEngineEnvRow(this)"><i class="fas fa-xmark"></i></button>
+        </div>`;
+}
+
+function renderEngineEnv(prefix, env, keyHint) {
+    const list = document.getElementById(`${prefix}-engine-env`);
+    if (!list) return;
+    const rows = Object.entries(env || {});
+    list.innerHTML = rows.length
+        ? rows.map(([k, v]) => engineEnvRowHTML(k, v)).join('')
+        : engineEnvRowHTML('', '', keyHint);
+}
+
+function addEngineEnvRow(prefix) {
+    const list = document.getElementById(`${prefix}-engine-env`);
+    if (!list) return;
+    list.insertAdjacentHTML('beforeend', engineEnvRowHTML('', ''));
+    list.lastElementChild?.querySelector('.agent-env-key')?.focus();
+}
+
+function removeEngineEnvRow(button) {
+    const row = button.closest('.agent-env-row');
+    const list = row && row.parentElement;
+    if (!row || !list) return;
+    if (list.children.length > 1) { row.remove(); return; }
+    list.innerHTML = engineEnvRowHTML('', '');
+}
+
+function readEngineEnv(prefix) {
     const env = {};
-    String(text || '').split('\n').forEach(line => {
-        line = line.trim();
-        if (!line || line.startsWith('#')) return;
-        const i = line.indexOf('=');
-        if (i <= 0) return;
-        env[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    document.querySelectorAll(`#${prefix}-engine-env .agent-env-row`).forEach(row => {
+        const key = (row.querySelector('.agent-env-key')?.value || '').trim();
+        const ref = row.querySelector('.agent-env-ref');
+        const value = ref ? ref.dataset.ref : (row.querySelector('.agent-env-value')?.value || '').trim();
+        if (key) env[key] = value;
     });
     return env;
+}
+
+// Names a preset reads (API keys and addresses). Prefers the catalog list,
+// then the static map, then whatever keys are present on the preset object.
+function engineEnvNames(preset) {
+    if (!preset) return [];
+    if (preset.env_names && preset.env_names.length) return preset.env_names;
+    if (ENGINE_ENV_NAMES[preset.id]) return ENGINE_ENV_NAMES[preset.id];
+    return [...new Set([...(preset.env_keys || []), ...Object.keys(preset.config_env || {})])];
+}
+
+// When the engine changes, drop what only the previous one reads and link
+// CowAgent's own settings for the new one. Removing a row leaves the program
+// on its own sign-in.
+function switchEngineEnv(prefix, fromId, toId) {
+    const from = enginePreset(fromId);
+    const to = enginePreset(toId);
+    const stale = new Set(engineEnvNames(from).concat(ENGINE_ENV_NAMES[fromId] || []));
+    const env = {};
+    Object.entries(readEngineEnv(prefix)).forEach(([k, v]) => { if (!stale.has(k)) env[k] = v; });
+    Object.assign(env, (to && to.config_env) || {});
+    renderEngineEnv(prefix, env, to && (to.env_keys || [])[0]);
+}
+
+function linkDefaultEngineEnv(prefix, presetId) {
+    const preset = enginePreset(presetId);
+    if (!preset || !Object.keys(preset.config_env || {}).length) return;
+    if (Object.keys(readEngineEnv(prefix)).length) return;
+    renderEngineEnv(prefix, Object.assign({}, preset.config_env), (preset.env_keys || [])[0]);
+}
+
+function showEngineEnvLink(prefix, presetId) {
+    const preset = enginePreset(presetId);
+    const link = document.getElementById(`${prefix}-engine-env-link`);
+    if (link) {
+        link.dataset.preset = presetId || '';
+        link.classList.toggle('hidden', !Object.keys((preset && preset.config_env) || {}).length);
+    }
+}
+
+function linkEngineEnv(prefix) {
+    const link = document.getElementById(`${prefix}-engine-env-link`);
+    const presetId = link && link.dataset.preset;
+    const preset = enginePreset(presetId);
+    const drop = new Set(engineEnvNames(preset).concat(ENGINE_ENV_NAMES[presetId] || []));
+    const env = {};
+    Object.entries(readEngineEnv(prefix)).forEach(([k, v]) => { if (!drop.has(k)) env[k] = v; });
+    Object.assign(env, (preset && preset.config_env) || {});
+    renderEngineEnv(prefix, env, preset && (preset.env_keys || [])[0]);
+}
+
+function enginePresetOptions(catalog, withBuiltin) {
+    const presets = catalog && catalog.presets
+        ? catalog.presets.map(p => ({ value: p.id, label: p.name, hint: p.installed ? '' : t('agents_engine_not_installed_short') }))
+        : Object.entries(ENGINE_NAMES).map(([value, label]) => ({ value, label }));
+    return (withBuiltin ? [{ value: ENGINE_BUILTIN, label: t('agents_engine_builtin') }] : [])
+        .concat(presets, [{ value: ENGINE_CUSTOM, label: t('agents_engine_custom') }])
+        .map(opt => {
+            const icon = ENGINE_ICONS[opt.value];
+            return icon ? Object.assign(opt, { icon: `/assets/logos/${icon}.svg`, iconInvert: ENGINE_ICONS_DARK_INVERT.has(icon) }) : opt;
+        });
+}
+
+// Fill the engine picker (``${prefix}-engine-preset``) and the settings drawn
+// by engineFormHTML. ``key`` is the Agent id the checks are kept under ('' for
+// an Agent not created yet); a new Agent (``isNew``) is offered CowAgent itself
+// first.
+function initEngineForm(prefix, engine, key, onChange, isNew) {
+    engine = engine || {};
+    const presetEl = document.getElementById(`${prefix}-engine-preset`);
+    if (!presetEl) return Promise.resolve();
+    let selected = engine.preset || (engine.command ? ENGINE_CUSTOM : (isNew ? ENGINE_BUILTIN : 'claude-code'));
+    const choose = value => {
+        const previous = selected;
+        selected = value;
+        document.getElementById(`${prefix}-engine-command-field`)?.classList.toggle('hidden', value !== ENGINE_CUSTOM);
+        delete engineChecks[key];
+        if (value !== previous) switchEngineEnv(prefix, previous, value);
+        showEngineEnvLink(prefix, value);
+        renderEngineStatus(prefix, key);
+        if (onChange) onChange(value);
+        // A preset is checked as soon as it is picked; a command of one's own
+        // is checked once it has been typed in.
+        if (value !== ENGINE_BUILTIN && value !== ENGINE_CUSTOM) checkEngine(prefix, key);
+    };
+    const fill = catalog => initDropdown(presetEl, enginePresetOptions(catalog, isNew), selected, choose);
+    fill(engineCatalog);
+    ['permission', 'share'].forEach(name => {
+        const seg = document.getElementById(`${prefix}-engine-${name}`);
+        seg?.querySelectorAll('.agent-seg-btn').forEach(btn => btn.addEventListener('click', () => {
+            seg.dataset.value = btn.dataset.mode;
+            seg.querySelectorAll('.agent-seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+        }));
+    });
+    renderEngineEnv(prefix, engine.env, (enginePreset(selected)?.env_keys || [])[0]);
+    renderEngineStatus(prefix, key);
+    // The "not installed" marks and the settings to link arrive with the catalog.
+    return loadEngineCatalog().then(catalog => {
+        fill(catalog);
+        showEngineEnvLink(prefix, selected);
+        // A new Agent, or one with no env yet, gets CowAgent's settings linked.
+        if (!engine.env || !Object.keys(engine.env).length) {
+            linkDefaultEngineEnv(prefix, selected);
+            if (selected !== ENGINE_BUILTIN && selected !== ENGINE_CUSTOM) checkEngine(prefix, key);
+        }
+    }).catch(() => {});
 }
 
 // The engine a form describes, on top of ``base`` so settings the form does
@@ -710,11 +877,11 @@ function readEngineForm(prefix, base) {
     } else {
         engine.preset = preset || (base && base.preset) || 'claude-code';
     }
-    const cwd = (document.getElementById(`${prefix}-engine-cwd`)?.value || '').trim();
-    if (cwd) engine.cwd = cwd; else delete engine.cwd;
-    const perm = getDropdownValue(document.getElementById(`${prefix}-engine-permission`));
+    const perm = document.getElementById(`${prefix}-engine-permission`)?.dataset.value;
     if (perm && perm !== 'workspace-write') engine.permission_mode = perm; else delete engine.permission_mode;
-    const env = parseEngineEnv(document.getElementById(`${prefix}-engine-env`)?.value);
+    if (document.getElementById(`${prefix}-engine-share`)?.dataset.value === 'off') engine.share_assets = false;
+    else delete engine.share_assets;
+    const env = readEngineEnv(prefix);
     if (Object.keys(env).length) engine.env = env; else delete engine.env;
     return engine;
 }
@@ -775,7 +942,11 @@ function renderEngineStatus(prefix, key) {
         </div>${extra ? `<div class="agent-engine-status-extra">${escapeHtml(extra)}</div>` : ''}`;
 }
 
-function _engineCheckDone(prefix, key, result) {
+let _engineCheckSeq = 0;
+
+function _engineCheckDone(prefix, key, result, seq) {
+    // A check for settings since changed (another engine picked) is dropped.
+    if (seq && (engineChecks[key] || {}).seq !== seq) return;
     engineChecks[key] = { state: 'done', result };
     renderEngineStatus(prefix, key);
     renderAgentsGrid();
@@ -788,14 +959,15 @@ function checkEngine(prefix, key) {
         _engineCheckDone(prefix, key, { status: 'error', message: t('agents_engine_command_required') });
         return;
     }
-    engineChecks[key] = { state: 'checking' };
+    const seq = ++_engineCheckSeq;
+    engineChecks[key] = { state: 'checking', seq };
     renderEngineStatus(prefix, key);
     const body = { action: 'check_engine', engine };
     if (key) body.id = key;
     engineApi(body)
         .then(waitEngineJob)
-        .then(result => _engineCheckDone(prefix, key, result || { status: 'error' }))
-        .catch(err => _engineCheckDone(prefix, key, { status: 'error', message: err.message }));
+        .then(result => _engineCheckDone(prefix, key, result || { status: 'error' }, seq))
+        .catch(err => _engineCheckDone(prefix, key, { status: 'error', message: err.message }, seq));
 }
 
 function installEngine(prefix, key) {
@@ -833,7 +1005,6 @@ function engineCardDot(agentId) {
 
 let _pendingCreateAvatar = null;
 let _createKnowledgeMode = 'shared';
-let _createEngineKind = 'builtin';
 // The name the form filled in from the chosen preset, replaced again on the
 // next pick as long as the user has not typed over it.
 let _createAutoName = '';
@@ -933,35 +1104,26 @@ function openAgentCreateForm() {
         initDropdown(clone, opts, '', () => {});
     }
 
-    document.querySelectorAll('#agent-create-engine-kind .agent-seg-btn').forEach(b => {
-        if (!b.dataset.bound) {
-            b.dataset.bound = '1';
-            b.addEventListener('click', () => setCreateEngineKind(b.dataset.kind));
-        }
-    });
-    const panel = document.getElementById('agent-create-engine');
-    if (panel) { panel.innerHTML = ''; panel.dataset.ready = ''; }
+    const settings = document.getElementById('agent-create-engine');
+    if (settings) settings.innerHTML = engineFormHTML('agent-create', null);
     delete engineChecks[''];
     _createAutoName = '';
-    setCreateEngineKind('builtin');
+    initEngineForm('agent-create', null, '', onCreateEngineChange, true);
+    onCreateEngineChange(ENGINE_BUILTIN);
 }
 
-function setCreateEngineKind(kind) {
-    _createEngineKind = kind;
-    document.querySelectorAll('#agent-create-engine-kind .agent-seg-btn')
-        .forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+function createEngineChoice() {
+    return getDropdownValue(document.getElementById('agent-create-engine-preset')) || ENGINE_BUILTIN;
+}
+
+// CowAgent keeps its clone and knowledge options; an external engine swaps
+// them for its own settings.
+function onCreateEngineChange(value) {
+    const builtin = value === ENGINE_BUILTIN;
     document.querySelectorAll('#agent-create-form [data-builtin-only]')
-        .forEach(el => el.classList.toggle('hidden', kind !== 'builtin'));
-    const panel = document.getElementById('agent-create-engine');
-    if (!panel) return;
-    panel.classList.toggle('hidden', kind !== 'external');
-    if (kind === 'external' && !panel.dataset.ready) {
-        panel.dataset.ready = '1';
-        panel.innerHTML = engineFormHTML('agent-create', null);
-        initEngineForm('agent-create', null, '', fillCreateNameFromPreset).then(() => {
-            fillCreateNameFromPreset(getDropdownValue(document.getElementById('agent-create-engine-preset')));
-        });
-    }
+        .forEach(el => el.classList.toggle('hidden', !builtin));
+    document.getElementById('agent-create-engine')?.classList.toggle('hidden', builtin);
+    fillCreateNameFromPreset(value);
 }
 
 function fillCreateNameFromPreset(preset) {
@@ -969,7 +1131,7 @@ function fillCreateNameFromPreset(preset) {
     if (!name) return;
     const current = name.value.trim();
     if (current && current !== _createAutoName) return;
-    _createAutoName = preset && preset !== ENGINE_CUSTOM ? (ENGINE_NAMES[preset] || '') : '';
+    _createAutoName = ENGINE_NAMES[preset] || '';
     name.value = _createAutoName;
     refreshCreateAvatarPreview();
 }
@@ -1013,7 +1175,7 @@ function createAgentWorkspace() {
     // written in Chinese). Generated here rather than while typing so the field
     // stays exactly as the user left it.
     const typed = document.getElementById('agent-create-id').value.trim();
-    const id = typed || slugAgentId(name) || randomAgentId();
+    const id = typed || freeAgentId(slugAgentId(name)) || randomAgentId();
     // Mirrors the server's rule, so a bad id is caught before the round trip.
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) {
         status.textContent = t('agents_id_invalid');
@@ -1026,7 +1188,7 @@ function createAgentWorkspace() {
         description: document.getElementById('agent-create-description')?.value.trim() || '',
         revision: rosterRevision,
     };
-    if (_createEngineKind === 'external') {
+    if (createEngineChoice() !== ENGINE_BUILTIN) {
         body.engine = readEngineForm('agent-create');
         if (body.engine.command === '') {
             status.textContent = t('agents_engine_command_required');
@@ -1238,12 +1400,15 @@ function _performAgentDelete(agentId, _retried) {
 // right of the dropdown row) so the raw filename isn't the only clue to what
 // it holds.
 function _agentCoreFileOptions() {
-    return [
+    const options = [
         { value: 'AGENT.md', label: 'AGENT.md', hint: t('agents_core_file_agent') },
         { value: 'USER.md', label: 'USER.md', hint: t('agents_core_file_user') },
         { value: 'RULE.md', label: 'RULE.md', hint: t('agents_core_file_rule') },
         { value: 'MEMORY.md', label: 'MEMORY.md', hint: t('agents_core_file_memory') },
     ];
+    // An external engine works from the shared memory, not a MEMORY.md of its own.
+    const agent = findAgent(selectedAdminAgentId);
+    return agent && agent.engine ? options.filter(o => o.value !== 'MEMORY.md') : options;
 }
 
 let agentCoreViewMode = 'edit';
@@ -1251,8 +1416,9 @@ let agentCoreViewMode = 'edit';
 function initAgentCoreFileDropdown() {
     const el = document.getElementById('agent-core-file');
     if (!el) return;
-    const current = el._ddValue || 'AGENT.md';
-    initDropdown(el, _agentCoreFileOptions(), current, () => loadAgentCoreFile());
+    const options = _agentCoreFileOptions();
+    const current = options.some(o => o.value === el._ddValue) ? el._ddValue : 'AGENT.md';
+    initDropdown(el, options, current, () => loadAgentCoreFile());
 }
 
 function currentAgentCoreFile() {
