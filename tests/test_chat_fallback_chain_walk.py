@@ -61,6 +61,10 @@ def _executor(model, monkeypatch):
     return executor
 
 
+def _answer(text, finish_reason="stop"):
+    return {"choices": [{"delta": {"content": text}, "finish_reason": finish_reason}]}
+
+
 def _always_down(executor, error="provider is down (Status: 503)"):
     def _call(request):
         executor.model.calls.append(executor.model.model)
@@ -150,7 +154,7 @@ class TestWalkingTheChain:
             attempts["n"] += 1
             if attempts["n"] <= PRIMARY_ATTEMPTS:
                 raise Exception("provider is down (Status: 503)")
-            return iter([])  # backup-1 answers (with an empty stream)
+            return iter([_answer("ok")])  # backup-1 answers
 
         monkeypatch.setattr(executor.model, "call_stream", _call)
         result = executor._call_llm_stream(retry_on_empty=False)
@@ -159,6 +163,50 @@ class TestWalkingTheChain:
         assert executor.model.calls == ["primary-model"] * PRIMARY_ATTEMPTS + ["backup-1"]
         # The second link was never needed.
         assert "backup-2" not in executor.model.calls
+
+
+class TestEmptyResponses:
+    """A stream that ends with nothing and no finish reason is a broken
+    provider, not a finished turn."""
+
+    def _replies(self, model, replies):
+        def _call(request):
+            model.calls.append(model.model)
+            return iter(replies.get(model.model, []))
+        return _call
+
+    def test_an_empty_stream_after_the_retry_moves_to_the_next_link(self, monkeypatch):
+        model = _FailingModel([{"provider": "openai", "model": "backup-1"}])
+        executor = _executor(model, monkeypatch)
+        monkeypatch.setattr(executor.model, "call_stream",
+                            self._replies(model, {"backup-1": [_answer("hi")]}))
+
+        content, _, _ = executor._call_llm_stream(retry_on_empty=True)
+
+        assert content == "hi"
+        assert model.calls == ["primary-model", "primary-model", "backup-1"]
+
+    def test_an_empty_reply_with_a_finish_reason_stays_on_the_model(self, monkeypatch):
+        model = _FailingModel([{"provider": "openai", "model": "backup-1"}])
+        executor = _executor(model, monkeypatch)
+        monkeypatch.setattr(executor.model, "call_stream",
+                            self._replies(model, {"primary-model": [_answer("", "stop")]}))
+
+        content, _, stop_reason = executor._call_llm_stream(retry_on_empty=True)
+
+        assert content == ""
+        assert stop_reason == "stop"
+        assert model.calls == ["primary-model", "primary-model"]
+
+    def test_without_a_chain_the_empty_reply_is_returned(self, monkeypatch):
+        model = _FailingModel([])
+        executor = _executor(model, monkeypatch)
+        monkeypatch.setattr(executor.model, "call_stream", self._replies(model, {}))
+
+        content, tool_calls, _ = executor._call_llm_stream(retry_on_empty=True)
+
+        assert (content, tool_calls) == ("", [])
+        assert model.calls == ["primary-model", "primary-model"]
 
 
 class TestNoChainConfigured:

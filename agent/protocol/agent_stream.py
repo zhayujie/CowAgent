@@ -2517,6 +2517,27 @@ class AgentStreamExecutor:
                 _exhausted=_exhausted,
             )
 
+        # Still empty with no finish reason: the stream broke off rather than
+        # the model choosing to stop, so the next link in the chain gets a try.
+        if not full_content and not tool_calls and stop_reason is None:
+            steer_inbox = getattr(self, "steer_inbox", None)
+            if not (steer_inbox is not None and steer_inbox.has_pending()):
+                reason = "empty response"
+                model_label = getattr(self.model, "model", "") or "primary"
+                if self._switch_to_fallback(fallback_reason=reason):
+                    logger.warning(f"⚠️ {model_label} returned an empty response, trying the fallback model")
+                    self._emit_event("model_fallback", {
+                        "reason": reason,
+                        "model": getattr(self.model, "model", ""),
+                    })
+                    return self._call_llm_stream(
+                        retry_on_empty=False,
+                        retry_count=0,
+                        max_retries=max_retries,
+                        _on_fallback=True,
+                        _exhausted=[*(_exhausted or []), f"{model_label}: {reason}"],
+                    )
+
         # Filter full_content one more time (in case tags were split across chunks)
         full_content = self._filter_think_tags(full_content)
         
