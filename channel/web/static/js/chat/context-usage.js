@@ -316,11 +316,25 @@ function _ctxTurnActive() {
 function _ctxDoClear() {
     if (_ctxCompacting) return;
     if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return; }
-    clearContext();
-    _ctxHideCard && _ctxHideCard();
-    // clear_context drops the agent instance; reflect the empty state.
-    _ctxLastUsage = null;
-    _ctxRenderMiniPie(null);
+    // A single stray click on this hover card dropped the whole
+    // conversation out of context, with no confirmation and no way back.
+    // Ask first; the guards are re-checked on confirm because the turn
+    // state can change while the dialog is open.
+    showConfirmDialog({
+        title: t('ctx_clear_confirm_title'),
+        message: t('ctx_clear_confirm_msg'),
+        okText: t('ctx_clear_confirm_ok'),
+        tone: 'danger',
+        onConfirm: function () {
+            if (_ctxCompacting) return;
+            if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return; }
+            clearContext();
+            _ctxHideCard && _ctxHideCard();
+            // clear_context drops the agent instance; reflect the empty state.
+            _ctxLastUsage = null;
+            _ctxRenderMiniPie(null);
+        },
+    });
 }
 
 function _ctxDoAdjust() {
