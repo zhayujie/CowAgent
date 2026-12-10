@@ -313,14 +313,29 @@ function _ctxTurnActive() {
     return typeof sendBtnMode !== 'undefined' && sendBtnMode === 'cancel' && !!activeRequestId;
 }
 
+function _ctxClearBlocked() {
+    if (_ctxCompacting) return true;
+    if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return true; }
+    return false;
+}
+
 function _ctxDoClear() {
-    if (_ctxCompacting) return;
-    if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return; }
-    clearContext();
-    _ctxHideCard && _ctxHideCard();
-    // clear_context drops the agent instance; reflect the empty state.
-    _ctxLastUsage = null;
-    _ctxRenderMiniPie(null);
+    if (_ctxClearBlocked()) return;
+    showConfirmDialog({
+        title: t('tip_clear_context'),
+        message: t('ctx_clear_confirm'),
+        okText: t('ctx_act_clear'),
+        tone: 'danger',
+        onConfirm: () => {
+            // A reply may have started while the dialog was open.
+            if (_ctxClearBlocked()) return;
+            clearContext();
+            _ctxHideCard && _ctxHideCard();
+            // clear_context drops the agent instance; reflect the empty state.
+            _ctxLastUsage = null;
+            _ctxRenderMiniPie(null);
+        },
+    });
 }
 
 function _ctxDoAdjust() {
