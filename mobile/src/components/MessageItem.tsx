@@ -12,6 +12,7 @@ import {
   faRotateRight,
   faShare,
   faStop,
+  faVolumeHigh,
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
 import React, {memo, useEffect, useState} from 'react';
@@ -27,6 +28,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import {tr, trf, type MessageKey} from '../i18n';
 import {useAgentStore} from '../store/agentStore';
+import {useSpeechStore} from '../store/speechStore';
 import type {
   AttachmentKind,
   ChatMessage,
@@ -70,6 +72,7 @@ const DETAIL_MAX_CHARS = 20000;
 
 function MessageItemImpl({
   message,
+  sessionId,
   labelled,
   newest,
   onOpenContext,
@@ -79,6 +82,8 @@ function MessageItemImpl({
   badge,
 }: {
   message: ChatMessage;
+  /** The chat it belongs to, where speech made for a reply is kept. */
+  sessionId?: string;
   labelled?: boolean;
   /** After the speaker's name, e.g. a task's round and time; implies `labelled`. */
   meta?: string;
@@ -99,6 +104,7 @@ function MessageItemImpl({
   return (
     <AssistantTurn
       message={message}
+      sessionId={sessionId}
       labelled={!!labelled || !!message.peer || !!meta}
       meta={meta}
       badge={badge}
@@ -110,7 +116,19 @@ function MessageItemImpl({
 }
 
 /** A small icon action under a bubble, like the web console's message buttons. */
-function ActionButton({icon, label, onPress}: {icon: IconDefinition; label: string; onPress: () => void}) {
+function ActionButton({
+  icon,
+  label,
+  onPress,
+  color,
+  children,
+}: {
+  icon?: IconDefinition;
+  label: string;
+  onPress: () => void;
+  color?: string;
+  children?: React.ReactNode;
+}) {
   const t = useTheme();
   const styles = useStyles();
   return (
@@ -120,13 +138,29 @@ function ActionButton({icon, label, onPress}: {icon: IconDefinition; label: stri
       hitSlop={10}
       onPress={onPress}
       style={({pressed}) => [styles.copy, pressed && styles.pressed]}>
-      <Icon icon={icon} size={11} color={t.t4} />
+      {children ?? (icon && <Icon icon={icon} size={11} color={color ?? t.t4} />)}
     </Pressable>
   );
 }
 
 function CopyButton({text}: {text: string}) {
   return <ActionButton icon={faCopy} label={tr('common_copy')} onPress={() => copyMessage(text)} />;
+}
+
+/** Reads the reply aloud; pressed again while its speech is made or played, it stops. */
+function SpeakButton({message, sessionId}: {message: ChatMessage; sessionId?: string}) {
+  const t = useTheme();
+  const loading = useSpeechStore(s => s.loadingId === message.id);
+  const playing = useSpeechStore(s => s.playingId === message.id);
+  return (
+    <ActionButton
+      icon={playing ? faStop : faVolumeHigh}
+      color={playing ? t.accent : undefined}
+      label={tr(loading || playing ? 'chat_speak_stop' : 'chat_speak')}
+      onPress={() => useSpeechStore.getState().toggle(sessionId ?? null, message)}>
+      {loading ? <Spinning icon={faCircleNotch} size={11} color={t.t4} /> : undefined}
+    </ActionButton>
+  );
 }
 
 export const MessageItem = memo(MessageItemImpl);
@@ -272,6 +306,7 @@ function useSpeaker(speaker?: Speaker) {
 
 function AssistantTurn({
   message,
+  sessionId,
   labelled,
   meta,
   badge,
@@ -280,6 +315,7 @@ function AssistantTurn({
   onRetry,
 }: {
   message: ChatMessage;
+  sessionId?: string;
   labelled: boolean;
   meta?: string;
   badge?: string;
@@ -453,7 +489,7 @@ function AssistantTurn({
             )}
           </View>
           {!message.streaming && (
-            <MetaLine message={message} onOpenContext={onOpenContext} onRetry={onRetry} />
+            <MetaLine message={message} sessionId={sessionId} onOpenContext={onOpenContext} onRetry={onRetry} />
           )}
         </View>
       </View>
@@ -820,10 +856,12 @@ function SubStepRow({sub}: {sub: SubStep}) {
 
 function MetaLine({
   message,
+  sessionId,
   onOpenContext,
   onRetry,
 }: {
   message: ChatMessage;
+  sessionId?: string;
   onOpenContext?: () => void;
   onRetry?: (message: ChatMessage) => void;
 }) {
@@ -862,6 +900,7 @@ function MetaLine({
         label
       )}
       {!!message.content && <CopyButton text={message.content} />}
+      {(!!message.content.trim() || !!message.audioUrl) && <SpeakButton message={message} sessionId={sessionId} />}
       {canRetry && (
         <ActionButton icon={faRotateRight} label={tr('chat_retry')} onPress={() => onRetry(message)} />
       )}
