@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
-from typing import Iterator, Optional, Tuple
+from typing import Iterator, List, Optional, Set, Tuple
 
 PERSONA_FILES = ("AGENT.md", "USER.md", "RULE.md", "MEMORY.md")
 TREE_DIRS = ("memory", "knowledge", "skills")
@@ -38,47 +39,60 @@ def _skip_file(name: str) -> bool:
     return name in _SKIP_FILES or name.startswith(".") or name.endswith(_SKIP_SUFFIXES)
 
 
-def _raise_walk_error(error: OSError) -> None:
-    # A partial listing would turn every unvisited file into a deletion.
-    raise error
+def _listing(directory: Path, prefix: str, unread: Set[str], *,
+             follow_root_link: bool = False) -> Tuple[List[str], List[str]]:
+    """List real directories and regular files. A failed listing covers the whole prefix."""
+    dirs, files = [], []
+    try:
+        if not follow_root_link and directory.is_symlink():
+            return [], []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    dirs.append(entry.name)
+                elif entry.is_file(follow_symlinks=False):
+                    files.append(entry.name)
+    except (FileNotFoundError, NotADirectoryError):
+        return [], []
+    except OSError:
+        unread.add(prefix)
+    return sorted(dirs), sorted(files)
 
 
-def _walk(root: Path, rel_prefix: str, md_only: bool) -> Iterator[Tuple[str, Path]]:
-    if not root.is_dir() or root.is_symlink():
-        return
-    for dirpath, dirnames, filenames in os.walk(root, onerror=_raise_walk_error):
-        dirnames[:] = sorted(d for d in dirnames
-                             if d not in _SKIP_DIRS and not d.startswith(".")
-                             and not os.path.islink(os.path.join(dirpath, d)))
-        rel_dir = os.path.relpath(dirpath, root)
-        for name in sorted(filenames):
-            if _skip_file(name) or (md_only and not name.endswith(".md")):
-                continue
-            path = Path(dirpath) / name
-            if path.is_symlink() or not path.is_file():
-                continue
-            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
-            yield f"{rel_prefix}{rel.replace(os.sep, '/')}", path
-
-
-def _workspace(root: Path, prefix: str) -> Iterator[Tuple[str, Path]]:
+def _workspace(root: Path, prefix: str, unread: Set[str]) -> Iterator[Tuple[str, Path]]:
     for name in PERSONA_FILES:
         path = root / name
-        if path.is_file() and not path.is_symlink():
+        try:
+            mode = path.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            unread.add(f"{prefix}{name}")
+            continue
+        if stat.S_ISREG(mode):
             yield f"{prefix}{name}", path
-    for name in TREE_DIRS:
-        yield from _walk(root / name, f"{prefix}{name}/", md_only=(name == "memory"))
+    for tree in TREE_DIRS:
+        pending = [(root / tree, f"{prefix}{tree}/")]
+        while pending:
+            directory, rel_dir = pending.pop()
+            dirs, files = _listing(directory, rel_dir, unread)
+            for name in files:
+                if not _skip_file(name) and (tree != "memory" or name.endswith(".md")):
+                    yield f"{rel_dir}{name}", directory / name
+            pending.extend((directory / d, f"{rel_dir}{d}/") for d in reversed(dirs)
+                           if d not in _SKIP_DIRS and not d.startswith("."))
 
 
-def iter_assets(root: Path) -> Iterator[Tuple[str, Path]]:
-    """``(relative posix path, absolute path)`` of every asset under ``root``."""
+def iter_assets(root: Path, unread: Optional[Set[str]] = None) -> Iterator[Tuple[str, Path]]:
+    """Yield assets and collect unread file paths and directory prefixes (ending in '/')."""
     root = Path(root)
-    yield from _workspace(root, "")
+    unread = set() if unread is None else unread
+    yield from _workspace(root, "", unread)
     agents = root / "agents"
-    if agents.is_dir():
-        for entry in sorted(agents.iterdir()):
-            if entry.is_dir() and not entry.is_symlink() and _AGENT_ID.match(entry.name):
-                yield from _workspace(entry, f"agents/{entry.name}/")
+    dirs, _ = _listing(agents, "agents/", unread, follow_root_link=True)
+    for name in dirs:
+        if _AGENT_ID.match(name):
+            yield from _workspace(agents / name, f"agents/{name}/", unread)
 
 
 def is_asset_path(rel: str) -> bool:

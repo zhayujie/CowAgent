@@ -159,18 +159,20 @@ class AssetRepo:
 
     def scan(self) -> Entries:
         """What the asset files on disk hold now; new contents become blobs."""
-        return self._scan()[0]
+        return self._scan({})
 
-    def _scan(self) -> Tuple[Entries, set]:
-        """The entries on disk, and the files there that could not be read."""
+    def _scan(self, previous: Entries) -> Entries:
+        """Scan the disk, retaining known entries where a read failed."""
         out: Entries = {}
         seen = set()
         unread = set()
-        for rel, path in manifest.iter_assets(self.root):
+        for rel, path in manifest.iter_assets(self.root, unread):
             try:
-                st = path.stat()
+                st = path.lstat()
             except OSError:
                 unread.add(rel)
+                continue
+            if not stat.S_ISREG(st.st_mode):
                 continue
             if st.st_size > manifest.MAX_FILE_BYTES:
                 unread.add(rel)
@@ -194,7 +196,12 @@ class AssetRepo:
         for rel in list(self._stat):
             if rel not in seen:
                 del self._stat[rel]
-        return out, unread
+        if unread:
+            prefixes = tuple(path for path in unread if path.endswith("/"))
+            for rel, entry in previous.items():
+                if rel not in out and (rel in unread or rel.startswith(prefixes)):
+                    out[rel] = entry
+        return out
 
     def _not_here(self, rel: str, cache: Optional[Dict[str, bool]] = None) -> bool:
         """Whether ``rel`` lies where this device keeps none of its assets:
@@ -258,14 +265,14 @@ class AssetRepo:
         with self.lock:
             head = self.head()
             old = self.entries(head)
-            new, unread = self._scan()
+            new = self._scan(old)
             if old and not new:
                 # The workspace is gone or unreadable (an unmounted drive, a
                 # wiped folder); recording that would delete it everywhere.
                 raise AssetError("No assets found in the workspace", "workspace_empty")
             cache: Dict[str, bool] = {}
             for rel, entry in old.items():
-                if rel not in new and (rel in unread or self._not_here(rel, cache)):
+                if rel not in new and self._not_here(rel, cache):
                     new[rel] = entry
             if new == old:
                 return None
