@@ -1,5 +1,5 @@
 import React from 'react'
-import { CircleAlert, ShieldAlert, Trash2, X } from 'lucide-react'
+import { CircleAlert, GitCompareArrows, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react'
 import { getLang, t, tf } from '../../../i18n'
 import AgentAvatar from '../../../components/AgentAvatar'
 import { useAgentStore } from '../../../store/agentStore'
@@ -145,6 +145,39 @@ const BoardCard: React.FC<BoardCardProps> = ({ task, approvals, onOpen, onAction
       <div className="flex items-center justify-between gap-2 mt-2.5 text-[11px] text-content-tertiary">
         <TaskOwner agentId={task.agent_id} />
         {right}
+      </div>
+    </article>
+  )
+}
+
+/** A sync conflict belongs to no task, yet waits on the user like one. */
+export const isBoardConflict = (appr: BoardApproval): boolean => appr.kind === 'asset_conflict' && !appr.task_id
+
+export const ConflictCard: React.FC<{ approval: BoardApproval; onOpen: () => void }> = ({ approval, onOpen }) => {
+  const path = String(approval.payload?.path || approval.label || '')
+  const summary = (approval.summary || '').replace(/`/g, '')
+  return (
+    <article
+      onClick={onOpen}
+      className="relative flex-shrink-0 px-3.5 py-3 rounded-xl border border-default bg-surface cursor-pointer transition-[border-color,box-shadow] hover:border-strong hover:shadow-sm"
+    >
+      <div className="flex items-start gap-2">
+        <TaskMarker status="waiting" />
+        <div className="flex-1 min-w-0 text-[13px] font-medium leading-[1.45] line-clamp-2 break-words text-content">
+          {path}
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 min-w-0 mt-1.5 text-[11px] text-content-tertiary whitespace-nowrap">
+        <RefreshCw size={10} className="flex-shrink-0" />
+        <span className="truncate">{t('sync_title')}</span>
+        <span className="text-content-disabled">·</span>
+        <span className="tabular-nums">{relTime(approval.created_at)}</span>
+      </div>
+      <div className={`flex items-start gap-1.5 mt-2 px-2 py-1.5 rounded-lg text-[11.5px] leading-normal text-warning ${WARN_SOFT}`}>
+        <GitCompareArrows size={11} className="mt-[3px] flex-shrink-0" />
+        <span className="min-w-0 line-clamp-2 break-words">
+          {t('assets_conflict_title') + (summary ? ` · ${summary}` : '')}
+        </span>
       </div>
     </article>
   )

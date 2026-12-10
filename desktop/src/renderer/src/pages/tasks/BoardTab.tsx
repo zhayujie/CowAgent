@@ -7,7 +7,8 @@ import { useTaskStore } from '../../store/taskStore'
 import { askConfirm } from '../../store/confirmStore'
 import type { BoardApproval, BoardTask, BoardTaskStatus, TaskSettings } from '../../taskTypes'
 import { BOARD_FINISHED_LIMIT, BOARD_LANES, type BoardLane } from './taskFormat'
-import BoardCard, { WARN_SOFT } from './board/BoardCard'
+import BoardCard, { ConflictCard, isBoardConflict, WARN_SOFT } from './board/BoardCard'
+import { useAssetsStore } from '../../store/assetsStore'
 import CreateTaskModal from './board/CreateTaskModal'
 import BoardSettingsModal from './board/BoardSettingsModal'
 import BoardHistoryModal from './board/BoardHistoryModal'
@@ -34,17 +35,19 @@ const Lane: React.FC<{
   tasks: BoardTask[]
   counts: Partial<Record<BoardTaskStatus, number>>
   approvalsByTask: Map<number, BoardApproval[]>
+  conflicts: BoardApproval[]
   onOpen: (id: number) => void
   onAction: (task: BoardTask, action: 'cancel' | 'delete') => void
   onViewAll: (statuses: string) => void
-}> = ({ lane, tasks, counts, approvalsByTask, onOpen, onAction, onViewAll }) => {
+}> = ({ lane, tasks, counts, approvalsByTask, conflicts, onOpen, onAction, onViewAll }) => {
   let items = tasks.filter((task) => lane.statuses.includes(task.status))
   if (lane.key === 'queued') items = items.slice().reverse() // oldest runs first
   if (lane.days) {
     const since = Date.now() / 1000 - lane.days * 86400
     items = items.filter((task) => (task.finished_at || task.updated_at) >= since)
   }
-  const total = items.length
+  const extra = lane.key === 'waiting' ? conflicts : []
+  const total = items.length + extra.length
   const shown = lane.days ? items.slice(0, BOARD_FINISHED_LIMIT) : items
   const allTime = lane.days ? lane.statuses.reduce((n, st) => n + (counts[st] || 0), 0) : 0
   const alert = lane.key === 'waiting' && total > 0
@@ -68,15 +71,24 @@ const Lane: React.FC<{
             {t(`board_lane_empty_${lane.key}`)}
           </div>
         ) : (
-          shown.map((task) => (
-            <BoardCard
-              key={task.id}
-              task={task}
-              approvals={approvalsByTask.get(task.id) || []}
-              onOpen={() => onOpen(task.id)}
-              onAction={(action) => onAction(task, action)}
-            />
-          ))
+          <>
+            {extra.map((appr) => (
+              <ConflictCard
+                key={`conflict-${appr.id}`}
+                approval={appr}
+                onOpen={() => useAssetsStore.getState().openConflict(appr)}
+              />
+            ))}
+            {shown.map((task) => (
+              <BoardCard
+                key={task.id}
+                task={task}
+                approvals={approvalsByTask.get(task.id) || []}
+                onOpen={() => onOpen(task.id)}
+                onAction={(action) => onAction(task, action)}
+              />
+            ))}
+          </>
         )}
         {lane.days && allTime > shown.length && (
           <button
@@ -215,6 +227,7 @@ const BoardTab: React.FC<BoardTabProps> = ({ registerHandle, onLoadingChange }) 
     }
     return map
   }, [approvals])
+  const conflicts = useMemo(() => approvals.filter(isBoardConflict), [approvals])
 
   const openTask = (id: number) => navigate(`/task/${id}`, { state: { returnTab: 'board' } })
 
@@ -283,6 +296,7 @@ const BoardTab: React.FC<BoardTabProps> = ({ registerHandle, onLoadingChange }) 
                 tasks={tasks}
                 counts={counts}
                 approvalsByTask={approvalsByTask}
+                conflicts={conflicts}
                 onOpen={openTask}
                 onAction={(task, action) => void runAction(task, action)}
                 onViewAll={setHistoryStatus}

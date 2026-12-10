@@ -188,6 +188,7 @@ function renderTaskBoard() {
     boardApprovals.forEach(appr => {
         if (appr.task_id) (approvalsByTask[appr.task_id] = approvalsByTask[appr.task_id] || []).push(appr);
     });
+    const conflicts = boardApprovals.filter(isBoardConflict);
 
     lanesEl.innerHTML = '';
     BOARD_LANES.forEach(lane => {
@@ -198,7 +199,8 @@ function renderTaskBoard() {
             const since = Date.now() / 1000 - lane.days * 86400;
             items = items.filter(task => (task.finished_at || task.updated_at) >= since);
         }
-        const total = items.length;
+        const extra = lane.key === 'waiting' ? conflicts : [];
+        const total = items.length + extra.length;
         const shown = finished ? items.slice(0, BOARD_FINISHED_LIMIT) : items;
         const allTime = finished ? lane.statuses.reduce((n, st) => n + (boardCounts[st] || 0), 0) : 0;
 
@@ -212,6 +214,7 @@ function renderTaskBoard() {
             </header>
             <div class="board-lane-body"></div>`;
         const body = laneEl.querySelector('.board-lane-body');
+        extra.forEach(appr => body.appendChild(renderBoardConflictCard(appr)));
         shown.forEach(task => body.appendChild(renderBoardCard(task, approvalsByTask[task.id] || [])));
         if (!total) {
             body.innerHTML = `<div class="board-lane-empty">${escapeHtml(t('board_lane_empty_' + lane.key))}</div>`;
@@ -309,6 +312,27 @@ function renderBoardCard(task, approvals) {
         boardTaskAction(active ? 'cancel' : 'delete', task);
     });
     card.addEventListener('click', () => openBoardDetail(task.id));
+    return card;
+}
+
+// A sync conflict belongs to no task, yet waits on the user like one.
+function isBoardConflict(appr) {
+    return appr.kind === 'asset_conflict' && !appr.task_id;
+}
+
+function renderBoardConflictCard(appr) {
+    const card = document.createElement('article');
+    card.className = 'board-card';
+    const path = (appr.payload && appr.payload.path) || appr.label || '';
+    const summary = (appr.summary || '').replace(/`/g, '');
+    const label = t('assets_conflict_title') + (summary ? ` · ${summary}` : '');
+    card.innerHTML = `
+        <div class="board-card-head"><span class="board-card-dot dot-waiting"></span><div class="board-card-title">${escapeHtml(path)}</div></div>
+        <div class="board-card-sub"><i class="fas fa-rotate"></i><span>${escapeHtml(t('sync_title'))}</span><span class="sep">·</span><span>${escapeHtml(boardRelTime(appr.created_at))}</span></div>
+        <div class="board-card-callout is-wait"><i class="fas fa-code-compare"></i><span>${escapeHtml(label)}</span></div>`;
+    card.addEventListener('click', () => {
+        if (typeof openAssetsConflict === 'function') openAssetsConflict(appr);
+    });
     return card;
 }
 
