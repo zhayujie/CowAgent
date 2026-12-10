@@ -9,6 +9,7 @@ Handles memory persistence when conversation context is trimmed or overflows:
 - Deep Dream: periodically distills daily memories → refined MEMORY.md + dream diary
 """
 
+import re
 import threading
 from typing import Optional, Callable, Any, List, Dict
 from pathlib import Path
@@ -203,6 +204,16 @@ def _is_empty_sentinel(text: str) -> bool:
         return True
     s = text.strip()
     return s == "" or s == "无" or s.lower() == "none"
+
+
+def _strip_leading_think(text: str) -> str:
+    """Drop the ``<think>`` blocks a reasoning model puts before its answer.
+
+    Only leading blocks: tags quoted inside the answer are part of it. An
+    unclosed leading block means the answer was cut off, so nothing is left.
+    """
+    text = re.sub(r"\A(?:\s*<think>[\s\S]*?</think>)+", "", text or "")
+    return "" if text.lstrip().startswith("<think>") else text
 
 
 class MemoryFlushManager:
@@ -609,7 +620,8 @@ class MemoryFlushManager:
                     stream=False,
                     system=_dream_system_prompt(),
                 )
-                raw = self._extract_response_text(self.llm_model.call(request)) or ""
+                raw = _strip_leading_think(
+                    self._extract_response_text(self.llm_model.call(request)))
                 elapsed = _time.monotonic() - t0
                 if raw.strip():
                     logger.info(
@@ -857,7 +869,7 @@ class MemoryFlushManager:
         )
         
         response = self.llm_model.call(request)
-        return self._extract_response_text(response)
+        return _strip_leading_think(self._extract_response_text(response))
 
     @staticmethod
     def _extract_first_meaningful_line(text: str, max_len: int = 120) -> str:
