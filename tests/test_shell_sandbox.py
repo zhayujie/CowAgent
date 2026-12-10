@@ -143,6 +143,12 @@ def test_string_runs_through_sh_and_list_runs_as_is():
 # Bash tool
 # ---------------------------------------------------------------------------
 
+def _without_code_page(command: str) -> str:
+    """Drop the UTF-8 code page prefix cmd.exe needs on Windows."""
+    lowered = command.lower()
+    return command.split("& ", 1)[1] if lowered.startswith(("chcp ", '"chcp ')) and "& " in command else command
+
+
 def test_bash_runs_commands_unchanged_when_off(tmp_path, monkeypatch):
     tool = Bash({"cwd": str(tmp_path)})
     tool.context = _agent(roots=[str(tmp_path)])
@@ -151,7 +157,7 @@ def test_bash_runs_commands_unchanged_when_off(tmp_path, monkeypatch):
                         lambda command, *a: seen.append(command) or SimpleNamespace(returncode=0, stdout="ok", stderr=""))
     with patch("config.conf", return_value={}):
         tool.execute({"command": "echo ok"})
-    assert seen == ["echo ok"]
+    assert [_without_code_page(command) for command in seen] == ["echo ok"]
 
 
 def _sandboxed_box(tmp_path, monkeypatch):
@@ -311,7 +317,10 @@ def _refusal_box(tmp_path, monkeypatch):
     (cow / "device").mkdir(parents=True)
     (cow / ".env").write_text("K=v")
     project.mkdir()
-    (project / "link.env").symlink_to(cow / ".env")
+    try:
+        (project / "link.env").symlink_to(cow / ".env")
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     monkeypatch.setattr(sandbox, "_configured_hidden", lambda: [str(cow / ".env"), str(cow / "device")])
     return cow, project
 
@@ -370,7 +379,10 @@ def _hidden_box(tmp_path, monkeypatch):
     (home / "device" / "inst" / "console.key").write_text("device-key\n")
     (home / "ssh" / "id_ed25519").write_text("PRIVATE\n")
     (home / "notes.txt").write_text("plain\n")
-    (root / "link.env").symlink_to(home / "creds.env")
+    try:
+        (root / "link.env").symlink_to(home / "creds.env")
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     monkeypatch.setattr(sandbox, "_temp_dirs", lambda: [])
     monkeypatch.setattr("agent.tools.utils.credentials.credential_paths",
                         lambda: [str(home / "creds.env"), str(home / "device")])
