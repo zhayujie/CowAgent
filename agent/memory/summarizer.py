@@ -209,9 +209,11 @@ def _is_empty_sentinel(text: str) -> bool:
 def _strip_leading_think(text: str) -> str:
     """Drop the ``<think>`` blocks a reasoning model puts before its answer.
 
-    Only leading blocks: tags quoted inside the answer are part of it.
+    Only leading blocks: tags quoted inside the answer are part of it. An
+    unclosed leading block means the answer was cut off, so nothing is left.
     """
-    return re.sub(r"\A(?:\s*<think>[\s\S]*?</think>)+", "", text or "")
+    text = re.sub(r"\A(?:\s*<think>[\s\S]*?</think>)+", "", text or "")
+    return "" if text.lstrip().startswith("<think>") else text
 
 
 class MemoryFlushManager:

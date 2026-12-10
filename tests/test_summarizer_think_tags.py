@@ -51,6 +51,13 @@ def test_flush_treats_reasoning_followed_by_none_as_nothing_to_record(tmp_path):
     assert written == ""
 
 
+def test_flush_drops_an_unclosed_reasoning_block(tmp_path):
+    written, injected = _flush(tmp_path, "<think>\ncut-off reasoning")
+
+    assert "cut-off reasoning" not in written
+    assert all("cut-off reasoning" not in s for s in injected)
+
+
 def test_flush_keeps_a_think_tag_quoted_inside_the_summary(tmp_path):
     answer = "- the proxy wraps reasoning in <think>...</think> tags"
 
