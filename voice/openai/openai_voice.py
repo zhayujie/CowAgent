@@ -5,6 +5,7 @@ the Realtime API (or /audio/speech for the legacy tts-* models).
 
 import base64
 import json
+import os
 import time
 import wave
 from urllib.parse import quote
@@ -12,6 +13,7 @@ from urllib.parse import quote
 from bridge.reply import Reply, ReplyType
 from common.log import logger
 from config import conf
+from voice.audio_convert import any_to_mp3
 from voice.voice import Voice
 import requests
 from common import const
@@ -132,7 +134,7 @@ class OpenaiVoice(Voice):
 
     def _realtime_speech(self, text, model):
         """Synthesize ``text`` through one out-of-band Realtime response and
-        save the PCM it streams back as a WAV file."""
+        save the PCM it streams back as an MP3 file (WAV if it can't be encoded)."""
         import websocket
 
         api_base = (conf().get("open_ai_api_base") or "https://api.openai.com/v1").rstrip("/")
@@ -193,6 +195,18 @@ class OpenaiVoice(Voice):
             wav.setsampwidth(2)
             wav.setframerate(REALTIME_SAMPLE_RATE)
             wav.writeframes(bytes(audio))
+        # Channels expect the MP3 that /audio/speech returns: Telegram voice notes
+        # don't take WAV, and WeChat MP uploads are capped at 2 MB.
+        mp3_name = os.path.splitext(file_name)[0] + ".mp3"
+        try:
+            any_to_mp3(file_name, mp3_name)
+        except Exception as e:
+            logger.warning(f"[OPENAI] mp3 encoding failed, replying with WAV (needs pydub and ffmpeg): {e}")
+            if os.path.exists(mp3_name):
+                os.remove(mp3_name)
+        else:
+            os.remove(file_name)
+            file_name = mp3_name
         logger.info(f"[OPENAI] text_to_Voice success via {model}")
         return Reply(ReplyType.VOICE, file_name)
 
