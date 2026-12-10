@@ -586,6 +586,18 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
 
     monkeypatch.setattr("agent.protocol.agent.Agent", _Stuck)
 
+    # On a busy machine the timeout can cancel the task before a worker picks
+    # it up; then no worker ran and there is nothing to wait for.
+    import agent.subagent.runner as runner_module
+    entered = threading.Event()
+    run_one = runner_module._run_one
+
+    def _tracked_run_one(*args, **kwargs):
+        entered.set()
+        return run_one(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "_run_one", _tracked_run_one)
+
     started = time.time()
     results = run_tasks(
         parent,
@@ -598,7 +610,7 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
     release.set()
     # run_tasks must return without joining, but the test must not leak its
     # abandoned worker into the next test after monkeypatch restores Agent.
-    assert worker_finished.wait(timeout=5)
+    assert worker_finished.wait(timeout=5) or not entered.is_set()
 
     assert results[0]["status"] == "timeout"
     assert elapsed < 5, f"run_tasks blocked for {elapsed:.1f}s waiting on the abandoned worker"
