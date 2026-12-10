@@ -54,6 +54,12 @@ def _revision(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _with_name(persona: str, name: str) -> str:
+    """The persona with its name placeholder filled in, if it has one."""
+    return re.sub(r"^(- \*\*(?:名字|Name)\*\*:).*$", lambda m: f"{m.group(1)} {name}",
+                  persona, count=1, flags=re.MULTILINE)
+
+
 def _roster_revision(settings: Mapping) -> str:
     """Revision over the Agent-owned slice of the config only.
 
@@ -249,6 +255,14 @@ class AgentAdminService:
         )
 
     @staticmethod
+    def _seed_persona(destination: Path) -> None:
+        from agent.prompt.workspace import DEFAULT_AGENT_FILENAME, _get_agent_template
+
+        target = destination / DEFAULT_AGENT_FILENAME
+        if not target.exists():
+            target.write_text(_get_agent_template(), encoding="utf-8")
+
+    @staticmethod
     def _seed_name(workspace: str, name: str) -> None:
         """Write the given name into the Agent's own AGENT.md.
 
@@ -265,13 +279,7 @@ class AgentAdminService:
             original = path.read_text(encoding="utf-8")
         except OSError:
             return
-        updated = re.sub(
-            r"^(- \*\*(?:名字|Name)\*\*:).*$",
-            lambda m: f"{m.group(1)} {name}",
-            original,
-            count=1,
-            flags=re.MULTILINE,
-        )
+        updated = _with_name(original, name)
         if updated == original:
             return
         try:
@@ -415,9 +423,11 @@ class AgentAdminService:
             raise AgentAdminError("skill mode must be 'shared' or 'own'")
         if engine:
             engine = self._engine(engine)
-            # The engine brings its own persona, tools and knowledge.
+            # The engine brings its own persona and tools; CowAgent's skills
+            # are picked for it one by one, starting from none.
             clone_from = None
-            skills = knowledge = None
+            skills = [] if skills is None else skills
+            knowledge = None
             knowledge_mode = skill_mode = None
         else:
             engine = None
@@ -476,8 +486,12 @@ class AgentAdminService:
             created_destination = not destination.exists()
             try:
                 if engine:
-                    # The engine brings its own prompt and memory files.
+                    # Only the persona and the user profile: the engine has its
+                    # own tools, and its memory is the shared one.
                     destination.mkdir(parents=True, exist_ok=True)
+                    self._seed_persona(destination)
+                    self._seed_user_profile(registry, destination, cloned=False)
+                    self._seed_name(workspace, name)
                 else:
                     self._bootstrap_workspace(workspace)
                     if source is not None:
@@ -946,12 +960,37 @@ class AgentAdminService:
                     raise AgentAdminError("core file exceeds 1 MiB")
             else:
                 raw = b""
+            exists = path.exists()
             return {
                 "filename": filename,
-                "content": raw.decode("utf-8"),
+                # A missing file opens on its template; saving it creates the file.
+                "content": raw.decode("utf-8") if exists else self._core_template(agent_id, filename),
                 "revision": _revision(raw),
-                "exists": path.exists(),
+                "exists": exists,
             }
+
+    def _core_template(self, agent_id: str, filename: str) -> str:
+        from agent.prompt.workspace import _get_agent_template, _get_user_template
+
+        registry = self._registry(self._load())
+        profile = registry.get(agent_id, require_enabled=False)
+        # A CowAgent workspace is created with its files; only an Agent made
+        # for an external engine before it had any can be missing them.
+        if not profile.engine:
+            return ""
+        if filename == "AGENT.md":
+            return _with_name(_get_agent_template(), profile.name)
+        if filename == "USER.md":
+            try:
+                src = registry.get(require_enabled=False).workspace_path / "USER.md"
+                if src.is_file() and src.resolve() != (profile.workspace_path / "USER.md").resolve():
+                    return src.read_text(encoding="utf-8")
+            except Exception:
+                pass
+            return _get_user_template()
+        # CowAgent's rules (RULE.md) describe its own workspace and memory
+        # upkeep, which an external engine does not do.
+        return ""
 
     def write_core_file(
         self, agent_id: str, filename: str, content: str, revision: str

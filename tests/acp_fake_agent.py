@@ -9,12 +9,18 @@ FAKE_ACP_AUTH=1 makes session/new fail as "not signed in".
 initialize fails without clientInfo.version, as Gemini CLI's does.
 FAKE_ACP_MODES=ask offers modes "auto" (current) and "default";
 FAKE_ACP_MODES=auto offers only "auto".
+FAKE_ACP_CAPS=full advertises session/resume, systemPrompt and HTTP MCP
+servers; FAKE_ACP_CAPS=load advertises session/load only (which replays the
+transcript). FAKE_ACP_RESUME=fail refuses both. FAKE_ACP_LOG names a file
+each setup request is appended to.
+  MCP <tool> <json args>   call that tool on the first MCP server it was given
 """
 
 import json
 import os
 import sys
 import threading
+import urllib.request
 
 _out_lock = threading.Lock()
 _ids = iter(range(1000, 100000))
@@ -22,6 +28,28 @@ _waiting = {}
 _cancelled = threading.Event()
 _prompts = 0
 _mode = "auto"
+_servers = []
+_CAPS = {
+    "full": {"loadSession": True, "mcpCapabilities": {"http": True},
+             "sessionCapabilities": {"resume": {}, "systemPrompt": {}}},
+    "load": {"loadSession": True},
+}
+
+
+def log(method, params):
+    path = os.environ.get("FAKE_ACP_LOG")
+    if path:
+        with open(path, "a") as f:
+            f.write(json.dumps({"method": method, "params": params}) + "\n")
+
+
+def mcp(server, method, params):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    headers.update({h["name"]: h["value"] for h in server.get("headers") or []})
+    request = urllib.request.Request(server["url"], data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(response.read())
 
 
 def send(message):
@@ -65,6 +93,7 @@ def permission(session_id, tool_call):
 def prompt(request_id, params):
     global _prompts
     _prompts += 1
+    log("session/prompt", params)
     session_id = params["sessionId"]
     text = "".join(b.get("text", "") for b in params.get("prompt") or [])
     task = text.strip().splitlines()[-1] if text.strip() else ""
@@ -94,6 +123,15 @@ def prompt(request_id, params):
                             "status": "completed" if allowed else "failed",
                             "content": [{"type": "content", "content": {"type": "text", "text": "ran" if allowed else "refused"}}]})
         say(session_id, "ran it" if allowed else "not allowed to run it")
+    elif task.startswith("MCP "):
+        _, name, args = task.split(" ", 2)
+        if not _servers:
+            say(session_id, "no tools")
+        else:
+            listed = mcp(_servers[0], "tools/list", {})["result"]["tools"]
+            reply = mcp(_servers[0], "tools/call", {"name": name, "arguments": json.loads(args)})["result"]
+            say(session_id, f"tools={','.join(t['name'] for t in listed)} "
+                            f"result={reply['content'][0]['text']}")
     elif task.startswith("SLOW"):
         update(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
         _cancelled.wait(60)
@@ -128,8 +166,21 @@ def main():
                       "error": {"code": -32602, "message": "clientInfo.version is required"}})
                 continue
             send({"jsonrpc": "2.0", "id": request_id, "result": {
-                "protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
+                "protocolVersion": 1, "agentCapabilities": _CAPS.get(os.environ.get("FAKE_ACP_CAPS"), {}),
+                "authMethods": []}})
+        elif method in ("session/resume", "session/load"):
+            log(method, params)
+            if os.environ.get("FAKE_ACP_RESUME") == "fail":
+                send({"jsonrpc": "2.0", "id": request_id,
+                      "error": {"code": -32002, "message": "session not found"}})
+                continue
+            _servers[:] = params.get("mcpServers") or []
+            if method == "session/load":
+                say(params["sessionId"], "REPLAYED")
+            send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         elif method == "session/new":
+            log(method, params)
+            _servers[:] = params.get("mcpServers") or []
             if os.environ.get("FAKE_ACP_AUTH") == "1":
                 send({"jsonrpc": "2.0", "id": request_id,
                       "error": {"code": -32000, "message": "Authentication required"}})

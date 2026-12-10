@@ -75,12 +75,23 @@ def _command(tool_call: dict) -> Optional[str]:
     return None
 
 
+def _tool_names(tool_call: dict) -> List[str]:
+    names = [tool_call.get("name"), tool_call.get("title")]
+    meta = tool_call.get("_meta")
+    if isinstance(meta, dict):
+        names += [v.get("toolName") for v in meta.values() if isinstance(v, dict)]
+    return [str(n) for n in names if n]
+
+
 def decide(
     mode: str,
     tool_call: dict,
     cwd: str,
     protected_paths: Iterable[str] = (),
+    read_only_tools: Iterable[str] = (),
 ) -> Verdict:
+    """``read_only_tools`` are tool names (as the agent reports them) that only
+    read, such as the memory tools CowAgent serves it; they pass like reads."""
     mode = normalize_mode(mode)
     if mode == FULL_ACCESS:
         return Verdict(True)
@@ -90,6 +101,10 @@ def decide(
     roots = [cwd] if cwd else []
 
     if kind in _READ_KINDS:
+        return Verdict(True)
+
+    own = set(read_only_tools)
+    if own and kind not in _WRITE_KINDS and kind != "execute" and own & set(_tool_names(tool_call)):
         return Verdict(True)
 
     if kind in _WRITE_KINDS:

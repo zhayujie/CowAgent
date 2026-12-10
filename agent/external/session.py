@@ -9,16 +9,17 @@ steps for a delegated turn, stream chunks for a turn the user addressed to it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import threading
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from common.log import logger
 
-from agent.external import permission
+from agent.external import permission, resume
 from agent.external.acp import AUTH_REQUIRED, PROTOCOL_VERSION, AcpConnection, AcpError, text_of
 from agent.external.spec import ExternalAgentSpec
 
@@ -26,6 +27,7 @@ STARTUP_TIMEOUT = 180.0
 CANCEL_GRACE = 10.0
 _POLL = 0.25
 _RESULT_LIMIT = 2000
+_EXCHANGE_LIMIT = 40
 
 
 def _client_version() -> str:
@@ -53,6 +55,8 @@ class Turn:
         self.on_event = on_event
         self._text: List[str] = []
         self._tools: Dict[str, dict] = {}
+        # Text and tool steps in the order shown: ("text", str) | ("tool", id).
+        self._log: List[Tuple[str, str]] = []
         self._segment = 0
         self.denied: List[str] = []
         self._lock = threading.Lock()
@@ -84,6 +88,10 @@ class Turn:
         if not text:
             return
         self._text.append(text)
+        if self._log and self._log[-1][0] == "text":
+            self._log[-1] = ("text", self._log[-1][1] + text)
+        else:
+            self._log.append(("text", text))
         if self.speak:
             self._chunk({"chunk_type": "content", "delta": text, "segment_id": self._segment})
         else:
@@ -104,25 +112,38 @@ class Turn:
         entry = self._tools.get(tool_id)
         if entry is None:
             entry = {
-                "name": _step_name(update),
-                "arguments": _tool_arguments(update),
+                "kind": update.get("kind"),
+                "title": update.get("title"),
+                "raw_input": update.get("rawInput"),
                 "started": time.monotonic(),
                 "content": update.get("content") or [],
                 "raw_output": update.get("rawOutput"),
+                "shown": False,
                 "done": False,
             }
             self._tools[tool_id] = entry
-            self._tool_start(tool_id, entry)
         else:
+            for key, field in (("kind", "kind"), ("title", "title"), ("raw_input", "rawInput")):
+                if update.get(field):
+                    entry[key] = update[field]
             if update.get("content") is not None:
                 entry["content"] = update.get("content") or []
             if update.get("rawOutput") is not None:
                 entry["raw_output"] = update.get("rawOutput")
         status = update.get("status")
+        # The first report often comes before the input is written (a command
+        # titled just "Terminal"); the step is shown once it says what it does.
+        if not entry["shown"] and (entry["raw_input"] or status in ("in_progress", "completed", "failed")):
+            self._tool_start(tool_id, entry)
         if status in ("completed", "failed") and not entry["done"]:
             self._tool_end(tool_id, entry, "success" if status == "completed" else "error")
 
     def _tool_start(self, tool_id: str, entry: dict) -> None:
+        entry["shown"] = True
+        self._log.append(("tool", tool_id))
+        step = {"kind": entry["kind"], "title": entry["title"], "rawInput": entry["raw_input"]}
+        entry["name"] = _step_name(step)
+        entry["arguments"] = _tool_arguments(step)
         if self.speak:
             self._chunk({"chunk_type": "tool_start", "tool": entry["name"],
                          "arguments": entry["arguments"], "tool_id": tool_id})
@@ -131,7 +152,10 @@ class Turn:
                                                 "arguments": entry["arguments"]})
 
     def _tool_end(self, tool_id: str, entry: dict, status: str) -> None:
+        if not entry["shown"]:
+            self._tool_start(tool_id, entry)
         entry["done"] = True
+        entry["status"] = status
         elapsed = time.monotonic() - entry["started"]
         result = _tool_result(entry)
         if self.speak:
@@ -161,28 +185,62 @@ class Turn:
         with self._lock:
             return "".join(self._text).strip()
 
+    def messages(self, reply: str) -> List[dict]:
+        """The turn as transcript messages, the way a local run records one:
+        each stretch of tool steps as an assistant ``tool_use`` message and a
+        user ``tool_result`` message, then ``reply``'s closing text. Empty when
+        no tool ran, as a plain reply needs no more than its text."""
+        with self._lock:
+            if not any(kind == "tool" for kind, _ in self._log):
+                return []
+            out: List[dict] = []
+            blocks: List[dict] = []
+            results: List[dict] = []
+            trailing = ""
+            for kind, value in self._log:
+                if kind == "text":
+                    if results:
+                        out += [{"role": "assistant", "content": blocks},
+                                {"role": "user", "content": results}]
+                        blocks, results = [], []
+                    trailing = value
+                    continue
+                if trailing.strip():
+                    blocks.append({"type": "text", "text": trailing.strip()})
+                trailing = ""
+                entry = self._tools[value]
+                blocks.append({"type": "tool_use", "id": value, "name": entry["name"],
+                               "input": entry["arguments"]})
+                results.append({"type": "tool_result", "tool_use_id": value,
+                                "content": _tool_result(entry),
+                                "is_error": entry.get("status") == "error"})
+            if results:
+                out += [{"role": "assistant", "content": blocks},
+                        {"role": "user", "content": results}]
+            # What the reply adds past the streamed text (e.g. refused steps).
+            streamed = "".join(self._text).strip()
+            extra = reply[len(streamed):] if reply.startswith(streamed) else ""
+            closing = (trailing.strip() + extra).strip() or ("" if streamed else reply)
+        if closing:
+            out.append({"role": "assistant", "content": [{"type": "text", "text": closing}]})
+        return out
+
 
 _KIND_NAMES = {"execute": "bash", "fetch": "web_fetch"}
-_PATH_KINDS = {"read", "edit", "delete", "move"}
-_TITLE_CHARS = 60
+_NAME_CHARS = 60
 
 
 def _step_name(update: dict) -> str:
-    """What a tool step is called in the chat: the ACP kind alone says little
-    ("execute" for every command), so the agent's own title goes with it."""
-    kind = str(update.get("kind") or "").strip() or "tool"
-    name = _KIND_NAMES.get(kind, kind)
-    title = " ".join(str(update.get("title") or "").replace("`", "").split())
-    head, _, rest = title.partition(" ")
-    if rest and head.lower() in (kind, name):
-        title = rest
-    if kind in _PATH_KINDS:
-        title = " ".join(os.path.basename(w.rstrip("/")) or w if "/" in w else w for w in title.split())
-    if not title or title.lower() in (kind, name):
-        return name
-    if len(title) > _TITLE_CHARS:
-        title = title[:_TITLE_CHARS - 1] + "…"
-    return f"{name} · {title}"
+    """What a tool step is called in the chat, like a local tool: by what it
+    does, with its input (the command, the file) left to the step's details.
+    A step of no particular kind goes by the agent's own name for the tool."""
+    kind = str(update.get("kind") or "").strip()
+    if kind and kind != "other":
+        return _KIND_NAMES.get(kind, kind)
+    title = str(update.get("title") or "").replace("`", "").strip()
+    if title and len(title) <= _NAME_CHARS and " " not in title:
+        return title
+    return "tool"
 
 
 def _tool_arguments(update: dict) -> dict:
@@ -217,6 +275,21 @@ def _tool_result(entry: dict) -> str:
     return result[:_RESULT_LIMIT] + ("…" if len(result) > _RESULT_LIMIT else "")
 
 
+def context_key(context: str) -> str:
+    return hashlib.sha256((context or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _session_model(created: dict) -> str:
+    """The model a new or resumed session reports, if it says."""
+    models = created.get("models")
+    if isinstance(models, dict) and models.get("currentModelId"):
+        return str(models["currentModelId"])
+    for option in created.get("configOptions") or []:
+        if isinstance(option, dict) and option.get("category") == "model" and option.get("currentValue"):
+            return str(option["currentValue"])
+    return ""
+
+
 class _Boundary:
     """What the OS sandbox reads off an Agent, for the external process.
 
@@ -242,19 +315,36 @@ class _Boundary:
 
 
 class ExternalSession:
+    """``root`` is the conversation it serves. ``context`` opens the session:
+    as its system prompt where the agent takes one, else ahead of the first
+    prompt. ``tools`` (a :class:`~agent.external.tools.ToolBridge`) serves it
+    CowAgent's memory tools where the agent reaches MCP servers over HTTP."""
+
     def __init__(self, spec: ExternalAgentSpec, mode: str, cwd: str,
-                 env: Dict[str, str], protected: List[str]):
+                 env: Dict[str, str], protected: List[str], root: str = "",
+                 context: str = "", tools=None, memory_root: str = ""):
         self.spec = spec
         self.mode = mode
         self.cwd = cwd
+        self.root = root or ""
         self._env = env
         self._protected = protected
+        self._context = context
+        self.context_key = context_key(context)
+        self._context_pending = False
+        # Whose memory the tools read; no tools without one.
+        self._tools = tools if memory_root else None
+        self._memory_root = memory_root
+        self._grant = None
         self._conn: Optional[AcpConnection] = None
         self._session_id: Optional[str] = None
         self._start_lock = threading.Lock()
         self._busy = threading.Lock()
         self._turn: Optional[Turn] = None
+        self._exchanges: List[dict] = []
+        self._exchanges_lock = threading.Lock()
         self.prompts = 0
+        self.resumed = False
         self.last_used = time.monotonic()
         self.agent_info: Dict[str, str] = {}
 
@@ -266,8 +356,11 @@ class ExternalSession:
     def busy(self) -> bool:
         return self._busy.locked()
 
-    def matches(self, spec: ExternalAgentSpec, mode: str, cwd: str) -> bool:
-        return self.spec == spec and self.mode == mode and self.cwd == cwd
+    def matches(self, spec: ExternalAgentSpec, mode: str, cwd: str, context: Optional[str] = None) -> bool:
+        """Whether it can take a turn as configured now; a changed ``context``
+        (persona, memory, skills) needs a session that opens on it."""
+        return (self.spec == spec and self.mode == mode and self.cwd == cwd
+                and (context is None or context_key(context) == self.context_key))
 
     # ---- start ----------------------------------------------------------
 
@@ -315,20 +408,81 @@ class ExternalSession:
                     raise AcpError(f"unsupported protocol version {version!r}")
                 info = init.get("agentInfo")
                 self.agent_info = dict(info) if isinstance(info, dict) else {}
-                try:
-                    created = conn.request("session/new", {"cwd": self.cwd, "mcpServers": []},
-                                           timeout=STARTUP_TIMEOUT) or {}
-                except AcpError as e:
-                    raise self._explain(e)
-                session_id = created.get("sessionId")
-                if not session_id:
-                    raise AcpError("agent returned no session id")
+                caps = init.get("agentCapabilities")
+                caps = caps if isinstance(caps, dict) else {}
+                params = self._session_params(caps)
+                resumed = self._resume(conn, caps, params)
+                if resumed is not None:
+                    session_id, created = resumed
+                    self._context_pending = False
+                else:
+                    try:
+                        created = conn.request("session/new", params, timeout=STARTUP_TIMEOUT) or {}
+                    except AcpError as e:
+                        raise self._explain(e)
+                    session_id = created.get("sessionId")
+                    if not session_id:
+                        raise AcpError("agent returned no session id")
+                    resume.remember(self.spec.id, self.root, self._command_key(), self.cwd, str(session_id),
+                                    context=self.context_key)
                 self._session_id = str(session_id)
+                self.resumed = resumed is not None
                 self._apply_mode(conn, created.get("modes"))
             except Exception:
                 self.close()
                 raise
-            logger.info(f"[ExternalAgent] {self.spec.id} started (mode={self.mode}, cwd={self.cwd})")
+            model = _session_model(created)
+            logger.info(f"[ExternalAgent] {self.spec.id} {'resumed' if self.resumed else 'started'} "
+                        f"(mode={self.mode}, model={model or 'unknown'}, "
+                        f"tools={'shared' if self._grant else 'none'}, cwd={self.cwd})")
+
+    def _command_key(self) -> str:
+        return " ".join(self.spec.command)
+
+    def _session_params(self, caps: dict) -> dict:
+        params: dict = {"cwd": self.cwd, "mcpServers": []}
+        mcp = caps.get("mcpCapabilities")
+        if self._tools is not None and isinstance(mcp, dict) and mcp.get("http"):
+            if self._grant is None:
+                self._grant = self._tools.grant(self._memory_root)
+            if self._grant:
+                params["mcpServers"] = [self._grant[0]]
+        self._context_pending = False
+        if self._context:
+            session_caps = caps.get("sessionCapabilities")
+            if isinstance(session_caps, dict) and "systemPrompt" in session_caps:
+                params["systemPrompt"] = {"mode": "append",
+                                          "content": [{"type": "text", "text": self._context}]}
+            else:
+                self._context_pending = True
+        return params
+
+    def _resume(self, conn: AcpConnection, caps: dict, params: dict):
+        """The earlier session for this conversation, picked up again, or None.
+
+        ``session/resume`` restores it without replaying the transcript;
+        ``session/load`` replays it, and those updates are dropped because no
+        session id is set until it returns.
+        """
+        saved = resume.recall(self.spec.id, self.root, self._command_key(), self.cwd, context=self.context_key)
+        if not saved:
+            return None
+        session_caps = caps.get("sessionCapabilities")
+        if isinstance(session_caps, dict) and "resume" in session_caps:
+            method = "session/resume"
+        elif caps.get("loadSession"):
+            method = "session/load"
+        else:
+            return None
+        try:
+            result = conn.request(method, {**params, "sessionId": saved}, timeout=STARTUP_TIMEOUT) or {}
+        except AcpError as e:
+            if e.code == AUTH_REQUIRED:
+                raise self._explain(e)
+            logger.info(f"[ExternalAgent] {self.spec.id} could not resume its session, starting a new one: {e}")
+            resume.forget(self.spec.id, self.root)
+            return None
+        return saved, result
 
     def _apply_mode(self, conn: AcpConnection, modes) -> None:
         """Put the agent in a session mode that asks before acting.
@@ -375,6 +529,9 @@ class ExternalSession:
             self.ensure_started()
             self._turn = turn
             self.prompts += 1
+            if self._context_pending:
+                text = f"{self._context}\n\n---\n\n{text}"
+                self._context_pending = False
             pending = self._conn.begin("session/prompt", {
                 "sessionId": self._session_id,
                 "prompt": [{"type": "text", "text": text}],
@@ -426,11 +583,19 @@ class ExternalSession:
         if turn is not None and isinstance(update, dict):
             turn.update(update)
 
+    def _read_only_tools(self) -> List[str]:
+        if not self._grant:
+            return []
+        from agent.external.tools import reported_names
+
+        return reported_names()
+
     def _on_request(self, method: str, params: dict):
         if method != "session/request_permission":
             raise AcpError(f"method not supported: {method}", code=-32601)
         tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-        verdict = permission.decide(self.mode, tool_call, self.cwd, self._protected)
+        verdict = permission.decide(self.mode, tool_call, self.cwd, self._protected,
+                                    read_only_tools=self._read_only_tools())
         option = permission.pick_option(params.get("options"), verdict.allowed)
         title = tool_call.get("title") or tool_call.get("kind") or "action"
         if verdict.allowed and option is not None:
@@ -444,7 +609,26 @@ class ExternalSession:
             return {"outcome": {"outcome": "cancelled"}}
         return {"outcome": {"outcome": "selected", "optionId": option}}
 
+    # ---- what it leaves behind ------------------------------------------
+
+    def record(self, task: str, reply: str) -> None:
+        """Keep a finished turn for the memory write-back."""
+        with self._exchanges_lock:
+            self._exchanges += [{"role": "user", "content": task}, {"role": "assistant", "content": reply}]
+            del self._exchanges[:-_EXCHANGE_LIMIT]
+
+    def exchanges(self) -> List[dict]:
+        with self._exchanges_lock:
+            return list(self._exchanges)
+
     def close(self) -> None:
         conn, self._conn, self._session_id = self._conn, None, None
         if conn is not None:
             conn.close()
+
+    def retire(self) -> None:
+        """Stop for good: the process, and the tools it was served."""
+        self.close()
+        grant, self._grant = self._grant, None
+        if grant and self._tools is not None:
+            self._tools.revoke(grant[1])

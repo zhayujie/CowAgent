@@ -18,9 +18,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from common.log import logger
 
+from agent.external import resume
 from agent.external.acp import AcpError
 from agent.external.session import ExternalSession, Stopped, Turn
-from agent.external.spec import ExternalAgentSpec, registry_specs
+from agent.external.spec import ExternalAgentSpec, linked_model_env, registry_specs
 from agent.multiagent.transport import (
     MODE_CLEAR,
     MODE_SPEAK,
@@ -75,25 +76,44 @@ def protected_paths() -> List[str]:
     return paths
 
 
+def _config_value(env_name: str) -> Optional[str]:
+    """The config setting mirrored into ``env_name`` (see CONFIG_TO_ENV), if set."""
+    try:
+        from config import CONFIG_TO_ENV, conf
+
+        for config_key, name in CONFIG_TO_ENV.items():
+            if name == env_name:
+                value = conf().get(config_key)
+                return str(value) if value else None
+    except Exception:
+        pass
+    return None
+
+
 def child_env(spec: ExternalAgentSpec) -> Dict[str, str]:
     """The process environment minus CowAgent's own credentials.
 
     Keys from ``~/.cow/.env`` and variables holding a credential from the
     config are dropped; the agent signs in with its own account. ``env`` in
     the entry adds variables back on purpose; a value written as ``${NAME}``
-    is taken from ``~/.cow/.env`` or the environment, so a key handed over
-    this way never has to be written into the config.
+    is taken from ``~/.cow/.env``, the environment or the config setting
+    mirrored into it, so a key handed over this way is never copied.
     """
     from agent.tools.utils.credentials import _config_secrets, _dotenv_pairs
 
     dotenv = dict(_dotenv_pairs(os.path.expanduser("~/.cow/.env")))
     extra: Dict[str, str] = {}
-    for key, value in spec.env.items():
+    wanted = dict(spec.env)
+    if spec.preset:
+        wanted.update(linked_model_env(spec.preset, spec.env))
+    for key, value in wanted.items():
         ref = _ENV_REF_RE.match(value)
         if ref is None:
             extra[key] = value
             continue
         resolved = dotenv.get(ref.group(1), os.environ.get(ref.group(1)))
+        if resolved is None:
+            resolved = _config_value(ref.group(1))
         if resolved is None:
             logger.warning(f"[ExternalAgent] {spec.id}: env {key} refers to unset variable {ref.group(1)}")
         else:
@@ -145,7 +165,7 @@ def build_prompt(spec: ExternalAgentSpec, request: InvokeRequest, session: Exter
 
         return delegated_prompt(request.source_name or request.source_id, request.source_id, request.task)
     history = list(request.history or ())
-    if session.prompts:
+    if session.prompts or session.resumed:
         # It already saw everything up to its own last reply.
         last_own = max(
             (i for i, h in enumerate(history)
@@ -173,21 +193,35 @@ def build_prompt(spec: ExternalAgentSpec, request: InvokeRequest, session: Exter
 
 
 class _SessionPool:
-    def __init__(self, max_sessions: int = MAX_SESSIONS, idle_seconds: float = IDLE_SECONDS):
+    """``on_retire`` is called with each session stopped for good (cleared,
+    idle, evicted), but not with those still running at exit."""
+
+    def __init__(self, max_sessions: int = MAX_SESSIONS, idle_seconds: float = IDLE_SECONDS,
+                 on_retire: Optional[Callable[[ExternalSession], None]] = None):
         self.max_sessions = max_sessions
         self.idle_seconds = idle_seconds
+        self.on_retire = on_retire
         self._sessions: Dict[Tuple[str, str], ExternalSession] = {}
         self._lock = threading.Lock()
         self._reaper: Optional[threading.Thread] = None
         self._stop = threading.Event()
 
+    def _retire(self, sessions: List[ExternalSession]) -> None:
+        for session in sessions:
+            session.retire()
+            if self.on_retire is not None:
+                try:
+                    self.on_retire(session)
+                except Exception as e:
+                    logger.warning(f"[ExternalAgent] {session.spec.id}: after-session step failed: {e}")
+
     def acquire(self, spec: ExternalAgentSpec, root: str, mode: str, cwd: str,
-                factory: Callable[[], ExternalSession]) -> ExternalSession:
+                factory: Callable[[], ExternalSession], context: Optional[str] = None) -> ExternalSession:
         key = (spec.id, root or "")
         retired: List[ExternalSession] = []
         with self._lock:
             session = self._sessions.get(key)
-            if session is not None and not session.busy and not session.matches(spec, mode, cwd):
+            if session is not None and not session.busy and not session.matches(spec, mode, cwd, context):
                 retired.append(self._sessions.pop(key))
                 session = None
             if session is None:
@@ -199,22 +233,28 @@ class _SessionPool:
                 session = factory()
                 self._sessions[key] = session
             self._ensure_reaper()
-        for old in retired:
-            old.close()
+        self._retire(retired)
         return session
 
-    def discard(self, spec_id: str, root: str) -> None:
+    def discard(self, spec_id: str, root: str, forget: bool = True) -> None:
+        """End one conversation's session. ``forget`` also drops the engine
+        session it would resume, so the next turn starts afresh."""
         with self._lock:
             session = self._sessions.pop((spec_id, root or ""), None)
-        if session is not None:
-            session.close()
+        if forget:
+            resume.forget(spec_id, root or "")
+        self._retire([session] if session is not None else [])
 
     def discard_agent(self, spec_id: str) -> None:
         with self._lock:
             keys = [k for k in self._sessions if k[0] == spec_id]
             retired = [self._sessions.pop(k) for k in keys]
-        for session in retired:
-            session.close()
+        resume.forget(spec_id)
+        self._retire(retired)
+
+    def sessions(self) -> List[ExternalSession]:
+        with self._lock:
+            return list(self._sessions.values())
 
     def _ensure_reaper(self) -> None:
         if self._reaper is None or not self._reaper.is_alive():
@@ -231,8 +271,7 @@ class _SessionPool:
             stale = [k for k, s in self._sessions.items()
                      if not s.busy and now - s.last_used > self.idle_seconds]
             retired = [self._sessions.pop(k) for k in stale]
-        for session in retired:
-            session.close()
+        self._retire(retired)
 
     def close_all(self) -> None:
         self._stop.set()
@@ -240,11 +279,26 @@ class _SessionPool:
             retired = list(self._sessions.values())
             self._sessions.clear()
         for session in retired:
-            session.close()
+            session.retire()
 
     def __len__(self) -> int:
         with self._lock:
             return len(self._sessions)
+
+
+def _new_session(spec: ExternalAgentSpec, mode: str, cwd: str, root: str, context: str) -> ExternalSession:
+    from agent.external import assets, tools
+
+    return ExternalSession(spec, mode, cwd, child_env(spec), protected_paths(), root=root,
+                           context=context, tools=tools.bridge(), memory_root=assets.memory_root(spec))
+
+
+def _write_back(session: ExternalSession) -> None:
+    from agent.external import assets
+
+    root = assets.memory_root(session.spec)
+    if root:
+        assets.write_back(root, session.exchanges())
 
 
 class ExternalAgentTransport(PeerTransport):
@@ -257,7 +311,7 @@ class ExternalAgentTransport(PeerTransport):
     def __init__(self, loader: Callable[[], Dict[str, ExternalAgentSpec]] = registry_specs):
         super().__init__()
         self._loader = loader
-        self.pool = _SessionPool()
+        self.pool = _SessionPool(on_retire=_write_back)
         atexit.register(self.pool.close_all)
 
     def specs(self) -> Dict[str, ExternalAgentSpec]:
@@ -292,16 +346,27 @@ class ExternalAgentTransport(PeerTransport):
         mode = effective_mode(spec, request.permission_mode)
         try:
             cwd = default_cwd(spec, request)
+            logger.info(f"[ExternalAgent] -> {spec.id} on {spec.preset or os.path.basename(spec.command[0])} "
+                        f"({request.mode}, conversation={request.root_session_id}, mode={mode}, cwd={cwd})")
+            from agent.external import assets
+
+            # Read every turn, so an edited persona or a new memory reaches it
+            # on the next turn rather than whenever the session ends.
+            context = assets.session_context(spec)
             session = self.pool.acquire(
                 spec, request.root_session_id, mode, cwd,
-                factory=lambda: ExternalSession(spec, mode, cwd, child_env(spec), protected_paths()),
+                factory=lambda: _new_session(spec, mode, cwd, request.root_session_id, context),
+                context=context,
             )
         except Exception as e:
+            logger.warning(f"[ExternalAgent] <- {spec.id} could not start: {e}")
             return InvokeResult.failed(f"{spec.name} could not start: {e}", spec.id, spec.name)
 
         turn = Turn(speak=request.mode == MODE_SPEAK, on_event=on_event)
         timeout = spec.timeout_seconds or request.timeout_seconds or _DEFAULT_TIMEOUT
         try:
+            # Started first: whether it resumed decides what the prompt repeats.
+            session.ensure_started()
             stop_reason = session.run(build_prompt(spec, request, session), turn, timeout, request.cancel)
         except Stopped as s:
             turn.finish(failed=True)
@@ -310,7 +375,7 @@ class ExternalAgentTransport(PeerTransport):
         except (AcpError, TimeoutError, OSError) as e:
             turn.finish(failed=True)
             if not session.alive:
-                self.pool.discard(spec.id, request.root_session_id)
+                self.pool.discard(spec.id, request.root_session_id, forget=False)
             return self._failed(spec, turn, f"{spec.name} failed: {e}", started)
         turn.finish()
 
@@ -321,11 +386,17 @@ class ExternalAgentTransport(PeerTransport):
             content += "\n\nNot allowed by the permission mode:\n" + "\n".join(
                 f"- {d}" for d in turn.denied[:5]
             )
+        session.record(request.task, content)
+        duration = time.monotonic() - started
+        logger.info(f"[ExternalAgent] <- {spec.id} done in {duration:.1f}s "
+                    f"(stop={stop_reason}, {len(content)} chars)")
         return InvokeResult(status="done", content=content, agent_id=spec.id, agent_name=spec.name,
-                            duration_seconds=time.monotonic() - started)
+                            duration_seconds=duration, messages=turn.messages(content))
 
     @staticmethod
     def _failed(spec: ExternalAgentSpec, turn: Turn, error: str, started: float) -> InvokeResult:
+        logger.warning(f"[ExternalAgent] <- {spec.id} failed in {time.monotonic() - started:.1f}s: "
+                       f"{error.splitlines()[0] if error else ''}")
         partial = turn.content()
         if partial:
             error += f"\n\nPartial output:\n{partial[-_HISTORY_CHARS // 4:]}"

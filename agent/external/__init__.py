@@ -100,6 +100,20 @@ def end_session(agent_id: str, session_id: str) -> None:
         transport.pool.discard(agent_id, session_id)
 
 
+def flush_daily() -> None:
+    """The nightly memory pass for every Agent on an external engine."""
+    from agent.external import assets
+    from agent.external.spec import registry_specs
+
+    specs = registry_specs()
+    if not specs:
+        return
+    with _lock:
+        transport = _transport
+    sessions = transport.pool.sessions() if transport is not None else []
+    assets.daily(sessions, [assets.memory_root(spec) for spec in specs.values()])
+
+
 def reset(agent_id: str) -> None:
     """Stop every running session of ``agent_id``, e.g. after its engine changed."""
     with _lock:

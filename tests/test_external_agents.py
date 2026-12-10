@@ -226,9 +226,61 @@ def test_child_env_drops_own_credentials(tmp_path, monkeypatch):
     assert env["LITERAL"] == "a${MY_TOOL_KEY}"
 
 
+def test_child_env_resolves_reference_from_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_API_KEY", raising=False)
+    monkeypatch.setattr("config.conf", lambda: {"claude_api_key": "sk-ant-from-config"})
+    env = child_env(parse_spec({"id": "a", "command": "y", "env": {"ANTHROPIC_API_KEY": "${CLAUDE_API_KEY}"}}))
+    assert env["ANTHROPIC_API_KEY"] == "sk-ant-from-config"
+
+
+def test_config_env_links_keys_and_skips_default_addresses(monkeypatch):
+    from agent.external.spec import config_env, preset_catalog
+
+    monkeypatch.setattr("config.conf", lambda: {
+        "claude_api_key": "sk-ant-secret-1234",
+        "claude_api_base": "https://proxy.example.com/v1",
+        "open_ai_api_key": "sk-openai-secret-1234",
+        "open_ai_api_base": "https://api.openai.com/v1",
+        "gemini_api_base": "https://gem.example.com/v1beta/",
+    })
+    assert config_env("claude-code") == {
+        "ANTHROPIC_API_KEY": "${CLAUDE_API_KEY}", "ANTHROPIC_BASE_URL": "https://proxy.example.com"}
+    assert config_env("codex") == {"OPENAI_API_KEY": "${OPENAI_API_KEY}"}
+    assert config_env("gemini") == {"GOOGLE_GEMINI_BASE_URL": "https://gem.example.com"}
+    assert config_env("opencode") == {}
+    # A custom OpenAI address is linked for other presets, but not for Codex:
+    # third-party proxies rarely serve its models and surface as a confusing
+    # "selected model" error. The key alone still goes through.
+    monkeypatch.setattr("config.conf", lambda: {
+        "open_ai_api_key": "sk-openai-secret-1234",
+        "open_ai_api_base": "https://llm.azopenai.com/v1",
+    })
+    assert config_env("codex") == {"OPENAI_API_KEY": "${OPENAI_API_KEY}"}
+    assert "sk-" not in json.dumps(preset_catalog())
+
+
+def test_child_env_adds_model_for_a_linked_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    monkeypatch.setattr("config.conf", lambda: {"claude_api_key": "sk-ant-from-config",
+                                                "model": "claude-sonnet-5-5"})
+    linked = {"ANTHROPIC_API_KEY": "${CLAUDE_API_KEY}"}
+    raw = {"id": "a", "preset": "claude-code", "command": "y"}
+    # Saved before the model was linked: it would fall back to the program's
+    # own settings, which CowAgent's key may not serve.
+    assert child_env(parse_spec({**raw, "env": linked}))["ANTHROPIC_MODEL"] == "claude-sonnet-5-5"
+    picked = child_env(parse_spec({**raw, "env": {**linked, "ANTHROPIC_MODEL": "claude-opus-5"}}))
+    assert picked["ANTHROPIC_MODEL"] == "claude-opus-5"
+    own_key = child_env(parse_spec({**raw, "env": {"ANTHROPIC_API_KEY": "sk-own-key-0000"}}))
+    assert "ANTHROPIC_MODEL" not in own_key
+
+
 class _FakeSession:
-    def __init__(self, prompts):
+    def __init__(self, prompts, resumed=False):
         self.prompts = prompts
+        self.resumed = resumed
 
 
 def test_speak_prompt_sends_only_what_it_has_not_seen():
@@ -244,6 +296,7 @@ def test_speak_prompt_sends_only_what_it_has_not_seen():
     assert "old question" in first and "fix it" in first
     later = build_prompt(spec, request, _FakeSession(1))
     assert "old question" not in later and "host replied" in later
+    assert build_prompt(spec, request, _FakeSession(0, resumed=True)) == later
     delegated = build_prompt(spec, _request("claude", task="do X"), _FakeSession(0))
     assert "Delegated by Agent 'Host'" in delegated and "do X" in delegated
 
@@ -548,11 +601,24 @@ def test_admin_creates_and_edits_an_agent_on_an_engine(admin):
     )
     assert created["engine"]["preset"] == "claude-code"
     assert created["engine"]["env"]["ANTHROPIC_API_KEY"] != "sk-ant-1234567890"
+    # CowAgent's skills are picked for it one by one, starting from none.
+    assert created["skills"] == []
     saved = {a["id"]: a for a in team.read({"agent_workspace": str(root)})["agents"]}
     assert saved["claude"]["engine"]["env"]["ANTHROPIC_API_KEY"] == "sk-ant-1234567890"
-    # The engine brings its own prompt and knowledge: the workspace starts empty.
+    # Only a persona carrying its name and the user profile: the engine has
+    # its own tools, and its memory is the shared one.
     workspace = root / "agents" / "claude"
-    assert workspace.is_dir() and not any(workspace.iterdir())
+    assert {p.name for p in workspace.iterdir()} <= {"AGENT.md", "USER.md"}
+    assert "Claude" in (workspace / "AGENT.md").read_text(encoding="utf-8")
+    # A core file it lacks opens on its template, unsaved; CowAgent's own
+    # workspace rules are not offered to an engine.
+    (workspace / "AGENT.md").unlink()
+    persona = service.read_core_file("claude", "AGENT.md")
+    assert not persona["exists"] and "Claude" in persona["content"]
+    assert not (workspace / "AGENT.md").exists()
+    assert service.read_core_file("claude", "RULE.md")["content"] == ""
+    service.write_core_file("claude", "AGENT.md", persona["content"], persona["revision"])
+    assert (workspace / "AGENT.md").read_text(encoding="utf-8") == persona["content"]
 
     shown = next(a for a in service.snapshot()["agents"] if a["id"] == "claude")["engine"]
     service.update_agent("claude", engine={**shown, "cwd": "~/code"})
@@ -644,14 +710,33 @@ def test_check_runs_a_prompt_and_reports_sign_in(monkeypatch):
 def test_tool_steps_are_named_by_what_they_do():
     from agent.external.session import _step_name
 
-    assert _step_name({"kind": "execute", "title": "`python3 -m pytest tests -q`"}) == "bash · python3 -m pytest tests -q"
-    assert _step_name({"kind": "read", "title": "Read /repo/agent/tools/memory/memory_search.py"}) == "read · memory_search.py"
-    assert _step_name({"kind": "edit", "title": "Edit /repo/a.py"}) == "edit · a.py"
-    assert _step_name({"kind": "execute"}) == "bash"
-    assert _step_name({"kind": "think", "title": "think"}) == "think"
+    # The input (command, file) is in the step's details, not its name.
+    assert _step_name({"kind": "execute", "title": "`python3 -m pytest tests -q`"}) == "bash"
+    assert _step_name({"kind": "read", "title": "Read /repo/a.py"}) == "read"
+    assert _step_name({"kind": "edit", "title": "Edit /repo/a.py"}) == "edit"
+    assert _step_name({"kind": "fetch", "title": "https://example.com"}) == "web_fetch"
+    # A step of no particular kind takes the tool's own name, if it gives one.
+    assert _step_name({"kind": "other", "title": "mcp__cowagent__memory_search"}) == "mcp__cowagent__memory_search"
+    assert _step_name({"kind": "other", "title": "Ask the user a question"}) == "tool"
     assert _step_name({}) == "tool"
-    long = _step_name({"kind": "execute", "title": "x" * 100})
-    assert len(long) == len("bash · ") + 60 and long.endswith("…")
+
+
+def test_tool_step_is_shown_once_its_input_arrives():
+    from agent.external.session import Turn
+
+    events = []
+    turn = Turn(speak=True, on_event=events.append)
+    turn.update({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute",
+                 "title": "Terminal", "rawInput": {}, "status": "pending"})
+    assert events == []
+    turn.update({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "ls -la",
+                 "rawInput": {"command": "ls -la"}})
+    turn.update({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+                 "rawOutput": "a\nb"})
+    start, end = (e["data"] for e in events)
+    assert start["chunk_type"] == "tool_start" and start["tool"] == "bash"
+    assert start["arguments"]["command"] == "ls -la"
+    assert end["chunk_type"] == "tool_end" and end["result"] == "a\nb"
 
 
 def test_check_does_not_take_an_api_error_reply_as_ready():
@@ -688,3 +773,48 @@ def test_idle_sessions_are_reaped(fake):
     assert transport.invoke(_request("fake")).ok
     transport.pool.reap(now=time.monotonic() + 10 ** 6)
     assert len(transport.pool) == 0
+
+
+def test_peer_chunks_relay_as_local_run_events():
+    from bridge.agent_bridge import _chunk_as_agent_event
+
+    assert _chunk_as_agent_event({"chunk_type": "content", "delta": "hi", "segment_id": 0}) == {
+        "type": "message_update", "data": {"delta": "hi"}}
+    assert _chunk_as_agent_event({"chunk_type": "reasoning", "delta": "hm"})["type"] == "reasoning_update"
+    assert _chunk_as_agent_event({"chunk_type": "tool_start", "tool": "bash", "tool_id": "t1",
+                                  "arguments": {"command": "ls"}}) == {
+        "type": "tool_execution_start",
+        "data": {"tool_call_id": "t1", "tool_name": "bash", "arguments": {"command": "ls"}}}
+    end = _chunk_as_agent_event({"chunk_type": "tool_end", "tool": "bash", "tool_id": "t1",
+                                 "status": "success", "result": "a\nb", "elapsed": "0.25s"})
+    assert end["type"] == "tool_execution_end"
+    assert end["data"]["execution_time"] == 0.25 and end["data"]["result"] == "a\nb"
+    assert _chunk_as_agent_event({"chunk_type": "content", "delta": ""}) is None
+    assert _chunk_as_agent_event({"chunk_type": "speaker"}) is None
+
+
+def test_turn_with_tools_is_recorded_like_a_local_run():
+    from agent.external.session import Turn
+
+    turn = Turn(speak=True)
+    turn.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Let me look."}})
+    turn.update({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "ls",
+                 "rawInput": {"command": "ls"}, "status": "in_progress"})
+    turn.update({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+                 "rawOutput": "a.py"})
+    turn.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Found a.py."}})
+    turn.finish()
+    reply = turn.content() + "\n\nNot allowed by the permission mode:\n- rm: refused"
+    first, results, closing = turn.messages(reply)
+    assert first["role"] == "assistant"
+    assert [b["type"] for b in first["content"]] == ["text", "tool_use"]
+    assert first["content"][1] == {"type": "tool_use", "id": "t1", "name": "bash",
+                                   "input": {"title": "ls", "command": "ls"}}
+    assert results == {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "a.py", "is_error": False}]}
+    assert closing["content"][0]["text"].startswith("Found a.py.")
+    assert "rm: refused" in closing["content"][0]["text"]
+
+    plain = Turn(speak=True)
+    plain.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hi"}})
+    assert plain.messages("Hi") == []
