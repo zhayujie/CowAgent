@@ -7,12 +7,14 @@ import {
   faCircleStop,
   faCircleXmark,
   faClock,
+  faCodeCompare,
   faCommentDots,
   faHand,
   faHandPointer,
   faHourglassHalf,
   faLayerGroup,
   faListCheck,
+  faRotate,
   faShieldHalved,
   faSitemap,
 } from '@fortawesome/free-solid-svg-icons';
@@ -89,6 +91,11 @@ const laneQuery = (lane: (typeof LANES)[number]) =>
     ? {status: lane.statuses.join(','), limit: FINISHED_LIMIT, finishedAfter: Math.floor(Date.now() / 1000 - lane.days * DAY_S)}
     : {status: lane.statuses.join(','), limit: ACTIVE_LIMIT};
 
+/** A sync conflict belongs to no task, yet waits on the user like one. */
+type BoardItem = BoardTask | {conflict: TaskApproval};
+
+const isConflictItem = (x: BoardItem): x is {conflict: TaskApproval} => 'conflict' in x;
+
 interface Lane {
   key: string;
   title: string;
@@ -96,7 +103,7 @@ interface Lane {
   icon: IconDefinition;
   statuses: BoardStatus[];
   total: number;
-  data: BoardTask[];
+  data: BoardItem[];
 }
 
 /** Background tasks in one column of sections, the ones that need the user first. */
@@ -274,6 +281,7 @@ export function TaskBoard({active}: {active: boolean}) {
     approvals.forEach(a => map.set(a.task_id, [...(map.get(a.task_id) ?? []), a]));
     return map;
   }, [approvals]);
+  const conflicts = useMemo(() => approvals.filter(a => a.kind === 'asset_conflict' && !a.task_id), [approvals]);
 
   const lanes = useMemo((): Lane[] => {
     const now = Date.now() / 1000;
@@ -287,17 +295,18 @@ export function TaskBoard({active}: {active: boolean}) {
         const since = now - lane.days * DAY_S;
         items = items.filter(x => (x.finished_at || x.updated_at) >= since);
       }
+      const extra = lane.key === 'waiting' ? conflicts.map(conflict => ({conflict})) : [];
       return {
         key: lane.key,
         icon: lane.icon,
         title: tr(lane.label),
         empty: lane.empty,
         statuses: lane.statuses,
-        total: Math.max(totals[lane.key] ?? 0, items.length),
-        data: lane.days && !own ? items.slice(0, FINISHED_PREVIEW) : items,
+        total: Math.max(totals[lane.key] ?? 0, items.length) + extra.length,
+        data: [...extra, ...(lane.days && !own ? items.slice(0, FINISHED_PREVIEW) : items)],
       };
     });
-  }, [tasks, totals, pages, shown]);
+  }, [tasks, totals, pages, shown, conflicts]);
 
   const picked = lanes.find(l => l.key === shown);
   const sections = picked ? [picked].filter(l => l.data.length > 0) : lanes.filter(l => l.data.length > 0);
@@ -317,7 +326,7 @@ export function TaskBoard({active}: {active: boolean}) {
       <SectionList
         key={shown}
         sections={sections}
-        keyExtractor={x => String(x.id)}
+        keyExtractor={x => (isConflictItem(x) ? `conflict-${x.conflict.id}` : String(x.id))}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={[styles.list, {paddingBottom: insets.bottom + 24}]}
         renderSectionHeader={({section}) =>
@@ -330,6 +339,14 @@ export function TaskBoard({active}: {active: boolean}) {
           )
         }
         renderItem={({item, section}) => {
+          if (isConflictItem(item)) {
+            return (
+              <ConflictCard
+                approval={item.conflict}
+                onPress={() => navigation.navigate('AssetsConflict', {approvalId: item.conflict.id})}
+              />
+            );
+          }
           const owner = showOwner ? agents.find(a => a.id === item.agent_id) ?? agents.find(a => a.id === defaultId) : undefined;
           return (
             <BoardCard
@@ -466,6 +483,34 @@ export function BoardCard({
           </View>
         )}
         {running ? <Elapsed task={task} style={[styles.cardWhen, styles.cardWhenLive]} /> : <Text style={styles.cardWhen}>{when}</Text>}
+      </View>
+    </Pressable>
+  );
+}
+
+function ConflictCard({approval, onPress}: {approval: TaskApproval; onPress: () => void}) {
+  const t = useTheme();
+  const styles = useStyles();
+  const summary = (approval.summary || '').replace(/`/g, '');
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({pressed}) => [styles.card, pressed && styles.cardPressed]}>
+      <Text style={styles.cardTitle} numberOfLines={2}>
+        {String(approval.payload?.path || approval.label || '')}
+      </Text>
+      <View style={[styles.callout, styles.calloutWait]}>
+        <View style={styles.calloutIcon}>
+          <Icon icon={faCodeCompare} size={12} color={t.warn} />
+        </View>
+        <Text style={[styles.calloutText, {color: t.warn}]} numberOfLines={2}>
+          {tr('assets_conflict_title') + (summary ? ` · ${summary}` : '')}
+        </Text>
+      </View>
+      <View style={styles.cardFoot}>
+        <View style={styles.footItem}>
+          <Icon icon={faRotate} size={11} color={t.t4} />
+          <Text style={styles.footText}>{tr('sync_title')}</Text>
+        </View>
+        <Text style={styles.cardWhen}>{relTime(approval.created_at)}</Text>
       </View>
     </Pressable>
   );
