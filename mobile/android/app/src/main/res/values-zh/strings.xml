@@ -1,6 +1,20 @@
 <resources>
     <string name="reminder_channel">定时提醒</string>
     <string name="reply_channel">回复完成</string>
+    <string name="control_service_label">CowAgent 操作其他应用</string>
+    <string name="control_service_description">开启后，当你让 CowAgent 在某个应用里帮你操作时，它可以读取这个应用的屏幕内容，并代你点击、输入和滚动。每次开始前都会先征得你同意，屏幕顶部全程显示它正在做什么，你点“接管”就会立即停止。它不会读取或输入密码。</string>
+    <string name="control_running">CowAgent 正在操作「%1$s」</string>
+    <string name="control_step_start">已打开，准备开始</string>
+    <string name="control_step_read">正在查看屏幕</string>
+    <string name="control_step_tap">第 %1$d 步：点击「%2$s」</string>
+    <string name="control_step_type">第 %1$d 步：输入文字</string>
+    <string name="control_step_scroll">第 %1$d 步：滚动</string>
+    <string name="control_step_back">第 %1$d 步：返回</string>
+    <string name="control_take_over">接管</string>
+    <string name="control_taken_over">已停止，交还给你</string>
+    <string name="control_done">操作完成</string>
+    <string name="control_done_title">CowAgent 已完成</string>
+    <string name="control_back">回到对话</string>
     <string name="health_rationale_title">健康数据的使用说明</string>
     <string name="health_rationale_body">只有当你向 Agent 询问步数、睡眠、心率、血氧或运动记录时，App 才会读取你所问日期内的这些数据，并交给你所配置的 AI 模型来回答你。App 只读取，不会向健康数据共享写入任何内容，也不会在对话之外另存副本。你可以随时在这里关闭访问权限。</string>
 </resources>

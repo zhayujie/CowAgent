@@ -143,6 +143,8 @@ _ACTION_TOOLS: Dict[str, Tuple[str, frozenset]] = {
     "browser": ("action", frozenset({"click", "fill", "select", "press", "evaluate", "upload"})),
     "scheduler": ("action", frozenset({"create", "delete", "enable", "disable"})),
     "phone_calendar": ("action", frozenset({"create"})),
+    # Reading another app's screen does not change it; touching it does.
+    "phone_ui": ("action", frozenset({"start", "tap", "type", "scroll", "back"})),
     "env_config": ("action", frozenset({"set", "delete"})),
 }
 

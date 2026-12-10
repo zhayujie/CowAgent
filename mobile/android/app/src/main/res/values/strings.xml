@@ -3,5 +3,19 @@
     <string name="reminder_channel">Reminders</string>
     <string name="reply_channel">Replies</string>
     <string name="health_rationale_title">How health data is used</string>
+    <string name="control_service_label">CowAgent app control</string>
+    <string name="control_service_description">When you ask CowAgent to work in an app, it can read that app\'s screen and tap, type and scroll for you. It asks you first every time, shows what it is doing at the top of the screen, and stops as soon as you tap Take over. It never reads or types passwords.</string>
+    <string name="control_running">CowAgent is working in %1$s</string>
+    <string name="control_step_start">Opened, getting started</string>
+    <string name="control_step_read">Reading the screen</string>
+    <string name="control_step_tap">Step %1$d: tap \"%2$s\"</string>
+    <string name="control_step_type">Step %1$d: type text</string>
+    <string name="control_step_scroll">Step %1$d: scroll</string>
+    <string name="control_step_back">Step %1$d: go back</string>
+    <string name="control_take_over">Take over</string>
+    <string name="control_taken_over">Stopped. It\'s yours</string>
+    <string name="control_done">Done</string>
+    <string name="control_done_title">CowAgent is done</string>
+    <string name="control_back">Back to chat</string>
     <string name="health_rationale_body">Only when you ask the agent about your steps, sleep, heart rate, blood oxygen or workouts does the app read that data, for the days asked about, and pass it to the AI model you have set up to answer you. It is read-only: nothing is written to Health Connect, and the app keeps no copy of it outside that conversation. You can turn access off here at any time.</string>
 </resources>

@@ -44,6 +44,7 @@ const ACTION_LABEL: Record<string, MessageKey> = {
   calendar_create: 'phone_ask_calendar_create',
   contacts: 'phone_ask_contacts',
   health: 'phone_ask_health',
+  ui: 'phone_ask_ui',
 };
 
 /** Runs the phone tools for the agent and asks the user what they need asked. */
@@ -106,9 +107,11 @@ export function PhoneHost() {
               <ActionButton label={tr('phone_deny')} onPress={() => shown.settle('deny')} style={styles.flex} />
               <ActionButton label={tr('phone_allow')} tone="primary" onPress={() => shown.settle('once')} style={styles.flex} />
             </View>
-            <Pressable accessibilityRole="button" onPress={() => shown.settle('always')} style={styles.always} hitSlop={8}>
-              <Text style={styles.alwaysText}>{tr('phone_always')}</Text>
-            </Pressable>
+            {!shown.everyTime && (
+              <Pressable accessibilityRole="button" onPress={() => shown.settle('always')} style={styles.always} hitSlop={8}>
+                <Text style={styles.alwaysText}>{tr('phone_always')}</Text>
+              </Pressable>
+            )}
           </View>
         ) : settings ? (
           <View style={styles.body}>

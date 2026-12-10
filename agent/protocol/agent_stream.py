@@ -1694,6 +1694,14 @@ class AgentStreamExecutor:
                 "cancelled": cancelled,
                 "output_truncated": self.output_truncated,
             })
+            for tool in (self.tools or {}).values():
+                run_end = getattr(tool, "run_end", None)
+                if run_end is None:
+                    continue
+                try:
+                    run_end(final_response or "", cancelled)
+                except Exception as e:
+                    logger.warning(f"[Agent] {getattr(tool, 'name', tool)} run_end failed: {e}")
             from agent import plugin
             plugin.turn_end(agent=self.agent, final_response=final_response, cancelled=cancelled)
 
