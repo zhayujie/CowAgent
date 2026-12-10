@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from agent import team
 from agent.registry import AgentRegistry
@@ -174,6 +175,96 @@ def test_restore_merges_without_deleting_unrelated_files(tmp_path):
     restore_backup_archive(archive, tmp_path / "target-data", target_workspace)
     assert (target_workspace / "MEMORY.md").read_text(encoding="utf-8") == "new\n"
     assert (target_workspace / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+
+
+@pytest.mark.parametrize("installed,multi_agent", [(False, False), (True, False), (True, True)])
+def test_restore_command_preserves_files_at_explicit_destination(tmp_path, monkeypatch, installed, multi_agent):
+    data = tmp_path / "data"
+    active = tmp_path / "active"
+    if installed:
+        _write_json(data / "config.json", {"agent_workspace": str(active), "marker": "active"})
+        active.mkdir()
+        (active / "MEMORY.md").write_bytes(b"active memory")
+    monkeypatch.setenv("COW_DATA_DIR", str(data))
+    monkeypatch.setattr("cli.commands.process._read_pid", lambda: None)
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    settings = {"agent_workspace": str(source), "marker": "incoming"}
+    files = [Path("MEMORY.md")]
+    if multi_agent:
+        settings["agents"] = [{"id": "main"}, {"id": "research"}]
+        files.append(Path("agents/research/MEMORY.md"))
+    _write_json(tmp_path / "source-data/config.json", settings)
+    for rel in files:
+        (source / rel).parent.mkdir(parents=True, exist_ok=True)
+        (source / rel).write_bytes(b"incoming")
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        (target / rel).write_text(f"previous {rel.as_posix()}", encoding="utf-8")
+    (target / "unrelated.txt").write_bytes(b"keep")
+    if multi_agent:
+        old_roster = b'{"agents": [{"id": "previous"}]}'
+        (target / "agents/team.json").write_bytes(old_roster)
+    archive = target / "incoming.zip"
+    create_backup_archive(archive, tmp_path / "source-data", source)
+
+    result = CliRunner().invoke(backup.restore_command, [str(archive), "--workspace", str(target), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert all((target / rel).read_bytes() == b"incoming" for rel in files)
+    rollbacks = {}
+    for path in target.glob("cow-pre-restore-*.zip"):
+        with zipfile.ZipFile(path) as bundle:
+            root = Path(json.loads(bundle.read("manifest.json"))["workspace_source"])
+            rollbacks[root] = path
+    assert target in rollbacks
+    if installed:
+        with zipfile.ZipFile(rollbacks[active]) as bundle:
+            assert bundle.read("workspace/MEMORY.md") == b"active memory"
+            assert json.loads(bundle.read("data/config.json"))["marker"] == "active"
+
+    for rel in files:
+        root = (target / rel).parent
+        assert str(rollbacks[root]) in result.output
+        with zipfile.ZipFile(rollbacks[root]) as bundle:
+            assert bundle.read("workspace/MEMORY.md") == f"previous {rel.as_posix()}".encode("utf-8")
+            expected = {"workspace/MEMORY.md", "manifest.json"}
+            if multi_agent and root == target:
+                expected.add("workspace/agents/team.json")
+            assert set(bundle.namelist()) == expected
+        restore_backup_archive(rollbacks[root], data, root)
+    for rel in files:
+        assert (target / rel).read_text(encoding="utf-8") == f"previous {rel.as_posix()}"
+    if multi_agent:
+        assert (target / "agents/team.json").read_bytes() == old_roster
+    assert json.loads((data / "config.json").read_text(encoding="utf-8"))["marker"] == "incoming"
+
+
+def test_later_target_rollback_failure_precedes_all_workspace_writes(tmp_path, monkeypatch):
+    source, target = tmp_path / "source", tmp_path / "target"
+    settings = {"agent_workspace": str(source), "agents": [{"id": "main"}, {"id": "research"}]}
+    _write_json(tmp_path / "source-data/config.json", settings)
+    pages = [Path("MEMORY.md"), Path("agents/research/MEMORY.md")]
+    for root, data in [(source, b"incoming"), (target, b"original")]:
+        for page in pages:
+            (root / page).parent.mkdir(parents=True, exist_ok=True)
+            (root / page).write_bytes(data)
+    archive = tmp_path / "incoming.zip"
+    create_backup_archive(archive, tmp_path / "source-data", source)
+    monkeypatch.setenv("COW_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr("cli.commands.process._read_pid", lambda: None)
+    write = zipfile.ZipFile.write
+
+    def fail_on_second_workspace(bundle, filename, *args, **kwargs):
+        if Path(filename) == target / pages[1]:
+            raise OSError("could not archive the second workspace")
+        return write(bundle, filename, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", fail_on_second_workspace)
+    result = CliRunner().invoke(backup.restore_command, [str(archive), "--workspace", str(target), "--yes"])
+    assert isinstance(result.exception, OSError)
+    assert str(result.exception) == "could not archive the second workspace"
+    assert all((target / page).read_bytes() == b"original" for page in pages)
+    assert not (tmp_path / "data/config.json").exists()
 
 
 def test_restore_rejects_path_traversal(tmp_path):
