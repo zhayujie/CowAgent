@@ -4,6 +4,7 @@ import {create} from 'zustand';
 import {tr, trf} from '../i18n';
 import {cancelRecording, startRecording, stopRecording} from '../media/recorder';
 import type {Recording} from '../media/types';
+import {useSpeechStore} from '../store/speechStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {formatClock} from '../utils/format';
@@ -40,6 +41,7 @@ function begin(onRecorded: (rec: Recording) => void) {
   }
   holding = true;
   armed = false;
+  useSpeechStore.getState().stop();
   useVoiceStore.setState({...IDLE, phase: 'recording'});
   starting = startRecording((elapsed, level) => {
     // Without metering, keep the bars breathing so the overlay never looks frozen.

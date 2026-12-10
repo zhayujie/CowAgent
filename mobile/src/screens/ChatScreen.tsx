@@ -1,5 +1,12 @@
 import {faComments} from '@fortawesome/free-regular-svg-icons';
-import {faArrowDown, faChevronDown, faInbox, faPlus} from '@fortawesome/free-solid-svg-icons';
+import {
+  faArrowDown,
+  faChevronDown,
+  faInbox,
+  faPlus,
+  faVolumeHigh,
+  faVolumeXmark,
+} from '@fortawesome/free-solid-svg-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -76,6 +83,7 @@ import {useProjectStore} from '../store/projectStore';
 import {useSessionSettingsStore} from '../store/sessionSettingsStore';
 import {useServerStore} from '../store/serverStore';
 import {useSessionStore} from '../store/sessionStore';
+import {useSpeechStore} from '../store/speechStore';
 import {useTaskInboxStore} from '../store/taskInboxStore';
 import {takeIncomingShare, useIncomingShare} from '../share/incoming';
 import {CHAT_WIDTH, PaneWidthProvider, usePaneWidth, useSidebarLayout} from '../theme/layout';
@@ -219,6 +227,9 @@ export function ChatScreen({route, navigation}: Props) {
       chat.loadHistory(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
     }
   }, [sessionId, isNew]);
+
+  // A reply read aloud belongs to its chat; it stops when the chat changes or closes.
+  useEffect(() => () => useSpeechStore.getState().stop(), [sessionId]);
 
   // Whatever failed to load while the device was out of reach loads once it answers again.
   const recovered = useLinkStore(s => s.recovered);
@@ -1057,6 +1068,7 @@ export function ChatScreen({route, navigation}: Props) {
     ({item, index}: {item: ChatMessage; index: number}) => (
       <MessageItem
         message={item}
+        sessionId={sessionId}
         labelled={shared}
         newest={index === 0}
         onOpenContext={openContext}
@@ -1064,7 +1076,7 @@ export function ChatScreen({route, navigation}: Props) {
         onEdit={editMessage}
       />
     ),
-    [shared, openContext, retryMessage, editMessage],
+    [sessionId, shared, openContext, retryMessage, editMessage],
   );
   const empty = messages.length === 0;
   emptyRef.current = empty;
@@ -1114,6 +1126,7 @@ export function ChatScreen({route, navigation}: Props) {
           </Pressable>
           <View style={styles.topRight}>
             <InboxBell onPress={() => navigation.navigate('Inbox')} />
+            <AutoSpeakToggle />
             {!empty && (
               <IconButton icon={faPlus} label={tr('session_new')} onPress={startNewChat} size={18} />
             )}
@@ -1497,6 +1510,24 @@ function InboxBell({onPress}: {onPress: () => void}) {
         </View>
       )}
     </IconButton>
+  );
+}
+
+/** Turns reading each new reply aloud on and off; lit while on. */
+function AutoSpeakToggle() {
+  const t = useTheme();
+  const on = useSpeechStore(s => s.autoSpeak);
+  return (
+    <IconButton
+      icon={on ? faVolumeHigh : faVolumeXmark}
+      label={tr('chat_auto_speak')}
+      color={on ? t.accent : t.t2}
+      size={16}
+      onPress={() => {
+        useSpeechStore.getState().setAutoSpeak(!on);
+        showToast(tr(on ? 'chat_auto_speak_off' : 'chat_auto_speak_on'));
+      }}
+    />
   );
 }
 

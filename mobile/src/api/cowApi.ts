@@ -245,6 +245,25 @@ export async function transcribeVoice(file: PickedFile, agentId?: string) {
   );
 }
 
+/**
+ * Reads a text aloud with the server's speech model. With the reply's seq the
+ * server also stores the audio on it, so history plays it without asking again.
+ */
+export async function synthesizeSpeech(
+  text: string,
+  opts: {sessionId?: string; messageSeq?: number; agentId?: string} = {},
+) {
+  return http.request<{status: string; audio_url: string}>('/api/voice/tts', {
+    body: {
+      text,
+      session_id: opts.sessionId,
+      message_seq: opts.messageSeq,
+      agent_id: opts.agentId,
+    },
+    timeoutMs: 120_000,
+  });
+}
+
 export async function optimizePrompt(input: string, context: {role: string; content: string}[]) {
   return http.request<{optimized: string}>('/api/prompt/optimize', {
     body: {input, context_messages: context},
