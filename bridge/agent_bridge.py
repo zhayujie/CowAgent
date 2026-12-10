@@ -1511,6 +1511,8 @@ class AgentBridge:
         fails the turn rather than silently writing into the workspace.
         """
         from channel.channel_instances import resolve_project_dir
+        # The namespace is part of the conversation identity, so guests and
+        # delegated turns resolve the same default without trusting message text.
         project_dir = resolve_project_dir(session_id, agent_id)
         if getattr(agent, "apply_project_dir", None):
             agent.apply_project_dir(project_dir)

@@ -266,8 +266,7 @@ class AgentDelegateTool(BaseTool):
         "Delegate a task to a teammate in this team conversation and wait for "
         "its result. The teammates you can delegate to, and their IDs, are the "
         "ones listed in the team conversation section of your context. The "
-        "local teammate works in the conversation's project directory when "
-        "one is set. The teammate returns a result to you."
+        "teammate returns a result to you."
     )
     params = {
         "type": "object",
@@ -308,6 +307,22 @@ class AgentDelegateTool(BaseTool):
     ) -> str:
         digest = hashlib.sha256(root_session_id.encode("utf-8")).hexdigest()[:16]
         return f"delegate_{source_agent_id}_{target_agent_id}_{digest}"
+
+    @staticmethod
+    def _project_origin(context_values: dict, source) -> tuple | None:
+        """Session id and owner id whose project the teammate works in.
+
+        Peers can supply a root session id for grouping, so project lookup
+        uses this separate origin, set only on the first local hop and then
+        carried across nested hand-offs.
+        """
+        origin = context_values.get("delegated_project_origin")
+        if origin:
+            return tuple(origin)
+        session_id = context_values.get("session_id")
+        if session_id and not context_values.get("is_delegated_task"):
+            return (session_id, context_values.get("agent_id") or source.id)
+        return None
 
     def _inherited_permission_mode(self, source_agent_id: str) -> str | None:
         """The delegating Agent's permission mode, or None to leave the target's.
@@ -563,13 +578,7 @@ class AgentDelegateTool(BaseTool):
         delegated_context["delegation_depth"] = depth
         delegated_context["delegation_trace"] = [*trace, target.id]
         delegated_context["delegation_root_session"] = root_session_id
-        # Carry the local conversation's project lookup across nested hand-offs.
-        # Peers can supply a root session id for grouping, so project lookup
-        # uses this separate origin, set only by local delegation.
-        project_origin = context_values.get("delegated_project_origin")
-        source_session_id = context_values.get("session_id")
-        if not project_origin and source_session_id and not context_values.get("is_delegated_task"):
-            project_origin = (source_session_id, context_values.get("agent_id") or source.id)
+        project_origin = self._project_origin(context_values, source)
         if project_origin:
             delegated_context["delegated_project_origin"] = project_origin
         # Carry the original team's roster down the chain so the teammate can
