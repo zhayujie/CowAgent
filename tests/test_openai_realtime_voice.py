@@ -62,6 +62,16 @@ def env(monkeypatch, tmp_path):
 
     monkeypatch.setattr(module.requests, "post", post)
     monkeypatch.setattr(module, "TmpDir", lambda: SimpleNamespace(path=lambda: str(tmp_path) + "/"))
+
+    # ffmpeg is not required to run the tests: stand in for the encoder.
+    def any_to_mp3(src, dst):
+        with wave.open(src, "rb") as wav:
+            state.encoded = (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
+                             wav.readframes(wav.getnframes()))
+        with open(dst, "wb") as f:
+            f.write(b"mp3")
+
+    monkeypatch.setattr(module, "any_to_mp3", any_to_mp3, raising=False)
     return state
 
 
@@ -82,8 +92,28 @@ def test_default_speech_uses_the_realtime_api(env):
     assert response["response"]["conversation"] == "none"
     assert "<text>\n你好，世界\n</text>" in response["response"]["instructions"]
     assert env.socket.closed
+    assert reply.content.endswith(".mp3")
+    assert env.encoded == (1, 2, 24000, PCM)
+
+
+def test_realtime_speech_leaves_only_the_mp3(env, tmp_path):
+    reply = module.OpenaiVoice().textToVoice("hi")
+    assert [str(p) for p in tmp_path.iterdir()] == [reply.content]
+
+
+def test_realtime_speech_keeps_the_wav_when_it_cannot_be_encoded(env, monkeypatch, tmp_path):
+    def broken(src, dst):
+        with open(dst, "wb") as f:
+            f.write(b"partial")
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr(module, "any_to_mp3", broken, raising=False)
+    reply = module.OpenaiVoice().textToVoice("hi")
+
+    assert reply.type == ReplyType.VOICE
+    assert env.posts == []
+    assert [str(p) for p in tmp_path.iterdir()] == [reply.content]
     with wave.open(reply.content, "rb") as wav:
-        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000)
         assert wav.readframes(wav.getnframes()) == PCM
 
 
