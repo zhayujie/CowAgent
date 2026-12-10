@@ -3,7 +3,7 @@
 
 import pytest
 
-from agent.permission.policy import FULL_ACCESS, WORKSPACE_WRITE, check_tool_call
+from agent.permission.policy import FULL_ACCESS, WORKSPACE_WRITE, check_tool_call, check_write_path
 
 
 @pytest.fixture
@@ -62,6 +62,33 @@ def test_agent_protects_its_mcp_config_and_session_settings(ws, monkeypatch):
     assert str(ws / "mcp.json") in paths
     assert str(ws / "session_prefs.json") in paths
     assert str(ws / ".env") in paths
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["active", "disabled"])
+def test_shared_project_preserves_registered_workspace_settings(tmp_path, monkeypatch, enabled):
+    from agent.protocol.agent import Agent
+    from agent.registry import AgentProfile, AgentRegistry
+
+    project = tmp_path / "project"
+    owner = project / "owner"
+    owner.mkdir(parents=True)
+    teammate = tmp_path / "teammate"
+    registry = AgentRegistry(
+        [
+            AgentProfile("teammate", "Teammate", str(teammate)),
+            AgentProfile("owner", "Owner", str(owner), enabled=enabled),
+        ],
+        default_agent_id="teammate",
+    )
+    monkeypatch.setattr("agent.registry.get_agent_registry", lambda: registry)
+    agent = Agent("", workspace_dir=str(teammate), enable_skills=False)
+    agent.apply_project_dir(str(project))
+
+    protected = agent.protected_paths()
+    for name in ("mcp.json", ".env"):
+        assert str(owner / name) in protected
+        assert str(teammate / name) in protected
+        assert check_write_path(WORKSPACE_WRITE, name, agent.effective_cwd(), agent.write_roots(), protected).allowed
 
 
 def test_symlink_to_a_protected_file_is_refused(ws):
