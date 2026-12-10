@@ -15,6 +15,7 @@ lands meanwhile is never overwritten, the next snapshot picks it up first.
 from __future__ import annotations
 
 import difflib
+import itertools
 import os
 import re
 import stat
@@ -48,7 +49,7 @@ MAX_DIFF_LINES = 3000
 # folded into one delta-compressed pack once there are this many of either.
 COMPACT_OBJECTS = 2000
 COMPACT_PACKS = 20
-DELTA_WINDOW = 10
+DELTA_WINDOW = 4
 
 Entries = Dict[str, Tuple[int, bytes]]
 
@@ -519,6 +520,34 @@ class AssetRepo:
             return compact(self.store)
 
 
+def _paths_in(store, commits: Iterable[Commit]) -> Dict[bytes, bytes]:
+    """Object id -> path, for the trees and files the given versions hold."""
+    paths: Dict[bytes, bytes] = {}
+    stack = [(c.tree, b"") for c in commits]
+    while stack:
+        sha, path = stack.pop()
+        if sha in paths:
+            continue
+        paths[sha] = path
+        try:
+            tree = store[sha]
+        except KeyError:
+            continue
+        for entry in tree.iteritems():
+            child = path + b"/" + entry.path if path else entry.path
+            if stat.S_ISDIR(entry.mode):
+                stack.append((entry.sha, child))
+            else:
+                paths.setdefault(entry.sha, child)
+    return paths
+
+
+def _kept(pack) -> bool:
+    """A pack an earlier pass made, which later passes leave as it is."""
+    base = getattr(pack, "_basename", None)
+    return bool(base) and os.path.exists(base + ".keep")
+
+
 def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PACKS) -> int:
     """Fold loose objects and small packs into one delta-compressed pack;
     the number of objects packed. Each version of a note differs little from
@@ -532,7 +561,7 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
         return 0
     try:
         loose = list(store._iter_loose_objects())
-        small = [p for p in store.packs if len(p) < objects_at]
+        small = [p for p in store.packs if len(p) < objects_at and not _kept(p)]
         if len(loose) + sum(len(p) for p in small) < objects_at and len(small) < packs_at:
             return 0
         if not loose and len(small) < 2:
@@ -541,9 +570,29 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
         for obj in [store._get_loose_object(sha) for sha in loose] + [o for p in small for o in p.iterobjects()]:
             if obj is not None and obj.id not in seen:
                 seen.add(obj.id)
-                objects.append((obj, None))
-        count, records = pack_objects_to_data(objects, deltify=True, delta_window_size=DELTA_WINDOW)
-        new = store.add_pack_data(count, records)
+                objects.append(obj)
+        # Working out a delta is slow, so a file is only compared with other
+        # versions of its path in this batch; one seen for the first time is
+        # stored whole, which keeps a first sync of many files cheap.
+        paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
+        versions: Dict[bytes, int] = {}
+        for obj in objects:
+            if isinstance(obj, Blob) and obj.id in paths:
+                versions[paths[obj.id]] = versions.get(paths[obj.id], 0) + 1
+        similar, whole = [], []
+        for obj in objects:
+            path = paths.get(obj.id)
+            if not isinstance(obj, Blob):
+                similar.append((obj, path or b""))
+            elif path is not None and versions[path] > 1:
+                similar.append((obj, path))
+            else:
+                whole.append((obj, None))
+        count, records = pack_objects_to_data(similar, deltify=True, delta_window_size=DELTA_WINDOW)
+        rest, plain = pack_objects_to_data(whole, deltify=False)
+        new = store.add_pack_data(count + rest, itertools.chain(records, plain))
+        if new is not None and hasattr(new, "keep"):
+            new.keep(b"cowagent")
         for sha in loose:
             delete_loose(sha)
         removed = []

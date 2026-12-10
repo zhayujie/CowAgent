@@ -202,6 +202,46 @@ def test_compact_packs_history_into_deltas(tmp_path):
     assert read(repo.root, "MEMORY.md") == lines
 
 
+def test_compact_stores_files_seen_once_whole(tmp_path, monkeypatch):
+    from dulwich.objects import Blob
+    from agent.assets import repo as repo_mod
+    repo = make(tmp_path, "a")
+    for i in range(300):
+        write(repo.root, f"skills/s{i}/SKILL.md", f"# Skill {i}\n" + "some text\n" * 50)
+    repo.snapshot()
+    compared = []
+    real = repo_mod.pack_objects_to_data
+
+    def spy(objects, **kw):
+        if kw.get("deltify"):
+            compared.extend(o for o, _ in objects if isinstance(o, Blob))
+        return real(objects, **kw)
+
+    monkeypatch.setattr(repo_mod, "pack_objects_to_data", spy)
+    assert repo_mod.compact(repo.store, objects_at=10) > 300
+    assert compared == []
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    _, sha = reopened.entries(reopened.head())["skills/s7/SKILL.md"]
+    assert reopened.blob(sha).startswith(b"# Skill 7\n")
+
+
+def test_compact_leaves_an_earlier_pass_alone(tmp_path):
+    from agent.assets.repo import compact
+    repo = make(tmp_path, "a")
+    for i in range(5):
+        write(repo.root, "MEMORY.md", f"round {i}\n" * 20)
+        repo.snapshot()
+    assert compact(repo.store, objects_at=10) == 15
+    [first] = repo.store.packs
+    for i in range(5, 10):
+        write(repo.root, "MEMORY.md", f"round {i}\n" * 20)
+        repo.snapshot()
+    assert compact(repo.store, objects_at=10) == 15
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    assert first.name() in {p.name() for p in reopened.store.packs}
+    assert len(reopened.log(limit=50)[0]) == 10
+
+
 def test_new_folders_inside_a_linked_workspace_are_allowed(tmp_path):
     real = tmp_path / "real"
     real.mkdir()
