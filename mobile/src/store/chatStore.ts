@@ -111,6 +111,10 @@ export interface ChatMessage {
   userSeq?: number;
   /** The scheduled task that sent this message, shown as its card. */
   scheduleTaskId?: string;
+  /** A reply: its own seq in the stored conversation, where speech made for it is kept. */
+  botSeq?: number;
+  /** A reply read aloud: the server-relative URL of its audio. */
+  audioUrl?: string;
 }
 
 interface ActiveRequest {
@@ -153,6 +157,17 @@ export function onTurnEnd(fn: (sessionId: string, outcome: TurnOutcome) => void)
   return () => turnEnded.delete(fn);
 }
 
+const replySettled = new Set<(sessionId: string, messageId: string, audioUrl?: string) => void>();
+
+/**
+ * Told once a reply's stream is over after a whole answer, with the speech the
+ * server made for it when its auto voice reply is on.
+ */
+export function onReplySettled(fn: (sessionId: string, messageId: string, audioUrl?: string) => void): () => void {
+  replySettled.add(fn);
+  return () => replySettled.delete(fn);
+}
+
 /** What retry and edit could do with a message, for the caller's toast. */
 export type MessageActionResult = 'ok' | 'busy' | 'unavailable';
 
@@ -173,6 +188,8 @@ interface ChatState {
   /** Holds the place of a voice message until its text is known; returns the bubble's id. */
   addTranscribing: (sessionId: string) => string;
   removeMessage: (sessionId: string, id: string) => void;
+  /** Keeps the audio a reply was read aloud with, so it plays again without new speech. */
+  setAudio: (sessionId: string, id: string, audioUrl: string) => void;
   cancel: (sessionId: string) => Promise<void>;
   /** Drops the turn behind a reply and everything after it, then asks the question again. */
   retry: (sessionId: string, replyId: string, agentId?: string | null) => Promise<MessageActionResult>;
@@ -366,6 +383,8 @@ export function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessag
       runState,
       speaker,
       scheduleTaskId: m.schedule_task_id || undefined,
+      botSeq: m._seq,
+      audioUrl: m.extras?.audio?.url || undefined,
     });
   }
   return bubbles;
@@ -454,13 +473,22 @@ async function expandDelegations(messages: ChatMessage[], depth = 0): Promise<Ch
       createdAt: m.createdAt,
       peer: true,
       speaker: r.speaker && r.speaker.id !== m.speaker?.id ? r.speaker : m.speaker,
+      // Seqs of the teammate's own session, which mean nothing in this one.
+      botSeq: undefined,
+      audioUrl: undefined,
     }));
     const tail = bubbles[bubbles.length - 1];
     if (replay[replay.length - 1].peer) {
       bubbles.push({...m, id: `${m.id}-d${bubbles.length}`, delegate: undefined});
     } else {
       // What the delegating Agent was handed, files included; being an answer, the turn did finish.
-      bubbles[bubbles.length - 1] = {...tail, content: m.content, runState: undefined};
+      bubbles[bubbles.length - 1] = {
+        ...tail,
+        content: m.content,
+        runState: undefined,
+        botSeq: m.botSeq,
+        audioUrl: m.audioUrl,
+      };
     }
     return bubbles;
   });
@@ -760,8 +788,16 @@ export const useChatStore = create<ChatState>((set, get) => {
             ? m.content
             : withErrorDetail(event.content || m.content, event.error_detail),
           usage: event.usage ?? m.usage,
+          botSeq: event.bot_seq ?? m.botSeq,
           streaming: false,
         }));
+        break;
+      // The server's auto voice reply, made after `done`; it reads the last bubble.
+      case 'voice_attach':
+        if (event.url) {
+          const url = event.url;
+          patch(sessionId, messageId, m => ({...m, audioUrl: url}));
+        }
         break;
       case 'cancelled':
         flush();
@@ -849,6 +885,9 @@ export const useChatStore = create<ChatState>((set, get) => {
     // Stopped elsewhere (another device, `/cancel`) or broken off before its answer.
     let cancelled = false;
     let errored = false;
+    // The bubble holding the whole answer, and the speech the server made for it.
+    let answered: string | null = null;
+    let audioUrl: string | undefined;
     ctl.unsubscribe = subscribeChat(
       requestId,
       {
@@ -858,10 +897,15 @@ export const useChatStore = create<ChatState>((set, get) => {
             cancelled = true;
           } else if (event.type === 'error') {
             errored = true;
+          } else if (event.type === 'voice_attach' && event.url) {
+            audioUrl = event.url;
           }
           // The answer is stored; with auto TTS on, `stream_end` waits up to a
           // minute for the audio. Free the composer now, as the web console does.
           if (event.type === 'done') {
+            if (!errored && !cancelled && !ctl.stopped) {
+              answered = turn.current;
+            }
             ctl.finish(errored ? 'failed' : cancelled ? 'stopped' : 'done');
           }
         },
@@ -869,6 +913,10 @@ export const useChatStore = create<ChatState>((set, get) => {
           // After `done` only the audio tail was left; the next message may
           // already be streaming, which a history reload would wipe.
           if (ctl.settled) {
+            if (answered && end.kind === 'complete' && !ctl.stopped) {
+              const messageId = answered;
+              replySettled.forEach(fn => fn(turn.sessionId, messageId, audioUrl));
+            }
             return;
           }
           if (end.kind === 'failed') {
@@ -979,6 +1027,8 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     removeMessage: (sessionId, id) =>
       set(s => ({messages: {...s.messages, [sessionId]: (s.messages[sessionId] ?? []).filter(m => m.id !== id)}})),
+
+    setAudio: (sessionId, id, audioUrl) => patch(sessionId, id, m => ({...m, audioUrl})),
 
     send: async (sessionId, text, agentId, opts = {}) => {
       const {active} = get();
