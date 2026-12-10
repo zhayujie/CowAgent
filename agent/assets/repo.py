@@ -15,20 +15,20 @@ lands meanwhile is never overwritten, the next snapshot picks it up first.
 from __future__ import annotations
 
 import difflib
-import itertools
 import os
 import re
 import stat
 import threading
 import time
+from collections import deque
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from dulwich.diff_tree import tree_changes
 from dulwich.index import commit_tree
 from dulwich.object_store import iter_tree_contents
-from dulwich.objects import Blob, Commit
-from dulwich.pack import pack_objects_to_data
+from dulwich.objects import Blob, Commit, Tree
+from dulwich.pack import UnpackedObject, apply_delta
 from dulwich.repo import Repo
 from dulwich.walk import ORDER_TOPO, Walker
 
@@ -49,7 +49,16 @@ MAX_DIFF_LINES = 3000
 # folded into one delta-compressed pack once there are this many of either.
 COMPACT_OBJECTS = 2000
 COMPACT_PACKS = 20
-DELTA_WINDOW = 4
+DELTA_WINDOW = 10
+# Reading an object replays its whole delta chain; git stops at the same depth.
+DELTA_MAX_DEPTH = 50
+# Deltas match whole lines (tree entries for trees); longer runs without a line
+# end are cut into blocks this long, and pieces shorter than DELTA_MIN_COPY
+# only extend a copy, since starting one costs about as much as the bytes.
+DELTA_PIECE = 4096
+DELTA_MIN_COPY = 8
+# Temp files a killed pack write left behind; a write under way is far younger.
+STALE_TEMP_SECONDS = 3600
 
 Entries = Dict[str, Tuple[int, bytes]]
 
@@ -553,6 +562,7 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
     the number of objects packed. Each version of a note differs little from
     the last, so deltas are what keep a long history small. Packs made by
     earlier passes are left alone: one pass only ever holds one batch."""
+    _drop_stale_temp_packs(store)
     # Private calls whose names moved between dulwich releases; without them
     # history simply stays as it is.
     delete_loose = getattr(store, "delete_loose_object", None) or getattr(store, "_remove_loose_object", None)
@@ -571,26 +581,9 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
             if obj is not None and obj.id not in seen:
                 seen.add(obj.id)
                 objects.append(obj)
-        # Working out a delta is slow, so a file is only compared with other
-        # versions of its path in this batch; one seen for the first time is
-        # stored whole, which keeps a first sync of many files cheap.
-        paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
-        versions: Dict[bytes, int] = {}
-        for obj in objects:
-            if isinstance(obj, Blob) and obj.id in paths:
-                versions[paths[obj.id]] = versions.get(paths[obj.id], 0) + 1
-        similar, whole = [], []
-        for obj in objects:
-            path = paths.get(obj.id)
-            if not isinstance(obj, Blob):
-                similar.append((obj, path or b""))
-            elif path is not None and versions[path] > 1:
-                similar.append((obj, path))
-            else:
-                whole.append((obj, None))
-        count, records = pack_objects_to_data(similar, deltify=True, delta_window_size=DELTA_WINDOW)
-        rest, plain = pack_objects_to_data(whole, deltify=False)
-        new = store.add_pack_data(count + rest, itertools.chain(records, plain))
+        started = time.monotonic()
+        count, records = _pack_records(store, objects)
+        new = store.add_pack_data(count, records)
         if new is not None and hasattr(new, "keep"):
             new.keep(b"cowagent")
         for sha in loose:
@@ -611,11 +604,184 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
             for key, pack in list(cache.items()):
                 if any(pack is p for p in removed):
                     del cache[key]
-        logger.info(f"[Assets] Compacted {len(objects)} history objects")
+        logger.info(f"[Assets] Compacted {len(objects)} history objects in {time.monotonic() - started:.1f}s")
         return len(objects)
     except Exception as e:
         logger.warning(f"[Assets] Compacting history failed: {e}")
         return 0
+
+
+def _pack_records(store, objects: list):
+    """The pack stream for one batch. Ordered as git orders it, so versions of
+    one file, then files sharing a name, sit next to each other; each object
+    becomes a delta against one of the DELTA_WINDOW before it when that is
+    smaller. dulwich's own deltas run a recursive byte diff whose time and
+    stack depth grow with how far two objects differ, and its native build
+    overflows a phone's thread stack on a large binary file."""
+    paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
+
+    def order(obj):
+        path = paths.get(obj.id, b"")
+        return obj.type_num, path.rsplit(b"/", 1)[-1], path, -obj.raw_length()
+
+    return len(objects), _deltified(sorted(objects, key=order))
+
+
+def _deltified(objects: list) -> Iterator[UnpackedObject]:
+    window: deque = deque()
+    depth: Dict[bytes, int] = {}
+    for obj in objects:
+        raw = obj.as_raw_string()
+        tree = obj.type_num == Tree.type_num
+        sha = obj.sha().digest()
+        best, best_base = None, None
+        for base_sha, base_type, base_raw in window:
+            if base_type != obj.type_num or depth[base_sha] >= DELTA_MAX_DEPTH:
+                continue
+            delta = _make_delta(base_raw, raw, tree, len(best) if best else len(raw))
+            if delta is not None and _rebuilds(base_raw, delta, raw):
+                best, best_base = delta, base_sha
+                # Little is left for the rest of the window to win.
+                if len(best) <= max(64, len(raw) // 32):
+                    break
+        if best is None:
+            depth[sha] = 0
+            yield UnpackedObject(obj.type_num, sha=sha, decomp_chunks=[raw], decomp_len=len(raw))
+        else:
+            depth[sha] = depth[best_base] + 1
+            yield UnpackedObject(obj.type_num, sha=sha, delta_base=best_base,
+                                 decomp_chunks=[best], decomp_len=len(best))
+        window.appendleft((sha, obj.type_num, raw))
+        if len(window) > DELTA_WINDOW:
+            window.pop()
+
+
+def _rebuilds(base: bytes, delta: bytes, raw: bytes) -> bool:
+    """Whether ``delta`` gives back ``raw`` exactly; any other delta is
+    never stored, the object goes in whole instead."""
+    try:
+        return b"".join(apply_delta(base, delta)) == raw
+    except Exception:
+        return False
+
+
+def _pieces(raw: bytes, tree: bool) -> Iterator[bytes]:
+    if tree:
+        pos = 0
+        while pos < len(raw):
+            cut = raw.find(b"\0", pos) + 1
+            if not cut:
+                yield raw[pos:]
+                return
+            yield raw[pos:cut]
+            yield raw[cut:cut + 20]
+            pos = cut + 20
+        return
+    for line in raw.splitlines(True):
+        if len(line) <= DELTA_PIECE:
+            yield line
+        else:
+            for i in range(0, len(line), DELTA_PIECE):
+                yield line[i:i + DELTA_PIECE]
+
+
+def _delta_index(raw: bytes, tree: bool) -> Dict[bytes, int]:
+    index: Dict[bytes, int] = {}
+    offset = 0
+    for piece in _pieces(raw, tree):
+        if len(piece) >= DELTA_MIN_COPY:
+            index.setdefault(piece, offset)
+        offset += len(piece)
+    return index
+
+
+def _make_delta(base: bytes, target: bytes, tree: bool, limit: int) -> Optional[bytes]:
+    """A git delta rebuilding ``target`` from ``base``, or None when it would
+    not come in under ``limit`` bytes. One pass over each side's pieces; the
+    index is built per call so the window holds no more than the objects."""
+    index = _delta_index(base, tree)
+    out = _delta_size(len(base)) + _delta_size(len(target))
+    literal = bytearray()
+    copy_at = copy_len = 0
+    for piece in _pieces(target, tree):
+        n = len(piece)
+        end = copy_at + copy_len
+        if copy_len and base[end:end + n] == piece:
+            copy_len += n
+            continue
+        if copy_len:
+            _delta_copy(out, copy_at, copy_len)
+            copy_len = 0
+        at = index.get(piece) if n >= DELTA_MIN_COPY else None
+        if at is None:
+            literal += piece
+        else:
+            _delta_insert(out, literal)
+            literal = bytearray()
+            copy_at, copy_len = at, n
+        if len(out) + len(literal) >= limit:
+            return None
+    if copy_len:
+        _delta_copy(out, copy_at, copy_len)
+    _delta_insert(out, literal)
+    return bytes(out) if len(out) < limit else None
+
+
+def _delta_size(n: int) -> bytearray:
+    out = bytearray()
+    while n >= 0x80:
+        out.append((n & 0x7F) | 0x80)
+        n >>= 7
+    out.append(n)
+    return out
+
+
+def _delta_copy(out: bytearray, offset: int, size: int) -> None:
+    while size:
+        n = min(size, 0xFFFF)
+        cmd, args = 0x80, bytearray()
+        for i in range(4):
+            byte = (offset >> (8 * i)) & 0xFF
+            if byte:
+                cmd |= 1 << i
+                args.append(byte)
+        for i in range(2):
+            byte = (n >> (8 * i)) & 0xFF
+            if byte:
+                cmd |= 1 << (4 + i)
+                args.append(byte)
+        out.append(cmd)
+        out += args
+        offset += n
+        size -= n
+
+
+def _delta_insert(out: bytearray, data: bytearray) -> None:
+    for i in range(0, len(data), 127):
+        chunk = data[i:i + 127]
+        out.append(len(chunk))
+        out += chunk
+
+
+def _drop_stale_temp_packs(store) -> None:
+    pack_dir = getattr(store, "pack_dir", None)
+    if not pack_dir:
+        return
+    try:
+        names = os.listdir(pack_dir)
+    except OSError:
+        return
+    cutoff = time.time() - STALE_TEMP_SECONDS
+    for name in names:
+        if not name.startswith("tmp"):
+            continue
+        path = os.path.join(pack_dir, name)
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+                logger.info(f"[Assets] Removed leftover pack file {name}")
+        except OSError as e:
+            logger.debug(f"[Assets] Leftover pack file {name} kept: {e}")
 
 
 def _diff(old: Optional[bytes], new: Optional[bytes]) -> dict:
