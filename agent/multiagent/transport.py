@@ -111,6 +111,9 @@ class InvokeResult:
     agent_name: str = ""
     duration_seconds: float = 0.0
     output_truncated: bool = False
+    # The reply as transcript messages when it used tools (assistant tool_use,
+    # user tool_result, ..., assistant text); empty for a plain text reply.
+    messages: List[dict] = field(default_factory=list, repr=False)
 
     @property
     def ok(self) -> bool:

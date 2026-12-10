@@ -619,6 +619,35 @@ def excluded_tools_for(context) -> set:
     return excluded
 
 
+def _chunk_as_agent_event(chunk) -> Optional[dict]:
+    """A teammate's streamed reply chunk as the event a local run emits."""
+    if not isinstance(chunk, dict):
+        return None
+    kind = chunk.get("chunk_type")
+    if kind in ("content", "reasoning"):
+        delta = str(chunk.get("delta") or "")
+        if not delta:
+            return None
+        event_type = "message_update" if kind == "content" else "reasoning_update"
+        return {"type": event_type, "data": {"delta": delta}}
+    if kind == "tool_start":
+        return {"type": "tool_execution_start", "data": {
+            "tool_call_id": chunk.get("tool_id"), "tool_name": chunk.get("tool") or "tool",
+            "arguments": chunk.get("arguments") or {},
+        }}
+    if kind == "tool_end":
+        try:
+            elapsed = float(str(chunk.get("elapsed") or "0").rstrip("s"))
+        except ValueError:
+            elapsed = 0.0
+        return {"type": "tool_execution_end", "data": {
+            "tool_call_id": chunk.get("tool_id"), "tool_name": chunk.get("tool") or "tool",
+            "status": chunk.get("status") or "success", "result": chunk.get("result") or "",
+            "execution_time": elapsed,
+        }}
+    return None
+
+
 class AgentBridge:
     """
     Bridge class that integrates super Agent with COW
@@ -975,7 +1004,7 @@ class AgentBridge:
 
     def _speak_on_peer(
         self, query: str, session_id: str, host_agent_id: str, peer,
-        channel_type: str = "", show_output_limit_notice: bool = False,
+        channel_type: str = "", show_output_limit_notice: bool = False, on_event=None,
     ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
@@ -1026,7 +1055,14 @@ class AgentBridge:
             f"[AgentBridge] Turn addressed to peer {peer.id}; "
             f"answering in {owner.id}'s conversation, session={session_id}"
         )
-        result = get_transport().invoke(request)
+        def forward(event) -> None:
+            if not isinstance(event, dict) or event.get("type") != "chunk":
+                return
+            relayed = _chunk_as_agent_event(event.get("data"))
+            if relayed is not None:
+                on_event(relayed)
+
+        result = get_transport().invoke(request, on_event=forward if on_event else None)
         if not result.ok:
             return Reply(ReplyType.ERROR, f"{peer.name} could not answer: {result.error}")
 
@@ -1035,7 +1071,7 @@ class AgentBridge:
         # nothing local ran to write it down.
         turn = [
             {"role": "user", "content": [{"type": "text", "text": query}]},
-            {"role": "assistant", "content": [{"type": "text", "text": content}]},
+            *(result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]),
         ]
         if result.output_truncated:
             turn[-1]["extras"] = {"output_truncated": True}
@@ -1773,6 +1809,7 @@ class AgentBridge:
                 reply = self._speak_on_peer(
                     query, session_id, resolved_agent_id, remote_speaker,
                     channel_type=channel_type, show_output_limit_notice=show_output_limit_notice,
+                    on_event=context.get("on_event") if context else None,
                 )
                 if channel_type == "web":
                     context["output_truncated"] = getattr(reply, "output_truncated", False)
@@ -1788,6 +1825,7 @@ class AgentBridge:
                     return self._speak_on_peer(
                         query, session_id, resolved_agent_id, owner_engine,
                         channel_type=(context.get("channel_type") or "") if context else "",
+                        on_event=context.get("on_event") if context else None,
                     )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message

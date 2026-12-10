@@ -650,7 +650,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 toolEl.innerHTML = `
                     <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
                         <i class="fas fa-cog fa-spin text-primary-400 flex-shrink-0 tool-icon"></i>
-                        <span class="tool-name">${item.tool}</span>
+                        <span class="tool-name">${escapeHtml(item.tool || '')}</span>
                         <span class="tool-substep-count"></span>
                         <i class="fas fa-chevron-right tool-chevron"></i>
                     </div>

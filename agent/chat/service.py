@@ -766,7 +766,7 @@ class ChatService:
             return
         turn = [
             {"role": "user", "content": [{"type": "text", "text": query}]},
-            {"role": "assistant", "content": [{"type": "text", "text": content}]},
+            *(result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]),
         ]
         if result.output_truncated:
             turn[-1]["extras"] = {"output_truncated": True}
