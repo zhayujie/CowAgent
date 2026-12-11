@@ -91,6 +91,34 @@
     height: 100vh;
     overflow: hidden;
     transition: width 0.2s ease;
+    /* Anchors the resize handle, which is absolutely positioned on the
+       right edge. Without this it would anchor to an outer box. */
+    position: relative;
+}
+
+/* While the handle is dragged the width is rewritten on every mousemove;
+   the 0.2s transition would lag behind the cursor, so it is suspended for
+   the duration and restored on mouseup. */
+.session-panel.resizing {
+    transition: none;
+}
+
+/* Drag handle on the panel's right edge. Mirrors .workspace-resizer. */
+.session-panel-resizer {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 20;
+    background: transparent;
+    transition: background 0.15s ease;
+}
+
+.session-panel-resizer:hover,
+.session-panel-resizer.dragging {
+    background: rgba(59, 130, 246, 0.35);
 }
 .dark .session-panel {
     background: rgb(var(--cw-canvas));
@@ -605,6 +633,11 @@
     }
     .dark .session-panel {
         box-shadow: 4px 0 24px rgba(0, 0, 0, 0.4);
+    }
+    /* The panel is a fixed overlay on phones, so dragging its width makes
+       no sense there. Same choice as .workspace-resizer. */
+    .session-panel-resizer {
+        display: none;
     }
 }
 

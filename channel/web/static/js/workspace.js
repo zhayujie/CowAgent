@@ -200,13 +200,19 @@ function wsBindResizer(resizer, panel, opts) {
     let startWidth = 0;
 
     function onMove(e) {
-        const delta = startX - e.clientX;
+        // A panel docked on the right grows when its handle moves leftward.
+        // A panel docked on the left (such as the session list) grows with
+        // the handle instead, so opts.invert flips the sign.
+        const delta = opts.invert ? e.clientX - startX : startX - e.clientX;
         const next = Math.max(opts.min, Math.min(opts.max(), startWidth + delta));
         panel.style.width = `${next}px`;
     }
 
     function onUp() {
         resizer.classList.remove('dragging');
+        // Lets a panel suspend its width transition while the drag is live;
+        // panels without a matching rule ignore the class.
+        panel.classList.remove('resizing');
         document.body.style.userSelect = '';
         opts.content?.style.removeProperty('pointer-events');
         document.removeEventListener('mousemove', onMove);
@@ -220,6 +226,7 @@ function wsBindResizer(resizer, panel, opts) {
         startX = e.clientX;
         startWidth = panel.offsetWidth;
         resizer.classList.add('dragging');
+        panel.classList.add('resizing');
         document.body.style.userSelect = 'none';
         opts.content?.style.setProperty('pointer-events', 'none');
         document.addEventListener('mousemove', onMove);
