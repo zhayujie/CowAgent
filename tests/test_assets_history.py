@@ -1,6 +1,7 @@
 """Asset history and sync: snapshots, undo, three-way merges and a full sync
 between two workspaces through a third repository."""
 
+import errno
 import os
 import time
 from pathlib import Path
@@ -545,6 +546,77 @@ def test_unreadable_files_are_not_recorded_as_deleted(tmp_path, monkeypatch):
     write(repo.root, "MEMORY.md", "- b\n")
     repo.snapshot()
     assert "knowledge/big.md" in repo.entries(repo.head())
+
+
+def fail_listing(monkeypatch, directory, error):
+    scandir = os.scandir
+
+    def list_directory(path):
+        if path in (directory, os.fspath(directory)):
+            raise OSError(error, os.strerror(error), path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", list_directory)
+
+
+def test_sync_continues_around_an_unreadable_directory(tmp_path, monkeypatch):
+    a, b, remote = pair(tmp_path)
+    note = "knowledge/notes/nested/a.md"
+    sibling = "knowledge/notes-old/b.md"
+    write(a.root, note, "keep this note\n")
+    write(a.root, sibling, "delete me\n")
+    sync_round(a, remote)
+    sync_round(b, remote)
+
+    write(b.root, "USER.md", "from phone\n")
+    sync_round(b, remote)
+    (a.root / sibling).unlink()
+    write(a.root, note, "edited while unreadable\n")
+
+    with monkeypatch.context() as patch:
+        fail_listing(patch, a.root / "knowledge/notes", errno.EACCES)
+        sync_round(a, remote)
+        sync_round(b, remote)
+        assert read(a.root, "USER.md") == "from phone\n"
+        assert read(b.root, note) == "keep this note\n"
+        assert not (b.root / sibling).exists()
+        assert a.snapshot() is None
+
+    sync_round(a, remote)
+    sync_round(b, remote)
+    assert read(b.root, note) == "edited while unreadable\n"
+
+
+@pytest.mark.parametrize("error", [errno.ENOENT, errno.ENOTDIR])
+def test_snapshot_records_directory_lost_during_walk(tmp_path, monkeypatch, error):
+    repo = make(tmp_path, "a")
+    note = "knowledge/notes/a.md"
+    write(repo.root, note, "old\n")
+    write(repo.root, "MEMORY.md", "still here\n")
+    repo.snapshot()
+    fail_listing(monkeypatch, (repo.root / note).parent, error)
+    version = repo.snapshot()
+    assert repo.describe(version)["files"] == [{"path": note, "status": "deleted"}]
+
+
+@pytest.mark.parametrize("directory", ["agents", "agents/dev/skills"])
+def test_unreadable_agent_directory_keeps_history_available(tmp_path, monkeypatch, directory):
+    repo = make(tmp_path, "a")
+    note = "agents/dev/skills/example/SKILL.md"
+    write(repo.root, note, "skill\n")
+    write(repo.root, "USER.md", "before\n")
+    first = repo.snapshot()
+    write(repo.root, "USER.md", "after\n")
+    second = repo.snapshot()
+    fail_listing(monkeypatch, repo.root / directory, errno.EACCES)
+
+    assert repo.snapshot() is None
+    assert repo.log()[0][0]["id"] == second.decode()
+    assert repo.revert(second)
+    assert read(repo.root, "USER.md") == "before\n"
+    assert repo.restore("USER.md", second)
+    assert read(repo.root, "USER.md") == "after\n"
+    assert repo.entries(repo.head())[note] == repo.entries(first)[note]
 
 
 def test_an_empty_workspace_is_not_recorded(tmp_path):
