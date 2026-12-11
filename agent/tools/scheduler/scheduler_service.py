@@ -418,6 +418,8 @@ class SchedulerService:
             logger.error(f"[Scheduler] Error executing task {task['id']}: {e}")
             self.task_store.update_task(task['id'], {
                 "last_error": str(e),
-                "last_error_at": datetime.now().isoformat()
+                "last_error_at": format_scheduled_time(
+                    scheduled_reference_time(task, datetime.now())
+                ),
             }, missing_ok=True)
             return False
