@@ -9,6 +9,7 @@ from typing import Callable, Optional
 
 from common.log import logger
 from agent.tools.scheduler.time_utils import (
+    CATCH_UP_WINDOW_SECONDS,
     format_scheduled_time,
     next_cron_occurrence,
     normalize_task_timestamps,
@@ -292,7 +293,7 @@ class SchedulerService:
                 # Catch-up window: fire if we're within 10 minutes of the
                 # scheduled tick. Beyond that we'd rather skip than push a
                 # stale daily report to the user.
-                if time_diff <= 600:
+                if time_diff <= CATCH_UP_WINDOW_SECONDS:
                     return True
 
                 # The loop runs every task inline, so one long agent task holds

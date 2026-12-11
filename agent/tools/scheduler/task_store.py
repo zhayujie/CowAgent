@@ -7,6 +7,12 @@ import os
 import threading
 from datetime import datetime
 from typing import Dict, List, Optional
+from agent.tools.scheduler.time_utils import (
+    CATCH_UP_WINDOW_SECONDS,
+    parse_scheduled_time,
+    scheduled_reference_time,
+    task_timezone,
+)
 from common.atomic_write import write_text_atomic
 from common.log import logger
 from common.utils import expand_path
@@ -31,6 +37,21 @@ def _read_tasks(path: str):
     if not isinstance(tasks, dict) or any(not isinstance(task, dict) for task in tasks.values()):
         raise ValueError(f"invalid task store payload: {path}")
     return text, tasks
+
+
+def _is_expired_once(task: dict) -> bool:
+    """True if the scheduler would drop this one-time task instead of running it."""
+    schedule = task.get("schedule")
+    next_run = task.get("next_run_at")
+    if not isinstance(schedule, dict) or schedule.get("type") != "once" or not next_run:
+        return False
+    try:
+        run_at = parse_scheduled_time(next_run, task_timezone(task))
+    except (TypeError, ValueError, KeyError):
+        # An unreadable time is never due, so enabling it removes nothing.
+        return False
+    now = scheduled_reference_time(task, datetime.now())
+    return (now - run_at).total_seconds() > CATCH_UP_WINDOW_SECONDS
 
 
 class _DescStr:
@@ -333,5 +354,17 @@ class TaskStore:
             
         Returns:
             True if successful
+
+        Raises:
+            ValueError: if the task is missing, or enabling it would only get
+                it removed as an expired one-time task.
         """
-        return self.update_task(task_id, {"enabled": enabled})
+        with self.lock:
+            if enabled:
+                task = self.get_task(task_id)
+                if task and not task.get("enabled", True) and _is_expired_once(task):
+                    raise ValueError(
+                        f"Task '{task_id}' is a one-time task whose run time has passed; "
+                        "set a new time instead"
+                    )
+            return self.update_task(task_id, {"enabled": enabled})
