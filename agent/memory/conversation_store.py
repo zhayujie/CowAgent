@@ -3105,6 +3105,11 @@ def clear_conversation_store_cache() -> None:
     """Forget cached store objects. Intended for config reloads and tests."""
     global _store_instance
     with _store_lock:
+        # Close what each thread cached before dropping the store, so the database
+        # file is not left open until the connections are garbage collected.
+        for store in {*_store_instances.values(), _store_instance}:
+            if store is not None:
+                store.close_thread_connection()
         _store_instances.clear()
         _store_instance = None
 

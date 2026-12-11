@@ -4,6 +4,7 @@ messages.run_id column, and how a message picks up its run id."""
 import os
 import sqlite3
 import sys
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -11,6 +12,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent.memory.conversation_store import ConversationStore
 from common.runtime_identity import identity_scope
+
+
+@contextlib.contextmanager
+def _closing(store):
+    """Close the store's connection before the temporary directory is removed on Windows."""
+    try:
+        yield store
+    finally:
+        store.close_thread_connection()
 
 
 def _store(tmpdir):
@@ -34,8 +44,7 @@ def _message_run_ids(db_path, session_id):
 def test_list_runs_agent_id_filter_scopes_or_aggregates():
     """list_runs is a global ledger view: no agent_id lists the whole team,
     an explicit agent_id scopes to one Agent (''=default)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("r-default", agent_id="", task_source="scheduler", task_id="t1")
         store.create_run("r-sales", agent_id="sales", task_source="scheduler", task_id="t2")
         store.create_run("r-pm", agent_id="pm", task_source="scheduler", task_id="t3")
@@ -52,8 +61,7 @@ def test_list_runs_agent_id_filter_scopes_or_aggregates():
 
 def test_list_runs_offset_pages_history():
     """offset skips the first N rows so the history list can "load more"."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         for i in range(5):
             store.create_run(f"r-{i}", task_source="scheduler", task_id="t")
 
@@ -72,8 +80,7 @@ def test_a_run_recorded_after_it_ended_keeps_its_real_duration():
     it passes in keeps the history from showing a zero duration."""
     import time
 
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         started = int(time.time()) - 42
         store.create_run("late", task_source="scheduler", task_id="t", started_at=started)
         store.finish_run("late", status="done")
@@ -84,8 +91,7 @@ def test_a_run_recorded_after_it_ended_keeps_its_real_duration():
 
 def test_delete_run_removes_only_that_row():
     """delete_run drops one ledger row; others survive and it's a no-op twice."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("keep", task_source="scheduler", task_id="t")
         store.create_run("drop", task_source="scheduler", task_id="t")
 
@@ -101,8 +107,7 @@ def test_delete_run_removes_only_that_row():
 def test_delete_run_agent_scope_guards_cross_agent():
     """An explicit agent_id scopes the delete so one Agent can't remove
     another's run by id alone."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("r-sales", agent_id="sales", task_source="scheduler", task_id="t")
 
         # Wrong agent scope: nothing removed.
@@ -118,8 +123,7 @@ def test_list_runs_since_returns_only_newer_runs():
     """``since`` (epoch seconds) keeps only runs started strictly after it or
     ended at or after it, powering the client's cross-session scheduler poll
     ("anything new since I last checked?")."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("old", task_source="scheduler", task_id="t1")
         store.finish_run("old", status="done")
         # Force distinct times so the boundary is unambiguous.
@@ -157,8 +161,7 @@ def test_list_runs_since_returns_only_newer_runs():
 def test_list_runs_since_sees_a_run_recorded_once_it_is_over():
     """A scheduled background task records its run when it finishes, with the
     start it had; a poll that already moved past that start still sees it."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("short", task_source="scheduler", task_id="t1", started_at=110)
         store.finish_run("short", status="done")
         store.create_run("long", task_source="scheduler", task_id="t2", started_at=100)
@@ -170,8 +173,7 @@ def test_list_runs_since_sees_a_run_recorded_once_it_is_over():
 def test_get_run_detail_recovers_full_output_from_session():
     """The run keeps a short preview; detail joins back to the receiver's
     session to recover the full delivered body."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         session_id = "sess-detail"
         long_body = "L" * 1200  # longer than the 200-char run preview
 
@@ -210,8 +212,7 @@ def test_get_run_detail_recovers_full_output_from_session():
 def test_get_run_detail_falls_back_when_session_pruned():
     """No session copy (pruned or never injected) -> full_output is None and the
     caller falls back to the stored preview."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run(
             "r-nopreview",
             agent_id="",
@@ -227,15 +228,14 @@ def test_get_run_detail_falls_back_when_session_pruned():
 
 
 def test_get_run_detail_unknown_run_is_none():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         assert store.get_run_detail("does-not-exist") is None
 
 
 def test_runs_table_and_message_column_exist():
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "index.db"
-        ConversationStore(db)
+        ConversationStore(db).close_thread_connection()
         conn = sqlite3.connect(str(db))
         try:
             run_cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
@@ -251,8 +251,7 @@ def test_runs_table_and_message_column_exist():
 
 
 def test_create_run_is_idempotent():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         assert store.create_run("r1", agent_id="sales", session_id="s1") is True
         # A retried entry point must not duplicate the row or reset its fields.
         assert store.create_run("r1", agent_id="other") is False
@@ -263,8 +262,7 @@ def test_create_run_is_idempotent():
 
 
 def test_finish_run_sets_status_and_merges_extras():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("r1", session_id="s1", extras={"a": 1})
         assert store.finish_run("r1", status="done", extras={"b": 2}) is True
         run = store.get_run("r1")
@@ -277,8 +275,7 @@ def test_finish_run_sets_status_and_merges_extras():
 
 def test_external_task_handle_is_free_form_text():
     """task_id/task_source must hold an external id, not a foreign key we own."""
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run(
             "r1", session_id="s1", task_id="T-260826-001", task_source="linkai"
         )
@@ -287,8 +284,7 @@ def test_external_task_handle_is_free_form_text():
 
 
 def test_list_runs_filters_parent_and_session():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.create_run("root", session_id="s1")
         store.create_run("child_a", session_id="s1", parent_run_id="root")
         store.create_run("child_b", session_id="s1", parent_run_id="root")
@@ -306,8 +302,7 @@ def test_list_runs_filters_parent_and_session():
 
 
 def test_append_messages_records_explicit_run_id():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.append_messages(
             "s1", [{"role": "user", "content": "hi"}], run_id="r1"
         )
@@ -315,16 +310,14 @@ def test_append_messages_records_explicit_run_id():
 
 
 def test_append_messages_falls_back_to_ambient_run_id():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         with identity_scope(run_id="ambient"):
             store.append_messages("s1", [{"role": "user", "content": "hi"}])
         assert _message_run_ids(Path(tmp) / "index.db", "s1") == ["ambient"]
 
 
 def test_per_message_run_id_overrides_batch():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = _store(tmp)
+    with tempfile.TemporaryDirectory() as tmp, _closing(_store(tmp)) as store:
         store.append_messages(
             "s1",
             [
@@ -361,7 +354,7 @@ def test_legacy_db_is_migrated():
         conn.commit()
         conn.close()
 
-        ConversationStore(db)
+        ConversationStore(db).close_thread_connection()
 
         conn = sqlite3.connect(str(db))
         try:
@@ -425,6 +418,7 @@ def test_legacy_runs_table_of_a_different_shape_is_set_aside():
             assert backup[0] == "ship it"
         finally:
             conn.close()
+        store.close_thread_connection()
 
 
 def test_history_opens_even_when_run_setup_fails(monkeypatch):
@@ -453,3 +447,4 @@ def test_history_opens_even_when_run_setup_fails(monkeypatch):
         assert store.update_run_extras("r1", {"a": 1}) is False
         assert store.get_run("r1") is None
         assert store.list_runs() == []
+        store.close_thread_connection()
