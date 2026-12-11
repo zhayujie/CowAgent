@@ -129,7 +129,7 @@ def _resolve_model(model: str | None) -> tuple | None:
     if model is None:
         return None
     for provider in _model_catalog():
-        if model in provider.get("models") or ():
+        if model in (provider.get("models") or ()):
             return provider["id"], model
     raise OpenAIAPIError(
         404,

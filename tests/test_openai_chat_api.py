@@ -1397,3 +1397,21 @@ def test_http_models_route_and_cors_preflight(monkeypatch, agents, catalog):
     assert missing.status == "404 Not Found"
     assert missing.headers["Access-Control-Allow-Origin"] == "*"
     assert json.loads(missing.data)["error"]["code"] == "agent_not_found"
+
+
+def test_resolve_model_skips_providers_with_none_or_missing_models(monkeypatch):
+    monkeypatch.setattr(
+        openai_compat,
+        "_model_catalog",
+        lambda: [
+            {"id": "empty-none", "models": None},
+            {"id": "empty-missing"},
+            {"id": "deepseek", "models": ["deepseek-chat"]},
+        ],
+    )
+
+    assert openai_compat._resolve_model("deepseek-chat") == ("deepseek", "deepseek-chat")
+    with pytest.raises(openai_compat.OpenAIAPIError) as exc_info:
+        openai_compat._resolve_model("unknown-model")
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.code == "model_not_found"
