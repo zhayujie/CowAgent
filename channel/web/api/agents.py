@@ -306,7 +306,7 @@ class AgentsHandler:
             if action in ("update", "archive", "delete", "set_knowledge_mode"):
                 changed = [body.get("id", "")] if body.get("id") else None
             _reload_agent_runtime(service, changed_agent_ids=changed)
-            if action in ("archive", "delete") and body.get("id"):
+            if body.get("id") and (action in ("archive", "delete") or (action == "update" and "engine" in body)):
                 from agent import external
 
                 external.reset(body.get("id"))

@@ -580,14 +580,19 @@ class AgentAdminService:
             settings = self._load()
             registry = self._registry(settings)
             current = registry.get(agent_id, require_enabled=False)
-            # Which runtime answers an Agent is chosen when it is created: its
-            # workspace, memory and history are shaped by that choice.
+            # An Agent on an external engine can move to another engine or to
+            # CowAgent; one on CowAgent stays, as its own memory has no place
+            # on an engine that shares the default Agent's.
             new_engine = current.engine
+            to_builtin = False
             if engine is not _UNSET:
-                if not current.is_external or not engine:
-                    raise AgentAdminError("an agent's engine is chosen when it is created")
-                new_engine = keep_masked_env(self._engine(engine), current.engine)
-            if current.is_external:
+                if not current.is_external:
+                    raise AgentAdminError("an agent on CowAgent cannot move to an external engine")
+                if engine:
+                    new_engine = keep_masked_env(self._engine(engine), current.engine)
+                else:
+                    new_engine, to_builtin = None, True
+            if new_engine:
                 if make_default:
                     raise AgentAdminError("an agent on an external engine cannot be the default")
                 model = bot_type = None
@@ -633,6 +638,10 @@ class AgentAdminService:
                     else tuple(self._asset_list(list(skills), "skills"))
                 )
             )
+            # An engine starts from no skills, picked one by one; on CowAgent
+            # that would be an Agent without any, so it takes the shared set.
+            if to_builtin and skills is _UNSET and not new_skills:
+                new_skills = None
             new_knowledge = (
                 current.knowledge
                 if knowledge is _UNSET
@@ -655,6 +664,10 @@ class AgentAdminService:
                 knowledge=new_knowledge,
                 engine=new_engine,
             )
+            if to_builtin:
+                # What CowAgent keeps there and an engine did not: its own
+                # MEMORY.md and memory folder. Files already there stay.
+                self._bootstrap_workspace(current.workspace)
             registry.upsert(updated)
             if not new_enabled:
                 registry.set_enabled(agent_id, False)

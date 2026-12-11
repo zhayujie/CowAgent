@@ -633,11 +633,22 @@ def test_admin_creates_and_edits_an_agent_on_an_engine(admin):
     with pytest.raises(AgentAdminError):
         service.update_agent("primary", engine={"preset": "codex"})
     with pytest.raises(AgentAdminError):
-        service.update_agent("claude", engine=None)
-    with pytest.raises(AgentAdminError):
         service.update_agent("claude", make_default=True)
     with pytest.raises(AgentAdminError):
         service.create_agent("bad", "Bad", engine={"preset": "nope"})
+
+    # Moved to CowAgent: its persona stays, it gains its own memory and the
+    # shared skills, and it can then be the default.
+    persona_text = (workspace / "AGENT.md").read_text(encoding="utf-8")
+    moved = service.update_agent("claude", engine=None)
+    assert "engine" not in moved and moved.get("skills") is None
+    assert (workspace / "AGENT.md").read_text(encoding="utf-8") == persona_text
+    assert (workspace / "MEMORY.md").exists() and (workspace / "memory").is_dir()
+    saved = {a["id"]: a for a in team.read({"agent_workspace": str(root)})["agents"]}
+    assert "engine" not in saved["claude"]
+    with pytest.raises(AgentAdminError):
+        service.update_agent("claude", engine={"preset": "codex"})
+    service.update_agent("claude", make_default=True)
 
 
 def test_turns_for_an_engine_agent_go_to_its_peer(tmp_path, clean_transports, monkeypatch):

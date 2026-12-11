@@ -348,8 +348,9 @@ function renderAgentDetail() {
         <div class="agent-field">
             ${fieldLabelWithTip(t('agents_engine'), t('agents_engine_hint'))}
             ${engineDropdownHTML('agent-edit-engine-preset')}
+            <div id="agent-edit-builtin-hint" class="agent-field-hint hidden">${escapeHtml(t('agents_engine_to_builtin_hint'))}</div>
         </div>
-        <div class="agent-engine-settings">${engineFormHTML('agent-edit', agent.engine)}</div>` : `
+        <div class="agent-engine-settings" id="agent-edit-engine-settings">${engineFormHTML('agent-edit', agent.engine)}</div>` : `
         <div class="agent-field">
             <label class="agent-field-label">${escapeHtml(t('agents_model'))}</label>
             ${isDefault
@@ -404,7 +405,7 @@ function renderAgentDetail() {
     renderAvatarPicker('agent-edit-avatar', agent, (file) => uploadAgentAvatar(agent.id, file));
 
     if (external) {
-        initEngineForm('agent-edit', agent.engine, agent.id);
+        initEngineForm('agent-edit', agent.engine, agent.id, onEditEngineChange, false, true);
     } else if (!isDefault) {
         const dd = document.getElementById('agent-edit-model');
         const opts = agentModelDropdownOptions();
@@ -822,8 +823,8 @@ function enginePresetOptions(catalog, withBuiltin) {
 // Fill the engine picker (``${prefix}-engine-preset``) and the settings drawn
 // by engineFormHTML. ``key`` is the Agent id the checks are kept under ('' for
 // an Agent not created yet); a new Agent (``isNew``) is offered CowAgent itself
-// first.
-function initEngineForm(prefix, engine, key, onChange, isNew) {
+// first, as is an existing one moving to it (``withBuiltin``).
+function initEngineForm(prefix, engine, key, onChange, isNew, withBuiltin) {
     engine = engine || {};
     const presetEl = document.getElementById(`${prefix}-engine-preset`);
     if (!presetEl) return Promise.resolve();
@@ -841,7 +842,7 @@ function initEngineForm(prefix, engine, key, onChange, isNew) {
         // is checked once it has been typed in.
         if (value !== ENGINE_BUILTIN && value !== ENGINE_CUSTOM) checkEngine(prefix, key);
     };
-    const fill = catalog => initDropdown(presetEl, enginePresetOptions(catalog, isNew), selected, choose);
+    const fill = catalog => initDropdown(presetEl, enginePresetOptions(catalog, isNew || withBuiltin), selected, choose);
     fill(engineCatalog);
     ['permission', 'share'].forEach(name => {
         const seg = document.getElementById(`${prefix}-engine-${name}`);
@@ -1220,14 +1221,35 @@ function createAgentWorkspace() {
     }).catch(err => { status.textContent = err.message; });
 }
 
-function saveAgentProfile() {
+// An Agent on an external engine moving to CowAgent drops the engine settings.
+function onEditEngineChange(value) {
+    const builtin = value === ENGINE_BUILTIN;
+    document.getElementById('agent-edit-engine-settings')?.classList.toggle('hidden', builtin);
+    document.getElementById('agent-edit-builtin-hint')?.classList.toggle('hidden', !builtin);
+}
+
+function saveAgentProfile(confirmed) {
     const agent = findAgent(selectedAdminAgentId);
     if (!agent) return;
     const payload = {
         name: document.getElementById('agent-edit-name')?.value.trim(),
         description: document.getElementById('agent-edit-description')?.value.trim() || '',
     };
-    if (agent.engine) {
+    const toBuiltin = agent.engine
+        && getDropdownValue(document.getElementById('agent-edit-engine-preset')) === ENGINE_BUILTIN;
+    if (toBuiltin) {
+        if (confirmed !== true) {
+            showConfirmDialog({
+                title: t('agents_engine_to_builtin_title'),
+                message: t('agents_engine_to_builtin_confirm').replace('{name}', agent.name || agent.id),
+                okText: t('agents_engine_to_builtin_ok'),
+                cancelText: t('cancel'),
+                onConfirm: () => saveAgentProfile(true),
+            });
+            return;
+        }
+        payload.engine = null;
+    } else if (agent.engine) {
         payload.engine = readEngineForm('agent-edit', agent.engine);
         if (payload.engine.command === '') {
             const status = document.getElementById('agent-profile-status');
