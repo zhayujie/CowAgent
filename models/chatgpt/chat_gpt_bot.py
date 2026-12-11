@@ -16,7 +16,12 @@ from common import const
 from common.i18n import t as _t
 from models.bot import Bot
 from models.openai_compatible_bot import OpenAICompatibleBot
-from models.custom_provider import resolve_custom_credentials, resolve_custom_headers, parse_custom_bot_type
+from models.custom_provider import (
+    resolve_custom_credentials,
+    resolve_custom_headers,
+    resolve_custom_send_sampling_params,
+    parse_custom_bot_type,
+)
 from models.cowagent_provider import resolve_cowagent_credentials
 from models.chatgpt.chat_gpt_session import ChatGPTSession
 from models.openai.open_ai_image import OpenAIImage
@@ -114,6 +119,10 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             'default_frequency_penalty': conf().get("frequency_penalty", 0.0),
             'default_presence_penalty': conf().get("presence_penalty", 0.0),
             'api_type': self._openai_api_type(),
+            # Per-provider: a custom entry may set "send_sampling_params": false
+            # for a model that accepts only fixed sampling values. True for
+            # every other bot type, which keeps today's request unchanged.
+            'send_sampling_params': resolve_custom_send_sampling_params(self._bot_type),
         }
 
     def _openai_api_type(self) -> str:

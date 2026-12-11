@@ -143,6 +143,14 @@ class OpenAICompatibleBot:
                 value = kwargs.get(key, api_config.get(f"default_{key}", 0.0))
                 if value:
                     request_params[key] = value
+            # A model may accept one sampling value only — several thinking
+            # models reject any temperature but 1 — and its name does not
+            # always say so. A provider entry can opt out of sending them, so
+            # the endpoint applies its own fixed values. Only an explicit False
+            # turns this off: every existing provider keeps today's request.
+            if api_config.get("send_sampling_params", True) is False:
+                for key in ("temperature", "top_p", "frequency_penalty", "presence_penalty"):
+                    request_params.pop(key, None)
             # Ask for a final usage chunk on streaming calls so the agent can
             # surface a real prompt_tokens count (context-usage indicator)
             # instead of the char-based estimate. Providers that don't support
