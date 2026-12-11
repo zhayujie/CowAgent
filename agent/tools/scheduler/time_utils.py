@@ -20,6 +20,9 @@ except ImportError:
 
 UTC = timezone.utc
 
+# How late an occurrence may be and still run; see SchedulerService._is_task_due.
+CATCH_UP_WINDOW_SECONDS = 600
+
 # Fields whose persisted values are scheduling instants. Other metadata such
 # as created_at/updated_at is not needed by the comparison path and is left
 # alone for compatibility with external editors.
