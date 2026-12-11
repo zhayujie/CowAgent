@@ -177,7 +177,7 @@ def next_cron_occurrence(expression: str, after: datetime, zone=None) -> datetim
             after = after.astimezone().replace(tzinfo=None)
         return croniter(expression, after).get_next(datetime)
 
-    after_utc = after.astimezone(UTC) if after.tzinfo is not None else after
+    after_utc = after.astimezone(UTC)
     local_after = after_utc.astimezone(zone).replace(tzinfo=None)
     occurrences = croniter(expression, local_after)
     while True:
