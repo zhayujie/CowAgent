@@ -84,6 +84,20 @@
                                 </div>
                                 <div class="agent-field">
                                     <div class="agent-field-label-row">
+                                        <label class="agent-field-label" data-i18n="agents_engine">引擎</label>
+                                        <span class="agent-field-tip" data-i18n-tip="agents_engine_hint"><i class="fas fa-circle-info"></i></span>
+                                    </div>
+                                    <div id="agent-create-engine-preset" class="cfg-dropdown" tabindex="0">
+                                        <div class="cfg-dropdown-selected">
+                                            <span class="cfg-dropdown-text">CowAgent</span>
+                                            <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                        </div>
+                                        <div class="cfg-dropdown-menu"></div>
+                                    </div>
+                                </div>
+                                <div id="agent-create-engine" class="hidden"></div>
+                                <div class="agent-field" data-builtin-only>
+                                    <div class="agent-field-label-row">
                                         <label class="agent-field-label" data-i18n="agents_clone_label">从已有智能体复制</label>
                                         <span class="agent-field-tip" data-i18n-tip="agents_clone_hint"><i class="fas fa-circle-info"></i></span>
                                     </div>
@@ -95,7 +109,7 @@
                                         <div class="cfg-dropdown-menu"></div>
                                     </div>
                                 </div>
-                                <div class="agent-field">
+                                <div class="agent-field" data-builtin-only>
                                     <div class="agent-field-label-row">
                                         <label class="agent-field-label" data-i18n="agents_knowledge">知识库</label>
                                         <span class="agent-field-tip" data-i18n-tip="agents_knowledge_hint"><i class="fas fa-circle-info"></i></span>

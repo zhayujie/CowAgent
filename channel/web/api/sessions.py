@@ -740,6 +740,7 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
     an unknown, unavailable row, and the agent behind it must not be offered
     again as somebody left to invite.
     """
+    from agent.multiagent import peer as peer_of
     from agent.registry import get_agent_registry
 
     registry = get_agent_registry()
@@ -751,7 +752,13 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
         try:
             profile = registry.get_addressed(member_id, require_enabled=False)
         except Exception:
-            members.append({"id": member_id, "name": member_id, "available": False})
+            found = peer_of(member_id)
+            if found is not None and found.id not in seen:
+                seen.add(found.id)
+                members.append({"id": found.id, "name": found.name, "avatar": "",
+                                "available": True})
+            elif found is None:
+                members.append({"id": member_id, "name": member_id, "available": False})
             continue
         # Keyed on the resolved id: an alias and the id it resolves to are one
         # teammate, so the panel lists the row once like the roster does.

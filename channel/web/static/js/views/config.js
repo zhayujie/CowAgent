@@ -66,6 +66,24 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
         faceEl.innerHTML = (opt && opt.agent) ? agentAvatarHTML(opt.agent, 20) : '';
     }
 
+    // Optional small logo before the label (opt.icon: an image URL).
+    function iconEl(opt) {
+        const wrap = document.createElement('span');
+        wrap.className = 'cfg-dropdown-icon-wrap';
+        const img = document.createElement('img');
+        img.className = 'cfg-dropdown-icon' + (opt.iconInvert ? ' provider-logo-invert-dark' : '');
+        img.src = opt.icon;
+        img.alt = '';
+        wrap.appendChild(img);
+        return wrap;
+    }
+
+    function paintText(opt, fallback) {
+        textEl.textContent = '';
+        if (opt && opt.icon) textEl.appendChild(iconEl(opt));
+        textEl.appendChild(document.createTextNode(opt ? opt.label : (fallback || '')));
+    }
+
     function render() {
         menuEl.innerHTML = '';
         options.forEach(opt => {
@@ -93,22 +111,25 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
                     badgeEl.textContent = opt.badge;
                     item.appendChild(badgeEl);
                 }
-            } else if (opt.hint) {
+            } else if (opt.hint || opt.icon) {
+                if (opt.icon) item.appendChild(iconEl(opt));
                 const labelEl = document.createElement('span');
                 labelEl.className = 'cfg-dropdown-label';
                 labelEl.textContent = opt.label;
-                const hintEl = document.createElement('span');
-                hintEl.className = 'cfg-dropdown-hint';
-                hintEl.textContent = opt.hint;
                 item.appendChild(labelEl);
-                item.appendChild(hintEl);
+                if (opt.hint) {
+                    const hintEl = document.createElement('span');
+                    hintEl.className = 'cfg-dropdown-hint';
+                    hintEl.textContent = opt.hint;
+                    item.appendChild(hintEl);
+                }
             } else {
                 item.textContent = opt.label;
             }
             item.addEventListener('click', (e) => {
                 e.stopPropagation();
                 el._ddValue = opt.value;
-                textEl.textContent = opt.label;
+                paintText(opt);
                 // Now that a real option is picked, drop the muted placeholder
                 // style — otherwise the chosen label stays grey (visible on
                 // dropdowns that start in a placeholder state, e.g. the chat
@@ -124,7 +145,7 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
         });
         const sel = options.find(o => o.value === el._ddValue);
         if (sel) {
-            textEl.textContent = sel.label;
+            paintText(sel);
             paintFace(sel);
             textEl.classList.remove('text-slate-400', 'dark:text-slate-500');
         } else if (opts.placeholder && !el._ddValue) {
@@ -135,7 +156,7 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
             paintFace(null);
             textEl.classList.add('text-slate-400', 'dark:text-slate-500');
         } else {
-            textEl.textContent = options[0] ? options[0].label : '--';
+            paintText(options[0], '--');
             paintFace(options[0]);
             textEl.classList.remove('text-slate-400', 'dark:text-slate-500');
             if (options[0]) el._ddValue = options[0].value;
@@ -152,11 +173,14 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
             if (willOpen) {
                 // Flip the menu above the control when it would otherwise be
                 // clipped against the viewport bottom (e.g. the last channel's
-                // config dropdown sitting near the window edge).
+                // config dropdown sitting near the window edge), or against
+                // the scrolling body of the modal it sits in.
                 const rect = el.getBoundingClientRect();
-                const below = window.innerHeight - rect.bottom;
+                const box = el.closest('.agent-modal-body')?.getBoundingClientRect();
+                const below = Math.min(window.innerHeight, box ? box.bottom : Infinity) - rect.bottom;
+                const above = rect.top - Math.max(0, box ? box.top : 0);
                 const menuH = Math.min(menuEl.scrollHeight || 240, 280) + 8;
-                el.classList.toggle('drop-up', below < menuH && rect.top > below);
+                el.classList.toggle('drop-up', below < menuH && above > below);
             }
             el.classList.toggle('open');
         });

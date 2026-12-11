@@ -104,7 +104,9 @@ function _renderModelChip() {
     // Once a conversation has more than one Agent there is no single model to
     // show: each answers on its own. Pinning one here would silently apply to
     // whoever happens to own the conversation.
-    const shared = sharedConversation();
+    // An Agent on an external engine picks its own model.
+    const external = typeof findAgent === 'function' && !!findAgent(activeAgentId)?.engine;
+    const shared = sharedConversation() || external;
     btn.classList.toggle('hidden', shared);
     if (shared) {
         _modelMenu()?.classList.add('hidden');

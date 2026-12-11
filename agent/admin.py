@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional
 
 from agent import team
+from agent.external.spec import keep_masked_env, masked_engine, normalise_engine
 from agent.registry import AgentProfile, AgentRegistry
 from common.log import logger
 from common.utils import expand_path
@@ -51,6 +52,12 @@ class StaleRosterError(AgentAdminError):
 
 def _revision(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+def _with_name(persona: str, name: str) -> str:
+    """The persona with its name placeholder filled in, if it has one."""
+    return re.sub(r"^(- \*\*(?:名字|Name)\*\*:).*$", lambda m: f"{m.group(1)} {name}",
+                  persona, count=1, flags=re.MULTILINE)
 
 
 def _roster_revision(settings: Mapping) -> str:
@@ -202,7 +209,7 @@ class AgentAdminService:
             default_id = registry.default_agent_id
             agents = []
             for profile in registry.list():
-                data = profile.to_dict()
+                data = self._public(profile)
                 # Whether this Agent reads the shared knowledge base or its own,
                 # derived from the workspace so the UI can show the toggle state.
                 data["knowledge_mode"] = self._knowledge_mode_of(profile, default_id)
@@ -248,6 +255,14 @@ class AgentAdminService:
         )
 
     @staticmethod
+    def _seed_persona(destination: Path) -> None:
+        from agent.prompt.workspace import DEFAULT_AGENT_FILENAME, _get_agent_template
+
+        target = destination / DEFAULT_AGENT_FILENAME
+        if not target.exists():
+            target.write_text(_get_agent_template(), encoding="utf-8")
+
+    @staticmethod
     def _seed_name(workspace: str, name: str) -> None:
         """Write the given name into the Agent's own AGENT.md.
 
@@ -264,13 +279,7 @@ class AgentAdminService:
             original = path.read_text(encoding="utf-8")
         except OSError:
             return
-        updated = re.sub(
-            r"^(- \*\*(?:名字|Name)\*\*:).*$",
-            lambda m: f"{m.group(1)} {name}",
-            original,
-            count=1,
-            flags=re.MULTILINE,
-        )
+        updated = _with_name(original, name)
         if updated == original:
             return
         try:
@@ -405,12 +414,23 @@ class AgentAdminService:
         knowledge: Optional[Iterable[str]] = None,
         knowledge_mode: str = None,
         skill_mode: str = None,
+        engine: Optional[Mapping] = None,
         revision: str = None,
     ) -> Dict:
         if knowledge_mode not in (None, "shared", "own"):
             raise AgentAdminError("knowledge mode must be 'shared' or 'own'")
         if skill_mode not in (None, "shared", "own"):
             raise AgentAdminError("skill mode must be 'shared' or 'own'")
+        if engine:
+            engine = self._engine(engine)
+            # The engine brings its own persona and tools; CowAgent's skills
+            # are picked for it one by one, starting from none.
+            clone_from = None
+            skills = [] if skills is None else skills
+            knowledge = None
+            knowledge_mode = skill_mode = None
+        else:
+            engine = None
         with self._lock:
             settings = self._load()
             registry = self._registry(settings)
@@ -465,15 +485,23 @@ class AgentAdminService:
 
             created_destination = not destination.exists()
             try:
-                self._bootstrap_workspace(workspace)
-                if source is not None:
-                    self._clone_persona(source, destination)
-                # USER.md describes the operator, not the persona, so it belongs
-                # to whoever runs the instance: seed every new Agent with the
-                # default's copy (unless a chosen template already supplied one),
-                # so the operator profile carries over rather than starting blank.
-                self._seed_user_profile(registry, destination, cloned=source is not None)
-                self._seed_name(workspace, name)
+                if engine:
+                    # Only the persona and the user profile: the engine has its
+                    # own tools, and its memory is the shared one.
+                    destination.mkdir(parents=True, exist_ok=True)
+                    self._seed_persona(destination)
+                    self._seed_user_profile(registry, destination, cloned=False)
+                    self._seed_name(workspace, name)
+                else:
+                    self._bootstrap_workspace(workspace)
+                    if source is not None:
+                        self._clone_persona(source, destination)
+                    # USER.md describes the operator, not the persona, so it belongs
+                    # to whoever runs the instance: seed every new Agent with the
+                    # default's copy (unless a chosen template already supplied one),
+                    # so the operator profile carries over rather than starting blank.
+                    self._seed_user_profile(registry, destination, cloned=source is not None)
+                    self._seed_name(workspace, name)
                 if knowledge_mode == "own":
                     if source_mode == "own":
                         self._clone_own_knowledge(source, destination)
@@ -496,6 +524,7 @@ class AgentAdminService:
                         if knowledge is None
                         else tuple(self._asset_list(list(knowledge), "knowledge"))
                     ),
+                    engine=engine,
                 )
                 registry.upsert(profile)
                 profiles = self._explicit_profiles(settings, self._registry(settings))
@@ -515,7 +544,21 @@ class AgentAdminService:
                 if created_destination and destination.exists():
                     shutil.rmtree(destination, ignore_errors=True)
                 raise
-            return profile.to_dict()
+            return self._public(profile)
+
+    @staticmethod
+    def _engine(raw) -> Dict:
+        try:
+            return normalise_engine(raw)
+        except ValueError as e:
+            raise AgentAdminError(str(e)) from None
+
+    @staticmethod
+    def _public(profile: AgentProfile) -> Dict:
+        data = profile.to_dict()
+        if profile.engine:
+            data["engine"] = masked_engine(profile.engine)
+        return data
 
     def update_agent(
         self,
@@ -530,12 +573,29 @@ class AgentAdminService:
         bot_type: str = None,
         skills=_UNSET,
         knowledge=_UNSET,
+        engine=_UNSET,
         revision: str = None,
     ) -> Dict:
         with self._lock:
             settings = self._load()
             registry = self._registry(settings)
             current = registry.get(agent_id, require_enabled=False)
+            # An Agent on an external engine can move to another engine or to
+            # CowAgent; one on CowAgent stays, as its own memory has no place
+            # on an engine that shares the default Agent's.
+            new_engine = current.engine
+            to_builtin = False
+            if engine is not _UNSET:
+                if not current.is_external:
+                    raise AgentAdminError("an agent on CowAgent cannot move to an external engine")
+                if engine:
+                    new_engine = keep_masked_env(self._engine(engine), current.engine)
+                else:
+                    new_engine, to_builtin = None, True
+            if new_engine:
+                if make_default:
+                    raise AgentAdminError("an agent on an external engine cannot be the default")
+                model = bot_type = None
             new_enabled = current.enabled if enabled is None else enabled
             if not isinstance(new_enabled, bool):
                 raise AgentAdminError("enabled must be a boolean")
@@ -578,6 +638,10 @@ class AgentAdminService:
                     else tuple(self._asset_list(list(skills), "skills"))
                 )
             )
+            # An engine starts from no skills, picked one by one; on CowAgent
+            # that would be an Agent without any, so it takes the shared set.
+            if to_builtin and skills is _UNSET and not new_skills:
+                new_skills = None
             new_knowledge = (
                 current.knowledge
                 if knowledge is _UNSET
@@ -598,7 +662,12 @@ class AgentAdminService:
                 avatar=new_avatar,
                 skills=new_skills,
                 knowledge=new_knowledge,
+                engine=new_engine,
             )
+            if to_builtin:
+                # What CowAgent keeps there and an engine did not: its own
+                # MEMORY.md and memory folder. Files already there stay.
+                self._bootstrap_workspace(current.workspace)
             registry.upsert(updated)
             if not new_enabled:
                 registry.set_enabled(agent_id, False)
@@ -616,7 +685,7 @@ class AgentAdminService:
                 {"agents": profiles, "default_agent_id": registry.default_agent_id},
                 revision,
             )
-            return updated.to_dict()
+            return self._public(updated)
 
     def archive_agent(self, agent_id: str, revision: str = None) -> Dict:
         return self.update_agent(agent_id, enabled=False, revision=revision)
@@ -904,12 +973,37 @@ class AgentAdminService:
                     raise AgentAdminError("core file exceeds 1 MiB")
             else:
                 raw = b""
+            exists = path.exists()
             return {
                 "filename": filename,
-                "content": raw.decode("utf-8"),
+                # A missing file opens on its template; saving it creates the file.
+                "content": raw.decode("utf-8") if exists else self._core_template(agent_id, filename),
                 "revision": _revision(raw),
-                "exists": path.exists(),
+                "exists": exists,
             }
+
+    def _core_template(self, agent_id: str, filename: str) -> str:
+        from agent.prompt.workspace import _get_agent_template, _get_user_template
+
+        registry = self._registry(self._load())
+        profile = registry.get(agent_id, require_enabled=False)
+        # A CowAgent workspace is created with its files; only an Agent made
+        # for an external engine before it had any can be missing them.
+        if not profile.engine:
+            return ""
+        if filename == "AGENT.md":
+            return _with_name(_get_agent_template(), profile.name)
+        if filename == "USER.md":
+            try:
+                src = registry.get(require_enabled=False).workspace_path / "USER.md"
+                if src.is_file() and src.resolve() != (profile.workspace_path / "USER.md").resolve():
+                    return src.read_text(encoding="utf-8")
+            except Exception:
+                pass
+            return _get_user_template()
+        # CowAgent's rules (RULE.md) describe its own workspace and memory
+        # upkeep, which an external engine does not do.
+        return ""
 
     def write_core_file(
         self, agent_id: str, filename: str, content: str, revision: str

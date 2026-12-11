@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -48,10 +48,17 @@ class AgentProfile:
     # collapse into one falsy case.
     skills: Optional[Tuple[str, ...]] = None
     knowledge: Optional[Tuple[str, ...]] = None
+    #: A third-party engine this Agent runs on instead of CowAgent's own, e.g.
+    #: ``{"protocol": "acp", "preset": "claude-code"}``. ``None`` is CowAgent.
+    engine: Optional[Dict[str, Any]] = field(default=None, hash=False)
 
     @property
     def workspace_path(self) -> Path:
         return Path(self.workspace)
+
+    @property
+    def is_external(self) -> bool:
+        return bool(self.engine)
 
     def to_dict(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {
@@ -72,6 +79,8 @@ class AgentProfile:
             data["skills"] = list(self.skills)
         if self.knowledge is not None:
             data["knowledge"] = list(self.knowledge)
+        if self.engine:
+            data["engine"] = dict(self.engine)
         return data
 
 
@@ -103,6 +112,24 @@ def _asset_selection(
         if name and name not in seen:
             seen.append(name)
     return tuple(seen)
+
+
+ENGINE_PROTOCOLS = ("acp",)
+
+
+def _engine(raw: Mapping[str, Any], agent_id: str) -> Optional[Dict[str, Any]]:
+    value = raw.get("engine")
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise AgentRegistryError(f"agent '{agent_id}' engine must be an object when set")
+    if value.get("protocol") not in ENGINE_PROTOCOLS:
+        raise AgentRegistryError(
+            f"agent '{agent_id}' engine protocol must be one of {', '.join(ENGINE_PROTOCOLS)}"
+        )
+    if not value.get("preset") and not value.get("command"):
+        raise AgentRegistryError(f"agent '{agent_id}' engine needs a preset or a command")
+    return dict(value)
 
 
 def _profile_from_mapping(
@@ -163,6 +190,7 @@ def _profile_from_mapping(
         avatar=avatar.strip() if isinstance(avatar, str) and avatar.strip() else None,
         skills=_asset_selection(raw, agent_id, "skills"),
         knowledge=_asset_selection(raw, agent_id, "knowledge"),
+        engine=_engine(raw, agent_id),
     )
 
 
@@ -274,6 +302,8 @@ class AgentRegistry:
             raise AgentRegistryError(f"default agent '{agent_id}' is not configured")
         if not profile.enabled:
             raise AgentRegistryError(f"default agent '{agent_id}' is disabled")
+        if profile.is_external:
+            raise AgentRegistryError(f"default agent '{agent_id}' cannot run on an external engine")
 
     def get(self, agent_id: Optional[str] = None, require_enabled: bool = True) -> AgentProfile:
         with self._lock:
@@ -336,6 +366,8 @@ class AgentRegistry:
     def set_default(self, agent_id: str) -> None:
         with self._lock:
             profile = self.get(agent_id, require_enabled=True)
+            if profile.is_external:
+                raise AgentRegistryError(f"default agent '{agent_id}' cannot run on an external engine")
             self._default_agent_id = profile.id
 
     def remove(self, agent_id: str) -> AgentProfile:

@@ -51,6 +51,10 @@ def _bind_channel_instance(channel_type: str, instance_id: str = "", agent_id: s
         raise ValueError("channel_type is required")
     target_id = (instance_id or "").strip() or ctype
     agent_id = (agent_id or "").strip()
+    from agent import external
+
+    if external.external_profile(agent_id) is not None:
+        raise ValueError("an agent on an external engine can join a channel's team, not own it")
 
     inst = upsert_instance(
         conf(),
@@ -131,7 +135,8 @@ def _reload_agent_runtime(service, changed_agent_ids=None) -> None:
     # Reconcile schedulers against what is already running, rather than
     # stopping and recreating the whole set.
     from agent.tools.scheduler.integration import init_scheduler, stop_scheduler
-    live_ids = {p.id for p in registry.list(include_disabled=False)}
+    # An external engine runs its own turns; CowAgent's scheduler has nothing to run there.
+    live_ids = {p.id for p in registry.list(include_disabled=False) if not p.is_external}
     previously = set(agent_bridge.scheduler_agent_ids)
 
     for agent_id in previously - live_ids:
@@ -142,7 +147,7 @@ def _reload_agent_runtime(service, changed_agent_ids=None) -> None:
         agent_bridge.scheduler_agent_ids.discard(agent_id)
 
     for profile in registry.list(include_disabled=False):
-        if profile.id in previously:
+        if profile.id in previously or profile.is_external:
             continue  # already has a running scheduler; init_scheduler is a no-op
         if init_scheduler(agent_bridge, profile.workspace, profile.id):
             agent_bridge.scheduler_agent_ids.add(profile.id)
@@ -155,6 +160,53 @@ def _reload_agent_runtime(service, changed_agent_ids=None) -> None:
             agent_bridge.clear_agent(agent_id)
         except Exception as e:
             logger.warning(f"[WebChannel] clear_agent({agent_id}) failed: {e}")
+
+
+_ENGINE_ACTIONS = ("list_engines", "check_engine", "install_engine", "engine_job")
+
+
+def _engine_action(action: str, body: dict, service) -> dict:
+    """Choosing, checking and installing an external engine from the console.
+
+    None of these edit the roster, so they skip the revision guard and the
+    runtime reload.
+    """
+    import shutil
+
+    from agent.external import probe
+    from agent.external.spec import PRESETS, keep_masked_env, normalise_engine, preset_catalog
+
+    if action == "list_engines":
+        presets = preset_catalog()
+        for item in presets:
+            command = PRESETS[item["id"]].get("command") or [""]
+            item["installed"] = bool(shutil.which(command[0]))
+        return {"presets": presets, "npm": bool(shutil.which("npm"))}
+    if action == "engine_job":
+        job = probe.job(str(body.get("job_id") or ""))
+        if job is None:
+            raise ValueError("no such job")
+        return job
+    if action == "install_engine":
+        return probe.start_install(str(body.get("preset") or ""))
+
+    agent_id = str(body.get("id") or "").strip()
+    stored = None
+    if agent_id:
+        from agent import external
+
+        profile = external.external_profile(agent_id)
+        if profile is None:
+            raise ValueError(f"'{agent_id}' does not run on an external engine")
+        stored = dict(profile.engine)
+    raw = body.get("engine")
+    if raw:
+        engine = keep_masked_env(normalise_engine(raw), stored)
+    elif stored is not None:
+        engine = stored
+    else:
+        raise ValueError("engine is required")
+    return probe.start_check(engine, agent_id)
 
 
 class AgentsHandler:
@@ -178,6 +230,11 @@ class AgentsHandler:
             action = body.get("action")
             service = _agent_admin_service()
             revision = body.get("revision") or None
+            if action in _ENGINE_ACTIONS:
+                return json.dumps(
+                    {"status": "success", "result": _engine_action(action, body, service)},
+                    ensure_ascii=False,
+                )
             if action == "create":
                 result = service.create_agent(
                     agent_id=body.get("id", ""),
@@ -191,6 +248,7 @@ class AgentsHandler:
                     skills=body.get("skills"),
                     knowledge=body.get("knowledge"),
                     knowledge_mode=body.get("knowledge_mode") or None,
+                    engine=body.get("engine") or None,
                     revision=revision,
                 )
             elif action == "update":
@@ -208,6 +266,8 @@ class AgentsHandler:
                     updates["skills"] = body.get("skills")
                 if "knowledge" in body:
                     updates["knowledge"] = body.get("knowledge")
+                if "engine" in body:
+                    updates["engine"] = body.get("engine")
                 result = service.update_agent(body.get("id", ""), **updates)
             elif action == "archive":
                 result = service.archive_agent(body.get("id", ""), revision=revision)
@@ -246,6 +306,10 @@ class AgentsHandler:
             if action in ("update", "archive", "delete", "set_knowledge_mode"):
                 changed = [body.get("id", "")] if body.get("id") else None
             _reload_agent_runtime(service, changed_agent_ids=changed)
+            if body.get("id") and (action in ("archive", "delete") or (action == "update" and "engine" in body)):
+                from agent import external
+
+                external.reset(body.get("id"))
             # Hand back the fresh revision so a client making rapid successive
             # edits (e.g. ticking skill checkboxes) can chain them without a
             # full reload and without tripping the stale-roster guard.

@@ -1353,6 +1353,13 @@ class AgentInitializer:
 
     def _flush_all_agents(self):
         """Flush memory for all active agent sessions, then run Deep Dream."""
+        try:
+            from agent import external
+
+            external.flush_daily()
+        except Exception as e:
+            logger.warning(f"[DailyFlush] External agents failed: {e}")
+
         agents = [
             (f"{agent_id}:{session_id or 'default'}", agent)
             for agent_id, session_id, agent in self.agent_bridge.iter_agent_instances()

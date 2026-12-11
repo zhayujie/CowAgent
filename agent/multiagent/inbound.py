@@ -73,6 +73,9 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
         return fail(f"Invalid delegation policy: {exc}", target.id, target.name)
     if not policy.enabled:
         return fail("Agent delegation is disabled", target.id, target.name)
+    if target.is_external:
+        return fail(f"'{target.id}' runs on an external engine and is not served to peers",
+                    target.id, target.name)
     # Enforce this side's allowlist too; a clear drops a transcript, so it is
     # gated the same way.
     if not policy.allows(source_id, target.id):

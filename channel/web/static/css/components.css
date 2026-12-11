@@ -290,6 +290,19 @@
     box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
 }
 .cfg-dropdown.open .cfg-dropdown-menu { display: block; }
+/* Fixed box so a large SVG viewBox cannot stretch or collapse the row. */
+.cfg-dropdown-icon-wrap {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; flex: 0 0 18px; margin-right: 8px; overflow: hidden;
+}
+.cfg-dropdown-icon {
+    display: block; width: 16px; height: 16px; max-width: 16px; max-height: 16px;
+    object-fit: contain;
+}
+.cfg-dropdown-text {
+    display: inline-flex; align-items: center; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+}
 /* A dropdown inside a scrolling modal body (e.g. the "add vendor" provider
    picker) would otherwise be clipped by the body's overflow-y-auto. While one
    is open, let the body overflow so the menu can extend past it; the menu's own
