@@ -283,8 +283,8 @@ function renderBoardCard(task, approvals) {
         callout = `<div class="board-card-callout is-wait"><i class="fas fa-hand"></i><span>${escapeHtml(t('board_status_stopped'))}</span></div>`;
     } else if (status === 'waiting') {
         const what = approvals.map(a => a.label).filter(Boolean).join('、');
-        const label = t('board_wait_approval') + (what ? ` · ${what}` : '');
-        callout = `<div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${escapeHtml(label)}</span></div>`;
+        const label = `<b class="callout-key">${escapeHtml(t('board_wait_approval'))}</b>${what ? ` · ${escapeHtml(what)}` : ''}`;
+        callout = `<div class="board-card-callout is-wait"><i class="fas fa-shield-halved"></i><span>${label}</span></div>`;
     } else if (status === 'failed' && task.error) {
         callout = `<div class="board-card-callout is-error"><i class="fas fa-circle-exclamation"></i><span>${escapeHtml(task.error)}</span></div>`;
     }
@@ -478,6 +478,18 @@ function loadBoardTargets(force) {
     });
 }
 
+// Chat avatars from the contact directory, fetched apart from the targets so
+// the picker shows at once and the faces fill in when they arrive.
+let boardAvatarsPromise = null;
+function loadBoardAvatars(force) {
+    if (!boardAvatarsPromise || force) {
+        boardAvatarsPromise = boardFetchJSON('/api/tasks/targets?avatars=1')
+            .then(data => data.avatars || {})
+            .catch(() => ({}));
+    }
+    return boardAvatarsPromise;
+}
+
 function boardTargetKey(target) {
     return target && target.receiver ? `${target.instance_id || ''}\n${target.receiver}` : '';
 }
@@ -545,6 +557,10 @@ function boardChatLabel(chat) {
     return chat.name ? `${kind} · ${chat.name}` : kind;
 }
 
+function boardChatGlyph(isGroup) {
+    return isGroup ? { glyph: 'fa-users', glyphTone: 'is-group' } : { glyph: 'fa-user' };
+}
+
 // Chats come most recent first; a direct chat is the safer default than a group.
 function boardDefaultChat(bot) {
     const chats = (bot && bot.chats) || [];
@@ -561,6 +577,7 @@ function mountTargetPicker(box, current, onChange) {
     const chatEl = box.querySelector('.tp-chat');
     const hintEl = box.querySelector('.tp-hint');
     let bots = [];
+    let avatars = {};
     let botId = current && current.receiver ? (current.instance_id || '') : '';
     let key = boardTargetKey(current);
     const findBot = id => bots.find(b => b.instance_id === id);
@@ -593,10 +610,13 @@ function mountTargetPicker(box, current, onChange) {
             value: boardTargetKey(c),
             label: boardChatLabel(c),
             hint: c.last_seen_at ? t('board_target_seen').replace('{t}', boardRelTime(c.last_seen_at)) : '',
+            ...boardChatGlyph(c.is_group),
+            icon: avatars[boardTargetKey(c)] || '',
+            iconRound: true,
         }));
         // A chat the directory has since forgotten stays selectable as saved.
         if (key && !options.some(o => o.value === key)) {
-            options.unshift({ value: key, label: (current && current.label) || t('board_target_direct'), hint: '' });
+            options.unshift({ value: key, label: (current && current.label) || t('board_target_direct'), hint: '', ...boardChatGlyph(false) });
         }
         if (!options.length) {
             chatEl.classList.add('hidden');
@@ -623,6 +643,11 @@ function mountTargetPicker(box, current, onChange) {
             paintChats();
         });
         paintChats();
+        loadBoardAvatars(force).then(found => {
+            if (!Object.keys(found).length) return;
+            avatars = found;
+            paintChats();
+        });
     }).catch(() => {
         initDropdown(botEl, [{ value: '', label: t('board_target_console'), hint: '' }], '', () => {});
         say('fa-circle-exclamation', t('board_load_failed'), 'is-warn');

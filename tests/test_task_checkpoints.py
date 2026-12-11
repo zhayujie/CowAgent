@@ -140,6 +140,23 @@ def test_bots_are_running_chat_bots_with_their_chats(monkeypatch):
     assert [t["receiver"] for t in targets.list_targets()] == ["oc_g", "ou_a"]
 
 
+def test_chat_avatars_come_from_the_contact_directory(monkeypatch):
+    from agent.guest import store as guest_store
+    from agent.task import targets
+
+    rows = [  # most recently seen first
+        {"instance_id": "feishu", "receiver": "ou_a", "avatar": "https://a/new.png", "alias_avatar": ""},
+        {"instance_id": "feishu", "receiver": "ou_a", "avatar": "https://a/old.png", "alias_avatar": ""},
+        {"instance_id": "weixin", "receiver": "yj", "avatar": "https://b.png", "alias_avatar": "data:image/png;base64,x"},
+        {"instance_id": "feishu", "receiver": "oc_g", "avatar": "", "alias_avatar": ""},
+    ]
+    monkeypatch.setattr(guest_store, "list_contacts", lambda **kw: rows if kw.get("reachable") else [])
+    assert targets.chat_avatars() == {
+        "feishu\nou_a": "https://a/new.png",
+        "weixin\nyj": "data:image/png;base64,x",
+    }
+
+
 def test_request_approval_takes_options_and_a_note_hint(store):
     task = store.create_task("t", "p")
     tool = _tool_for(task)

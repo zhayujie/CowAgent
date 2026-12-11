@@ -299,6 +299,13 @@
     display: block; width: 16px; height: 16px; max-width: 16px; max-height: 16px;
     object-fit: contain;
 }
+.cfg-dropdown-glyph {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; border-radius: 9999px; font-size: 9px;
+    color: #fff; background: rgb(var(--cw-primary-500));
+}
+.cfg-dropdown-glyph.is-group { background: #6366F1; }
+.cfg-dropdown-icon.is-round { width: 18px; height: 18px; max-width: 18px; max-height: 18px; border-radius: 9999px; object-fit: cover; }
 .cfg-dropdown-text {
     display: inline-flex; align-items: center; min-width: 0; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap;

@@ -205,6 +205,20 @@ def list_bots() -> List[Dict[str, Any]]:
     ]
 
 
+def chat_avatars() -> Dict[str, str]:
+    """Avatars the contact directory has for the chats tasks can report to,
+    keyed ``"<instance_id>\\n<receiver>"``; the owner's own pick wins."""
+    from agent.guest import store
+
+    out: Dict[str, str] = {}
+    for row in store.list_contacts(reachable=True):
+        avatar = row.get("alias_avatar") or row.get("avatar") or ""
+        key = f"{row['instance_id']}\n{row['receiver']}"
+        if avatar and key not in out:
+            out[key] = avatar
+    return out
+
+
 def get_target(instance_id: str, receiver: str) -> Optional[Dict[str, Any]]:
     try:
         entry = _directory().get(instance_id, receiver)

@@ -66,21 +66,40 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
         faceEl.innerHTML = (opt && opt.agent) ? agentAvatarHTML(opt.agent, 20) : '';
     }
 
-    // Optional small logo before the label (opt.icon: an image URL).
+    // Optional small logo before the label: opt.icon is an image URL
+    // (opt.iconRound for an avatar), opt.glyph a Font Awesome icon drawn as a
+    // round avatar (opt.glyphTone adds a colour class). With both, the glyph
+    // stands in when the image fails to load.
+    const hasIcon = opt => !!(opt && (opt.icon || opt.glyph));
+    function glyphEl(opt) {
+        const face = document.createElement('span');
+        face.className = 'cfg-dropdown-glyph' + (opt.glyphTone ? ` ${opt.glyphTone}` : '');
+        const i = document.createElement('i');
+        i.className = `fas ${opt.glyph}`;
+        face.appendChild(i);
+        return face;
+    }
     function iconEl(opt) {
         const wrap = document.createElement('span');
         wrap.className = 'cfg-dropdown-icon-wrap';
+        if (!opt.icon) {
+            wrap.appendChild(glyphEl(opt));
+            return wrap;
+        }
         const img = document.createElement('img');
-        img.className = 'cfg-dropdown-icon' + (opt.iconInvert ? ' provider-logo-invert-dark' : '');
-        img.src = opt.icon;
+        img.className = 'cfg-dropdown-icon' + (opt.iconRound ? ' is-round' : '')
+            + (opt.iconInvert ? ' provider-logo-invert-dark' : '');
         img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        if (opt.glyph) img.addEventListener('error', () => img.replaceWith(glyphEl(opt)), { once: true });
+        img.src = opt.icon;
         wrap.appendChild(img);
         return wrap;
     }
 
     function paintText(opt, fallback) {
         textEl.textContent = '';
-        if (opt && opt.icon) textEl.appendChild(iconEl(opt));
+        if (hasIcon(opt)) textEl.appendChild(iconEl(opt));
         textEl.appendChild(document.createTextNode(opt ? opt.label : (fallback || '')));
     }
 
@@ -111,8 +130,8 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
                     badgeEl.textContent = opt.badge;
                     item.appendChild(badgeEl);
                 }
-            } else if (opt.hint || opt.icon) {
-                if (opt.icon) item.appendChild(iconEl(opt));
+            } else if (opt.hint || hasIcon(opt)) {
+                if (hasIcon(opt)) item.appendChild(iconEl(opt));
                 const labelEl = document.createElement('span');
                 labelEl.className = 'cfg-dropdown-label';
                 labelEl.textContent = opt.label;

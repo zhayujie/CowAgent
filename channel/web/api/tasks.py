@@ -216,6 +216,12 @@ class TaskTargetsHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
+            # Avatars come in a request of their own so the picker never
+            # waits on them.
+            if web.input(avatars='').avatars:
+                from agent.task.targets import chat_avatars
+
+                return _ok(avatars=chat_avatars())
             from agent.task.targets import list_bots
 
             return _ok(bots=list_bots())

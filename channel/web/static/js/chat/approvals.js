@@ -28,7 +28,7 @@ function renderApprovalBlock(appr, opts) {
         ? `<div class="approval-block-details msg-content${opts.compact ? ' is-compact' : ''}">${renderMarkdown(appr.summary)}</div>`
         : '';
     const toggle = appr.summary
-        ? `<button type="button" class="approval-block-more hidden"><span>${escapeHtml(t('approval_more'))}</span><i class="fas fa-chevron-down"></i></button>`
+        ? `<button type="button" class="approval-block-more hidden" title="${escapeHtml(t('approval_more'))}" aria-label="${escapeHtml(t('approval_more'))}"><i class="fas fa-chevron-down"></i></button>`
         : '';
     // Options the Agent offers stand in for the plain approve; reject stays.
     const options = Array.isArray(appr.options) ? appr.options : [];
@@ -77,7 +77,9 @@ function renderApprovalBlock(appr, opts) {
             e.stopPropagation();
             const open = details.classList.toggle('is-open');
             more.classList.toggle('is-open', open);
-            more.querySelector('span').textContent = t(open ? 'approval_less' : 'approval_more');
+            const tip = t(open ? 'approval_less' : 'approval_more');
+            more.title = tip;
+            more.setAttribute('aria-label', tip);
         });
         // Measurable only once the block is on the page and showing (the
         // inbox may build it while closed), so check whenever its size settles.
@@ -210,15 +212,8 @@ function renderApprovalInbox(list) {
     approvalPending.forEach(appr => {
         const item = document.createElement('div');
         item.className = 'inbox-item';
+        if (appr.task_id) item.appendChild(inboxTaskHead(appr));
         item.appendChild(renderApprovalBlock(appr, { compact: true }));
-        if (appr.task_id) {
-            const originEl = document.createElement('div');
-            originEl.className = 'inbox-item-origin';
-            const origin = `${t('inbox_from_task')} #${appr.task_id}${appr.task_title ? ' · ' + appr.task_title : ''}`;
-            originEl.innerHTML = `<i class="fas fa-arrow-up-right-from-square text-[9px] mr-1"></i>${escapeHtml(origin)} · ${escapeHtml(boardRelTime(appr.created_at))}`;
-            originEl.addEventListener('click', () => openApprovalSession(appr));
-            item.appendChild(originEl);
-        }
         listEl.appendChild(item);
     });
     if (inboxResults.length) {
@@ -232,6 +227,20 @@ function renderApprovalInbox(list) {
         listEl.appendChild(head);
         inboxResults.forEach(res => listEl.appendChild(inboxResultEl(res)));
     }
+}
+
+// The task an approval belongs to, heading its card; opens the task.
+function inboxTaskHead(appr) {
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'inbox-task-head';
+    head.innerHTML = `
+        <i class="fas fa-list-check inbox-task-icon"></i>
+        <span class="inbox-task-title">#${appr.task_id} ${escapeHtml(appr.task_title || t('inbox_from_task'))}</span>
+        <span class="inbox-task-time">${escapeHtml(boardRelTime(appr.created_at))}</span>
+        <span class="inbox-task-open">${escapeHtml(t('inbox_open_task'))}<i class="fas fa-chevron-right"></i></span>`;
+    head.addEventListener('click', () => openApprovalSession(appr));
+    return head;
 }
 
 function inboxSectionHead(key) {
