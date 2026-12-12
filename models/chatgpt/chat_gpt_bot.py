@@ -110,7 +110,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             api_key = conf().get("open_ai_api_key")
             api_base = conf().get("open_ai_api_base")
             model = conf().get("model", "gpt-3.5-turbo")
-        return {
+        config = {
             'api_key': api_key,
             'api_base': api_base,
             'model': model,
@@ -124,6 +124,9 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             # every other bot type, which keeps today's request unchanged.
             'send_sampling_params': resolve_custom_send_sampling_params(self._bot_type),
         }
+        if is_custom:
+            config['require_api_base'] = True
+        return config
 
     def _openai_api_type(self) -> str:
         """``open_ai_api_type`` applies to the OpenAI endpoint only; custom

@@ -131,8 +131,8 @@ class LinkAIBot(Bot, OpenAICompatibleBot):
     def get_api_config(self):
         """Get API configuration for OpenAI-compatible base class"""
         return {
-            'api_key': conf().get("open_ai_api_key"),  # LinkAI uses OpenAI-compatible key
-            'api_base': conf().get("open_ai_api_base", "https://api.link-ai.tech/v1"),
+            'api_key': conf().get("linkai_api_key"),
+            'api_base': f"{_linkai_base_url()}/v1",
             'model': conf().get("model", "gpt-3.5-turbo"),
             'default_temperature': conf().get("temperature", 0.9),
             'default_top_p': conf().get("top_p", 1.0),
