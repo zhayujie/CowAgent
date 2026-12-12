@@ -7,8 +7,10 @@ import android.os.Build
 import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
+import com.facebook.react.ReactApplication
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.facebook.react.uimanager.DisplayMetricsHolder
 
 class MainActivity : ReactActivity() {
 
@@ -37,6 +39,24 @@ class MainActivity : ReactActivity() {
       SharedIntake.receive(intent)
       NotificationTaps.receive(intent)
     }
+    // Folding and split-screen resize the window without recreating the activity, and React Native
+    // re-sends its size only when the font scale changes: hand it over on every resize instead.
+    window.decorView.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+      if (right - left != oldRight - oldLeft) {
+        emitDimensions()
+      }
+    }
+  }
+
+  /** The window's size as it is now: a fold may also have changed its pixels per inch. */
+  private fun emitDimensions() {
+    val context = (application as ReactApplication).reactHost?.currentReactContext ?: return
+    DisplayMetricsHolder.initDisplayMetrics(context)
+    val fontScale = context.resources.configuration.fontScale.toDouble()
+    context.emitDeviceEvent(
+      "didUpdateDimensions",
+      DisplayMetricsHolder.getDisplayMetricsWritableMap(fontScale),
+    )
   }
 
   override fun onNewIntent(intent: Intent) {
