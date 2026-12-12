@@ -22,6 +22,8 @@ behaviors (truncation, query instruction prefix) are configured via metadata.
 
 import hashlib
 import math
+import random
+import time
 from abc import ABC, abstractmethod
 from typing import List, Optional
 from urllib.parse import urlparse
@@ -40,6 +42,48 @@ BLANK_INPUT_PLACEHOLDER = " "
 
 def _is_blank(text) -> bool:
     return not text or not text.strip()
+
+
+# A rate-limited request is retried a couple of times. Memory search can sync
+# inline before it answers, so the waits stay short; past them the request
+# fails and the next sync picks the work up again.
+RATE_LIMIT_RETRIES = 2
+RATE_LIMIT_MAX_WAIT = 10.0
+
+
+def _retry_after(response) -> Optional[float]:
+    """Seconds the server asked to wait, from a numeric Retry-After header."""
+    try:
+        delay = float(response.headers.get("Retry-After", ""))
+    except (TypeError, ValueError):
+        return None
+    return delay if delay >= 0 else None
+
+
+def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float):
+    """POST, retrying only an HTTP 429, within RATE_LIMIT_MAX_WAIT seconds in total.
+
+    Raises requests' HTTPError for the final non-2xx answer.
+    """
+    import requests
+
+    waited = 0.0
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        response = requests.post(url, headers=headers, json=payload, timeout=timeout)
+        if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+            break
+        delay = _retry_after(response)
+        if delay is None:
+            delay = 2 ** attempt + random.uniform(0, 0.5)
+        if waited + delay > RATE_LIMIT_MAX_WAIT:
+            break
+        from common.log import logger
+        logger.warning(f"[Embedding] rate limited (429), retrying in {delay:.1f}s "
+                       f"(attempt {attempt + 1}/{RATE_LIMIT_RETRIES})")
+        time.sleep(delay)
+        waited += delay
+    response.raise_for_status()
+    return response
 
 
 class EmbeddingProvider(ABC):
@@ -315,9 +359,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             data["dimensions"] = self._dimensions
 
         try:
-            response = requests.post(url, headers=headers, json=data, timeout=timeout)
-            response.raise_for_status()
-            return response.json()
+            return _post_with_retry(url, headers, data, timeout).json()
         except requests.exceptions.ConnectionError as e:
             raise ConnectionError(
                 f"Failed to connect to embedding API at {url}. "
@@ -457,9 +499,7 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
         }
 
         try:
-            response = requests.post(url, headers=headers, json=payload, timeout=EMBEDDING_HTTP_TIMEOUT)
-            response.raise_for_status()
-            body = response.json()
+            body = _post_with_retry(url, headers, payload, EMBEDDING_HTTP_TIMEOUT).json()
         except requests.exceptions.ConnectionError as e:
             raise ConnectionError(
                 f"Failed to connect to Doubao embedding API at {url}. "

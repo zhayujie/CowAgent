@@ -1,0 +1,90 @@
+# encoding:utf-8
+"""A rate-limited embeddings request is retried briefly, alone, and then gives up."""
+import os
+import sys
+
+import pytest
+import requests
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from agent.memory.embedding import provider as mod
+from agent.memory.embedding.provider import DoubaoEmbeddingProvider, OpenAIEmbeddingProvider
+
+
+class FakeResponse:
+    def __init__(self, status, body=None, headers=None):
+        self.status_code = status
+        self._body = body or {}
+        self.headers = headers or {}
+        self.text = "quota exceeded"
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(response=self)
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """Answers each POST from a script; records batch sizes and sleeps."""
+    state = {"script": [], "sizes": [], "sleeps": []}
+
+    def post(url, headers=None, json=None, timeout=None):
+        state["sizes"].append(len(json["input"]))
+        answer = state["script"].pop(0)
+        if answer == "ok":
+            return FakeResponse(200, {"data": [{"index": i, "embedding": [float(i)]}
+                                               for i in range(len(json["input"]))]})
+        return answer
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(mod.time, "sleep", state["sleeps"].append)
+    return state
+
+
+def _provider():
+    return OpenAIEmbeddingProvider(model="text-embedding-3-small", api_key="k", max_batch_size=64)
+
+
+def test_only_the_rate_limited_batch_is_retried(server):
+    server["script"] = ["ok", FakeResponse(429, headers={"Retry-After": "2"}), "ok"]
+    vectors = _provider().embed_batch([f"t{i}" for i in range(76)])
+    assert len(vectors) == 76
+    assert server["sizes"] == [64, 12, 12]
+    assert server["sleeps"] == [2.0]
+
+
+def test_backoff_without_retry_after_then_gives_up(server):
+    server["script"] = [FakeResponse(429)] * 3
+    with pytest.raises(ValueError, match="rate limit"):
+        _provider().embed_batch(["a"])
+    assert server["sizes"] == [1, 1, 1]
+    assert len(server["sleeps"]) == 2 and 1 <= server["sleeps"][0] < server["sleeps"][1] < 3
+
+
+def test_a_long_retry_after_is_not_waited_for(server):
+    server["script"] = [FakeResponse(429, headers={"Retry-After": "60"})]
+    with pytest.raises(ValueError, match="rate limit"):
+        _provider().embed_batch(["a"])
+    assert server["sleeps"] == []
+
+
+def test_other_errors_are_not_retried(server):
+    server["script"] = [FakeResponse(401)]
+    with pytest.raises(ValueError, match="Invalid embedding API key"):
+        _provider().embed_batch(["a"])
+    assert server["sizes"] == [1]
+
+
+def test_doubao_retries_too(server, monkeypatch):
+    def post(url, headers=None, json=None, timeout=None):
+        answer = server["script"].pop(0)
+        return FakeResponse(200, {"data": {"embedding": [0.5]}}) if answer == "ok" else answer
+
+    monkeypatch.setattr(requests, "post", post)
+    server["script"] = [FakeResponse(429, headers={"Retry-After": "1"}), "ok"]
+    assert DoubaoEmbeddingProvider(model="m", api_key="k").embed("a") == [0.5]
+    assert server["sleeps"] == [1.0]
