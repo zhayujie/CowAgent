@@ -9,6 +9,8 @@ import pytest
 from common import moved_paths
 from common.moved_paths import rebase_moved_path
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="iOS app containers are an Apple platform detail")
+
 OLD = "BD787D43-AC62-446B-BA8C-DC3ED964A0D3"
 NEW = "363BD692-DD63-4F62-9D13-B6696AEA95E2"
 
