@@ -207,6 +207,23 @@ def test_repointing_at_another_trusted_recipient_rewrites_every_field(tmp_path):
     assert stored["is_group"] is True
 
 
+def test_dingtalk_staff_id_stays_with_the_original_recipient(tmp_path):
+    recipients = RecipientStore(str(tmp_path / "recipients.json"))
+    recipients.remember("dingtalk", "chat-b")
+    store = _store(tmp_path, _action(channel_type="dingtalk", instance_id="dingtalk",
+                                     receiver="chat-a", dingtalk_sender_staff_id="staff-a"))
+
+    response = _post(store, {"action": {"content": "edited", "dingtalk_sender_staff_id": "client"}}, recipients)
+    assert response.get("status") != "error", response
+    assert _stored(tmp_path)["dingtalk_sender_staff_id"] == "staff-a"
+
+    response = _post(store, {"action": {"receiver": "chat-b", "dingtalk_sender_staff_id": "staff-a"}}, recipients)
+    assert response.get("status") != "error", response
+    action = _stored(tmp_path)
+    assert action["receiver"] == "chat-b"
+    assert "dingtalk_sender_staff_id" not in action
+
+
 def test_an_identity_only_edit_still_persists_the_text(tmp_path):
     recipients = RecipientStore(str(tmp_path / "recipients.json"))
     _remember(recipients)

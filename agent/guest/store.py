@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS guest_contacts (
     role        TEXT NOT NULL DEFAULT '',
     receiver    TEXT NOT NULL DEFAULT '',
     session_id  TEXT NOT NULL DEFAULT '',
+    dingtalk_staff_id TEXT NOT NULL DEFAULT '',
     messages    INTEGER NOT NULL DEFAULT 0,
     first_seen  REAL NOT NULL DEFAULT 0,
     last_seen   REAL NOT NULL DEFAULT 0,
@@ -148,6 +149,7 @@ CREATE INDEX IF NOT EXISTS idx_guest_channel_access_instance ON guest_channel_ac
 _ADDED_COLUMNS = (
     ("guest_contacts", "alias", "TEXT NOT NULL DEFAULT ''"),
     ("guest_contacts", "alias_avatar", "TEXT NOT NULL DEFAULT ''"),
+    ("guest_contacts", "dingtalk_staff_id", "TEXT NOT NULL DEFAULT ''"),
     ("guest_channel_access", "guest", "TEXT NOT NULL DEFAULT ''"),
 )
 
@@ -716,7 +718,7 @@ def _contact_row(conn: sqlite3.Connection, instance_id: str, kind: str, column: 
 
 def touch_contact(source: str, instance_id: str, *, external_id: str = "", kind: str = "user",
                   name: str = "", avatar: str = "", receiver: str = "", session_id: str = "",
-                  count: bool = False) -> Optional[Dict[str, Any]]:
+                  count: bool = False, dingtalk_staff_id: str = "") -> Optional[Dict[str, Any]]:
     """Record that a contact was seen and return its row.
 
     Without ``external_id`` the contact is found by ``receiver`` (falling back
@@ -753,6 +755,9 @@ def touch_contact(source: str, instance_id: str, *, external_id: str = "", kind:
                 (name, name, avatar, avatar, receiver, receiver, session_id, session_id,
                  1 if count else 0, now, row_id),
             )
+        if dingtalk_staff_id and source == "dingtalk" and kind == "user":
+            conn.execute("UPDATE guest_contacts SET dingtalk_staff_id = ? WHERE id = ?",
+                         (dingtalk_staff_id, row_id))
         out = conn.execute("SELECT * FROM guest_contacts WHERE id = ?", (row_id,)).fetchone()
     return dict(out)
 

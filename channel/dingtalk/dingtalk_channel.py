@@ -869,6 +869,18 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
         streamer = DingTalkCardStreamer(start_card=start_card, context=context)
         return streamer.handle_event
 
+    def _scheduled_staff_id(self, receiver, context):
+        from agent.guest import store
+
+        # Prefer the selected conversation on the live bot. Older chat-created
+        # tasks can still carry a staff ID from before contacts recorded it.
+        instance = getattr(self, "instance_id", "") or context.get("instance_id") or "dingtalk"
+        contact = store.contact_by_receiver(instance, receiver)
+        if contact and contact["source"] == "dingtalk" and contact["kind"] == "user":
+            if contact.get("dingtalk_staff_id"):
+                return contact["dingtalk_staff_id"]
+        return context.get("dingtalk_sender_staff_id")
+
     def send(self, reply: Reply, context: Context):
         logger.debug(f"[DingTalk] send() called with reply.type={reply.type}, content_length={len(str(reply.content))}")
         receiver = context["receiver"]
@@ -885,24 +897,21 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
             logger.info(f"[DingTalk] Using robot_code: {robot_code}, cached: {self._robot_code}, config: {self.cfg('dingtalk_robot_code')}")
             
             if not robot_code:
-                logger.error("[DingTalk] Cannot send scheduled task: robot_code not available. Please send at least one message to the bot first, or configure dingtalk_robot_code in config.json")
-                return
+                raise RuntimeError("DingTalk scheduled message requires a robot code")
             
             # 根据是否群聊选择不同的 API
             if is_group:
                 success = self.send_group_message(receiver, reply.content, robot_code)
             else:
-                # 单聊场景：尝试从 context 中获取 dingtalk_sender_staff_id
-                sender_staff_id = context.get("dingtalk_sender_staff_id")
+                sender_staff_id = self._scheduled_staff_id(receiver, context)
                 if not sender_staff_id:
-                    logger.error("[DingTalk] Cannot send single chat scheduled message: sender_staff_id not available in context")
-                    return
+                    raise RuntimeError("DingTalk staff ID unavailable. Ask this contact to message the bot first.")
                 
                 logger.info(f"[DingTalk] Sending single message to staff_id: {sender_staff_id}")
                 success = self.send_single_message(sender_staff_id, reply.content, robot_code)
             
             if not success:
-                logger.error("[DingTalk] Failed to send scheduled task message")
+                raise RuntimeError("DingTalk scheduled message could not be sent")
             return
         
         # 从正常消息中提取并缓存 robot_code

@@ -132,10 +132,12 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
     avatar = str(getattr(msg, "actual_user_avatar" if is_group else "from_user_avatar", "") or "").strip()
     try:
         if sender or not is_group:
+            # A DingTalk conversation ID cannot address a proactive private message.
+            staff_id = getattr(msg, "sender_staff_id", "") if channel_type == "dingtalk" and not is_group else ""
             row = store.touch_contact(
                 channel_type, instance_id, external_id=sender, name=name, avatar=avatar,
                 receiver="" if is_group else receiver, session_id="" if is_group else session_id,
-                count=True,
+                count=True, dingtalk_staff_id=str(staff_id or "").strip(),
             )
             _complete_profile(channel, row)
         if is_group and receiver:

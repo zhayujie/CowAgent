@@ -1178,8 +1178,6 @@ def _execute_send_message(
                 if sender_staff_id:
                     context["dingtalk_sender_staff_id"] = sender_staff_id
                     logger.debug(f"[Scheduler] DingTalk single chat: sender_staff_id={sender_staff_id}")
-                else:
-                    logger.warning(f"[Scheduler] Task {task['id']}: DingTalk single chat message missing sender_staff_id")
         elif channel_type == "wecom_bot":
             context["msg"] = None
         elif channel_type == "qq":
