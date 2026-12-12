@@ -324,6 +324,9 @@ class PluginHost:
         self._run_unload(plugin_id, scope)
         self._drop_modules(f"{_MODULE_PREFIX}.{plugin_id.replace('-', '_')}")
         self._rebuild()
+        if scope.engines:
+            from agent.external import spec
+            spec.clear_cache()
 
     def _run_unload(self, plugin_id: str, scope: Scope):
         for fn in scope.unload:
@@ -355,6 +358,9 @@ class PluginHost:
                 ("command", scope.commands, other.commands),
                 ("channel", scope.channels, other.channels),
                 ("provider", scope.providers, other.providers),
+                ("sub agent", scope.subagents, other.subagents),
+                ("engine", scope.engines, other.engines),
+                ("device", scope.devices, other.devices),
             ):
                 clash = set(mine) & set(theirs)
                 if clash:
@@ -362,6 +368,14 @@ class PluginHost:
         clash = set(scope.tools) & builtin_tools
         if clash:
             raise PluginError(f"tool {sorted(clash)} is a built-in tool")
+        from agent.external.spec import PRESETS
+        from agent.subagent.templates import BUILTIN_TEMPLATES
+        clash = set(scope.subagents) & {t.name for t in BUILTIN_TEMPLATES}
+        if clash:
+            raise PluginError(f"sub agent {sorted(clash)} is a built-in type")
+        clash = set(scope.engines) & set(PRESETS)
+        if clash:
+            raise PluginError(f"engine {sorted(clash)} is a built-in preset")
         clash = set(scope.commands) & reserved
         if clash:
             raise PluginError(f"command {sorted(clash)} is a built-in command")
@@ -369,6 +383,7 @@ class PluginHost:
     def _rebuild(self):
         """Recompute the lookup tables. Readers take the current objects without locking."""
         tools, commands, channels, providers, tool_owner = {}, dict(self._kernel_commands), {}, {}, {}
+        subagents, engines, devices, tool_device = {}, {}, {}, {}
         hooks: Dict[str, List[Hook]] = {}
         skill_dirs, mcp = [], []
         for plugin_id, scope in self._scopes.items():
@@ -378,6 +393,11 @@ class PluginHost:
             commands.update(scope.commands)
             channels.update(scope.channels)
             providers.update(scope.providers)
+            subagents.update(scope.subagents)
+            engines.update(scope.engines)
+            devices.update(scope.devices)
+            for device in scope.devices.values():
+                tool_device.update(dict.fromkeys(device.tools, device))
             for hook in scope.hooks:
                 hooks.setdefault(hook.event, []).append(hook)
             skill_dirs.extend(scope.skill_dirs)
@@ -387,6 +407,10 @@ class PluginHost:
         self.commands = commands
         self.channels = channels
         self.providers = providers
+        self.subagents = subagents
+        self.engines = engines
+        self.devices = devices
+        self.tool_device = tool_device
         self.hooks = {event: tuple(items) for event, items in hooks.items()}
         self.skill_dirs = tuple(skill_dirs)
         mcp = tuple(mcp)
@@ -396,7 +420,10 @@ class PluginHost:
         self.revision += 1
 
     def _after_change(self, scope: Scope):
-        """Let long-lived consumers pick up MCP servers that came or went."""
+        """Let long-lived consumers pick up MCP servers and engines that came or went."""
+        if scope.engines:
+            from agent.external import spec
+            spec.clear_cache()
         if not scope.mcp_servers:
             return
         try:
@@ -580,6 +607,8 @@ class PluginHost:
                     "mcp": [s.get("name") for s in scope.mcp_servers],
                     "channels": sorted(scope.channels),
                     "providers": sorted(scope.providers),
+                    "agents": sorted({*scope.subagents, *scope.engines}),
+                    "devices": sorted(scope.devices),
                 },
             })
         return rows

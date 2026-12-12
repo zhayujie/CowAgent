@@ -2,8 +2,8 @@
 
 A plugin is a directory with a ``plugin.yaml`` and an entry module defining
 ``apply(ctx)``. Through ``ctx`` it registers tools, slash commands, lifecycle
-hooks, skills, MCP servers, channels and model providers; disabling it revokes
-all of them at once.
+hooks, skills, MCP servers, channels, model providers, Agents and devices;
+disabling it revokes all of them at once.
 
 It replaces the v1 event-based system in ``plugins/``, which keeps working
 for existing plugins until it is removed.
@@ -264,9 +264,23 @@ def resolve_identity(**fields) -> Optional[Dict[str, Any]]:
 
 # -- slots -------------------------------------------------------------------
 
+def _device_present(device) -> bool:
+    if device.available is None:
+        return True
+    try:
+        return bool(device.available())
+    except Exception as e:
+        logger.debug(f"[Plugin] device {device.name} availability check failed: {e}")
+        return False
+
+
 def _plugin_tool(name: str, factory, plugin_id: str):
     tool = factory()
     tool._plugin_id = plugin_id
+    device = getattr(_active(), "tool_device", {}).get(name)
+    if device is not None and device.available is not None:
+        own = tool.is_available
+        tool.is_available = lambda: _device_present(device) and own()
     return tool
 
 
@@ -366,3 +380,13 @@ def channel_factory(channel_type: str):
 def provider_factory(bot_type: str):
     host = _active()
     return host.providers.get(bot_type) if host is not None else None
+
+
+def subagent_templates() -> dict:
+    host = _active()
+    return dict(host.subagents) if host is not None else {}
+
+
+def agent_engines() -> Dict[str, dict]:
+    host = _active()
+    return {k: copy.deepcopy(v) for k, v in host.engines.items()} if host is not None else {}

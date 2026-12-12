@@ -350,6 +350,90 @@ def test_channel_and_provider_fallbacks(host, user_dir):
         _build_channel("fakechan", False)
 
 
+def test_agent_slot_adds_subagent_type_and_engine(host, user_dir, tmp_path):
+    write_plugin(user_dir, "agents", """
+        def apply(ctx):
+            ctx.agent("reviewer", "Review a change and list the problems.",
+                      prompt="You review changes.", tools=["read", "ls"])
+            ctx.agent("my-engine", "Coding agent.", command=["my-engine", "--acp"], env={"A": "1"})
+    """)
+    host.discover()
+    ok, err = host.enable("agents")
+    assert ok, err
+
+    from agent.subagent.templates import load_templates
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    templates = load_templates(str(workspace))
+    assert templates["reviewer"].tools == ["read", "ls"]
+    assert templates["reviewer"].source == "plugin:agents"
+    assert {"general-purpose", "explore"} <= set(templates)
+
+    from agent.external.spec import normalise_engine, parse_spec, preset_catalog
+    spec = parse_spec({"id": "coder", "preset": "my-engine"})
+    assert spec.command == ["my-engine", "--acp"] and spec.env == {"A": "1"}
+    assert normalise_engine({"preset": "my-engine"}) == {"protocol": "acp", "preset": "my-engine"}
+    assert "my-engine" in [p["id"] for p in preset_catalog()]
+    assert host.describe()[0]["provides"]["agents"] == ["my-engine", "reviewer"]
+
+    host.disable("agents")
+    assert "reviewer" not in load_templates(str(workspace))
+    assert parse_spec({"id": "coder", "preset": "my-engine"}) is None
+
+
+def test_agent_slot_refuses_builtin_names_and_bad_shapes(host, user_dir):
+    write_plugin(user_dir, "dup", """
+        def apply(ctx):
+            ctx.agent("explore", "Mine.", prompt="x")
+    """)
+    write_plugin(user_dir, "dup-engine", """
+        def apply(ctx):
+            ctx.agent("codex", "Mine.", command=["codex"])
+    """)
+    write_plugin(user_dir, "both", """
+        def apply(ctx):
+            ctx.agent("x", "Mine.", prompt="x", command=["x"])
+    """)
+    host.discover()
+    for plugin_id in ("dup", "dup-engine", "both"):
+        ok, _ = host.enable(plugin_id)
+        assert not ok
+    assert host.subagents == {} and host.engines == {}
+
+
+def test_device_tools_follow_availability(host, user_dir):
+    write_plugin(user_dir, "board", """
+        from agent.tools.base_tool import BaseTool, ToolResult
+
+        STATE = {"up": False}
+
+        class Led(BaseTool):
+            name = "board_led"
+            description = "Turn the board LED on or off."
+            params = {"type": "object", "properties": {}}
+
+            def execute(self, args):
+                return ToolResult.success("ok")
+
+        def apply(ctx):
+            ctx.device("board", tools=[Led], available=lambda: STATE["up"])
+    """)
+    host.discover()
+    ok, err = host.enable("board")
+    assert ok, err
+    assert host.describe()[0]["provides"]["devices"] == ["board"]
+
+    from agent.tools.base_tool import is_tool_available
+    (tool,) = plugin_api.plugin_tools()
+    assert tool.name == "board_led" and not is_tool_available(tool)
+    import sys
+    sys.modules["cow_plugins.board"].STATE["up"] = True
+    assert is_tool_available(tool)
+
+    host.disable("board")
+    assert plugin_api.plugin_tools() == [] and host.devices == {}
+
+
 # -- /plugin and install -------------------------------------------------------
 
 def test_install_enable_remove_via_command(host, tmp_path):

@@ -31,7 +31,7 @@ from typing import Dict, Mapping, Optional
 from common.log import logger
 
 from agent.external.acp import AUTH_REQUIRED, AcpError
-from agent.external.spec import PRESETS, parse_spec
+from agent.external.spec import get_preset, parse_spec
 
 NOT_INSTALLED = "not_installed"
 NEEDS_LOGIN = "needs_login"
@@ -60,7 +60,7 @@ def _missing_program(spec) -> Optional[str]:
     the adapter on first use, which is what installing does up front.
     """
     exe = spec.command[0] if spec.command else ""
-    preset = PRESETS.get(spec.preset) or {}
+    preset = get_preset(spec.preset)
     primary = (preset.get("command") or [""])[0]
     if preset and exe != primary and not shutil.which(primary):
         return primary
@@ -98,7 +98,7 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
         spec = dataclasses.replace(spec, name=os.path.basename(spec.command[0]))
     missing = _missing_program(spec)
     if missing:
-        preset = PRESETS.get(spec.preset) or {}
+        preset = get_preset(spec.preset)
         fallback = list(preset.get("fallback") or [])
         return {
             "status": NOT_INSTALLED,
@@ -132,7 +132,7 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
         status = NEEDS_LOGIN if e.code == AUTH_REQUIRED or "not signed in" in str(e) else ERROR
         detail = {"status": status, "message": str(e), "agent": session.agent_info}
         if status == NEEDS_LOGIN and spec.preset:
-            preset = PRESETS[spec.preset]
+            preset = get_preset(spec.preset)
             detail.update(login=preset.get("login", ""), env_keys=list(preset.get("env_keys") or []))
         return detail
     except Exception as e:
@@ -144,7 +144,7 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
 
 def install(preset_name: str) -> dict:
     """Run a preset's install command and report how it went."""
-    preset = PRESETS.get(preset_name) or {}
+    preset = get_preset(preset_name)
     argv = list(preset.get("install") or [])
     if not argv:
         return {"status": ERROR, "message": f"no installer for '{preset_name}'"}
@@ -215,7 +215,7 @@ def start_check(engine: Mapping, agent_id: str = "") -> dict:
 
 
 def start_install(preset_name: str) -> dict:
-    if preset_name not in PRESETS or not PRESETS[preset_name].get("install"):
+    if not get_preset(preset_name).get("install"):
         raise ValueError(f"no installer for '{preset_name}'")
 
     def work():

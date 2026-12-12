@@ -95,6 +95,27 @@ PRESETS: Dict[str, dict] = {
 }
 
 
+def get_preset(name: str) -> dict:
+    """A built-in preset, or one a plugin provides; {} when there is none."""
+    if not name:
+        return {}
+    if name in PRESETS:
+        return PRESETS[name]
+    from agent import plugin
+
+    return plugin.agent_engines().get(name) or {}
+
+
+def all_presets() -> Dict[str, dict]:
+    """Built-in presets, then those plugins provide."""
+    from agent import plugin
+
+    presets = dict(PRESETS)
+    for name, preset in plugin.agent_engines().items():
+        presets.setdefault(name, preset)
+    return presets
+
+
 @dataclass(frozen=True)
 class ExternalAgentSpec:
     id: str
@@ -160,7 +181,7 @@ def parse_spec(raw) -> Optional[ExternalAgentSpec]:
         logger.warning(f"[ExternalAgent] skipped entry with invalid id: {agent_id!r}")
         return None
     preset_name = str(raw.get("preset") or "").strip()
-    preset = PRESETS.get(preset_name, {})
+    preset = get_preset(preset_name)
     if preset_name and not preset:
         logger.warning(f"[ExternalAgent] {agent_id}: unknown preset {preset_name!r}")
         return None
@@ -265,7 +286,7 @@ def normalise_engine(raw: Any) -> Dict[str, Any]:
     out: Dict[str, Any] = {"protocol": PROTOCOL}
     preset = str(raw.get("preset") or "").strip()
     if preset:
-        if preset not in PRESETS:
+        if not get_preset(preset):
             raise ValueError(f"unknown engine preset: {preset}")
         out["preset"] = preset
     command = _str_list(raw.get("command"))
@@ -405,5 +426,5 @@ def preset_catalog() -> List[dict]:
             "env_names": sorted({*(p.get("env_keys") or []), *(p.get("config_env") or {})}),
             "config_env": config_env(key),
         }
-        for key, p in PRESETS.items()
+        for key, p in all_presets().items()
     ]
