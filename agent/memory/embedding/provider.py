@@ -23,6 +23,7 @@ behaviors (truncation, query instruction prefix) are configured via metadata.
 import hashlib
 import math
 import random
+import re
 import time
 from abc import ABC, abstractmethod
 from typing import List, Optional
@@ -52,12 +53,28 @@ RATE_LIMIT_MAX_WAIT = 10.0
 
 
 def _retry_after(response) -> Optional[float]:
-    """Seconds the server asked to wait, from a numeric Retry-After header."""
+    """Seconds the server asked to wait: a numeric Retry-After header, else the
+    retryDelay of a google.rpc.RetryInfo detail in the error body."""
     try:
         delay = float(response.headers.get("Retry-After", ""))
+        return delay if delay >= 0 else None
     except (TypeError, ValueError):
+        pass
+    try:
+        body = response.json()
+    except Exception:
         return None
-    return delay if delay >= 0 else None
+    # Google's OpenAI-compatible endpoint wraps the error object in a list.
+    if isinstance(body, list) and body:
+        body = body[0]
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    for detail in details if isinstance(details, list) else []:
+        if isinstance(detail, dict) and str(detail.get("@type", "")).endswith("google.rpc.RetryInfo"):
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(detail.get("retryDelay", "")))
+            if match:
+                return float(match.group(1))
+    return None
 
 
 def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float):

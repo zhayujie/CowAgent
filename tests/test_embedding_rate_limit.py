@@ -72,6 +72,37 @@ def test_a_long_retry_after_is_not_waited_for(server):
     assert server["sleeps"] == []
 
 
+def _retry_info(delay, wrap=False):
+    body = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": []},
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+    ]}}
+    return FakeResponse(429, [body] if wrap else body)
+
+
+@pytest.mark.parametrize("wrap", [False, True])
+def test_google_retry_delay_is_followed(server, wrap):
+    server["script"] = [_retry_info("1.5s", wrap), "ok"]
+    assert len(_provider().embed_batch(["a"])) == 1
+    assert server["sleeps"] == [1.5]
+
+
+def test_a_google_retry_delay_past_the_budget_defers_to_the_next_sync(server):
+    server["script"] = [_retry_info("37s")]
+    with pytest.raises(ValueError, match="rate limit"):
+        _provider().embed_batch(["a"])
+    assert server["sizes"] == [1]
+    assert server["sleeps"] == []
+
+
+def test_retry_after_header_wins_over_the_body(server):
+    response = _retry_info("37s")
+    response.headers = {"Retry-After": "1"}
+    server["script"] = [response, "ok"]
+    _provider().embed_batch(["a"])
+    assert server["sleeps"] == [1.0]
+
+
 def test_other_errors_are_not_retried(server):
     server["script"] = [FakeResponse(401)]
     with pytest.raises(ValueError, match="Invalid embedding API key"):
