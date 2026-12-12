@@ -48,6 +48,7 @@ class RunLifecycleTest(unittest.TestCase):
         self.bridge = _Bridge(self.store)
 
     def tearDown(self):
+        self.store.close_thread_connection()
         self._tmp.cleanup()
 
     def test_run_is_recorded_and_becomes_the_ambient_id(self):
