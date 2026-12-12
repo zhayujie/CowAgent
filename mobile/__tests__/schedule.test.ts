@@ -1,5 +1,39 @@
 import {useLangStore} from '../src/i18n';
-import {describeCron} from '../src/utils/schedule';
+import {describeCron, onceInputValue, scheduleUpdate} from '../src/utils/schedule';
+
+describe('schedule edits', () => {
+  const timezone = 'Asia/Shanghai';
+  const cron = {type: 'cron', expression: '0 9 * * *', timezone};
+  const once = {type: 'once', run_at: '2035-08-01T09:01:33+08:00', timezone};
+
+  it('omits unchanged schedules and keeps the original seconds and offset on the server', () => {
+    expect(scheduleUpdate(cron, {type: 'cron', expression: cron.expression})).toBeUndefined();
+    expect(scheduleUpdate(once, {type: 'once', run_at: onceInputValue(once.run_at)})).toBeUndefined();
+    const interval = {type: 'interval', seconds: 600};
+    expect(scheduleUpdate(interval, {...interval})).toBeUndefined();
+  });
+
+  it('keeps the timezone on a cron edit without carrying old fields into a different type', () => {
+    const edited = {type: 'cron', expression: '15 9 * * *'};
+    expect(scheduleUpdate(cron, edited)).toEqual({...edited, timezone});
+    const interval = {type: 'interval', seconds: 900};
+    expect(scheduleUpdate(cron, interval)).toEqual(interval);
+  });
+
+  it('edits an instant in device time and sends it with an explicit offset', () => {
+    const value = onceInputValue(once.run_at);
+    expect(new Date(value).toISOString()).toBe('2035-08-01T01:01:00.000Z');
+    const run_at = '2035-08-02T14:30';
+    expect(scheduleUpdate(once, {type: 'once', run_at})).toEqual({...once, run_at: new Date(run_at).toISOString()});
+  });
+
+  it('preserves naive server wall times', () => {
+    const original = {type: 'once', run_at: '2035-08-01 10:15:45'};
+    expect(onceInputValue(original.run_at)).toBe('2035-08-01T10:15');
+    const edited = {type: 'once', run_at: '2035-08-02T10:15'};
+    expect(scheduleUpdate(original, edited)).toEqual(edited);
+  });
+});
 
 describe('cron in words', () => {
   afterEach(() => useLangStore.getState().setLang('zh'));

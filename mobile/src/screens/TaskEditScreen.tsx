@@ -40,7 +40,7 @@ import {makeStyles, useTheme} from '../theme/theme';
 import {dateVars, daysAgo, fullTime, pad, startOfDay, toDate} from '../utils/format';
 import {AvoidKeyboard} from '../components/AvoidKeyboard';
 import {syncReminders} from '../scheduler/reminders';
-import {describeCron} from '../utils/schedule';
+import {describeCron, formatOnce, onceInputValue, scheduleUpdate} from '../utils/schedule';
 import {webContentHeight} from '../utils/webTextarea';
 
 type Props = StackScreenProps<RootStackParamList, 'TaskEdit'>;
@@ -69,10 +69,6 @@ function addDays(d: Date, n: number): Date {
   const next = new Date(d);
   next.setDate(next.getDate() + n);
   return next;
-}
-
-function formatOnce(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function defaultOnce(): Date {
@@ -147,7 +143,7 @@ export function TaskEditScreen({navigation, route}: Props) {
   const [cron, setCron] = useState(original.expression ?? '');
   const [interval, setInterval] = useState(original.seconds ? String(original.seconds) : '');
   const [runAt, setRunAt] = useState(
-    original.type === 'once' ? (original.run_at ? original.run_at.slice(0, 16) : formatOnce(defaultOnce())) : '',
+    original.type === 'once' ? (original.run_at ? onceInputValue(original.run_at) : formatOnce(defaultOnce())) : '',
   );
   const [actionType, setActionType] = useState<TaskActionType>(
     !task || origAction.type === 'agent_task' ? 'agent_task' : 'send_message',
@@ -243,7 +239,10 @@ export function TaskEditScreen({navigation, route}: Props) {
     if (!runAt.trim()) {
       return tr('task_once_required');
     }
-    return parseOnce(runAt).getTime() > Date.now() ? {type: 'once', run_at: runAt.trim()} : tr('task_once_past');
+    const unchanged = original.type === 'once' && original.run_at && onceInputValue(original.run_at) === runAt;
+    return unchanged || parseOnce(runAt).getTime() > Date.now()
+      ? {type: 'once', run_at: runAt.trim()}
+      : tr('task_once_past');
   };
 
   const buildAction = (): TaskAction | string => {
@@ -327,7 +326,7 @@ export function TaskEditScreen({navigation, route}: Props) {
     setError(null);
     try {
       if (task) {
-        await updateScheduledTask(task, draft);
+        await updateScheduledTask(task, {...draft, schedule: scheduleUpdate(original, schedule)});
       } else {
         await createScheduledTask(draft);
       }
