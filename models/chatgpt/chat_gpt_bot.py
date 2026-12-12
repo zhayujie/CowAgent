@@ -48,24 +48,18 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
         self._bot_type = bot_type or conf().get("bot_type", "")
         is_custom, _ = parse_custom_bot_type(self._bot_type)
         custom_model = None
-        extra_headers = None
         if is_custom:
             # Supports multiple custom providers via bot_type "custom:<id>"
             # with automatic fallback to the legacy custom_api_key/base fields.
             self._api_key, self._api_base, custom_model = resolve_custom_credentials(self._bot_type)
-            extra_headers = resolve_custom_headers(self._bot_type)
         elif self._bot_type == const.COWAGENT:
             self._api_key, self._api_base = resolve_cowagent_credentials()
         else:
             self._api_key = conf().get("open_ai_api_key")
             self._api_base = conf().get("open_ai_api_base") or None
         self._proxy = conf().get("proxy") or None
-        self._http_client = OpenAIHTTPClient(
-            api_key=self._api_key,
-            api_base=self._api_base,
-            proxy=self._proxy,
-            extra_headers=extra_headers,
-        )
+        self._http_client = self._build_http_client()
+        self._default_http_client = self._http_client
         if conf().get("rate_limit_chatgpt"):
             self.tb4chatgpt = TokenBucket(conf().get("rate_limit_chatgpt", 20))
         # Per-provider model takes precedence over global model.
@@ -110,7 +104,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             api_key = conf().get("open_ai_api_key")
             api_base = conf().get("open_ai_api_base")
             model = conf().get("model", "gpt-3.5-turbo")
-        return {
+        config = {
             'api_key': api_key,
             'api_base': api_base,
             'model': model,
@@ -124,6 +118,9 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             # every other bot type, which keeps today's request unchanged.
             'send_sampling_params': resolve_custom_send_sampling_params(self._bot_type),
         }
+        if is_custom:
+            config['require_api_base'] = True
+        return config
 
     def _openai_api_type(self) -> str:
         """``open_ai_api_type`` applies to the OpenAI endpoint only; custom
@@ -139,8 +136,31 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
     def _use_responses_for_plain_calls(self) -> bool:
         return self._openai_api_type() == responses_adapter.API_TYPE_RESPONSES
 
+    def _build_http_client(self) -> OpenAIHTTPClient:
+        """Build an HTTP client from the current config for this bot's provider."""
+        is_custom, _ = parse_custom_bot_type(self._bot_type)
+        extra_headers = None
+        if is_custom:
+            api_key, api_base, _ = resolve_custom_credentials(self._bot_type)
+            extra_headers = resolve_custom_headers(self._bot_type)
+        elif self._bot_type == const.COWAGENT:
+            api_key, api_base = resolve_cowagent_credentials()
+        else:
+            api_key = conf().get("open_ai_api_key")
+            api_base = conf().get("open_ai_api_base") or None
+        api_base = (api_base or "").strip() or None
+        proxy = conf().get("proxy") or None
+        return OpenAIHTTPClient(
+            api_key=api_key,
+            api_base=api_base,
+            proxy=proxy,
+            extra_headers=extra_headers,
+        )
+
     def _get_http_client(self) -> OpenAIHTTPClient:
-        """Override the default HTTP client to reuse our pre-configured one."""
+        """Return a config-fresh HTTP client unless a caller replaced ``_http_client``."""
+        if self._http_client is getattr(self, "_default_http_client", None):
+            return self._build_http_client()
         return self._http_client
     
     def reply(self, query, context=None):
@@ -416,18 +436,23 @@ class AzureChatGPTBot(ChatGPTBot):
         # Drop legacy SDK kwarg; Azure deployment is encoded in the URL now.
         self.args.pop("deployment_id", None)
 
-        endpoint = (self._api_base or "").rstrip("/")
-        deployment = self._azure_deployment_id or ""
-        # Build a base that already includes /openai/deployments/{deployment}.
-        # /chat/completions will be appended by the client.
+        self._http_client = self._build_http_client()
+        self._default_http_client = self._http_client
+
+    def _build_http_client(self) -> OpenAIHTTPClient:
+        api_key = conf().get("open_ai_api_key")
+        endpoint = (conf().get("open_ai_api_base") or "").strip().rstrip("/")
+        deployment = conf().get("azure_deployment_id") or ""
+        api_version = conf().get("azure_api_version", "2023-06-01-preview")
+        proxy = conf().get("proxy") or None
         azure_base = (
             f"{endpoint}/openai/deployments/{deployment}" if endpoint and deployment else endpoint
         )
-        self._http_client = _AzureChatHTTPClient(
-            api_key=self._api_key,
+        return _AzureChatHTTPClient(
+            api_key=api_key,
             api_base=azure_base,
-            api_version=self._azure_api_version,
-            proxy=self._proxy,
+            api_version=api_version,
+            proxy=proxy,
         )
 
     def create_img(self, query, retry_count=0, api_key=None):

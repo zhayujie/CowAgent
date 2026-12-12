@@ -8,7 +8,6 @@ This includes: OpenAI, LinkAI, Azure OpenAI, and many third-party providers.
 """
 
 import json
-import requests
 from typing import Optional
 from common.log import logger
 from agent.protocol.message_utils import drop_orphaned_tool_results_openai
@@ -570,12 +569,16 @@ class OpenAICompatibleBot:
     def call_vision(self, image_url: str, question: str,
                     model: Optional[str] = None,
                     max_tokens: int = 1000) -> dict:
-        """Analyze an image using the OpenAI-compatible /chat/completions endpoint."""
+        """Analyze an image using the OpenAI-compatible HTTP client."""
         try:
             api_config = self.get_api_config()
-            vision_model = model or api_config.get("model", "gpt-4o")
-            api_key = api_config.get("api_key", "")
-            api_base = (api_config.get("api_base") or "https://api.openai.com/v1").rstrip("/")
+            vision_model = model or api_config.get("model") or "gpt-4o"
+            api_key = api_config.get("api_key")
+            api_base = (api_config.get("api_base") or "").strip() or None
+            if api_config.get("require_api_base") and not api_base:
+                msg = "custom provider api_base is required"
+                logger.error(f"[{self.__class__.__name__}] call_vision error: {msg}")
+                return {"error": True, "message": msg}
 
             messages = [{
                 "role": "user",
@@ -586,45 +589,29 @@ class OpenAICompatibleBot:
             }]
 
             from models.openai import responses_adapter
-            if responses_adapter.resolve_api_type(api_config.get("api_type")) == responses_adapter.API_TYPE_RESPONSES:
-                try:
+            try:
+                if responses_adapter.resolve_api_type(api_config.get("api_type")) == responses_adapter.API_TYPE_RESPONSES:
                     data = self._responses_as_chat_completion(
                         model=vision_model, messages=messages, api_key=api_key,
                         api_base=api_base, timeout=180,
                     )
-                except OpenAIHTTPError as e:
-                    logger.error(f"[{self.__class__.__name__}] call_vision HTTP {e.status_code}: {e.message}")
-                    return {"error": True, "message": f"HTTP {e.status_code}: {e.message}"}
-                usage = data.get("usage", {})
-                return {
-                    "model": vision_model,
-                    "content": data["choices"][0]["message"].get("content") or "",
-                    "usage": {
-                        "prompt_tokens": usage.get("prompt_tokens", 0),
-                        "completion_tokens": usage.get("completion_tokens", 0),
-                        "total_tokens": usage.get("total_tokens", 0),
-                    },
-                }
+                else:
+                    data = self._get_http_client().chat_completions(
+                        api_key=api_key,
+                        api_base=api_base,
+                        timeout=180,
+                        stream=False,
+                        model=vision_model,
+                        messages=messages,
+                    )
+            except OpenAIHTTPError as e:
+                err_msg = (e.message or "")[:500]
+                logger.error(f"[{self.__class__.__name__}] call_vision HTTP {e.status_code}: {err_msg}")
+                return {"error": True, "message": f"HTTP {e.status_code}: {err_msg}"}
 
-            payload = {
-                "model": vision_model,
-                "messages": messages,
-            }
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            }
-            resp = requests.post(
-                f"{api_base}/chat/completions",
-                headers=headers, json=payload, timeout=180,
-            )
-            if resp.status_code != 200:
-                body = resp.text[:500]
-                logger.error(f"[{self.__class__.__name__}] call_vision HTTP {resp.status_code}: {body}")
-                return {"error": True, "message": f"HTTP {resp.status_code}: {body}"}
-            data = resp.json()
-            content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-            usage = data.get("usage", {})
+            choices = data.get("choices") or [{}]
+            content = (choices[0].get("message") or {}).get("content") or ""
+            usage = data.get("usage") or {}
             return {
                 "model": vision_model,
                 "content": content,
