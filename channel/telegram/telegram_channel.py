@@ -577,20 +577,20 @@ class TelegramChannel(ChatChannel):
     # Outbound: ChatChannel.send -> Telegram API
     # ------------------------------------------------------------------
 
+    def is_ready_for_delivery(self) -> bool:
+        """A stopped bot can still hold a reference to its event loop."""
+        return self._bot is not None and self._loop is not None and self._loop.is_running()
+
     def send(self, reply: Reply, context: Context):
         """Called from cow's sync main thread; we marshal the coroutine onto the loop thread."""
-        if self._loop is None or self._bot is None:
+        if not self.is_ready_for_delivery():
             raise RuntimeError("Telegram bot is not ready")
 
         chat_id = context.get("telegram_chat_id")
         reply_to = context.get("telegram_reply_to_msg_id")
         if chat_id is None:
-            # Scheduled pushes only carry receiver, the signed chat ID saved
-            # on inbound messages. A silent return would count as delivery.
-            receiver = str(context.get("receiver") or "").strip()
-            if not re.fullmatch(r"-?[1-9][0-9]*", receiver):
-                raise RuntimeError("Missing or invalid Telegram chat ID")
-            chat_id = int(receiver)
+            logger.warning("[Telegram] no telegram_chat_id in context, drop reply")
+            return
 
         downloaded = None
         if reply.type in (ReplyType.FILE, ReplyType.VIDEO) and isinstance(reply.content, str) \

@@ -503,6 +503,10 @@ def _is_channel_ready(
         if channel is None:
             return False
 
+        if channel_type == "telegram":
+            # A resolved instance may still be starting or have stopped polling.
+            return channel.is_ready_for_delivery()
+
         if channel_type == "weixin":
             tokens = getattr(channel, "_context_tokens", None)
             if not tokens or receiver not in tokens:
