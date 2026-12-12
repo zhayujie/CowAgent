@@ -584,8 +584,12 @@ class TelegramChannel(ChatChannel):
             return
 
         chat_id = context.get("telegram_chat_id")
+        if not chat_id:
+            # Scheduled replies carry the saved chat as the generic receiver and
+            # have no inbound message to copy the Telegram-specific id from.
+            chat_id = context.get("receiver")
         reply_to = context.get("telegram_reply_to_msg_id")
-        if chat_id is None:
+        if not chat_id:
             logger.warning("[Telegram] no telegram_chat_id in context, drop reply")
             return
 
