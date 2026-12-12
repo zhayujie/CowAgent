@@ -115,6 +115,9 @@ class MemoryManager:
         # Initialize storage
         db_path = self.config.get_db_path()
         self.storage = MemoryStorage(db_path, snippet_max_chars=self.config.snippet_max_chars)
+        # SQLite unless memory_vector_backend selects another, usable backend.
+        from agent.memory.milvus_backend import attach_configured_backend
+        attach_configured_backend(self.storage, db_path)
         
         # Initialize chunker
         self.chunker = TextChunker(

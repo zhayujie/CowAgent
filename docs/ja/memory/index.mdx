@@ -62,5 +62,8 @@ Web コンソールの記憶管理ページで、記憶ファイルと夢日記�
 | `agent_max_context_turns` | 最大コンテキストターン数。超過時にトリミングされ、記憶として要約されます | `30` |
 | `rerank_provider` | 記憶検索のリランクサービス。空の場合は無効、`local` はローカルのクロスエンコーダー（`pip install sentence-transformers` が必要） | `""` |
 | `rerank_model` | リランクモデル。空の場合はデフォルトモデルを使用 | `BAAI/bge-reranker-base` |
+| `memory_vector_backend` | ベクトル検索の実行先：`sqlite`（組み込み）、または `milvus`（`pip install "pymilvus[milvus_lite]"` が必要）。どちらでも SQLite がチャンクと埋め込みを保持します | `sqlite` |
+| `memory_milvus_uri` | `milvus` の場合：Milvus サーバー（例 `http://localhost:19530`）または Milvus Lite のファイルパス。空の場合はインデックスの隣の Milvus Lite ファイルを使用（Linux と macOS のみ） | `""` |
+| `memory_milvus_token` | `milvus` の場合：認証が必要なサーバーの資格情報（`user:password` または API キー） | `""` |
 | `memory.hit_boost` | よく検索される記憶の順位を少し上げる（1 週間ほど使われないと元に戻る）。オフなら順位は変わらず、検索時の書き込みもなし | `false` |
 | `memory.snippet_max_chars` | 検索結果 1 件ごとに Agent へ返す文字数。大きくすると各結果の文脈が増え、トークン消費も増える | `500` |

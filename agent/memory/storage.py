@@ -823,6 +823,30 @@ class MemoryStorage:
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
         writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
+        try:
+            removed = self._replace_rows(writer, builtin, chunks, files, chunker_version)
+        except Exception:
+            # The transaction rolled back, but an external backend may already
+            # hold the new vectors: rewrite those ids from the restored rows.
+            self._reconcile_vectors(refresh=[chunk.id for chunk in chunks])
+            raise
+        # An external backend is not part of the transaction: bring it in line
+        # with the rows that were just published.
+        self._reconcile_vectors()
+        return removed
+
+    def _reconcile_vectors(self, refresh=()):
+        reconcile = getattr(self.vector_backend, "reconcile", None)
+        if not callable(reconcile):
+            return
+        try:
+            with self._lock:
+                reconcile(refresh=refresh) if refresh else reconcile()
+        except Exception:
+            from common.log import logger
+            logger.warning("[MemoryStorage] Vector backend reconcile failed", exc_info=True)
+
+    def _replace_rows(self, writer, builtin, chunks, files, chunker_version) -> int:
         with self._lock, writer as conn, conn:
             backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
             conn.execute("BEGIN IMMEDIATE")
