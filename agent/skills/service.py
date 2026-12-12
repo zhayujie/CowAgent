@@ -139,21 +139,31 @@ class SkillService:
     def _safe_skill_dir(self, name: str) -> str:
         """Derive and validate the skill directory path.
 
-        Ensures the resolved path stays within the custom_dir root,
-        preventing path traversal via names like ``../escaped``.
+        Ensures the resolved path stays strictly inside the custom_dir root,
+        preventing path traversal via names like ``../escaped`` or targeting
+        the skills root itself via ``.``.
 
-        :raises ValueError: if the name would escape the skills root.
+        :raises ValueError: if the name would target or escape the skills root.
         """
         if not name or not name.strip():
             raise ValueError("skill name is required")
-        # Reject obvious traversal components.
-        if ".." in name or name.startswith("/") or name.startswith("\\"):
+        normalized = name.replace("\\", "/")
+        stripped = normalized.strip()
+        # Reject obvious traversal components (including whitespace-padded forms).
+        if ".." in stripped or stripped.startswith("/"):
             raise ValueError(f"invalid skill name (path traversal detected): {name!r}")
-        skill_dir = os.path.realpath(os.path.join(self.manager.custom_dir, name))
         root = os.path.realpath(self.manager.custom_dir)
-        if not skill_dir.startswith(root + os.sep) and skill_dir != root:
+        root_prefix = root if root.endswith(os.sep) else root + os.sep
+        skill_dir = os.path.realpath(os.path.join(self.manager.custom_dir, normalized))
+        stripped_dir = os.path.realpath(os.path.join(self.manager.custom_dir, stripped))
+        if (
+            skill_dir == root
+            or not skill_dir.startswith(root_prefix)
+            or stripped_dir == root
+            or not stripped_dir.startswith(root_prefix)
+        ):
             raise ValueError(
-                f"skill name {name!r} resolves outside the skills directory"
+                f"skill name {name!r} must resolve to a subdirectory inside the skills directory"
             )
         return skill_dir
 

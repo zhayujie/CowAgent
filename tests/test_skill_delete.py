@@ -63,3 +63,60 @@ def test_delete_of_an_unknown_skill_is_a_no_op(tmp_path):
     svc.delete({"name": "missing"})
 
     assert (custom / "keep").exists()
+
+
+def test_delete_with_leading_space_does_not_remove_existing_skill(tmp_path):
+    svc, _, custom = _service(tmp_path)
+    folder = _write_skill(custom, "keep", "keep")
+    svc.manager.refresh_skills()
+
+    svc.delete({"name": " keep"})
+
+    assert folder.exists()
+    assert svc.manager.get_skill("keep") is not None
+
+
+@pytest.mark.parametrize("bad_name", [".", "./", ".\\", " . "])
+def test_delete_refuses_names_targeting_skills_root(tmp_path, bad_name):
+    svc, _, custom = _service(tmp_path)
+    folder = _write_skill(custom, "keep", "keep")
+    svc.manager.refresh_skills()
+
+    with pytest.raises(ValueError):
+        svc.delete({"name": bad_name})
+
+    assert custom.exists()
+    assert folder.exists()
+    assert (custom / "skills_config.json").exists()
+
+
+def test_dispatch_delete_root_returns_error_and_preserves_skills(tmp_path):
+    svc, _, custom = _service(tmp_path)
+    folder = _write_skill(custom, "keep", "keep")
+    svc.manager.refresh_skills()
+
+    res = svc.dispatch("delete", {"name": "."})
+
+    assert res["code"] != 200
+    assert custom.exists()
+    assert folder.exists()
+
+
+def test_add_url_refuses_name_targeting_skills_root(tmp_path, monkeypatch):
+    svc, _, custom = _service(tmp_path)
+    folder = _write_skill(custom, "keep", "keep")
+    svc.manager.refresh_skills()
+
+    downloads = []
+    monkeypatch.setattr(svc, "_download_file", lambda url, dest: downloads.append((url, dest)))
+
+    with pytest.raises(ValueError):
+        svc.add({
+            "name": ".",
+            "type": "url",
+            "files": [{"url": "https://example.com/SKILL.md", "path": "SKILL.md"}],
+        })
+
+    assert downloads == []
+    assert custom.exists()
+    assert folder.exists()

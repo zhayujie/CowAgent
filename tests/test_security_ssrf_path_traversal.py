@@ -201,6 +201,41 @@ class TestSkillServicePathTraversal(unittest.TestCase):
         expected = os.path.realpath(os.path.join(self.tmp_root, "category/skill-name"))
         self.assertEqual(result, expected)
 
+    def test_root_self_references_blocked(self):
+        """Names resolving to custom_dir itself must be rejected."""
+        for bad_name in (".", "./", "./.", ".\\", " . "):
+            with self.subTest(name=bad_name):
+                with self.assertRaises(ValueError):
+                    self.svc._safe_skill_dir(bad_name)
+
+    def test_whitespace_padded_absolute_path_blocked(self):
+        """Leading whitespace before an absolute path must not bypass validation."""
+        with self.assertRaises(ValueError):
+            self.svc._safe_skill_dir(" /tmp/evil")
+
+    def test_leading_whitespace_does_not_alias_existing_skill_name(self):
+        """Validation must not silently strip a leading space into another skill's path."""
+        self.assertNotEqual(
+            self.svc._safe_skill_dir(" keep"),
+            self.svc._safe_skill_dir("keep"),
+        )
+
+    def test_filesystem_root_custom_dir_handles_child_and_self(self):
+        """A filesystem-root custom_dir must still allow child dirs and reject '.'."""
+        from agent.skills.service import SkillService
+
+        fs_root = os.path.abspath(os.sep)
+        mock_manager = MagicMock()
+        mock_manager.custom_dir = fs_root
+        svc = SkillService(mock_manager)
+
+        self.assertEqual(
+            svc._safe_skill_dir("my-skill"),
+            os.path.realpath(os.path.join(fs_root, "my-skill")),
+        )
+        with self.assertRaises(ValueError):
+            svc._safe_skill_dir(".")
+
 
 class TestSkillServiceFilePathTraversal(unittest.TestCase):
     """Test that the per-file paths in an add payload cannot escape the skills root.
