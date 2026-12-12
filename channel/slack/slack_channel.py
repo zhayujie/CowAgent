@@ -213,8 +213,10 @@ class SlackChannel(ChatChannel):
                 return
             self._received_msgs[msg_uid] = True
 
-            # Parse type + download media if needed.
-            ctype, content, caption = self._parse_event(event)
+            # Parse type + download media if needed, one entry per shared file.
+            parsed = [self._parse_event(event, i) for i in range(len(event.get("files") or [None]))]
+            parsed = [item for item in parsed if item[0] is not None]
+            ctype, content, caption = parsed[0] if parsed else (None, None, "")
             if ctype is None:
                 logger.debug(f"[Slack] unsupported message type, skip. event={event}")
                 return
@@ -247,21 +249,18 @@ class SlackChannel(ChatChannel):
 
             # Media + caption together: treat as a complete query and bypass the cache
             if ctype in (ContextType.IMAGE, ContextType.FILE) and caption:
-                tag = "image" if ctype == ContextType.IMAGE else "file"
-                merged_text = f"{caption}\n[{tag}: {content}]"
+                refs = [f"[{'image' if t == ContextType.IMAGE else 'file'}: {path}]" for t, path, _ in parsed]
+                merged_text = "\n".join([caption] + refs)
                 slack_msg.ctype = ContextType.TEXT
                 slack_msg.content = merged_text
                 ctype = ContextType.TEXT
                 logger.info(f"[Slack] Media+caption merged for session {session_id}")
                 # fallthrough to the TEXT branch below
 
-            elif ctype == ContextType.IMAGE:
-                file_cache.add(session_id, content, file_type="image")
-                logger.info(f"[Slack] Image cached for session {session_id}, waiting for query...")
-                return
-            elif ctype == ContextType.FILE:
-                file_cache.add(session_id, content, file_type="file")
-                logger.info(f"[Slack] File cached for session {session_id}: {content}")
+            elif ctype in (ContextType.IMAGE, ContextType.FILE):
+                for t, path, _ in parsed:
+                    file_cache.add(session_id, path, file_type="image" if t == ContextType.IMAGE else "file")
+                logger.info(f"[Slack] {len(parsed)} file(s) cached for session {session_id}, waiting for query...")
                 return
 
             if ctype == ContextType.TEXT:
@@ -324,8 +323,10 @@ class SlackChannel(ChatChannel):
         except Exception as e:
             logger.error(f"[Slack] /cancel error: {e}", exc_info=True)
 
-    def _parse_event(self, event: dict):
+    def _parse_event(self, event: dict, index: int = 0):
         """Parse a slack event and return (ctype, content, caption).
+
+        ``index`` selects which of the shared files to parse.
 
         - content is text for ContextType.TEXT, otherwise the local file path
         - caption is the optional text accompanying a file; empty for plain text
@@ -334,8 +335,8 @@ class SlackChannel(ChatChannel):
         files = event.get("files") or []
 
         if files:
-            # Handle the first attachment; caption is the accompanying message text
-            f = files[0]
+            # One attachment per call; caption is the accompanying message text
+            f = files[index]
             mimetype = (f.get("mimetype") or "").lower()
             url = f.get("url_private_download") or f.get("url_private")
             name = f.get("name") or f.get("id") or "file"
