@@ -577,11 +577,14 @@ class TelegramChannel(ChatChannel):
     # Outbound: ChatChannel.send -> Telegram API
     # ------------------------------------------------------------------
 
+    def is_ready_for_delivery(self) -> bool:
+        """A stopped bot can still hold a reference to its event loop."""
+        return self._bot is not None and self._loop is not None and self._loop.is_running()
+
     def send(self, reply: Reply, context: Context):
         """Called from cow's sync main thread; we marshal the coroutine onto the loop thread."""
-        if self._loop is None or self._bot is None:
-            logger.warning("[Telegram] bot not ready, drop reply")
-            return
+        if not self.is_ready_for_delivery():
+            raise RuntimeError("Telegram bot is not ready")
 
         chat_id = context.get("telegram_chat_id")
         reply_to = context.get("telegram_reply_to_msg_id")
