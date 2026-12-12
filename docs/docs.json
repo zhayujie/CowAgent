@@ -666,6 +666,7 @@
                 "group": "发布记录",
                 "pages": [
                   "zh/releases/overview",
+                  "zh/releases/v2.3.1",
                   "zh/releases/v2.3.0",
                   "zh/releases/v2.2.2",
                   "zh/releases/v2.2.1",

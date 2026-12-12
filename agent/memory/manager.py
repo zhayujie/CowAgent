@@ -783,7 +783,7 @@ class MemoryManager:
         """
         Compute temporal decay multiplier for dated memory files.
         
-        Inspired by OpenClaw's temporal-decay: exponential decay based on file date.
+        Exponential decay based on file date.
         MEMORY.md and non-dated files are "evergreen" (no decay, multiplier=1.0).
         Daily files like memory/2025-03-01.md decay based on age.
         
