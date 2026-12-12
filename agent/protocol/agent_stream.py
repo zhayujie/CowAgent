@@ -1716,13 +1716,12 @@ class AgentStreamExecutor:
         Built-in tools are ALWAYS injected in full (skills and core flows hard
         depend on them). MCP tools are also injected in full UNLESS on-demand
         retrieval is enabled AND the MCP tool count exceeds the configured
-        threshold — then only the most relevant MCP tools are injected, unioned
-        with those already selected earlier in this run (only-grows, so a tool
-        that already produced a tool_use never vanishes from the schema).
+        threshold. Rank only the MCP tools available to this executor and
+        keep earlier selections from the same run while they remain available.
 
         Degrades safely: disabled feature, no embedding provider, embedding
-        failure, count below threshold, or any error → inject all tools. Tools
-        are never silently dropped.
+        failure, no usable candidate vectors, count below threshold, or any
+        retrieval error → inject all currently available tools.
         """
         all_tools = [tool for tool in self.tools.values() if is_tool_available(tool)]
         try:
@@ -1747,7 +1746,13 @@ class AgentStreamExecutor:
             )
 
             tm = ToolManager()
-            tool_vectors = tm.get_mcp_tool_vectors()
+            available_mcp_names = {tool.name for tool in mcp_tools}
+            tool_vectors = {
+                name: vector
+                for name, vector in tm.get_mcp_tool_vectors().items()
+                if name in available_mcp_names
+            }
+            previous_mcp_names = getattr(self, "_retrieved_mcp_names", set())
             query = build_retrieval_query(self.messages)
             query_vector = tm.embed_query(query)
 
@@ -1755,7 +1760,7 @@ class AgentStreamExecutor:
                 query_vector,
                 tool_vectors,
                 top_k,
-                getattr(self, "_retrieved_mcp_names", set()),
+                previous_mcp_names & available_mcp_names,
             )
             if decision is None or decision.fallback_reason is not None:
                 # No provider / empty index / error → full injection.
@@ -1768,8 +1773,8 @@ class AgentStreamExecutor:
                 )
                 return all_tools
 
-            # Persist the accumulated selection for subsequent turns.
-            self._retrieved_mcp_names = decision.selected
+            # Remember selections even if a tool temporarily becomes unavailable.
+            self._retrieved_mcp_names = previous_mcp_names | decision.selected
 
             selected_mcp = [t for t in mcp_tools if t.name in decision.selected]
             self._emit_tool_retrieval_event(
