@@ -30,8 +30,11 @@ class OpenAIBot(Bot, OpenAIImage, OpenAICompatibleBot):
         self._api_key = conf().get("open_ai_api_key")
         self._api_base = conf().get("open_ai_api_base") or None
         self._proxy = conf().get("proxy") or None
-        self._http_client = self._build_http_client()
-        self._default_http_client = self._http_client
+        self._http_client = OpenAIHTTPClient(
+            api_key=self._api_key,
+            api_base=self._api_base,
+            proxy=self._proxy,
+        )
 
         self.sessions = SessionManager(OpenAISession, model=conf().get("model") or "text-davinci-003")
         self.args = {
@@ -59,20 +62,8 @@ class OpenAIBot(Bot, OpenAIImage, OpenAICompatibleBot):
             'api_type': conf().get("open_ai_api_type"),
         }
 
-    def _build_http_client(self) -> OpenAIHTTPClient:
-        api_key = conf().get("open_ai_api_key")
-        api_base = (conf().get("open_ai_api_base") or "").strip() or None
-        proxy = conf().get("proxy") or None
-        return OpenAIHTTPClient(
-            api_key=api_key,
-            api_base=api_base,
-            proxy=proxy,
-        )
-
     def _get_http_client(self) -> OpenAIHTTPClient:
-        """Return a config-fresh HTTP client unless a caller replaced ``_http_client``."""
-        if self._http_client is getattr(self, "_default_http_client", None):
-            return self._build_http_client()
+        """Reuse the per-instance HTTP client for the streaming/tool path."""
         return self._http_client
 
     def reply(self, query, context=None):

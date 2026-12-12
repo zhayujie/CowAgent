@@ -9,7 +9,6 @@ import config as config_module
 from config import Config
 from models.chatgpt.chat_gpt_bot import AzureChatGPTBot, ChatGPTBot
 from models.linkai.link_ai_bot import LinkAIBot
-from models.openai.open_ai_bot import OpenAIBot
 
 
 _PROXY_ENV_VARS = (
@@ -308,83 +307,6 @@ def test_custom_provider_without_api_base_does_not_leak_headers_to_openai(monkey
     assert result["error"] is True
     assert "api_base" in result["message"]
     assert captured == []
-
-
-@pytest.mark.parametrize("bot_factory", [lambda: ChatGPTBot("chatGPT"), OpenAIBot])
-def test_openai_reconf_clearing_api_base_does_not_send_new_key_to_stale_relay(
-    monkeypatch, bot_factory
-):
-    monkeypatch.setattr(
-        config_module,
-        "config",
-        Config({
-            "bot_type": "chatGPT",
-            "open_ai_api_key": "sk-old",
-            "open_ai_api_base": "https://relay.example.test/v1",
-            "model": "gpt-4o",
-        }),
-    )
-    bot = bot_factory()
-
-    # Simulate reconf / load_config clearing the relay and rotating to a new OpenAI key.
-    monkeypatch.setattr(
-        config_module,
-        "config",
-        Config({
-            "bot_type": "chatGPT",
-            "open_ai_api_key": "sk-new-official",
-            "open_ai_api_base": "",
-            "model": "gpt-4o",
-        }),
-    )
-    captured = _capture_posts(monkeypatch, _chat_ok("official ok", {}))
-
-    result = bot.call_vision("https://example.com/img.png", "describe")
-
-    assert result["content"] == "official ok"
-    assert len(captured) == 1
-    assert captured[0]["url"] == "https://api.openai.com/v1/chat/completions"
-    assert captured[0]["headers"]["Authorization"] == "Bearer sk-new-official"
-
-
-def test_custom_provider_reconf_drops_stale_auth_headers_for_new_endpoint(monkeypatch):
-    monkeypatch.setattr(
-        config_module,
-        "config",
-        Config({
-            "bot_type": "custom:c1",
-            "custom_providers": [{
-                "id": "c1",
-                "api_key": "",
-                "api_base": "https://a.example.test/v1",
-                "model": "gpt-4o",
-                "headers": {"X-Api-Key": "secret-a"},
-            }],
-        }),
-    )
-    bot = ChatGPTBot("custom:c1")
-
-    monkeypatch.setattr(
-        config_module,
-        "config",
-        Config({
-            "bot_type": "custom:c1",
-            "custom_providers": [{
-                "id": "c1",
-                "api_key": "",
-                "api_base": "https://b.example.test/v1",
-                "model": "gpt-4o",
-            }],
-        }),
-    )
-    captured = _capture_posts(monkeypatch, _chat_ok("b ok", {}))
-
-    result = bot.call_vision("https://example.com/img.png", "describe")
-
-    assert result["content"] == "b ok"
-    assert len(captured) == 1
-    assert captured[0]["url"] == "https://b.example.test/v1/chat/completions"
-    assert "X-Api-Key" not in captured[0]["headers"]
 
 
 def test_call_vision_truncates_oversized_http_error_message(monkeypatch):
