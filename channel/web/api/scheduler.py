@@ -23,9 +23,8 @@ from config import conf
 # permission check, so neither route may produce them.
 _ALLOWED_ACTION_TYPES = ("send_message", "agent_task")
 
-# Recorded when an Agent creates the task and bound what its runs may do, so an
-# edit must not rewrite them.
-_PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode")
+# Origin, permissions and channel-specific delivery IDs are server-managed.
+_PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode", "dingtalk_sender_staff_id")
 
 
 def _resolve_instance_agent_id(instance_id: str) -> str:
@@ -619,6 +618,9 @@ class SchedulerUpdateHandler:
                     action["is_group"] = bool(
                         source.get("is_group", action.get("is_group", False))
                     )
+                    if repointed or action["is_group"]:
+                        # A staff ID saved by a chat-created task belongs to its original DM.
+                        action.pop("dingtalk_sender_staff_id", None)
                     action["notify_session_id"] = (
                         source.get("session_id")
                         or source.get("notify_session_id")
