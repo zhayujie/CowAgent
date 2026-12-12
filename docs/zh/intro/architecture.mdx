@@ -122,7 +122,8 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
   "agent_max_steps": 100,
   "agent_permission_mode": "workspace-write",
   "enable_thinking": false,
-  "cow_lang": "auto"
+  "cow_lang": "auto",
+  "timezone": ""
 }
 ```
 
@@ -138,3 +139,4 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 | `knowledge` | 是否启用个人知识库 | `true` |
 | `self_evolution_enabled` | 是否启用自主进化 | `false` |
 | `cow_lang` | 界面、命令文案、系统提示词等的语言，`auto` 自动检测，可设为 `zh` / `en` | `auto` |
+| `timezone` | IANA 时区名称（如 `Asia/Shanghai`、`America/Los_Angeles`），用于每日记忆、提示词日期、`time` 工具、夜间归档与定时任务默认时区；留空则沿用服务器本地时区，Docker 用户也可直接设置 `TZ` | `""` |

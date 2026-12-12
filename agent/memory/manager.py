@@ -10,9 +10,10 @@ from typing import List, Optional, Dict, Any, Sequence, Tuple
 from pathlib import Path
 import hashlib
 import re
-from datetime import date, datetime
+from datetime import date
 
 from common.atomic_write import write_text_atomic
+from common.timezone import now_in_timezone
 from agent.memory.config import MemoryConfig, get_default_memory_config
 from agent.memory.storage import MemoryStorage, MemoryChunk, SearchResult
 from agent.memory.chunker import TextChunker
@@ -809,10 +810,10 @@ class MemoryManager:
             return 1.0  # evergreen: MEMORY.md, knowledge pages, handoffs...
         
         try:
-            file_date = datetime(
+            file_date = date(
                 int(match.group(1)), int(match.group(2)), int(match.group(3))
             )
-            age_days = (datetime.now() - file_date).days
+            age_days = (now_in_timezone().date() - file_date).days
             if age_days <= 0:
                 return 1.0
             

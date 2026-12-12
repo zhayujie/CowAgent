@@ -139,7 +139,8 @@ sudo docker logs -f chatgpt-on-wechat
   "agent_max_context_tokens": 200000,
   "agent_max_context_turns": 30,
   "agent_max_steps": 100,
-  "cow_lang": "auto"
+  "cow_lang": "auto",
+  "timezone": ""
 }
 ```
 
@@ -153,6 +154,7 @@ sudo docker logs -f chatgpt-on-wechat
 | `agent_max_context_turns` | Max context turns | `30` |
 | `agent_max_steps` | Max decision steps per task | `100` |
 | `cow_lang` | Language for the UI, command text and system prompts; `auto` to detect, or set `zh` / `en` | `auto` |
+| `timezone` | IANA timezone (e.g. `Asia/Shanghai`, `America/Los_Angeles`) for daily memory, prompts, `time` tool, nightly flush, and default schedules. Empty uses server local time; Docker users can also set `TZ` | `""` |
 
 <Tip>
   Full configuration options are in the project [`config.py`](https://github.com/zhayujie/CowAgent/blob/master/config.py).

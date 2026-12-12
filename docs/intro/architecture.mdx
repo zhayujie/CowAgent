@@ -122,7 +122,8 @@ Configure Agent mode parameters in `config.json`:
   "agent_max_steps": 100,
   "agent_permission_mode": "full-access",
   "enable_thinking": false,
-  "cow_lang": "auto"
+  "cow_lang": "auto",
+  "timezone": ""
 }
 ```
 
@@ -138,3 +139,4 @@ Configure Agent mode parameters in `config.json`:
 | `knowledge` | Enable personal knowledge base | `true` |
 | `self_evolution_enabled` | Enable Self-Evolution (on by default for new installs) | `false` |
 | `cow_lang` | Language for the UI, command text and system prompts; `auto` to detect, or set `zh` / `en` | `auto` |
+| `timezone` | IANA timezone (e.g. `Asia/Shanghai`, `America/Los_Angeles`) for daily memory, prompts, `time` tool, nightly flush, and default schedules. Empty uses server local time; Docker users can also set `TZ` | `""` |

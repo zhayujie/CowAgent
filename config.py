@@ -24,6 +24,11 @@ available_setting = {
     # "zh" (Chinese) or "en" (English). An explicit value locks the language.
     # value: auto/en/zh
     "cow_lang": "auto",
+    # Optional IANA timezone name (e.g. "Asia/Shanghai", "America/Los_Angeles")
+    # used as the default zone for daily memory dates, temporal decay, nightly
+    # flush, prompt dates, the time tool, and scheduled tasks. Empty string
+    # falls back to the host/server local timezone (Docker users can also set TZ).
+    "timezone": "",
     # openai api config
     "open_ai_api_key": "",  # openai api key
     # openai api base; when use_azure_chatgpt is true, set the matching api base

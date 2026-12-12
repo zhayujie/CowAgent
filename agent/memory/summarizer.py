@@ -13,9 +13,10 @@ import re
 import threading
 from typing import Optional, Callable, Any, List, Dict
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 from common.atomic_write import write_text_atomic
 from common.log import logger
+from common.timezone import now_in_timezone
 
 
 SUMMARIZE_SYSTEM_PROMPT_ZH = """你是一个对话记录助手。请将对话内容归纳为当天的日常记录。
@@ -250,7 +251,7 @@ class MemoryFlushManager:
     
     def get_today_memory_file(self, user_id: Optional[str] = None, ensure_exists: bool = False) -> Path:
         """Get today's memory file path: memory/YYYY-MM-DD.md"""
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = now_in_timezone().strftime("%Y-%m-%d")
         
         if user_id:
             user_dir = self.memory_dir / "users" / user_id
@@ -262,7 +263,7 @@ class MemoryFlushManager:
         
         if ensure_exists and not today_file.exists():
             today_file.parent.mkdir(parents=True, exist_ok=True)
-            today_file.write_text(f"# Daily Memory: {today}\n\n")
+            today_file.write_text(f"# Daily Memory: {today}\n\n", encoding="utf-8")
         
         return today_file
     
@@ -416,7 +417,7 @@ class MemoryFlushManager:
                 except Exception as e:
                     logger.warning(f"[MemoryFlush] Context summary callback failed: {e}")
 
-            self.last_flush_timestamp = datetime.now()
+            self.last_flush_timestamp = now_in_timezone()
 
         except Exception as e:
             logger.warning(f"[MemoryFlush] Async flush failed (reason={reason}): {e}")
@@ -444,17 +445,21 @@ class MemoryFlushManager:
         if not summary:
             return False
         try:
-            daily_file = ensure_daily_memory_file(self.workspace_dir, user_id)
+            now = now_in_timezone()
+            daily_file = ensure_daily_memory_file(
+                self.workspace_dir, user_id, today=now.strftime("%Y-%m-%d")
+            )
+            time_str = now.strftime("%H:%M")
             headers = {
-                "overflow": f"## Context Overflow Recovery ({datetime.now().strftime('%H:%M')})",
-                "trim": f"## Trimmed Context ({datetime.now().strftime('%H:%M')})",
-                "daily_summary": f"## Daily Summary ({datetime.now().strftime('%H:%M')})",
+                "overflow": f"## Context Overflow Recovery ({time_str})",
+                "trim": f"## Trimmed Context ({time_str})",
+                "daily_summary": f"## Daily Summary ({time_str})",
             }
-            header = headers.get(reason, f"## Session Notes ({datetime.now().strftime('%H:%M')})")
+            header = headers.get(reason, f"## Session Notes ({time_str})")
             with open(daily_file, "a", encoding="utf-8") as f:
                 f.write(f"\n{header}\n\n{summary}\n")
             logger.info(f"[MemoryFlush] Wrote daily memory to {daily_file.name} (reason={reason}, chars={len(summary)})")
-            self.last_flush_timestamp = datetime.now()
+            self.last_flush_timestamp = now
             return True
         except Exception as e:
             logger.warning(f"[MemoryFlush] Failed to write daily summary (reason={reason}): {e}")
@@ -564,9 +569,16 @@ class MemoryFlushManager:
 
         logger.info(f"[DeepDream] Starting memory distillation (lookback={lookback_days} days)")
 
+        # Anchor the entire distillation run to a single calendar day so a run
+        # crossing local midnight keeps daily reads, dedup key, and diary date aligned.
+        now = now_in_timezone()
+        today_str = now.strftime("%Y-%m-%d")
+
         # Collect materials
         memory_content = self._read_main_memory(user_id)
-        daily_content, has_content = self._read_recent_dailies(user_id, lookback_days)
+        daily_content, has_content = self._read_recent_dailies(
+            user_id, lookback_days, today=now.date()
+        )
 
         if not has_content:
             logger.info("[DeepDream] No recent daily records, skipping to preserve existing MEMORY.md")
@@ -578,7 +590,6 @@ class MemoryFlushManager:
         # invalidate the hash on every subsequent call within the same window.
         import hashlib
         daily_hash = hashlib.md5(daily_content.encode("utf-8")).hexdigest()
-        today_str = datetime.now().strftime("%Y-%m-%d")
         dedup_key = f"{today_str}:{daily_hash}"
         if not force and dedup_key == self._last_dream_input_hash:
             logger.info("[DeepDream] Already dreamed today with same daily content, skipping")
@@ -675,7 +686,7 @@ class MemoryFlushManager:
             # Write dream diary
             if dream_diary:
                 try:
-                    self._write_dream_diary(dream_diary, user_id)
+                    self._write_dream_diary(dream_diary, user_id, today=today_str)
                 except Exception as e:
                     logger.warning(f"[DeepDream] Failed to write dream diary: {e}")
         finally:
@@ -696,7 +707,10 @@ class MemoryFlushManager:
         return ""
 
     def _read_recent_dailies(
-        self, user_id: Optional[str] = None, lookback_days: int = 1
+        self,
+        user_id: Optional[str] = None,
+        lookback_days: int = 1,
+        today: Optional[date] = None,
     ) -> tuple:
         """
         Read recent daily memory files.
@@ -708,7 +722,7 @@ class MemoryFlushManager:
 
         parts = []
         has_content = False
-        today = datetime.now().date()
+        today = today or now_in_timezone().date()
 
         for offset in range(lookback_days):
             day = today - timedelta(days=offset)
@@ -746,14 +760,19 @@ class MemoryFlushManager:
 
         return new_memory, dream_diary
 
-    def _write_dream_diary(self, content: str, user_id: Optional[str] = None):
+    def _write_dream_diary(
+        self,
+        content: str,
+        user_id: Optional[str] = None,
+        today: Optional[str] = None,
+    ):
         """Write dream diary to memory/dreams/YYYY-MM-DD.md."""
         dreams_dir = self.memory_dir / "dreams"
         if user_id:
             dreams_dir = self.memory_dir / "users" / user_id / "dreams"
         dreams_dir.mkdir(parents=True, exist_ok=True)
 
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = today or now_in_timezone().strftime("%Y-%m-%d")
         diary_file = dreams_dir / f"{today}.md"
         write_text_atomic(diary_file, f"# Dream Diary: {today}\n\n{content}\n")
         logger.info(f"[DeepDream] Wrote dream diary to {diary_file}")
@@ -997,7 +1016,11 @@ def create_memory_files_if_needed(workspace_dir: Path, user_id: Optional[str] = 
         main_memory.write_text("")
 
 
-def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None) -> Path:
+def ensure_daily_memory_file(
+    workspace_dir: Path,
+    user_id: Optional[str] = None,
+    today: Optional[str] = None,
+) -> Path:
     """
     Ensure today's daily memory file exists, creating it only when actually needed.
     Called lazily before first write to daily memory.
@@ -1005,6 +1028,7 @@ def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None)
     Args:
         workspace_dir: Workspace directory
         user_id: Optional user ID for user-specific files
+        today: Optional YYYY-MM-DD date string (defaults to current date in configured timezone)
         
     Returns:
         Path to today's memory file
@@ -1012,7 +1036,7 @@ def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None)
     memory_dir = workspace_dir / "memory"
     memory_dir.mkdir(parents=True, exist_ok=True)
     
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = today or now_in_timezone().strftime("%Y-%m-%d")
     if user_id:
         user_dir = memory_dir / "users" / user_id
         user_dir.mkdir(parents=True, exist_ok=True)
@@ -1022,7 +1046,8 @@ def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None)
     
     if not today_memory.exists():
         today_memory.write_text(
-            f"# Daily Memory: {today}\n\n"
+            f"# Daily Memory: {today}\n\n",
+            encoding="utf-8",
         )
     
     return today_memory

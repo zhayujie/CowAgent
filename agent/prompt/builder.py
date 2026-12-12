@@ -497,8 +497,8 @@ def _build_memory_section(
     if not has_memory_tools:
         return []
 
-    from datetime import datetime
-    today_file = datetime.now().strftime("%Y-%m-%d") + ".md"
+    from common.timezone import now_in_timezone
+    today_file = now_in_timezone().strftime("%Y-%m-%d") + ".md"
 
     if language == "en":
         lines = [

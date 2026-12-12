@@ -9,6 +9,8 @@ services:
       - "9899:9899"
     environment:
       COW_LANG: 'auto'
+      # Optional IANA timezone (e.g. 'Asia/Shanghai'); Docker users can also set TZ
+      TIMEZONE: ''
       # Empty: web console only. Multiple: 'web, weixin, feishu'
       CHANNEL_TYPE: ''
       # Empty: deepseek-flash

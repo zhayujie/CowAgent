@@ -1914,11 +1914,11 @@ class CowCliPlugin(Plugin):
     @staticmethod
     def _build_dream_result(flush_mgr, is_web: bool) -> str:
         """Build dream completion message with diary content."""
-        from datetime import datetime
+        from common.timezone import now_in_timezone
         lines = [_t("✅ 记忆蒸馏完成", "✅ Memory distillation complete")]
 
         # Read today's dream diary
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = now_in_timezone().strftime("%Y-%m-%d")
         diary_file = flush_mgr.memory_dir / "dreams" / f"{today}.md"
         if diary_file.exists():
             diary = diary_file.read_text(encoding="utf-8").strip()
