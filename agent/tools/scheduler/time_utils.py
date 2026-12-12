@@ -2,8 +2,9 @@
 
 Tasks with a declared ``schedule.timezone`` (or a configured global ``timezone``)
 use timezone-aware UTC timestamps, and their cron recurrences are evaluated with
-full DST rules. When neither is set, tasks keep the scheduler's legacy naive
-local-time behaviour so existing stored tasks are not reinterpreted.
+full DST rules. A configured ``timezone`` also applies to stored tasks that
+declare none, so their naive timestamps are read in that zone. When neither is
+set, tasks keep the scheduler's legacy naive local-time behaviour.
 """
 from croniter import croniter
 from datetime import datetime, timedelta
@@ -100,9 +101,9 @@ def normalize_task_timestamps(task: dict) -> dict:
     """Normalize scheduling fields in a task copy for scheduler reads.
 
     Tasks resolving to an IANA zone (via ``schedule.timezone`` or configured
-    ``timezone``) use aware UTC strings. Legacy tasks with no resolved zone are
-    returned unchanged on upgrade: interpreting their naive timestamps with a
-    fixed local offset would change their meaning across DST transitions.
+    ``timezone``) use aware UTC strings. Tasks with no resolved zone are
+    returned unchanged: interpreting their naive timestamps with a fixed local
+    offset would change their meaning across DST transitions.
     """
     zone = task_timezone(task)
     if zone is None:

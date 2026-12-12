@@ -111,12 +111,17 @@ def test_invalid_timezone_logs_warning_and_falls_back(monkeypatch, caplog):
     monkeypatch.setitem(conf(), "timezone", "Invalid/Zone")
     # common.log.logger disables propagation by default; enable it so caplog captures warnings.
     monkeypatch.setattr(tz_utils.logger, "propagate", True)
+    monkeypatch.setattr(tz_utils, "_warned_invalid", set())
 
     with caplog.at_level("WARNING", logger=tz_utils.logger.name):
         result = tz_utils.now_in_timezone()
+        logged = len(caplog.records)
+        tz_utils.now_in_timezone()
 
     assert result == instant.astimezone()
     assert "Invalid/Zone" in caplog.text
+    # The setting is read on every scheduler tick; a bad value is logged once.
+    assert len(caplog.records) == logged
     # An invalid global timezone must not be persisted onto newly parsed schedules.
     assert "timezone" not in SchedulerTool()._parse_schedule("once", "2026-12-08T19:00:00")
 

@@ -10,11 +10,11 @@ without ever mixing into the dream diary or the main conversation memory.
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from common.log import logger
+from common.timezone import now_in_timezone
 
 
 def _evolution_dir(workspace_dir: Path, user_id: Optional[str] = None) -> Path:
@@ -36,10 +36,11 @@ def append_session_evolution(
     try:
         evo_dir = _evolution_dir(workspace_dir, user_id)
         evo_dir.mkdir(parents=True, exist_ok=True)
-        today = datetime.now().strftime("%Y-%m-%d")
+        now = now_in_timezone()
+        today = now.strftime("%Y-%m-%d")
         log_file = evo_dir / f"{today}.md"
 
-        ts = datetime.now().strftime("%H:%M")
+        ts = now.strftime("%H:%M")
         header = f"## {ts}"
         body = summary.strip()
         if backup_id:

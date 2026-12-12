@@ -20,11 +20,11 @@ remember_scheduled_output, channel_factory) rather than introducing a fork.
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
 from common.log import logger
+from common.timezone import now_in_timezone
 
 from agent.assets import service as assets
 from agent.evolution.backup import create_backup
@@ -471,11 +471,11 @@ def run_evolution_for_session(
         # the daily file, but MEMORY.md is cheap to snapshot and keeps undo safe
         # if the model ever edits it.
         today_daily = Path(workspace_dir) / "memory" / (
-            datetime.now().strftime("%Y-%m-%d") + ".md"
+            now_in_timezone().strftime("%Y-%m-%d") + ".md"
         )
         if user_id:
             today_daily = Path(workspace_dir) / "memory" / "users" / user_id / (
-                datetime.now().strftime("%Y-%m-%d") + ".md"
+                now_in_timezone().strftime("%Y-%m-%d") + ".md"
             )
         # AGENT.md (persona) is backed up too so a rare persona edit is undoable.
         # Persona is workspace-global (not per-user): it always lives at the

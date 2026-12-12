@@ -22,6 +22,10 @@ except ImportError:
 
 UTC = timezone.utc
 
+# Invalid configured names already warned about; the setting is read on every
+# scheduler tick, so each bad value is logged once.
+_warned_invalid = set()
+
 
 def resolve_timezone(name=None):
     """Resolve an optional IANA name, defaulting to the server-local zone."""
@@ -60,10 +64,12 @@ def configured_timezone() -> Optional[tzinfo]:
     try:
         return resolve_timezone(name)
     except Exception as e:
-        logger.warning(
-            f"[Timezone] Invalid configured timezone '{name}', "
-            f"falling back to server-local time: {e}"
-        )
+        if name not in _warned_invalid:
+            _warned_invalid.add(name)
+            logger.warning(
+                f"[Timezone] Invalid configured timezone '{name}', "
+                f"falling back to server-local time: {e}"
+            )
         return None
 
 

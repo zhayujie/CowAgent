@@ -18,9 +18,9 @@ Three layers, highest priority first:
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from common.timezone import now_in_timezone
 from agent.prompt.builder import _build_response_language_section, _build_tooling_section
 
 _PLATFORM_EN = """## Platform rules (fixed, highest priority)
@@ -175,7 +175,7 @@ def build_guest_system_prompt(
         sections.append("")
         sections.extend(f"- {n}" for n in notices)
         sections.append("")
-    now = datetime.now().astimezone()
+    now = now_in_timezone()
     sections.append("## Runtime" if is_en else "## 运行时信息")
     sections.append("")
     sections.append(("Current time: " if is_en else "当前时间：") + now.strftime("%Y-%m-%d %H:%M %Z"))
