@@ -196,34 +196,26 @@ def test_compact_packs_history_into_deltas(tmp_path):
     reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
     [pack] = reopened.store.packs
     deltas = sum(1 for u in pack.data.iter_unpacked() if u.pack_type_num in (6, 7))
-    assert deltas > 80
+    # Every version of the note and of the root tree but one.
+    assert deltas >= 2 * 29
     versions, _ = reopened.log(limit=50)
     assert len(versions) == 30
     assert len(repo.log(limit=50)[0]) == 30
     assert read(repo.root, "MEMORY.md") == lines
 
 
-def test_compact_stores_files_seen_once_whole(tmp_path, monkeypatch):
-    from dulwich.objects import Blob
-    from agent.assets import repo as repo_mod
+def test_compact_keeps_a_first_sync_of_many_files_readable(tmp_path):
+    from agent.assets.repo import compact
     repo = make(tmp_path, "a")
     for i in range(300):
         write(repo.root, f"skills/s{i}/SKILL.md", f"# Skill {i}\n" + "some text\n" * 50)
     repo.snapshot()
-    compared = []
-    real = repo_mod.pack_objects_to_data
-
-    def spy(objects, **kw):
-        if kw.get("deltify"):
-            compared.extend(o for o, _ in objects if isinstance(o, Blob))
-        return real(objects, **kw)
-
-    monkeypatch.setattr(repo_mod, "pack_objects_to_data", spy)
-    assert repo_mod.compact(repo.store, objects_at=10) > 300
-    assert compared == []
+    assert compact(repo.store, objects_at=10) > 300
     reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
-    _, sha = reopened.entries(reopened.head())["skills/s7/SKILL.md"]
-    assert reopened.blob(sha).startswith(b"# Skill 7\n")
+    entries = reopened.entries(reopened.head())
+    for i in (0, 7, 299):
+        _, sha = entries[f"skills/s{i}/SKILL.md"]
+        assert reopened.blob(sha) == (repo.root / f"skills/s{i}/SKILL.md").read_bytes()
 
 
 def test_compact_leaves_an_earlier_pass_alone(tmp_path):
@@ -233,7 +225,7 @@ def test_compact_leaves_an_earlier_pass_alone(tmp_path):
         write(repo.root, "MEMORY.md", f"round {i}\n" * 20)
         repo.snapshot()
     assert compact(repo.store, objects_at=10) == 15
-    [first] = repo.store.packs
+    [first] = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>").store.packs
     for i in range(5, 10):
         write(repo.root, "MEMORY.md", f"round {i}\n" * 20)
         repo.snapshot()
@@ -241,6 +233,35 @@ def test_compact_leaves_an_earlier_pass_alone(tmp_path):
     reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
     assert first.name() in {p.name() for p in reopened.store.packs}
     assert len(reopened.log(limit=50)[0]) == 10
+
+
+def test_compact_deltifies_large_files_and_drops_stale_temp_packs(tmp_path):
+    from agent.assets.repo import compact
+    repo = make(tmp_path, "a")
+    (repo.root / "knowledge").mkdir()
+    noise = [os.urandom(1 << 20), os.urandom((1 << 20) + 1)]
+    text = "".join(f"- line {i} {'x' * 50}\n" for i in range(6000))
+    versions = []
+    for i in range(3):
+        if i < len(noise):
+            # Two unrelated versions of one path: the case a byte diff chokes on.
+            (repo.root / "knowledge" / "noise.bin").write_bytes(noise[i])
+        text += f"- appended {i}\n"
+        write(repo.root, "knowledge/big.md", text)
+        versions.append((repo.root / "knowledge" / "big.md").read_bytes())
+        repo.snapshot()
+    stale = Path(repo.store.pack_dir) / "tmp_left_over.pack"
+    stale.write_bytes(b"x")
+    os.utime(stale, (0, 0))
+    assert compact(repo.store, objects_at=10) > 0
+    assert not stale.exists()
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    [pack] = reopened.store.packs
+    # Only the newest version of big.md and both random versions are stored whole.
+    whole = [u for u in pack.data.iter_unpacked() if u.pack_type_num == 3 and u.decomp_len > 300_000]
+    assert len(whole) == 3
+    blobs = {o.as_raw_string() for o in pack.iterobjects() if o.type_num == 3}
+    assert set(versions) | set(noise) <= blobs
 
 
 def test_new_folders_inside_a_linked_workspace_are_allowed(tmp_path):
