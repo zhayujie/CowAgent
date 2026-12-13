@@ -1119,6 +1119,23 @@ export interface SkillInstallMeta {
   version?: string
 }
 
+export interface SkillHubItem {
+  name: string
+  display_name?: string
+  description?: string
+  category?: string
+  version?: string
+  featured?: boolean
+  installed?: boolean
+}
+
+export interface SkillHubList {
+  status: string
+  message?: string
+  skills?: SkillHubItem[]
+  has_more?: boolean
+}
+
 export type McpTransport = 'stdio' | 'sse' | 'streamable-http'
 export type McpServerStatus = 'pending' | 'ready' | 'failed' | 'needs_auth' | 'disabled' | 'idle' | 'unknown'
 

@@ -211,7 +211,7 @@ function navigateTo(viewId, tab) {
 
     // Lazy-load view data
     if (viewId === 'config') { loadConfigView(); switchConfigTab(tab || 'basic'); }
-    else if (viewId === 'skills') { resetSkillViewer(); loadSkillsView(); }
+    else if (viewId === 'skills') { resetSkillViewer(); loadSkillsView(); switchSkillsTab(tab || 'skills'); }
     else if (viewId === 'memory') {
         memoryEditor.forget();
         document.getElementById('memory-panel-viewer').classList.add('hidden');

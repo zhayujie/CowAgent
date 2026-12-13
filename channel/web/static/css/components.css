@@ -619,6 +619,12 @@
 }
 .dark .cap-count { background: rgba(255,255,255,0.1); color: rgb(var(--cw-slate-400)); }
 .cap-count.hidden { display: none; }
+.cap-tab-count {
+    margin-left: 0.375rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.6;
+}
+.cap-tab-count.hidden { display: none; }
 .cap-action-btn {
     display: inline-flex;
     align-items: center;

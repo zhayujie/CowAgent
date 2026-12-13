@@ -407,6 +407,9 @@ class SkillsHandler:
                 return json.dumps({"status": "success", "installed": installed}, ensure_ascii=False)
             elif action == "discard":
                 _staging.discard(body.get("token"))
+            elif action == "hub_list":
+                installed = {s.get("name") for s in service.query() if isinstance(s, dict)}
+                return _hub_list(body.get("q"), body.get("page"), installed, body.get("lang"))
             elif action == "install":
                 spec = (body.get("spec") or name).strip()
                 if not spec:
@@ -434,6 +437,69 @@ class SkillsHandler:
         except Exception as e:
             logger.error(f"[WebChannel] Skills POST error: {e}")
             return json.dumps({"status": "error", "message": str(e)})
+
+
+_HUB_PAGE_SIZE = 20
+
+
+def _hub_list(query, page, installed: set, lang=None) -> str:
+    """One page of the Skill Hub catalog, or the hits for ``query``, for the add dialog.
+
+    Goes through the same registry the installer uses, so a configured
+    ``skill_hub_url`` is what gets listed. Names and descriptions come back in
+    ``lang``, the language the console shows, which is chosen per browser and
+    can differ from the server's; without one the server's language is used.
+    """
+    import requests
+    from cli.utils import skill_hub
+    from common import i18n
+
+    query = (query or "").strip()
+    try:
+        page = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        page = 1
+    hub_api, headers = skill_hub()
+    if query:
+        url, params = f"{hub_api}/skills/search", {"q": query}
+    else:
+        url, params = f"{hub_api}/skills", {"page": page, "limit": _HUB_PAGE_SIZE}
+    try:
+        resp = requests.get(url, params=params, headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as e:
+        logger.warning(f"[WebChannel] Skill Hub list failed: {e}")
+        return json.dumps({"status": "error", "message": "skill hub unreachable"})
+
+    if lang not in (i18n.ZH, i18n.ZH_HANT, i18n.EN):
+        lang = i18n.get_language()
+    english = lang not in (i18n.ZH, i18n.ZH_HANT)
+    skills = []
+    for s in data.get("skills") or []:
+        if not isinstance(s, dict) or not s.get("name"):
+            continue
+        display_name = (english and s.get("display_name_en")) or s.get("display_name") or s["name"]
+        description = (english and s.get("description_en")) or s.get("description") or ""
+        if lang == i18n.ZH_HANT:
+            display_name, description = i18n.to_traditional(display_name), i18n.to_traditional(description)
+        skills.append({
+            "name": s["name"],
+            "display_name": display_name,
+            "description": description,
+            "category": s.get("category") or "",
+            "version": s.get("version") or "",
+            "featured": bool(s.get("featured")),
+            "installed": s["name"] in installed,
+        })
+    total = len(skills) if query else int(data.get("total") or len(skills))
+    return json.dumps({
+        "status": "success",
+        "skills": skills,
+        "total": total,
+        "page": page,
+        "has_more": not query and page * _HUB_PAGE_SIZE < total,
+    }, ensure_ascii=False)
 
 
 def _oversize_body(limit: int) -> Optional[str]:

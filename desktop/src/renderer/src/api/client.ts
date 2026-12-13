@@ -39,6 +39,7 @@ import type {
   ChannelAction,
   SkillInfo,
   SkillInstallMeta,
+  SkillHubList,
   SkillContent,
   SkillFileEntry,
   SkillCreateResult,
@@ -1503,6 +1504,14 @@ class ApiClient {
     return this.request('/api/skills', {
       method: 'POST',
       body: JSON.stringify({ action: 'install', spec, ...(meta ? { meta } : {}) }),
+    })
+  }
+
+  /** A page of the skill hub catalogue, or matches for `q` when given. */
+  async listSkillHub(q: string, page: number, lang: string): Promise<SkillHubList> {
+    return this.request('/api/skills', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'hub_list', q, page, lang }),
     })
   }
 

@@ -47,7 +47,17 @@
                                 </button>
                             </div>
                         </div>
-                        <div>
+                        <!-- Skill Hub: browse and install in place -->
+                        <div id="skill-hub-browser">
+                            <div class="relative">
+                                <i class="fas fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400"></i>
+                                <input id="skill-hub-search" type="text" class="cap-input pl-8" autocomplete="off" spellcheck="false"
+                                       placeholder="搜索技能" data-i18n-placeholder="skill_hub_search">
+                            </div>
+                            <div id="skill-hub-list" class="mt-3 rounded-xl border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5"></div>
+                            <p id="skill-hub-status" class="hidden py-6 text-center text-xs text-slate-400 dark:text-slate-500"></p>
+                        </div>
+                        <div id="skill-value-wrap" class="hidden">
                             <label class="cap-label" id="skill-value-label" data-i18n="skill_value_hub">技能名称</label>
                             <input id="skill-value-input" type="text" class="cap-input cap-input-mono" autocomplete="off" spellcheck="false">
                             <p id="skill-source-hint" class="text-xs text-slate-400 dark:text-slate-500 mt-1.5"></p>

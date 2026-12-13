@@ -5,6 +5,7 @@ interface SegTab<T extends string> {
   value: T
   label: string
   icon?: LucideIcon
+  count?: number
 }
 
 /** A compact segmented switch, styled like the Memory page's tabs. */
@@ -19,7 +20,7 @@ export function SegTabs<T extends string>({
 }): React.ReactElement {
   return (
     <div className="inline-flex items-center gap-1 bg-inset-2 rounded-btn p-0.5">
-      {tabs.map(({ value: v, label, icon: Icon }) => (
+      {tabs.map(({ value: v, label, icon: Icon, count }) => (
         <button
           key={v}
           type="button"
@@ -32,6 +33,7 @@ export function SegTabs<T extends string>({
         >
           {Icon && <Icon size={13} />}
           {label}
+          {!!count && <span className="tabular-nums opacity-60">{count}</span>}
         </button>
       ))}
     </div>
