@@ -168,11 +168,13 @@ class WechatKfChannel(ChatChannel):
         open_kfid = context.get("open_kfid") or (msg.open_kfid if msg else None)
 
         if not external_userid or not open_kfid:
-            logger.error(
+            # Raise rather than return: a scheduled push has no inbound message
+            # to take these from, and the scheduler reads a silent return as
+            # "delivered".
+            raise RuntimeError(
                 "[wechat_kf] missing external_userid or open_kfid, cannot send: "
                 f"external_userid={external_userid}, open_kfid={open_kfid}"
             )
-            return
 
         if reply.type in [ReplyType.TEXT, ReplyType.ERROR, ReplyType.INFO]:
             reply_text = remove_markdown_symbol(reply.content)
