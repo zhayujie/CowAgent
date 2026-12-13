@@ -146,6 +146,14 @@ class ModelCallError(Exception):
         self.detail = detail
 
 
+class _ProviderReplyError(Exception):
+    """An error the provider sent back in its reply, keeping the message field it carried."""
+
+    def __init__(self, text: str, provider_message: str = ""):
+        super().__init__(text)
+        self.provider_message = provider_message
+
+
 _MODEL_ERROR_SHOWN_CHARS = 300
 _MODEL_ERROR_DETAIL_CHARS = 2000
 _SECRET_RES = (
@@ -188,9 +196,19 @@ _RE_BAD_API_KEY = re.compile(r"api[ _-]?key\b.{0,40}\b(?:invalid|not valid|incor
 _AUTH_ERROR_MARKERS = ('authentication_error', 'unauthorized')
 _BALANCE_ERROR_MARKERS = ('insufficient balance', 'insufficient_balance', 'insufficient_quota')
 _NOT_FOUND_ERROR_MARKERS = ('model_not_found', 'model not found')
+_PROVIDER_NOTE_CHARS = 200
 
 
-def _setup_error_reason(error_str: str) -> Optional[str]:
+def _provider_note(provider_message: str) -> str:
+    """The provider's message field when it can be shown as is: short, one line, not a JSON or HTML body."""
+    text = _redact_secrets(provider_message or "").strip()
+    if (not text or len(text) > _PROVIDER_NOTE_CHARS or "\n" in text
+            or "{" in text or text[0] in "[<" or "traceback" in text.lower()):
+        return ""
+    return text
+
+
+def _setup_error_reason(error_str: str, provider_message: str = "") -> Optional[str]:
     lower = error_str.lower()
     match = _RE_HTTP_STATUS.search(error_str)
     status = match.group(1) if match else ""
@@ -203,11 +221,13 @@ def _setup_error_reason(error_str: str) -> Optional[str]:
             f"the API key is invalid or lacks access{code}. Check it in the model settings.",
         )
     if status == '402' or any(m in lower for m in _BALANCE_ERROR_MARKERS):
-        return _t(
+        reason = _t(
             f"账户余额或额度不足{code_zh}，请到服务商控制台充值，或换用其他模型。",
             f"the account is out of balance or quota{code}. Top it up in the provider's console, "
             "or switch to another model.",
         )
+        note = _provider_note(provider_message)
+        return f"{reason}\n{_t('服务商提示：', 'Provider says: ')}{note}" if note else reason
     if status == '404' or any(m in lower for m in _NOT_FOUND_ERROR_MARKERS):
         return _t(
             f"找不到请求的接口或模型{code_zh}，请在模型设置里检查 API 地址和模型名称。",
@@ -2209,7 +2229,11 @@ class AgentStreamExecutor:
                         raise Exception(f"[CONTEXT_OVERFLOW] {error_msg} (Status: {status_code})")
                     else:
                         # Raise exception with full error message for retry logic
-                        raise Exception(f"{error_msg} (Status: {status_code}, Code: {error_code}, Type: {error_type})")
+                        provider_message = (error_data.get("message") if isinstance(error_data, dict) else None) or chunk.get("message")
+                        raise _ProviderReplyError(
+                            f"{error_msg} (Status: {status_code}, Code: {error_code}, Type: {error_type})",
+                            provider_message if isinstance(provider_message, str) else "",
+                        )
 
                 # Capture the provider-reported token usage when present. With
                 # stream_options.include_usage the OpenAI-compatible path emits a
@@ -2501,7 +2525,8 @@ class AgentStreamExecutor:
                 logger.error(f"❌ LLM API error after {max_retries} retries: {e}", exc_info=True)
             else:
                 logger.error(f"❌ LLM call error (non-retryable): {e}", exc_info=True)
-            reason = _unreachable_message(error_str) if is_unreachable else _setup_error_reason(error_str)
+            reason = (_unreachable_message(error_str) if is_unreachable
+                      else _setup_error_reason(error_str, getattr(e, "provider_message", "")))
             raise _model_call_error(error_str, reason) from e
 
         # Persist the provider-reported usage (if any) so the context-usage

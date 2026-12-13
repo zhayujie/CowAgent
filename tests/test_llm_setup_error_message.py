@@ -47,6 +47,40 @@ def test_other_errors_have_no_setup_reason(error):
     assert _setup_error_reason(error) is None
 
 
+TOP_UP_NOTE = "Credit is used up. Top up at https://example.com/billing."
+
+
+def test_a_balance_error_adds_the_providers_own_message():
+    reason = _setup_error_reason(NO_BALANCE, TOP_UP_NOTE)
+    first, second = reason.split("\n")
+    assert "HTTP 402" in first
+    assert second.endswith(TOP_UP_NOTE)
+
+
+@pytest.mark.parametrize("provider_message", [
+    "",
+    "   ",
+    "x" * 201,
+    "line one\nline two",
+    "upstream: {'error': {'message': 'no money'}}",
+    "<html><body>Payment Required</body></html>",
+    "[402] payment required",
+    "Traceback (most recent call last): boom",
+])
+def test_a_provider_message_that_cant_be_shown_as_is_is_left_out(provider_message):
+    assert _setup_error_reason(NO_BALANCE, provider_message) == _setup_error_reason(NO_BALANCE)
+
+
+def test_the_provider_message_is_only_added_to_balance_errors():
+    assert _setup_error_reason(BAD_KEY, TOP_UP_NOTE) == _setup_error_reason(BAD_KEY)
+
+
+def test_a_provider_message_has_its_credentials_masked():
+    reason = _setup_error_reason(NO_BALANCE, "key sk-proj-ABCDEFGHIJKLMNOP has no credit left")
+    assert "ABCDEFGHIJKLMNOP" not in reason
+    assert "sk-***" in reason
+
+
 def test_a_known_failure_keeps_the_raw_reply_as_detail():
     err = _model_call_error(BAD_KEY, _setup_error_reason(BAD_KEY))
     assert str(err).startswith(("模型调用失败：", "Model call failed: "))
@@ -134,3 +168,29 @@ def test_a_rejected_key_fails_once_with_the_readable_reason(monkeypatch):
     assert model.calls == ["primary-model"]
     assert str(caught.value) == str(_model_call_error(BAD_KEY, _setup_error_reason(BAD_KEY)))
     assert caught.value.detail == BAD_KEY
+
+
+class _StreamErrorModel(_Model):
+    """Reports the failure as an error chunk in the stream, as OpenAI-compatible bots do."""
+
+    def call_stream(self, request):
+        self.calls.append(self.model)
+        yield {
+            "error": {"message": TOP_UP_NOTE, "type": "insufficient_quota", "code": "insufficient_balance"},
+            "message": TOP_UP_NOTE,
+            "status_code": 402,
+        }
+
+
+def test_an_empty_balance_in_the_stream_shows_the_providers_message(monkeypatch):
+    model = _StreamErrorModel("")
+    executor = _executor(model, monkeypatch)
+
+    with pytest.raises(ModelCallError) as caught:
+        executor._call_llm_stream(retry_on_empty=False)
+
+    assert model.calls == ["primary-model"]
+    message = str(caught.value)
+    assert "HTTP 402" in message
+    assert message.endswith(TOP_UP_NOTE)
+    assert TOP_UP_NOTE in caught.value.detail
