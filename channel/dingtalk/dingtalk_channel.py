@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import time
+from types import SimpleNamespace
 from urllib.parse import unquote, urlparse
 
 import requests
@@ -885,6 +886,70 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
                 return contact["user_id"]
         return context.get("dingtalk_sender_staff_id")
 
+    def _video_msg_param(self, media_id: str, file_path: str) -> dict:
+        # duration 必填且单位是秒（仅接收方向的视频消息和 sampleAudio
+        # 用毫秒）。硬编码 30 会让播放器把每条视频都当 30 秒显示；
+        # ffprobe 探测实际时长（毫秒）换算成秒，取不到时保底 30。
+        # 仅探测本地文件：不希望 ffprobe 绕过 upload_media 的受控
+        # 下载去抓远程内容。
+        duration_s = "30"
+        if not file_path.lower().startswith(("http://", "https://")):
+            probed_ms = get_video_duration_ms(file_path)
+            if probed_ms:
+                duration_s = str(max(1, round(probed_ms / 1000)))
+        return {
+            "duration": duration_s,
+            "videoMediaId": media_id,
+            "videoType": "mp4",
+            "height": "400",
+            "width": "600",
+        }
+
+    def _send_scheduled_media(self, reply: Reply, context: Context, robot_code: str) -> bool:
+        """Send an image/file/video reply when there is no incoming message to answer."""
+        is_group = context.get("isgroup", False)
+        target = SimpleNamespace(
+            robot_code=robot_code,
+            conversation_id=context["receiver"],
+            sender_staff_id=context.get("dingtalk_sender_staff_id"),
+        )
+        if not is_group and not target.sender_staff_id:
+            logger.error("[DingTalk] Cannot send single chat scheduled media: sender_staff_id missing")
+            return False
+
+        text = getattr(reply, "text_content", None)
+        if text:
+            if is_group:
+                self.send_group_message(target.conversation_id, text, robot_code)
+            else:
+                self.send_single_message(target.sender_staff_id, text, robot_code)
+
+        file_path = reply.content
+        if file_path.startswith("file://"):
+            file_path = file_path[7:]
+        if reply.type == ReplyType.IMAGE_URL:
+            media_type = "image"
+        elif reply.type == ReplyType.VIDEO or file_path.lower().endswith(('.mp4', '.avi', '.mov', '.wmv', '.flv')):
+            media_type = "video"
+        else:
+            media_type = "file"
+
+        media_id = self.upload_media(reply.content, media_type=media_type)
+        access_token = self.get_access_token()
+        if not media_id or not access_token:
+            return False
+
+        if media_type == "image":
+            return self.send_image_with_media_id(access_token, media_id, target, is_group)
+        if media_type == "video":
+            msg_key, msg_param = "sampleVideo", self._video_msg_param(media_id, file_path)
+        else:
+            file_name = getattr(reply, "file_name", "") or os.path.basename(file_path)
+            extension = os.path.splitext(file_name)[1]
+            msg_key = "sampleFile"
+            msg_param = {"mediaId": media_id, "fileName": file_name, "fileType": extension[1:] or "file"}
+        return self._send_file_message(access_token, target, msg_key, msg_param, is_group)
+
     def send(self, reply: Reply, context: Context):
         logger.debug(f"[DingTalk] send() called with reply.type={reply.type}, content_length={len(str(reply.content))}")
         receiver = context["receiver"]
@@ -903,8 +968,11 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
             if not robot_code:
                 raise RuntimeError("DingTalk scheduled message requires a robot code")
             
+            # 图片/文件需要先上传，不能当作文本发送
+            if reply.type in (ReplyType.IMAGE_URL, ReplyType.FILE, ReplyType.VIDEO):
+                success = self._send_scheduled_media(reply, context, robot_code)
             # 根据是否群聊选择不同的 API
-            if is_group:
+            elif is_group:
                 success = self.send_group_message(receiver, reply.content, robot_code)
             else:
                 sender_staff_id = self._scheduled_staff_id(receiver, context)
@@ -988,24 +1056,8 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
                 logger.info(f"[DingTalk] Sending video: {reply.content}")
                 media_id = self.upload_media(reply.content, media_type="video")
                 if media_id:
-                    # duration 必填且单位是秒（仅接收方向的视频消息和 sampleAudio
-                    # 用毫秒）。硬编码 30 会让播放器把每条视频都当 30 秒显示；
-                    # ffprobe 探测实际时长（毫秒）换算成秒，取不到时保底 30。
-                    # 仅探测本地文件：不希望 ffprobe 绕过 upload_media 的受控
-                    # 下载去抓远程内容。
-                    duration_s = "30"
-                    if not file_path.lower().startswith(("http://", "https://")):
-                        probed_ms = get_video_duration_ms(file_path)
-                        if probed_ms:
-                            duration_s = str(max(1, round(probed_ms / 1000)))
                     # 发送视频消息
-                    msg_param = {
-                        "duration": duration_s,
-                        "videoMediaId": media_id,
-                        "videoType": "mp4",
-                        "height": "400",
-                        "width": "600",
-                    }
+                    msg_param = self._video_msg_param(media_id, file_path)
                     success = self._send_file_message(
                         access_token,
                         incoming_message,
