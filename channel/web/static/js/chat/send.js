@@ -710,9 +710,12 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     const outputLabel = toolEl.querySelector('.tool-output-label');
                     const outputEl = toolEl.querySelector('.tool-live-output');
                     const displayEl = toolEl.querySelector('.tool-display-output');
+                    // A scheduler link becomes the task's card under the reply.
+                    const scheduleLink = !isError && item.tool === 'scheduler' ? scheduleCardLink(item.display) : null;
+                    const display = scheduleLink ? '' : item.display;
                     if (outputLabel) outputLabel.textContent = isError ? 'Error' : 'Output';
-                    if (displayEl && item.display) {
-                        displayEl.innerHTML = renderMarkdown(String(item.display));
+                    if (displayEl && display) {
+                        displayEl.innerHTML = renderMarkdown(String(display));
                         displayEl.classList.add('has-content');
                         if (outputEl) outputEl.textContent = '';
                     } else if (outputEl) {
@@ -727,8 +730,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     // the exception: its answer is already the bubble below, so
                     // it folds away and keeps the task it passed on for whoever
                     // opens it.
-                    toolEl.classList.toggle('expanded', !!item.display && !handoff);
-                    if (!item.result && !item.display) {
+                    toolEl.classList.toggle('expanded', !!display && !handoff);
+                    if (!item.result && !display) {
                         const outputSection = toolEl.querySelector('.tool-output-section');
                         if (outputSection) outputSection.remove();
                     }
@@ -736,6 +739,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     if (!isError && item.tool === 'task' && item.display && typeof appendTaskCard === 'function') {
                         appendTaskCard(mediaEl, item.display);
                     }
+                    if (scheduleLink) appendScheduleCard(mediaEl, scheduleLink);
                     // A permission refusal is not an ordinary failure: surface a
                     // one-click way to raise this session's permission instead of
                     // leaving the user to decode the model's error text.
@@ -1180,6 +1184,7 @@ function startPolling() {
                     if (welcomeScreen) welcomeScreen.remove();
                     addBotMessage(data.content, new Date(data.timestamp * 1000), rid, {
                         extras: { output_truncated: data.output_truncated },
+                        schedule_task_id: data.schedule_task_id || '',
                     });
                     if (typeof linkTaskPushBubbles === 'function') linkTaskPushBubbles();
                     scrollChatToBottom();

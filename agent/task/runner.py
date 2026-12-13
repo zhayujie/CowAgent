@@ -508,8 +508,8 @@ def _deliver_scheduled(task: dict, result: str, reply=None) -> None:
     from agent.task.origin import send_text_to_origin, send_to_origin
     from agent.tools.scheduler import integration as sched
 
-    origin = task.get("origin") or {}
     sched_task = _schedule_of(task)
+    origin = dict(task.get("origin") or {}, schedule_task_id=sched_task.get("id") or "")
     # A stored result from an older runner can still contain the marker.
     if reply is None and sched._is_empty_scheduled_content(result):
         result = ""

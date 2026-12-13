@@ -596,6 +596,7 @@ class ApiClient {
     content?: string
     request_id?: string
     timestamp?: number
+    schedule_task_id?: string
   }> {
     return this.request('/poll', {
       method: 'POST',
@@ -1701,6 +1702,14 @@ class ApiClient {
     const path = this.activeAgentId ? '/api/scheduler?agent_id=' : '/api/scheduler'
     const data = await this.request<{ status: string; tasks: SchedulerTask[] }>(path)
     return data.tasks
+  }
+
+  // One task by id, whichever Agent owns it; null once it no longer exists.
+  async getSchedulerTask(taskId: string): Promise<SchedulerTask | null> {
+    const data = await this.request<{ status: string; tasks?: SchedulerTask[] }>(
+      `/api/scheduler?agent_id=&task_id=${encodeURIComponent(taskId)}`
+    )
+    return data.tasks?.[0] || null
   }
 
   // Execution history for scheduled tasks, newest first. In multi-Agent mode we

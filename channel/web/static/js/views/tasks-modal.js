@@ -531,6 +531,9 @@ function openTaskEditModal(task) {
 
 function closeTaskEditModal() {
     document.getElementById('task-edit-modal-overlay').classList.add('hidden');
+    if (currentEditingTask && typeof refreshScheduleCards === 'function') {
+        refreshScheduleCards(currentEditingTask.id);
+    }
     currentEditingTask = null;
 }
 

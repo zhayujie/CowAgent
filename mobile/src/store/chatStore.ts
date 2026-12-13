@@ -18,6 +18,7 @@ import type {
   Usage,
 } from '../protocol/events';
 import {subscribeChat} from '../realtime/chatStream';
+import {scheduleLinkOf} from '../utils/scheduleLink';
 import {agentParam, useAgentStore} from './agentStore';
 import {resetOnSignOut} from './reset';
 import {onServerEnvelope} from './serverStore';
@@ -108,6 +109,8 @@ export interface ChatMessage {
   seq?: number;
   /** A reply: the seq of the user message it answered, which retry and edit address. */
   userSeq?: number;
+  /** The scheduled task that sent this message, shown as its card. */
+  scheduleTaskId?: string;
 }
 
 interface ActiveRequest {
@@ -362,6 +365,7 @@ export function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessag
       cancelled,
       runState,
       speaker,
+      scheduleTaskId: m.schedule_task_id || undefined,
     });
   }
   return bubbles;
@@ -649,8 +653,9 @@ export const useChatStore = create<ChatState>((set, get) => {
           result: event.result || undefined,
           display: event.display || undefined,
           progress: undefined,
-          // The reader just waited for an outcome written for them; a hand-off's is the bubble below.
-          keepOpen: !!event.display && s.name !== DELEGATE_TOOL,
+          // The reader just waited for an outcome written for them; a hand-off's is the bubble
+          // below, a scheduled task's the card under the reply.
+          keepOpen: !!event.display && s.name !== DELEGATE_TOOL && !scheduleLinkOf(s.name, event.display),
           file:
             s.name === SEND_TOOL && event.status === 'success'
               ? fileFromSendResult(event.result) ?? undefined

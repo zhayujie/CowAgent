@@ -8,6 +8,8 @@ import Markdown from './Markdown'
 import MentionText from './MentionText'
 import MessageSteps, { ReplyStatus, ThinkingStep } from './MessageSteps'
 import FileCard from './FileCard'
+import ScheduleCard from './ScheduleCard'
+import { scheduleLinksOf } from '../lib/scheduleLink'
 import { useLightboxStore } from './Lightbox'
 import AgentAvatar from './AgentAvatar'
 import Tooltip from './Tooltip'
@@ -196,6 +198,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isLocalFile = (att: Attachment) => att.file_type === 'file' && !!att.abs_path
   const sentFiles = (message.attachments || []).filter((a) => isLocalFile(a) && !carded.has(a.abs_path!))
   const sentMedia = (message.attachments || []).filter((a) => !isLocalFile(a))
+  const schedules = scheduleLinksOf(message.steps, message.scheduleTaskId)
 
   return (
     <div className="group flex gap-3 px-4 sm:px-6 py-2">
@@ -267,6 +270,15 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
                   turnSeq={turnSeq}
                   openLocallyIfDenied
                 />
+              ))}
+            </div>
+          )}
+
+          {/* Scheduled tasks this turn created or changed, and the one that sent this message. */}
+          {schedules.length > 0 && (
+            <div className="flex flex-col items-start">
+              {schedules.map((s) => (
+                <ScheduleCard key={s.id} taskId={s.id} name={s.name} sent={s.sent} />
               ))}
             </div>
           )}

@@ -235,6 +235,8 @@ export interface ChatMessage {
   error?: string
   /** request_id of a server-pushed (scheduler) message, used to dedupe polls. */
   pushRequestId?: string
+  /** The scheduled task that sent this message, shown as its card. */
+  scheduleTaskId?: string
 }
 
 export interface Attachment {
@@ -614,6 +616,8 @@ export interface HistoryMessage {
   usage?: MessageUsage
   /** Set on an assistant turn whose run stopped short of its answer. */
   run_state?: RunState
+  /** Set on a message a scheduled task sent into this conversation. */
+  schedule_task_id?: string
 }
 
 export type RunState = 'interrupted' | 'running'

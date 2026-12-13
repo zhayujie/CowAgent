@@ -755,8 +755,14 @@ export async function getScheduledTasks() {
   return http.request<{tasks: ScheduledTask[]}>('/api/scheduler');
 }
 
+/** One task by id, whichever Agent owns it; null once it no longer exists. */
+export async function getScheduledTask(taskId: string): Promise<ScheduledTask | null> {
+  const res = await http.request<{tasks?: ScheduledTask[]}>(`/api/scheduler?${query({task_id: taskId})}`);
+  return res.tasks?.[0] ?? null;
+}
+
 export async function toggleScheduledTask(taskId: string, enabled: boolean) {
-  return http.request<{status: string}>('/api/scheduler/toggle', {
+  return http.request<{status: string; task?: ScheduledTask}>('/api/scheduler/toggle', {
     body: {task_id: taskId, enabled},
   });
 }

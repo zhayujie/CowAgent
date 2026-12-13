@@ -1543,3 +1543,62 @@
 .msg-task-card-id { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); }
 .msg-task-card-arrow { margin-left: 4px; font-size: 10px; color: rgb(var(--cw-slate-400)); }
 .msg-task-card:hover .msg-task-card-arrow { color: rgb(var(--cw-primary-500)); }
+
+/* A scheduled task created in the chat or sending into it; opening it edits the task. */
+.msg-schedule-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 10px 0;
+    padding: 8px 10px 8px 12px;
+    border-radius: 10px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    background: #fff;
+    cursor: pointer;
+    transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+.msg-schedule-card:hover { border-color: rgb(var(--cw-primary-500)); }
+.msg-schedule-card.is-gone,
+.msg-schedule-card.is-loading { cursor: default; }
+.msg-schedule-card.is-gone:hover,
+.msg-schedule-card.is-loading:hover { border-color: rgb(var(--cw-slate-200)); }
+.dark .msg-schedule-card { background: #232323; border-color: rgba(255, 255, 255, 0.1); }
+.dark .msg-schedule-card:hover { border-color: rgb(var(--cw-primary-500)); }
+.dark .msg-schedule-card.is-gone:hover,
+.dark .msg-schedule-card.is-loading:hover { border-color: rgba(255, 255, 255, 0.1); }
+.msg-schedule-card.is-busy { opacity: 0.6; pointer-events: none; }
+.msg-schedule-card-icon { font-size: 13px; flex-shrink: 0; color: rgb(var(--cw-primary-500)); }
+.msg-schedule-card.is-paused .msg-schedule-card-icon,
+.msg-schedule-card.is-gone .msg-schedule-card-icon { color: rgb(var(--cw-slate-400)); }
+.msg-schedule-card-main { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.msg-schedule-card-name {
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgb(var(--cw-slate-700));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dark .msg-schedule-card-name { color: rgb(var(--cw-slate-200)); }
+.msg-schedule-card.is-gone .msg-schedule-card-name { color: rgb(var(--cw-slate-400)); }
+.msg-schedule-card.is-sent.is-gone { display: none; }
+.msg-schedule-card-meta { font-size: 11px; color: rgb(var(--cw-slate-400)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-schedule-card.is-loading .msg-schedule-card-meta::after { content: '…'; }
+.msg-schedule-card-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; margin-left: 4px; }
+.msg-schedule-card-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: rgb(var(--cw-slate-500));
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+.msg-schedule-card-btn i { font-size: 10px; }
+.msg-schedule-card-btn:hover { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-primary-500)); }
+.dark .msg-schedule-card-btn { color: rgb(var(--cw-slate-400)); }
+.dark .msg-schedule-card-btn:hover { background: rgba(255, 255, 255, 0.06); }

@@ -7,6 +7,7 @@ import type { MessageStep, RunState, SubStep } from '../types'
 import { t } from '../i18n'
 import Markdown from './Markdown'
 import { handoffTarget } from '../lib/handoff'
+import { scheduleLinkOf } from '../lib/scheduleLink'
 import { permLabel } from '../lib/permission'
 import { useSessionSettingsStore } from '../store/sessionSettingsStore'
 
@@ -149,16 +150,18 @@ const ToolStep: React.FC<{ step: MessageStep }> = ({ step }) => {
   // A hand-off's answer is the teammate's own bubble, so this row stays shut:
   // what it holds that the bubble does not is the task that was handed over.
   const handoff = isError ? null : handoffTarget(step)
+  // A scheduled task shows as a card under the reply instead.
+  const display = scheduleLinkOf(step) ? '' : step.display
   // A tool that wrote something for a person to read opens itself, and a sub
   // agent's first step is the first sign of life from a call that runs for
   // minutes. Everything else stays shut: its output is a trace. Opening is
   // once and only once, so the reader can shut it again and have it stay shut.
   const opened = useRef(false)
   useEffect(() => {
-    if (opened.current || handoff || (!step.display && substeps.length === 0)) return
+    if (opened.current || handoff || (!display && substeps.length === 0)) return
     opened.current = true
     setExpanded(true)
-  }, [step.display, substeps.length, handoff])
+  }, [display, substeps.length, handoff])
 
   const icon = running ? (
     <Loader2 size={12} className="text-accent animate-spin" />
@@ -211,13 +214,13 @@ const ToolStep: React.FC<{ step: MessageStep }> = ({ step }) => {
           )}
           {/* The outcome written for a person is what gets shown; the raw
               result is the form the model was handed and stays hidden then. */}
-          {step.display ? (
+          {display ? (
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wide opacity-60 mb-1">
                 {isError ? 'Error' : 'Output'}
               </div>
               <div className="tool-report mt-1.5 max-h-[240px] overflow-y-auto rounded bg-[#f1f5f9] dark:bg-[#111111] px-2 py-1.5">
-                <Markdown content={step.display} />
+                <Markdown content={display} />
               </div>
             </div>
           ) : (

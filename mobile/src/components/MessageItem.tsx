@@ -44,6 +44,7 @@ import {serverFileUrl} from '../api/cowApi';
 import {type ChatFile, sameFile} from '../files/chatFile';
 import {openFileRef, useImageViewer} from '../files/openFile';
 import {markdownText} from '../utils/markdownText';
+import {scheduleLinkOf, scheduleLinksOf} from '../utils/scheduleLink';
 import {AgentAvatar} from './AgentAvatar';
 import {KindTile} from './ArtifactStrip';
 import {Dots} from './Dots';
@@ -52,6 +53,7 @@ import {Icon} from './Icon';
 import {RowToggleContext, useAnchoredRow, useRowToggle} from './listAnchor';
 import {Markdown} from './Markdown';
 import {PhoneTrust} from './PhoneTrust';
+import {ScheduleCard} from './ScheduleCard';
 import {copyMessage, openMessageMenu, useMessageMenu, type MessageMenuItems} from './MessageMenu';
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
 const ROW_PADDING = 14;
@@ -307,6 +309,7 @@ function AssistantTurn({
   const calls = steps.filter(s => s.kind === 'tool').length;
   const hiddenCalls = steps.slice(0, -FOLD_KEEP).filter(s => s.kind === 'tool').length;
   const files = message.files ?? [];
+  const schedules = scheduleLinksOf(message.steps, message.scheduleTaskId);
   // Folding hides how the reply got there, never what it delivered.
   const foldedFiles = folded
     ? steps
@@ -404,6 +407,14 @@ function AssistantTurn({
                     <FileCard key={f.path ?? f.rawUrl ?? f.name} file={f} />
                   ),
                 )}
+              </View>
+            )}
+
+            {schedules.length > 0 && (
+              <View style={[styles.files, (!!message.content || !!files.length) && styles.filesAfterText]}>
+                {schedules.map(s => (
+                  <ScheduleCard key={s.id} taskId={s.id} name={s.name} sent={s.sent} />
+                ))}
               </View>
             )}
 
@@ -749,8 +760,10 @@ function ToolDetail({step}: {step: ToolStep}) {
   const styles = useStyles();
   const failed = step.status === 'error';
   const output = step.result ?? step.progress;
+  // A scheduled task shows as a card under the reply instead.
+  const display = scheduleLinkOf(step.name, step.display) ? undefined : step.display;
   // A settled tool with nothing to show drops the section, as the web console does.
-  const showOutput = !!step.display || !!output || step.status === 'running';
+  const showOutput = !!display || !!output || step.status === 'running';
   return (
     <View style={styles.toolDetail}>
       <View style={styles.section}>
@@ -772,10 +785,10 @@ function ToolDetail({step}: {step: ToolStep}) {
       {showOutput && (
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>{failed ? 'ERROR' : 'OUTPUT'}</Text>
-          {step.display ? (
+          {display ? (
             <ScrollView style={styles.display} nestedScrollEnabled>
-              <HoldToCopy text={step.display} plain={markdownText(step.display)}>
-                <Markdown value={step.display} compact inset={BUBBLE_INSET + 40} selectable={false} />
+              <HoldToCopy text={display} plain={markdownText(display)}>
+                <Markdown value={display} compact inset={BUBBLE_INSET + 40} selectable={false} />
               </HoldToCopy>
             </ScrollView>
           ) : output ? (

@@ -158,6 +158,8 @@ export interface HistoryMessage {
   extras?: {agent_id?: string};
   /** Set on an assistant turn without a final answer: still running, or failed / cut off. */
   run_state?: RunState;
+  /** The scheduled task that sent this assistant message. */
+  schedule_task_id?: string;
   _seq?: number;
 }
 

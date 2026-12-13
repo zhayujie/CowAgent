@@ -21,11 +21,36 @@ from agent.tools.scheduler.time_utils import (
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from bridge.context import Context
+from common import i18n
 from common.log import logger
+
+SCHEDULE_LINK_PREFIX = "#schedule-"
 
 
 class _SchedulerError(str):
     """A refused operation, retaining the helpers' existing text interface."""
+
+
+class _SchedulerText(str):
+    """A successful operation's text, with what the chat shows for it."""
+
+    display = None
+
+
+def schedule_display(task_id: str, name: str, updated: bool = False) -> str:
+    """What the chat shows for a created or changed task; clients turn the
+    link into a card the user can pause or edit it from."""
+    title = (name or "").replace("[", "(").replace("]", ")")
+    link = f"[{title}]({SCHEDULE_LINK_PREFIX}{task_id})"
+    if updated:
+        return i18n.t(f"已修改定时任务：{link}", f"Scheduled task updated: {link}")
+    return i18n.t(f"已创建定时任务：{link}", f"Scheduled task created: {link}")
+
+
+def _with_display(text: str, task_id: str, name: str, updated: bool = False) -> _SchedulerText:
+    result = _SchedulerText(text)
+    result.display = schedule_display(task_id, name, updated)
+    return result
 
 
 class SchedulerTool(BaseTool):
@@ -163,7 +188,7 @@ class SchedulerTool(BaseTool):
                 return ToolResult.fail(f"未知操作: {action}")
             if isinstance(result, _SchedulerError):
                 return ToolResult.fail(str(result))
-            return ToolResult.success(result)
+            return ToolResult.success(str(result), display=getattr(result, "display", None))
         except Exception as e:
             logger.error(f"[SchedulerTool] Error: {e}")
             return ToolResult.fail(f"操作失败: {str(e)}")
@@ -336,14 +361,16 @@ class SchedulerTool(BaseTool):
             else "未知"
         )
 
-        return (
+        return _with_display(
             f"✅ 定时任务创建成功\n\n"
             f"📋 任务ID: {task_id}\n"
             f"📝 名称: {name}\n"
             f"⏰ 调度: {schedule_desc}\n"
             f"👤 接收者: {receiver_desc}\n"
             f"{content_desc}{silent_desc}\n"
-            f"🕐 下次执行: {next_run_str}"
+            f"🕐 下次执行: {next_run_str}",
+            task_id,
+            name,
         )
     
     def _caller_agent_id(self) -> str:
@@ -539,7 +566,13 @@ class SchedulerTool(BaseTool):
             changed.append(f"💬 固定消息: {message}")
         if "action" in updates and kwargs.get("silent") is not None and action.get("type") == "agent_task":
             changed.append("🔇 静默模式: 开" if action.get("silent") else "🔔 静默模式: 关")
-        return f"✅ 任务 '{updates.get('name') or task['name']}' ({task_id}) 已修改\n\n" + "\n".join(changed)
+        task_name = updates.get("name") or task["name"]
+        return _with_display(
+            f"✅ 任务 '{task_name}' ({task_id}) 已修改\n\n" + "\n".join(changed),
+            task_id,
+            task_name,
+            updated=True,
+        )
     
     def _delete_task(self, **kwargs) -> str:
         """Delete a task"""

@@ -61,7 +61,7 @@ interface ChatState {
 
   // Append a server-pushed message (scheduler/push) polled outside the SSE
   // stream. Deduped by requestId so a reply already on screen isn't repeated.
-  receivePush: (sid: string, content: string, requestId?: string) => boolean
+  receivePush: (sid: string, content: string, requestId?: string, scheduleTaskId?: string) => boolean
 }
 
 // EventSource instances kept outside the store (not serializable).
@@ -328,6 +328,7 @@ function historyToMessage(m: HistoryMessage): ChatMessage {
     runState: m.run_state,
     attachments: attachments.length > 0 ? attachments : undefined,
     artifacts: artifacts.length > 0 ? artifacts : undefined,
+    scheduleTaskId: m.schedule_task_id || undefined,
   }
 }
 
@@ -1098,7 +1099,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       patchSession(sid, { ...EMPTY })
     },
 
-    receivePush: (sid, content, requestId) => {
+    receivePush: (sid, content, requestId, scheduleTaskId) => {
       if (!content) return false
       const cur = get().sessions[sid]
       // Already streaming this request via SSE, or the same push already
@@ -1112,6 +1113,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         content,
         timestamp: Date.now() / 1000,
         pushRequestId: requestId,
+        scheduleTaskId: scheduleTaskId || undefined,
       }
       patchMessages(sid, (msgs) => [...msgs, msg])
       useUnreadStore.getState().mark(sid)

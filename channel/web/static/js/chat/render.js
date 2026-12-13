@@ -317,10 +317,12 @@ function renderStepsHtml(steps, keepContent, carded) {
                 ? t('handoff_to').replace('{name}', handoff.agent_name || handoff.agent_id || '')
                 : (step.name || '');
             // Same rule as the live stream: a tool that wrote its outcome for
-            // a person shows that, not the form the model was handed.
+            // a person shows that, not the form the model was handed. A
+            // scheduler link becomes the task's card instead.
+            const display = step.name === 'scheduler' && scheduleCardLink(step.display) ? null : step.display;
             const body = lazyStepBodyAttr(() => {
-                const outputHtml = step.display
-                    ? `<div class="tool-display-output has-content">${renderMarkdown(String(step.display))}</div>`
+                const outputHtml = display
+                    ? `<div class="tool-display-output has-content">${renderMarkdown(String(display))}</div>`
                     : (step.result
                         ? `<pre class="tool-detail-content${isErr ? ' tool-error-text' : ''}">${escapeHtml(String(step.result))}</pre>`
                         : '');
@@ -626,7 +628,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
                 ${taskLinkHtml}
                 ${stepsHtml ? `<div class="agent-steps">${stepsHtml}</div>` : ''}
                 <div class="answer-content">${renderMarkdown(displayContent)}</div>
-                <div class="media-content">${artifactsHtml}${stepTaskCardsHtml(msg && msg.steps)}</div>
+                <div class="media-content">${artifactsHtml}${stepTaskCardsHtml(msg && msg.steps)}${stepScheduleCardsHtml(msg && msg.steps)}${scheduleCardHtml(msg && msg.schedule_task_id, '', true)}</div>
                 <div class="bot-audio-slot"></div>
             </div>
             <div class="bot-message-meta flex items-center gap-2 mt-1.5 flex-wrap">
@@ -653,6 +655,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     }
     renderBotSpeakerButton(el, displayContent);
     applyHighlighting(el);
+    hydrateScheduleCards(el);
     return el;
 }
 

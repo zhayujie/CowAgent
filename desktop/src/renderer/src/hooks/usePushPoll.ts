@@ -41,7 +41,9 @@ export function usePushPoll(ready: boolean): void {
         const data = await apiClient.poll(sid)
         if (cancelled) return
         if (data.status === 'success' && data.has_content && data.content) {
-          const added = useChatStore.getState().receivePush(sid, data.content, data.request_id)
+          const added = useChatStore
+            .getState()
+            .receivePush(sid, data.content, data.request_id, data.schedule_task_id)
           // Scheduler executions (request_id "scheduler_<task>_<hash>") are
           // notified by useSchedulerNotifyPoll instead — it forces a notice
           // across ALL sessions (and manual "run now") and dedupes by run. Only

@@ -78,6 +78,8 @@ def delivery_context(origin: dict, content: str = "") -> Context:
         context["instance_id"] = origin["instance_id"]
     if channel_type == "web":
         context["request_id"] = f"task_push_{uuid.uuid4().hex[:12]}"
+        if origin.get("schedule_task_id"):
+            context["schedule_task_id"] = origin["schedule_task_id"]
     elif channel_type == "feishu":
         context["receive_id_type"] = "chat_id" if is_group else "open_id"
         context["msg"] = None

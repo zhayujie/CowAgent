@@ -1069,17 +1069,27 @@ class SessionCompactContextHandler:
 
 
 def _link_board_tasks(messages, store) -> None:
-    """Give a scheduled run's reply the background task it ran as
-    (``task_id``), while that task still exists, so the chat can open it."""
+    """Give a scheduled run's reply the schedule that sent it
+    (``schedule_task_id``), and the background task it ran as (``task_id``)
+    while that task still exists, so the chat can open them."""
     run_ids = {m.get("run_id") for m in messages if m.get("role") == "assistant" and m.get("run_id")}
     if not run_ids:
         return
     try:
         links = {}
+        schedules = {}
         for run_id, run in store.get_runs(run_ids).items():
+            if run.get("task_source") != "scheduler":
+                continue
+            if run.get("task_id"):
+                schedules[run_id] = str(run["task_id"])
             task_id = (run.get("extras") or {}).get("background_task_id")
-            if run.get("task_source") == "scheduler" and task_id:
+            if task_id:
                 links[run_id] = int(task_id)
+        for msg in messages:
+            schedule_id = schedules.get(msg.get("run_id"))
+            if schedule_id and msg.get("role") == "assistant":
+                msg["schedule_task_id"] = schedule_id
         if not links:
             return
         from agent.task.store import get_task_store
@@ -1131,6 +1141,47 @@ def _add_task_displays(messages) -> None:
                 step["display"] = created_display(found[task_id])
     except Exception as e:
         logger.debug(f"[WebChannel] history task displays skipped: {e}")
+
+
+_CREATED_SCHEDULE_ID = re.compile(r"任务ID: ([0-9A-Za-z]+)")
+
+
+def _add_schedule_displays(messages) -> None:
+    """Give persisted `scheduler` create and update steps the link they had
+    live, which the chat turns into the task's card. A task deleted since keeps
+    its card, which then says so."""
+    from agent.tools.scheduler.scheduler_tool import schedule_display
+
+    store = None
+    for msg in messages:
+        for step in msg.get("steps") or []:
+            if (not isinstance(step, dict) or step.get("name") != "scheduler"
+                    or step.get("is_error") or step.get("display")):
+                continue
+            args = step.get("arguments")
+            result = str(step.get("result") or "")
+            if not isinstance(args, dict) or not result.startswith("✅"):
+                continue
+            action = args.get("action")
+            if action == "create":
+                m = _CREATED_SCHEDULE_ID.search(result)
+                task_id = m.group(1) if m else ""
+            elif action == "update":
+                task_id = str(args.get("task_id") or "")
+            else:
+                continue
+            if not task_id:
+                continue
+            name = args.get("name") or ""
+            if not name:
+                try:
+                    if store is None:
+                        from agent.tools.scheduler.integration import get_task_store
+                        store = get_task_store()
+                    name = ((store.get_task(task_id) if store else None) or {}).get("name") or ""
+                except Exception:
+                    name = ""
+            step["display"] = schedule_display(task_id, name, updated=action == "update")
 
 
 class HistoryHandler:
@@ -1201,6 +1252,7 @@ class HistoryHandler:
                     msg["artifacts"] = artifacts
             _link_board_tasks(result.get("messages") or [], store)
             _add_task_displays(result.get("messages") or [])
+            _add_schedule_displays(result.get("messages") or [])
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] History API error: {e}")

@@ -80,16 +80,22 @@ class SchedulerHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
-            params = web.input(agent_id='')
+            params = web.input(agent_id='', task_id='')
             requested = _request_agent_id(params)
+            task_id = (getattr(params, 'task_id', '') or '').strip()
 
             store = _global_task_store()
             if store is None:
                 return json.dumps({"status": "success", "tasks": []}, ensure_ascii=False)
 
-            # An explicit agent_id scopes the list to that Agent; without it the
-            # console shows the whole team's schedule.
-            tasks = store.list_tasks(agent_id=requested or None)
+            if task_id:
+                # One task, for a chat card; an empty list says it is gone.
+                task = store.get_task(task_id)
+                tasks = [task] if task else []
+            else:
+                # An explicit agent_id scopes the list to that Agent; without it
+                # the console shows the whole team's schedule.
+                tasks = store.list_tasks(agent_id=requested or None)
             # Stamp each task with its *effective* owner so the card/owner-chip
             # always matches what actually runs. For an IM task that is the
             # delivery instance's current binding (a channel re-bind moves the

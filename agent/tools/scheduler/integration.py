@@ -1048,6 +1048,7 @@ def _execute_agent_task(
             import uuid
             request_id = f"scheduler_{task['id']}_{uuid.uuid4().hex[:8]}"
             context["request_id"] = request_id
+            context["schedule_task_id"] = task["id"]
         elif channel_type == "feishu":
             context["receive_id_type"] = "chat_id" if is_group else "open_id"
             context["msg"] = None
@@ -1164,6 +1165,7 @@ def _execute_send_message(
             import uuid
             request_id = f"scheduler_{task['id']}_{uuid.uuid4().hex[:8]}"
             context["request_id"] = request_id
+            context["schedule_task_id"] = task["id"]
             logger.debug(f"[Scheduler] Generated request_id for web channel: {request_id}")
         elif channel_type == "feishu":
             # Feishu channel: for scheduled tasks, send as new message (no msg_id to reply to)

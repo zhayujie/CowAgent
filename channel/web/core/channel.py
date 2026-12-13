@@ -324,6 +324,7 @@ class WebChannel(ChatChannel):
                     "timestamp": time.time(),
                     "request_id": request_id,
                     "output_truncated": context.get("output_truncated", False),
+                    "schedule_task_id": context.get("schedule_task_id") or "",
                 }
                 self.session_queues[session_queue_key].put(response_data)
                 logger.debug(f"Response sent to poll queue for session {session_id}, request {request_id}")
@@ -1634,6 +1635,7 @@ class WebChannel(ChatChannel):
                     "request_id": response["request_id"],
                     "timestamp": response["timestamp"],
                     "output_truncated": response.get("output_truncated", False),
+                    "schedule_task_id": response.get("schedule_task_id", ""),
                 })
 
             except Empty:
