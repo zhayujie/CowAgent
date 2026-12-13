@@ -25,7 +25,8 @@ def channel(tmp_path, monkeypatch):
 def _record(instance, staff_id, group=False):
     msg = SimpleNamespace(sender_staff_id=staff_id)
     ctx = {"receiver": "conversation", "session_id": "session", "msg": msg}
-    contacts._record(ctx, None, "dingtalk", instance, "sender", "Sam", group)
+    contacts._record(ctx, DingTalkChanel.__wrapped__.__new__(DingTalkChanel.__wrapped__),
+                     "dingtalk", instance, "sender", "Sam", group)
 
 
 def _deliver(channel, **kwargs):
@@ -43,8 +44,8 @@ def test_directory_recipient_resolves_within_the_selected_instance(channel, tmp_
     _record("other", "staff-2")
     directory = contacts.ContactRecipients(str(tmp_path / "legacy.json"))
     directory.remember("dingtalk", "conversation", instance_id="bot")
-    assert "dingtalk_staff_id" not in directory.get("bot", "conversation")
-    assert all("dingtalk_staff_id" not in entry for entry in directory.list())
+    assert "user_id" not in directory.get("bot", "conversation")
+    assert all("user_id" not in entry for entry in directory.list())
     assert _deliver(channel)
     channel.send_single_message.assert_called_once_with("staff-1", "Meeting", "robot")
 
@@ -68,7 +69,7 @@ def test_missing_staff_id_does_not_count_as_delivery(channel):
 
 def test_group_delivery_uses_the_conversation(channel):
     _record("bot", "group-sender", group=True)
-    assert not store.get_contact("bot", "sender")["dingtalk_staff_id"]
+    assert not store.get_contact("bot", "sender")["user_id"]
     assert _deliver(channel, is_group=True)
     channel.send_group_message.assert_called_once_with("conversation", "Meeting", "robot")
     channel.send_single_message.assert_not_called()

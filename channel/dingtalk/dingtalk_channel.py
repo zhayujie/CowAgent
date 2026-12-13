@@ -869,6 +869,10 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
         streamer = DingTalkCardStreamer(start_card=start_card, context=context)
         return streamer.handle_event
 
+    def contact_user_id(self, msg) -> str:
+        """A proactive private message is addressed by staff ID, not conversation ID."""
+        return getattr(msg, "sender_staff_id", "") or ""
+
     def _scheduled_staff_id(self, receiver, context):
         from agent.guest import store
 
@@ -877,8 +881,8 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
         instance = getattr(self, "instance_id", "") or context.get("instance_id") or "dingtalk"
         contact = store.contact_by_receiver(instance, receiver)
         if contact and contact["source"] == "dingtalk" and contact["kind"] == "user":
-            if contact.get("dingtalk_staff_id"):
-                return contact["dingtalk_staff_id"]
+            if contact.get("user_id"):
+                return contact["user_id"]
         return context.get("dingtalk_sender_staff_id")
 
     def send(self, reply: Reply, context: Context):
