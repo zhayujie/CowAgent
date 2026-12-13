@@ -9,6 +9,8 @@ import sys
 import wave
 from types import ModuleType, SimpleNamespace
 
+from pathlib import Path
+
 import pytest
 
 from bridge.reply import ReplyType
@@ -98,7 +100,7 @@ def test_default_speech_uses_the_realtime_api(env):
 
 def test_realtime_speech_leaves_only_the_mp3(env, tmp_path):
     reply = module.OpenaiVoice().textToVoice("hi")
-    assert [str(p) for p in tmp_path.iterdir()] == [reply.content]
+    assert [p for p in tmp_path.iterdir()] == [Path(reply.content)]
 
 
 def test_realtime_speech_keeps_the_wav_when_it_cannot_be_encoded(env, monkeypatch, tmp_path):
@@ -112,7 +114,7 @@ def test_realtime_speech_keeps_the_wav_when_it_cannot_be_encoded(env, monkeypatc
 
     assert reply.type == ReplyType.VOICE
     assert env.posts == []
-    assert [str(p) for p in tmp_path.iterdir()] == [reply.content]
+    assert [p for p in tmp_path.iterdir()] == [Path(reply.content)]
     with wave.open(reply.content, "rb") as wav:
         assert wav.readframes(wav.getnframes()) == PCM
 
