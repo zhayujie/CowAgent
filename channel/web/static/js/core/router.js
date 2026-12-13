@@ -50,6 +50,7 @@ for (const path in ROUTE_ALIASES) ROUTE_VIEWS[path] = ROUTE_ALIASES[path];
 
 const ROUTE_TABS = {
     config:    ['basic', 'models', 'devices'],
+    skills:    ['skills', 'mcp', 'tools'],
     memory:    ['files', 'dreams'],
     tasks:     ['board', 'tasks', 'records'],
     knowledge: ['docs', 'graph'],
@@ -61,6 +62,7 @@ const ROUTE_TABS = {
 // several tabs is showing, so the one you get by default has nothing to say.
 const ROUTE_DEFAULT_TABS = {
     config:    'basic',
+    skills:    'skills',
     memory:    'files',
     tasks:     'tasks',
     knowledge: 'docs',
@@ -145,6 +147,7 @@ function _routeWrite(view, tab, replace) {
 
 function _routeApplyTab(view, tab) {
     if (view === 'config') switchConfigTab(tab);
+    else if (view === 'skills') switchSkillsTab(tab);
     else if (view === 'memory') switchMemoryTab(tab);
     else if (view === 'tasks') switchTasksTab(tab);
     else if (view === 'knowledge') switchKnowledgeTab(tab);

@@ -269,6 +269,21 @@ class AgentsHandler:
                 if "engine" in body:
                     updates["engine"] = body.get("engine")
                 result = service.update_agent(body.get("id", ""), **updates)
+            elif action == "set_persona":
+                result = service.set_persona(
+                    body.get("id", ""),
+                    name=body.get("name") or "",
+                    avatar=body.get("avatar") or "",
+                    personality=body.get("personality") or "",
+                    user_name=body.get("user_name") or "",
+                )
+                try:
+                    from bridge.bridge import Bridge
+                    agent_bridge = getattr(Bridge(), "_agent_bridge", None)
+                    if agent_bridge is not None:
+                        agent_bridge.clear_agent(body.get("id", ""))
+                except Exception as e:
+                    logger.warning(f"[WebChannel] Failed to evict agent after persona setup: {e}")
             elif action == "archive":
                 result = service.archive_agent(body.get("id", ""), revision=revision)
             elif action == "delete":
@@ -303,7 +318,7 @@ class AgentsHandler:
                     ensure_ascii=False,
                 )
             changed = None
-            if action in ("update", "archive", "delete", "set_knowledge_mode"):
+            if action in ("update", "set_persona", "archive", "delete", "set_knowledge_mode"):
                 changed = [body.get("id", "")] if body.get("id") else None
             _reload_agent_runtime(service, changed_agent_ids=changed)
             if body.get("id") and (action in ("archive", "delete") or (action == "update" and "engine" in body)):

@@ -211,7 +211,7 @@ function navigateTo(viewId, tab) {
 
     // Lazy-load view data
     if (viewId === 'config') { loadConfigView(); switchConfigTab(tab || 'basic'); }
-    else if (viewId === 'skills') { resetSkillViewer(); loadSkillsView(); }
+    else if (viewId === 'skills') { resetSkillViewer(); loadSkillsView(); switchSkillsTab(tab || 'skills'); }
     else if (viewId === 'memory') {
         memoryEditor.forget();
         document.getElementById('memory-panel-viewer').classList.add('hidden');
@@ -237,6 +237,7 @@ function navigateTo(viewId, tab) {
         loadTasksView();
     }
     else if (viewId === 'logs') startLogStream();
+    else if (viewId === 'chat') refreshModelSetup();
     else if (viewId === 'artifacts') loadArtifactsView();
     else if (viewId === 'custom') menuShowPage(tab);
     else if (viewId === 'task') showTaskPage(parseInt(tab, 10));

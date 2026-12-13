@@ -26,6 +26,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
     requested === 'devices' ? requested : !modelsTabHidden && requested === 'models' ? 'models' : 'basic'
   const [tab, setTab] = useState<Tab>(initial)
   const [focusPassword, setFocusPassword] = useState(focus === 'password')
+  const [addVendor, setAddVendor] = useState(false)
+  const clearAddVendor = useCallback(() => setAddVendor(false), [])
   // A deep link followed while Settings is already open.
   useEffect(() => {
     if (requested) setTab(initial)
@@ -90,11 +92,19 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
             baseUrl={baseUrl}
             onLangChange={onLangChange}
             onOpenModels={modelsTabHidden ? undefined : () => switchTab('models')}
+            onAddVendor={
+              modelsTabHidden
+                ? undefined
+                : () => {
+                    setAddVendor(true)
+                    switchTab('models')
+                  }
+            }
             focusPassword={focusPassword}
             onPasswordFocused={clearFocusPassword}
           />
         ) : (
-          <ModelsTab baseUrl={baseUrl} />
+          <ModelsTab baseUrl={baseUrl} addVendor={addVendor} onAddVendorHandled={clearAddVendor} />
         )}
       </div>
     </div>

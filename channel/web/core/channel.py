@@ -529,6 +529,7 @@ class WebChannel(ChatChannel):
                 publish({
                     "type": "done",
                     "content": f"❌ {err_msg}",
+                    "error_detail": data.get("detail") or "",
                     "request_id": request_id,
                     "timestamp": time.time(),
                 })

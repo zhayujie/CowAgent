@@ -48,6 +48,7 @@ import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {ConfirmSheet, FieldSheet} from '../components/settings';
 import {SlideDrawer, type SlideDrawerHandle} from '../components/SlideDrawer';
 import {TeamChatSheet} from '../components/TeamChatSheet';
+import {PersonaSheet} from '../components/PersonaSheet';
 import {showToast, ToastHost} from '../components/Toast';
 import {Burger, IconButton} from '../components/ui';
 import {VoiceOverlay} from '../components/VoiceInput';
@@ -199,6 +200,23 @@ export function ChatScreen({route, navigation}: Props) {
 
   // Checked again on every return, so the card goes away once a model is set up.
   const [modelMissing, setModelMissing] = useState(false);
+  // Offered once, as the setup card goes away: a model came from the card's sign-in or the models screen.
+  const [personaOpen, setPersonaOpen] = useState(false);
+  const wasMissing = useRef(false);
+  useEffect(() => {
+    if (modelMissing) {
+      wasMissing.current = true;
+      return;
+    }
+    if (wasMissing.current) {
+      wasMissing.current = false;
+      setPersonaOpen(true);
+      useSessionSettingsStore
+        .getState()
+        .load(sessionId, useAgentStore.getState().currentId)
+        .catch(() => undefined);
+    }
+  }, [modelMissing, sessionId]);
   useFocusEffect(
     useCallback(() => {
       let live = true;
@@ -1136,6 +1154,7 @@ export function ChatScreen({route, navigation}: Props) {
                     isDefault={!agent || agent.id === defaultAgentId}
                     onPick={pickExample}
                     onSetupModel={modelMissing ? () => navigation.navigate('Models') : undefined}
+                    onModelReady={() => setModelMissing(false)}
                   />
                 </View>
               )
@@ -1277,6 +1296,16 @@ export function ChatScreen({route, navigation}: Props) {
         />
 
         <TeamChatSheet visible={teamSheetOpen} onClose={() => setTeamSheetOpen(false)} onStart={startTeamChat} />
+
+        <PersonaSheet
+          visible={personaOpen}
+          agentId={defaultAgentId || undefined}
+          onClose={() => setPersonaOpen(false)}
+          onSaved={() => {
+            setPersonaOpen(false);
+            useAgentStore.getState().load().catch(() => undefined);
+          }}
+        />
 
         <AgentSheet
           visible={agentSheetOpen}

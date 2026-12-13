@@ -406,6 +406,17 @@ function showOutputTruncation(el) {
     }
 }
 
+// The provider's own reply for a failed model call, folded under the readable message.
+function showErrorDetail(el, detail) {
+    const answer = el.querySelector('.answer-content');
+    if (!detail || !answer || el.querySelector('.error-detail')) return;
+    answer.insertAdjacentHTML('afterend', `
+        <details class="error-detail mt-2 text-xs text-slate-400">
+            <summary class="cursor-pointer select-none hover:text-slate-600 dark:hover:text-slate-300">${escapeHtml(t('chat_error_detail'))}</summary>
+            <pre class="mt-1.5 p-2 rounded-md bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-all font-mono">${escapeHtml(detail)}</pre>
+        </details>`);
+}
+
 // Cosmetic translator for cancel markers persisted in history.
 // History keeps the English canonical form for the LLM; only display is localized.
 function localizeCancelMarker(text) {

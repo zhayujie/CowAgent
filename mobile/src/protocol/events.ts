@@ -34,6 +34,8 @@ export interface StreamEvent {
   /** Per-request sequence number; resume with `/stream?after_seq=`. */
   seq?: number;
   content?: string;
+  /** `done` for a failed model call: the provider's own reply. */
+  error_detail?: string;
   tool?: string;
   tool_call_id?: string;
   arguments?: Record<string, unknown>;

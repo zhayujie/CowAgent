@@ -233,6 +233,8 @@ export interface ChatMessage {
   /** A reply that never reached its answer: cut off (a crash, a quit) or still running. */
   runState?: RunState
   error?: string
+  /** The provider's own reply for a failed model call, folded under the message. */
+  errorDetail?: string
   /** request_id of a server-pushed (scheduler) message, used to dedupe polls. */
   pushRequestId?: string
   /** The scheduled task that sent this message, shown as its card. */
@@ -457,6 +459,8 @@ export type StreamEventType =
 export interface StreamEvent {
   type: StreamEventType
   content?: string
+  /** `done` for a failed model call: the provider's own reply. */
+  error_detail?: string
   tool?: string
   tool_call_id?: string
   arguments?: Record<string, unknown>
@@ -919,6 +923,16 @@ export type ModelsAction =
   | { action: 'set_search_credential'; provider?: string; api_key?: string; url?: string; anonymous?: boolean }
   // ChatGPT-subscription (Codex) device sign-in; every call returns the setup snapshot.
   | { action: 'codex_status' | 'codex_login' | 'codex_cancel' | 'codex_refresh' | 'codex_logout' }
+  // CowAgent account sign-in: issues and saves a cowagent provider key; every call returns its state.
+  | { action: 'cowagent_login_status' | 'cowagent_login_cancel'; ack?: boolean }
+  | {
+      action: 'cowagent_login_start'
+      api_base?: string
+      use_for_chat?: boolean
+      name?: string
+      platform?: string
+      app_version?: string
+    }
 
 // ============================================================
 // Channels
@@ -1103,6 +1117,23 @@ export interface SkillInstallMeta {
   display_description?: string
   icon?: string
   version?: string
+}
+
+export interface SkillHubItem {
+  name: string
+  display_name?: string
+  description?: string
+  category?: string
+  version?: string
+  featured?: boolean
+  installed?: boolean
+}
+
+export interface SkillHubList {
+  status: string
+  message?: string
+  skills?: SkillHubItem[]
+  has_more?: boolean
 }
 
 export type McpTransport = 'stdio' | 'sse' | 'streamable-http'

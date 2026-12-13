@@ -1,15 +1,12 @@
 import {
   faCertificate,
-  faCheck,
   faChevronLeft,
   faCircleCheck,
   faDesktop,
   faKeyboard,
-  faMobileScreen,
   faQrcode,
   faTrashCan,
 } from '@fortawesome/free-solid-svg-icons';
-import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
@@ -71,7 +68,6 @@ export function LoginScreen() {
     const s = useServerStore.getState();
     return s.loginForm && !!s.returnTo;
   });
-  const [where, setWhere] = useState<Where>(local ? 'local' : 'remote');
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   // Signed out of a server, or its session ran out: start from its address.
@@ -184,7 +180,6 @@ export function LoginScreen() {
     if (busy) {
       return;
     }
-    setWhere(target);
     if (target === 'local') {
       switchTo('local', LOCAL_SERVER_ID);
       return;
@@ -304,39 +299,35 @@ export function LoginScreen() {
 
             {errorBox}
 
-            {local && (
-              <Choice
-                icon={faMobileScreen}
-                title={tr('connect_local_title')}
-                desc={tr('connect_local_desc')}
-                selected={where === 'local'}
-                busy={pending === 'local'}
-                disabled={busy}
-                onPress={() => go('local')}
-              />
-            )}
-            <Choice
-              icon={faDesktop}
-              title={tr('connect_pc_title')}
-              desc={tr('connect_pc_desc')}
-              selected={where === 'remote'}
-              busy={pairing.busy}
-              disabled={busy}
-              onPress={() => go('remote')}
-            />
-
             <View style={styles.spacer} />
             <Pressable
               accessibilityRole="button"
               disabled={busy}
-              onPress={() => go(where)}
+              onPress={() => go(local ? 'local' : 'remote')}
               style={({pressed}) => [styles.button, styles.nextButton, pressed && styles.buttonPressed]}>
-              {pending === 'local' || pairing.busy ? (
+              {pending === 'local' || (!local && pairing.busy) ? (
                 <ActivityIndicator color={t.onAccent} />
               ) : (
-                <Text style={styles.buttonText}>{tr('connect_next')}</Text>
+                <Text style={styles.buttonText}>{local ? tr('connect_start') : tr('connect_pc_title')}</Text>
               )}
             </Pressable>
+            {local && (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                disabled={busy}
+                onPress={() => go('remote')}
+                style={styles.remoteLink}>
+                {pairing.busy ? (
+                  <ActivityIndicator color={t.t3} />
+                ) : (
+                  <>
+                    <Icon icon={faDesktop} size={13} color={t.t2} />
+                    <Text style={styles.remoteLinkText}>{tr('connect_remote_link')}</Text>
+                  </>
+                )}
+              </Pressable>
+            )}
             {backLink}
           </>
         ) : (
@@ -467,51 +458,6 @@ export function LoginScreen() {
   );
 }
 
-/** One of the places the Agent can run; tapping it also moves on, like Next. */
-function Choice({
-  icon,
-  title,
-  desc,
-  selected,
-  busy,
-  disabled,
-  onPress,
-}: {
-  icon: IconDefinition;
-  title: string;
-  desc: string;
-  selected: boolean;
-  busy?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const t = useTheme();
-  const styles = useStyles();
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{selected, busy, disabled}}
-      disabled={disabled}
-      onPress={onPress}
-      style={({pressed}) => [styles.choice, selected && styles.choiceSelected, pressed && styles.choicePressed]}>
-      <View style={[styles.choiceIcon, selected && styles.choiceIconSelected]}>
-        <Icon icon={icon} size={18} color={selected ? t.onAccent : t.t2} />
-      </View>
-      <View style={styles.choiceText}>
-        <Text style={styles.choiceTitle}>{title}</Text>
-        <Text style={styles.choiceDesc}>{desc}</Text>
-      </View>
-      {busy ? (
-        <ActivityIndicator color={t.t3} />
-      ) : (
-        <View style={[styles.radio, selected && styles.radioOn]}>
-          {selected && <Icon icon={faCheck} size={10} color={t.onAccent} />}
-        </View>
-      )}
-    </Pressable>
-  );
-}
-
 const useStyles = makeStyles(t => ({
   root: {flex: 1, backgroundColor: t.bg0},
   body: {flexGrow: 1, paddingHorizontal: 24},
@@ -527,44 +473,17 @@ const useStyles = makeStyles(t => ({
   title: {fontSize: 26, lineHeight: 34, fontWeight: '600', letterSpacing: -0.7, color: t.t1},
   titleManual: {marginTop: 4},
   lead: {fontSize: 14, lineHeight: 22, color: t.t2, marginTop: 8, marginBottom: 28},
-  choice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 20,
-    marginBottom: 14,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: t.line2,
-    backgroundColor: t.bg1,
-  },
-  choiceSelected: {borderColor: t.accentLine, backgroundColor: t.accentSoft},
-  choicePressed: {opacity: 0.75},
-  choiceIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.bg3,
-  },
-  choiceIconSelected: {backgroundColor: t.green},
-  choiceText: {flex: 1},
-  choiceTitle: {fontSize: 16, fontWeight: '600', color: t.t1, letterSpacing: -0.2},
-  choiceDesc: {fontSize: 13, lineHeight: 19, color: t.t3, marginTop: 3},
-  radio: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: t.line2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioOn: {borderColor: t.green, backgroundColor: t.green},
   spacer: {flexGrow: 1, minHeight: 24},
   nextButton: {marginTop: 0},
+  remoteLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    minHeight: 44,
+    marginTop: 12,
+  },
+  remoteLinkText: {fontSize: 14, color: t.t2, fontWeight: '500'},
   label: {fontSize: 12, color: t.t3, marginBottom: 8, marginTop: 4, letterSpacing: 0.2},
   input: {
     height: 48,

@@ -469,6 +469,16 @@ async function expandDelegations(messages: ChatMessage[], depth = 0): Promise<Ch
 
 const nowSeconds = () => Date.now() / 1000;
 
+// A failed model call carries the provider's own reply; shown under the message, cut short.
+const ERROR_DETAIL_CHARS = 300;
+function withErrorDetail(content: string, detail?: string): string {
+  if (!detail) {
+    return content;
+  }
+  const cut = detail.length > ERROR_DETAIL_CHARS ? `${detail.slice(0, ERROR_DETAIL_CHARS)}…` : detail;
+  return `${content}\n\n${tr('chat_error_detail')}\n\`\`\`\n${cut}\n\`\`\``;
+}
+
 const isBlank = (m: ChatMessage) =>
   !m.content.trim() && !m.steps?.length && !m.files?.length && !m.error && !m.cancelled;
 
@@ -746,7 +756,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         learnSeq(turn, event.user_seq);
         patch(sessionId, messageId, m => ({
           ...m,
-          content: m.cancelled ? m.content : event.content || m.content,
+          content: m.cancelled
+            ? m.content
+            : withErrorDetail(event.content || m.content, event.error_detail),
           usage: event.usage ?? m.usage,
           streaming: false,
         }));

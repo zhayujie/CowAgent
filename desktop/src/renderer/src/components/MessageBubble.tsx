@@ -249,6 +249,14 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
           {/* Final answer */}
           {message.content && <Markdown content={message.content} />}
+          {message.errorDetail && (
+            <details className="mt-2 text-xs text-content-tertiary">
+              <summary className="cursor-pointer select-none hover:text-content-secondary">{t('chat_error_detail')}</summary>
+              <pre className="mt-1.5 p-2 rounded-md bg-surface-2 text-content-secondary whitespace-pre-wrap break-all font-mono">
+                {message.errorDetail}
+              </pre>
+            </details>
+          )}
 
           {/* Files the agent wrote this turn — click to open the preview panel. */}
           {message.artifacts && message.artifacts.length > 0 && (

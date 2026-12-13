@@ -357,6 +357,19 @@ export async function updateAgent(agentId: string, patch: AgentPatch, revision?:
   });
 }
 
+export interface PersonaFields {
+  name?: string;
+  user_name?: string;
+  personality?: string;
+}
+
+/** First-run profile: roster name plus the matching AGENT.md / USER.md fields; blank ones are left alone. */
+export async function setAgentPersona(agentId: string, fields: PersonaFields) {
+  return http.request<{result?: {written: string[]}}>('/api/agents', {
+    body: {action: 'set_persona', id: agentId, ...fields},
+  });
+}
+
 /** Removes the Agent for good: its workspace and conversations go with it. */
 export async function deleteAgent(agentId: string, revision?: string) {
   return http.request<{revision?: string}>('/api/agents', {
@@ -452,6 +465,20 @@ export async function setProviderCredential(providerId: string, apiKey: string, 
       ...(apiBase === undefined ? {} : {api_base: apiBase}),
     },
   });
+}
+
+export interface CowAgentLoginState {
+  phase: 'idle' | 'starting' | 'waiting' | 'done' | 'denied' | 'expired' | 'error';
+  configured?: boolean;
+  user_code?: string;
+  verification_uri_complete?: string;
+  account_name?: string;
+  message_key?: string;
+}
+
+/** CowAgent account sign-in on the server: it shows a code, the user approves it in a browser, the key is saved. */
+export async function cowagentLogin(action: 'start' | 'status' | 'cancel', body: Record<string, unknown> = {}) {
+  return http.request<CowAgentLoginState>('/api/models', {body: {action: `cowagent_login_${action}`, ...body}});
 }
 
 /** Forgets a built-in vendor's key and base. */

@@ -3,6 +3,7 @@ import os
 import sys
 import time
 
+from agent.protocol.agent_stream import model_error_text
 from bridge.context import *
 from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, check_prefix
@@ -159,7 +160,7 @@ class TerminalAgentRenderer:
 
         elif event_type == "error":
             self._close_section()
-            err_msg = data.get("error") or "unknown error"
+            err_msg = model_error_text(data.get("error") or "unknown error", data.get("detail") or "")
             self._print(_Style.wrap(f"❌ {err_msg}", _Style.BOLD, _Style.RED), end="\n")
 
         elif event_type == "agent_cancelled":
