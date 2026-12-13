@@ -867,8 +867,9 @@ class WecomBotChannel(ChatChannel):
         if not stream_id:
             stream_id = context.get("wecom_stream_id")
         if not stream_id:
-            logger.warning("[WecomBot] callback send without stream_id, dropping reply")
-            return
+            # A scheduled push has no inbound stream to answer, and the scheduler
+            # reads a silent return as "delivered".
+            raise RuntimeError("[WecomBot] callback send without stream_id, cannot send")
 
         if reply.type == ReplyType.TEXT:
             self._callback_finalize_text(stream_id, reply.content)
