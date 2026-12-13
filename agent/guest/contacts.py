@@ -135,7 +135,7 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             row = store.touch_contact(
                 channel_type, instance_id, external_id=sender, name=name, avatar=avatar,
                 receiver="" if is_group else receiver, session_id="" if is_group else session_id,
-                count=True,
+                count=True, user_id="" if is_group else _user_id(channel, msg),
             )
             _complete_profile(channel, row)
         if is_group and receiver:
@@ -147,6 +147,15 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             _complete_profile(channel, row)
     except Exception as e:
         logger.warning(f"[Contacts] Could not record a contact: {e}")
+
+
+def _user_id(channel, msg) -> str:
+    """A channel that addresses proactive private messages by the sender's ID
+    within the organization returns it from ``contact_user_id(msg)``."""
+    lookup = getattr(channel, "contact_user_id", None)
+    if not callable(lookup):
+        return ""
+    return str(lookup(msg) or "").strip()
 
 
 # A channel may look up what its messages leave out: ``contact_profile(id,
