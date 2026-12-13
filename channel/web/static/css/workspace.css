@@ -822,3 +822,137 @@ textarea.doc-editor {
     .workspace-resizer { display: none; }
 }
 
+
+/* Fullscreen Markdown editor (js/md-editor.js): covers everything right of the
+   sidebar; the script keeps `left` on the sidebar's edge. Below the confirm
+   dialog, which has to show over it. */
+.md-editor {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    background: rgb(var(--cw-panel));
+}
+.md-editor.hidden { display: none; }
+.mde-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 56px;
+    padding: 0 12px 0 20px;
+    border-bottom: 1px solid rgb(var(--cw-slate-100));
+}
+.dark .mde-head { border-bottom-color: rgba(255, 255, 255, 0.06); }
+.mde-titles { flex: 1; min-width: 0; }
+.mde-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    color: rgb(var(--cw-slate-800));
+}
+.mde-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mde-dirty { color: rgb(var(--cw-primary-500)); }
+.mde-dirty.hidden { display: none; }
+.mde-path {
+    margin-top: 1px;
+    font-size: 11.5px;
+    color: rgb(var(--cw-slate-400));
+    font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dark .mde-name { color: rgb(var(--cw-slate-100)); }
+.mde-modes {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgb(var(--cw-slate-100));
+}
+.dark .mde-modes { background: rgba(255, 255, 255, 0.06); }
+.mde-mode {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgb(var(--cw-slate-500));
+    transition: background 0.15s ease, color 0.15s ease;
+}
+.mde-mode i { font-size: 11px; }
+.mde-mode:hover { color: rgb(var(--cw-slate-700)); }
+.mde-mode.active {
+    background: rgb(var(--cw-panel));
+    color: rgb(var(--cw-slate-800));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.dark .mde-mode { color: rgb(var(--cw-slate-400)); }
+.dark .mde-mode:hover { color: rgb(var(--cw-slate-200)); }
+.dark .mde-mode.active { background: rgba(255, 255, 255, 0.1); color: rgb(var(--cw-slate-100)); }
+.mde-actions { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.mde-save {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #fff;
+    background: rgb(var(--cw-primary-500));
+    transition: background 0.15s ease;
+}
+.mde-save:hover { background: rgb(var(--cw-primary-600)); }
+.mde-save.is-busy { opacity: 0.6; pointer-events: none; }
+
+.mde-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+}
+.mde-source,
+.mde-preview { flex: 1 1 0; min-width: 0; height: 100%; }
+.mde-source {
+    display: block;
+    border: 0;
+    outline: none;
+    resize: none;
+    padding: 20px 24px;
+    background: rgb(var(--cw-canvas));
+    color: rgb(var(--cw-slate-800));
+    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.7;
+    tab-size: 4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: auto;
+}
+.dark .mde-source { color: rgb(var(--cw-slate-200)); }
+.mde-preview { border-left: 1px solid rgb(var(--cw-slate-100)); }
+.dark .mde-preview { border-left-color: rgba(255, 255, 255, 0.06); }
+.mde-preview .ws-pad { max-width: 860px; margin: 0 auto; padding: 20px 28px 48px; }
+.md-editor[data-mode="edit"] .mde-preview,
+.md-editor.is-narrow[data-mode="split"] .mde-preview { display: none; }
+.md-editor[data-mode="preview"] .mde-source { display: none; }
+.md-editor[data-mode="preview"] .mde-preview { border-left: 0; }
+.md-editor.is-narrow .mde-mode[data-mode="split"] { display: none; }
+.mde-loading {
+    display: none;
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    color: rgb(var(--cw-slate-400));
+    background: rgb(var(--cw-panel));
+}
+.mde-body.is-loading .mde-loading { display: flex; }

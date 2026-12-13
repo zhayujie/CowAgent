@@ -199,6 +199,7 @@ function navigateTo(viewId, tab) {
     // An open document editor is about to be replaced by another view, which
     // would drop the edit with nothing on screen to say so.
     if (!docGuardUnsaved(() => navigateTo(viewId, tab))) return false;
+    if (!mdEditorGuard(() => navigateTo(viewId, tab))) return false;
 
     // Stop log stream when leaving logs view
     if (currentView === 'logs' && viewId !== 'logs') stopLogStream();

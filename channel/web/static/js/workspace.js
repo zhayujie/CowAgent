@@ -477,6 +477,8 @@ function wsDiscardEditState() {
  *   proceed immediately; false once the confirmation has been put on screen.
  */
 function wsGuardUnsaved(next) {
+    // The fullscreen Markdown editor covers the conversation it was opened from.
+    if (!mdEditorGuard(next)) return false;
     if (!wsEditorDirty()) return true;
     showConfirmDialog({
         title: t('ws_edit_discard_title'),
@@ -505,6 +507,10 @@ function wsUneditableReason(data) {
 async function startPreviewEdit() {
     if (wsEditing || !wsIsEditable(wsCurrentFile)) return;
     const target = wsCurrentFile;
+    if ((target.kind || wsKindOf(target.file_name || target.name || target.path)) === 'markdown') {
+        wsOpenMarkdownEditor(target);
+        return;
+    }
     const body = document.getElementById('ws-preview-content');
     if (!body) return;
     body.innerHTML = `<div class="workspace-empty"><i class="fas fa-spinner fa-spin"></i></div>`;
@@ -533,6 +539,54 @@ async function startPreviewEdit() {
     wsEditBaseline = wsMountEditor(body, data.content).value;
     wsRenderPreviewTitle();
     wsUpdateHeaderActions();
+}
+
+/**
+ * Edit a Markdown file in the fullscreen editor beside its live preview.
+ *
+ * @param {object} target - file meta, as the panel and the artifacts view hold it.
+ * @param {object} [opts]
+ * @param {{session: string, agent: string}} [opts.scope] - the session and
+ *   Agent the file belongs to; defaults to the current conversation's.
+ * @param {string} [opts.name] - title to show instead of the file name.
+ * @param {function(object): void} [opts.onSaved] - redraw after a save; by
+ *   default the panel's preview is redrawn if it still shows the file.
+ */
+function wsOpenMarkdownEditor(target, opts) {
+    const { scope, name, onSaved } = opts || {};
+    const path = wsEditTargetPath(target);
+    const session = scope ? (scope.session || '') : ((typeof sessionId !== 'undefined') ? sessionId : '');
+    const agent = scope ? (scope.agent || '') : ((typeof activeAgentId !== 'undefined') ? activeAgentId : '');
+    const query = new URLSearchParams({ path: path });
+    if (session) query.set('session', session);
+    if (agent) query.set('agent', agent);
+    mdEditorOpen({
+        name: name || target.file_name || target.name || path.split('/').pop(),
+        path: target.rel_path || target.path || path,
+        read: async () => {
+            const data = await (await fetch(`/api/workspace/read?${query}`)).json();
+            if (data.status !== 'success') throw new Error(data.message || 'Request failed');
+            return data;
+        },
+        write: async (content, mtime) => (await fetch('/api/workspace/write', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                path: path,
+                content: content,
+                session: session,
+                agent: agent,
+                expected_mtime: mtime,
+            }),
+        })).json(),
+        onClose: (result) => {
+            if (!result.saved) return;
+            target.size = result.size;
+            target.mtime = result.mtime;
+            if (onSaved) onSaved(target);
+            else if (wsCurrentFile === target) wsRenderPreview(target);
+        },
+    });
 }
 
 /** @returns {HTMLTextAreaElement} the text area now holding the file. */
@@ -730,7 +784,7 @@ function resetTurnArtifacts() {
 function maybeAutoOpenArtifact() {
     const items = wsTurnArtifacts.filter(a => a.previewable);
     wsTurnArtifacts = [];
-    if (wsAutoOpenSuppressed || wsEditing || items.length !== 1) return;
+    if (wsAutoOpenSuppressed || wsEditing || mdEditorIsOpen() || items.length !== 1) return;
     openInPreview(items[0]);
 }
 
