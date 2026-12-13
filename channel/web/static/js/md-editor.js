@@ -16,6 +16,9 @@ const MDE_MODE_KEY = 'cow_md_editor_mode';
 const MDE_MODES = ['edit', 'split', 'preview'];
 // Below this width two panes are too narrow to read; split shows the source.
 const MDE_SPLIT_MIN_WIDTH = 760;
+// The source pane's share of the width in split mode, set by the divider.
+const MDE_SPLIT_KEY = 'cow_md_editor_split';
+const MDE_SPLIT_RANGE = [0.2, 0.8];
 
 // The open editor, or null. Holds the host's callbacks and the edit state.
 let mdeState = null;
@@ -60,6 +63,7 @@ async function mdEditorOpen(opts) {
     root.innerHTML = _mdeHTML(opts);
     root.classList.remove('hidden');
     _mdeApplyMode(_mdeStoredMode());
+    _mdeBindDivider(root.querySelector('.mde-divider'), root.querySelector('.mde-body'));
     _mdeFollowSidebar(true);
     document.addEventListener('keydown', _mdeOnKey, true);
 
@@ -225,6 +229,7 @@ function _mdeHTML(opts) {
     </div>
     <div class="mde-body is-loading">
         <textarea class="mde-source" spellcheck="false"></textarea>
+        <div class="mde-divider" role="separator" aria-orientation="vertical"></div>
         <div class="mde-preview workspace-preview-content"></div>
         <div class="mde-loading"><i class="fas fa-spinner fa-spin"></i></div>
     </div>`;
@@ -313,6 +318,63 @@ function _mdeBindPanes(ta, preview) {
     // Each pane follows the other by how far through the document it is.
     ta.addEventListener('scroll', () => _mdeFollowScroll(ta, preview));
     preview.addEventListener('scroll', () => _mdeFollowScroll(preview, ta));
+}
+
+function _mdeClampSplit(ratio) {
+    const [min, max] = MDE_SPLIT_RANGE;
+    return Number.isFinite(ratio) ? Math.min(max, Math.max(min, ratio)) : 0.5;
+}
+
+/**
+ * Drag the divider to share the width between the panes; double-click puts
+ * it back in the middle. Kept as a ratio so a window resize keeps the layout.
+ */
+function _mdeBindDivider(divider, body) {
+    if (!divider || !body) return;
+    let ratio = 0.5;
+    try { ratio = _mdeClampSplit(parseFloat(localStorage.getItem(MDE_SPLIT_KEY))); } catch (_) { /* private mode */ }
+    const apply = () => body.style.setProperty('--mde-split', `${(ratio * 100).toFixed(2)}%`);
+    const store = () => {
+        try { localStorage.setItem(MDE_SPLIT_KEY, ratio.toFixed(4)); } catch (_) { /* private mode */ }
+        // Resizing reflows the source, so the preview lines up with it again.
+        const ta = _mdeTextarea();
+        const preview = body.querySelector('.mde-preview');
+        if (mdeState && ta && preview) _mdeScrollTo(preview, _docScrollRatio(ta));
+    };
+    apply();
+
+    divider.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        divider.setPointerCapture(e.pointerId);
+        divider.classList.add('dragging');
+        body.classList.add('is-resizing');
+        // Follow the pointer's travel, so grabbing anywhere on the handle
+        // does not make the line jump to the pointer.
+        const width = body.clientWidth;
+        const startX = e.clientX;
+        const startRatio = ratio;
+        const onMove = (ev) => {
+            ratio = _mdeClampSplit(startRatio + (ev.clientX - startX) / width);
+            apply();
+        };
+        const onUp = () => {
+            divider.classList.remove('dragging');
+            body.classList.remove('is-resizing');
+            divider.removeEventListener('pointermove', onMove);
+            divider.removeEventListener('pointerup', onUp);
+            divider.removeEventListener('pointercancel', onUp);
+            store();
+        };
+        divider.addEventListener('pointermove', onMove);
+        divider.addEventListener('pointerup', onUp);
+        divider.addEventListener('pointercancel', onUp);
+    });
+    divider.addEventListener('dblclick', () => {
+        ratio = 0.5;
+        apply();
+        store();
+    });
 }
 
 function _mdeFollowScroll(from, to) {

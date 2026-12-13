@@ -938,13 +938,42 @@ textarea.doc-editor {
     overflow: auto;
 }
 .dark .mde-source { color: rgb(var(--cw-slate-200)); }
-.mde-preview { border-left: 1px solid rgb(var(--cw-slate-100)); }
-.dark .mde-preview { border-left-color: rgba(255, 255, 255, 0.06); }
 .mde-preview .ws-pad { max-width: 860px; margin: 0 auto; padding: 20px 28px 48px; }
+/* A 9px grab area that takes 1px of the row, drawn as a hairline. It reaches
+   into the preview's padding only, clear of the source pane's scrollbar. */
+.mde-divider {
+    display: none;
+    flex: 0 0 9px;
+    margin-right: -8px;
+    position: relative;
+    z-index: 1;
+    cursor: col-resize;
+    touch-action: none;
+}
+.mde-divider::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 1px;
+    background: rgb(var(--cw-slate-100));
+    transition: background-color 0.15s, box-shadow 0.15s;
+}
+.dark .mde-divider::before { background: rgba(255, 255, 255, 0.06); }
+.mde-divider:hover::before,
+.mde-divider.dragging::before {
+    background: rgb(var(--cw-primary-500));
+    box-shadow: 1px 0 0 rgb(var(--cw-primary-500));
+}
+.mde-body.is-resizing { cursor: col-resize; user-select: none; }
+.mde-body.is-resizing .mde-source,
+.mde-body.is-resizing .mde-preview { pointer-events: none; }
+.md-editor[data-mode="split"]:not(.is-narrow) .mde-source { flex: 0 0 var(--mde-split, 50%); }
+.md-editor[data-mode="split"]:not(.is-narrow) .mde-divider { display: block; }
 .md-editor[data-mode="edit"] .mde-preview,
 .md-editor.is-narrow[data-mode="split"] .mde-preview { display: none; }
 .md-editor[data-mode="preview"] .mde-source { display: none; }
-.md-editor[data-mode="preview"] .mde-preview { border-left: 0; }
 .md-editor.is-narrow .mde-mode[data-mode="split"] { display: none; }
 .mde-loading {
     display: none;
