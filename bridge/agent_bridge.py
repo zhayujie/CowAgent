@@ -16,6 +16,7 @@ from agent.protocol import (
     get_cancel_registry,
     get_steer_registry,
 )
+from agent.protocol.agent_stream import ModelCallError, model_error_text
 from agent.protocol.step_writer import StepWriter
 from bridge.agent_event_handler import AgentEventHandler
 from bridge.agent_initializer import AgentInitializer
@@ -2184,6 +2185,8 @@ class AgentBridge:
                     get_steer_registry().unregister(scoped_session_id, steer_inbox)
                 except Exception:
                     pass
+            if isinstance(e, ModelCallError):
+                return Reply(ReplyType.ERROR, model_error_text(str(e), e.detail))
             return Reply(ReplyType.ERROR, f"Agent error: {str(e)}")
 
         finally:

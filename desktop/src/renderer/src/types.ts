@@ -233,6 +233,8 @@ export interface ChatMessage {
   /** A reply that never reached its answer: cut off (a crash, a quit) or still running. */
   runState?: RunState
   error?: string
+  /** The provider's own reply for a failed model call, folded under the message. */
+  errorDetail?: string
   /** request_id of a server-pushed (scheduler) message, used to dedupe polls. */
   pushRequestId?: string
   /** The scheduled task that sent this message, shown as its card. */
@@ -457,6 +459,8 @@ export type StreamEventType =
 export interface StreamEvent {
   type: StreamEventType
   content?: string
+  /** `done` for a failed model call: the provider's own reply. */
+  error_detail?: string
   tool?: string
   tool_call_id?: string
   arguments?: Record<string, unknown>

@@ -138,6 +138,85 @@ def _unreachable_message(error_str: str) -> str:
     )
 
 
+class ModelCallError(Exception):
+    """A model call that failed for good: a readable message, the provider's reply kept as detail."""
+
+    def __init__(self, message: str, detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
+
+
+_MODEL_ERROR_SHOWN_CHARS = 300
+_MODEL_ERROR_DETAIL_CHARS = 2000
+_SECRET_RES = (
+    (re.compile(r"([?&](?:key|api_key|apikey|access_token|token)=)[^&\s'\"]+", re.IGNORECASE), r"\1***"),
+    (re.compile(r"(bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE), r"\1***"),
+    (re.compile(r"\b(sk-|AIza)[A-Za-z0-9_-]{8,}"), r"\1***"),
+)
+
+
+def _redact_secrets(text: str) -> str:
+    for rx, repl in _SECRET_RES:
+        text = rx.sub(repl, text)
+    return text
+
+
+def _model_call_error(error_str: str, reason: Optional[str] = None) -> ModelCallError:
+    """The failure as shown to the user; the raw reply goes to detail unless it is already the message."""
+    prefix = _t("模型调用失败：", "Model call failed: ")
+    raw = _redact_secrets(error_str).strip()
+    if reason:
+        return ModelCallError(prefix + reason, raw[:_MODEL_ERROR_DETAIL_CHARS])
+    if len(raw) <= _MODEL_ERROR_SHOWN_CHARS:
+        return ModelCallError(prefix + raw)
+    return ModelCallError(prefix + raw[:_MODEL_ERROR_SHOWN_CHARS] + "…", raw[:_MODEL_ERROR_DETAIL_CHARS])
+
+
+def model_error_text(message: str, detail: str = "") -> str:
+    """Plain-text form for channels that can't fold the detail away: the message, then the raw reply cut short."""
+    if not detail:
+        return message
+    cut = detail[:_MODEL_ERROR_SHOWN_CHARS] + ("…" if len(detail) > _MODEL_ERROR_SHOWN_CHARS else "")
+    return f"{message}\n\n{_t('原始错误：', 'Raw error: ')}{cut}"
+
+
+# A wrong key, address or model, or an empty balance: the user has to fix the
+# setup, and the raw provider reply rarely says which part is wrong. Read from
+# the HTTP status first; the text checks cover replies that carry none.
+_RE_HTTP_STATUS = re.compile(r"(?:status(?: code)?|error code|http)[:\s]+(\d{3})\b", re.IGNORECASE)
+_RE_BAD_API_KEY = re.compile(r"api[ _-]?key\b.{0,40}\b(?:invalid|not valid|incorrect)|(?:invalid|incorrect)[ _]api[ _-]?key", re.IGNORECASE)
+_AUTH_ERROR_MARKERS = ('authentication_error', 'unauthorized')
+_BALANCE_ERROR_MARKERS = ('insufficient balance', 'insufficient_balance', 'insufficient_quota')
+_NOT_FOUND_ERROR_MARKERS = ('model_not_found', 'model not found')
+
+
+def _setup_error_reason(error_str: str) -> Optional[str]:
+    lower = error_str.lower()
+    match = _RE_HTTP_STATUS.search(error_str)
+    status = match.group(1) if match else ""
+    code = f" (HTTP {status})" if status else ""
+    code_zh = f"（HTTP {status}）" if status else ""
+    if (status in ('401', '403') or _RE_BAD_API_KEY.search(error_str)
+            or any(m in lower for m in _AUTH_ERROR_MARKERS)):
+        return _t(
+            f"API Key 无效或没有权限{code_zh}，请在模型设置里检查。",
+            f"the API key is invalid or lacks access{code}. Check it in the model settings.",
+        )
+    if status == '402' or any(m in lower for m in _BALANCE_ERROR_MARKERS):
+        return _t(
+            f"账户余额或额度不足{code_zh}，请到服务商控制台充值，或换用其他模型。",
+            f"the account is out of balance or quota{code}. Top it up in the provider's console, "
+            "or switch to another model.",
+        )
+    if status == '404' or any(m in lower for m in _NOT_FOUND_ERROR_MARKERS):
+        return _t(
+            f"找不到请求的接口或模型{code_zh}，请在模型设置里检查 API 地址和模型名称。",
+            f"the requested endpoint or model wasn't found{code}. "
+            "Check the API address and model name in the model settings.",
+        )
+    return None
+
+
 def format_tool_calls_for_log(tool_calls, tools) -> str:
     """One log line for a turn's tool calls: long values cut short, credentials left out."""
     rendered = []
@@ -1671,7 +1750,7 @@ class AgentStreamExecutor:
 
         except Exception as e:
             logger.error(f"❌ Agent execution error: {e}")
-            self._emit_event("error", {"error": str(e)})
+            self._emit_event("error", {"error": str(e), "detail": getattr(e, "detail", "")})
             raise
 
         finally:
@@ -2410,19 +2489,20 @@ class AgentStreamExecutor:
                     f"❌ LLM call failed across {len(spent)} models "
                     f"(primary + fallback chain): {detail}"
                 )
-                raise Exception(_t(
-                    "抱歉，主模型与全部兜底模型均调用失败，请检查模型配置或供应商状态。",
-                    "Sorry, the main model and every fallback model failed. "
-                    "Please check your model configuration or provider status.",
-                ) + f"\n{detail}")
+                names = "、".join(item.split(": ", 1)[0] for item in spent)
+                names_en = ", ".join(item.split(": ", 1)[0] for item in spent)
+                raise _model_call_error(detail, _t(
+                    f"主模型与全部兜底模型均失败（{names}），请检查模型配置或服务商状态。",
+                    f"the main model and every fallback model failed ({names_en}). "
+                    "Check your model configuration or provider status.",
+                ))
 
             if retry_count >= max_retries:
                 logger.error(f"❌ LLM API error after {max_retries} retries: {e}", exc_info=True)
             else:
                 logger.error(f"❌ LLM call error (non-retryable): {e}", exc_info=True)
-            if is_unreachable:
-                raise Exception(_unreachable_message(error_str)) from e
-            raise
+            reason = _unreachable_message(error_str) if is_unreachable else _setup_error_reason(error_str)
+            raise _model_call_error(error_str, reason) from e
 
         # Persist the provider-reported usage (if any) so the context-usage
         # indicator can show a real prompt_tokens count instead of the estimate.

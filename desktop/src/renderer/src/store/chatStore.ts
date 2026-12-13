@@ -737,6 +737,7 @@ export const useChatStore = create<ChatState>((set, get) => {
               content: next,
               botSeq: data.bot_seq ?? m.botSeq,
               usage: data.usage ?? m.usage,
+              errorDetail: data.error_detail || undefined,
               isStreaming: false,
             }
           })
