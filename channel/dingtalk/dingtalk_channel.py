@@ -968,7 +968,7 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
             if not robot_code:
                 raise RuntimeError("DingTalk scheduled message requires a robot code")
             
-            # 图片/文件需要先上传，不能当作文本发送
+            # Images/files/videos must be uploaded first, not sent as text
             if reply.type in (ReplyType.IMAGE_URL, ReplyType.FILE, ReplyType.VIDEO):
                 success = self._send_scheduled_media(reply, context, robot_code)
             # 根据是否群聊选择不同的 API
