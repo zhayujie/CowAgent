@@ -57,7 +57,6 @@ Credentials
 
 import json
 import math
-import os
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode, urlsplit
 
@@ -65,42 +64,25 @@ import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils import serpapi
+from agent.tools.web_search.providers import PROVIDERS, anonymous_opt_in, get_provider  # noqa: F401
 from common.log import logger
 from config import conf
 
 
 DEFAULT_TIMEOUT = 30
 
-# Canonical fallback order. deepseek (official search, reuses the model key)
-# comes first; the rest are empirically ordered by Chinese real-time
-# quality + relevance: bocha (best overall), qianfan (best for hot news),
-# zhipu (strong on long-form articles), cowagent and linkai (aggregators),
-# anysearch, serply (global Google/Bing SERP, last since it isn't
-# benchmarked against the Chinese-market providers above), tavily, outcrawl,
-# firecrawl, context, specstream, olostep, searchapi, searxng, keenable (global index, keyless tier behind an explicit
-# opt-in), then serpapi so it never displaces an existing auto route.
-PROVIDER_ORDER = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi")
+# Canonical fallback order, kept in agent/tools/web_search/providers.py.
+# deepseek (official search, reuses the model key) comes first; the rest are
+# empirically ordered by Chinese real-time quality + relevance: bocha (best
+# overall), qianfan (best for hot news), zhipu (strong on long-form articles),
+# cowagent and linkai (aggregators), anysearch, serply (global Google/Bing SERP,
+# last since it isn't benchmarked against the Chinese-market providers above),
+# tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng,
+# keenable (global index, keyless tier behind an explicit opt-in), then serpapi
+# so it never displaces an existing auto route.
+PROVIDER_ORDER = tuple(p.name for p in PROVIDERS)
 
-PROVIDER_LABELS = {
-    "bocha":   "Bocha",
-    "zhipu":   "Zhipu",
-    "qianfan": "Baidu Qianfan",
-    "cowagent": "CowAgent",
-    "linkai":  "LinkAI",
-    "deepseek": "DeepSeek",
-    "anysearch": "AnySearch",
-    "serply":  "Serply",
-    "tavily":  "Tavily",
-    "outcrawl": "Outcrawl",
-    "firecrawl": "Firecrawl",
-    "context": "Context.dev",
-    "specstream": "SpecStream",
-    "olostep": "Olostep",
-    "searchapi": "SearchApi",
-    "searxng": "SearXNG",
-    "keenable": "Keenable",
-    "serpapi": "SerpApi",
-}
+PROVIDER_LABELS = {p.name: p.label for p in PROVIDERS}
 
 
 def _tools_web_search_conf() -> dict:
@@ -130,86 +112,23 @@ def _conf_str(value, default: str = "") -> str:
 
 def _get_api_key(provider: str) -> str:
     """Resolve API key for a provider, with conf -> env fallback."""
-    if provider == "bocha":
-        key = _conf_str(_tools_web_search_conf().get("bocha_api_key"), "")
-        return key or os.environ.get("BOCHA_API_KEY", "").strip()
-    if provider == "zhipu":
-        key = _conf_str(conf().get("zhipu_ai_api_key"), "")
-        return key or os.environ.get("ZHIPUAI_API_KEY", "").strip()
-    if provider == "qianfan":
-        key = _conf_str(conf().get("qianfan_api_key"), "")
-        return key or os.environ.get("QIANFAN_API_KEY", "").strip()
-    if provider == "cowagent":
-        from models.cowagent_provider import resolve_cowagent_credentials
-        return resolve_cowagent_credentials()[0]
-    if provider == "linkai":
-        key = _conf_str(conf().get("linkai_api_key"), "")
-        return key or os.environ.get("LINKAI_API_KEY", "").strip()
-    if provider == "deepseek":
-        key = _conf_str(conf().get("deepseek_api_key"), "")
-        return key or os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if provider == "anysearch":
-        key = _conf_str(_tools_web_search_conf().get("anysearch_api_key"), "")
-        return key or os.environ.get("ANYSEARCH_API_KEY", "").strip()
-    if provider == "serply":
-        key = _conf_str(_tools_web_search_conf().get("serply_api_key"), "")
-        return key or os.environ.get("SERPLY_API_KEY", "").strip()
-    if provider == "tavily":
-        key = _conf_str(_tools_web_search_conf().get("tavily_api_key"), "")
-        return key or os.environ.get("TAVILY_API_KEY", "").strip()
-    if provider == "outcrawl":
-        key = _conf_str(_tools_web_search_conf().get("outcrawl_api_key"), "")
-        return key or os.environ.get("OUTCRAWL_API_KEY", "").strip()
-    if provider == "firecrawl":
-        key = _conf_str(_tools_web_search_conf().get("firecrawl_api_key"), "")
-        return key or os.environ.get("FIRECRAWL_API_KEY", "").strip()
-    if provider == "context":
-        key = _conf_str(_tools_web_search_conf().get("context_api_key"), "")
-        return key or os.environ.get("CONTEXT_DEV_API_KEY", "").strip()
-    if provider == "specstream":
-        key = _conf_str(_tools_web_search_conf().get("specstream_api_key"), "")
-        return key or os.environ.get("SPECSTREAM_API_KEY", "").strip()
-    if provider == "olostep":
-        key = _conf_str(_tools_web_search_conf().get("olostep_api_key"), "")
-        return key or os.environ.get("OLOSTEP_API_KEY", "").strip()
-    if provider == "searchapi":
-        key = _conf_str(_tools_web_search_conf().get("searchapi_api_key"), "")
-        return key or os.environ.get("SEARCHAPI_API_KEY", "").strip()
-    if provider == "serpapi":
-        return serpapi.api_key(conf())
-    if provider == "keenable":
-        key = _conf_str(_tools_web_search_conf().get("keenable_api_key"), "")
-        return key or os.environ.get("KEENABLE_API_KEY", "").strip()
-    return ""
-
-
-def anonymous_opt_in(value) -> bool:
-    """Whether a config value explicitly enables keyless search. Anything not
-    clearly "on" (e.g. the string "false") stays off, since it sends queries
-    to a third party."""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return value == 1
-    if isinstance(value, str):
-        return value.strip().lower() in ("true", "1", "yes", "on")
-    return False
+    backend = get_provider(provider)
+    return backend.api_key(conf()) if backend else ""
 
 
 def _anysearch_anonymous_enabled() -> bool:
     """Check if AnySearch anonymous mode is enabled via config."""
-    return anonymous_opt_in(_tools_web_search_conf().get("anysearch_anonymous"))
+    return get_provider("anysearch").anonymous_enabled(conf())
 
 
 def _keenable_anonymous_enabled() -> bool:
     """Check if Keenable anonymous (keyless) mode is enabled via config."""
-    return anonymous_opt_in(_tools_web_search_conf().get("keenable_anonymous"))
+    return get_provider("keenable").anonymous_enabled(conf())
 
 
 def _get_searxng_url() -> str:
     """Resolve SearXNG instance URL from config or environment."""
-    url = _conf_str(_tools_web_search_conf().get("searxng_url"), "")
-    return url or os.environ.get("SEARXNG_URL", "").strip()
+    return get_provider("searxng").url(conf())
 
 
 def parse_provider_list(raw) -> List[str]:
@@ -233,18 +152,13 @@ def configured_providers() -> List[str]:
     qualifies when an instance URL is configured. Providers listed in
     tools.web_search.disabled_providers are skipped."""
     disabled = set(disabled_providers())
+    config = conf()
     result = []
-    for p in PROVIDER_ORDER:
-        if p in disabled:
+    for p in PROVIDERS:
+        if p.name in disabled:
             continue
-        if _get_api_key(p):
-            result.append(p)
-        elif p == "anysearch" and _anysearch_anonymous_enabled():
-            result.append(p)
-        elif p == "searxng" and _get_searxng_url():
-            result.append(p)
-        elif p == "keenable" and _keenable_anonymous_enabled():
-            result.append(p)
+        if _get_api_key(p.name) or p.anonymous_enabled(config) or p.url(config):
+            result.append(p.name)
     return result
 
 def _configured_strategy() -> str:
@@ -312,9 +226,12 @@ class WebSearch(BaseTool):
             "description": self.description,
             "parameters": json.loads(json.dumps(self.params)),  # deep copy
         }
+        available = configured_providers()
+        bound = self._bound_provider(available)
+        if bound is not None and bound.params:
+            schema["parameters"]["properties"].update(json.loads(json.dumps(bound.params)))
         if _configured_strategy() != "auto":
             return schema
-        available = configured_providers()
         if len(available) < 2:
             return schema
 
@@ -324,6 +241,16 @@ class WebSearch(BaseTool):
             "description": "Optional. Specifies the search backend. You may switch between providers when the user wants results from a particular source or from multiple sources.",
         }
         return schema
+
+    @staticmethod
+    def _bound_provider(available: List[str]):
+        """The backend every call goes to: the pinned one under the fixed
+        strategy, or the only one configured. None while calls may switch."""
+        if _configured_strategy() == "fixed" and _configured_provider() in available:
+            return get_provider(_configured_provider())
+        if len(available) == 1:
+            return get_provider(available[0])
+        return None
 
     # ------------------------------------------------------------------
     # Provider resolution
@@ -407,42 +334,9 @@ class WebSearch(BaseTool):
         )
 
         try:
-            if provider == "bocha":
-                return self._search_bocha(query, count, freshness, summary)
-            if provider == "zhipu":
-                return self._search_zhipu(query, count, freshness)
-            if provider == "qianfan":
-                return self._search_qianfan(query, count, freshness)
-            if provider == "cowagent":
-                return self._search_cowagent(query, count, freshness, summary)
-            if provider == "linkai":
-                return self._search_linkai(query, count, freshness, summary)
-            if provider == "deepseek":
-                return self._search_deepseek(query, count, freshness, summary)
-            if provider == "anysearch":
-                return self._search_anysearch(query, count, freshness, summary)
-            if provider == "serply":
-                return self._search_serply(query, count)
-            if provider == "tavily":
-                return self._search_tavily(query, count)
-            if provider == "outcrawl":
-                return self._search_outcrawl(query, count)
-            if provider == "firecrawl":
-                return self._search_firecrawl(query, count)
-            if provider == "context":
-                return self._search_context(query, count)
-            if provider == "specstream":
-                return self._search_specstream(query, count)
-            if provider == "olostep":
-                return self._search_olostep(query, count)
-            if provider == "searchapi":
-                return self._search_searchapi(query, count)
-            if provider == "searxng":
-                return self._search_searxng(query, count)
-            if provider == "keenable":
-                return self._search_keenable(query, count, freshness, summary)
-            if provider == "serpapi":
-                return self._search_serpapi(query, count)
+            backend = get_provider(provider)
+            if backend is not None:
+                return backend.search(self, query, count, freshness, summary, args)
             return ToolResult.fail(f"Error: Unknown provider '{provider}'")
         except requests.Timeout:
             return ToolResult.fail(f"Error: Search request timed out after {DEFAULT_TIMEOUT}s")

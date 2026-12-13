@@ -1544,104 +1544,17 @@ class ModelsHandler:
             "runtime_active": True,
         }
 
-    # Canonical search provider order. Mirrors PROVIDER_ORDER in
-    # agent/tools/web_search/web_search.py — keep them in sync.
-    _SEARCH_PROVIDERS = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi")
-
-    _SEARCH_PROVIDER_LABELS = {
-        "bocha":   {"zh": "博查", "en": "Bocha"},
-        "zhipu":   {"zh": "智谱", "en": "GLM"},
-        "qianfan": {"zh": "百度", "en": "ERNIE"},
-        "cowagent": {"zh": "CowAgent", "en": "CowAgent"},
-        "linkai":  {"zh": "LinkAI", "en": "LinkAI"},
-        "deepseek": {"zh": "DeepSeek", "en": "DeepSeek"},
-        "anysearch": {"zh": "AnySearch", "en": "AnySearch"},
-        "serply":  {"zh": "Serply", "en": "Serply"},
-        "tavily":  {"zh": "Tavily", "en": "Tavily"},
-        "outcrawl": {"zh": "Outcrawl", "en": "Outcrawl"},
-        "firecrawl": {"zh": "Firecrawl", "en": "Firecrawl"},
-        "context": {"zh": "Context.dev", "en": "Context.dev"},
-        "specstream": {"zh": "SpecStream", "en": "SpecStream"},
-        "olostep": {"zh": "Olostep", "en": "Olostep"},
-        "searchapi": {"zh": "SearchApi", "en": "SearchApi"},
-        "searxng": {"zh": "SearXNG", "en": "SearXNG"},
-        "keenable": {"zh": "Keenable", "en": "Keenable"},
-        "serpapi": {"zh": "SerpApi", "en": "SerpApi"},
-    }
+    # Canonical search provider order and labels, from the search tool's registry.
+    from agent.tools.web_search.providers import PROVIDERS as _SEARCH_BACKENDS
+    _SEARCH_PROVIDERS = tuple(p.name for p in _SEARCH_BACKENDS)
+    _SEARCH_PROVIDER_LABELS = {p.name: {"zh": p.label_zh or p.label, "en": p.label} for p in _SEARCH_BACKENDS}
 
     @classmethod
     def _search_provider_key(cls, provider: str, local_config: dict) -> str:
         """Resolve the (raw) key for a given search provider."""
-        if provider == "serpapi":
-            from agent.tools.utils.serpapi import api_key
-            return api_key(local_config)
-        if provider == "bocha":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("bocha_api_key") if isinstance(block, dict) else "") or os.environ.get("BOCHA_API_KEY", "")
-        if provider == "zhipu":
-            return local_config.get("zhipu_ai_api_key") or os.environ.get("ZHIPUAI_API_KEY", "")
-        if provider == "qianfan":
-            return local_config.get("qianfan_api_key") or os.environ.get("QIANFAN_API_KEY", "")
-        if provider == "cowagent":
-            return local_config.get("cowagent_api_key") or os.environ.get("COWAGENT_API_KEY", "")
-        if provider == "linkai":
-            return local_config.get("linkai_api_key") or os.environ.get("LINKAI_API_KEY", "")
-        if provider == "deepseek":
-            return local_config.get("deepseek_api_key") or os.environ.get("DEEPSEEK_API_KEY", "")
-        if provider == "anysearch":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("anysearch_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "ANYSEARCH_API_KEY", "")
-        if provider == "serply":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("serply_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "SERPLY_API_KEY", "")
-        if provider == "tavily":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("tavily_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "TAVILY_API_KEY", "")
-        if provider == "outcrawl":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("outcrawl_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "OUTCRAWL_API_KEY", "")
-        if provider == "firecrawl":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("firecrawl_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "FIRECRAWL_API_KEY", "")
-        if provider == "context":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            value = block.get("context_api_key") if isinstance(block, dict) else ""
-            key = value.strip() if isinstance(value, str) else ""
-            return key or os.environ.get("CONTEXT_DEV_API_KEY", "").strip()
-        if provider == "specstream":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("specstream_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "SPECSTREAM_API_KEY", "")
-        if provider == "olostep":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("olostep_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "OLOSTEP_API_KEY", "")
-        if provider == "searchapi":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("searchapi_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "SEARCHAPI_API_KEY", "")
-        if provider == "keenable":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("keenable_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "KEENABLE_API_KEY", "")
-        # searxng uses an instance URL, not an API key — handled in _search_capability
-        return ""
+        from agent.tools.web_search.providers import get_provider
+        backend = get_provider(provider)
+        return backend.api_key(local_config) if backend else ""
 
     @classmethod
     def _search_capability(cls, local_config: dict) -> dict:
@@ -1654,27 +1567,17 @@ class ModelsHandler:
         if not isinstance(ws_cfg, dict):
             ws_cfg = {}
 
-        from agent.tools.web_search.web_search import anonymous_opt_in, parse_provider_list
+        from agent.tools.web_search.web_search import parse_provider_list
 
         disabled = set(parse_provider_list(ws_cfg.get("disabled_providers")))
-        anonymous_on = anonymous_opt_in(ws_cfg.get("anysearch_anonymous"))
-        keenable_anonymous_on = anonymous_opt_in(ws_cfg.get("keenable_anonymous"))
-        searxng_url = (ws_cfg.get("searxng_url") or "").strip() if isinstance(ws_cfg, dict) else ""
         providers = []
         configured_ids = []
-        for pid in cls._SEARCH_PROVIDERS:
-            raw_key = cls._search_provider_key(pid, local_config)
-            if pid == "anysearch":
-                # AnySearch: real key, or an explicit anonymous opt-in.
-                ok = is_real_key(raw_key) or anonymous_on
-            elif pid == "keenable":
-                # Keenable: real key, or an explicit anonymous opt-in.
-                ok = is_real_key(raw_key) or keenable_anonymous_on
-            elif pid == "searxng":
-                # SearXNG: self-hosted, no auth — available when instance URL is set.
-                ok = bool(searxng_url)
-            else:
-                ok = is_real_key(raw_key)
+        for backend in cls._SEARCH_BACKENDS:
+            pid = backend.name
+            raw_key = backend.api_key(local_config)
+            # A real key, an explicit anonymous opt-in, or (SearXNG) an instance URL.
+            instance_url = backend.url(local_config)
+            ok = is_real_key(raw_key) or backend.anonymous_enabled(local_config) or bool(instance_url)
             is_disabled = ok and pid in disabled
             providers.append({
                 "id": pid,
@@ -1688,12 +1591,12 @@ class ModelsHandler:
                 # Frontend uses this hint to decide which credential editor
                 # to surface.
                 # Lets the frontend badge "匿名/anonymous" only in anonymous mode.
-                "anonymous": pid in ("anysearch", "keenable") and ok and not raw_key,
-                "needs_dedicated_key": pid in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "keenable", "serpapi"),
-                "needs_url": pid == "searxng",
+                "anonymous": bool(backend.anonymous_field) and ok and not raw_key,
+                "needs_dedicated_key": backend.dedicated_key,
+                "needs_url": bool(backend.url_field),
                 # SearXNG stores an instance URL (not a secret), so echo it back
                 # verbatim to prefill/edit; other providers mask their key.
-                "url_masked": searxng_url if pid == "searxng" else "",
+                "url_masked": instance_url,
                 # DeepSeek is edited as base + key in the search card; the
                 # base is a plain URL, echoed back to prefill the field.
                 "api_base": (
