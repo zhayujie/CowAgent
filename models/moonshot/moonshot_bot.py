@@ -148,8 +148,9 @@ class MoonshotBot(Bot):
             body = dict(args) if args else dict(self.args)
             body["messages"] = session.messages
             model_name = str(body.get("model", ""))
-            # K2.x / Coding Plan enforce fixed temperature/top_p; strip them.
-            if model_name.startswith("kimi-k2") or model_name == "kimi-for-coding":
+            # K2.x / K3 / Coding Plan enforce fixed temperature/top_p; strip them.
+            if (model_name.startswith("kimi-k2") or model_name == "kimi-for-coding"
+                    or self._is_kimi_k3_model(model_name)):
                 body.pop("temperature", None)
                 body.pop("top_p", None)
             res = requests.post(
