@@ -73,7 +73,7 @@ def engine(tmp_path, monkeypatch):
     def calls(method=None):
         if not log.exists():
             return []
-        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         return [e for e in entries if method is None or e["method"] == method]
 
     yield SimpleNamespace(make=make, calls=calls, workspace=workspace, default_ws=default_ws,
@@ -96,7 +96,9 @@ def test_session_opens_with_core_files_shared_memory_and_tools(engine):
     knowledge = engine.default_ws / "knowledge"
     knowledge.mkdir()
     (knowledge / "index.md").write_text("# Index\n\n- [Deploys](ops/deploys.md) - how releases ship\n")
-    (engine.default_ws / "USER.md").write_text("# USER.md\n\n- Name: Ada\n- Role: engineer\n- City: Oslo\n- Team: infra\n")
+    (engine.default_ws / "USER.md").write_text(
+        "# USER.md\n\n- Name: Ada\n- Role: engineer\n- City: Oslo\n- Team: infra\n"
+    )
     transport = engine.make("full")
     assert transport.invoke(_request()).ok
 
@@ -294,7 +296,7 @@ def test_write_back_lands_in_the_daily_memory(tmp_path, monkeypatch):
                  {"role": "assistant", "content": "Split billing into invoices and payments."}]
     assert assets.write_back(str(tmp_path), exchanges)
     manager.flush_manager._last_flush_thread.join(10)
-    assert "billing" in _today_file(tmp_path).read_text()
+    assert "billing" in _today_file(tmp_path).read_text(encoding="utf-8")
     assert not assets.write_back(str(tmp_path), [])
 
 
@@ -310,7 +312,7 @@ def test_nightly_pass_summarizes_live_sessions(tmp_path, monkeypatch):
                            {"role": "assistant", "content": "Migration plan drafted in three steps."}],
     )
     assets.daily([session], [str(tmp_path)])
-    assert "migration" in _today_file(tmp_path).read_text().lower()
+    assert "migration" in _today_file(tmp_path).read_text(encoding="utf-8").lower()
     assert dreamed == [True]
 
 
