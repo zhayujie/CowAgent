@@ -28,6 +28,16 @@
                     </div>
                 </div>
 
+                <!-- CowAgent model service: browser sign-in first, a typed-in key behind the link -->
+                <div id="vendor-modal-cowagent" class="hidden mb-4">
+                    <div id="vendor-modal-cowagent-signin" class="rounded-lg border border-slate-200 dark:border-white/10 p-4"></div>
+                    <p id="vendor-modal-cowagent-manual-wrap" class="mt-3 text-center text-xs">
+                        <button type="button" id="vendor-modal-cowagent-manual"
+                                class="text-slate-500 dark:text-slate-400 hover:text-primary-600 dark:hover:text-primary-400 cursor-pointer"
+                                data-i18n="setup_signin_manual">已有 API Key？手动填写</button>
+                    </p>
+                </div>
+
                 <div id="vendor-modal-codex-login" class="hidden space-y-4 text-sm">
                     <div id="codex-intro" class="hidden space-y-2 text-slate-600 dark:text-slate-300 leading-relaxed">
                         <p data-i18n="models_codex_intro">使用 ChatGPT 账号登录后，CowAgent 会用你的 ChatGPT 订阅额度调用 Codex 模型，无需 API Key。</p>
@@ -107,6 +117,12 @@
                         </p>
                     </div>
                 </div>
+                <p id="vendor-modal-cowagent-back" class="hidden mt-4 text-center text-xs text-slate-400">
+                    <span data-i18n="setup_signin_title">没有 API Key？</span>
+                    <button type="button" id="vendor-modal-cowagent-back-btn"
+                            class="text-primary-600 dark:text-primary-400 hover:underline cursor-pointer"
+                            data-i18n="setup_signin_entry">使用快速配置</button>
+                </p>
 
                 <!-- Model catalog (advanced, optional): override preset metadata
                      or add models the preset list does not carry. Collapsed by

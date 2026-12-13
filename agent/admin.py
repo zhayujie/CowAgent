@@ -54,10 +54,15 @@ def _revision(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def _with_field(text: str, labels: str, value: str) -> str:
+    """``text`` with the first ``- **<label>**:`` line set to ``value``; unchanged if it has none."""
+    return re.sub(rf"^(- \*\*(?:{labels})\*\*:).*$", lambda m: f"{m.group(1)} {value}",
+                  text, count=1, flags=re.MULTILINE)
+
+
 def _with_name(persona: str, name: str) -> str:
     """The persona with its name placeholder filled in, if it has one."""
-    return re.sub(r"^(- \*\*(?:名字|Name)\*\*:).*$", lambda m: f"{m.group(1)} {name}",
-                  persona, count=1, flags=re.MULTILINE)
+    return _with_field(persona, "名字|Name", name)
 
 
 def _roster_revision(settings: Mapping) -> str:
@@ -1043,6 +1048,48 @@ class AgentAdminService:
                 "revision": _revision(raw),
                 "exists": True,
             }
+
+    def set_persona(
+        self,
+        agent_id: str,
+        *,
+        name: str = "",
+        avatar: str = "",
+        personality: str = "",
+        user_name: str = "",
+    ) -> Dict:
+        """Apply the first-run profile form: roster name and avatar, plus the
+        matching fields of AGENT.md and USER.md. Blank values are left alone.
+
+        Filling the Agent's name also ends the conversational onboarding, which
+        only runs while that placeholder is still in place.
+        """
+        name, avatar = (name or "").strip(), (avatar or "").strip()
+        personality, user_name = (personality or "").strip(), (user_name or "").strip()
+        if name or avatar:
+            self.update_agent(agent_id, name=name or None, avatar=avatar or None)
+        with self._lock:
+            profile = self._registry(self._load()).get(agent_id, require_enabled=False)
+        # A fresh install writes its files on the first chat; this form comes before it.
+        if not profile.is_external:
+            self._bootstrap_workspace(str(profile.workspace_path))
+        edits = (
+            ("AGENT.md", (("名字|Name", name), ("性格|Personality", personality))),
+            ("USER.md", (("称呼|Preferred name", user_name),)),
+        )
+        written = []
+        for filename, fields in edits:
+            if not any(value for _, value in fields):
+                continue
+            current = self.read_core_file(agent_id, filename)
+            content = current["content"]
+            for labels, value in fields:
+                if value:
+                    content = _with_field(content, labels, value)
+            if content != current["content"]:
+                self.write_core_file(agent_id, filename, content, current["revision"])
+                written.append(filename)
+        return {"agent_id": agent_id, "written": written}
 
 
 def get_agent_admin_service() -> "AgentAdminService":

@@ -189,6 +189,7 @@ function newChat(optimistic = true, inherit = true) {
     `;
     messagesDiv.appendChild(ws);
     renderComposerIdentity();
+    refreshModelSetup();
     ws.querySelectorAll('.example-card').forEach(card => {
         card.addEventListener('click', () => {
             const sendText = card.dataset.send;

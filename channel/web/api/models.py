@@ -1862,6 +1862,8 @@ class ModelsHandler:
             action = data.get("action") or ""
             if action in ("codex_status", "codex_login", "codex_cancel", "codex_refresh", "codex_logout"):
                 return self._handle_codex_setup(action[len("codex_"):])
+            if action in ("cowagent_login_status", "cowagent_login_start", "cowagent_login_cancel"):
+                return self._handle_cowagent_login(action[len("cowagent_login_"):], data)
             if action == "discover_models":
                 # Read-only: this probes the provider's /models endpoint with a
                 # 10s timeout and never writes config.json. Holding the save
@@ -1893,6 +1895,42 @@ class ModelsHandler:
         if not _is_password_enabled() and not _is_loopback_request():
             return json.dumps({"status": "error", "message_key": "models_codex_requires_password"})
         return json.dumps({"status": "success", **codex_setup.dispatch(action)})
+
+    def _handle_cowagent_login(self, action: str, data: dict) -> str:
+        from models.cowagent_login import cowagent_login
+
+        web.header("Cache-Control", "no-store")
+        content_type = (web.ctx.env.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            return json.dumps({"status": "error", "message": "Expected application/json."})
+        if not _is_password_enabled() and not _is_loopback_request():
+            return json.dumps({"status": "error", "message_key": "models_codex_requires_password"})
+
+        api_key, configured_base = resolve_cowagent_credentials()
+        if action != "start":
+            state = cowagent_login.dispatch(action, {"ack": bool(data.get("ack"))})
+            return json.dumps({"status": "success", "configured": is_real_key(api_key), **state})
+
+        api_base = (data.get("api_base") or "").strip().rstrip("/") or configured_base
+        if not api_base.startswith(("https://", "http://")):
+            return json.dumps({"status": "error", "message": "invalid api_base"})
+        use_for_chat = bool(data.get("use_for_chat"))
+
+        def apply(new_key: str, new_base: str) -> None:
+            with _config_write_guard():
+                self._handle_set_provider({"provider_id": const.COWAGENT, "api_key": new_key, "api_base": new_base})
+                if use_for_chat:
+                    self._set_chat(const.COWAGENT, PROVIDER_MODELS[const.COWAGENT]["models"][0])
+
+        params = {
+            "api_base": api_base,
+            "name": data.get("name"),
+            "platform": data.get("platform"),
+            "app_version": data.get("app_version"),
+            "previous_key": api_key if is_real_key(api_key) else "",
+        }
+        state = cowagent_login.dispatch("start", params, apply)
+        return json.dumps({"status": "success", "configured": is_real_key(api_key), **state})
 
     def _dispatch_write_action(self, action: str, data: dict) -> str:
         """The POST actions that persist config (all run under the save lock)."""

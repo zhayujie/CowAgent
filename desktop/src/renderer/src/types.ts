@@ -923,6 +923,16 @@ export type ModelsAction =
   | { action: 'set_search_credential'; provider?: string; api_key?: string; url?: string; anonymous?: boolean }
   // ChatGPT-subscription (Codex) device sign-in; every call returns the setup snapshot.
   | { action: 'codex_status' | 'codex_login' | 'codex_cancel' | 'codex_refresh' | 'codex_logout' }
+  // CowAgent account sign-in: issues and saves a cowagent provider key; every call returns its state.
+  | { action: 'cowagent_login_status' | 'cowagent_login_cancel'; ack?: boolean }
+  | {
+      action: 'cowagent_login_start'
+      api_base?: string
+      use_for_chat?: boolean
+      name?: string
+      platform?: string
+      app_version?: string
+    }
 
 // ============================================================
 // Channels

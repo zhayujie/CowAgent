@@ -61,10 +61,12 @@ interface ChatInputProps {
   onAdjustContext: () => void
   // Transient toast surface owned by the page.
   onToast?: (msg: string) => void
+  // Optional line above the composer card (e.g. no chat model set up yet).
+  notice?: React.ReactNode
 }
 
 const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput(
-  { onSend, onNewChat, onStop, onClearContext, isStreaming, sessionId, onAdjustContext, onToast },
+  { onSend, onNewChat, onStop, onClearContext, isStreaming, sessionId, onAdjustContext, onToast, notice },
   ref
 ) {
   // Restore this session's draft on mount (lazy init: the very first render
@@ -821,6 +823,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
 
   return (
     <div className="composer-bar flex-shrink-0 border-t border-default bg-surface px-4 py-3">
+      {notice}
       {/* One tall rounded card holds the textarea on top and a toolbar row
           (chips + actions) at the bottom, matching the web console composer.
           Kept at max-w-3xl: the transcript can use the wide pane, the input

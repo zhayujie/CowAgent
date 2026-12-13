@@ -13,6 +13,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import MessageBubble from '../components/MessageBubble'
 import ChatInput, { type ChatInputHandle } from '../components/ChatInput'
+import ModelSetupNotice from '../components/ModelSetupNotice'
 import ChatTimeline from '../components/ChatTimeline'
 import { useTimelineStore } from '../store/timelineStore'
 import { TeamChatModal } from '../components/NewChatMenu'
@@ -620,6 +621,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
         isStreaming={isStreaming}
         sessionId={activeId}
         onAdjustContext={handleAdjustContext}
+        notice={<ModelSetupNotice />}
         ref={inputResetRef}
       />
 

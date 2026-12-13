@@ -2117,11 +2117,12 @@ function openVendorModal(providerId, onSaved) {
             return;
         }
 
+        // The CowAgent model service leads the list, as in the first-run guide.
         const pickerOpts = builtinProviders.map(p => ({
             value: p.id,
             label: localizedLabel(p.label),
             _configured: !!p.configured,
-        }));
+        })).sort((a, b) => (b.value === COWAGENT_PROVIDER_ID) - (a.value === COWAGENT_PROVIDER_ID));
         // In multi-provider mode the backend replaces the bare "custom" card
         // with the expanded ones; re-add it here so the entry stays available.
         if (!pickerOpts.some(o => o.value === 'custom')) {
@@ -2130,9 +2131,11 @@ function openVendorModal(providerId, onSaved) {
         // "Custom" always behaves as an add-new action (multiple entries
         // allowed), so it shows a + mark instead of the configured ✓.
         pickerOpts.forEach(o => { if (o.value === 'custom') { o._isAddNew = true; o._configured = false; } });
-        // Codex signs in with an account rather than a key, so it is never the
+        // Opens on the CowAgent model service while it is not set up; Codex
+        // signs in with an account rather than a key, so it is never the
         // vendor this picker opens on.
-        const defaultId = (unconfigured.find(p => p.id !== 'codex') || unconfigured[0]).id;
+        const defaultId = (unconfigured.find(p => p.id === COWAGENT_PROVIDER_ID)
+            || unconfigured.find(p => p.id !== 'codex') || unconfigured[0]).id;
         pickerWrap.classList.remove('hidden');
         const pickerEl = document.getElementById('vendor-modal-picker');
         const onPick = (val) => {
@@ -2196,6 +2199,8 @@ function fillVendorModalForProvider(providerId) {
     document.getElementById('vendor-modal-catalog-wrap').classList.toggle('hidden', isCodex);
     document.getElementById('vendor-modal-api-footer').classList.toggle('hidden', isCodex);
     document.getElementById('vendor-modal-codex-footer').classList.toggle('hidden', !isCodex);
+
+    fillVendorModalCowAgent(meta);
 
     if (isCodex) {
         document.getElementById('vendor-modal-clear').classList.add('hidden');
@@ -2325,7 +2330,53 @@ function syncVendorBasePresets(presets) {
     }
 }
 
+// CowAgent not set up yet: the browser sign-in comes first and the key
+// fields stay behind a link. Signing in saves the key; it also becomes the
+// chat model when none is set up.
+function fillVendorModalCowAgent(meta) {
+    const wrap = document.getElementById('vendor-modal-cowagent');
+    const host = document.getElementById('vendor-modal-cowagent-signin');
+    const back = document.getElementById('vendor-modal-cowagent-back');
+    const signIn = meta.id === COWAGENT_PROVIDER_ID && !meta.configured;
+    if (!signIn) {
+        wrap.classList.add('hidden');
+        back.classList.add('hidden');
+        unmountCowAgentSignIn(host);
+        document.getElementById('vendor-modal-save').classList.remove('hidden');
+        return;
+    }
+    const useForChat = !_chatModelReady(modelsState);
+    const setManual = (manual) => {
+        wrap.classList.toggle('hidden', manual);
+        back.classList.toggle('hidden', !manual);
+        ['vendor-modal-api-fields', 'vendor-modal-catalog-wrap', 'vendor-modal-save']
+            .forEach(id => document.getElementById(id).classList.toggle('hidden', !manual));
+        if (manual) {
+            unmountCowAgentSignIn(host);
+            return;
+        }
+        mountCowAgentSignIn(host, {
+            meta,
+            useForChat,
+            onDone: () => {
+                const onSaved = vendorModalState.onSaved;
+                closeVendorModal();
+                if (useForChat) refreshSessionSettings();
+                if (onSaved) onSaved(COWAGENT_PROVIDER_ID);
+                else loadModelsView({ preserveScroll: true });
+            },
+        });
+    };
+    setManual(false);
+    document.getElementById('vendor-modal-cowagent-manual').onclick = () => {
+        setManual(true);
+        document.getElementById('vendor-modal-key').focus();
+    };
+    document.getElementById('vendor-modal-cowagent-back-btn').onclick = () => setManual(false);
+}
+
 function closeVendorModal() {
+    unmountCowAgentSignIn(document.getElementById('vendor-modal-cowagent-signin'));
     stopCodexSetup();
     document.getElementById('vendor-modal-overlay').classList.add('hidden');
 }

@@ -165,6 +165,7 @@ function initApp() {
     _restoreSessionPanel();
     refreshWorkspaceSelector();
     refreshSessionSettings();
+    refreshModelSetup();
 
     fetch('/api/version').then(r => r.json()).then(data => {
         APP_VERSION = `v${data.version}`;

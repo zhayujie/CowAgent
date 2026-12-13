@@ -39,6 +39,8 @@ import { normEntries, providerLabel, resolveVoices, CUSTOM_OPTION } from './mode
 import { product } from '@product'
 import { BasePresetChips, ManageKeyLink, activeBasePreset, initialApiBase, orderedBasePresets } from '../../components/ApiBasePresets'
 import { CODEX_PROVIDER_ID, CodexVendorModal } from './CodexLogin'
+import { COWAGENT_PROVIDER_ID, CowAgentSignInCard } from '../../components/CowAgentSignIn'
+import { isChatConfigured } from '../../store/onboardingStore'
 
 // Whether the "add custom provider" entry is available. Defaults to true.
 const allowCustomProviders = product.models?.allowCustomProviders !== false
@@ -61,6 +63,9 @@ const ManageLinkAIKeyLink: React.FC = () => (
 
 interface ModelsTabProps {
   baseUrl: string
+  // Open the add-vendor dialog once loaded.
+  addVendor?: boolean
+  onAddVendorHandled?: () => void
 }
 
 const REPLY_MODES: { value: 'off' | 'voice_if_voice' | 'always'; key: string }[] = [
@@ -69,7 +74,7 @@ const REPLY_MODES: { value: 'off' | 'voice_if_voice' | 'always'; key: string }[]
   { value: 'always', key: 'models_tts_mode_always' },
 ]
 
-const ModelsTab: React.FC<ModelsTabProps> = ({ baseUrl }) => {
+const ModelsTab: React.FC<ModelsTabProps> = ({ baseUrl, addVendor, onAddVendorHandled }) => {
   const [data, setData] = useState<ModelsData | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string>('') // capability key currently saving
@@ -141,6 +146,8 @@ const ModelsTab: React.FC<ModelsTabProps> = ({ baseUrl }) => {
         flash={flash}
         requestedEditId={vendorEditId}
         onEditRequestHandled={clearVendorEdit}
+        requestedAdd={addVendor}
+        onAddRequestHandled={onAddVendorHandled}
       />
 
       {/* Chat — the fallback is a small button on this card's header rather
@@ -291,6 +298,8 @@ interface VendorSectionProps {
   flash: (key: string, msg: string) => void
   requestedEditId?: string | null
   onEditRequestHandled?: () => void
+  requestedAdd?: boolean
+  onAddRequestHandled?: () => void
 }
 
 const VendorSection: React.FC<VendorSectionProps> = ({
@@ -298,6 +307,8 @@ const VendorSection: React.FC<VendorSectionProps> = ({
   onChanged,
   requestedEditId,
   onEditRequestHandled,
+  requestedAdd,
+  onAddRequestHandled,
 }) => {
   // Edit an existing built-in vendor.
   const [editing, setEditing] = useState<ModelProvider | null>(null)
@@ -318,6 +329,12 @@ const VendorSection: React.FC<VendorSectionProps> = ({
     if (match) setEditing(match)
     onEditRequestHandled?.()
   }, [requestedEditId, data.providers, onEditRequestHandled])
+
+  useEffect(() => {
+    if (!requestedAdd) return
+    setAdding(true)
+    onAddRequestHandled?.()
+  }, [requestedAdd, onAddRequestHandled])
 
   return (
     <Card icon={<Database size={16} />} title={t('models_vendors')} subtitle={t('models_vendors_sub')}>
@@ -464,9 +481,18 @@ const VendorModal: React.FC<{
   // custom providers (named or empty placeholder): custom vendors are added via
   // the single "custom vendor" option below, so an empty custom placeholder must
   // not show up here as a second, duplicate custom entry.
-  const builtins = useMemo(() => data.providers.filter((p) => !p.is_custom), [data.providers])
-  // Codex signs in with an account rather than a key, so the add flow never opens on it.
+  // The CowAgent model service leads the list, as in the first-run guide.
+  const builtins = useMemo(
+    () =>
+      data.providers
+        .filter((p) => !p.is_custom)
+        .sort((a, b) => Number(b.id === COWAGENT_PROVIDER_ID) - Number(a.id === COWAGENT_PROVIDER_ID)),
+    [data.providers]
+  )
+  // Opens on the CowAgent model service while it is not set up; Codex signs in
+  // with an account rather than a key, so the add flow never opens on it.
   const firstUnconfigured =
+    builtins.find((p) => !p.configured && p.id === COWAGENT_PROVIDER_ID) ||
     builtins.find((p) => !p.configured && p.id !== CODEX_PROVIDER_ID) ||
     builtins.find((p) => !p.configured) ||
     builtins[0]
@@ -479,6 +505,8 @@ const VendorModal: React.FC<{
   const [keyVisible, setKeyVisible] = useState(false)
   const [apiBase, setApiBase] = useState('')
   const [saving, setSaving] = useState(false)
+  // CowAgent not set up yet: the browser sign-in comes first, the key fields behind a link.
+  const [manualKey, setManualKey] = useState(false)
   // Catalog draft for the effective provider. Prefilled from its EFFECTIVE list
   // (presets − removals + overrides) so the user edits the full list; reloaded
   // whenever the effective provider changes.
@@ -497,6 +525,7 @@ const VendorModal: React.FC<{
     setApiBase(initialApiBase(init))
     setKeyDirty(false)
     setKeyVisible(false)
+    setManualKey(false)
     loadCatalogRows(init)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider, addMode, open])
@@ -524,12 +553,21 @@ const VendorModal: React.FC<{
     setApiKey(p?.api_key_masked || '')
     setApiBase(initialApiBase(p))
     setKeyDirty(false)
+    setManualKey(false)
     loadCatalogRows(p)
   }
 
   const hasBase = !!effective?.api_base_field
   const basePresets = hasBase ? orderedBasePresets(effective?.api_base_presets) : []
   const keysUrl = activeBasePreset(basePresets, apiBase)?.keys_url
+  const cowagentSignIn = effective?.id === COWAGENT_PROVIDER_ID && !effective.configured
+  const showFields = !cowagentSignIn || manualKey
+  // Signing in saves the key; it also becomes the chat model when none is set up.
+  const signInForChat = !isChatConfigured(data)
+  const onSignedIn = async () => {
+    await onSaved()
+    onClose()
+  }
 
   const save = async () => {
     if (!effective) return
@@ -596,69 +634,96 @@ const VendorModal: React.FC<{
           <Btn variant="ghost" onClick={onClose}>
             {t('config_cancel')}
           </Btn>
-          <Btn variant="primary" onClick={save} disabled={saving || !effective}>
-            {saving ? <Loader2 size={14} className="animate-spin" /> : t('config_save')}
-          </Btn>
+          {showFields && (
+            <Btn variant="primary" onClick={save} disabled={saving || !effective}>
+              {saving ? <Loader2 size={14} className="animate-spin" /> : t('config_save')}
+            </Btn>
+          )}
         </>
       }
     >
       {picker}
-      <Field
-        label="API Key"
-        labelAction={
-          effective?.id === 'linkai' ? <ManageLinkAIKeyLink /> : keysUrl ? <ManageKeyLink href={keysUrl} /> : undefined
-        }
-      >
-        <div className="relative">
-          <TextInput
-            type={keyVisible ? 'text' : 'password'}
-            className="pr-10 font-mono"
-            value={apiKey}
-            placeholder="sk-..."
-            onFocus={() => {
-              if (!keyDirty && MASK_RE.test(apiKey)) setApiKey('')
-            }}
-            onBlur={() => {
-              if (!keyDirty) setApiKey(effective?.api_key_masked || '')
-            }}
-            onChange={(e) => {
-              setApiKey(e.target.value)
-              setKeyDirty(true)
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => setKeyVisible((v) => !v)}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-tertiary hover:text-content-secondary cursor-pointer p-1"
-          >
-            {keyVisible ? <EyeOff size={14} /> : <EyeIcon size={14} />}
-          </button>
+      {!showFields && (
+        <div className="space-y-3">
+          <CowAgentSignInCard meta={effective} useForChat={signInForChat} onDone={onSignedIn} />
+          <p className="text-center text-xs">
+            <button
+              onClick={() => setManualKey(true)}
+              className="text-content-tertiary hover:text-accent cursor-pointer transition-colors"
+            >
+              {t('onboarding_signin_manual')}
+            </button>
+          </p>
         </div>
-      </Field>
-      {hasBase && (
-        <Field
-          label="API Base"
-          labelAction={<BasePresetChips presets={basePresets} value={apiBase} onPick={setApiBase} />}
-        >
-          <TextInput
-            className="font-mono"
-            value={apiBase}
-            onChange={(e) => setApiBase(e.target.value)}
-            placeholder={effective?.api_base_placeholder || 'https://...'}
-          />
-        </Field>
       )}
-      {effective && (
-        <ModelCatalogEditor
-          key={effective.id}
-          provider={effective}
-          rows={catalogRows}
-          onRowsChange={setCatalogRows}
-          isCustom={false}
-          providerId={effective.id}
-          apiBase={apiBase}
-          apiKey={apiKey}
-        />
+      {showFields && (
+        <>
+          <Field
+            label="API Key"
+            labelAction={
+              effective?.id === 'linkai' ? <ManageLinkAIKeyLink /> : keysUrl ? <ManageKeyLink href={keysUrl} /> : undefined
+            }
+          >
+            <div className="relative">
+              <TextInput
+                type={keyVisible ? 'text' : 'password'}
+                className="pr-10 font-mono"
+                value={apiKey}
+                placeholder="sk-..."
+                onFocus={() => {
+                  if (!keyDirty && MASK_RE.test(apiKey)) setApiKey('')
+                }}
+                onBlur={() => {
+                  if (!keyDirty) setApiKey(effective?.api_key_masked || '')
+                }}
+                onChange={(e) => {
+                  setApiKey(e.target.value)
+                  setKeyDirty(true)
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setKeyVisible((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-tertiary hover:text-content-secondary cursor-pointer p-1"
+              >
+                {keyVisible ? <EyeOff size={14} /> : <EyeIcon size={14} />}
+              </button>
+            </div>
+          </Field>
+          {hasBase && (
+            <Field
+              label="API Base"
+              labelAction={<BasePresetChips presets={basePresets} value={apiBase} onPick={setApiBase} />}
+            >
+              <TextInput
+                className="font-mono"
+                value={apiBase}
+                onChange={(e) => setApiBase(e.target.value)}
+                placeholder={effective?.api_base_placeholder || 'https://...'}
+              />
+            </Field>
+          )}
+          {cowagentSignIn && (
+            <p className="text-center text-xs text-content-tertiary">
+              {t('cowagent_login_title')}{' '}
+              <button onClick={() => setManualKey(false)} className="text-accent hover:underline cursor-pointer">
+                {t('cowagent_login_entry')}
+              </button>
+            </p>
+          )}
+          {effective && (
+            <ModelCatalogEditor
+              key={effective.id}
+              provider={effective}
+              rows={catalogRows}
+              onRowsChange={setCatalogRows}
+              isCustom={false}
+              providerId={effective.id}
+              apiBase={apiBase}
+              apiKey={apiKey}
+            />
+          )}
+        </>
       )}
     </Modal>
   )

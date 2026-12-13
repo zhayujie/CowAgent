@@ -20,7 +20,7 @@ import WorkspacePanel from './components/WorkspacePanel'
 import Lightbox from './components/Lightbox'
 import ConfirmDialog from './components/ConfirmDialog'
 import { initUpdateListener } from './store/updateStore'
-import { useOnboardingStore } from './store/onboardingStore'
+import { isChatConfigured, useOnboardingStore } from './store/onboardingStore'
 import OnboardingWizard from './components/OnboardingWizard'
 import AddInstanceDialog from './components/instances/AddInstanceDialog'
 import AssetsHistoryDialog from './components/assets/AssetsHistoryDialog'
@@ -206,21 +206,10 @@ const App: React.FC = () => {
       .getModels()
       .then((data) => {
         if (cancelled) return
-        const chat = data.capabilities?.chat
-        // "Configured" needs a chat provider+model AND that provider's API key
-        // set. A default config can ship a model name with no key, which
-        // shouldn't count as ready — otherwise we'd skip onboarding for users
-        // who still need to enter a key.
-        const providerId = chat?.current_provider
-        const provider = data.providers?.find((p) => p.id === providerId)
-        const keyReady = !!provider && (provider.configured || (provider.is_custom && !!provider.custom_name))
-        const configured = !!providerId && !!chat?.current_model && keyReady
-        maybeOpenOnboarding(configured)
+        maybeOpenOnboarding(isChatConfigured(data))
       })
-      .catch(() => {
-        // If models can't be loaded, fall back to the flag-only decision.
-        if (!cancelled) maybeOpenOnboarding(false)
-      })
+      // Unknown state: a working setup must never be covered by the guide.
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -338,7 +327,9 @@ const App: React.FC = () => {
 
   const isChat = location.pathname === '/'
   const isArtifacts = location.pathname === '/artifacts'
-  const showSessions = isChat && !sessionsCollapsed && !showProductGate
+  // The first-run guide takes the chat page's place; the nav rail stays usable.
+  const showOnboarding = onboardingOpen && isChat && !showProductGate
+  const showSessions = isChat && !sessionsCollapsed && !showProductGate && !showOnboarding
   const titlebarButton = (active: boolean) =>
     `titlebar-no-drag inline-flex items-center justify-center w-7 h-7 rounded-btn cursor-pointer transition-colors ${
       active ? 'text-accent bg-accent-soft' : 'text-content-tertiary hover:text-content hover:bg-surface-2'
@@ -350,7 +341,6 @@ const App: React.FC = () => {
 
   return (
     <div className="flex h-screen overflow-hidden bg-base text-content">
-      {onboardingOpen && <OnboardingWizard onDone={handleLangChange} />}
       <Lightbox />
       <ConfirmDialog />
       <AddInstanceDialog />
@@ -364,7 +354,7 @@ const App: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 h-screen">
         {/* Top titlebar strip — drag region + Windows controls */}
         <header className="h-[44px] flex items-center gap-1 px-2 flex-shrink-0 titlebar-drag bg-base border-b border-default">
-          {isChat && sessionsCollapsed && (
+          {isChat && sessionsCollapsed && !showOnboarding && (
             <button
               onClick={toggleSessions}
               title={t('session_history')}
@@ -383,12 +373,12 @@ const App: React.FC = () => {
             </div>
           )}
           {!showProductGate && <InboxButton buttonClass={titlebarButton} />}
-          {(isChat || isArtifacts) && !showProductGate && (
+          {(isChat || isArtifacts) && !showProductGate && !showOnboarding && (
             <button onClick={toggleArtifacts} title={t('menu_artifacts')} className={titlebarButton(isArtifacts)}>
               <Layers size={16} />
             </button>
           )}
-          {isChat && !showProductGate && (
+          {isChat && !showProductGate && !showOnboarding && (
             <button onClick={toggleWorkspace} title={t('ws_toggle')} className={titlebarButton(workspaceOpen)}>
               <FolderTree size={16} />
             </button>
@@ -406,6 +396,8 @@ const App: React.FC = () => {
           <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {showProductGate && ProductGate ? (
             <ProductGate onAuthenticated={() => setProductAuthed(true)} />
+          ) : showOnboarding ? (
+            <OnboardingWizard onDone={handleLangChange} />
           ) : (
           <Routes>
             <Route path="/" element={<ChatPage baseUrl={baseUrl} />} />
@@ -429,7 +421,7 @@ const App: React.FC = () => {
           </Routes>
           )}
           </div>
-          {(isChat || (isTaskDetail && taskPreview)) && !showProductGate && <WorkspacePanel />}
+          {(isChat || (isTaskDetail && taskPreview)) && !showProductGate && !showOnboarding && <WorkspacePanel />}
         </div>
       </div>
     </div>

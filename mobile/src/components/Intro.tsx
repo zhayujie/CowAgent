@@ -1,6 +1,7 @@
 import {faCalendar, faClock, faFolderOpen} from '@fortawesome/free-regular-svg-icons';
 import {
   faBook,
+  faKey,
   faLocationDot,
   faMagnifyingGlassChart,
   faMicrochip,
@@ -8,7 +9,7 @@ import {
   faTerminal,
 } from '@fortawesome/free-solid-svg-icons';
 import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
-import React from 'react';
+import React, {useEffect, useState} from 'react';
 import {Pressable, ScrollView, Text, useWindowDimensions, View} from 'react-native';
 import {tr, trf, type MessageKey} from '../i18n';
 import {LOCAL_SERVER_ID} from '../kernel/localKernel';
@@ -20,6 +21,8 @@ import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {greeting} from '../utils/format';
 import {AgentAvatar} from './AgentAvatar';
+import {CowAgentServiceSheet} from './CowAgentServiceSheet';
+import {useCowAgentSignIn} from './CowAgentSignIn';
 import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 
@@ -54,13 +57,16 @@ export function Intro({
   isDefault,
   onPick,
   onSetupModel,
+  onModelReady,
 }: {
   agent?: AgentProfile;
   isDefault: boolean;
   /** Puts the text in the composer for the user to send or edit. */
   onPick: (text: string) => void;
-  /** Set while chat has no usable model; shows the card leading to model setup. */
+  /** Set while chat has no usable model; shows the model setup card, this leading to the models screen. */
   onSetupModel?: () => void;
+  /** Account sign-in from the card finished and chat has a model. */
+  onModelReady?: () => void;
 }) {
   const t = useTheme();
   const styles = useStyles();
@@ -106,37 +112,74 @@ export function Intro({
         <Text style={styles.title}>{trf('chat_intro_title', {greeting: greeting()})}</Text>
         <Text style={styles.lead}>{custom || tr('chat_intro_lead')}</Text>
 
-        {onSetupModel && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={onSetupModel}
-            style={({pressed}) => [styles.setup, pressed && styles.pressed]}>
-            <View style={styles.setupIcon}>
-              <Icon icon={faMicrochip} size={15} color={t.onAccent} />
-            </View>
-            <View style={styles.setupText}>
-              <Text style={styles.setupTitle}>{tr('connect_setup_model_title')}</Text>
-              <Text style={styles.setupDesc}>{tr('connect_setup_model_desc')}</Text>
-            </View>
-            <View style={styles.setupAction}>
-              <Text style={styles.setupActionText}>{tr('connect_setup_model_action')}</Text>
-            </View>
-          </Pressable>
-        )}
+        {onSetupModel && <ModelSetup onOwnKey={onSetupModel} onSignedIn={onModelReady} />}
       </ScrollView>
 
-      <View>
-        {grid ? (
-          <View style={[styles.cards, styles.grid]}>{cards}</View>
-        ) : (
-          <HorizontalScroll
-            keyboardShouldPersistTaps="handled"
-            style={styles.cardsScroll}
-            contentContainerStyle={styles.cards}>
-            {cards}
-          </HorizontalScroll>
-        )}
+      {/* Nothing can be sent before a model is set up. */}
+      {!onSetupModel && (
+        <View>
+          {grid ? (
+            <View style={[styles.cards, styles.grid]}>{cards}</View>
+          ) : (
+            <HorizontalScroll
+              keyboardShouldPersistTaps="handled"
+              style={styles.cardsScroll}
+              contentContainerStyle={styles.cards}>
+              {cards}
+            </HorizontalScroll>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** No model yet: go enter a key, or open the CowAgent model service from the link below. */
+function ModelSetup({onOwnKey, onSignedIn}: {onOwnKey: () => void; onSignedIn?: () => void}) {
+  const t = useTheme();
+  const styles = useStyles();
+  const [serviceOpen, setServiceOpen] = useState(false);
+  const login = useCowAgentSignIn(() => {
+    setServiceOpen(false);
+    onSignedIn?.();
+  });
+  const {state, busy} = login;
+  // A sign-in still waiting from earlier comes back in its sheet.
+  useEffect(() => {
+    if (state.phase === 'waiting') {
+      setServiceOpen(true);
+    }
+  }, [state.phase]);
+  const closeService = () => {
+    if (busy) {
+      login.cancel();
+    }
+    setServiceOpen(false);
+  };
+  return (
+    <View style={styles.setup}>
+      <View style={styles.setupHead}>
+        <View style={styles.setupIcon}>
+          <Icon icon={faMicrochip} size={15} color={t.onAccent} />
+        </View>
+        <View style={styles.setupText}>
+          <Text style={styles.setupTitle}>{tr('connect_setup_model_title')}</Text>
+          <Text style={styles.setupDesc}>{tr('connect_setup_model_desc')}</Text>
+        </View>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onOwnKey}
+        style={({pressed}) => [styles.primary, pressed && styles.pressed]}>
+        <Icon icon={faKey} size={13} color={t.onAccent} />
+        <Text style={styles.primaryText}>{tr('connect_setup_own_key')}</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setServiceOpen(true)} style={styles.service}>
+        <Text style={styles.serviceText}>
+          {tr('connect_signin_title')} <Text style={styles.link}>{tr('connect_signin_entry')}</Text>
+        </Text>
+      </Pressable>
+      <CowAgentServiceSheet visible={serviceOpen} login={login} onClose={closeService} />
     </View>
   );
 }
@@ -156,18 +199,30 @@ const useStyles = makeStyles(t => ({
   },
   lead: {fontSize: 14, lineHeight: 22, color: t.t3, textAlign: 'center', marginTop: 8, maxWidth: 300},
   setup: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 12,
     alignSelf: 'stretch',
     marginTop: 28,
     padding: 14,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: t.accentLine,
-    backgroundColor: t.accentSoft,
+    borderColor: t.line1,
+    backgroundColor: t.bg1,
   },
+  setupHead: {flexDirection: 'row', alignItems: 'center', gap: 12},
   pressed: {opacity: 0.6},
+  primary: {
+    height: 44,
+    flexDirection: 'row',
+    gap: 8,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.green,
+  },
+  primaryText: {fontSize: 15, fontWeight: '600', color: t.onAccent},
+  service: {alignSelf: 'center'},
+  serviceText: {fontSize: 13, color: t.t3, textAlign: 'center'},
+  link: {color: t.accent},
   setupIcon: {
     width: 36,
     height: 36,
@@ -179,8 +234,6 @@ const useStyles = makeStyles(t => ({
   setupText: {flex: 1},
   setupTitle: {fontSize: 15, fontWeight: '600', color: t.t1},
   setupDesc: {fontSize: 12, lineHeight: 18, color: t.t2, marginTop: 3},
-  setupAction: {paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: t.green},
-  setupActionText: {fontSize: 13, fontWeight: '600', color: t.onAccent},
   cardsScroll: {flexGrow: 0},
   cards: {gap: CARD_GAP, paddingHorizontal: CARDS_PAD, paddingTop: 4, paddingBottom: 6},
   grid: {flexDirection: 'row', flexWrap: 'wrap'},

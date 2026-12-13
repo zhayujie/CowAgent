@@ -237,6 +237,7 @@ function navigateTo(viewId, tab) {
         loadTasksView();
     }
     else if (viewId === 'logs') startLogStream();
+    else if (viewId === 'chat') refreshModelSetup();
     else if (viewId === 'artifacts') loadArtifactsView();
     else if (viewId === 'custom') menuShowPage(tab);
     else if (viewId === 'task') showTaskPage(parseInt(tab, 10));
