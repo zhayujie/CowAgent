@@ -1974,11 +1974,23 @@ class AgentStreamExecutor:
         # Pull in any MCP tools that finished loading since this turn started.
         # Cheap dict reconciliation (microseconds) — lets the agent pick up
         # newly available MCP tools mid-conversation without a session restart.
+        # A hand edit to mcp.json is applied first, so a server disabled there
+        # is gone from this call rather than the next message.
         try:
             from agent.tools import ToolManager
-            ToolManager().sync_mcp_into_agent(self)
+            tm = ToolManager()
         except Exception as e:
             logger.debug(f"[Agent] MCP sync skipped: {e}")
+            tm = None
+        if tm is not None:
+            try:
+                tm.refresh_mcp_if_changed()
+            except Exception as e:
+                logger.debug(f"[Agent] MCP refresh skipped: {e}")
+            try:
+                tm.sync_mcp_into_agent(self)
+            except Exception as e:
+                logger.debug(f"[Agent] MCP sync skipped: {e}")
         from agent import plugin
         plugin.sync_tools_into_agent(self)
 
