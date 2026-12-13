@@ -213,15 +213,8 @@ export function TaskEditScreen({navigation, route}: Props) {
   const instance = instances?.find(i => i.instance_id === instanceId);
   const recipient = scoped.find(r => r.receiver === receiver);
 
-  useEffect(() => {
-    if (!instanceId || isWebTask || consoleOnly) {
-      return;
-    }
-    if (!scoped.some(r => r.receiver === receiver)) {
-      setReceiver(scoped[0]?.receiver ?? '');
-    }
-  }, [instanceId, scoped, receiver, isWebTask, consoleOnly]);
-
+  // Loading the directory must not replace a saved recipient. Only an explicit
+  // instance change should select the first contact on that instance.
   const pickInstance = (id: string) => {
     setSheet(null);
     setError(null);
