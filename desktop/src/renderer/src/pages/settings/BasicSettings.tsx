@@ -11,6 +11,7 @@ import { Card, Field, Dropdown, Toggle, TextInput, SaveRow, MASK_RE } from './pr
 import { PERMISSION_META, PERMISSION_MODE_ORDER, asPermissionMode } from '../../lib/permission'
 import { passwordStrength, type PasswordStrength } from '../../lib/passwordStrength'
 import { CONFIG_FIELD_MAX_STEPS, CONFIG_FIELD_MAX_TOKENS, FOCUS_FIELD_KEY } from '../../lib/configFocus'
+import { COWAGENT_PROVIDER_ID } from '../../components/CowAgentSignIn'
 
 const PW_STRENGTH_COLOR: Record<PasswordStrength, string> = {
   short: 'text-danger',
@@ -24,6 +25,12 @@ const hideProviderSelect = product.models?.hideProviderSelect === true
 const showManagedApiKey = product.models?.showManagedApiKey === true
 const ModelFieldLink = product.models?.ModelFieldLink
 const ApiKeyFieldLink = product.models?.ApiKeyFieldLink
+
+// A key on record, or a custom provider (which always carries one).
+const hasKey = (data: ConfigData, id: string): boolean => {
+  const f = (data.providers?.[id] as ProviderMeta | undefined)?.api_key_field
+  return f ? !!data.api_keys?.[f] : id.startsWith('custom:')
+}
 
 // Numeric settings are kept as raw text while editing so an emptied field stays
 // empty instead of snapping back to a digit the user then cannot delete. Only
@@ -40,6 +47,8 @@ interface BasicSettingsProps {
   baseUrl: string
   onLangChange?: () => void
   onOpenModels?: () => void
+  // Opens the models tab with the add-vendor dialog.
+  onAddVendor?: () => void
   // Scroll to and focus the password field once the page has loaded.
   focusPassword?: boolean
   onPasswordFocused?: () => void
@@ -51,6 +60,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   baseUrl,
   onLangChange,
   onOpenModels,
+  onAddVendor,
   focusPassword,
   onPasswordFocused,
 }) => {
@@ -139,6 +149,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   // Remembers the custom model typed per provider so switching vendors and
   // back doesn't lose it. Keyed by provider id.
   const customModelByProvider = useRef<Record<string, string>>({})
+  // Providers that sign in instead of taking a key, keyed by id: whether they are signed in.
+  const [signedIn, setSignedIn] = useState<Record<string, boolean>>({})
 
   // managed API key (shown only when the standalone models tab is hidden)
   const [apiKey, setApiKey] = useState('')
@@ -206,7 +218,16 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const loadConfig = async () => {
     try {
       setLoading(true)
+      const models = apiClient.getModels().catch(() => null)
       const data = await apiClient.getConfig()
+      const state = await models
+      setSignedIn(
+        Object.fromEntries(
+          (state?.providers || [])
+            .filter((p) => !p.is_custom && data.providers?.[p.id] && !(data.providers[p.id] as ProviderMeta).api_key_field)
+            .map((p) => [p.id, !!p.configured])
+        )
+      )
       setConfig(data)
       setModel(data.model || '')
       setMaxTokens(String(data.agent_max_context_tokens ?? 200000))
@@ -224,7 +245,15 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
       setPwDirty(false)
 
       const ids = data.providers ? Object.keys(data.providers) : []
-      const current = showManagedApiKey ? 'linkai' : data.use_linkai ? 'linkai' : data.bot_type || ids[0] || ''
+      // With nothing saved yet, start on a provider that has a key, CowAgent first.
+      const firstKeyed = [...ids]
+        .sort((a, b) => Number(b === COWAGENT_PROVIDER_ID) - Number(a === COWAGENT_PROVIDER_ID))
+        .find((id) => hasKey(data, id))
+      const current = showManagedApiKey
+        ? 'linkai'
+        : data.use_linkai
+          ? 'linkai'
+          : data.bot_type || firstKeyed || ids[0] || ''
       setProvider(current)
       const meta = data.providers?.[current] as ProviderMeta | undefined
       // Managed key: show the masked value for the current provider's key field.
@@ -239,6 +268,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
       } else if (data.model && presets.length && !presets.includes(data.model)) {
         setShowCustom(true)
         setCustomModel(data.model)
+      } else if (!data.model && presets.length) {
+        setModel(presets[0])
       }
     } catch (err) {
       console.error('Failed to load config:', err)
@@ -467,7 +498,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const isConfigured = (id: string): boolean => {
     const meta = providerMeta(id)
     const f = meta?.api_key_field
-    if (!f) return true
+    if (!f) return isCustomProviderId(id) || !!signedIn[id]
     return !!config?.api_keys?.[f]
   }
 
@@ -477,6 +508,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const providerIds = config?.providers ? Object.keys(config.providers) : []
   const providerOptions = providerIds
     .filter((id) => isConfigured(id) || id === provider)
+    .sort((a, b) => Number(b === COWAGENT_PROVIDER_ID) - Number(a === COWAGENT_PROVIDER_ID))
     .map((id) => ({
       value: id,
       label: localizedLabel(providerMeta(id)?.label) || id,
@@ -496,6 +528,15 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   // Effort only shapes a thinking pass, so the field follows the toggle.
   const showReasoningEffort = thinking && !!reasoning?.supported && reasoningOptions.length > 0
   const currentUnconfigured = !!provider && !isConfigured(provider)
+  // Nothing to pick from yet: offer setup instead of an empty selector.
+  const modelEmpty =
+    !!onAddVendor &&
+    !CustomModelPicker &&
+    !hideProviderSelect &&
+    !showManagedApiKey &&
+    !config?.use_linkai &&
+    (!config?.bot_type || (providerIds.includes(config.bot_type) && !['codex', 'custom'].includes(config.bot_type))) &&
+    !providerIds.some((id) => !!config && hasKey(config, id))
   const modelOptions = [
     ...(currentMeta?.models || []).map((m) => ({ value: m, label: m })),
     { value: '__custom__', label: t('config_custom_option') },
@@ -505,7 +546,18 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
     <div className="grid gap-5">
       {/* Model — provider/model selection only; credentials live in Models tab */}
       <Card icon={<Cpu size={16} />} title={t('config_model')}>
-        <div className="space-y-4">
+        {modelEmpty && (
+          <div className="py-4 text-center">
+            <p className="text-sm text-content-secondary">{t('config_model_empty_title')}</p>
+            <button
+              onClick={onAddVendor}
+              className="mt-4 px-4 py-2 rounded-btn bg-accent hover:bg-accent-hover text-white text-sm font-medium cursor-pointer transition-colors"
+            >
+              {t('config_goto_models')}
+            </button>
+          </div>
+        )}
+        <div className={`space-y-4 ${modelEmpty ? 'hidden' : ''}`}>
           {!hideProviderSelect && (
             <Field label={t('config_provider')}>
               <Dropdown value={provider} options={providerOptions} onChange={handleProviderChange} />

@@ -54,7 +54,14 @@
                                             <i class="fas fa-arrow-right text-[10px]"></i>
                                         </a>
                                     </div>
-                                    <div class="space-y-5">
+                                    <!-- Nothing set up yet: one step to a working chat model. -->
+                                    <div id="cfg-model-empty" class="hidden py-4 text-center">
+                                        <p class="text-sm text-slate-500 dark:text-slate-400" data-i18n="config_model_empty_title">还没有配置对话模型</p>
+                                        <button type="button" onclick="openCfgVendor('')"
+                                                class="mt-4 px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium cursor-pointer transition-colors"
+                                                data-i18n="config_goto_models">前往配置</button>
+                                    </div>
+                                    <div id="cfg-model-fields" class="space-y-5">
                                         <!-- Provider -->
                                         <div>
                                             <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="config_provider">模型厂商</label>
@@ -100,39 +107,13 @@
                                                 <div class="cfg-dropdown-menu"></div>
                                             </div>
                                         </div>
-                                        <!-- API Key -->
-                                        <div id="cfg-api-key-wrap">
-                                            <div class="flex items-center justify-between gap-2 mb-1.5">
-                                                <label class="block text-sm font-medium text-slate-600 dark:text-slate-400">API Key</label>
-                                                <a id="cfg-manage-key" href="https://link-ai.tech/console/models?apikey=1"
-                                                   target="_blank" rel="noopener noreferrer"
-                                                   class="hidden inline-flex items-center gap-1 text-xs text-primary-500 hover:underline">
-                                                    <span data-i18n="models_manage_api_key">管理 API Key</span>
-                                                    <i class="fas fa-arrow-up-right-from-square text-[10px]"></i>
-                                                </a>
-                                            </div>
-                                            <div class="relative">
-                                                <input id="cfg-api-key" type="text" autocomplete="off" data-1p-ignore data-lpignore="true"
-                                                       class="w-full px-3 py-2 pr-10 rounded-lg border border-slate-200 dark:border-slate-600
-                                                              bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
-                                                              focus:outline-none focus:border-primary-500 font-mono transition-colors cfg-key-masked"
-                                                       placeholder="sk-...">
-                                                <button type="button" id="cfg-api-key-toggle"
-                                                        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600
-                                                               dark:hover:text-slate-300 cursor-pointer transition-colors p-1"
-                                                        onclick="toggleApiKeyVisibility()">
-                                                    <i class="fas fa-eye text-xs"></i>
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <!-- API Base -->
-                                        <div id="cfg-api-base-wrap" class="hidden">
-                                            <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">API Base</label>
-                                            <input id="cfg-api-base" type="text"
-                                                   class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
-                                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
-                                                          focus:outline-none focus:border-primary-500 font-mono transition-colors"
-                                                   placeholder="https://...">
+                                        <!-- Credentials live on the providers tab; an unconfigured pick links there. -->
+                                        <div id="cfg-provider-hint" class="hidden flex items-center justify-between gap-2 rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3 py-2.5">
+                                            <span class="text-xs text-red-600 dark:text-red-400" data-i18n="config_provider_unconfigured_hint">该厂商尚未配置 API Key，请先前往配置</span>
+                                            <button type="button" onclick="openCfgVendor(cfgProviderValue)"
+                                                    class="flex-shrink-0 inline-flex items-center gap-1 text-xs font-medium text-red-600 dark:text-red-400 hover:underline cursor-pointer">
+                                                <span data-i18n="config_goto_models">前往配置</span><i class="fas fa-arrow-right text-[10px]"></i>
+                                            </button>
                                         </div>
                                         <!-- Save Model Button -->
                                         <div class="flex items-center justify-end gap-3 pt-1">

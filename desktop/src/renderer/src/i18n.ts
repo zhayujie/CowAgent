@@ -845,6 +845,7 @@ const translations: Record<string, Record<string, string>> = {
     config_goto_models: '前往配置',
     config_provider_unconfigured: '未配置',
     config_provider_unconfigured_hint: '该厂商尚未配置 API Key，请先前往配置',
+    config_model_empty_title: '还没有配置对话模型',
     config_cancel: '取消',
     // settings tabs
     settings_tab_basic: '基础配置',
@@ -2320,6 +2321,7 @@ const translations: Record<string, Record<string, string>> = {
     config_goto_models: 'Configure',
     config_provider_unconfigured: 'Not configured',
     config_provider_unconfigured_hint: 'This provider has no API key yet — configure it first',
+    config_model_empty_title: 'No chat model yet',
     config_cancel: 'Cancel',
     // settings tabs
     settings_tab_basic: 'Basic',
