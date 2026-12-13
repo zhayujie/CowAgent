@@ -258,12 +258,13 @@ class TestSelectToolsForInjection(unittest.TestCase):
             result = self._call(fake)
         self.assertEqual(len(result), len(fake.tools))
 
-    def test_below_threshold_returns_all_tools(self):
-        """Maintainer scenario 1: below threshold → behavior unchanged."""
-        fake = self._make_self(mcp_count=5)  # <= threshold 20
-        with patch("config.conf", return_value=self._conf()):
-            result = self._call(fake)
-        self.assertEqual(len(result), len(fake.tools))
+    def test_at_or_below_threshold_returns_all_tools(self):
+        for mcp_count in (5, 20):
+            with self.subTest(mcp_count=mcp_count):
+                fake = self._make_self(mcp_count=mcp_count)
+                with patch("config.conf", return_value=self._conf()):
+                    result = self._call(fake)
+                self.assertEqual(result, list(fake.tools.values()))
 
     def test_degrade_no_provider_returns_all_tools(self):
         """Maintainer scenario 2: no embedding provider → full injection.
@@ -314,6 +315,73 @@ class TestSelectToolsForInjection(unittest.TestCase):
         self.assertEqual(retrieval_events[0]["data"]["selected_tools"], ["mcp_0"])
         self.assertEqual(retrieval_events[1]["data"]["selected_tools"], ["mcp_0", "mcp_1"])
         self.assertEqual(retrieval_events[0]["data"]["candidate_count"], 25)
+
+    def test_ranks_only_tools_available_to_the_current_agent(self):
+        fake = self._make_self(mcp_count=2, builtins=("read",))
+        fake_tm = _FakeToolManager(
+            tool_vectors={
+                "mcp_other_agent": [1.0, 0.0],
+                "mcp_0": [1.0, 1.0],
+                "mcp_1": [0.0, 1.0],
+            },
+            query_vectors=[[1.0, 0.0]],
+        )
+        cfg = self._conf(mcp_tool_retrieval_threshold=1, mcp_tool_retrieval_top_k=1)
+        with patch("config.conf", return_value=cfg), \
+             patch("agent.tools.ToolManager", return_value=fake_tm):
+            result = self._call(fake)
+
+        self.assertEqual([tool.name for tool in result], ["read", "mcp_0"])
+        event, = fake.events
+        self.assertEqual(event["type"], "tool_retrieval")
+        self.assertEqual(event["data"]["candidate_count"], 2)
+        self.assertEqual(event["data"]["selected_mcp_tools"], 1)
+        self.assertEqual(event["data"]["selected_tools"], ["mcp_0"])
+        self.assertEqual([tool["name"] for tool in event["data"]["ranked_tools"]], ["mcp_0"])
+
+    def test_no_compatible_available_vectors_falls_back_to_current_tools(self):
+        cfg = self._conf(mcp_tool_retrieval_threshold=1, mcp_tool_retrieval_top_k=1)
+        for current_vectors in ({}, {"mcp_0": [1.0], "mcp_1": [2.0]}):
+            with self.subTest(current_vectors=current_vectors):
+                fake = self._make_self(mcp_count=2, builtins=("read",))
+                fake_tm = _FakeToolManager(
+                    tool_vectors={"mcp_other_agent": [1.0, 0.0], **current_vectors},
+                    query_vectors=[[1.0, 0.0]],
+                )
+                with patch("config.conf", return_value=cfg), \
+                     patch("agent.tools.ToolManager", return_value=fake_tm):
+                    result = self._call(fake)
+
+                self.assertEqual(result, list(fake.tools.values()))
+                self.assertEqual(fake.events, [])
+
+    def test_temporarily_unavailable_tool_is_omitted_until_it_returns(self):
+        fake = self._make_self(mcp_count=3, builtins=())
+        fake_tm = _FakeToolManager(
+            tool_vectors={
+                "mcp_0": [1.0, 0.0],
+                "mcp_1": [0.0, 1.0],
+                "mcp_2": [-1.0, -1.0],
+            },
+            query_vectors=[[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]],
+        )
+        cfg = self._conf(mcp_tool_retrieval_threshold=1, mcp_tool_retrieval_top_k=1)
+        with patch("config.conf", return_value=cfg), \
+             patch("agent.tools.ToolManager", return_value=fake_tm):
+            first = self._call(fake)
+            temporarily_unavailable = fake.tools.pop("mcp_0")
+            second = self._call(fake)
+            fake.tools["mcp_0"] = temporarily_unavailable
+            third = self._call(fake)
+
+        self.assertEqual({tool.name for tool in first}, {"mcp_0"})
+        self.assertEqual({tool.name for tool in second}, {"mcp_1"})
+        self.assertEqual({tool.name for tool in third}, {"mcp_0", "mcp_1"})
+        self.assertEqual(
+            [event["data"]["selected_tools"] for event in fake.events],
+            [["mcp_0"], ["mcp_1"], ["mcp_0", "mcp_1"]],
+        )
+        self.assertEqual([event["data"]["candidate_count"] for event in fake.events], [3, 2, 3])
 
 
 if __name__ == "__main__":
