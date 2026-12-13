@@ -491,29 +491,21 @@ class CowCliPlugin(Plugin):
                 "📅 No scheduled tasks in this chat.",
             )
 
+        from agent.tools.scheduler.summary import next_run_text, schedule_text
+
         lines = [_t("📅 当前会话的定时任务", "📅 Scheduled tasks in this chat"), ""]
         for index, task in enumerate(tasks[:20], 1):
             enabled = task.get("enabled", True)
-            status = "✅" if enabled else "⏸️"
-            schedule = task.get("schedule") or {}
-            schedule_type = schedule.get("type")
-            if schedule_type == "cron":
-                schedule_text = "cron {}".format(schedule.get("expression") or "?")
-            elif schedule_type == "interval":
-                schedule_text = "every {}s".format(schedule.get("seconds") or "?")
-            elif schedule_type == "once":
-                schedule_text = "once at {}".format(schedule.get("run_at") or "?")
-            else:
-                schedule_text = str(schedule_type or "unknown")
-
-            next_run = str(task.get("next_run_at") or "-").replace("T", " ")
-            lines.extend(
-                [
-                    "{}. {} {}".format(index, status, task.get("name") or "Unnamed task"),
-                    "   ID: {}".format(task.get("id") or "-"),
-                    "   {} · Next: {}".format(schedule_text, next_run),
-                ]
-            )
+            # One line per task: chat clients that render Markdown run an
+            # indented continuation line into the one above.
+            lines.append("{}. {} {} · {} · {} · ID {}".format(
+                index,
+                "✅" if enabled else "⏸️",
+                task.get("name") or _t("未命名任务", "Unnamed task"),
+                schedule_text(task.get("schedule")),
+                _t("下次 {}", "next {}").format(next_run_text(task)) if enabled else _t("已暂停", "paused"),
+                task.get("id") or "-",
+            ))
 
         hidden = len(tasks) - 20
         if hidden > 0:
