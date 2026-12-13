@@ -61,7 +61,8 @@ class SchedulerTool(BaseTool):
     name: str = "scheduler"
     description: str = (
         "创建、查询和管理定时任务（提醒、周期性任务等）。\n\n"
-        "⚠️ 重要：仅当需要「定时/提醒/每天/每周/X分钟后/X点」等延迟或周期执行时才使用此工具。"
+        "用于安排需要延后或周期执行的事项。除用户明确要求的提醒和周期任务外，"
+        "对于当前无法完成、需要稍后重试或持续跟进的事项，也可主动创建。\n\n"
         "使用方法：\n"
         "- 创建：action='create', name='任务名', message/ai_task='内容', schedule_type='once/interval/cron', schedule_value='...'\n"
         "- 查询：action='list' / action='get', task_id='任务ID'\n"
