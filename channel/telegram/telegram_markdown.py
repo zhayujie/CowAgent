@@ -16,7 +16,7 @@ TEXT_LIMIT = 4096
 CAPTION_LIMIT = 1024
 
 _FENCE_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
-_TABLE_RE = re.compile(r"(?:^[ \t]*\|.*\|[ \t]*\n?)+", re.M)
+_TABLE_RE = re.compile(r"^[ \t]*\|.*\|[ \t]*(?:\n[ \t]*\|.*\|[ \t]*)*", re.M)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _DIVIDER_CELL_RE = re.compile(r"^:?-{2,}:?$")
 
