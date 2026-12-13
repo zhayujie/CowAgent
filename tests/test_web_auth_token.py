@@ -70,6 +70,7 @@ def test_a_new_secret_signs_sessions_out(core, tmp_path):
     assert core._verify_auth_token(token) is False
 
 
+@pytest.mark.skipif(os.name == "nt", reason="file modes are not POSIX permissions on Windows")
 def test_secret_file_is_private(core, tmp_path):
     core._create_auth_token()
     mode = stat.S_IMODE(os.stat(tmp_path / "auth_secret").st_mode)
