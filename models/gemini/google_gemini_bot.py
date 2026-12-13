@@ -113,6 +113,13 @@ def _request_timeout(model_name: str):
     return 60
 
 
+def _close_response(response) -> None:
+    """Release an HTTP response's underlying connection if it supports close()."""
+    close = getattr(response, "close", None)
+    if callable(close):
+        close()
+
+
 # OpenAI对话模型API (可用)
 class GoogleGeminiBot(Bot):
 
@@ -659,13 +666,17 @@ class GoogleGeminiBot(Bot):
             
             # Check HTTP status for stream mode (for non-stream, it's checked in handler)
             if stream and response.status_code != 200:
-                error_text = response.text
-                logger.error(f"[Gemini] API error ({response.status_code}): {error_text}")
+                status_code = response.status_code
+                try:
+                    error_text = response.text
+                finally:
+                    _close_response(response)
+                logger.error(f"[Gemini] API error ({status_code}): {error_text}")
                 def error_generator():
                     yield {
                         "error": True,
                         "message": f"Gemini API error: {error_text}",
-                        "status_code": response.status_code
+                        "status_code": status_code
                     }
                 return error_generator()
             
@@ -1032,6 +1043,8 @@ class GoogleGeminiBot(Bot):
                 "message": error_msg,
                 "status_code": 500
             }
+        finally:
+            _close_response(response)
     
     def _convert_tools_to_gemini_format(self, openai_tools):
         """Convert OpenAI tool format to Gemini function declarations"""
