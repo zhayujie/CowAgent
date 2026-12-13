@@ -93,3 +93,17 @@ def test_scheduled_video_is_sent_as_a_video(channel):
     [(key, param)] = _messages(channel)
     assert key == "sampleVideo"
     assert (param["videoMediaId"], param["duration"]) == ("@media", "4")
+
+
+def test_scheduled_single_chat_image_uses_the_contact_staff_id(channel, monkeypatch):
+    from agent.guest import store
+
+    contact = {"source": "dingtalk", "kind": "user", "user_id": "contact-staff"}
+    monkeypatch.setattr(store, "contact_by_receiver", lambda instance, receiver: contact)
+    context = _context(False)
+    del context["dingtalk_sender_staff_id"]
+
+    channel.send(Reply(ReplyType.IMAGE_URL, "file:///tmp/chart.png"), context)
+
+    assert _messages(channel) == [("sampleImageMsg", {"photoURL": "@media"})]
+    assert channel.sent[-1][1]["userIds"] == ["contact-staff"]

@@ -911,7 +911,7 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
         target = SimpleNamespace(
             robot_code=robot_code,
             conversation_id=context["receiver"],
-            sender_staff_id=context.get("dingtalk_sender_staff_id"),
+            sender_staff_id=None if is_group else self._scheduled_staff_id(context["receiver"], context),
         )
         if not is_group and not target.sender_staff_id:
             logger.error("[DingTalk] Cannot send single chat scheduled media: sender_staff_id missing")
