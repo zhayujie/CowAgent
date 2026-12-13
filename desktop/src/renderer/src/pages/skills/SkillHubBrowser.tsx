@@ -30,6 +30,7 @@ const SkillHubBrowser: React.FC<SkillHubBrowserProps> = ({ installed, onInstalle
     const req = ++reqRef.current
     setLoading(true)
     setLoadError(false)
+    if (nextPage === 1) setItems([])
     apiClient
       .listSkillHub(q, nextPage, lang)
       .then((data) => {
@@ -102,7 +103,10 @@ const SkillHubBrowser: React.FC<SkillHubBrowserProps> = ({ installed, onInstalle
         />
       </div>
       {status ? (
-        <p className="py-8 text-center text-sm text-content-tertiary">{status}</p>
+        <p className="py-8 flex items-center justify-center gap-2 text-sm text-content-tertiary">
+          {loading && !items.length && <Loader2 size={14} className="animate-spin" />}
+          {status}
+        </p>
       ) : (
         <div className="mt-3 rounded-card border border-default bg-surface divide-y divide-subtle overflow-hidden">
           {items.map((item) => {

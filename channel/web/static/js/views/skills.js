@@ -1177,15 +1177,15 @@ async function loadSkillHub(reset) {
 function renderSkillHub() {
     const hub = skillAdd.hub;
     const list = document.getElementById('skill-hub-list');
-    const status = document.getElementById('skill-hub-status');
+    const status = document.getElementById('skill-hub-note');
     if (!list || !status) return;
     let note = '';
     if (!hub.items.length) {
-        if (hub.loading) note = t('skill_hub_loading');
-        else if (hub.error) note = t('skill_hub_error');
-        else note = t('skill_hub_empty');
+        if (hub.loading) note = `<i class="fas fa-spinner fa-spin mr-1.5"></i>${escapeHtml(t('skill_hub_loading'))}`;
+        else if (hub.error) note = escapeHtml(t('skill_hub_error'));
+        else note = escapeHtml(t('skill_hub_empty'));
     }
-    status.textContent = note;
+    status.innerHTML = note;
     status.classList.toggle('hidden', !note);
     list.classList.toggle('hidden', !hub.items.length);
     const rows = hub.items.map(sk => {
