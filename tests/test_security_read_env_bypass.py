@@ -7,6 +7,8 @@ also its process-environment aliases (/proc/<pid>/environ) and symlinks that
 resolve to it, WITHOUT re-broadening the scope narrowed by #2863.
 """
 import os
+
+import pytest
 import sys
 import tempfile
 import unittest
@@ -56,6 +58,7 @@ class TestReadCredentialBypass(unittest.TestCase):
 
     # ---- the vulnerability: environ aliases are blocked ------------------
 
+    @pytest.mark.skipif(os.name == "nt", reason="procfs is Linux-only")
     def test_proc_self_environ_blocked(self):
         """/proc/self/environ must be blocked (the #2913 bypass)."""
         self.assertTrue(self.read._is_credential_path("/proc/self/environ"))

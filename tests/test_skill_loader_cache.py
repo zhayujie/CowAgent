@@ -6,6 +6,8 @@ skill files are served from a parse cache, which must never serve a stale skill.
 import builtins
 import json
 import os
+
+import pytest
 import shutil
 import sys
 import tempfile
@@ -83,6 +85,10 @@ class TestSkillLoaderCache(unittest.TestCase):
         manager.refresh_skills(use_cache=True)
         self.assertEqual(manager.skills["alpha"].skill.description, "FIRST")
 
+    @pytest.mark.skipif(
+        os.name == "nt",
+        reason="Windows ctime is the creation time, so an edit that restores mtime and size looks unchanged",
+    )
     def test_edit_that_keeps_mtime_and_size_is_picked_up(self):
         manager = self._manager()
         path = self.custom / "alpha" / "SKILL.md"
