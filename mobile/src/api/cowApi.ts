@@ -775,7 +775,7 @@ export async function createScheduledTask(draft: TaskDraft) {
   return http.request<{task?: ScheduledTask}>('/api/scheduler/create', {body: draft});
 }
 
-export async function updateScheduledTask(task: ScheduledTask, draft: TaskDraft) {
+export async function updateScheduledTask(task: ScheduledTask, draft: Omit<TaskDraft, 'schedule'> & {schedule?: TaskSchedule}) {
   return http.request<{task?: ScheduledTask}>('/api/scheduler/update', {
     body: {task_id: task.id, agent_id: task.agent_id || '', ...draft},
   });

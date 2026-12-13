@@ -1,5 +1,40 @@
 import {tr, trf, type MessageKey} from '../i18n';
-import {pad} from './format';
+import type {TaskSchedule} from '../protocol/resources';
+import {pad, toDate} from './format';
+
+export function formatOnce(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const hasOffset = (value: string) => /(?:Z|[+-]\d\d:?\d\d)$/i.test(value);
+
+/** The picker uses device time for instants and leaves server wall times alone. */
+export function onceInputValue(value: string): string {
+  const instant = hasOffset(value) ? toDate(value) : null;
+  return instant ? formatOnce(instant) : value.slice(0, 16).replace(' ', 'T');
+}
+
+/** Sending a schedule replaces it and recalculates next_run_at, even on a rename. */
+export function scheduleUpdate(original: TaskSchedule, edited: TaskSchedule): TaskSchedule | undefined {
+  if (original.type !== edited.type) {
+    return edited;
+  }
+  if (edited.type === 'interval') {
+    return edited.seconds === original.seconds ? undefined : edited;
+  }
+  const zone = original.timezone ? {timezone: original.timezone} : {};
+  if (edited.type === 'cron') {
+    return edited.expression === original.expression?.trim() ? undefined : {...edited, ...zone};
+  }
+  if (edited.type === 'once' && original.run_at && edited.run_at) {
+    if (edited.run_at === onceInputValue(original.run_at)) {
+      return undefined;
+    }
+    const instant = hasOffset(original.run_at) ? toDate(edited.run_at) : null;
+    return {...edited, ...zone, run_at: instant ? instant.toISOString() : edited.run_at};
+  }
+  return edited;
+}
 
 const dayName = (d: number) => trf('task_rule_weekday', {d: tr(`task_weekday_${d % 7}` as MessageKey)});
 
