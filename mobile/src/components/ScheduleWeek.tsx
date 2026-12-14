@@ -154,20 +154,7 @@ export function ScheduleWeek() {
   });
 
   return (
-    <ScrollView
-      contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 24}]}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={async () => {
-            setRefreshing(true);
-            await load();
-            setRefreshing(false);
-          }}
-          tintColor={t.t3}
-          colors={[t.green]}
-        />
-      }>
+    <View style={styles.root}>
       <View style={styles.weekCard}>
         <View style={styles.nav}>
           <Pressable
@@ -233,26 +220,41 @@ export function ScheduleWeek() {
         </View>
       </View>
 
-      {!data && !error ? (
-        <ActivityIndicator style={styles.loading} color={t.t3} />
-      ) : error && !data ? (
-        <EmptyState title={tr('board_load_failed')} hint={error} />
-      ) : !dayItems.length && !daySummaries.length ? (
-        <EmptyState icon={faCalendarDay} title={tr('cal_empty_day')} />
-      ) : (
-        <View style={styles.list}>
-          {daySummaries.map(s => (
-            <SummaryRow key={`${s.schedule_id}:${s.day}`} summary={s} />
-          ))}
-          {dayItems.map((item, i) => (
-            <ItemRow key={`${item.schedule_id}:${item.at}:${i}`} item={item} onPress={() => open(item)} />
-          ))}
-        </View>
-      )}
+      <ScrollView
+        contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 24}]}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await load();
+              setRefreshing(false);
+            }}
+            tintColor={t.t3}
+            colors={[t.green]}
+          />
+        }>
+        {!data && !error ? (
+          <ActivityIndicator style={styles.loading} color={t.t3} />
+        ) : error && !data ? (
+          <EmptyState title={tr('board_load_failed')} hint={error} />
+        ) : !dayItems.length && !daySummaries.length ? (
+          <EmptyState icon={faCalendarDay} title={tr('cal_empty_day')} />
+        ) : (
+          <View style={styles.list}>
+            {daySummaries.map(s => (
+              <SummaryRow key={`${s.schedule_id}:${s.day}`} summary={s} />
+            ))}
+            {dayItems.map((item, i) => (
+              <ItemRow key={`${item.schedule_id}:${item.at}:${i}`} item={item} onPress={() => open(item)} />
+            ))}
+          </View>
+        )}
+      </ScrollView>
       <Sheet visible={picking} onClose={() => setPicking(false)}>
         <MonthPicker selected={days[day]} onPick={jump} />
       </Sheet>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -398,7 +400,8 @@ const useStyles = makeStyles(t => ({
   flex: {flex: 1, minWidth: 0},
   pressed: {opacity: 0.6},
   link: {fontSize: 13, color: t.accent},
-  body: {flexGrow: 1, paddingTop: 4},
+  root: {flex: 1, paddingTop: 4},
+  body: {flexGrow: 1},
   weekCard: {
     marginHorizontal: 14,
     marginBottom: 12,

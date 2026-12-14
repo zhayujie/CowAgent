@@ -127,7 +127,6 @@ const zh = {
   approval_state_expired: '已失效',
   approval_note_placeholder: '补充意见（可选），会随你的选择一起交给 Agent',
   approval_note_short: '补充意见（可选）',
-  approval_suggest: '建议：{choice}',
   approval_page_title: '审批',
   approval_open_task: '查看任务',
   approval_gone: '这条审批已经处理了',
@@ -144,10 +143,10 @@ const zh = {
   inbox_open_board: '打开看板',
   inbox_empty: '都处理完了',
   inbox_approvals: '待审批',
-  inbox_results: '新结果',
+  inbox_results: '任务结果',
   inbox_mark_all_read: '全部已读',
   inbox_from_task: '任务 #{id}',
-  inbox_results_empty: '没有新结果',
+  inbox_results_empty: '没有任务结果',
   inbox_load_more: '加载更多',
 
   // Notifications
@@ -310,7 +309,6 @@ const en: Record<keyof typeof zh, string> = {
   approval_state_expired: 'Expired',
   approval_note_placeholder: 'Add a note (optional), sent to the Agent with your choice',
   approval_note_short: 'Add a note (optional)',
-  approval_suggest: 'Suggested: {choice}',
   approval_page_title: 'Approval',
   approval_open_task: 'Open task',
   approval_gone: 'This approval is already settled',
@@ -327,10 +325,10 @@ const en: Record<keyof typeof zh, string> = {
   inbox_open_board: 'Open board',
   inbox_empty: 'All caught up',
   inbox_approvals: 'Awaiting approval',
-  inbox_results: 'New results',
+  inbox_results: 'Task results',
   inbox_mark_all_read: 'Mark all read',
   inbox_from_task: 'Task #{id}',
-  inbox_results_empty: 'No new results',
+  inbox_results_empty: 'No task results',
   inbox_load_more: 'Load more',
 
   // Notifications

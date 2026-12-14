@@ -168,19 +168,16 @@ export function ApprovalCard({approval, page, onDecided}: {approval: TaskApprova
 }
 
 /**
- * The note box and the answers to an approval. `compact` keeps it to a line each, for
- * a list: reject beside approve, which takes the recommended option when there are some;
- * `allOptions` gives back every answer, as on the approval's own page, one per line.
+ * The note box and the answers to an approval. `compact` fits it in a list: a one-line
+ * note, then reject beside approve, or every option the Agent offers one per line.
  */
 export function ApprovalReply({
   approval,
   compact,
-  allOptions,
   onDecided,
 }: {
   approval: TaskApproval;
   compact?: boolean;
-  allOptions?: boolean;
   onDecided?: () => void;
 }) {
   const t = useTheme();
@@ -188,6 +185,7 @@ export function ApprovalReply({
   const decide = useTaskInboxStore(s => s.decide);
   const navigation = useNavigation<StackNavigationProp<RootStackParamList>>();
   const conflict = approval.kind === 'asset_conflict';
+  const stacked = compact && !!approval.options?.length;
   const [busy, setBusy] = useState<Busy>(null);
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState('');
@@ -218,8 +216,8 @@ export function ApprovalReply({
       label={tr('approval_reject')}
       busy={busy === 'reject'}
       disabled={busy !== null}
-      fill={compact && !allOptions}
-      block={allOptions}
+      fill={compact && !stacked}
+      block={stacked}
       onPress={reject}
     />
   );
@@ -250,7 +248,7 @@ export function ApprovalReply({
           />
         </View>
       )}
-      {compact && !allOptions ? (
+      {compact && !stacked ? (
         <View style={styles.approvalActionsCompact}>
           {rejectButton}
           <SmallButton
@@ -263,7 +261,7 @@ export function ApprovalReply({
           />
         </View>
       ) : (
-        <View style={allOptions ? styles.approvalActionsStacked : styles.approvalActions}>
+        <View style={stacked ? styles.approvalActionsStacked : styles.approvalActions}>
           {answers.map(({label, choice}, i) => (
             <SmallButton
               key={label}
@@ -272,7 +270,7 @@ export function ApprovalReply({
               icon={i === 0 ? faCheck : undefined}
               busy={busy === (choice ?? -1)}
               disabled={busy !== null}
-              block={allOptions}
+              block={stacked}
               onPress={() => answer('approve', note, choice).catch(() => undefined)}
             />
           ))}
