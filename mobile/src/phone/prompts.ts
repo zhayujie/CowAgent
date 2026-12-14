@@ -5,7 +5,7 @@ import {readJSON, writeJSON} from '../storage/kv';
 export type Choice = 'once' | 'always' | 'deny';
 
 export type PhonePrompt =
-  | {kind: 'confirm'; id: string; action: string; target: string; everyTime?: boolean; settle: (c: Choice) => void}
+  | {kind: 'confirm'; id: string; action: string; target: string; settle: (c: Choice) => void}
   // Something only the system settings can change, offered with the way there.
   | {kind: 'blocked'; id: string; permission: AppPermission}
   | {kind: 'location_off'; id: string};
@@ -34,22 +34,35 @@ export function loadTrusted(): Promise<void> {
 
 export const isTrusted = (scope: string) => usePhonePrompts.getState().trusted.includes(scope);
 
-export function setTrusted(scope: string, on: boolean): void {
-  const rest = usePhonePrompts.getState().trusted.filter(t => t !== scope);
-  const trusted = on ? [...rest, scope] : rest;
+function saveTrusted(trusted: string[]): void {
   usePhonePrompts.setState({trusted});
   writeJSON(TRUSTED_KEY, trusted).catch(() => undefined);
 }
 
+export function setTrusted(scope: string, on: boolean): void {
+  const rest = usePhonePrompts.getState().trusted.filter(t => t !== scope);
+  saveTrusted(on ? [...rest, scope] : rest);
+}
+
+const ofTool = (scope: string, tool: string) => scope === tool || scope.startsWith(`${tool}:`);
+
+/** Whether anything ``tool`` does is always allowed. */
+export const trustsTool = (trusted: string[], tool: string) => trusted.some(s => ofTool(s, tool));
+
+/** Back to being asked for everything ``tool`` does. */
+export function untrustTool(tool: string): void {
+  saveTrusted(usePhonePrompts.getState().trusted.filter(s => !ofTool(s, tool)));
+}
+
 const remove = (id: string) => usePhonePrompts.setState(s => ({prompts: s.prompts.filter(p => p.id !== id)}));
 
-export function askConfirm(id: string, action: string, target: string, everyTime = false): Promise<Choice> {
+export function askConfirm(id: string, action: string, target: string): Promise<Choice> {
   return new Promise(resolve => {
     const settle = (c: Choice) => {
       remove(id);
       resolve(c);
     };
-    usePhonePrompts.setState(s => ({prompts: [...s.prompts, {kind: 'confirm', id, action, target, everyTime, settle}]}));
+    usePhonePrompts.setState(s => ({prompts: [...s.prompts, {kind: 'confirm', id, action, target, settle}]}));
   });
 }
 

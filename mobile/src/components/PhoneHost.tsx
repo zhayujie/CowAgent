@@ -107,11 +107,9 @@ export function PhoneHost() {
               <ActionButton label={tr('phone_deny')} onPress={() => shown.settle('deny')} style={styles.flex} />
               <ActionButton label={tr('phone_allow')} tone="primary" onPress={() => shown.settle('once')} style={styles.flex} />
             </View>
-            {!shown.everyTime && (
-              <Pressable accessibilityRole="button" onPress={() => shown.settle('always')} style={styles.always} hitSlop={8}>
-                <Text style={styles.alwaysText}>{tr('phone_always')}</Text>
-              </Pressable>
-            )}
+            <Pressable accessibilityRole="button" onPress={() => shown.settle('always')} style={styles.always} hitSlop={8}>
+              <Text style={styles.alwaysText}>{tr('phone_always')}</Text>
+            </Pressable>
           </View>
         ) : settings ? (
           <View style={styles.body}>

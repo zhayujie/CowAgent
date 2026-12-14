@@ -37,6 +37,7 @@ import {
   Toggle,
   type Choice,
 } from '../components/settings';
+import {PhoneToolTrust} from '../components/PhoneTrust';
 import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {McpIcon, SkillIcon, ToolIcon} from '../components/SkillIcon';
 import {SkillInstallSheet} from '../components/SkillInstallSheet';
@@ -458,6 +459,7 @@ export function SkillsScreen({navigation}: Props) {
                                 {trf('phone_platforms', {platforms: tool.platforms.map(platformName).join(' · ')})}
                               </Text>
                             )}
+                            {phone && <PhoneToolTrust tool={tool.name} />}
                           </View>
                         </Pressable>
                       );

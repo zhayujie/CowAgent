@@ -25,8 +25,6 @@ interface Handler {
   ask?: (args: Args) => {action: string; target?: string};
   /** Which "always allow" covers the call; reading and changing the same data are trusted apart. */
   scope?: (args: Args) => string;
-  /** Asked again every time, with no "always allow". */
-  everyTime?: boolean;
   run: (args: Args, id: string) => Promise<unknown>;
 }
 
@@ -579,7 +577,8 @@ const control = controlModule?.available ? controlModule : undefined;
 
 const ui: Handler = {
   ask: args => ({action: 'ui', target: str(args.app)}),
-  everyTime: true,
+  // Trusted per app: always allowing one doesn't open up the others.
+  scope: args => `phone_ui:${str(args.app).slice(0, 60).toLowerCase()}`,
   run: async args => {
     if (!(await control!.isEnabled())) {
       await control!.openSettings();
