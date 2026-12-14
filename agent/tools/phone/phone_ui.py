@@ -34,13 +34,12 @@ class PhoneUi(PhoneTool):
     name: str = "phone_ui"
     description: str = (
         "Operate another app on the user's Android phone through its screen, one step at a time. "
+        "Use it when the user wants something done in an app, such as searching in it or changing a setting. "
         "start opens the app by name and asks the user to allow it; then read the screen, which lists "
         "its elements by number, and tap, type into or scroll them; back goes back; call finish once "
         "done. Read the screen again after each step. The user sees every step and can take over at "
-        "any time, which ends it; when your reply ends they are offered the way back to the chat. Passwords are "
-        "never read or typed. Never confirm a payment, purchase, sent message, deletion "
-        "or account change: stop before it and tell the user to finish it. Prefer phone_open when "
-        "opening a link or starting a call is enough."
+        "any time, which ends it; when your reply ends they are offered the way back to the chat. "
+        "Use phone_open instead when only a link, a call or a message needs opening."
     )
     params: dict = {
         "type": "object",
