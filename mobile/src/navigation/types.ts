@@ -13,6 +13,7 @@ export type RootStackParamList = {
   /** `path` is a file inside the skill's directory; omitted, its SKILL.md. */
   SkillFile: {name: string; path?: string; title: string; edit?: boolean};
   SkillCreate: undefined;
+  SkillMarket: undefined;
   Memory: undefined;
   Knowledge: undefined;
   /** `agentId` is the request-ready id: undefined for the default Agent. */

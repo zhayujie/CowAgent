@@ -48,6 +48,7 @@ import {RuntimeScreen} from '../screens/RuntimeScreen';
 import {SessionsScreen} from '../screens/SessionsScreen';
 import {SettingsScreen} from '../screens/SettingsScreen';
 import {SkillCreateScreen} from '../screens/SkillCreateScreen';
+import {SkillMarketScreen} from '../screens/SkillMarketScreen';
 import {SkillDetailScreen} from '../screens/SkillDetailScreen';
 import {SkillFileScreen} from '../screens/SkillFileScreen';
 import {SkillsScreen} from '../screens/SkillsScreen';
@@ -167,6 +168,7 @@ export function RootNavigator() {
                 <Stack.Screen name="SkillDetail" component={SkillDetailScreen} />
                 <Stack.Screen name="SkillFile" component={SkillFileScreen} />
                 <Stack.Screen name="SkillCreate" component={SkillCreateScreen} />
+                <Stack.Screen name="SkillMarket" component={SkillMarketScreen} />
                 <Stack.Screen name="Memory" component={MemoryScreen} />
                 <Stack.Screen name="MemoryDoc" component={MemoryDocScreen} />
                 <Stack.Screen name="WorkspaceFile" component={WorkspaceFileScreen} />

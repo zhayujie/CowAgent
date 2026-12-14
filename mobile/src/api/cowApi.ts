@@ -65,6 +65,7 @@ import type {
   SkillContent,
   SkillFile,
   SkillMarketSource,
+  HubSkill,
   SkillPreview,
   TaskAction,
   TaskApproval,
@@ -784,6 +785,25 @@ export async function uploadSkill(files: PickedFile[], agentId?: string) {
     form.append('paths', f.name);
   });
   return http.upload<SkillPreview>(`/api/skills/upload?${query({agent_id: agentId})}`, form);
+}
+
+/** One page of the Skill Hub catalog, or the hits for `q`. */
+export async function getHubSkills(q: string, page: number, lang: string) {
+  return http.request<{skills: HubSkill[]; has_more?: boolean}>('/api/skills', {
+    body: {action: 'hub_list', q, page, lang},
+  });
+}
+
+export async function installHubSkill(skill: HubSkill, agentId?: string) {
+  return http.request<{installed: string[]}>('/api/skills', {
+    body: {
+      action: 'install',
+      name: skill.name,
+      meta: {display_name: skill.display_name, display_description: skill.description, version: skill.version},
+      agent_id: agentId,
+    },
+    timeoutMs: 120_000,
+  });
 }
 
 export async function confirmSkillInstall(token: string, names: string[], agentId?: string) {
