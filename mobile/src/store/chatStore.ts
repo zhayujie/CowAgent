@@ -115,6 +115,8 @@ export interface ChatMessage {
   botSeq?: number;
   /** A reply read aloud: the server-relative URL of its audio. */
   audioUrl?: string;
+  /** The server may still be making speech for this reply: its stream stays open after the answer. */
+  voicing?: boolean;
 }
 
 interface ActiveRequest {
@@ -519,6 +521,10 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 const turnEpoch = new Map<string, number>();
 /** Requests the user stopped, never picked up again from history while the server winds them down. */
 const stoppedRequests = new Set<string>();
+/** How long a reply's stream must stay open after its answer before it shows speech on the way. */
+const VOICING_DELAY_MS = 400;
+/** The longest a reply shows speech on the way, past any server's speech timeout. */
+const VOICING_MAX_MS = 120_000;
 
 export const useChatStore = create<ChatState>((set, get) => {
   const patch = (
@@ -796,7 +802,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       case 'voice_attach':
         if (event.url) {
           const url = event.url;
-          patch(sessionId, messageId, m => ({...m, audioUrl: url}));
+          patch(sessionId, messageId, m => ({...m, audioUrl: url, voicing: false}));
         }
         break;
       case 'cancelled':
@@ -888,6 +894,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     // The bubble holding the whole answer, and the speech the server made for it.
     let answered: string | null = null;
     let audioUrl: string | undefined;
+    let voicingTimer: ReturnType<typeof setTimeout> | null = null;
+    let voicingShown = false;
     ctl.unsubscribe = subscribeChat(
       requestId,
       {
@@ -904,19 +912,44 @@ export const useChatStore = create<ChatState>((set, get) => {
           // minute for the audio. Free the composer now, as the web console does.
           if (event.type === 'done') {
             if (!errored && !cancelled && !ctl.stopped) {
-              answered = turn.current;
+              const messageId = turn.current;
+              answered = messageId;
+              // With no speech coming, `stream_end` follows `done` at once; only a
+              // stream still open after a moment is waiting for audio.
+              voicingTimer = setTimeout(() => {
+                voicingTimer = null;
+                if (audioUrl) {
+                  return;
+                }
+                voicingShown = true;
+                patch(turn.sessionId, messageId, m => ({...m, voicing: true}));
+                // A stream that never ends must not leave the button spinning and unusable.
+                voicingTimer = setTimeout(() => {
+                  voicingTimer = null;
+                  patch(turn.sessionId, messageId, m => ({...m, voicing: false}));
+                }, VOICING_MAX_MS);
+              }, VOICING_DELAY_MS);
             }
             ctl.finish(errored ? 'failed' : cancelled ? 'stopped' : 'done');
           }
         },
         onEnd: end => {
+          if (voicingTimer) {
+            clearTimeout(voicingTimer);
+            voicingTimer = null;
+          }
           // After `done` only the audio tail was left; the next message may
           // already be streaming, which a history reload would wipe.
           if (ctl.settled) {
-            if (answered && audioUrl && end.kind === 'complete' && !ctl.stopped) {
+            if (answered) {
               const messageId = answered;
-              const url = audioUrl;
-              replyVoiced.forEach(fn => fn(turn.sessionId, messageId, url));
+              if (voicingShown) {
+                patch(turn.sessionId, messageId, m => ({...m, voicing: false}));
+              }
+              if (audioUrl && end.kind === 'complete' && !ctl.stopped) {
+                const url = audioUrl;
+                replyVoiced.forEach(fn => fn(turn.sessionId, messageId, url));
+              }
             }
             return;
           }

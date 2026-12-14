@@ -55,6 +55,64 @@ it('keeps the server speech that follows the answer and reports it once the stre
   expect(voiced).toHaveBeenCalledWith('s1', reply().id, '/uploads/v.mp3');
 });
 
+it('shows speech on the way while the stream stays open after the answer', async () => {
+  jest.useFakeTimers();
+  try {
+    await useChatStore.getState().send('s1', 'hi');
+    handlers.onEvent({type: 'done', content: 'hello'} as never);
+    expect(reply().voicing).toBeFalsy();
+
+    jest.advanceTimersByTime(500);
+    expect(reply().voicing).toBe(true);
+
+    handlers.onEvent({type: 'voice_attach', url: '/uploads/v.mp3'} as never);
+    expect(reply().voicing).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('shows nothing on the way when the stream ends right after the answer', async () => {
+  jest.useFakeTimers();
+  try {
+    await useChatStore.getState().send('s1', 'hi');
+    handlers.onEvent({type: 'done', content: 'hello'} as never);
+    handlers.onEnd({kind: 'complete'});
+    jest.advanceTimersByTime(500);
+    expect(reply().voicing).toBeFalsy();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('stops showing speech on the way when the server ends without audio', async () => {
+  jest.useFakeTimers();
+  try {
+    await useChatStore.getState().send('s1', 'hi');
+    handlers.onEvent({type: 'done', content: 'hello'} as never);
+    jest.advanceTimersByTime(500);
+    handlers.onEnd({kind: 'complete'});
+    expect(reply().voicing).toBe(false);
+    expect(reply().audioUrl).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('gives up showing speech on the way when the stream never ends', async () => {
+  jest.useFakeTimers();
+  try {
+    await useChatStore.getState().send('s1', 'hi');
+    handlers.onEvent({type: 'done', content: 'hello'} as never);
+    jest.advanceTimersByTime(500);
+    expect(reply().voicing).toBe(true);
+    jest.advanceTimersByTime(120_000);
+    expect(reply().voicing).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('stays quiet for a reply the server made no speech for', async () => {
   await useChatStore.getState().send('s1', 'hi');
   handlers.onEvent({type: 'done', content: 'hello'} as never);

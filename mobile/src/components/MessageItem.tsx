@@ -147,18 +147,26 @@ function CopyButton({text}: {text: string}) {
   return <ActionButton icon={faCopy} label={tr('common_copy')} onPress={() => copyMessage(text)} />;
 }
 
-/** Reads the reply aloud; pressed again while its speech is made or played, it stops. */
+/**
+ * Reads the reply aloud; pressed again while its speech is made or played, it
+ * stops. While the server makes the speech itself the press waits for it.
+ */
 function SpeakButton({message, sessionId}: {message: ChatMessage; sessionId?: string}) {
   const t = useTheme();
   const loading = useSpeechStore(s => s.loadingId === message.id);
   const playing = useSpeechStore(s => s.playingId === message.id);
+  const voicing = !!message.voicing && !playing;
   return (
     <ActionButton
       icon={playing ? faStop : faVolumeHigh}
       color={playing ? t.accent : undefined}
-      label={tr(loading || playing ? 'chat_speak_stop' : 'chat_speak')}
-      onPress={() => useSpeechStore.getState().toggle(sessionId ?? null, message)}>
-      {loading ? <Spinning icon={faCircleNotch} size={11} color={t.t4} /> : undefined}
+      label={tr(voicing ? 'chat_speak_making' : loading || playing ? 'chat_speak_stop' : 'chat_speak')}
+      onPress={() => {
+        if (!voicing) {
+          useSpeechStore.getState().toggle(sessionId ?? null, message);
+        }
+      }}>
+      {loading || voicing ? <Spinning icon={faCircleNotch} size={11} color={t.t4} /> : undefined}
     </ActionButton>
   );
 }
