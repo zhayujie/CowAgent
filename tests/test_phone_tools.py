@@ -441,6 +441,22 @@ def test_ui_starts_through_the_app_then_steps_go_to_the_controller(phone, monkey
     assert control.calls == [("screen", {}), ("tap", {"element": 1}), ("scroll", {"direction": "up"})]
 
 
+def test_ui_start_with_control_off_lets_the_app_send_the_user_to_settings(phone, monkeypatch):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": False, "error": "control_off", "message": "control_off"})
+    started = _ui(monkeypatch, _Control(ready=False)).execute({"action": "start", "app": "Amap"})
+    assert seen and seen[0]["tool"] == "phone_ui"
+    assert started.status == "error" and "Accessibility" in started.result
+
+    _app(phone, lambda r: {"ok": False, "error": "declined"})
+    declined = _ui(monkeypatch, _Control(ready=False)).execute({"action": "start", "app": "Amap"})
+    assert declined.status == "error" and "declined" in declined.result
+
+    _app(phone, lambda r: {"ok": False, "error": "no_app", "message": "no_app"})
+    missing = _ui(monkeypatch, _Control()).execute({"action": "start", "app": "Nope"})
+    assert missing.status == "error" and "No app with that name" in missing.result
+
+
 def test_ui_reports_why_a_step_did_not_run(phone, monkeypatch):
     off = _ui(monkeypatch, _Control(ready=False)).execute({"action": "screen"})
     assert off.status == "error" and "Accessibility" in off.result

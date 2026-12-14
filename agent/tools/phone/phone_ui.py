@@ -64,16 +64,18 @@ class PhoneUi(PhoneTool):
         control = _control()
         if control is None:
             return ToolResult.fail("Error: This phone cannot do that.")
-        if not control.ready():
-            return ToolResult.fail(f"Error: {_ERRORS['control_off']}")
         if action == "start":
             app = str(args.get("app") or "").strip()
             if not app:
                 return ToolResult.fail("Error: start needs the app's name.")
-            result = self.run_on_phone({"app": app[:60]})
+            # Goes to the app even with control off: it asks the user, then opens the
+            # accessibility settings where control is turned on.
+            result = self.run_on_phone({"app": app[:60]}, errors=_ERRORS)
             if result.status == "error":
                 return result
             return ToolResult.success({**_as_dict(result.result), "next": "Read the screen."})
+        if not control.ready():
+            return ToolResult.fail(f"Error: {_ERRORS['control_off']}")
         step: Dict[str, Any] = {}
         if action in ("tap", "type"):
             try:

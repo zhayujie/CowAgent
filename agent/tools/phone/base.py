@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.phone.bridge import bridge
@@ -44,7 +44,8 @@ class PhoneTool(BaseTool):
             return False
         return getattr(getattr(self, "model", None), "channel_type", None) == "web"
 
-    def run_on_phone(self, args: Dict[str, Any]) -> ToolResult:
+    def run_on_phone(self, args: Dict[str, Any], errors: Optional[Dict[str, str]] = None) -> ToolResult:
+        """Have the app run the tool. ``errors`` words the tool's own refusal codes."""
         answer = bridge.call(
             self.name, args,
             timeout=self.timeout,
@@ -53,5 +54,6 @@ class PhoneTool(BaseTool):
         if answer.get("ok"):
             return ToolResult.success(answer.get("result"))
         code = str(answer.get("error") or "failed")
-        message = _ERRORS.get(code) or str(answer.get("message") or "The phone could not do this.")
+        message = ((errors or {}).get(code) or _ERRORS.get(code)
+                   or str(answer.get("message") or "The phone could not do this."))
         return ToolResult.fail(f"Error: {message}")
