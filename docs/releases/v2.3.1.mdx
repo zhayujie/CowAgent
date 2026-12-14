@@ -1,5 +1,5 @@
 ---
-title: v2.3.1 (Upcoming)
+title: v2.3.1
 description: "CowAgent 2.3.1: background tasks with approvals, data version history and cross-device sync, and external agents, plus improvements to tools, models and security"
 ---
 
@@ -119,7 +119,7 @@ Related docs: [Mobile App](https://docs.cowagent.ai/guide/mobile)
 
 ## 🤖 Model Capabilities
 
-- **New model**: `MiniMax-M4`, for chat and image understanding (Thanks @octo-patch #4213).
+- **New models**: `gpt-6.3-astra`, OpenAI's top flagship model, and `MiniMax-M4`, both for chat and image understanding (Thanks @octo-patch #4213).
 - **OpenAI speech**: speech synthesis moves to `gpt-realtime-2.1-mini` and speech recognition defaults to `gpt-transcribe`, falling back automatically on relay services that don't support them (Thanks @EslamOsama00 #4092, @pcbeingused33 #4317).
 - **Cache stats**: OpenAI, Gemini, Zhipu and Qwen report cached tokens (Thanks @chuenchen309 #4103, #4104, @pcbeingused33 #4099, #4183, @FFXFF1 #4182).
 - **Stability**: model errors show a readable reason (such as an exhausted balance); custom providers can leave the API key empty and turn off sampling parameters for models that only accept fixed values; an empty streamed reply switches to the fallback model; fixed the address and authentication of image requests for Azure and custom providers; and fixed compatibility issues with GPT-5, Claude, Gemini, DeepSeek, Kimi and several speech services (Thanks @wl199501 #4302, @joelp22-maker #4283, @pcbeingused33 #4197, #4214, #4235, #4263, #4272, #4280, #4304, #4318, #4350, @mac146 #4212, @chuenchen309 #4080, #4100, @AaronZ345 #4084, @c020627 #4086, #4091, #4107, #4111, #4128, #4151, #4230, @xqnode #4331, #4352, @Manoj7ar #4326).
@@ -155,4 +155,4 @@ Before upgrading, note:
 - Telegram bots newly connected from the console answer admins only by default. Change this under Integrations.
 - OpenAI's older speech models are being retired. If your config names models such as `tts-1` or `whisper-1`, switch to the new defaults or clear the setting.
 
-**Release date**: Coming soon | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)
+**Release date**: 2026.12.15 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)

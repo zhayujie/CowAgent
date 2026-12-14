@@ -1,5 +1,5 @@
 ---
-title: v2.3.1 (准备中)
+title: v2.3.1
 description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制与跨设备同步、外部 Agent 接入等能力，并完善工具、模型与安全性
 ---
 
@@ -122,7 +122,7 @@ description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制�
 
 ## 🤖 模型能力
 
-- **新模型**：新增 `MiniMax-M4`，支持对话与图像理解（Thanks @octo-patch #4213）。
+- **新模型**：新增 OpenAI 最强旗舰模型 `gpt-6.3-astra`，以及 `MiniMax-M4`，均支持对话与图像理解（Thanks @octo-patch #4213）。
 - **OpenAI 语音**：语音合成改用 `gpt-realtime-2.1-mini`，语音识别默认 `gpt-transcribe`，不支持的中转服务自动回退（Thanks @EslamOsama00 #4092、@pcbeingused33 #4317）。
 - **缓存统计**：OpenAI、Gemini、智谱、通义千问上报缓存命中 Token（Thanks @chuenchen309 #4103, #4104、@pcbeingused33 #4099, #4183、@FFXFF1 #4182）。
 - **稳定性**：模型报错时显示可读的原因（如余额不足），自定义厂商可不填 API Key，也可关闭采样参数以兼容只接受固定取值的模型，流式回复为空时自动切换兜底模型，修复 Azure 与自定义厂商识图请求的地址和鉴权问题，修复 GPT-5、Claude、Gemini、DeepSeek、Kimi 及多家语音服务的兼容问题（Thanks @wl199501 #4302、@joelp22-maker #4283、@pcbeingused33 #4197, #4214, #4235, #4263, #4272, #4280, #4304, #4318, #4350、@mac146 #4212、@chuenchen309 #4080, #4100、@AaronZ345 #4084、@c020627 #4086, #4091, #4107, #4111, #4128, #4151, #4230、@xqnode #4331, #4352、@Manoj7ar #4326）。
@@ -158,4 +158,4 @@ description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制�
 - 在控制台新接入的 Telegram 机器人默认仅管理员可用，可在「集成」中修改访问权限。
 - OpenAI 旧语音模型将陆续下线，已在配置中指定 `tts-1`、`whisper-1` 等模型的，建议改为新默认模型或清空配置。
 
-**发布日期**：准备中 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)
+**发布日期**：2026.12.15 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)
