@@ -10,7 +10,7 @@ import {
   installHubSkill,
   previewSkill,
 } from '../api/cowApi';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 import {Icon} from '../components/Icon';
 import {ActionButton, MONO} from '../components/settings';
 import {SkillInstallSheet} from '../components/SkillInstallSheet';
@@ -203,6 +203,7 @@ function ByName({source}: {source: Exclude<SkillMarketSource, 'hub'>}) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -251,6 +252,7 @@ function ByName({source}: {source: Exclude<SkillMarketSource, 'hub'>}) {
   return (
     <AvoidKeyboard style={styles.flex}>
       <ScrollView
+        {...reveal}
         contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 24}]}
         keyboardShouldPersistTaps="handled">
         <Text style={styles.label}>{github ? tr('skill_value_github') : tr('skill_value_clawhub')}</Text>

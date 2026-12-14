@@ -22,7 +22,7 @@ import {
   resolveModels,
   resolveVoices,
 } from '../utils/capabilities';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'Capability'>;
 
@@ -53,6 +53,7 @@ function initialDraft(data: ModelsState, pick: CapabilityPick, freeModel: boolea
 export function CapabilityScreen({navigation, route}: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const {key} = route.params;
   const meta = CAPABILITY_META[key];
   const [data, setData] = useState<ModelsState | null>(null);
@@ -232,7 +233,7 @@ export function CapabilityScreen({navigation, route}: Props) {
     <View style={styles.root}>
       <PageHeader title={meta.title} subtitle={meta.blurb} onBack={navigation.goBack} />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}} keyboardShouldPersistTaps="handled">
+        <ScrollView {...reveal} contentContainerStyle={{paddingBottom: insets.bottom + 32}} keyboardShouldPersistTaps="handled">
           {locked && <Notice style={styles.notice}>{pick.note || tr('settings_cap_locked')}</Notice>}
 
           {key === 'tts' && (

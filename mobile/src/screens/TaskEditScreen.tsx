@@ -38,7 +38,7 @@ import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
 import {makeStyles, useTheme} from '../theme/theme';
 import {dateVars, daysAgo, fullTime, pad, startOfDay, toDate} from '../utils/format';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 import {syncReminders} from '../scheduler/reminders';
 import {describeCron, formatOnce, onceInputValue, scheduleUpdate} from '../utils/schedule';
 import {webContentHeight} from '../utils/webTextarea';
@@ -167,6 +167,7 @@ export function TaskEditScreen({navigation, route}: Props) {
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [busy, setBusy] = useState<'save' | 'delete' | 'run' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const reveal = useRevealFocused();
 
   const loadDirectory = async () => {
     const [inst, rec] = await Promise.all([getTaskInstances(), getTaskRecipients()]);
@@ -436,7 +437,7 @@ export function TaskEditScreen({navigation, route}: Props) {
         }
       />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView {...reveal} style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <SettingCard>
             {inputRow(tr('task_name'), name, setName, {placeholder: tr('task_untitled')})}
             <SwitchRow title={tr('task_enabled')} value={enabled} onValueChange={setEnabled} last />

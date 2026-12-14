@@ -5,7 +5,7 @@ import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextI
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {createAgent, uploadAgentAvatar} from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 import {Icon} from '../components/Icon';
 import {
   ActionButton,
@@ -35,6 +35,7 @@ export function AgentCreateScreen({navigation}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const roster = useAgentStore(s => s.roster);
   const defaultId = useAgentStore(s => s.defaultId);
   const load = useAgentStore(s => s.load);
@@ -124,6 +125,7 @@ export function AgentCreateScreen({navigation}: Props) {
       <PageHeader title={tr('agent_create')} onBack={navigation.goBack} background={t.grouped} />
       <AvoidKeyboard style={styles.flex}>
         <ScrollView
+          {...reveal}
           contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
           keyboardShouldPersistTaps="handled">
           <SettingCard>

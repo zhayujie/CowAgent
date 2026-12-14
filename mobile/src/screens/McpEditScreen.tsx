@@ -23,7 +23,7 @@ import {
   parseMcpJson,
 } from '../utils/mcp';
 import {omit} from '../utils/object';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'McpEdit'>;
 type Mode = 'form' | 'json';
@@ -38,6 +38,7 @@ export function McpEditScreen({route, navigation}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const originalName = route.params?.name;
   const original = useMcpStore(s => s.servers?.find(x => x.name === originalName));
   const servers = useMcpStore(s => s.servers);
@@ -290,7 +291,10 @@ export function McpEditScreen({route, navigation}: Props) {
         ]}
       />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          {...reveal}
+          contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
+          keyboardShouldPersistTaps="handled">
           {mode === 'form' ? (
             <>
               <Text style={styles.label}>{tr('common_name')}</Text>

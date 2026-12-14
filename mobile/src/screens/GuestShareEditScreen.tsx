@@ -35,7 +35,7 @@ import {
   validateDraft,
   type ShareDraft,
 } from '../utils/guestShares';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'GuestShareEdit'>;
 type SheetKey =
@@ -65,6 +65,7 @@ export function GuestShareEditScreen({navigation, route}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const {slug, focus} = route.params;
   const defaultModel = useConfigStore(s => s.config?.model ?? '');
   const [overview, setOverview] = useState<GuestSharesOverview | null>(null);
@@ -184,7 +185,7 @@ export function GuestShareEditScreen({navigation, route}: Props) {
         background={t.grouped}
       />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView {...reveal} style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <Section groupStyle={styles.card} title={tr('share_section_basic')}>
             <InfoRow first title={tr('common_name')} value={draft.name || tr('common_not_set')} onPress={() => setSheet('name')} />
             <InfoRow title={tr('share_model')} value={modelLabel} mono={!!draft.model} onPress={() => setSheet('model')} />
