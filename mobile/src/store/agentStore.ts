@@ -23,6 +23,8 @@ interface AgentState {
   /** The Agent new chats go to; follows whichever session was opened last. */
   currentId: string | null;
   revision?: string;
+  /** Whether the connected server can run Agents on external engines (a computer can, the phone's kernel can't). */
+  engines: boolean;
   load: () => Promise<void>;
   select: (agentId: string) => void;
   /** Applies a roster edit; on a stale revision reloads once and retries. */
@@ -42,6 +44,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   roster: [],
   defaultId: null,
   currentId: null,
+  engines: false,
 
   load: async () => {
     const server = http.getBaseUrl();
@@ -56,7 +59,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const agents = res.agents.filter(a => a.enabled !== false);
     const currentId =
       saved && agents.some(a => a.id === saved) ? saved : res.default_agent_id;
-    set({agents, roster: res.agents, defaultId: res.default_agent_id, currentId, revision: res.revision});
+    set({
+      agents,
+      roster: res.agents,
+      defaultId: res.default_agent_id,
+      currentId,
+      revision: res.revision,
+      // Servers from before the flag omit it; the phone's own kernel always sends false.
+      engines: res.engines !== false,
+    });
   },
 
   select: agentId => {

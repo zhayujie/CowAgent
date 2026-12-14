@@ -7,6 +7,7 @@ import {Sidebar} from '../components/Sidebar';
 import {useLangStore} from '../i18n';
 import {AgentCreateScreen} from '../screens/AgentCreateScreen';
 import {AgentDetailScreen} from '../screens/AgentDetailScreen';
+import {AgentEngineScreen} from '../screens/AgentEngineScreen';
 import {AgentFileScreen} from '../screens/AgentFileScreen';
 import {AgentSkillsScreen} from '../screens/AgentSkillsScreen';
 import {AgentsScreen} from '../screens/AgentsScreen';
@@ -195,6 +196,7 @@ export function RootNavigator() {
                 <Stack.Screen name="AgentCreate" component={AgentCreateScreen} />
                 <Stack.Screen name="AgentDetail" component={AgentDetailScreen} />
                 <Stack.Screen name="AgentSkills" component={AgentSkillsScreen} />
+                <Stack.Screen name="AgentEngine" component={AgentEngineScreen} />
                 <Stack.Screen name="AgentFile" component={AgentFileScreen} />
                 <Stack.Screen name="Models" component={ModelsScreen} />
                 <Stack.Screen name="Capability" component={CapabilityScreen} />

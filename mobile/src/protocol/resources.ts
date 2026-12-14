@@ -14,6 +14,21 @@ export interface AgentProfile {
   bot_type?: string | null;
   knowledge_mode?: 'shared' | 'own' | (string & {});
   skills?: string[] | null;
+  /** Set when its turns run on an external program (Claude Code, Codex, ...); secret env values arrive masked. */
+  engine?: AgentEngine | null;
+}
+
+export interface AgentEngine {
+  protocol?: string;
+  preset?: string;
+  command?: string[] | string;
+  args?: string[];
+  cwd?: string;
+  permission_mode?: string;
+  timeout_seconds?: number;
+  env?: Record<string, string>;
+  share_assets?: boolean;
+  [key: string]: unknown;
 }
 
 export interface AgentsResponse {
@@ -21,6 +36,8 @@ export interface AgentsResponse {
   agents: AgentProfile[];
   /** Optimistic-lock token every roster edit must echo back. */
   revision?: string;
+  /** Whether the server can start external engines; false on the phone's own kernel, absent on older servers. */
+  engines?: boolean;
 }
 
 export const AGENT_CORE_FILES = ['AGENT.md', 'USER.md', 'RULE.md', 'MEMORY.md', 'BOOTSTRAP.md'] as const;

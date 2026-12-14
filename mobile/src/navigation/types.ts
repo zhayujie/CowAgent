@@ -56,6 +56,7 @@ export type RootStackParamList = {
   AgentDetail: {agentId: string};
   /** Per-Agent skill subset, matching the desktop Agents › Skills tab. */
   AgentSkills: {agentId: string};
+  AgentEngine: {agentId: string};
   AgentFile: {agentId: string; name: AgentCoreFile};
   Models: undefined;
   Capability: {key: CapabilityKey};

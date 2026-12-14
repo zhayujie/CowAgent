@@ -7,6 +7,7 @@ import {
   faHashtag,
   faIdBadge,
   faMicrochip,
+  faPlug,
   faPowerOff,
   faPuzzlePiece,
   faRobot,
@@ -21,6 +22,7 @@ import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from '
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {getModels, newSessionId} from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
+import {engineLabel} from '../components/EngineForm';
 import {Icon} from '../components/Icon';
 import {ModelPicker} from '../components/ModelPicker';
 import {
@@ -129,6 +131,9 @@ export function AgentDetailScreen({route, navigation}: Props) {
 
   const isDefault = agent.id === defaultId;
   const archived = agent.enabled === false;
+  // An external engine brings its own model and memory; CowAgent still hands it the skills picked here.
+  const external = !!agent.engine;
+  const coreFiles = external ? CORE_FILE_META.filter(f => f.name !== 'MEMORY.md') : CORE_FILE_META;
 
   const apply = async (patch: Parameters<typeof update>[1], done?: string) => {
     try {
@@ -215,6 +220,7 @@ export function AgentDetailScreen({route, navigation}: Props) {
               <Text style={styles.heroMeta} numberOfLines={1}>
                 {[
                   isDefault ? tr('agent_default') : null,
+                  external ? engineLabel(agent.engine) : null,
                   agent.id === currentId ? tr('agent_in_use') : null,
                   archived ? tr('agent_archived') : null,
                 ]
@@ -247,7 +253,15 @@ export function AgentDetailScreen({route, navigation}: Props) {
             onPress={() => setEditing('description')}
             chevron
           />
-          {isDefault ? (
+          {external ? (
+            <SettingRow
+              icon={faPlug}
+              title={tr('engine_title')}
+              value={engineLabel(agent.engine)}
+              onPress={() => navigation.navigate('AgentEngine', {agentId: agent.id})}
+              chevron
+            />
+          ) : isDefault ? (
             <SettingRow
               icon={faMicrochip}
               title={tr('agent_default_model')}
@@ -265,15 +279,19 @@ export function AgentDetailScreen({route, navigation}: Props) {
               chevron
             />
           )}
-          <SettingRow
-            icon={faBook}
-            title={tr('agent_knowledge')}
-            value={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own') : tr('agent_knowledge_shared')}
-            detail={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own_desc') : tr('agent_knowledge_shared_desc')}
-            // The default Agent's knowledge directory is the shared library; only members can switch.
-            onPress={isDefault || knowledgeBusy ? undefined : () => setKnowledgeSheet(true)}
-            chevron={!isDefault}
-          />
+          {!external && (
+            <SettingRow
+              icon={faBook}
+              title={tr('agent_knowledge')}
+              value={agent.knowledge_mode === 'own' ? tr('agent_knowledge_own') : tr('agent_knowledge_shared')}
+              detail={
+                agent.knowledge_mode === 'own' ? tr('agent_knowledge_own_desc') : tr('agent_knowledge_shared_desc')
+              }
+              // The default Agent's knowledge directory is the shared library; only members can switch.
+              onPress={isDefault || knowledgeBusy ? undefined : () => setKnowledgeSheet(true)}
+              chevron={!isDefault}
+            />
+          )}
           <SettingRow
             icon={faPuzzlePiece}
             title={tr('agent_skills')}
@@ -286,7 +304,7 @@ export function AgentDetailScreen({route, navigation}: Props) {
 
         <CardLabel>{tr('agent_core_files')}</CardLabel>
         <SettingCard>
-          {CORE_FILE_META.map((f, i) => (
+          {coreFiles.map((f, i) => (
             <SettingRow
               key={f.name}
               icon={CORE_FILE_ICONS[f.name] ?? faFileLines}
@@ -295,7 +313,7 @@ export function AgentDetailScreen({route, navigation}: Props) {
               mono
               onPress={() => navigation.navigate('AgentFile', {agentId: agent.id, name: f.name})}
               chevron
-              last={i === CORE_FILE_META.length - 1}
+              last={i === coreFiles.length - 1}
             />
           ))}
         </SettingCard>
