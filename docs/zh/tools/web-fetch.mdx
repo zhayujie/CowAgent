@@ -81,6 +81,28 @@ Extract 获取页面的默认超时时间为 30 秒，CowAgent 的读取超时�
 Extract 通过请求 URL 传递 `api_key`。保存或分享 HTTP 客户端或代理的日志（包括警告）前，请隐去密钥。
 CowAgent 在发送前按配置检查 URL；PDF 等文档链接仍由本地下载和解析。
 
+## TinyFish Fetch 后端（可选）
+
+将 `tools.web_fetch.provider` 设为 `"tinyfish"`，通过
+[TinyFish Fetch](https://docs.tinyfish.ai/tinyfetch) 读取页面：页面需要时会执行
+JavaScript 渲染，并返回 Markdown。
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "tinyfish"
+    }
+  }
+}
+```
+
+该后端复用 TinyFish 搜索的密钥 `tools.web_search.tinyfish_api_key`（未设置时读取
+`TINYFISH_API_KEY`），通过 `X-API-Key` 请求头发送；可在
+[TinyFish 控制台](https://agent.tinyfish.ai/api-keys)创建。仅配置密钥不会改变默认的
+`"direct"` 模式。CowAgent 请 TinyFish 在 45 秒后放弃单个页面；无法读取的页面会返回错误，
+并附 TinyFish 给出的原因（如 `page_not_found`）。SSRF 防护依然生效，PDF 等文档链接仍由本地下载和解析。
+
 <Note>
-  默认的 `direct` 后端只能获取静态 HTML 内容。如果页面需要 JavaScript 渲染（如 SPA 单页应用），可改用上文的 DeepSeek 或 Olostep 后端，或使用 `browser` 工具。
+  默认的 `direct` 后端只能获取静态 HTML 内容。如果页面需要 JavaScript 渲染（如 SPA 单页应用），可改用上文的 DeepSeek、Olostep 或 TinyFish 后端，或使用 `browser` 工具。
 </Note>

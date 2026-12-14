@@ -88,6 +88,31 @@ Extract sends `api_key` in the request URL. Redact it before storing or sharing 
 CowAgent applies its configured URL safety checks before sending the URL;
 document URLs such as PDFs still use the local download and parser.
 
+## TinyFish Fetch backend (opt-in)
+
+Set `tools.web_fetch.provider` to `"tinyfish"` to read the page through
+[TinyFish Fetch](https://docs.tinyfish.ai/tinyfetch), which renders
+JavaScript when the page needs it and returns Markdown.
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "tinyfish"
+    }
+  }
+}
+```
+
+The backend uses the same key as the TinyFish search provider,
+`tools.web_search.tinyfish_api_key` (or the `TINYFISH_API_KEY` environment
+variable), sent in the `X-API-Key` header; create one in the
+[TinyFish dashboard](https://agent.tinyfish.ai/api-keys). Setting the key alone
+leaves fetch on `"direct"`. TinyFish is asked to give up on a page after 45
+seconds; a page it cannot read comes back as an error with TinyFish's reason
+(for example `page_not_found`). The SSRF guard still applies, and document
+URLs (PDF, Word, etc.) are still downloaded and parsed locally.
+
 <Note>
-  The default `direct` backend only retrieves static HTML. For pages that require JavaScript rendering (such as SPAs), switch to the DeepSeek or Olostep backend above, or use the `browser` tool.
+  The default `direct` backend only retrieves static HTML. For pages that require JavaScript rendering (such as SPAs), switch to the DeepSeek, Olostep or TinyFish backend above, or use the `browser` tool.
 </Note>

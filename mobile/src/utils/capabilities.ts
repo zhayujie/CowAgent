@@ -221,6 +221,7 @@ const SEARCH_CONSOLES: Record<string, string> = {
   olostep: 'olostep.com',
   searchapi: 'searchapi.io',
   serpapi: 'serpapi.com',
+  tinyfish: 'agent.tinyfish.ai',
 };
 
 export const searchHelp = (id: string): string => {

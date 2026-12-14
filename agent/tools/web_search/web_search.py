@@ -1,4 +1,4 @@
-"""Web Search tool. Supports eighteen backends with a unified response format:
+"""Web Search tool. Supports nineteen backends with a unified response format:
   - deepseek (https://api-docs.deepseek.com/guides/search, official Search API)
   - bocha   (https://open.bochaai.com)
   - zhipu   (https://docs.bigmodel.cn/cn/guide/tools/web-search)
@@ -17,11 +17,12 @@
   - searxng (https://docs.searxng.org, self-hosted meta search engine)
   - keenable (https://keenable.ai, keyless tier behind an explicit opt-in)
   - serpapi (https://serpapi.com, Google organic search)
+  - tinyfish (https://docs.tinyfish.ai/tinysearch, TinyFish Search)
 
 Provider selection
   - strategy 'auto' (default): pick the first configured provider in the
     canonical order [deepseek, bocha, qianfan, zhipu, cowagent, linkai, anysearch,
-    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi].
+    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi, tinyfish].
     Keenable counts as configured with a key or with the explicit `keenable_anonymous` opt-in (same contract as
     `anysearch_anonymous`). When the caller passes an explicit `provider`
     it overrides the pick; an invalid/unconfigured one silently falls back
@@ -53,6 +54,7 @@ Credentials
               only lifts the rate limits of the keyless public endpoint);
               keyless use is opt-in via tools.web_search.keenable_anonymous
   - serpapi : tools.web_search.serpapi_api_key -> env SERPAPI_API_KEY
+  - tinyfish: tools.web_search.tinyfish_api_key -> env TINYFISH_API_KEY
 """
 
 import json
@@ -63,7 +65,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
-from agent.tools.utils import serpapi
+from agent.tools.utils import serpapi, tinyfish
 from agent.tools.web_search.providers import PROVIDERS, anonymous_opt_in, get_provider  # noqa: F401
 from common.log import logger
 from config import conf
@@ -79,7 +81,7 @@ DEFAULT_TIMEOUT = 30
 # last since it isn't benchmarked against the Chinese-market providers above),
 # tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng,
 # keenable (global index, keyless tier behind an explicit opt-in), then serpapi
-# so it never displaces an existing auto route.
+# and tinyfish so they never displace an existing auto route.
 PROVIDER_ORDER = tuple(p.name for p in PROVIDERS)
 
 PROVIDER_LABELS = {p.name: p.label for p in PROVIDERS}
@@ -320,7 +322,7 @@ class WebSearch(BaseTool):
             return ToolResult.fail(
                 "Error: No search provider configured. "
                 "Configure one of BOCHA_API_KEY / zhipu_ai_api_key / qianfan_api_key / linkai_api_key / "
-                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY."
+                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY / TINYFISH_API_KEY."
             )
 
         # Always log the routing decision so multi-provider deployments can
@@ -1373,6 +1375,73 @@ class WebSearch(BaseTool):
             return ToolResult.fail("Error: No usable links in SerpApi organic results.")
         return ToolResult.success({
             "query": serpapi.text(query, key), "backend": "serpapi",
+            "total": len(results), "count": len(results), "results": results,
+        })
+
+    # ------------------------------------------------------------------
+    # TinyFish
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _tinyfish_build_freshness_filter(freshness: str) -> Dict[str, Any]:
+        """Translate the shared freshness vocabulary into TinyFish Search's
+        `recency_minutes` (named tokens) or `after_date` / `before_date`
+        (YYYY-MM-DD range). Anything else is dropped rather than sent, because
+        the API rejects malformed dates with HTTP 400."""
+        if not freshness or freshness == "noLimit":
+            return {}
+        days = {"oneDay": 1, "oneWeek": 7, "oneMonth": 30, "oneYear": 365}.get(freshness)
+        if days:
+            return {"recency_minutes": days * 24 * 60}
+        from datetime import datetime
+        start, sep, end = freshness.partition("..")
+        try:
+            after = datetime.strptime(start.strip(), "%Y-%m-%d").date()
+            before = datetime.strptime(end.strip(), "%Y-%m-%d").date()
+        except ValueError:
+            after = before = None
+        if not sep or after is None or after > before:
+            logger.warning(f"[WebSearch] tinyfish: unsupported freshness {freshness!r}; ignoring")
+            return {}
+        return {"after_date": after.isoformat(), "before_date": before.isoformat()}
+
+    def _search_tinyfish(self, query: str, count: int, freshness: str = "noLimit") -> ToolResult:
+        key = _get_api_key("tinyfish")
+        params: Dict[str, Any] = {"query": query}
+        params.update(self._tinyfish_build_freshness_filter(freshness))
+        try:
+            data = tinyfish.request_json("GET", tinyfish.SEARCH_URL, key, params=params,
+                                         connect_timeout=DEFAULT_TIMEOUT, read_timeout=DEFAULT_TIMEOUT,
+                                         max_bytes=2 * 1024 * 1024, read_seconds=DEFAULT_TIMEOUT)
+        except tinyfish.TinyFishError as e:
+            return ToolResult.fail(f"Error: {e}")
+
+        pages = data.get("results")
+        if not isinstance(pages, list):
+            return ToolResult.fail("Error: Invalid TinyFish search results.")
+        results = []
+        # One TinyFish Search page holds at most 10 results and there is no
+        # count parameter, so the limit is applied here.
+        for page in pages:
+            if not isinstance(page, dict):
+                continue
+            url = tinyfish.text(page.get("url"), key)
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    continue
+            except ValueError:
+                continue
+            results.append({
+                "title": tinyfish.text(page.get("title"), key), "url": url,
+                "snippet": tinyfish.text(page.get("snippet"), key),
+                "siteName": tinyfish.text(page.get("site_name"), key),
+                "datePublished": tinyfish.text(page.get("date"), key),
+            })
+            if len(results) >= min(count, 10):
+                break
+        return ToolResult.success({
+            "query": query, "backend": "tinyfish",
             "total": len(results), "count": len(results), "results": results,
         })
 

@@ -13,6 +13,9 @@ Supports:
   (https://docs.olostep.com/features/scrapes)
 - SerpApi backend (opt-in via tools.web_fetch.provider="serpapi"):
   returns one page as Markdown through https://serpapi.com/extract-api
+- TinyFish backend (opt-in via tools.web_fetch.provider="tinyfish"):
+  returns the rendered page as Markdown through TinyFish Fetch
+  (https://docs.tinyfish.ai/tinyfetch)
 """
 
 import os
@@ -25,7 +28,7 @@ from urllib.parse import urlparse, unquote, urljoin
 import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
-from agent.tools.utils import serpapi
+from agent.tools.utils import serpapi, tinyfish
 from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncate_head, format_size
 from agent.tools.utils.url_safety import validate_url_safe, safe_get
 from common.log import logger
@@ -41,6 +44,10 @@ PAGE_READ_SECONDS = 60
 OLOSTEP_TIMEOUT = 60
 # Extract may spend 30s fetching the page before it can send the response.
 SERPAPI_EXTRACT_READ_TIMEOUT = 35
+# TinyFish Fetch is asked to give up on the page after 45s, so the client waits
+# a little longer than that to receive the per-URL error.
+TINYFISH_PAGE_TIMEOUT_MS = 45000
+TINYFISH_READ_TIMEOUT = 55
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
 
 DEFAULT_HEADERS = {
@@ -135,12 +142,13 @@ def _conf_str(value, default: str = "") -> str:
 
 def _fetch_provider() -> str:
     """The fetch backend: "direct" (default, fetch and parse locally),
-    or an explicitly selected Markdown provider: DeepSeek, Olostep or SerpApi.
+    or an explicitly selected Markdown provider: DeepSeek, Olostep, SerpApi or TinyFish.
     Unknown values fail loudly so a typo never silently changes backends."""
     provider = _conf_str(_tools_web_fetch_conf().get("provider"), "direct").lower()
-    if provider not in ("direct", "deepseek", "olostep", "serpapi"):
+    if provider not in ("direct", "deepseek", "olostep", "serpapi", "tinyfish"):
         raise ValueError(
-            f"Unknown tools.web_fetch.provider {provider!r}; expected 'direct', 'deepseek', 'olostep' or 'serpapi'"
+            f"Unknown tools.web_fetch.provider {provider!r}; "
+            "expected 'direct', 'deepseek', 'olostep', 'serpapi' or 'tinyfish'"
         )
     return provider
 
@@ -364,6 +372,9 @@ class WebFetch(BaseTool):
         if provider == "serpapi":
             return self._fetch_serpapi(url)
 
+        if provider == "tinyfish":
+            return self._fetch_tinyfish(url)
+
         return self._fetch_webpage(url)
 
     # ---- DeepSeek Fetch backend ----
@@ -509,6 +520,51 @@ class WebFetch(BaseTool):
             marker = "\n[Content truncated]"
             # Markdown paragraphs can be a single long line. Keep a valid UTF-8
             # prefix of it rather than discarding the entire paragraph.
+            prefix = encoded[:DEFAULT_MAX_BYTES - len(marker)].decode("utf-8", errors="ignore")
+            output = "\n".join(prefix.split("\n", DEFAULT_MAX_LINES - 1)[:DEFAULT_MAX_LINES - 1]) + marker
+        return ToolResult.success(output)
+
+    def _fetch_tinyfish(self, url: str) -> ToolResult:
+        """Fetch one page as Markdown through TinyFish Fetch, which renders
+        JavaScript when the page needs it."""
+        key = tinyfish.api_key(conf())
+        payload = {"urls": [url], "format": "markdown", "per_url_timeout_ms": TINYFISH_PAGE_TIMEOUT_MS}
+        try:
+            data = tinyfish.request_json("POST", tinyfish.FETCH_URL, key, payload=payload,
+                                         connect_timeout=DEFAULT_TIMEOUT, read_timeout=TINYFISH_READ_TIMEOUT,
+                                         max_bytes=MAX_FILE_SIZE, read_seconds=PAGE_READ_SECONDS)
+        except tinyfish.TinyFishError as e:
+            return ToolResult.fail(f"Error: {e}")
+
+        pages = data.get("results")
+        page = pages[0] if isinstance(pages, list) and pages and isinstance(pages[0], dict) else None
+        if page is None:
+            # TinyFish Fetch answers 200 when a page cannot be read and lists
+            # the reason in errors[] (e.g. page_not_found, timeout).
+            errors = data.get("errors")
+            first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+            reason = tinyfish.text(first.get("error"), key).strip()[:200] or "no content returned"
+            return ToolResult.fail(f"Error: TinyFish could not fetch the page: {reason}")
+
+        content = tinyfish.text(page.get("text"), key)
+        if not content.strip():
+            return ToolResult.fail("Error: TinyFish Fetch returned no content.")
+        final_url = page.get("final_url")
+        if final_url and final_url != url:
+            if not isinstance(final_url, str):
+                return ToolResult.fail("Error: Invalid TinyFish Fetch final URL.")
+            try:
+                validate_url_safe(final_url)
+            except ValueError:
+                return ToolResult.fail("Error: TinyFish Fetch final URL blocked by URL safety checks.")
+        title = tinyfish.text(page.get("title"), key)
+        output = f"Title: {title.strip() or 'Untitled'}\n\nContent:\n{content}"
+        try:
+            encoded = output.encode("utf-8")
+        except UnicodeEncodeError:
+            return ToolResult.fail("Error: Invalid Unicode in TinyFish Fetch response.")
+        if len(encoded) > DEFAULT_MAX_BYTES or output.count("\n") >= DEFAULT_MAX_LINES:
+            marker = "\n[Content truncated]"
             prefix = encoded[:DEFAULT_MAX_BYTES - len(marker)].decode("utf-8", errors="ignore")
             output = "\n".join(prefix.split("\n", DEFAULT_MAX_LINES - 1)[:DEFAULT_MAX_LINES - 1]) + marker
         return ToolResult.success(output)

@@ -120,6 +120,8 @@ PROVIDERS: Tuple[SearchProvider, ...] = (
     SearchProvider("keenable", "Keenable", key_field="keenable_api_key", env="KEENABLE_API_KEY",
                    anonymous_field="keenable_anonymous", accepts_freshness=True, accepts_summary=True),
     SearchProvider("serpapi", "SerpApi", key_field="serpapi_api_key", env="SERPAPI_API_KEY"),
+    SearchProvider("tinyfish", "TinyFish", key_field="tinyfish_api_key", env="TINYFISH_API_KEY",
+                   accepts_freshness=True),
 )
 
 _BY_NAME = {p.name: p for p in PROVIDERS}

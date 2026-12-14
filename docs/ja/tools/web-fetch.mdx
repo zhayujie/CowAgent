@@ -87,6 +87,29 @@ Extract のページ取得タイムアウトは既定で 30 秒のため、CowAg
 直接取得と同じく、転送期限はバイトごとではなくチャンクを読み取るたびに確認します。
 Extract はリクエスト URL に `api_key` を含めます。HTTP クライアントやプロキシのログ（警告を含む）を保存・共有する前に、キーを取り除いてください。
 
+## TinyFish Fetch バックエンド（オプトイン）
+
+`tools.web_fetch.provider` を `"tinyfish"` に設定すると、
+[TinyFish Fetch](https://docs.tinyfish.ai/tinyfetch) でページを読み込みます。必要に応じて
+JavaScript をレンダリングし、Markdown を返します。
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "tinyfish"
+    }
+  }
+}
+```
+
+TinyFish 検索と同じ `tools.web_search.tinyfish_api_key`（未設定時は環境変数 `TINYFISH_API_KEY`）
+を `X-API-Key` ヘッダーで送信します。キーは [TinyFish ダッシュボード](https://agent.tinyfish.ai/api-keys)
+で作成できます。キーを設定しただけでは既定の `"direct"` から切り替わりません。CowAgent は
+TinyFish に 1 ページあたり 45 秒で打ち切るよう指定し、読み込めないページは TinyFish が返した理由
+（例：`page_not_found`）付きのエラーになります。SSRF ガードは引き続き適用され、PDF などの文書 URL は
+従来どおりローカルで取得・解析します。
+
 <Note>
-  デフォルトの `direct` バックエンドは静的 HTML のみ取得できます。JavaScript レンダリングが必要なページ（SPA など）は、上記の DeepSeek または Olostep バックエンドに切り替えるか、`browser` ツールを使用してください。
+  デフォルトの `direct` バックエンドは静的 HTML のみ取得できます。JavaScript レンダリングが必要なページ（SPA など）は、上記の DeepSeek、Olostep または TinyFish バックエンドに切り替えるか、`browser` ツールを使用してください。
 </Note>
