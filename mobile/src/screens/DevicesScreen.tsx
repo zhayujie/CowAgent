@@ -436,15 +436,17 @@ export function DevicesScreen({navigation}: Props) {
         </SettingCard>
 
         {!assetsUnsupported && (
-          <SyncCard
-            style={styles.sync}
-            selfName={currentName}
-            notice={showToast}
-            onDevicesChanged={load}
-            onHistory={() => navigation.navigate('AssetsHistory')}
-            onVersion={v => navigation.navigate('AssetsVersion', {id: v.id})}
-            onInbox={() => navigation.navigate('Inbox')}
-          />
+          <>
+            <CardLabel desc={tr('sync_desc')}>{tr('sync_title')}</CardLabel>
+            <SyncCard
+              selfName={currentName}
+              notice={showToast}
+              onDevicesChanged={load}
+              onHistory={() => navigation.navigate('AssetsHistory')}
+              onVersion={v => navigation.navigate('AssetsVersion', {id: v.id})}
+              onInbox={() => navigation.navigate('Inbox')}
+            />
+          </>
         )}
 
         <CardLabel desc={tr('devices_mine_note')}>{tr('devices_mine')}</CardLabel>
@@ -677,7 +679,6 @@ const useStyles = makeStyles(t => ({
   forget: {alignSelf: 'stretch', justifyContent: 'center', paddingLeft: 10},
   tiles: {marginHorizontal: 16, marginTop: 10},
   tags: {flexDirection: 'row', alignItems: 'center', gap: 6},
-  sync: {marginTop: 16},
   loading: {alignItems: 'center', paddingVertical: 24},
   empty: {alignItems: 'center', paddingVertical: 22},
   emptyText: {fontSize: 13, color: t.t3},

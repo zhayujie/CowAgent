@@ -121,11 +121,11 @@ export function historyFailureText(e: unknown): string {
   return e instanceof ApiError && e.kind === 'server' && e.message ? e.message : tr('assets_err_generic');
 }
 
-/** What a refused sync request means; `name` is the saved device asked, when not the current one. */
-export function syncFailureText(e: unknown, name?: string): string {
+/** What a refused sync request means; `saved`: a saved device was asked, not the current one. */
+export function syncFailureText(e: unknown, saved = false): string {
   const reason = failureReason(e);
-  if (name && reason === 'already_syncing') {
-    return trf('sync_err_busy', {name});
+  if (saved && reason === 'already_syncing') {
+    return tr('sync_err_busy');
   }
   const key = FAILURE_KEYS[reason];
   if (key) {
@@ -266,17 +266,26 @@ export function buildSyncModel(sync: AssetsSync, selfName: string): SyncModel {
   };
 }
 
-export function syncSubText(sync: AssetsSync, model: SyncModel, error: string): string {
-  const when = sync.syncing
-    ? tr('assets_syncing')
-    : error || (sync.last_sync_at ? trf('assets_synced_at', {t: assetsAgo(sync.last_sync_at)}) : tr('assets_waiting'));
+/** Where the data lives, for the sync card's first line. */
+export function syncWhereText(sync: AssetsSync, model: SyncModel): string {
   if (sync.mode === 'hub') {
     return model.nodes.length ? trf('sync_sub_hub', {n: model.nodes.length + 1}) : tr('sync_sub_hub_alone');
   }
   if (sync.mode === 'kernel') {
-    return `${trf('sync_sub_member', {name: model.hubName})} · ${when}`;
+    return trf('sync_sub_member', {name: model.hubName});
   }
-  return `${trf('sync_sub_git', {name: sync.remote?.name || ''})} · ${when}`;
+  return trf('sync_sub_git', {name: sync.remote?.name || ''});
+}
+
+/** How the last sync went, under it; a main device has no sync of its own to report. */
+export function syncWhenText(sync: AssetsSync, error: string): string {
+  if (sync.mode === 'hub') {
+    return error;
+  }
+  if (sync.syncing) {
+    return tr('assets_syncing');
+  }
+  return error || (sync.last_sync_at ? trf('assets_synced_at', {t: assetsAgo(sync.last_sync_at)}) : tr('assets_waiting'));
 }
 
 /** Whether the device syncs with others, beyond keeping its own history. */
