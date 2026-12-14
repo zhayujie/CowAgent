@@ -8,8 +8,6 @@ from common import i18n
 from common.log import logger
 
 ACTIONS = ("list", "get", "create", "follow", "cancel", "delete")
-# The first few tasks a conversation creates say how to undo it.
-CREATE_HINT_LIMIT = 3
 
 _INTRO = (
     "Manage this conversation's background tasks: work that runs on its own, apart "
@@ -22,10 +20,10 @@ _INTRO = (
     "steps while running, and its result or error once finished.\n"
 )
 _CREATE = (
-    "- create (title, prompt): start a new task for background work, e.g. when the user "
-    "says \"do it in the background\" or \"let me know when it's done\", or when it means "
-    "waiting for something that outlasts this reply and acting once it is done. Not for "
-    "work you can finish right now in this reply. For a set time or a repeat, use the "
+    "- create (title, prompt): start a task for long-running work, or for waiting on "
+    "something you don't control before acting on it, so this chat is not blocked; also "
+    "whenever the user asks for background work. Not for work you can finish right now in "
+    "this reply; waiting does not count as that. For a set time or a repeat, use the "
     "scheduler instead; for background work, use this, not a one-off scheduled job, and "
     "put any check-ins the user wants in `checkpoints` rather than in the brief. The task "
     "cannot see this chat, so `prompt` must be a complete, "
@@ -101,10 +99,6 @@ _CREATE_PARAMS = {
 }
 
 
-CREATE_HINT_ZH = "不需要放后台的话，回复「直接做」就会停掉它、在这里接着做。"
-CREATE_HINT_EN = "Don't need it in the background? Reply \"do it now\" and it stops and gets done here."
-
-
 def _follow_text(mode, tid: int):
     """What the user is told after the instruction reached the task, by how
     ``reply_to_task`` took it; None when it did not."""
@@ -140,16 +134,6 @@ def created_display(task: Dict[str, Any]) -> str:
         f"已转到后台执行：{task_link(task)}",
         f"Running in the background: {task_link(task)}",
     )
-
-
-def _shows_create_hint() -> bool:
-    from agent.task import store as st
-
-    try:
-        made = st.get_task_store().list_tasks(source=st.SOURCE_CHAT, limit=CREATE_HINT_LIMIT + 1)
-    except Exception:
-        return False
-    return len(made) <= CREATE_HINT_LIMIT
 
 
 def _is_background(context) -> bool:
@@ -357,12 +341,6 @@ class TaskTool(BaseTool):
                 + (f"listing the options: {known}; " if known else
                    "and that they need to message the bot in that channel first; ")
                 + "they can also change \"Notify\" in the task's details.",
-            )
-        if _shows_create_hint():
-            text += i18n.t(
-                f"\n用户还不熟悉这个功能：在那句话之后另起一行，原样附上「{CREATE_HINT_ZH}」",
-                f"\nThe user is new to this: on a new line after that sentence, add exactly "
-                f"\"{CREATE_HINT_EN}\"",
             )
         return ToolResult.success(text, display=created_display(task))
 

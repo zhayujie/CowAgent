@@ -209,20 +209,6 @@ def test_a_background_run_is_offered_create_before_the_tool_is_ever_called():
     assert "create" in schema["input_schema"]["properties"]["action"]["enum"]
 
 
-def test_first_creations_say_how_to_undo(store, enabled):
-    from agent.tools.task import task as task_mod
-
-    tool = _tool(dict(_FEISHU))
-    tool.context.messages, tool.context.messages_lock, tool.context._current_agent_id = [], MagicMock(), ""
-    results = []
-    with patch("agent.task.runner.wake_runner"):
-        for _ in range(task_mod.CREATE_HINT_LIMIT + 1):
-            results.append(tool.execute({"action": "create", "title": "周报", "prompt": "p"}).result)
-    hint = task_mod.CREATE_HINT_ZH
-    assert all(hint in r or task_mod.CREATE_HINT_EN in r for r in results[:-1])
-    assert hint not in results[-1] and task_mod.CREATE_HINT_EN not in results[-1]
-
-
 def test_bad_calls_are_refused(store, enabled):
     tool = _tool(dict(_FEISHU))
     assert tool.execute({"action": "nope"}).status == "error"
