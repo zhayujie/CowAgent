@@ -115,9 +115,9 @@ Agent 可以把工作放到后台执行：交代目标后它独立完成，你�
 - **外部内容防护**：可选开启，网页、搜索和 MCP 返回的内容标记为数据而非指令，此后向外发送数据需要你确认。
 - **命令沙箱**：可选开启，命令及其子进程无法越过写入边界，凭证文件对沙箱内命令不可见（Thanks @jasonyuzhenyang #3923、@shaojunying #4218）。
 - **凭证保护**：工具结果中的 API Key 自动脱敏后再交给模型。
-- **漏洞修复**：修复多处命令权限判断绕过，SSRF 防护覆盖 DNS 重绑定，MCP OAuth 校验授权服务器身份，文件搜索不再返回凭证内容，技能删除与安装不能再作用于整个技能目录，Docker 镜像不再包含构建凭证（Thanks @nurlanmnn #4074, #4175、@Sinfinal #4268、@xqnode #4330）。
+- **漏洞修复**：修复多处命令权限判断绕过，SSRF 防护覆盖 DNS 重绑定，MCP OAuth 校验授权服务器身份，文件搜索、命令行和上下文文件不再能读到凭证与设备数据，远程队友发言遵循当前会话的权限模式，修复代码块语言标签导致的脚本注入，技能删除与安装不能再作用于整个技能目录，Docker 镜像不再包含构建凭证（Thanks @nurlanmnn #4074, #4175、@Sinfinal #4268、@xqnode #4330）。
 
-感谢以下安全研究者报告问题：@Doria77486、@unravel11、@goranai、@tanishqbaweja、@fizzbeom、@Android-Login-Analysis、@zohuyhieuzo03、@Totara-thib。
+感谢以下安全研究者报告问题：@Doria77486、@unravel11、@goranai、@tanishqbaweja、@fizzbeom、@Android-Login-Analysis、@zohuyhieuzo03、@Totara-thib、@daridor9、@adityasunny06help-coder。
 
 ## 🛠 其他
 
