@@ -1,7 +1,6 @@
 import {faCalendar, faClock, faFolderOpen} from '@fortawesome/free-regular-svg-icons';
 import {
   faBook,
-  faKey,
   faLocationDot,
   faMagnifyingGlassChart,
   faMicrochip,
@@ -9,7 +8,7 @@ import {
   faTerminal,
 } from '@fortawesome/free-solid-svg-icons';
 import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
-import React, {useEffect, useState} from 'react';
+import React from 'react';
 import {Pressable, ScrollView, Text, useWindowDimensions, View} from 'react-native';
 import {tr, trf, type MessageKey} from '../i18n';
 import {LOCAL_SERVER_ID} from '../kernel/localKernel';
@@ -21,8 +20,6 @@ import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {greeting} from '../utils/format';
 import {AgentAvatar} from './AgentAvatar';
-import {CowAgentServiceSheet} from './CowAgentServiceSheet';
-import {useCowAgentSignIn} from './CowAgentSignIn';
 import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 
@@ -57,16 +54,13 @@ export function Intro({
   isDefault,
   onPick,
   onSetupModel,
-  onModelReady,
 }: {
   agent?: AgentProfile;
   isDefault: boolean;
   /** Puts the text in the composer for the user to send or edit. */
   onPick: (text: string) => void;
-  /** Set while chat has no usable model; shows the model setup card, this leading to the models screen. */
+  /** Set while chat has no usable model; shows the model setup card, this opening the first-run guide. */
   onSetupModel?: () => void;
-  /** Account sign-in from the card finished and chat has a model. */
-  onModelReady?: () => void;
 }) {
   const t = useTheme();
   const styles = useStyles();
@@ -112,7 +106,7 @@ export function Intro({
         <Text style={styles.title}>{trf('chat_intro_title', {greeting: greeting()})}</Text>
         <Text style={styles.lead}>{custom || tr('chat_intro_lead')}</Text>
 
-        {onSetupModel && <ModelSetup onOwnKey={onSetupModel} onSignedIn={onModelReady} />}
+        {onSetupModel && <ModelSetup onSetup={onSetupModel} />}
       </ScrollView>
 
       {/* Nothing can be sent before a model is set up. */}
@@ -134,28 +128,10 @@ export function Intro({
   );
 }
 
-/** No model yet: go enter a key, or open the CowAgent model service from the link below. */
-function ModelSetup({onOwnKey, onSignedIn}: {onOwnKey: () => void; onSignedIn?: () => void}) {
+/** No model yet: the card opens the first-run guide again. */
+function ModelSetup({onSetup}: {onSetup: () => void}) {
   const t = useTheme();
   const styles = useStyles();
-  const [serviceOpen, setServiceOpen] = useState(false);
-  const login = useCowAgentSignIn(() => {
-    setServiceOpen(false);
-    onSignedIn?.();
-  });
-  const {state, busy} = login;
-  // A sign-in still waiting from earlier comes back in its sheet.
-  useEffect(() => {
-    if (state.phase === 'waiting') {
-      setServiceOpen(true);
-    }
-  }, [state.phase]);
-  const closeService = () => {
-    if (busy) {
-      login.cancel();
-    }
-    setServiceOpen(false);
-  };
   return (
     <View style={styles.setup}>
       <View style={styles.setupHead}>
@@ -169,17 +145,10 @@ function ModelSetup({onOwnKey, onSignedIn}: {onOwnKey: () => void; onSignedIn?: 
       </View>
       <Pressable
         accessibilityRole="button"
-        onPress={onOwnKey}
+        onPress={onSetup}
         style={({pressed}) => [styles.primary, pressed && styles.pressed]}>
-        <Icon icon={faKey} size={13} color={t.onAccent} />
-        <Text style={styles.primaryText}>{tr('connect_setup_own_key')}</Text>
+        <Text style={styles.primaryText}>{tr('connect_setup_action')}</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setServiceOpen(true)} style={styles.service}>
-        <Text style={styles.serviceText}>
-          {tr('connect_signin_title')} <Text style={styles.link}>{tr('connect_signin_entry')}</Text>
-        </Text>
-      </Pressable>
-      <CowAgentServiceSheet visible={serviceOpen} login={login} onClose={closeService} />
     </View>
   );
 }
@@ -220,9 +189,6 @@ const useStyles = makeStyles(t => ({
     backgroundColor: t.green,
   },
   primaryText: {fontSize: 15, fontWeight: '600', color: t.onAccent},
-  service: {alignSelf: 'center'},
-  serviceText: {fontSize: 13, color: t.t3, textAlign: 'center'},
-  link: {color: t.accent},
   setupIcon: {
     width: 36,
     height: 36,

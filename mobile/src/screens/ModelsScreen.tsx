@@ -1,9 +1,9 @@
 import {
   faArrowUp,
-  faCircleExclamation,
+  faCheck,
   faCode,
-  faKey,
   faLayerGroup,
+  faPen,
   faPlug,
   faPlus,
   faXmark,
@@ -15,16 +15,13 @@ import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {deleteCustomProvider, getModels, setChatFallback, setChatModel} from '../api/cowApi';
 import {Icon} from '../components/Icon';
-import {describeModel, labelText, ModelPicker, modelsOf, type ModelPick} from '../components/ModelPicker';
-import {compactMask, CustomProviderSheet, ProviderSheet} from '../components/ProviderSheet';
+import {labelText, ModelPicker, type ModelPick} from '../components/ModelPicker';
+import {CustomProviderSheet, ProviderSheet} from '../components/ProviderSheet';
 import {
-  ActionButton,
   CardLabel,
-  ChoiceSheet,
   ConfirmSheet,
   SettingCard,
   SettingRow,
-  StatusTag,
   Toggle,
 } from '../components/settings';
 import {SHEET_DISMISS_MS, Sheet} from '../components/Sheet';
@@ -35,14 +32,13 @@ import type {RootStackParamList} from '../navigation/types';
 import type {CapabilityKey, FallbackLink, ModelsState, ProviderEntry} from '../protocol/resources';
 import {useConfigStore} from '../store/configStore';
 import {describeConnectError} from '../store/serverStore';
-import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {CAPABILITY_META, capabilitySummary, moveItem} from '../utils/capabilities';
 
 type Props = StackScreenProps<RootStackParamList, 'Models'>;
 
 const OTHER_CAPABILITIES: CapabilityKey[] = ['vision', 'image', 'asr', 'tts', 'embedding'];
-const CUSTOM_VENDOR = '__custom__';
+const COWAGENT_PROVIDER_ID = 'cowagent';
 
 function searchSummary(state: ModelsState): string {
   const search = state.capabilities.search;
@@ -62,6 +58,77 @@ function searchSummary(state: ModelsState): string {
 
 const vendorName = (p: ProviderEntry) => p.custom_name || labelText(p.label, p.id);
 
+/** Every vendor, set up or not: one that has a key is picked, one without is set up first. */
+function VendorSheet({
+  visible,
+  vendors,
+  selected,
+  onPick,
+  onEdit,
+  onAddCustom,
+  onClose,
+}: {
+  visible: boolean;
+  vendors: ProviderEntry[];
+  selected: string;
+  onPick: (p: ProviderEntry) => void;
+  onEdit: (p: ProviderEntry) => void;
+  onAddCustom: () => void;
+  onClose: () => void;
+}) {
+  const t = useTheme();
+  const styles = useStyles();
+  return (
+    <Sheet visible={visible} onClose={onClose} title={tr('settings_chat_provider')}>
+      <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+        {vendors.map(p => {
+          const custom = p.id.startsWith('custom:');
+          const ready = p.configured || custom;
+          const active = p.id === selected;
+          return (
+            <View key={p.id} style={styles.vendorRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{selected: active}}
+                onPress={() => onPick(p)}
+                style={({pressed}) => [styles.vendorMain, pressed && styles.pressed]}>
+                <Icon icon={custom ? faCode : faPlug} size={13} color={ready ? t.t2 : t.t4} />
+                <Text style={[styles.vendorName, active && styles.vendorActive]} numberOfLines={1}>
+                  {vendorName(p)}
+                </Text>
+                {active ? (
+                  <Icon icon={faCheck} size={13} color={t.accent} />
+                ) : (
+                  <Text style={[styles.vendorState, ready && styles.vendorReady]}>
+                    {ready ? tr('settings_configured') : tr('common_not_configured')}
+                  </Text>
+                )}
+              </Pressable>
+              {ready && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${tr('common_edit')} ${vendorName(p)}`}
+                  hitSlop={6}
+                  onPress={() => onEdit(p)}
+                  style={({pressed}) => [styles.vendorEdit, pressed && styles.pressed]}>
+                  <Icon icon={faPen} size={11} color={t.t3} />
+                </Pressable>
+              )}
+            </View>
+          );
+        })}
+        <Pressable
+          accessibilityRole="button"
+          onPress={onAddCustom}
+          style={({pressed}) => [styles.vendorMain, styles.vendorAdd, pressed && styles.pressed]}>
+          <Icon icon={faPlus} size={12} color={t.accent} />
+          <Text style={styles.vendorAddText}>{tr('settings_add_custom_vendor')}</Text>
+        </Pressable>
+      </ScrollView>
+    </Sheet>
+  );
+}
+
 /**
  * Model setup in the order a newcomer needs it: a vendor key first, then the
  * model that chats, then everything optional.
@@ -74,11 +141,12 @@ export function ModelsScreen({navigation}: Props) {
   const [state, setState] = useState<ModelsState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [picker, setPicker] = useState<'chat' | 'fallback' | null>(null);
+  const [picker, setPicker] = useState<'vendor' | 'model' | 'fallback' | null>(null);
+  // The vendor whose models the model picker lists.
+  const [chatVendor, setChatVendor] = useState('');
   const [fallbackOpen, setFallbackOpen] = useState(false);
   // Switched on before any model is in the chain: nothing to save until one is added.
   const [fallbackDraft, setFallbackDraft] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ProviderEntry | null>(null);
   const [custom, setCustom] = useState<ProviderEntry | 'new' | null>(null);
   const [removing, setRemoving] = useState<ProviderEntry | null>(null);
@@ -118,20 +186,20 @@ export function ModelsScreen({navigation}: Props) {
   const fallback = state.capabilities.chat_fallback;
   const primary: ModelPick = {provider: chat.current_provider, model: chat.current_model};
   const primaryProvider = byId.get(primary.provider);
-  const primaryInfo = primaryProvider && modelsOf(primaryProvider).find(m => m.name === primary.model);
   const providerName = (id: string) => {
     const p = byId.get(id);
     return p ? vendorName(p) : id;
   };
-  const builtins = providers.filter(p => !p.is_custom && p.api_key_field);
+  // The CowAgent model service leads, as on the web console.
+  const builtins = providers
+    .filter(p => !p.is_custom && p.api_key_field)
+    .sort((a, b) => Number(b.id === COWAGENT_PROVIDER_ID) - Number(a.id === COWAGENT_PROVIDER_ID));
   const customs = providers.filter(p => p.is_custom && p.id.startsWith('custom:'));
-  const ready = [...builtins.filter(p => p.configured), ...customs];
-  const addable = builtins.filter(p => !p.configured);
+  const vendors = [...builtins, ...customs];
   const hasVendor = providers.some(p => p.configured);
   // The chosen model only answers once its vendor has a key.
-  const chatBlocked = !!primary.model && !primaryProvider?.configured;
-  // With nothing set up yet, the quickest start is a key for the model already chosen.
-  const fillPrimaryKey = chatBlocked && !hasVendor && !!primaryProvider?.api_key_field;
+  const chatReady = !!primary.model && !!primaryProvider?.configured;
+  const vendorPick = byId.get(chatVendor);
   const capabilities = OTHER_CAPABILITIES.filter(key => state.capabilities[key]);
   const fallbackOn = fallback.enabled && fallback.chain.length > 0;
   const fallbackShown = fallbackOn || fallbackDraft;
@@ -146,35 +214,50 @@ export function ModelsScreen({navigation}: Props) {
 
   const openVendor = (p: ProviderEntry) => (p.id.startsWith('custom:') ? setCustom(p) : setEditing(p));
 
-  const onAddVendor = (key: string) => {
-    setAdding(false);
-    if (key === CUSTOM_VENDOR) {
-      later(() => setCustom('new'));
+  const openModels = (id: string) => {
+    setChatVendor(id);
+    setPicker('model');
+  };
+
+  // A vendor without a key is set up first, then its models are offered.
+  const pickVendor = (p: ProviderEntry) => {
+    setPicker(null);
+    if (p.configured || p.id.startsWith('custom:')) {
+      later(() => openModels(p.id));
       return;
     }
-    const p = byId.get(key);
-    if (p) {
-      later(() => setEditing(p));
-    }
+    setChatVendor(p.id);
+    later(() => setEditing(p));
   };
 
-  const openChatPicker = () => {
-    if (hasVendor) {
-      setPicker('chat');
-    } else {
-      setAdding(true);
-    }
+  const editVendor = (p: ProviderEntry) => {
+    setPicker(null);
+    setChatVendor('');
+    later(() => openVendor(p));
   };
 
-  /** After a key is saved: if chat still cannot answer, go straight to picking a model it can use. */
+  const addCustom = () => {
+    setPicker(null);
+    later(() => setCustom('new'));
+  };
+
+  const openModelPicker = () => (chatReady ? openModels(primary.provider) : setPicker('vendor'));
+
+  /** After a key is saved: go on to a model of the vendor just set up, or of any vendor while chat still can't answer. */
   const afterVendorSaved = async (message: string) => {
     const next = await load();
     reloadConfig().catch(() => undefined);
     const nextChat = next?.capabilities.chat;
     const nextProvider = next?.providers.find(p => p.id === nextChat?.current_provider);
-    if (next && !(nextChat?.current_model && nextProvider?.configured)) {
+    const chatOk = !!nextChat?.current_model && !!nextProvider?.configured;
+    // The CowAgent quick setup points chat at itself already.
+    if (chatVendor && !(chatOk && nextChat?.current_provider === chatVendor)) {
+      later(() => setPicker('model'));
+      return;
+    }
+    if (next && !chatOk) {
       showToast(tr('settings_pick_chat_model'));
-      later(() => setPicker('chat'));
+      later(() => setPicker('vendor'));
       return;
     }
     showToast(message);
@@ -227,7 +310,7 @@ export function ModelsScreen({navigation}: Props) {
   const addFallback = () => {
     if (!hasVendor) {
       setFallbackOpen(false);
-      later(() => setAdding(true));
+      later(() => setPicker('vendor'));
       return;
     }
     setFallbackOpen(false);
@@ -254,11 +337,6 @@ export function ModelsScreen({navigation}: Props) {
     }
   };
 
-  const chatMeta = !primary.model
-    ? tr('settings_chat_model_empty')
-    : chatBlocked
-      ? tr('settings_chat_model_blocked')
-      : [providerName(primary.provider), primaryInfo ? describeModel(primaryInfo) : ''].filter(Boolean).join(' · ');
 
   return (
     <View style={styles.root}>
@@ -266,28 +344,8 @@ export function ModelsScreen({navigation}: Props) {
       <ScrollView
         contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.t3} colors={[t.green]} />}>
-        {!hasVendor && (
-          <SettingCard>
-            <View style={styles.guide}>
-              <View style={styles.guideHead}>
-                <View style={styles.guideIcon}>
-                  <Icon icon={faKey} size={14} color={t.accent} />
-                </View>
-                <Text style={styles.guideText}>{tr('settings_setup_text')}</Text>
-              </View>
-              <ActionButton
-                label={tr('settings_add_vendor')}
-                icon={faPlus}
-                tone="primary"
-                onPress={() => setAdding(true)}
-                style={styles.guideButton}
-              />
-            </View>
-          </SettingCard>
-        )}
-
         <CardLabel
-          first={hasVendor}
+          first
           action={
             <Pressable
               accessibilityRole="button"
@@ -305,45 +363,18 @@ export function ModelsScreen({navigation}: Props) {
           {tr('settings_chat_model')}
         </CardLabel>
         <SettingCard>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={trf('settings_primary_a11y', {model: primary.model})}
-            onPress={fillPrimaryKey && primaryProvider ? () => openVendor(primaryProvider) : openChatPicker}
-            style={({pressed}) => [styles.primary, pressed && styles.pressed]}>
-            <View style={styles.primaryText}>
-              <Text style={styles.primaryName} numberOfLines={1}>
-                {primary.model || tr('common_not_configured')}
-              </Text>
-              <View style={styles.primaryMetaRow}>
-                {chatBlocked && <Icon icon={faCircleExclamation} size={11} color={t.danger} />}
-                <Text style={[styles.primaryMeta, chatBlocked && styles.danger]} numberOfLines={2}>
-                  {chatMeta}
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.switchText}>{fillPrimaryKey ? tr('settings_fill_key') : tr('settings_switch')}</Text>
-          </Pressable>
-        </SettingCard>
-
-        <CardLabel>{tr('settings_vendors')}</CardLabel>
-        <SettingCard>
-          {ready.map(p => (
-            <SettingRow
-              key={p.id}
-              icon={p.id.startsWith('custom:') ? faCode : faPlug}
-              title={vendorName(p)}
-              detail={
-                p.id.startsWith('custom:')
-                  ? p.api_base || tr('settings_custom_api')
-                  : p.api_key_masked
-                    ? compactMask(p.api_key_masked)
-                    : tr('settings_vendor_connected')
-              }
-              right={p.id === primary.provider ? <StatusTag label={tr('settings_vendor_in_use')} on /> : undefined}
-              onPress={() => openVendor(p)}
-            />
-          ))}
-          <SettingRow icon={faPlus} title={tr('settings_add_vendor')} onPress={() => setAdding(true)} last />
+          <SettingRow
+            title={tr('settings_chat_provider')}
+            value={primary.provider && hasVendor ? providerName(primary.provider) : tr('settings_pending')}
+            detail={hasVendor && !chatReady && !!primary.model ? tr('settings_chat_model_blocked') : undefined}
+            onPress={() => setPicker('vendor')}
+          />
+          <SettingRow
+            title={tr('settings_model')}
+            value={chatReady ? primary.model : hasVendor ? tr('settings_unpicked') : tr('settings_pending')}
+            onPress={openModelPicker}
+            last
+          />
         </SettingCard>
 
         {(capabilities.length > 0 || !!state.capabilities.search) && (
@@ -418,25 +449,19 @@ export function ModelsScreen({navigation}: Props) {
           </Pressable>
         )}
       </Sheet>
-      <ChoiceSheet
-        visible={adding}
-        title={tr('settings_add_vendor')}
-        options={[
-          ...addable.map(p => ({key: p.id, label: vendorName(p), icon: faPlug})),
-          {
-            key: CUSTOM_VENDOR,
-            label: tr('settings_add_custom_vendor'),
-            desc: tr('settings_custom_vendor_desc'),
-            icon: faCode,
-          },
-        ]}
-        onSelect={onAddVendor}
-        onClose={() => setAdding(false)}
+      <VendorSheet
+        visible={picker === 'vendor'}
+        vendors={vendors}
+        selected={chatReady ? primary.provider : ''}
+        onPick={pickVendor}
+        onEdit={editVendor}
+        onAddCustom={addCustom}
+        onClose={() => setPicker(null)}
       />
       <ModelPicker
-        visible={picker === 'chat'}
-        title={tr('settings_chat_model')}
-        providers={providers}
+        visible={picker === 'model'}
+        title={vendorPick ? vendorName(vendorPick) : tr('settings_chat_model')}
+        providers={vendorPick ? [vendorPick] : []}
         selected={primary}
         onSelect={pickChat}
         onClose={() => setPicker(null)}
@@ -455,7 +480,10 @@ export function ModelsScreen({navigation}: Props) {
       />
       <ProviderSheet
         provider={editing}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          setChatVendor('');
+        }}
         onSaved={async () => {
           setEditing(null);
           await afterVendorSaved(tr('common_saved'));
@@ -469,7 +497,10 @@ export function ModelsScreen({navigation}: Props) {
       />
       <CustomProviderSheet
         target={custom}
-        onClose={() => setCustom(null)}
+        onClose={() => {
+          setCustom(null);
+          setChatVendor('');
+        }}
         onSaved={async name => {
           setCustom(null);
           await afterVendorSaved(trf('settings_named_saved', {name}));
@@ -497,28 +528,27 @@ const useStyles = makeStyles(t => ({
   root: {flex: 1, backgroundColor: t.grouped},
   body: {paddingTop: 8},
   pressed: {opacity: 0.6},
-  guide: {paddingHorizontal: 16, paddingTop: 16, paddingBottom: 14},
-  guideHead: {flexDirection: 'row', alignItems: 'center', gap: 12},
-  guideIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.accentSoft,
-  },
-  guideText: {flex: 1, fontSize: 15, lineHeight: 22, color: t.t1},
-  guideButton: {marginTop: 14},
   headLink: {flexDirection: 'row', alignItems: 'center', gap: 5},
   headLinkText: {fontSize: 13, color: t.t3},
   headLinkOn: {color: t.accent, fontWeight: '500'},
-  primary: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 16},
-  primaryText: {flex: 1, minWidth: 0},
-  primaryName: {fontSize: 17, fontWeight: '600', letterSpacing: -0.3, color: t.t1},
-  primaryMetaRow: {flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4},
-  primaryMeta: {flexShrink: 1, fontSize: 13, color: t.t3},
-  danger: {color: t.danger},
-  switchText: {fontSize: 14, fontWeight: '500', color: t.accent},
+  sheetScroll: {flexGrow: 0, flexShrink: 1},
+  vendorRow: {flexDirection: 'row', alignItems: 'center'},
+  vendorMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    borderRadius: 10,
+  },
+  vendorName: {flex: 1, fontSize: 15, color: t.t1},
+  vendorActive: {color: t.accent, fontWeight: '600'},
+  vendorState: {fontSize: 12, color: t.t4},
+  vendorReady: {color: t.t3},
+  vendorEdit: {width: 32, height: 32, marginRight: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 16},
+  vendorAdd: {flex: 0, marginTop: 4},
+  vendorAddText: {fontSize: 15, fontWeight: '500', color: t.accent},
   fbToggle: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 10},
   fbToggleText: {flex: 1, fontSize: 15, color: t.t1},
   fbRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 10},
