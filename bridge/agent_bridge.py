@@ -1069,8 +1069,17 @@ class AgentBridge:
             {"role": "user", "content": [{"type": "text", "text": query}]},
             *(result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]),
         ]
+        if result.files:
+            closing = next((m for m in reversed(turn) if m.get("role") == "assistant"), None)
+            if closing is not None:
+                closing["extras"] = {**(closing.get("extras") or {}), "files_written": list(result.files)}
+            if on_event:
+                from agent.protocol.artifact import peer_artifacts
+
+                for artifact in peer_artifacts(result.files, session_id, owner.id):
+                    on_event({"type": "artifact", "timestamp": time.time(), "data": artifact})
         if result.output_truncated:
-            turn[-1]["extras"] = {"output_truncated": True}
+            turn[-1]["extras"] = {**(turn[-1].get("extras") or {}), "output_truncated": True}
             if show_output_limit_notice:
                 from agent.protocol.agent_stream import output_limit_notice
 

@@ -166,6 +166,26 @@ def test_edits_inside_the_directory_only(tmp_path):
     assert permission.decide(FULL_ACCESS, outside, cwd).allowed
 
 
+def test_extra_roots_are_writable_outside_read_only():
+    # Away from the temp dir, which is always writable.
+    base = os.path.join(os.path.abspath(os.sep), "cow-extra-roots-test")
+    cwd, site = os.path.join(base, "proj"), os.path.join(base, "websites")
+    call = {"kind": "edit", "locations": [{"path": os.path.join(site, "index.html")}]}
+    assert not permission.decide(WORKSPACE_WRITE, call, cwd).allowed
+    assert permission.decide(WORKSPACE_WRITE, call, cwd, extra_roots=[site]).allowed
+    assert not permission.decide(READ_ONLY, call, cwd, extra_roots=[site]).allowed
+
+
+def test_session_opens_with_where_web_pages_go(tmp_path, monkeypatch):
+    from agent.external import assets
+
+    monkeypatch.setattr(assets, "_core_files", lambda workspace: [])
+    monkeypatch.setattr(assets, "_skills_context", lambda agent_id: "")
+    monkeypatch.setattr("common.publish.build_publish_prompt", lambda ws: [f"pages go to {ws}/websites"])
+    spec = parse_spec({"id": "codex", "command": "y", "workspace": str(tmp_path), "share_assets": False})
+    assert f"pages go to {tmp_path}/websites" in assets.session_context(spec)
+
+
 def test_protected_files_are_refused_inside_the_directory(tmp_path):
     cwd = str(tmp_path)
     secret = os.path.join(cwd, "config.json")
@@ -328,6 +348,65 @@ def test_delegated_turn_relays_steps_and_returns_the_reply(fake):
     assert "tool_execution_end" in kinds and "message_update" in kinds
     end = next(e for e in events if e["type"] == "tool_execution_end")["data"]
     assert end["status"] == "success" and "edited" in end["result"]
+
+
+def test_files_the_turn_wrote_are_reported(fake):
+    transport, work, _ = fake
+    (work / "old.html").write_text("untouched")
+    result = transport.invoke(_request("fake", task=f"EDIT {work}/page.html"))
+    assert result.ok, result.error
+    assert result.files == [os.path.realpath(work / "page.html")]
+    # A source file it changed is not a deliverable, as for a local command.
+    assert transport.invoke(_request("fake", task=f"EDIT {work}/notes.txt")).files == []
+
+
+def test_web_pages_go_to_its_websites_dir_outside_the_project(fake, tmp_path, monkeypatch):
+    transport, work, _ = fake
+    site = tmp_path / "websites"
+    site.mkdir()
+    monkeypatch.setattr("agent.external.assets.publish_dir", lambda spec: str(site))
+    result = transport.invoke(_request("fake", task=f"EDIT {site}/index.html"))
+    assert result.ok, result.error
+    assert "edit was refused" not in result.content
+    assert result.files == [os.path.realpath(site / "index.html")]
+    (session,) = transport.pool._sessions.values()
+    assert session.write_roots == [str(site)]
+
+
+def test_the_phone_does_not_start_engines(fake, monkeypatch):
+    transport, work, _ = fake
+    monkeypatch.setenv("COW_DEPLOYMENT", "mobile")
+    result = transport.invoke(_request("fake", task=f"EDIT {work}/page.html"))
+    assert not result.ok
+    assert "cannot start" in result.error
+    assert len(transport.pool) == 0
+
+
+def test_console_on_the_phone_offers_no_engines(monkeypatch):
+    import json
+
+    from channel.web.api import agents as api
+
+    monkeypatch.setenv("COW_DEPLOYMENT", "mobile")
+    monkeypatch.setattr(api, "_require_auth", lambda: None)
+    monkeypatch.setattr(api.web, "header", lambda *a, **k: None)
+
+    class _Service:
+        def snapshot(self):
+            return {"default_agent_id": "cow", "agents": [], "revision": "r1"}
+
+    monkeypatch.setattr(api, "_agent_admin_service", lambda: _Service())
+    monkeypatch.setattr(api, "_annotate_avatar_revs", lambda snap: snap)
+    assert json.loads(api.AgentsHandler().GET())["engines"] is False
+
+    for body in ({"action": "list_engines"}, {"action": "create", "id": "x", "engine": {"preset": "codex"}},
+                 {"action": "update", "id": "x", "engine": {"preset": "codex"}}):
+        monkeypatch.setattr(api.web, "data", lambda b=body: json.dumps(b))
+        out = json.loads(api.AgentsHandler().POST())
+        assert out["status"] == "error" and "computer" in out["message"]
+
+    monkeypatch.setenv("COW_DEPLOYMENT", "desktop")
+    assert json.loads(api.AgentsHandler().GET())["engines"] is True
 
 
 def test_session_is_reused_and_cleared(fake):
@@ -802,6 +881,42 @@ def test_peer_chunks_relay_as_local_run_events():
     assert end["data"]["execution_time"] == 0.25 and end["data"]["result"] == "a\nb"
     assert _chunk_as_agent_event({"chunk_type": "content", "delta": ""}) is None
     assert _chunk_as_agent_event({"chunk_type": "speaker"}) is None
+
+
+def test_a_spoken_turn_records_and_shows_the_files_it_wrote(tmp_path, clean_transports, monkeypatch):
+    import types
+
+    import agent.external as external
+    from agent.multiagent import PeerAgent
+    from bridge.agent_bridge import AgentBridge
+
+    page = tmp_path / "page.html"
+    page.write_text("<p>hi</p>")
+
+    class _Engine(PeerTransport):
+        def invoke(self, request, on_event=None):
+            return InvokeResult(status="done", content="made it", agent_id="codex",
+                                agent_name="Codex", files=[str(page)])
+
+    set_transport(_Engine())
+    monkeypatch.setattr(external, "session_mode", lambda *a: "")
+    monkeypatch.setattr("agent.multiagent.resolve_teammate", lambda *a, **k: None)
+    monkeypatch.setattr("agent.protocol.artifact.artifact_root_for", lambda *a, **k: str(tmp_path))
+    bridge = AgentBridge.__new__(AgentBridge)
+    owner = types.SimpleNamespace(id="codex", name="Codex", workspace=str(tmp_path))
+    bridge.agent_registry = types.SimpleNamespace(get=lambda *a, **k: owner)
+    bridge._session_members = lambda *a: []
+    bridge._delegation_timeout = lambda: 60
+    bridge._shared_history = lambda *a: []
+    stored, events = [], []
+    bridge._persist_messages = lambda session_id, messages, *a: stored.extend(messages)
+
+    reply = bridge._speak_on_peer("make a page", "s1", "codex", PeerAgent(id="codex", name="Codex"),
+                                  on_event=events.append)
+    assert reply.content == "made it"
+    assert stored[-1]["extras"] == {"files_written": [str(page)], "agent_id": "codex"}
+    cards = [e["data"] for e in events if e["type"] == "artifact"]
+    assert [(c["path"], c["kind"]) for c in cards] == [(os.path.realpath(page), "html")]
 
 
 def test_turn_with_tools_is_recorded_like_a_local_run():

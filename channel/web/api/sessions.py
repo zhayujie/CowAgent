@@ -86,11 +86,12 @@ def _path_sent_by_step(step: dict) -> str:
     return "" if path.lower().startswith(("http://", "https://")) else path
 
 
-def _artifacts_from_steps(steps, session_id: str = None, agent_id: str = None) -> list:
+def _artifacts_from_steps(steps, session_id: str = None, agent_id: str = None, extras=None) -> list:
     """
     Rebuild the artifact cards of a persisted assistant message.
 
-    History replay has no SSE events, so the tool calls are the only record.
+    History replay has no SSE events, so the tool calls are the only record,
+    along with the files an external engine's turn listed in ``extras``.
     Doing this server-side keeps one implementation of the workspace-internal
     filter — and lets absolute paths inside the workspace be recognised, which
     a client mirroring the rules can't do.
@@ -98,25 +99,40 @@ def _artifacts_from_steps(steps, session_id: str = None, agent_id: str = None) -
     ``session_id`` anchors detection to the session's working dir (the project
     dir when one is open), matching the live SSE path; otherwise state_root.
     """
-    from agent.protocol.artifact import build_sent_artifact, get_workspace_root, safe_build_artifact
+    from agent.protocol.artifact import (
+        build_sent_artifact,
+        command_files_from_result,
+        get_workspace_root,
+        reported_files,
+        safe_build_artifact,
+    )
 
-    out = []
-    seen = set()
-    root = None
+    candidates = []
     for step in steps or []:
         if not isinstance(step, dict) or step.get("type") != "tool" or step.get("is_error"):
             continue
         sent = _path_sent_by_step(step)
-        for path in [sent] if sent else _paths_written_by_step(step):
-            if root is None:
-                root = _get_workspace_root(session_id, agent_id) if session_id else get_workspace_root()
-            info = build_sent_artifact(path, root) if sent else safe_build_artifact(path, root)
-            if not info or info["path"] in seen:
-                continue
-            seen.add(info["path"])
-            payload = _build_artifact_payload(info)
-            if payload:
-                out.append(payload)
+        if sent:
+            candidates.append((sent, build_sent_artifact))
+        elif step.get("name") == "agent_delegate":
+            candidates += [(p, build_sent_artifact) for p in command_files_from_result(step.get("result"))]
+        else:
+            candidates += [(p, safe_build_artifact) for p in _paths_written_by_step(step)]
+    candidates += [(p, build_sent_artifact) for p in reported_files(extras)]
+
+    out = []
+    seen = set()
+    root = None
+    for path, build in candidates:
+        if root is None:
+            root = _get_workspace_root(session_id, agent_id) if session_id else get_workspace_root()
+        info = build(path, root)
+        if not info or info["path"] in seen:
+            continue
+        seen.add(info["path"])
+        payload = _build_artifact_payload(info)
+        if payload:
+            out.append(payload)
     return out
 
 
@@ -1247,7 +1263,7 @@ class HistoryHandler:
                         logger.debug(f"[WebChannel] history media rewrite skipped: {e}")
                 _add_subagent_displays(msg.get("steps"))
                 _add_delegate_displays(msg.get("steps"))
-                artifacts = _artifacts_from_steps(msg.get("steps"), session_id, agent_id)
+                artifacts = _artifacts_from_steps(msg.get("steps"), session_id, agent_id, msg.get("extras"))
                 if artifacts:
                     msg["artifacts"] = artifacts
             _link_board_tasks(result.get("messages") or [], store)

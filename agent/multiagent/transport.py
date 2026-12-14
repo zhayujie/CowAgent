@@ -114,6 +114,8 @@ class InvokeResult:
     # The reply as transcript messages when it used tools (assistant tool_use,
     # user tool_result, ..., assistant text); empty for a plain text reply.
     messages: List[dict] = field(default_factory=list, repr=False)
+    # Absolute paths of the user-facing files the turn created or changed.
+    files: List[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:

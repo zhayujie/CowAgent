@@ -4,6 +4,7 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {AgentAvatar} from '../components/AgentAvatar';
+import {engineLabel} from '../components/EngineForm';
 import {CardLabel, Footnote, SettingCard, SettingRow, StatusTag} from '../components/settings';
 import {EmptyState, PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
@@ -16,8 +17,11 @@ import {makeStyles, useTheme} from '../theme/theme';
 
 type Props = StackScreenProps<RootStackParamList, 'Agents'>;
 
-/** "gpt-5" for an Agent with its own model, "跟随全局 · gpt-5" otherwise. */
+/** "gpt-5" for an Agent with its own model, "跟随全局 · gpt-5" otherwise, the engine's name for an external one. */
 export function agentModelLabel(agent: AgentProfile, globalModel?: string): string {
+  if (agent.engine) {
+    return engineLabel(agent.engine);
+  }
   if (agent.model) {
     return agent.model;
   }

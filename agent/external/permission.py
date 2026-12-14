@@ -89,16 +89,18 @@ def decide(
     cwd: str,
     protected_paths: Iterable[str] = (),
     read_only_tools: Iterable[str] = (),
+    extra_roots: Iterable[str] = (),
 ) -> Verdict:
     """``read_only_tools`` are tool names (as the agent reports them) that only
-    read, such as the memory tools CowAgent serves it; they pass like reads."""
+    read, such as the memory tools CowAgent serves it; they pass like reads.
+    ``extra_roots`` are writable besides ``cwd`` in workspace-write mode."""
     mode = normalize_mode(mode)
     if mode == FULL_ACCESS:
         return Verdict(True)
     tool_call = tool_call if isinstance(tool_call, dict) else {}
     kind = str(tool_call.get("kind") or "other")
     protected = list(protected_paths)
-    roots = [cwd] if cwd else []
+    roots = ([cwd] if cwd else []) + [r for r in extra_roots if r]
 
     if kind in _READ_KINDS:
         return Verdict(True)

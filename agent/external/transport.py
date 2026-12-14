@@ -286,11 +286,21 @@ class _SessionPool:
             return len(self._sessions)
 
 
-def _new_session(spec: ExternalAgentSpec, mode: str, cwd: str, root: str, context: str) -> ExternalSession:
+def _new_session(spec: ExternalAgentSpec, mode: str, cwd: str, root: str, context: str,
+                 write_roots: Optional[List[str]] = None) -> ExternalSession:
     from agent.external import assets, tools
 
     return ExternalSession(spec, mode, cwd, child_env(spec), protected_paths(), root=root,
-                           context=context, tools=tools.bridge(), memory_root=assets.memory_root(spec))
+                           context=context, tools=tools.bridge(), memory_root=assets.memory_root(spec),
+                           write_roots=write_roots)
+
+
+def _inside(path: str, root: str) -> bool:
+    path, root = (os.path.normcase(os.path.realpath(p)) for p in (path, root))
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
 
 
 def _write_back(session: ExternalSession) -> None:
@@ -341,6 +351,14 @@ class ExternalAgentTransport(PeerTransport):
         if request.mode == MODE_CLEAR:
             self.pool.discard(spec.id, request.root_session_id)
             return InvokeResult(status="done", agent_id=spec.id, agent_name=spec.name)
+        from common.deployment import is_mobile
+
+        if is_mobile():
+            return InvokeResult.failed(
+                f"{spec.name} runs on {spec.preset or 'an external engine'}, which this phone cannot start; "
+                "chat with it from CowAgent on a computer, or a phone connected to one",
+                spec.id, spec.name,
+            )
 
         started = time.monotonic()
         mode = effective_mode(spec, request.permission_mode)
@@ -353,9 +371,13 @@ class ExternalAgentTransport(PeerTransport):
             # Read every turn, so an edited persona or a new memory reaches it
             # on the next turn rather than whenever the session ends.
             context = assets.session_context(spec)
+            # Its web pages go to its websites/ dir (see session_context), which
+            # lies outside cwd when the conversation works in a project.
+            publish = assets.publish_dir(spec)
+            extra_roots = [publish] if publish and not _inside(publish, cwd) else []
             session = self.pool.acquire(
                 spec, request.root_session_id, mode, cwd,
-                factory=lambda: _new_session(spec, mode, cwd, request.root_session_id, context),
+                factory=lambda: _new_session(spec, mode, cwd, request.root_session_id, context, extra_roots),
                 context=context,
             )
         except Exception as e:
@@ -364,6 +386,11 @@ class ExternalAgentTransport(PeerTransport):
 
         turn = Turn(speak=request.mode == MODE_SPEAK, on_event=on_event)
         timeout = spec.timeout_seconds or request.timeout_seconds or _DEFAULT_TIMEOUT
+        from agent.protocol.artifact import files_changed_in_dir, snapshot_dir_files
+
+        # The engine writes through tools of its own (a shell, a JS REPL, a
+        # patch), so what it produced is read off its directory, not its steps.
+        files_before = {root: snapshot_dir_files(root) for root in [cwd, *extra_roots]}
         try:
             # Started first: whether it resumed decides what the prompt repeats.
             session.ensure_started()
@@ -387,11 +414,14 @@ class ExternalAgentTransport(PeerTransport):
                 f"- {d}" for d in turn.denied[:5]
             )
         session.record(request.task, content)
+        files = list(dict.fromkeys(
+            f for root, before in files_before.items() for f in files_changed_in_dir(root, before)
+        ))
         duration = time.monotonic() - started
         logger.info(f"[ExternalAgent] <- {spec.id} done in {duration:.1f}s "
-                    f"(stop={stop_reason}, {len(content)} chars)")
+                    f"(stop={stop_reason}, {len(content)} chars, {len(files)} files)")
         return InvokeResult(status="done", content=content, agent_id=spec.id, agent_name=spec.name,
-                            duration_seconds=duration, messages=turn.messages(content))
+                            duration_seconds=duration, messages=turn.messages(content), files=files)
 
     @staticmethod
     def _failed(spec: ExternalAgentSpec, turn: Turn, error: str, started: float) -> InvokeResult:

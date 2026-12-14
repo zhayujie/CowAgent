@@ -297,11 +297,12 @@ class _Boundary:
     caches), so read-only is enforced as "writable only there".
     """
 
-    def __init__(self, mode: str, cwd: str, state_dirs: List[str], protected: List[str]):
+    def __init__(self, mode: str, cwd: str, state_dirs: List[str], protected: List[str],
+                 work_dirs: Optional[List[str]] = None):
         from agent.permission import READ_ONLY, WORKSPACE_WRITE
 
         self._mode = WORKSPACE_WRITE if mode == READ_ONLY else mode
-        self._roots = list(state_dirs) if mode == READ_ONLY else [cwd, *state_dirs]
+        self._roots = list(state_dirs) if mode == READ_ONLY else [cwd, *(work_dirs or []), *state_dirs]
         self._protected = protected
 
     def effective_permission_mode(self) -> str:
@@ -322,10 +323,14 @@ class ExternalSession:
 
     def __init__(self, spec: ExternalAgentSpec, mode: str, cwd: str,
                  env: Dict[str, str], protected: List[str], root: str = "",
-                 context: str = "", tools=None, memory_root: str = ""):
+                 context: str = "", tools=None, memory_root: str = "",
+                 write_roots: Optional[List[str]] = None):
         self.spec = spec
         self.mode = mode
         self.cwd = cwd
+        # Writable besides cwd unless read-only, e.g. the Agent's websites/
+        # dir while it works in a project directory.
+        self.write_roots = [p for p in (write_roots or []) if p]
         self.root = root or ""
         self._env = env
         self._protected = protected
@@ -375,7 +380,7 @@ class ExternalSession:
             from agent.security import sandbox
 
             state_dirs = [os.path.expanduser(p) for p in self.spec.writable]
-            boundary = _Boundary(self.mode, self.cwd, state_dirs, self._protected)
+            boundary = _Boundary(self.mode, self.cwd, state_dirs, self._protected, self.write_roots)
             wrapped = sandbox.wrap(argv, boundary, cwd=self.cwd, network=True)
         except Exception as e:
             logger.debug(f"[ExternalAgent] sandbox unavailable: {e}")
@@ -595,7 +600,8 @@ class ExternalSession:
             raise AcpError(f"method not supported: {method}", code=-32601)
         tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
         verdict = permission.decide(self.mode, tool_call, self.cwd, self._protected,
-                                    read_only_tools=self._read_only_tools())
+                                    read_only_tools=self._read_only_tools(),
+                                    extra_roots=self.write_roots)
         option = permission.pick_option(params.get("options"), verdict.allowed)
         title = tool_call.get("title") or tool_call.get("kind") or "action"
         if verdict.allowed and option is not None:

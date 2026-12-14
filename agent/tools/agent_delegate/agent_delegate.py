@@ -725,18 +725,23 @@ class AgentDelegateTool(BaseTool):
         display = format_delegate_result(
             source.name, target.name, result.content, status="done", duration_seconds=duration,
         )
-        return ToolResult.success(
-            {
-                "run_id": run_id,
-                "agent_id": target.id,
-                "agent_name": result.agent_name or target.name,
-                "delegated_by": source.id,
-                "depth": depth,
-                "status": "done",
-                "content": result.content,
-            },
-            display=display,
-        )
+        payload = {
+            "run_id": run_id,
+            "agent_id": target.id,
+            "agent_name": result.agent_name or target.name,
+            "delegated_by": source.id,
+            "depth": depth,
+            "status": "done",
+            "content": result.content,
+        }
+        if result.files:
+            # First, so the list survives history trimming a long reply's tail.
+            payload = {"files_written": list(result.files), **payload}
+            from agent.protocol.artifact import peer_artifacts
+
+            for artifact in peer_artifacts(result.files, root_session_id, source.id):
+                self.emit_event("artifact", artifact)
+        return ToolResult.success(payload, display=display)
 
 
 def attach_agent_delegate_to_tool(tool, agent_bridge, context: Context) -> None:

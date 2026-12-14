@@ -16,6 +16,7 @@ import type {
 import type {
   AgentCoreFile,
   AgentCoreFileContent,
+  AgentEngine,
   AgentProfile,
   AgentsResponse,
   ArtifactsPage,
@@ -368,6 +369,8 @@ export type AgentPatch = Partial<
     model: string;
     bot_type: string;
     make_default: boolean;
+    /** Null moves an Agent off its external engine onto CowAgent, for good. */
+    engine: AgentEngine | null;
   }
 >;
 
@@ -415,6 +418,12 @@ export async function createAgent(fields: {id: string; name: string; description
       clone_from: fields.cloneFrom || null,
     },
   });
+}
+
+/** Engine catalog, checks and installs: list_engines, check_engine, install_engine, engine_job. */
+export async function agentEngineAction<T>(body: Record<string, unknown>) {
+  const res = await http.request<{result: T}>('/api/agents', {body});
+  return res.result;
 }
 
 export async function uploadAgentAvatar(agentId: string, file: PickedFile) {

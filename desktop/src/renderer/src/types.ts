@@ -1044,6 +1044,23 @@ export interface AgentProfile {
   knowledge?: string[]
   // "shared" (reads the default Agent's knowledge base) or "own" (private dir).
   knowledge_mode?: 'shared' | 'own'
+  // Set when the Agent's turns run on an external program (Claude Code, Codex,
+  // ...) instead of CowAgent itself. Secret-looking env values arrive masked.
+  engine?: AgentEngine | null
+}
+
+export interface AgentEngine {
+  protocol?: string
+  preset?: string
+  command?: string[] | string
+  args?: string[]
+  cwd?: string
+  permission_mode?: string
+  timeout_seconds?: number
+  env?: Record<string, string>
+  share_assets?: boolean
+  mode?: string
+  writable?: string[]
 }
 
 // A stored channel_instances record from the roster (team.json).
