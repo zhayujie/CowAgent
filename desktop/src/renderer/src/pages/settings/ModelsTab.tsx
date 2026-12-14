@@ -910,11 +910,16 @@ const TtsCard: React.FC<{
   const [voice, setVoice] = useState(state.current_voice || '')
   const [mode, setMode] = useState<'off' | 'voice_if_voice' | 'always'>(state.reply_mode || 'off')
 
-  const providerOptions = (state.providers || []).map((id) => ({ value: id, label: providerLabel(data, id) }))
+  // No provider means auto: the runtime takes the first vendor with a key (suggested_provider).
+  const providerOptions = [
+    { value: '', label: t('models_auto') },
+    ...(state.providers || []).map((id) => ({ value: id, label: providerLabel(data, id) })),
+  ]
   const modelOptions = normEntries(state.provider_models?.[provider]).map((o) => ({
     value: o.value,
-    label: o.value,
-    hint: o.hint,
+    // An empty value is the vendor's own default (e.g. DeepSeek): show its hint instead of a blank row.
+    label: o.value || o.hint || t('models_default_option'),
+    hint: o.value ? o.hint : undefined,
   }))
   const voiceOptions = resolveVoices(provider, model, state.provider_voices).map((o) => ({
     value: o.value,
@@ -971,25 +976,32 @@ const TtsCard: React.FC<{
                 placeholder={t('models_select_provider')}
                 onChange={handleProvider}
               />
-            </Field>
-            <Field label={t('models_model')}>
-              {useFreeText ? (
-                // Catalog-less custom vendor: type the model directly.
-                <TextInput
-                  className="font-mono"
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                  placeholder={t('config_custom_model_hint')}
-                />
-              ) : (
-                <Dropdown
-                  value={model}
-                  options={modelOptions}
-                  placeholder={t('models_select_model')}
-                  onChange={handleModel}
-                />
+              {!provider && (
+                <div className="mt-1.5">
+                  <FallbackHint state={{ fallback_provider: state.suggested_provider }} data={data} />
+                </div>
               )}
             </Field>
+            {!!provider && (
+              <Field label={t('models_model')}>
+                {useFreeText ? (
+                  // Catalog-less custom vendor: type the model directly.
+                  <TextInput
+                    className="font-mono"
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    placeholder={t('config_custom_model_hint')}
+                  />
+                ) : (
+                  <Dropdown
+                    value={model}
+                    options={modelOptions}
+                    placeholder={t('models_select_model')}
+                    onChange={handleModel}
+                  />
+                )}
+              </Field>
+            )}
             {voiceOptions.length > 0 && (
               <Field label={t('models_voice')}>
                 <Dropdown value={voice} options={voiceOptions} placeholder={t('models_select_voice')} onChange={setVoice} />
