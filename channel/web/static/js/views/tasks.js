@@ -448,6 +448,9 @@ function runTaskNow(task, button, onStarted) {
                 setTimeout(() => {
                     button.innerHTML = originalHtml;
                     button.disabled = false;
+                    // The task may have been changed or removed from a chat since the list loaded.
+                    tasksLoaded = false;
+                    loadTasksView();
                 }, 2000);
             });
         }
