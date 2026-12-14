@@ -35,6 +35,18 @@ def _json_body(payload):
     return body
 
 
+def _history_dir(knowledge_dir) -> str:
+    """Where a knowledge base sits in version history, '' if it is not kept there."""
+    try:
+        from pathlib import Path
+        from agent.assets.manifest import is_asset_path
+        from common import state_dir
+        rel = Path(knowledge_dir).resolve().relative_to(state_dir.shared_root().resolve()).as_posix()
+        return rel if is_asset_path(f"{rel}/index.md") else ""
+    except Exception:
+        return ""
+
+
 class KnowledgeListHandler:
     def GET(self):
         _require_auth()
@@ -45,7 +57,8 @@ class KnowledgeListHandler:
             svc = KnowledgeService(
                 _get_workspace_root(agent_id=_request_agent_id(params))
             )
-            return _json_body({"status": "success", **svc.list_tree()})
+            return _json_body({"status": "success", **svc.list_tree(),
+                               "history_dir": _history_dir(svc.knowledge_dir)})
         except Exception as e:
             logger.error(f"[WebChannel] Knowledge list error: {e}")
             return json.dumps({"status": "error", "message": str(e)})

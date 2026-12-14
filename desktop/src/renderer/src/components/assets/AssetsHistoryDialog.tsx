@@ -175,6 +175,7 @@ const AssetsHistoryDialog: React.FC = () => {
     setToast(t('assets_done'))
     void loadPage(0, path)
     void reloadSync()
+    useAssetsStore.getState().noteChange()
   }
 
   const revert = async (id: string) => {

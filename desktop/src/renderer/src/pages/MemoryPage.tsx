@@ -186,7 +186,7 @@ const MemoryPage: React.FC<MemoryPageProps> = ({ baseUrl }) => {
             {historyOn && (
               <button
                 onClick={() => useAssetsStore.getState().openHistory()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-inset-2 text-xs font-medium text-content-secondary hover:text-content transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-btn bg-inset-2 text-xs font-medium text-content-secondary hover:text-content transition-colors cursor-pointer"
               >
                 <History size={13} />
                 {t('assets_history')}

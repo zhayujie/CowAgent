@@ -11,7 +11,7 @@
                                     <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="knowledge_title">知识库</h2>
                                     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="knowledge_shared_hint">知识库默认全员共享，在侧栏「知识」查看和编辑。</p>
                                 </div>
-                                <div class="flex items-center gap-2">
+                                <div class="flex flex-wrap items-center gap-2">
                                     <span id="knowledge-stats" class="text-xs text-slate-400 dark:text-slate-500 hidden sm:inline"></span>
                                     <span id="knowledge-action-status" class="text-xs opacity-0 transition-opacity duration-200"></span>
                                     <div id="knowledge-agent-select" class="cfg-dropdown cfg-dropdown-avatar cfg-dropdown-sm" tabindex="0" style="width: 150px;">
@@ -32,6 +32,11 @@
                                             <i class="fas fa-diagram-project mr-1.5"></i><span data-i18n="knowledge_tab_graph">图谱</span>
                                         </button>
                                     </div>
+                                    <button id="knowledge-btn-history" onclick="openKnowledgeHistory()"
+                                            class="hidden px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-white/10 text-xs text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100 cursor-pointer transition-colors duration-150"
+                                            data-i18n-title="assets_history" title="改动记录">
+                                        <i class="fas fa-clock-rotate-left"></i>
+                                    </button>
                                     <div id="knowledge-new-menu" class="relative">
                                         <button onclick="toggleKnowledgeNewMenu(event)"
                                                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-xs font-medium cursor-pointer transition-colors">
@@ -108,6 +113,11 @@
                                                     <i class="fas fa-file-lines text-slate-400 text-sm hidden md:inline"></i>
                                                     <span id="knowledge-viewer-title" class="text-sm font-medium text-slate-700 dark:text-slate-200 truncate"></span>
                                                     <span id="knowledge-viewer-path" class="text-xs text-slate-400 dark:text-slate-500 ml-auto font-mono truncate hidden md:inline"></span>
+                                                    <span class="flex-1 md:hidden"></span>
+                                                    <button id="knowledge-btn-file-history" onclick="openKnowledgeHistory(_knowledgeCurrentFile)"
+                                                            class="doc-action-btn hidden" data-i18n-title="assets_file_history" title="此文件的历史">
+                                                        <i class="fas fa-clock-rotate-left text-xs"></i>
+                                                    </button>
                                                     <button id="knowledge-btn-edit" onclick="knowledgeEditor.start()"
                                                             class="doc-action-btn hidden ml-auto md:ml-0">
                                                         <i class="fas fa-pen text-xs"></i>

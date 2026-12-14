@@ -165,7 +165,7 @@ function _indexKnowledgeTree(data) {
         return node;
     };
     const root = build('', '', data.root_files, data.tree);
-    return {root, files, byPath, folders, stats: data.stats || {}};
+    return {root, files, byPath, folders, stats: data.stats || {}, historyDir: data.history_dir || ''};
 }
 
 async function _fetchKnowledgeTree() {
@@ -193,7 +193,30 @@ function _adoptKnowledgeTree(state, tree) {
     if (!_knowledgeHasPages) empty.querySelector('p').textContent = t('knowledge_empty_hint');
     document.getElementById('knowledge-empty-guide').classList.toggle('hidden', _knowledgeHasPages);
     _renderKnowledgeStats(tree.stats);
+    for (const id of ['knowledge-btn-history', 'knowledge-btn-file-history']) {
+        document.getElementById(id).classList.toggle('hidden', !tree.historyDir);
+    }
     _applyKnowledgePanels();
+}
+
+/** The base's versions in the shared history dialog, or one page's. */
+function openKnowledgeHistory(path) {
+    const dir = _knowledgeState?.tree?.historyDir;
+    if (dir) openAssetsHistory(path ? `${dir}/${path}` : dir);
+}
+
+/** A restore in the history dialog may have rewritten the page on screen. */
+async function knowledgeAssetsChanged() {
+    if (currentView !== 'knowledge' || !_knowledgeState || knowledgeEditor.isEditing()) return;
+    await _refreshKnowledgeTree();
+    const path = _knowledgeCurrentFile;
+    if (!path) return;
+    if (_knowledgeState?.tree?.byPath.has(path)) {
+        openKnowledgeFile(path);
+    } else {
+        _resetKnowledgeDocument();
+        _openInitialKnowledgeFile();
+    }
 }
 
 function _renderKnowledgeStats(stats) {

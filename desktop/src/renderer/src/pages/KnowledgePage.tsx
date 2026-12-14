@@ -15,6 +15,7 @@ import {
   ArrowRightLeft,
   Pencil,
   Trash2,
+  History,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -36,6 +37,7 @@ import { askConfirm } from '../store/confirmStore'
 import AgentScopeSelect from '../components/AgentScopeSelect'
 import Tooltip from '../components/Tooltip'
 import { useAgentStore, selectMultiAgent } from '../store/agentStore'
+import { useAssetsStore } from '../store/assetsStore'
 
 interface KnowledgePageProps {
   baseUrl: string
@@ -233,16 +235,16 @@ function resolveKnowledgeLink(list: KnowledgeList, href: string): { path: string
   return findFileByName(list, filename)
 }
 
-// Resolve a document's display title from its path, falling back to the stem.
-function findTitle(list: KnowledgeList, path: string): string {
-  const fallback = path.split('/').pop()?.replace(/\.md$/i, '') || path
+// Look up a document by its full path in the tree.
+function findFileByPath(list: KnowledgeList, path: string): { path: string; title: string } | null {
   for (const f of list.root_files || []) {
-    if (f.name === path) return f.title || fallback
+    if (f.name === path) return { path: f.name, title: f.title || f.name }
   }
-  const walk = (dir: KnowledgeDir, prefix: string): string | null => {
+  const walk = (dir: KnowledgeDir, prefix: string): { path: string; title: string } | null => {
     const dirPath = prefix ? `${prefix}/${dir.dir}` : dir.dir
     for (const f of dir.files) {
-      if (`${dirPath}/${f.name}` === path) return f.title || fallback
+      const full = `${dirPath}/${f.name}`
+      if (full === path) return { path: full, title: f.title || f.name }
     }
     for (const c of dir.children) {
       const hit = walk(c, dirPath)
@@ -254,7 +256,12 @@ function findTitle(list: KnowledgeList, path: string): string {
     const hit = walk(d, '')
     if (hit) return hit
   }
-  return fallback
+  return null
+}
+
+// Resolve a document's display title from its path, falling back to the stem.
+function findTitle(list: KnowledgeList, path: string): string {
+  return findFileByPath(list, path)?.title || path.split('/').pop()?.replace(/\.md$/i, '') || path
 }
 
 const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
@@ -299,6 +306,16 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
   const [dragOver, setDragOver] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const historyDir = data?.history_dir || ''
+  const changeSeq = useAssetsStore((s) => s.changeSeq)
+
+  const openKnowledgeHistory = useCallback(
+    (path?: string) => {
+      if (!historyDir) return
+      useAssetsStore.getState().openHistory(path ? `${historyDir}/${path}` : historyDir)
+    },
+    [historyDir]
+  )
 
   const showStatus = useCallback((text: string, error = false, sticky = false) => {
     if (statusTimer.current) clearTimeout(statusTimer.current)
@@ -348,6 +365,30 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
     },
     [openDoc, activePath, viewingAgentId]
   )
+
+  useEffect(() => {
+    if (!useAssetsStore.getState().sync) void useAssetsStore.getState().load()
+  }, [baseUrl])
+
+  // A revert or restore in the history dialog may have rewritten the open page.
+  useEffect(() => {
+    if (!changeSeq) return
+    if (knowledgeEditor.getState().edit) return
+    const path = knowledgeEditor.getState().doc?.path
+    void (async () => {
+      const fresh = await refresh(path ? undefined : null)
+      if (!fresh || !path) return
+      const hit = findFileByPath(fresh, path)
+      if (hit) openDoc(hit.path, hit.title)
+      else {
+        knowledgeEditor.getState().forget()
+        const first = firstFile(fresh)
+        if (first) openDoc(first.path, first.title)
+      }
+    })()
+    // Only react to a finished change, not to every tree refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changeSeq])
 
   useEffect(() => {
     apiClient.setBaseUrl(baseUrl)
@@ -719,7 +760,18 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
           <div>
             <h2 className="text-xl font-bold text-content">{t('knowledge_title')}</h2>
           </div>
-          <AgentScopeSelect value={viewingAgentId} onChange={(id) => void setScope(id)} />
+          <div className="flex items-center gap-2">
+            <AgentScopeSelect value={viewingAgentId} onChange={(id) => void setScope(id)} />
+            {historyDir && (
+              <button
+                onClick={() => openKnowledgeHistory()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-inset-2 text-xs font-medium text-content-secondary hover:text-content transition-colors cursor-pointer"
+              >
+                <History size={13} />
+                {t('assets_history')}
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex-1 flex flex-col items-center justify-center px-6 text-center border-t border-default">
           <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mb-5">
@@ -775,6 +827,16 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
               onClick={() => void switchTab('graph')}
             />
           </div>
+          {historyDir && (
+            <Tooltip label={t('assets_history')}>
+              <button
+                onClick={() => openKnowledgeHistory()}
+                className="inline-flex items-center justify-center w-9 h-9 rounded-btn bg-inset-2 text-content-secondary hover:text-content transition-colors cursor-pointer"
+              >
+                <History size={14} />
+              </button>
+            </Tooltip>
+          )}
           <NewMenu
             open={menuOpen}
             setOpen={setMenuOpen}
@@ -883,6 +945,16 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
                   >
                     {readonly || activePath}
                   </span>
+                  {historyDir && activePath && (
+                    <Tooltip label={t('assets_file_history')}>
+                      <button
+                        onClick={() => openKnowledgeHistory(activePath)}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-btn text-content-secondary hover:bg-inset-2 hover:text-content transition-colors cursor-pointer"
+                      >
+                        <History size={14} />
+                      </button>
+                    </Tooltip>
+                  )}
                   <DocActions store={knowledgeEditor} textareaRef={editorRef} />
                 </div>
                 <DocNotice store={knowledgeEditor} />

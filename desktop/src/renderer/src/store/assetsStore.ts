@@ -17,12 +17,16 @@ interface AssetsState {
   conflict: BoardApproval | null
   /** Bumped to ask the titlebar inbox to open. */
   inboxRequest: number
+  /** Bumped after a revert or restore, so open pages can re-read the files. */
+  changeSeq: number
   load: () => Promise<void>
   loadRecent: () => Promise<void>
   syncNow: () => Promise<void>
   leave: () => Promise<void>
   openHistory: (path?: string) => void
   closeHistory: () => void
+  /** A version was undone or a file put back; pages watching this re-read. */
+  noteChange: () => void
   openConflict: (approval: BoardApproval) => void
   closeConflict: () => void
   openInbox: () => void
@@ -49,6 +53,7 @@ export const useAssetsStore = create<AssetsState>((set, get) => {
     historyPath: null,
     conflict: null,
     inboxRequest: 0,
+    changeSeq: 0,
 
     load: async () => {
       const mine = ++statusSeq
@@ -95,6 +100,7 @@ export const useAssetsStore = create<AssetsState>((set, get) => {
 
     openHistory: (path = '') => set({ historyPath: path }),
     closeHistory: () => set({ historyPath: null }),
+    noteChange: () => set((s) => ({ changeSeq: s.changeSeq + 1 })),
     openConflict: (approval) => set({ conflict: approval }),
     closeConflict: () => set({ conflict: null }),
     openInbox: () => {

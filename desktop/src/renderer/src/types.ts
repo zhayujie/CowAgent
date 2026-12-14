@@ -1294,6 +1294,8 @@ export interface KnowledgeList {
   tree: KnowledgeDir[]
   stats: { pages: number; size: number }
   enabled: boolean
+  /** Where this base sits in version history; empty when it is not kept there. */
+  history_dir?: string
 }
 
 // What `/api/knowledge/read` answers. `mtime` and `editable` mirror the

@@ -1149,6 +1149,7 @@ function _assetsAfterChange() {
     _shareToast(t('assets_done'));
     filterAssetsHistory(assetsHistory.path);
     loadAssetsSync();
+    if (typeof knowledgeAssetsChanged === 'function') knowledgeAssetsChanged();
 }
 
 function confirmAssetsRevert(id) {
