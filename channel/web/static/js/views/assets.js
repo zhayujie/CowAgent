@@ -625,7 +625,7 @@ function _drawSyncTopo() {
         if (!slot.live || !slot.count) return '';
         const x = (hubX + slot.x) / 2;
         const y = (top + bottom) / 2;
-        return `<div class="sync-topo-tag" style="left:${x}px;top:${y}px"><i class="fas fa-arrow-${slot.dir === 'up' ? 'up' : 'down'}"></i>${escapeHtml(t('sync_edge_files').replace('{n}', slot.count))}</div>`;
+        return `<div class="sync-topo-tag" style="left:${x}px;top:${y}px"><i class="fas fa-arrow-${slot.dir === 'up' ? 'up' : 'down'}"></i>${escapeHtml(t(slot.count === 1 ? 'sync_edge_file' : 'sync_edge_files').replace('{n}', slot.count))}</div>`;
     }).join('');
 
     const center = model.center;

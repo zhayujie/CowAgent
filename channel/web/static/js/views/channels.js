@@ -952,7 +952,7 @@ function renderContacts() {
     list.innerHTML = rows.map((c, i) => {
         const name = c.name || _contactDefaultName(c);
         const tag = text => `<span class="flex-shrink-0 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-400">${escapeHtml(text)}</span>`;
-        const badge = c.role === 'admin' ? tag(t('channel_access_admins')) : (c.kind === 'group' ? tag(t('contacts_group')) : '');
+        const badge = c.role === 'admin' ? tag(t('contacts_admin')) : (c.kind === 'group' ? tag(t('contacts_group')) : '');
         // Under a name the owner gave, the one the channel reports.
         const reported = c.alias && c.channel_name && c.channel_name !== c.alias ? c.channel_name : '';
         return `<div class="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[.03] transition-colors" data-index="${i}">
