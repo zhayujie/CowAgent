@@ -201,7 +201,7 @@ md.renderer.rules.fence = function (tokens, idx, options, env, self) {
   return (
     `<div class="code-block-wrapper">` +
     `<div class="code-block-header">` +
-    `<span class="code-block-lang">${info || 'text'}</span>` +
+    `<span class="code-block-lang">${md.utils.escapeHtml(info || 'text')}</span>` +
     `<button type="button" class="code-copy-btn" data-code-id="cb-${idx}" aria-label="Copy code">${t('msg_copy')}</button>` +
     `</div>` +
     rendered +

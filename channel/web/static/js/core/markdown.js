@@ -322,11 +322,12 @@ function _addCodeBlockHeaders(container) {
         const header = document.createElement('div');
         header.className = 'code-block-header';
         header.innerHTML = `
-            <span class="code-block-lang">${langLabel}</span>
+            <span class="code-block-lang"></span>
             <button class="code-copy-btn" title="Copy code">
                 <i class="fas fa-copy"></i>
             </button>
         `;
+        header.querySelector('.code-block-lang').textContent = langLabel;
         
         pre.parentNode.insertBefore(wrapper, pre);
         wrapper.appendChild(header);
