@@ -62,22 +62,14 @@ function Field({
 }
 
 /** Quick setup for the CowAgent model service: approve in the browser and the key is saved. */
-function CowAgentQuickSetup({onDone, onManual}: {onDone: () => Promise<void>; onManual: () => void}) {
+function CowAgentQuickSetup({
+  login,
+  onManual,
+}: {
+  login: ReturnType<typeof useCowAgentSignIn>;
+  onManual: () => void;
+}) {
   const styles = useStyles();
-  const login = useCowAgentSignIn(() => {
-    onDone().catch(() => undefined);
-  });
-  const live = useRef(login);
-  live.current = login;
-  // Closing the sheet also cancels a sign-in still waiting.
-  useEffect(
-    () => () => {
-      if (live.current.busy) {
-        live.current.cancel();
-      }
-    },
-    [],
-  );
   return (
     <>
       <CowAgentServicePanel active login={login} />
@@ -134,6 +126,24 @@ export function ProviderSheet({
 
   // Not set up yet, the CowAgent model service starts on its quick setup, as on the web console.
   const quick = provider?.id === COWAGENT_PROVIDER_ID && !provider.configured;
+  // Held here rather than in the sheet: the sheet closes for the approval page and the sign-in carries on.
+  const login = useCowAgentSignIn(
+    () => {
+      onSaved().catch(() => undefined);
+    },
+    {inApp: true, enabled: quick, dismiss: onClose},
+  );
+  const liveLogin = useRef(login);
+  liveLogin.current = login;
+  // Leaving the screen cancels a sign-in still waiting.
+  useEffect(
+    () => () => {
+      if (liveLogin.current.busy) {
+        liveLogin.current.cancel();
+      }
+    },
+    [],
+  );
   const hasBase = !!provider?.api_base_field;
   const presets = (hasBase && provider?.api_base_presets) || [];
   const preset = presets.find(p => p.value === base.trim());
@@ -189,7 +199,7 @@ export function ProviderSheet({
         <View style={styles.body}>
           {!!note && <Text style={styles.note}>{note}</Text>}
           {quick && !manual ? (
-            <CowAgentQuickSetup onDone={onSaved} onManual={() => setManual(true)} />
+            <CowAgentQuickSetup login={login} onManual={() => setManual(true)} />
           ) : (
             <>
               {presets.length > 0 && (

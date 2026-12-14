@@ -6,6 +6,7 @@ import {tr, type MessageKey} from '../i18n';
 import {openWebPage} from '../navigation/openWeb';
 import {navigationRef} from '../navigation/ref';
 import {appVersion} from '../update/appUpdate';
+import {SHEET_DISMISS_MS} from './Sheet';
 
 const POLL_MS = 1500;
 
@@ -31,9 +32,14 @@ const onApprovalPage = () => navigationRef.isReady() && navigationRef.getCurrent
  * chat at it. Polls while the browser step is pending.
  *
  * `inApp` opens the approval page in the app's own web page and leaves it once
- * approved; only for screens with no sheet above, which would cover that page.
+ * approved. A sheet would cover that page, so a caller in one passes `dismiss`
+ * to close it first. The sign-in state is the server's, shared by every client:
+ * with `enabled` off it is only followed once started here.
  */
-export function useCowAgentSignIn(onDone?: () => void, {inApp = false} = {}) {
+export function useCowAgentSignIn(
+  onDone?: () => void,
+  {inApp = false, enabled = true, dismiss}: {inApp?: boolean; enabled?: boolean; dismiss?: () => void} = {},
+) {
   const [state, setState] = useState<CowAgentLoginState>({phase: 'idle'});
   const [error, setError] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -41,16 +47,21 @@ export function useCowAgentSignIn(onDone?: () => void, {inApp = false} = {}) {
   const opened = useRef(false);
   const done = useRef(onDone);
   done.current = onDone;
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
 
   const open = useCallback(
     (url?: string) => {
       if (!url) {
         return;
       }
-      if (inApp) {
-        openWebPage(url);
-      } else {
+      if (!inApp) {
         Linking.openURL(url).catch(() => undefined);
+      } else if (dismissRef.current) {
+        dismissRef.current();
+        setTimeout(() => openWebPage(url), SHEET_DISMISS_MS);
+      } else {
+        openWebPage(url);
       }
     },
     [inApp],
@@ -95,14 +106,18 @@ export function useCowAgentSignIn(onDone?: () => void, {inApp = false} = {}) {
     cowagentLogin('status').then(handle, fail);
   }, [handle, fail]);
 
+  const following = enabled || state.phase === 'starting' || state.phase === 'waiting';
   useEffect(() => {
+    if (!following) {
+      return;
+    }
     alive.current = true;
     poll();
     return () => {
       alive.current = false;
       clearTimeout(timer.current);
     };
-  }, [poll]);
+  }, [poll, following]);
 
   const start = (apiBase?: string) => {
     clearTimeout(timer.current);
