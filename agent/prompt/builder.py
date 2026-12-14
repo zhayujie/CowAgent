@@ -254,7 +254,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "send": "send a local file to the user (local files only; put URLs directly in the reply text)",
             "vision": "analyze images (recognition, description, OCR, etc.)",
             "subagent": "hand a self-contained task to a sub agent and get back only its conclusion",
-            "task": "manage this conversation's background tasks: create, check, follow up, stop",
+            "task": "run long or waiting work in the background without blocking this chat; check, follow up, stop",
         }
     else:
         core_summaries = {
@@ -277,7 +277,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "send": "发送本地文件给用户（仅限本地文件，URL直接放在回复文本中）",
             "vision": "分析图片内容（识别、描述、OCR文字提取等）",
             "subagent": "把一件自成一体的任务交给子 Agent，只拿回它的结论",
-            "task": "管理本会话的后台任务：创建、查询、补充要求、停止",
+            "task": "把耗时或需要等待的工作放到后台，不阻塞当前对话；查询、补充要求、停止",
         }
 
     # Preferred display order
