@@ -109,6 +109,42 @@ def test_sort_sections_orders_by_heading_time():
     assert sort_sections(b"# Day\n\n## only (10:00)\n- x\n") == b"# Day\n\n## only (10:00)\n- x\n"
 
 
+def test_sort_sections_ignores_headings_inside_fenced_blocks():
+    from agent.assets.textmerge import sort_sections
+
+    for marker in (b"~~~", b"```"):
+        note = b"## Log (15:00)\n" + marker + b"md\n## Example (09:00)\n" + marker + b"\n"
+        assert sort_sections(note) == note
+        crlf = note.replace(b"\n", b"\r\n")
+        assert sort_sections(crlf) == crlf
+
+    morning = b"## Morning (09:00)\n- early\n"
+    afternoon = b"## Afternoon (15:00)\n- late\n"
+    for block in (
+        b"```md\n## Example (08:00)\n```\n",
+        b"````md\n```\n## Nested (07:00)\n```\n````\n",
+        b"```md\n~~~\n## Example (08:00)\n```\n",
+        b"```inline```\n",
+    ):
+        assert sort_sections(afternoon + block + morning) == morning + b"\n" + afternoon + block
+
+    preamble = b"# Day\n\n~~~md\n## Template (08:00)\n~~~\n\n"
+    assert sort_sections(preamble + afternoon + morning) == preamble + morning + b"\n" + afternoon
+
+
+def test_union_and_sort_daily_note_preserves_nested_fences():
+    from agent.assets.textmerge import sort_sections, union_sections
+
+    morning = b"## Morning (09:00)\n- shared\n"
+    afternoon = b"## Afternoon (15:00)\n"
+    block = b"````md\n```\n## Example (08:00)\n- shared\n```\n````\n"
+    ours = afternoon + b"- late\n\n" + morning
+    theirs = afternoon + block
+    merged = union_sections(ours, theirs)
+    assert merged == afternoon + b"- late\n" + block + b"\n" + morning
+    assert sort_sections(merged) == morning + b"\n" + afternoon + b"- late\n" + block
+
+
 def test_merge_binary_is_not_text():
     assert merge_text(b"a", b"\xff\xfe", b"b") == (None, True)
 
