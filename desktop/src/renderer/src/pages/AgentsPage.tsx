@@ -13,6 +13,16 @@ import Tooltip from '../components/Tooltip'
 import Markdown from '../components/Markdown'
 import { Btn, TextInput, Modal, Toggle, Dropdown, Field, FieldTip, type DropdownOption } from './settings/primitives'
 import { skillLabel } from './skills/skillLabel'
+import {
+  ENGINE_BUILTIN,
+  ENGINE_CUSTOM,
+  EngineFields,
+  EnginePicker,
+  engineFromDraft,
+  engineLabel,
+  engineName,
+  useEngineDraft,
+} from './agents/EngineFields'
 
 interface AgentsPageProps {
   baseUrl: string
@@ -167,6 +177,11 @@ const AgentCard: React.FC<{
             {t('agents_archived')}
           </span>
         )}
+        {agent.engine && (
+          <span className="px-1.5 py-px rounded-full text-[10px] bg-accent-soft text-accent flex-shrink-0 truncate max-w-[96px]">
+            {engineLabel(agent.engine)}
+          </span>
+        )}
       </div>
       <p className="text-xs text-content-tertiary font-mono truncate">{agent.id}</p>
     </div>
@@ -286,6 +301,11 @@ const AgentDetail: React.FC<{
                   {t('agents_default_badge')}
                 </span>
               )}
+              {agent.engine && (
+                <span className="px-2 py-0.5 rounded-full text-xs bg-accent-soft text-accent flex-shrink-0">
+                  {engineLabel(agent.engine)}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1 mt-0.5 min-w-0 text-xs text-content-tertiary">
               <span className="font-mono truncate">ID: {agent.id}</span>
@@ -384,6 +404,14 @@ const AgentProfilePane: React.FC<{ agent: AgentProfile; isDefault: boolean; onMu
   const [modelKey, setModelKey] = useState(agent.model ? `${agent.bot_type || ''}|${agent.model}` : '')
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [moveOpen, setMoveOpen] = useState(false)
+  const external = !!agent.engine
+  const engine = useEngineDraft(agent.engine, false)
+  const engineKey = JSON.stringify(agent.engine || null)
+  useEffect(() => {
+    if (agent.engine) engine.reset(agent.engine, false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineKey])
 
   // The roster can refresh after this pane mounts (e.g. a startup fallback
   // replaced by the real snapshot), so follow the latest saved values.
@@ -436,18 +464,39 @@ const AgentProfilePane: React.FC<{ agent: AgentProfile; isDefault: boolean; onMu
     if (!error) setTimeout(() => setStatus(null), 1800)
   }
 
-  const save = async () => {
+  const save = (toBuiltin = false) => {
     const body: Record<string, unknown> = {
       action: 'update',
       id: agent.id,
       name: name.trim(),
       description: description.trim(),
     }
-    if (!isDefault) {
+    if (external) {
+      const { draft } = engine
+      if (draft.choice === ENGINE_BUILTIN) {
+        // Moving to CowAgent drops the engine for good, so it needs a yes first.
+        if (!toBuiltin) {
+          setMoveOpen(true)
+          return
+        }
+        body.engine = null
+      } else {
+        if (draft.choice === ENGINE_CUSTOM && !draft.command.trim()) {
+          flash(t('agents_engine_command_required'), true)
+          return
+        }
+        body.engine = engineFromDraft(draft, agent.engine)
+      }
+    } else if (!isDefault) {
       const [provider, model] = modelKey.split('|')
       body.model = model || ''
       body.bot_type = provider || ''
     }
+    void commit(body)
+  }
+
+  const commit = async (body: Record<string, unknown>) => {
+    setMoveOpen(false)
     setBusy(true)
     const res = await onMutate(body)
     setBusy(false)
@@ -478,23 +527,43 @@ const AgentProfilePane: React.FC<{ agent: AgentProfile; isDefault: boolean; onMu
         />
       </Field>
 
-      <Field label={t('agents_model')} hint={isDefault ? t('agents_model_default_hint') : undefined}>
-        {isDefault ? (
-          <div className="w-full px-3 py-2 rounded-btn border border-dashed border-strong bg-inset text-sm text-content-tertiary">
-            {t('agents_model_follows_global')}
-          </div>
-        ) : (
-          <Dropdown
-            value={modelKey}
-            display={modelDisplay}
-            options={modelOptions}
-            placeholder={t('agents_model_follows_global')}
-            onChange={setModelKey}
-          />
-        )}
-      </Field>
+      {external ? (
+        <>
+          <Field label={t('agents_engine')} labelTip={t('agents_engine_hint')}>
+            <EnginePicker value={engine.draft.choice} catalog={engine.catalog} withBuiltin onChange={engine.choose} />
+          </Field>
+          {engine.draft.choice === ENGINE_BUILTIN ? (
+            <p className="text-xs text-content-tertiary leading-relaxed">{t('agents_engine_to_builtin_hint')}</p>
+          ) : (
+            <EngineFields
+              draft={engine.draft}
+              setDraft={engine.setDraft}
+              catalog={engine.catalog}
+              refreshCatalog={engine.refreshCatalog}
+              agentId={agent.id}
+              base={agent.engine}
+            />
+          )}
+        </>
+      ) : (
+        <Field label={t('agents_model')} hint={isDefault ? t('agents_model_default_hint') : undefined}>
+          {isDefault ? (
+            <div className="w-full px-3 py-2 rounded-btn border border-dashed border-strong bg-inset text-sm text-content-tertiary">
+              {t('agents_model_follows_global')}
+            </div>
+          ) : (
+            <Dropdown
+              value={modelKey}
+              display={modelDisplay}
+              options={modelOptions}
+              placeholder={t('agents_model_follows_global')}
+              onChange={setModelKey}
+            />
+          )}
+        </Field>
+      )}
 
-      {!isDefault && <KnowledgeModeField agent={agent} onMutate={onMutate} />}
+      {!isDefault && !external && <KnowledgeModeField agent={agent} onMutate={onMutate} />}
 
       <div className="flex items-center justify-end gap-3 pt-1">
         <span
@@ -504,10 +573,28 @@ const AgentProfilePane: React.FC<{ agent: AgentProfile; isDefault: boolean; onMu
         >
           {status?.text || '\u00a0'}
         </span>
-        <Btn variant="primary" onClick={save} disabled={busy}>
+        <Btn variant="primary" onClick={() => save()} disabled={busy}>
           {t('config_save')}
         </Btn>
       </div>
+
+      <Modal
+        open={moveOpen}
+        title={t('agents_engine_to_builtin_title')}
+        onClose={() => setMoveOpen(false)}
+        footer={
+          <>
+            <Btn onClick={() => setMoveOpen(false)}>{t('cancel')}</Btn>
+            <Btn variant="primary" onClick={() => save(true)} disabled={busy}>
+              {t('agents_engine_to_builtin_ok')}
+            </Btn>
+          </>
+        }
+      >
+        <p className="text-sm text-content-secondary">
+          {t('agents_engine_to_builtin_confirm').replace('{name}', agent.name || agent.id)}
+        </p>
+      </Modal>
     </div>
   )
 }
@@ -651,6 +738,8 @@ const AgentCoreFiles: React.FC<{ agent: AgentProfile }> = ({ agent }) => {
     }
   }
 
+  // An external engine keeps its own memory, so MEMORY.md has nothing to drive.
+  const coreFiles = agent.engine ? CORE_FILES.filter((f) => f.file !== 'MEMORY.md') : CORE_FILES
   const hint = t(CORE_FILES.find((f) => f.file === file)?.hintKey || 'agents_core_file_agent')
 
   return (
@@ -658,7 +747,7 @@ const AgentCoreFiles: React.FC<{ agent: AgentProfile }> = ({ agent }) => {
       {/* Toolbar: file switcher on the left, edit/preview on the right */}
       <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
         <div className="flex flex-wrap gap-1.5">
-          {CORE_FILES.map((f) => (
+          {coreFiles.map((f) => (
             <button
               key={f.file}
               type="button"
@@ -851,6 +940,10 @@ const CreateAgentModal: React.FC<{
   const [avatarPreview, setAvatarPreview] = useState('')
   const avatarInputRef = useRef<HTMLInputElement>(null)
   const mutate = useAgentStore((s) => s.mutate)
+  const engine = useEngineDraft(null, true)
+  const external = engine.draft.choice !== ENGINE_BUILTIN
+  // Only CowAgent-run Agents carry memory and skills worth cloning.
+  const cloneable = agents.filter((a) => !a.engine)
 
   useEffect(() => {
     if (open) {
@@ -860,8 +953,16 @@ const CreateAgentModal: React.FC<{
       setError('')
       setAvatarFile(null)
       setAvatarPreview('')
+      engine.reset(null, true)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  // Name the Agent after its engine until the user types a name of their own.
+  const pickEngine = (choice: string) => {
+    if (!name.trim() || name === engineName(engine.draft.choice)) setName(engineName(choice))
+    engine.choose(choice)
+  }
 
   // Revoke the object URL when the staged image changes or the modal closes.
   useEffect(() => {
@@ -895,14 +996,24 @@ const CreateAgentModal: React.FC<{
       return
     }
     const id = slug(trimmed) || `agent-${Date.now().toString(36)}`
-    setBusy(true)
-    const res = await mutate({
+    const body: Record<string, unknown> = {
       action: 'create',
       id,
       name: trimmed,
       description: description.trim(),
-      clone_from: cloneFrom || null,
-    })
+    }
+    if (external) {
+      if (engine.draft.choice === ENGINE_CUSTOM && !engine.draft.command.trim()) {
+        setError(t('agents_engine_command_required'))
+        return
+      }
+      body.engine = engineFromDraft(engine.draft)
+    } else {
+      body.clone_from = cloneFrom || null
+    }
+    setError('')
+    setBusy(true)
+    const res = await mutate(body)
     if (res.ok && avatarFile) {
       // Best effort: a failed avatar upload shouldn't undo a created Agent.
       try {
@@ -922,6 +1033,7 @@ const CreateAgentModal: React.FC<{
       open={open}
       title={t('agents_create')}
       onClose={onClose}
+      size={external ? 'lg' : 'md'}
       footer={
         <>
           <Btn onClick={onClose}>{t('cancel')}</Btn>
@@ -979,24 +1091,37 @@ const CreateAgentModal: React.FC<{
           className="w-full px-3 py-2 rounded-btn border border-strong bg-inset text-sm text-content placeholder:text-content-tertiary focus:outline-none focus:border-accent transition-colors resize-y"
         />
       </div>
-      <div>
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <label className="block text-sm font-medium text-content-secondary">{t('agents_clone_from')}</label>
-          <FieldTip tip={t('agents_clone_hint')} />
+      <Field label={t('agents_engine')} labelTip={t('agents_engine_hint')}>
+        <EnginePicker value={engine.draft.choice} catalog={engine.catalog} withBuiltin onChange={pickEngine} />
+      </Field>
+      {external ? (
+        <EngineFields
+          draft={engine.draft}
+          setDraft={engine.setDraft}
+          catalog={engine.catalog}
+          refreshCatalog={engine.refreshCatalog}
+          agentId=""
+        />
+      ) : (
+        <div>
+          <div className="mb-1.5 flex items-center gap-1.5">
+            <label className="block text-sm font-medium text-content-secondary">{t('agents_clone_from')}</label>
+            <FieldTip tip={t('agents_clone_hint')} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <CloneChip label={t('agents_clone_none')} active={!cloneFrom} onClick={() => setCloneFrom('')} icon={<Users size={13} />} />
+            {cloneable.map((a) => (
+              <CloneChip
+                key={a.id}
+                label={a.name || a.id}
+                active={cloneFrom === a.id}
+                onClick={() => setCloneFrom(a.id)}
+                icon={<AgentAvatar agent={a} size={18} />}
+              />
+            ))}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <CloneChip label={t('agents_clone_none')} active={!cloneFrom} onClick={() => setCloneFrom('')} icon={<Users size={13} />} />
-          {agents.map((a) => (
-            <CloneChip
-              key={a.id}
-              label={a.name || a.id}
-              active={cloneFrom === a.id}
-              onClick={() => setCloneFrom(a.id)}
-              icon={<AgentAvatar agent={a} size={18} />}
-            />
-          ))}
-        </div>
-      </div>
+      )}
       {error && <p className="text-xs text-danger">{error}</p>}
     </Modal>
   )
