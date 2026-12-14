@@ -41,6 +41,7 @@ class ChatService:
         persist: bool = True,
         model_override: tuple = None,
         show_output_limit_notice: bool = False,
+        permission_mode: str = None,
     ):
         """
         Run the agent for *query* and stream results back via *send_chunk_fn*.
@@ -67,6 +68,8 @@ class ChatService:
             instead of the conversation's or the Agent's own model
         :param show_output_limit_notice: append a localized notice for chat
             clients that only render text chunks
+        :param permission_mode: mode a team turn runs under instead of the
+            conversation's own, for a turn handed over by a remote caller
         """
         # The conversation belongs to ``resolved_agent_id`` (its owner); only the
         # voice answering this turn may differ. Same model as agent_reply.
@@ -119,6 +122,7 @@ class ChatService:
                 session_id=session_id,
                 agent_id=speaker_id,
                 host_agent_id=resolved_agent_id,
+                permission_mode=permission_mode,
             )
         else:
             agent = self.agent_bridge.get_agent(
@@ -701,11 +705,7 @@ class ChatService:
             timeout_seconds=self._speak_timeout(),
             mode=MODE_SPEAK,
             history=tuple(self._shared_history(session_id, owner)),
-            # An external engine is bound by this conversation's permission
-            # mode; a peer in another process keeps applying its own.
-            permission_mode=(
-                external.session_mode(session_id, owner.id) if engine_profile is not None else ""
-            ),
+            permission_mode=external.session_mode(session_id, owner.id),
             cancel=cancel_event,
         )
 

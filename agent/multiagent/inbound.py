@@ -175,14 +175,9 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
     context["run_id"] = run_id
     context["parent_run_id"] = current_agent_run_id() or ""
     context["task_source"] = TASK_SOURCE
-    # The caller's mode travels with the hand-off, but a remote caller can only
-    # narrow this instance's mode, never widen it.
-    inherited_mode = str(payload.get("permission_mode") or "").strip()
+    inherited_mode = _narrowed_mode(payload)
     if inherited_mode:
-        local_mode = global_mode()
-        context["delegated_permission_mode"] = min(
-            normalize_mode(inherited_mode, local_mode), local_mode, key=MODES.index
-        )
+        context["delegated_permission_mode"] = inherited_mode
 
     # The caller's side brackets and attributes these; here we only decide what
     # crosses the wire, and it is the same set a local hand-off relays.
@@ -223,6 +218,16 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
         "agent_name": target.name,
         "duration": round(duration, 3),
     })
+
+
+def _narrowed_mode(payload: dict) -> str:
+    """The caller's mode travels with the hand-off, but a remote caller can only
+    narrow this instance's mode, never widen it."""
+    inherited_mode = str(payload.get("permission_mode") or "").strip()
+    if not inherited_mode:
+        return ""
+    local_mode = global_mode()
+    return min(normalize_mode(inherited_mode, local_mode), local_mode, key=MODES.index)
 
 
 def _serve_speak(
@@ -290,6 +295,7 @@ def _serve_speak(
             request_id=request_id or None,
             members=members,
             transcript=transcript,
+            permission_mode=_narrowed_mode(payload) or None,
         )
     except Exception as exc:
         return fail(str(exc))

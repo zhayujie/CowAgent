@@ -1018,12 +1018,7 @@ class AgentBridge:
         from agent.multiagent import MODE_SPEAK, InvokeRequest, PeerAgent, get_transport, resolve_teammate
 
         owner = self.agent_registry.get(host_agent_id, require_enabled=False)
-        # An external engine is bound by this conversation's permission mode;
-        # a peer in another process keeps applying its own.
-        permission_mode = (
-            external.session_mode(session_id, owner.id)
-            if external.external_profile(peer.id) is not None else ""
-        )
+        permission_mode = external.session_mode(session_id, owner.id)
 
         members = [owner.id]
         for member_id in self._session_members(session_id, host_agent_id):
