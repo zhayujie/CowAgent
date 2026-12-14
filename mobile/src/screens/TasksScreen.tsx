@@ -9,6 +9,7 @@ import {
   faPlay,
   faPlus,
 } from '@fortawesome/free-solid-svg-icons';
+import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import {useFocusEffect, useIsFocused} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
@@ -22,7 +23,6 @@ import {TaskBoard} from '../components/TaskBoard';
 import {ConfirmSheet, Toggle} from '../components/settings';
 import {showToast, ToastHost} from '../components/Toast';
 import {SwipeTabs} from '../components/SwipeTabs';
-import {IconTabs} from '../components/TaskParts';
 import {EmptyState, IconButton, PageHeader, Segmented} from '../components/ui';
 import {tr, trf} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
@@ -32,6 +32,7 @@ import {syncReminders} from '../scheduler/reminders';
 import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
 import {useTaskInboxStore} from '../store/taskInboxStore';
+import {useTaskViewStore} from '../store/taskViewStore';
 import {keepView, peekView} from '../store/viewCache';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -59,19 +60,56 @@ function byNextRun(tasks: ScheduledTask[]): ScheduledTask[] {
     .map(x => x.task);
 }
 
+/** Week or list: a small switch of its own, so it doesn't stack a second full-width bar under the tabs. */
+function ViewSwitch<K extends string>({
+  items,
+  value,
+  onChange,
+}: {
+  items: {key: K; icon: IconDefinition; label: string}[];
+  value: K;
+  onChange: (key: K) => void;
+}) {
+  const t = useTheme();
+  const styles = useStyles();
+  return (
+    <View style={styles.switchRow} accessibilityRole="tablist">
+      <View style={styles.switch}>
+        {items.map(item => {
+          const active = item.key === value;
+          return (
+            <Pressable
+              key={item.key}
+              accessibilityRole="tab"
+              accessibilityState={{selected: active}}
+              onPress={() => onChange(item.key)}
+              style={[styles.switchItem, active && styles.switchItemActive]}>
+              <Icon icon={item.icon} size={12} color={active ? t.accent : t.t3} />
+              <Text style={[styles.switchText, active && styles.switchTextActive]}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export function TasksScreen({navigation, route}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const boardOn = useTaskInboxStore(s => s.enabled) === true;
   const asked = route.params?.tab;
-  const [tab, setTabState] = useState<Tab>(asked ?? (boardOn ? 'board' : 'tasks'));
-  const [view, setView] = useState<'list' | 'week'>('list');
+  const savedTab = useTaskViewStore(s => s.tab);
+  const view = useTaskViewStore(s => s.view);
+  const setView = useTaskViewStore(s => s.setView);
+  const [tab, setTabState] = useState<Tab>(asked ?? savedTab ?? (boardOn ? 'board' : 'tasks'));
   const [order, setOrder] = useState<'created' | 'next'>('created');
   const chose = useRef(!!asked);
   const setTab = useCallback((next: Tab) => {
     chose.current = true;
     setTabState(next);
+    useTaskViewStore.getState().setTab(next);
   }, []);
 
   useEffect(() => {
@@ -82,7 +120,7 @@ export function TasksScreen({navigation, route}: Props) {
   // Learned after opening: the board shows up, or goes when the server has none.
   useEffect(() => {
     if (boardOn && !chose.current) {
-      setTabState('board');
+      setTabState(useTaskViewStore.getState().tab ?? 'board');
     } else if (!boardOn && tab === 'board') {
       setTabState('tasks');
     }
@@ -299,12 +337,12 @@ export function TasksScreen({navigation, route}: Props) {
           <TaskBoard active />
         ) : (
           <View style={styles.flex}>
-            <IconTabs
+            <ViewSwitch
               value={view}
               onChange={setView}
               items={[
-                {key: 'list', icon: faList, label: tr('board_view_list')},
                 {key: 'week', icon: faCalendarWeek, label: tr('board_view_week')},
+                {key: 'list', icon: faList, label: tr('board_view_list')},
               ]}
             />
             {view === 'week' ? <ScheduleWeek /> : scheduleList}
@@ -328,6 +366,12 @@ export function TasksScreen({navigation, route}: Props) {
 const useStyles = makeStyles(t => ({
   root: {flex: 1, backgroundColor: t.bg0},
   list: {paddingTop: 10, flexGrow: 1},
+  switchRow: {flexDirection: 'row', paddingHorizontal: 14, paddingTop: 8, paddingBottom: 6},
+  switch: {flexDirection: 'row', padding: 2, borderRadius: radius.sm, backgroundColor: t.bg2},
+  switchItem: {flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radius.xs},
+  switchItemActive: {backgroundColor: t.isDark ? t.bg3 : t.bg0},
+  switchText: {fontSize: 13, color: t.t3},
+  switchTextActive: {color: t.t1, fontWeight: '600'},
   sortBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, marginHorizontal: 16, marginBottom: 8},
   sortText: {fontSize: 12, color: t.t3},
   sortTextActive: {color: t.accent, fontWeight: '600'},

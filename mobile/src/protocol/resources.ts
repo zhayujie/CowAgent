@@ -101,6 +101,15 @@ export interface SkillPreview {
 
 export type SkillMarketSource = 'hub' | 'github' | 'clawhub';
 
+/** A skill listed by the Skill Hub, in the language asked for. */
+export interface HubSkill {
+  name: string;
+  display_name: string;
+  description: string;
+  version?: string;
+  installed: boolean;
+}
+
 export type ScheduleType = 'cron' | 'interval' | 'once';
 export type TaskActionType = 'send_message' | 'agent_task';
 

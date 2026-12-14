@@ -1,6 +1,6 @@
 import {faArrowUpRightFromSquare} from '@fortawesome/free-solid-svg-icons';
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle} from 'react-native';
 import {getModels} from '../api/cowApi';
 import {getLang, tr} from '../i18n';
 import type {ProviderEntry} from '../protocol/resources';
@@ -10,7 +10,6 @@ import type {useCowAgentSignIn} from './CowAgentSignIn';
 import {Icon} from './Icon';
 import {labelText} from './ModelPicker';
 import {MONO} from './settings';
-import {Sheet} from './Sheet';
 import {Chip} from './ui';
 
 const PROVIDER_ID = 'cowagent';
@@ -27,14 +26,15 @@ function initialSite(provider: ProviderEntry | undefined, presets: Presets): str
 }
 
 /** The CowAgent model service: pick the account's site, then approve in the browser. */
-export function CowAgentServiceSheet({
-  visible,
+export function CowAgentServicePanel({
+  active,
   login,
-  onClose,
+  style,
 }: {
-  visible: boolean;
+  /** Loads the account's sites while set. */
+  active: boolean;
   login: ReturnType<typeof useCowAgentSignIn>;
-  onClose: () => void;
+  style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
   const styles = useStyles();
@@ -43,7 +43,7 @@ export function CowAgentServiceSheet({
   const {state, busy} = login;
 
   useEffect(() => {
-    if (!visible) {
+    if (!active) {
       return;
     }
     let live = true;
@@ -62,66 +62,64 @@ export function CowAgentServiceSheet({
     return () => {
       live = false;
     };
-  }, [visible]);
+  }, [active]);
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={tr('connect_signin_entry')}>
-      <View style={styles.body}>
-        <Text style={styles.desc}>{tr('connect_signin_desc')}</Text>
-        {presets.length > 1 && (
-          <>
-            <Text style={styles.label}>{tr('connect_signin_site')}</Text>
-            <View style={styles.presets}>
-              {presets.map(p => (
-                <Chip
-                  key={p.value}
-                  label={labelText(p.label, p.value)}
-                  active={p.value === site}
-                  onPress={() => !busy && setSite(p.value)}
-                />
-              ))}
-            </View>
-          </>
-        )}
-        {state.phase === 'waiting' && state.user_code ? (
-          <View style={styles.code}>
-            <Text style={styles.codeHint}>{tr('connect_signin_waiting')}</Text>
-            <Text style={styles.codeLine} selectable>
-              {tr('connect_signin_code')} <Text style={styles.codeText}>{state.user_code}</Text>
-            </Text>
-            <View style={styles.codeActions}>
-              <Pressable accessibilityRole="button" hitSlop={8} onPress={login.cancel}>
-                <Text style={styles.linkMuted}>{tr('connect_signin_cancel')}</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" hitSlop={8} onPress={login.reopen}>
-                <Text style={styles.link}>{tr('connect_signin_reopen')}</Text>
-              </Pressable>
-            </View>
+    <View style={[styles.body, style]}>
+      <Text style={styles.desc}>{tr('connect_signin_desc')}</Text>
+      {getLang() === 'zh' && presets.length > 1 && presets.some(p => p.value === site) && (
+        <>
+          <Text style={styles.label}>{tr('connect_signin_site')}</Text>
+          <View style={styles.presets}>
+            {presets.map(p => (
+              <Chip
+                key={p.value}
+                label={labelText(p.label, p.value)}
+                active={p.value === site}
+                onPress={() => !busy && setSite(p.value)}
+              />
+            ))}
           </View>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            onPress={() => login.start(site || undefined)}
-            style={({pressed}) => [styles.start, pressed && styles.pressed]}>
-            {busy ? (
-              <ActivityIndicator color={t.onAccent} />
-            ) : (
-              <>
-                <Icon icon={faArrowUpRightFromSquare} size={13} color={t.onAccent} />
-                <Text style={styles.startText}>{tr('connect_signin_button')}</Text>
-              </>
-            )}
-          </Pressable>
-        )}
-        {!!login.notice && <Text style={styles.notice}>{login.notice}</Text>}
-      </View>
-    </Sheet>
+        </>
+      )}
+      {state.phase === 'waiting' && state.user_code ? (
+        <View style={styles.code}>
+          <Text style={styles.codeHint}>{tr('connect_signin_waiting')}</Text>
+          <Text style={styles.codeLine} selectable>
+            {tr('connect_signin_code')} <Text style={styles.codeText}>{state.user_code}</Text>
+          </Text>
+          <View style={styles.codeActions}>
+            <Pressable accessibilityRole="button" hitSlop={8} onPress={login.cancel}>
+              <Text style={styles.linkMuted}>{tr('connect_signin_cancel')}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" hitSlop={8} onPress={login.reopen}>
+              <Text style={styles.link}>{tr('connect_signin_reopen')}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => login.start(site || undefined)}
+          style={({pressed}) => [styles.start, pressed && styles.pressed]}>
+          {busy ? (
+            <ActivityIndicator color={t.onAccent} />
+          ) : (
+            <>
+              <Icon icon={faArrowUpRightFromSquare} size={13} color={t.onAccent} />
+              <Text style={styles.startText}>{tr('connect_signin_button')}</Text>
+            </>
+          )}
+        </Pressable>
+      )}
+      {!!login.notice && <Text style={styles.notice}>{login.notice}</Text>}
+    </View>
   );
 }
 
 const useStyles = makeStyles(t => ({
-  body: {paddingHorizontal: 20, paddingBottom: 12, gap: 14},
+  body: {gap: 14},
   desc: {fontSize: 14, lineHeight: 21, color: t.t2},
   label: {fontSize: 12, color: t.t3, marginBottom: -6},
   presets: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},

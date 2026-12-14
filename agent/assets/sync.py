@@ -185,11 +185,12 @@ def merge_entries(repo: AssetRepo, local: bytes, remote: bytes, joining: bool) -
     """Merged entries of two versions, the conflicts settled on the way, and
     the generated files to build again.
 
-    Nothing either side has is dropped unasked. Two files written apart,
+    Nothing either side has is dropped unasked. Two notes written apart,
     with no version in common (two devices syncing for the first time), are
-    both kept whole in one file; when that file is not notes, the user may
-    narrow it to either side. Two agent identities written apart are not put
-    together: this device's stays and the user may take the other. A file both sides changed from a common version
+    both kept whole in one file; when that file is not memory, the user may
+    narrow it to either side. Two agent identities, or two files that are not
+    notes, written apart are not put together: this device's stays and the
+    user may take the other. A file both sides changed from a common version
     is merged line by line; notes and generated files keep both sides. Where
     two edits touch the same lines, those lines come from the side edited
     last, or the remote on the first round after joining, and the user may
@@ -217,11 +218,17 @@ def merge_entries(repo: AssetRepo, local: bytes, remote: bytes, joining: bool) -
             result[path] = o or t
             continue
         ob, tb = repo.blob(o[1]), repo.blob(t[1])
+        # The same text is no conflict, whatever the line endings (Windows writes CRLF) or
+        # the executable bit (an install unpacked on a phone drops it), which either side keeps.
+        if o[1] == t[1] or ob.replace(b"\r\n", b"\n") == tb.replace(b"\r\n", b"\n"):
+            result[path] = (max(o[0], t[0]), o[1])
+            continue
         if _is_template(ob, templates) != _is_template(tb, templates):
             result[path] = t if _is_template(ob, templates) else o
             continue
         policy = manifest.merge_policy(path)
-        if b is None and manifest.is_identity(path):
+        # Sections are put together only in notes; two scripts or configs spliced would break.
+        if b is None and (manifest.is_identity(path) or not path.endswith(".md")):
             result[path] = o
             conflicts.append(Conflict(
                 path=path, kept="apart", kept_device=repo.last_change(local, path)[1],

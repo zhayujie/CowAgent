@@ -25,7 +25,8 @@ import {
   syncErrorText,
   syncFailureText,
   syncOn,
-  syncSubText,
+  syncWhenText,
+  syncWhereText,
   versionTitle,
   type SyncModel,
   type SyncNode,
@@ -340,9 +341,9 @@ export function SyncCard({
 }) {
   const t = useTheme();
   const styles = useStyles();
+  const local = useLocalServer();
   const sync = useAssetsStore(s => s.sync);
   const recent = useAssetsStore(s => s.recent);
-  const local = useLocalServer();
   const {load, syncNow, leave} = useAssetsStore.getState();
   const [sheet, setSheet] = useState<'setup' | 'add' | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -361,13 +362,9 @@ export function SyncCard({
   const on = syncOn(sync);
   const model = on && sync ? buildSyncModel(sync, selfName) : null;
   const error = on && sync ? syncErrorText(sync) : '';
-  const sub = !sync
-    ? tr('sync_desc')
-    : !sync.enabled
-      ? tr('assets_unavailable')
-      : !on || !model
-        ? tr('sync_desc')
-        : syncSubText(sync, model, error);
+  const live = on && !!model && !!sync;
+  const headline = live ? syncWhereText(sync, model) : sync && !sync.enabled ? tr('assets_unavailable') : tr('sync_setup_title');
+  const status = live ? syncWhenText(sync, error) : '';
 
   const onSwitch = (next: boolean) => (next ? setSheet('setup') : setConfirm(true));
 
@@ -404,14 +401,15 @@ export function SyncCard({
   return (
     <SettingCard style={style}>
       <View style={styles.head}>
-        <View style={styles.headIcon}>
-          <Icon icon={faRotate} size={14} color={t.kind.web[1]} />
-        </View>
         <View style={styles.headText}>
-          <Text style={styles.title}>{tr('sync_title')}</Text>
-          <Text style={[styles.sub, !!error && styles.subWarn]} numberOfLines={2}>
-            {sub}
+          <Text style={styles.title} numberOfLines={1}>
+            {headline}
           </Text>
+          {!!status && (
+            <Text style={[styles.status, !!error && styles.warn]} numberOfLines={2}>
+              {status}
+            </Text>
+          )}
         </View>
         {on && (
           <Pressable
@@ -441,12 +439,13 @@ export function SyncCard({
           <SyncTopology model={model} onAdd={() => setSheet('add')} />
           <SyncFeed model={model} recent={recent} onHistory={onHistory} onVersion={onVersion} />
           {!!sync.conflicts && <ConflictsRow sync={sync} onOpen={onInbox} />}
-          {local && <Text style={styles.phoneNote}>{tr('sync_phone_note')}</Text>}
-          <TileButtons
-            inSheet
-            style={styles.tiles}
-            items={[{icon: faPlus, label: tr('sync_add'), onPress: () => setSheet('add')}]}
-          />
+          {!local && (
+            <TileButtons
+              inSheet
+              style={styles.tiles}
+              items={[{icon: faPlus, label: tr('sync_add'), onPress: () => setSheet('add')}]}
+            />
+          )}
         </View>
       )}
       {!on && !!sync?.enabled && (
@@ -491,19 +490,11 @@ export function SyncCard({
 }
 
 const useStyles = makeStyles(t => ({
-  head: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 14},
-  headIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.kind.web[0],
-  },
+  head: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, minHeight: 54, paddingVertical: 10},
   headText: {flex: 1, minWidth: 0},
-  title: {fontSize: 16, fontWeight: '600', color: t.t1, letterSpacing: -0.2},
-  sub: {fontSize: 12.5, lineHeight: 17, color: t.t3, marginTop: 2},
-  subWarn: {color: t.warn},
+  title: {fontSize: 16, color: t.t1, letterSpacing: -0.2},
+  status: {fontSize: 13, lineHeight: 18, color: t.t3, marginTop: 3},
+  warn: {color: t.warn},
   headButton: {width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
   body: {paddingHorizontal: 14, paddingBottom: 14},
   picture: {height: PICTURE_HEIGHT, marginTop: 2},
@@ -593,7 +584,6 @@ const useStyles = makeStyles(t => ({
   },
   conflictsText: {flex: 1, fontSize: 13, lineHeight: 18, color: t.warn},
   tiles: {marginTop: 12},
-  phoneNote: {fontSize: 12, lineHeight: 17, color: t.t4, marginTop: 10},
   historyRow: {
     flexDirection: 'row',
     alignItems: 'center',

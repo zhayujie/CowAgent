@@ -91,6 +91,27 @@ def _record_both(store, conflict) -> None:
     logger.info(f"[Assets] {path} existed on {first} and {second}; kept both together")
 
 
+def retire_stale() -> int:
+    """Close conflict cards that no longer ask anything: the file stopped being
+    synced (a skill the installation ships), or its versions are the same file."""
+    from agent.assets import manifest
+    from agent.task.store import PENDING, get_task_store
+
+    store = get_task_store()
+    closed = 0
+    for appr in store.list_approvals(status=PENDING, limit=500):
+        if appr.get("kind") != KIND:
+            continue
+        payload = appr.get("payload") or {}
+        path = payload.get("path") or ""
+        shas = {v.get("sha") for v in payload.get("versions") or []}
+        if not manifest.is_asset_path(path) or len(shas) == 1:
+            closed += store.expire_for_session(_session(path))
+    if closed:
+        logger.info(f"[Assets] Closed {closed} conflict card(s) that no longer apply")
+    return closed
+
+
 def carry_out(approval: dict, approve: bool) -> None:
     """Switch to the version the user picked, when it is not the one in place."""
     options = approval.get("options") or []
@@ -108,6 +129,11 @@ def carry_out(approval: dict, approve: bool) -> None:
                   "sha": payload.get("other_sha")}
     sha = picked.get("sha") or ""
     if not path or not sha:
+        return
+    from agent.assets import manifest
+
+    # Asked about before the file stopped being synced (a skill the installation ships).
+    if not manifest.is_asset_path(path):
         return
     from agent.assets.service import get_service
 

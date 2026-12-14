@@ -48,7 +48,7 @@ import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {ConfirmSheet, FieldSheet} from '../components/settings';
 import {SlideDrawer, type SlideDrawerHandle} from '../components/SlideDrawer';
 import {TeamChatSheet} from '../components/TeamChatSheet';
-import {PersonaSheet} from '../components/PersonaSheet';
+import {OnboardingGuide} from '../components/OnboardingGuide';
 import {showToast, ToastHost} from '../components/Toast';
 import {Burger, IconButton} from '../components/ui';
 import {VoiceOverlay} from '../components/VoiceInput';
@@ -125,6 +125,9 @@ const SHOW_AI_NOTICE = (Platform.OS as string) === 'harmony';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Servers the setup guide has shown on since the app started. */
+const guidedServers = new Set<string | null>();
+
 export function ChatScreen({route, navigation}: Props) {
   const {sessionId, isNew} = route.params;
   const t = useTheme();
@@ -199,31 +202,34 @@ export function ChatScreen({route, navigation}: Props) {
     useOverviewStore.getState().load().catch(() => undefined);
   }, []);
 
-  // Checked again on every return, so the card goes away once a model is set up.
-  const [modelMissing, setModelMissing] = useState(false);
-  // Offered once, as the setup card goes away: a model came from the card's sign-in or the models screen.
-  const [personaOpen, setPersonaOpen] = useState(false);
-  const wasMissing = useRef(false);
+  // Checked again on every return, so the card goes away once a model is set up. Null until first known.
+  const [modelMissing, setModelMissing] = useState<boolean | null>(null);
+  // The full-page guide, once per server while the app runs; skipping it leaves the setup card, which reopens it.
+  const [guideOpen, setGuideOpen] = useState(false);
   useEffect(() => {
-    if (modelMissing) {
-      wasMissing.current = true;
-      return;
+    if (modelMissing && !guidedServers.has(serverId)) {
+      guidedServers.add(serverId);
+      setGuideOpen(true);
     }
-    if (wasMissing.current) {
-      wasMissing.current = false;
-      setPersonaOpen(true);
-      useSessionSettingsStore
-        .getState()
-        .load(sessionId, useAgentStore.getState().currentId)
-        .catch(() => undefined);
-    }
-  }, [modelMissing, sessionId]);
+  }, [modelMissing, serverId]);
+  const closeGuide = () => {
+    setGuideOpen(false);
+    useAgentStore.getState().load().catch(() => undefined);
+    useSessionSettingsStore
+      .getState()
+      .load(sessionId, useAgentStore.getState().currentId)
+      .catch(() => undefined);
+    getModels().then(
+      state => setModelMissing(!chatModelReady(state)),
+      () => undefined,
+    );
+  };
   useFocusEffect(
     useCallback(() => {
       let live = true;
       getModels().then(
         state => live && setModelMissing(!chatModelReady(state)),
-        () => undefined,
+        () => live && setModelMissing(m => m ?? false),
       );
       return () => {
         live = false;
@@ -250,7 +256,7 @@ export function ChatScreen({route, navigation}: Props) {
     useMenuStore.getState().load().catch(() => undefined);
     useSessionStore.getState().refresh();
     useOverviewStore.getState().load().catch(() => undefined);
-    getModels().then(state => setModelMissing(!chatModelReady(state)), () => undefined);
+    getModels().then(state => setModelMissing(!chatModelReady(state)), () => setModelMissing(m => m ?? false));
     useProjectStore.getState().load(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
     if (!isNew && !useChatStore.getState().messages[sessionId]?.length) {
       useChatStore.getState().loadHistory(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
@@ -1095,6 +1101,10 @@ export function ChatScreen({route, navigation}: Props) {
   const showInfo = !empty || teamSize > 0;
   const crew = team && teamSize > 0 ? [team.owner, ...team.members] : null;
 
+  if (guideOpen) {
+    return <OnboardingGuide agentId={defaultAgentId || undefined} onDone={closeGuide} />;
+  }
+
   return (
     <DrawerSwipeContext.Provider value={swipeGesture}>
     <GestureDetector gesture={drawerSwipe}>
@@ -1148,7 +1158,7 @@ export function ChatScreen({route, navigation}: Props) {
           <PaneWidthProvider width={columnWidth}>
             <View style={styles.body} onLayout={e => setBodyHeight(e.nativeEvent.layout.height)}>
             {empty ? (
-              loading ? (
+              loading || modelMissing === null ? (
                 <View style={styles.center}>
                   <ActivityIndicator color={t.t3} />
                 </View>
@@ -1158,8 +1168,7 @@ export function ChatScreen({route, navigation}: Props) {
                     agent={agent}
                     isDefault={!agent || agent.id === defaultAgentId}
                     onPick={pickExample}
-                    onSetupModel={modelMissing ? () => navigation.navigate('Models') : undefined}
-                    onModelReady={() => setModelMissing(false)}
+                    onSetupModel={modelMissing ? () => setGuideOpen(true) : undefined}
                   />
                 </View>
               )
@@ -1251,7 +1260,7 @@ export function ChatScreen({route, navigation}: Props) {
                 model={modelDisplayName(settings?.model)}
                 onOpenModel={() => openSettingsSheet(setModelOpen)}
                 permission={settings?.permission.mode}
-                onOpenPermission={() => openSettingsSheet(setPermissionOpen)}
+                onOpenPermission={remote ? () => openSettingsSheet(setPermissionOpen) : undefined}
                 project={remote ? projects?.current?.name ?? null : null}
                 onOpenWorkspace={remote && projects ? openWorkspace : undefined}
                 roster={roster}
@@ -1301,16 +1310,6 @@ export function ChatScreen({route, navigation}: Props) {
         />
 
         <TeamChatSheet visible={teamSheetOpen} onClose={() => setTeamSheetOpen(false)} onStart={startTeamChat} />
-
-        <PersonaSheet
-          visible={personaOpen}
-          agentId={defaultAgentId || undefined}
-          onClose={() => setPersonaOpen(false)}
-          onSaved={() => {
-            setPersonaOpen(false);
-            useAgentStore.getState().load().catch(() => undefined);
-          }}
-        />
 
         <AgentSheet
           visible={agentSheetOpen}

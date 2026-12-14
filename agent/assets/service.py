@@ -673,6 +673,12 @@ def get_service() -> Optional[AssetService]:
 def start(bridge=None) -> None:
     service = get_service()
     if service is not None:
+        try:
+            from agent.assets import conflicts
+
+            conflicts.retire_stale()
+        except Exception as e:
+            logger.debug(f"[Assets] Could not close stale conflict cards: {e}")
         service.start(bridge)
 
 

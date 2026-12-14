@@ -188,18 +188,25 @@ export function linkAsPage(label: string, url: string): ChatFile {
 
 /**
  * The web console keeps Artifacts hidden in its chat group; this app lists it
- * right below the chat page, wherever and however the shared menu has it,
+ * right below the chat page (or Tasks next to it), wherever and however the shared menu has it,
  * behind a switch kept on the device.
  */
 const PINNED_VIEW = 'artifacts';
 const PINNED_GROUP = 'chat';
 
-/** The entry Artifacts follows. */
-export const isPinnedAnchor = (item: MenuItem) => item.type === 'builtin' && item.view === 'chat';
+const isView = (view: string) => (item: MenuItem) => item.type === 'builtin' && item.view === view;
+const isChatPage = isView('chat');
+const isTasksPage = isView('tasks');
+
+/** The id of the entry Artifacts follows in a group: Tasks when it shares the chat page's group, else the chat page. */
+export function pinnedAnchorId(items: MenuItem[]): string | null {
+  const chat = items.find(isChatPage);
+  return chat ? (items.find(isTasksPage) ?? chat).id : null;
+}
 
 /** Where Artifacts is listed: the chat page's group, else the first one; null opens a Chat section. */
 export function pinnedGroupId(doc: MenuDoc): string | null {
-  const home = doc.groups.find(g => g.items.some(isPinnedAnchor)) ?? doc.groups[0];
+  const home = doc.groups.find(g => g.items.some(isChatPage)) ?? doc.groups[0];
   return home?.id ?? null;
 }
 
@@ -217,13 +224,14 @@ export function menuSections(doc: MenuDoc, local = false, showPinned = true): Me
   const sections: MenuSection[] = doc.groups.map(g => {
     const items = g.items.filter(i => !isPinnedMenuItem(i));
     const home = pinned && g.id === homeId ? pinned : null;
-    const entries: MenuEntry[] = home && !items.some(isPinnedAnchor) ? [home] : [];
+    const anchorId = home ? pinnedAnchorId(items) : null;
+    const entries: MenuEntry[] = home && anchorId === null ? [home] : [];
     items.forEach(i => {
       const entry = entryOf(i, local);
       if (entry) {
         entries.push(entry);
       }
-      if (home && isPinnedAnchor(i)) {
+      if (home && i.id === anchorId) {
         entries.push(home);
       }
     });

@@ -51,23 +51,19 @@ interface ServerState {
   hydrate: () => Promise<void>;
   /** Redeem a pairing code for a token of this device's own and switch to that server. */
   pair: (target: PairTarget) => Promise<void>;
+  /** Redeem a pairing code and keep that server among the saved ones, staying on the current one. */
+  addPaired: (target: PairTarget) => Promise<ServerProfile>;
   /**
    * Tokens are signed with the password, so changing it needs a fresh one.
    * `issued` is the token the password change itself returned; older servers
    * send none, so the new password logs in again.
    */
   relogin: (password: string, issued?: string) => Promise<void>;
-  /** Server to go back to from the login screen opened by `addServer`. */
-  returnTo: string | null;
   /**
    * Make a saved server active; one without a stored token lands on the login screen.
    * `LOCAL_SERVER_ID` starts the embedded kernel and signs in to it.
    */
   switchTo: (id: string) => Promise<void>;
-  /** Whether the login screen opens on the address form rather than the welcome step. */
-  loginForm: boolean;
-  /** Open the login screen for another server, keeping the current one's token. */
-  addServer: (form?: boolean) => void;
   removeServer: (id: string) => Promise<void>;
   logout: () => Promise<void>;
   /** After a 401: sign out only once the server confirms the token is really dead. */
@@ -190,8 +186,6 @@ function onWrongDevice(profile: ServerProfile, problem?: string) {
   leaveActive();
   useServerStore.setState({
     authed: false,
-    returnTo: null,
-    loginForm: false,
     problem: problem ?? trf('connect_err_wrong_device', {name: profile.name}),
   });
 }
@@ -274,7 +268,7 @@ async function activate(profile: ServerProfile, token: string) {
   http.setToken(token);
   // Just paired or signed in there.
   guardIdentity(profile, true);
-  useServerStore.setState({servers, activeId: profile.id, authed: true, returnTo: null, problem: null});
+  useServerStore.setState({servers, activeId: profile.id, authed: true, problem: null});
   await startRealtime(profile, token, s => useServerStore.setState({realtimeStatus: s}));
 }
 
@@ -305,8 +299,6 @@ export const useServerStore = create<ServerState>((set, get) => ({
   authed: false,
   realtimeStatus: 'idle',
   problem: null,
-  returnTo: null,
-  loginForm: false,
 
   hydrate: async () => {
     const [saved] = await Promise.all([
@@ -379,6 +371,32 @@ export const useServerStore = create<ServerState>((set, get) => ({
     }
   },
 
+  addPaired: async target => {
+    const result = await redeem(target);
+    const id = serverIdFor(result.baseUrl);
+    const previous = await secureStore.get(tokenKey(id));
+    const {servers, activeId} = get();
+    const profile: ServerProfile = {
+      id,
+      name: result.name,
+      baseUrl: result.baseUrl,
+      wsUrl: servers.find(s => s.id === id)?.wsUrl ?? null,
+      via: 'pairing',
+      instanceId: result.instanceId || undefined,
+    };
+    const next = [...servers.filter(s => s.id !== id), profile];
+    await secureStore.set(tokenKey(id), result.token);
+    await persist(next, activeId);
+    if (id === activeId) {
+      http.setToken(result.token);
+    }
+    set({servers: next});
+    if (isDeviceToken(previous) && previous !== result.token && id !== activeId) {
+      revokeToken(result.baseUrl, previous!, result.instanceId);
+    }
+    return profile;
+  },
+
   relogin: async (password, issued) => {
     // The server keeps the device token that changed the password; only an
     // older server's password-signed token needs replacing.
@@ -424,16 +442,10 @@ export const useServerStore = create<ServerState>((set, get) => ({
     http.setToken(token);
     guardIdentity(target);
     await persist(servers, id);
-    set({activeId: id, authed: !!token, returnTo: null, loginForm: false, problem: null});
+    set({activeId: id, authed: !!token, problem: null});
     if (token) {
       await startRealtime(target, token, s => set({realtimeStatus: s}));
     }
-  },
-
-  addServer: form => {
-    const {activeId} = get();
-    leaveActive();
-    set({authed: false, activeId: null, returnTo: activeId, loginForm: !!form});
   },
 
   removeServer: async id => {
@@ -462,7 +474,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
       await secureStore.remove(tokenKey(activeId));
     }
     http.setToken(null);
-    set({authed: false, realtimeStatus: 'idle', returnTo: null, loginForm: false});
+    set({authed: false, realtimeStatus: 'idle'});
     resetServerData();
     if (server && token && !server.local) {
       revokeToken(server.baseUrl, token, server.instanceId);

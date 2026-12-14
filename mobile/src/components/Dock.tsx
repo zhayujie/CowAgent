@@ -61,7 +61,8 @@ interface Props {
   model?: string;
   onOpenModel: () => void;
   permission?: PermissionMode;
-  onOpenPermission: () => void;
+  /** Unset for the agent on this phone, which keeps the mode chosen in Settings. */
+  onOpenPermission?: () => void;
   /** The project folder the chat works in; null for the default workspace. */
   project?: string | null;
   /** Absent where the server has no folders to choose from. */
@@ -331,14 +332,16 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
             <Icon icon={faMicrochip} size={17} color={t.t2} />
           </Pressable>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={trf('composer_permission_a11y', {name: perm?.name ?? tr('composer_loading')})}
-            onPress={onOpenPermission}
-            hitSlop={4}
-            style={({pressed}) => [styles.tool, pressed && styles.toolPressed]}>
-            <Icon icon={perm?.icon ?? faShieldHalved} size={16} color={t.t2} />
-          </Pressable>
+          {onOpenPermission && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={trf('composer_permission_a11y', {name: perm?.name ?? tr('composer_loading')})}
+              onPress={onOpenPermission}
+              hitSlop={4}
+              style={({pressed}) => [styles.tool, pressed && styles.toolPressed]}>
+              <Icon icon={perm?.icon ?? faShieldHalved} size={16} color={t.t2} />
+            </Pressable>
+          )}
 
           {onOpenWorkspace && (
             <Pressable

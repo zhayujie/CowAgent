@@ -26,6 +26,7 @@ import {useTaskReminders} from './scheduler/reminders';
 import {useKernelAssetSync} from './store/assetsStore';
 import {useServerStore} from './store/serverStore';
 import {useTaskInboxWatch} from './store/taskInboxStore';
+import {useTaskViewStore} from './store/taskViewStore';
 import {paintNavigationBar, routeBackground} from './theme/systemBars';
 import {usePrefsStore, useTheme} from './theme/theme';
 
@@ -44,6 +45,7 @@ export default function App() {
     usePrefsStore.getState().hydrate();
     useLangStore.getState().hydrate();
     useServerStore.getState().hydrate();
+    useTaskViewStore.getState().hydrate();
     listenForShares();
     watchReplies();
     watchNotices();

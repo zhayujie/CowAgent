@@ -1,5 +1,5 @@
 import {faArrowUpRightFromSquare} from '@fortawesome/free-solid-svg-icons';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {clearProviderCredential, saveCustomCatalog, setCustomProvider, setProviderCredential} from '../api/cowApi';
 import {tr} from '../i18n';
@@ -8,11 +8,15 @@ import type {CatalogModel, ProviderEntry} from '../protocol/resources';
 import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
+import {CowAgentServicePanel} from './CowAgentServicePanel';
+import {useCowAgentSignIn} from './CowAgentSignIn';
 import {Icon} from './Icon';
 import {labelText} from './ModelPicker';
 import {ActionButton, MONO} from './settings';
 import {Sheet} from './Sheet';
 import {Chip} from './ui';
+
+const COWAGENT_PROVIDER_ID = 'cowagent';
 
 /** The server masks keys with one * per hidden character, which overruns a phone row. */
 export const compactMask = (masked: string) => masked.replace(/\*{4,}/g, '••••');
@@ -57,6 +61,42 @@ function Field({
   );
 }
 
+/** Quick setup for the CowAgent model service: approve in the browser and the key is saved. */
+function CowAgentQuickSetup({onDone, onManual}: {onDone: () => Promise<void>; onManual: () => void}) {
+  const styles = useStyles();
+  const login = useCowAgentSignIn(() => {
+    onDone().catch(() => undefined);
+  });
+  const live = useRef(login);
+  live.current = login;
+  // Closing the sheet also cancels a sign-in still waiting.
+  useEffect(
+    () => () => {
+      if (live.current.busy) {
+        live.current.cancel();
+      }
+    },
+    [],
+  );
+  return (
+    <>
+      <CowAgentServicePanel active login={login} />
+      <Pressable
+        accessibilityRole="button"
+        hitSlop={8}
+        onPress={() => {
+          if (login.busy) {
+            login.cancel();
+          }
+          onManual();
+        }}
+        style={({pressed}) => [styles.switch, pressed && styles.pressed]}>
+        <Text style={styles.switchText}>{tr('connect_guide_manual')}</Text>
+      </Pressable>
+    </>
+  );
+}
+
 /** API key (and base, where the vendor has one) of a built-in vendor. */
 export function ProviderSheet({
   provider,
@@ -80,9 +120,11 @@ export function ProviderSheet({
   const [busy, setBusy] = useState<'save' | 'clear' | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [manual, setManual] = useState(false);
 
   useEffect(() => {
     if (provider) {
+      setManual(false);
       setKey('');
       setBase(provider.api_base ?? '');
       setConfirmClear(false);
@@ -90,6 +132,8 @@ export function ProviderSheet({
     }
   }, [provider]);
 
+  // Not set up yet, the CowAgent model service starts on its quick setup, as on the web console.
+  const quick = provider?.id === COWAGENT_PROVIDER_ID && !provider.configured;
   const hasBase = !!provider?.api_base_field;
   const presets = (hasBase && provider?.api_base_presets) || [];
   const preset = presets.find(p => p.value === base.trim());
@@ -144,66 +188,83 @@ export function ProviderSheet({
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.body}>
           {!!note && <Text style={styles.note}>{note}</Text>}
-          {presets.length > 0 && (
+          {quick && !manual ? (
+            <CowAgentQuickSetup onDone={onSaved} onManual={() => setManual(true)} />
+          ) : (
             <>
-              <Text style={styles.fieldLabel}>{tr('settings_api_site')}</Text>
-              <View style={styles.presets}>
-                {presets.map(p => (
-                  <Chip
-                    key={p.value}
-                    label={labelText(p.label, p.value)}
-                    active={p.value === base.trim()}
-                    onPress={() => setBase(p.value)}
-                  />
-                ))}
-              </View>
+              {presets.length > 0 && (
+                <>
+                  <Text style={styles.fieldLabel}>{tr('settings_api_site')}</Text>
+                  <View style={styles.presets}>
+                    {presets.map(p => (
+                      <Chip
+                        key={p.value}
+                        label={labelText(p.label, p.value)}
+                        active={p.value === base.trim()}
+                        onPress={() => setBase(p.value)}
+                      />
+                    ))}
+                  </View>
+                </>
+              )}
+              <Field
+                label="API Key"
+                value={key}
+                onChangeText={setKey}
+                placeholder={provider?.api_key_masked ? compactMask(provider.api_key_masked) : tr('settings_paste_api_key')}
+                secure
+              />
+              {!!preset?.keys_url && (
+                <Pressable
+                  accessibilityRole="link"
+                  hitSlop={6}
+                  onPress={() => openWebPage(preset.keys_url!)}
+                  style={({pressed}) => [styles.link, pressed && styles.pressed]}>
+                  <Text style={styles.linkText}>{tr('settings_get_key')}</Text>
+                  <Icon icon={faArrowUpRightFromSquare} size={10} color={t.accent} />
+                </Pressable>
+              )}
+              {hasBase && !presets.length && (
+                <Field
+                  label={tr('settings_api_base')}
+                  value={base}
+                  onChangeText={setBase}
+                  placeholder={provider?.api_base_placeholder || provider?.api_base_default || 'https://'}
+                  mono
+                  url
+                />
+              )}
+              <Text style={[styles.hint, (!!error || confirmClear) && styles.error]}>{hint}</Text>
+              <ActionButton
+                label={tr('common_save')}
+                tone="primary"
+                loading={busy === 'save'}
+                disabled={(!key.trim() && !baseChanged) || busy === 'clear'}
+                onPress={save}
+                style={styles.button}
+              />
+              {!!onCleared && !!provider?.configured && (
+                <ActionButton
+                  label={confirmClear ? tr('settings_clear_key_confirm') : tr('settings_clear_key')}
+                  tone={confirmClear ? 'danger' : 'quiet'}
+                  loading={busy === 'clear'}
+                  disabled={busy === 'save'}
+                  onPress={clear}
+                  style={styles.deleteButton}
+                />
+              )}
+              {quick && (
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={() => setManual(false)}
+                  style={({pressed}) => [styles.switch, pressed && styles.pressed]}>
+                  <Text style={styles.switchMuted}>
+                    {tr('connect_signin_title')} <Text style={styles.linkText}>{tr('connect_signin_entry')}</Text>
+                  </Text>
+                </Pressable>
+              )}
             </>
-          )}
-          <Field
-            label="API Key"
-            value={key}
-            onChangeText={setKey}
-            placeholder={provider?.api_key_masked ? compactMask(provider.api_key_masked) : tr('settings_paste_api_key')}
-            secure
-          />
-          {!!preset?.keys_url && (
-            <Pressable
-              accessibilityRole="link"
-              hitSlop={6}
-              onPress={() => openWebPage(preset.keys_url!)}
-              style={({pressed}) => [styles.link, pressed && styles.pressed]}>
-              <Text style={styles.linkText}>{tr('settings_get_key')}</Text>
-              <Icon icon={faArrowUpRightFromSquare} size={10} color={t.accent} />
-            </Pressable>
-          )}
-          {hasBase && !presets.length && (
-            <Field
-              label={tr('settings_api_base')}
-              value={base}
-              onChangeText={setBase}
-              placeholder={provider?.api_base_placeholder || provider?.api_base_default || 'https://'}
-              mono
-              url
-            />
-          )}
-          <Text style={[styles.hint, (!!error || confirmClear) && styles.error]}>{hint}</Text>
-          <ActionButton
-            label={tr('common_save')}
-            tone="primary"
-            loading={busy === 'save'}
-            disabled={(!key.trim() && !baseChanged) || busy === 'clear'}
-            onPress={save}
-            style={styles.button}
-          />
-          {!!onCleared && !!provider?.configured && (
-            <ActionButton
-              label={confirmClear ? tr('settings_clear_key_confirm') : tr('settings_clear_key')}
-              tone={confirmClear ? 'danger' : 'quiet'}
-              loading={busy === 'clear'}
-              disabled={busy === 'save'}
-              onPress={clear}
-              style={styles.deleteButton}
-            />
           )}
         </View>
       </ScrollView>
@@ -351,6 +412,9 @@ const useStyles = makeStyles(t => ({
   link: {flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', paddingVertical: 4},
   linkText: {fontSize: 13, fontWeight: '500', color: t.accent},
   pressed: {opacity: 0.6},
+  switch: {alignSelf: 'center', paddingVertical: 12},
+  switchText: {fontSize: 14, fontWeight: '500', color: t.t2},
+  switchMuted: {fontSize: 13, color: t.t3, textAlign: 'center'},
   error: {color: t.danger},
   button: {marginTop: 14, marginBottom: 4},
   deleteButton: {marginTop: 8, marginBottom: 4},

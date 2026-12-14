@@ -4,7 +4,8 @@ import {
   faCheck,
   faCircleDot,
   faCodeBranch,
-  faKey,
+  faKeyboard,
+  faQrcode,
   faServer,
   faSquareCheck,
 } from '@fortawesome/free-solid-svg-icons';
@@ -12,19 +13,28 @@ import React, {useCallback, useEffect, useState, type ReactNode} from 'react';
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {assetsSync, createPairing, renameInstance} from '../api/cowApi';
 import {ApiError, HttpClient, http} from '../api/http';
-import {discover, sameDevice} from '../api/pairing';
+import {discover, sameDevice, type PairTarget} from '../api/pairing';
 import {tr, trf} from '../i18n';
 import {localDeviceName} from '../kernel/localKernel';
 import type {AssetsSync, SyncAction} from '../protocol/assets';
 import type {PairingCode} from '../protocol/resources';
 import {useAssetsStore} from '../store/assetsStore';
-import {activeServer, savedToken, useLocalServer, useServerStore, type ServerProfile} from '../store/serverStore';
+import {
+  activeServer,
+  describePairError,
+  savedToken,
+  useLocalServer,
+  useServerStore,
+  type ServerProfile,
+} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {failureReason, syncFailureText} from '../utils/assets';
 import {platformIcon} from './AssetParts';
+import {ConnectFields, connectTarget} from './ConnectSheet';
 import {Icon} from './Icon';
-import {ActionButton, MONO} from './settings';
+import {QrScanner, qrScannerAvailable} from './QrScanner';
+import {ActionButton, MONO, TileButtons} from './settings';
 import {hostOf} from './ServerPicker';
 import {Sheet} from './Sheet';
 
@@ -69,7 +79,7 @@ function describe(e: unknown, name: string, saved: boolean): Error {
     if (e.kind === 'unauthorized') {
       return new Error(trf('sync_err_no_token', {name}));
     }
-    return new Error(syncFailureText(e, saved ? name : undefined));
+    return new Error(syncFailureText(e, saved));
   }
   return e instanceof Error ? e : new Error(tr('assets_err_generic'));
 }
@@ -166,10 +176,12 @@ function useProgress() {
       setProgress(p => ({...p, [id]: 'ok'}));
       return true;
     } catch (e) {
-      setProgress(p => ({...p, [id]: e instanceof Error ? e.message : tr('assets_err_generic')}));
+      // A failure that stops the run is shown once, under the sheet.
       if (strict) {
+        setProgress(({[id]: _, ...rest}) => rest);
         throw e;
       }
+      setProgress(p => ({...p, [id]: e instanceof Error ? e.message : tr('assets_err_generic')}));
       return false;
     }
   }, []);
@@ -382,12 +394,14 @@ export function SyncSetupSheet({
   const activeId = useServerStore(s => s.activeId);
   // Nothing else can reach the phone's kernel, so it joins and never keeps the data.
   const local = useLocalServer();
+  // `new`: a device not connected yet, by the address typed below.
   const [hub, setHub] = useState(local ? '' : 'self');
   const [members, setMembers] = useState<Record<string, boolean>>({});
+  const [address, setAddress] = useState('');
+  const [code, setCode] = useState('');
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
-  const [link, setLink] = useState('');
-  const [code, setCode] = useState('');
+  const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const {progress, setProgress, track} = useProgress();
@@ -400,18 +414,18 @@ export function SyncSetupSheet({
     }
     setHub(local ? '' : 'self');
     setMembers({});
+    setAddress('');
+    setCode('');
     setUrl('');
     setToken('');
-    setLink('');
-    setCode('');
     setBusy(false);
     setError('');
     setProgress({});
   }, [visible, local, setProgress]);
 
-  const pairLink = link.trim().startsWith('cowagent://');
-  const optional = hub === 'code' ? [] : candidates.filter(s => s.id !== hub);
-  const showMembers = !!hub && hub !== 'code' && !(hub === 'self' && !optional.length);
+  const optional = candidates.filter(s => s.id !== hub);
+  // The phone's agent only joins a main device; bringing others in is left to a computer.
+  const showMembers = !local && !!hub && !!optional.length;
 
   const pickHub = (id: string) => {
     if (busy) {
@@ -428,20 +442,20 @@ export function SyncSetupSheet({
     }
   };
 
-  const start = async () => {
+  /** `scanned`: a device just scanned, which becomes the main device. */
+  const start = async (scanned?: PairTarget) => {
     if (busy) {
       return;
     }
-    const hubServer = candidates.find(s => s.id === hub) || null;
-    const chosen = candidates.filter(s => s.id !== hub && members[s.id]);
-    const linkText = link.trim();
+    const target = scanned ?? (hub === 'new' ? connectTarget(address, code) : null);
+    let hubServer = candidates.find(s => s.id === hub) || null;
+    if (hub === 'new' && !target) {
+      return setError(tr('assets_err_fill'));
+    }
     if (hub === 'git' && !url.trim()) {
       return setError(tr('assets_err_fill'));
     }
-    if (hub === 'code' && (!linkText || (!pairLink && !code.trim()))) {
-      return setError(tr('assets_err_fill'));
-    }
-    if (!['self', 'git', 'code'].includes(hub) && !hubServer) {
+    if (!target && !['self', 'git'].includes(hub) && !hubServer) {
       return setError(tr('sync_pick_required'));
     }
 
@@ -453,16 +467,23 @@ export function SyncSetupSheet({
     const addOne = (server: ServerProfile, from: ServerProfile | null) =>
       track(server.id, async () => syncCall(server, {action: 'join', link: await syncInvite(from, selfName)}, selfName));
     try {
-      if (hub === 'self') {
+      if (target) {
+        try {
+          hubServer = await useServerStore.getState().addPaired(target);
+        } catch (e) {
+          throw new Error(describePairError(e));
+        }
+        setHub(hubServer.id);
+      }
+      const chosen = candidates.filter(s => s.id !== hubServer?.id && members[s.id]);
+      if (hub === 'self' && !target) {
         await syncCall(null, {action: 'host'}, selfName);
         for (const s of chosen) {
           if (!(await addOne(s, null))) {
             failed.push(s.name);
           }
         }
-      } else if (hub === 'code') {
-        await syncCall(null, {action: 'join', link: linkText, code: code.trim()}, selfName);
-      } else if (hub === 'git') {
+      } else if (hub === 'git' && !target) {
         const body: SyncAction = {action: 'git', url: url.trim(), token: token.trim()};
         await syncCall(null, body, selfName);
         for (const s of chosen) {
@@ -471,14 +492,15 @@ export function SyncSetupSheet({
           }
         }
       } else if (hubServer) {
-        await track(hubServer.id, () => syncCall(hubServer, {action: 'host'}, selfName), true);
+        const main = hubServer;
+        await track(main.id, () => syncCall(main, {action: 'host'}, selfName), true);
         await track(
           'self',
-          async () => syncCall(null, {action: 'join', link: await syncInvite(hubServer, selfName)}, selfName),
+          async () => syncCall(null, {action: 'join', link: await syncInvite(main, selfName)}, selfName),
           true,
         );
         for (const s of chosen) {
-          if (!(await addOne(s, hubServer))) {
+          if (!(await addOne(s, main))) {
             failed.push(s.name);
           }
         }
@@ -495,50 +517,59 @@ export function SyncSetupSheet({
   };
 
   const selfCell = <SelfCell sync={sync} selfName={selfName} />;
+  const hubRows = candidates.length + (local ? 0 : 1);
 
   return (
     <Sheet visible={visible} onClose={close} title={tr('sync_setup_title')}>
       <ScrollView style={styles.scroll} bounces={false} keyboardShouldPersistTaps="handled">
         <View style={styles.body}>
-          <Text style={styles.desc}>{tr('sync_setup_desc')}</Text>
-          {local && <Text style={styles.note}>{tr('sync_phone_note')}</Text>}
+          <Text style={styles.desc}>{local ? tr('sync_setup_desc_phone') : tr('sync_setup_desc')}</Text>
           <Label>{tr('sync_hub_label')}</Label>
-          {local && <Text style={styles.hubHint}>{tr('sync_phone_hub_hint')}</Text>}
-          <View style={styles.list}>
-            {!local && (
-              <PickRow type="radio" checked={hub === 'self'} disabled={busy} onPress={() => pickHub('self')} state={progress.self}>
-                {selfCell}
-              </PickRow>
-            )}
-            {candidates.map(s => (
-              <PickRow
-                key={s.id}
-                type="radio"
-                checked={hub === s.id}
-                disabled={busy || reach[s.id] === 'offline'}
-                onPress={() => pickHub(s.id)}
-                state={progress[s.id]}>
-                <ServerCell server={s} reach={reach[s.id]} />
-              </PickRow>
-            ))}
-            <PickRow type="radio" checked={hub === 'git'} disabled={busy} onPress={() => pickHub('git')} last>
-              <RowIcon icon={faCodeBranch} />
-              <View style={styles.cellText}>
-                <Text style={styles.cellName}>{tr('sync_git')}</Text>
-                <Text style={styles.cellMeta}>{tr('sync_git_desc')}</Text>
-              </View>
-            </PickRow>
-          </View>
-          {hub !== 'code' && (
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              hitSlop={6}
-              onPress={() => pickHub('code')}
-              style={({pressed}) => [styles.link, pressed && styles.pressed]}>
-              <Icon icon={faKey} size={11} color={t.t3} />
-              <Text style={styles.linkText}>{tr('sync_use_code')}</Text>
-            </Pressable>
+          {hubRows > 0 && (
+            <View style={[styles.list, styles.listGap]}>
+              {!local && (
+                <PickRow
+                  type="radio"
+                  checked={hub === 'self'}
+                  disabled={busy}
+                  onPress={() => pickHub('self')}
+                  state={progress.self}
+                  last={!candidates.length}>
+                  {selfCell}
+                </PickRow>
+              )}
+              {candidates.map((s, i) => (
+                <PickRow
+                  key={s.id}
+                  type="radio"
+                  checked={hub === s.id}
+                  disabled={busy || reach[s.id] === 'offline'}
+                  onPress={() => pickHub(s.id)}
+                  state={progress[s.id]}
+                  last={i === candidates.length - 1}>
+                  <ServerCell server={s} reach={reach[s.id]} />
+                </PickRow>
+              ))}
+            </View>
+          )}
+          <TileButtons
+            inSheet
+            items={[
+              ...(qrScannerAvailable
+                ? [{icon: faQrcode, label: tr('connect_scan'), onPress: () => !busy && setScanning(true)}]
+                : []),
+              {icon: faKeyboard, label: tr('connect_manual_short'), onPress: () => pickHub('new')},
+            ]}
+          />
+          {hub === 'new' && (
+            <ConnectFields
+              address={address}
+              code={code}
+              onAddress={setAddress}
+              onCode={setCode}
+              editable={!busy}
+              onSubmit={() => start()}
+            />
           )}
 
           {hub === 'git' && (
@@ -560,35 +591,13 @@ export function SyncSetupSheet({
               />
             </>
           )}
-          {hub === 'code' && (
-            <>
-              <Field
-                label={tr('assets_join_addr')}
-                value={link}
-                onChange={setLink}
-                editable={!busy}
-                placeholder="http://192.168.1.10:9899"
-              />
-              {!pairLink && (
-                <Field
-                  label={tr('devices_code')}
-                  hint={tr('sync_code_where')}
-                  value={code}
-                  onChange={setCode}
-                  editable={!busy}
-                  placeholder="XXXX-XXXX"
-                  mono
-                />
-              )}
-            </>
-          )}
 
           {showMembers && (
             <>
               <Label>{tr('sync_members_label')}</Label>
               <View style={styles.list}>
                 {hub !== 'self' && (
-                  <PickRow type="checkbox" checked disabled onPress={() => undefined} state={progress.self} last={!optional.length}>
+                  <PickRow type="checkbox" checked disabled onPress={() => undefined} state={progress.self}>
                     {selfCell}
                   </PickRow>
                 )}
@@ -607,15 +616,39 @@ export function SyncSetupSheet({
               </View>
             </>
           )}
+
+          {hub !== 'git' && (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              hitSlop={6}
+              onPress={() => pickHub('git')}
+              style={({pressed}) => [styles.link, pressed && styles.pressed]}>
+              <Icon icon={faCodeBranch} size={11} color={t.t3} />
+              <Text style={styles.linkText}>{tr('sync_use_git')}</Text>
+            </Pressable>
+          )}
         </View>
       </ScrollView>
       <View style={styles.footer}>
         {!!error && <Text style={styles.error}>{error}</Text>}
         <View style={styles.actions}>
           <ActionButton label={tr('common_cancel')} onPress={close} disabled={busy} style={styles.flex} />
-          <ActionButton label={tr('sync_turn_on')} tone="primary" loading={busy} onPress={start} style={styles.flex} />
+          <ActionButton label={tr('sync_turn_on')} tone="primary" loading={busy} onPress={() => start()} style={styles.flex} />
         </View>
       </View>
+      <QrScanner
+        visible={scanning}
+        onClose={() => setScanning(false)}
+        onScanned={target => {
+          setScanning(false);
+          start(target);
+        }}
+        onManual={() => {
+          setScanning(false);
+          pickHub('new');
+        }}
+      />
     </Sheet>
   );
 }
@@ -729,19 +762,8 @@ const useStyles = makeStyles(t => ({
   scroll: {flexGrow: 0, flexShrink: 1},
   body: {paddingHorizontal: 12, paddingBottom: 8},
   desc: {fontSize: 13, lineHeight: 19, color: t.t3},
-  note: {
-    marginTop: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: radius.sm,
-    overflow: 'hidden',
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: t.t2,
-    backgroundColor: t.bg2,
-  },
   label: {fontSize: 12, fontWeight: '500', color: t.t3, marginTop: 16, marginBottom: 8},
-  hubHint: {fontSize: 12, lineHeight: 17, color: t.t4, marginTop: -4, marginBottom: 8},
+  listGap: {marginBottom: 10},
   list: {
     borderRadius: radius.sm,
     borderWidth: 1,

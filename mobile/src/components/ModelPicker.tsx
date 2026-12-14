@@ -1,11 +1,10 @@
 import {faCheck, faMagnifyingGlass} from '@fortawesome/free-solid-svg-icons';
 import React, {useMemo, useState} from 'react';
 import {Pressable, ScrollView, Text, TextInput, View} from 'react-native';
-import {localizedLabel, tr, trf} from '../i18n';
+import {localizedLabel, tr} from '../i18n';
 import type {CatalogModel, ProviderEntry} from '../protocol/resources';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
-import {formatTokens} from '../utils/format';
 import {Icon} from './Icon';
 import {Sheet} from './Sheet';
 import {GroupLabel} from './ui';
@@ -17,21 +16,6 @@ export const labelText = (label: string | {zh?: string; en?: string} | undefined
 
 export function modelsOf(p: ProviderEntry): CatalogModel[] {
   return p.effective?.length ? p.effective : p.models.map(name => ({name}));
-}
-
-export function describeModel(m: CatalogModel): string {
-  const parts: string[] = [];
-  if (m.context_window) {
-    parts.push(trf('settings_model_context', {n: formatTokens(m.context_window)}));
-  }
-  const caps = m.capabilities ?? [];
-  if (caps.includes('vision')) {
-    parts.push(tr('settings_model_vision'));
-  }
-  if (caps.includes('video')) {
-    parts.push(tr('settings_model_video'));
-  }
-  return parts.join(' · ');
 }
 
 export interface ModelPick {
@@ -123,7 +107,6 @@ export function ModelPicker({
             <GroupLabel style={styles.groupLabel} small>{labelText(provider.label, provider.id)}</GroupLabel>
             {models.map(m => {
               const active = selected?.provider === provider.id && selected?.model === m.name;
-              const desc = describeModel(m);
               return (
                 <Pressable
                   key={m.name}
@@ -138,7 +121,6 @@ export function ModelPicker({
                     <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
                       {m.name}
                     </Text>
-                    {!!desc && <Text style={styles.desc}>{desc}</Text>}
                   </View>
                   {active && <Icon icon={faCheck} size={13} color={t.accent} />}
                 </Pressable>
@@ -190,6 +172,5 @@ const useStyles = makeStyles(t => ({
   },
   name: {fontSize: 14, color: t.t1},
   nameActive: {color: t.accent, fontWeight: '600'},
-  desc: {fontSize: 11, color: t.t3, marginTop: 2},
   empty: {fontSize: 13, lineHeight: 20, color: t.t3, paddingHorizontal: 12, paddingVertical: 20},
 }));

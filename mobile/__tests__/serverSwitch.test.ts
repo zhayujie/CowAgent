@@ -38,7 +38,7 @@ beforeEach(async () => {
   await secureStore.remove(`token:${office.id}`);
   http.setBaseUrl(home.baseUrl);
   http.setToken('home-token');
-  useServerStore.setState({servers: [home, office], activeId: home.id, authed: true, returnTo: null});
+  useServerStore.setState({servers: [home, office], activeId: home.id, authed: true});
 });
 
 it('switches to a saved server with its stored token and drops the old data', async () => {
@@ -101,16 +101,6 @@ it('signs in to the built-in agent afresh on launch instead of reusing an old to
   expect(servers.map(s => s.id)).toEqual(['local', home.id]);
   const saved = JSON.parse((await AsyncStorage.getItem('cow:servers')) ?? '{}');
   expect(saved.servers.map((s: ServerProfile) => s.id)).toEqual(['local', home.id]);
-});
-
-it('goes back to the server left for the login screen without a password', async () => {
-  useServerStore.getState().addServer();
-  expect(useServerStore.getState()).toMatchObject({authed: false, activeId: null, returnTo: home.id});
-
-  await useServerStore.getState().switchTo(home.id);
-
-  expect(useServerStore.getState()).toMatchObject({activeId: home.id, authed: true, returnTo: null});
-  expect(http.getToken()).toBe('home-token');
 });
 
 it('removes a saved server and its token, but never the active one', async () => {

@@ -64,6 +64,17 @@ def test_is_asset_path(rel, ok):
     assert manifest.is_asset_path(rel) is ok
 
 
+def test_shipped_skills_stay_with_each_install(tmp_path):
+    shipped = sorted(manifest._shipped_skills())
+    assert "skill-creator" in shipped
+    for rel in ["skills/skill-creator/SKILL.md", "skills/mine/SKILL.md", "agents/dev/skills/skill-creator/run.py"]:
+        write(tmp_path, rel, "x")
+    got = sorted(rel for rel, _ in manifest.iter_assets(tmp_path))
+    assert got == ["skills/mine/SKILL.md"]
+    assert not manifest.is_asset_path("skills/skill-creator/scripts/quick_validate.py")
+    assert not manifest.is_asset_path("agents/dev/skills/skill-creator/SKILL.md")
+
+
 # ---------------------------------------------------------------- text merge
 
 def test_merge_disjoint_edits():
@@ -431,6 +442,32 @@ def test_joining_leaves_the_agent_identity_alone_and_asks(tmp_path):
     assert conflict.path == "AGENT.md" and conflict.kept == "apart"
     assert (conflict.kept_device, conflict.other_device) == ("phone", "laptop")
     assert b.blob(conflict.other_sha) == b"# Who\n- name: Cow\n"
+
+
+def test_joining_never_splices_two_separate_scripts(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "skills/mine/run.py", "print('laptop')\n")
+    sync_round(a, remote)
+    write(b.root, "skills/mine/run.py", "print('phone')\n")
+    result = sync_round(b, remote, joining=True)
+    assert read(b.root, "skills/mine/run.py") == "print('phone')\n"
+    [conflict] = result.conflicts
+    assert conflict.path == "skills/mine/run.py" and conflict.kept == "apart"
+    assert b.blob(conflict.other_sha) == b"print('laptop')\n"
+
+
+def test_joining_with_the_same_file_is_no_conflict(tmp_path):
+    a, b, remote = pair(tmp_path)
+    write(a.root, "skills/mine/run.py", "print('hi')\n")
+    (a.root / "skills/mine/run.py").chmod(0o755)
+    write(a.root, "skills/mine/SKILL.md", "# Mine\nsay hi\n")
+    sync_round(a, remote)
+    write(b.root, "skills/mine/run.py", "print('hi')\n")
+    (b.root / "skills/mine/SKILL.md").write_bytes(b"# Mine\r\nsay hi\r\n")
+    result = sync_round(b, remote, joining=True)
+    assert not result.conflicts
+    assert read(b.root, "skills/mine/run.py") == "print('hi')\n"
+    assert os.access(b.root / "skills/mine/run.py", os.X_OK)
 
 
 def test_a_choice_is_shown_as_the_diff_from_the_file_now(tmp_path):
@@ -870,3 +907,26 @@ def test_separate_copies_can_be_narrowed_to_either_device(tmp_path, monkeypatch)
         approval.decide(card["id"], "approve", choice=2, background=False)
     assert read(b.root, "USER.md") == "- name: Zhang\n"
     assert b.describe(b.head())["kind"] == "resolve"
+
+
+def test_cards_that_no_longer_ask_anything_are_closed(tmp_path):
+    from unittest.mock import patch
+
+    from agent.assets import conflicts
+    from agent.task import store as st
+
+    store = st.TaskStore(str(tmp_path / "tasks.db"))
+
+    def card(path, shas):
+        store.create_approval(
+            task_id=0, label=path, summary="", session_id=f"assets:{path}", options=["a", "b"],
+            kind=conflicts.KIND,
+            payload={"path": path, "versions": [{"device": "d", "mode": 0o100644, "sha": s} for s in shas]},
+        )
+
+    card("skills/skill-creator/scripts/quick_validate.py", ["aa", "bb"])
+    card("skills/mine/run.py", ["cc", "cc"])
+    card("RULE.md", ["dd", "ee"])
+    with patch.object(st, "_store", store):
+        assert conflicts.retire_stale() == 2
+    assert [c["payload"]["path"] for c in store.list_approvals(status=st.PENDING)] == ["RULE.md"]

@@ -3,6 +3,8 @@ import {Linking, Platform} from 'react-native';
 import {cowagentLogin, type CowAgentLoginState} from '../api/cowApi';
 import {ApiError} from '../api/http';
 import {tr, type MessageKey} from '../i18n';
+import {openWebPage} from '../navigation/openWeb';
+import {navigationRef} from '../navigation/ref';
 import {appVersion} from '../update/appUpdate';
 
 const POLL_MS = 1500;
@@ -21,18 +23,17 @@ const MESSAGES: Record<string, MessageKey> = {
 /** The server reports failures by key; unknown ones read as a generic failure. */
 const message = (key?: string) => tr(MESSAGES[key || ''] || 'connect_signin_failed');
 
-function open(url?: string) {
-  if (url) {
-    Linking.openURL(url).catch(() => undefined);
-  }
-}
+const onApprovalPage = () => navigationRef.isReady() && navigationRef.getCurrentRoute()?.name === 'WebPage';
 
 /**
  * CowAgent account sign-in on the connected server: it hands out a code, the
  * user approves it in the browser, and the server saves the key and points
  * chat at it. Polls while the browser step is pending.
+ *
+ * `inApp` opens the approval page in the app's own web page and leaves it once
+ * approved; only for screens with no sheet above, which would cover that page.
  */
-export function useCowAgentSignIn(onDone?: () => void) {
+export function useCowAgentSignIn(onDone?: () => void, {inApp = false} = {}) {
   const [state, setState] = useState<CowAgentLoginState>({phase: 'idle'});
   const [error, setError] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -40,6 +41,20 @@ export function useCowAgentSignIn(onDone?: () => void) {
   const opened = useRef(false);
   const done = useRef(onDone);
   done.current = onDone;
+
+  const open = useCallback(
+    (url?: string) => {
+      if (!url) {
+        return;
+      }
+      if (inApp) {
+        openWebPage(url);
+      } else {
+        Linking.openURL(url).catch(() => undefined);
+      }
+    },
+    [inApp],
+  );
 
   const handle = useCallback((next: CowAgentLoginState) => {
     if (!alive.current) {
@@ -55,6 +70,9 @@ export function useCowAgentSignIn(onDone?: () => void) {
       return;
     }
     if (next.phase === 'done') {
+      if (inApp && opened.current && onApprovalPage()) {
+        navigationRef.goBack();
+      }
       done.current?.();
     }
     if (next.phase !== 'idle') {
