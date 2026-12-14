@@ -293,9 +293,10 @@ export const AgentItem: React.FC<AgentItemProps> = ({
   )
 }
 
-export type EventTone = 'pending' | 'approved' | 'rejected' | 'expired'
+export type EventTone = 'running' | 'pending' | 'approved' | 'rejected' | 'expired'
 
 const EVENT_TONE: Record<EventTone, string> = {
+  running: `${tint.info} text-info`,
   pending: `${tint.warning} text-warning`,
   approved: `${tint.success} text-success`,
   rejected: 'bg-danger-soft text-danger',

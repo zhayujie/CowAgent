@@ -128,13 +128,14 @@ interface TaskSidebarProps {
   agent: Speaker
   onOpenTask: (id: number) => void
   onSaved: (task: BoardTask) => void
+  className?: string
 }
 
-const TaskSidebar: React.FC<TaskSidebarProps> = ({ task, agent, onOpenTask, onSaved }) => {
+const TaskSidebar: React.FC<TaskSidebarProps> = ({ task, agent, onOpenTask, onSaved, className = '' }) => {
   const source = taskSource(task)
   const SourceIcon = source.icon
   return (
-    <aside className="p-4 rounded-xl border border-default bg-surface">
+    <aside className={`p-4 rounded-xl border border-default bg-surface ${className}`}>
       <div className={SECTION}>
         <div className="flex flex-col gap-3 text-[13px]">
           <Fact label={t('board_meta_status')}>
@@ -156,7 +157,10 @@ const TaskSidebar: React.FC<TaskSidebarProps> = ({ task, agent, onOpenTask, onSa
           <Fact label={t('board_meta_created')}>{fullTime(task.created_at)}</Fact>
           {!!task.started_at && (
             <Fact label={t('board_meta_duration')}>
-              {duration(task.started_at, task.status === 'running' ? 0 : task.finished_at || task.updated_at)}
+              {duration(
+                task.started_at,
+                task.status === 'running' || task.status === 'stopping' ? 0 : task.finished_at || task.updated_at
+              )}
             </Fact>
           )}
           {task.run_count > 1 && <Fact label={t('board_meta_rounds')}>{task.run_count}</Fact>}

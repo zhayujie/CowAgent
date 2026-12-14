@@ -15,7 +15,7 @@ export interface BoardLane {
 
 export const BOARD_LANES: BoardLane[] = [
   { key: 'queued', statuses: ['queued'], labelKey: 'board_lane_queued', dot: 'bg-content-tertiary' },
-  { key: 'running', statuses: ['running'], labelKey: 'board_lane_running', dot: 'bg-info' },
+  { key: 'running', statuses: ['running', 'stopping'], labelKey: 'board_lane_running', dot: 'bg-info' },
   { key: 'waiting', statuses: ['waiting'], labelKey: 'board_lane_waiting', dot: 'bg-warning' },
   { key: 'done', statuses: ['done'], labelKey: 'board_lane_done', dot: 'bg-success', days: 7 },
   { key: 'failed', statuses: ['failed', 'cancelled'], labelKey: 'board_lane_failed', dot: 'bg-danger', days: 30 },

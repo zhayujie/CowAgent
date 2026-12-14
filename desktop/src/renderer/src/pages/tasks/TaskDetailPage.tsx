@@ -5,18 +5,21 @@
 // views/task-detail.js.
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Ban, Loader2, RotateCw, SlidersHorizontal, Square, Trash2, XCircle } from 'lucide-react'
-import { t, tf } from '../../i18n'
+import {
+  ArrowLeft, Ban, Hand, Loader2, PanelRight, RotateCw, SlidersHorizontal, Square, Trash2, XCircle,
+} from 'lucide-react'
+import { getLang, t, tf } from '../../i18n'
 import apiClient from '../../api/client'
 import Markdown from '../../components/Markdown'
 import Tooltip from '../../components/Tooltip'
 import { useAgentStore } from '../../store/agentStore'
 import { useTaskStore } from '../../store/taskStore'
+import { useWorkspaceStore } from '../../store/workspaceStore'
 import { askConfirm } from '../../store/confirmStore'
 import { isActiveStatus, relTime } from './taskFormat'
 import { buildTranscript, userText, type SentReply, type Transcript } from './detail/history'
 import { applyStreamEvent, followTaskStream, isVisibleEvent, type TaskStream } from './detail/stream'
-import { STATUS_META, StatusPill } from './detail/status'
+import { STATUS_META, StatusPill, taskStopped } from './detail/status'
 import {
   AgentItem, ApprovalItem, EventItem, PendingItem, UserItem, type Speaker,
 } from './detail/TranscriptItems'
@@ -35,8 +38,12 @@ interface TaskDetailPageProps {
 type ReturnTab = 'board' | 'tasks' | 'records'
 
 const POLL_MS = 3000
+// Queued and stopping both end within seconds.
+const QUICK_POLL_MS = 1000
 const HISTORY_PAGE = 100
 const WIDE_PX = 900
+// Shared with the web console's task page.
+const SIDE_HIDDEN_KEY = 'cow_task_side_hidden'
 
 const BACK_LABEL: Record<string, string> = { tasks: 'task_page_back_schedules', records: 'task_page_back_records' }
 
@@ -100,6 +107,11 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
   const [sendError, setSendError] = useState('')
   const [actionError, setActionError] = useState('')
   const [wide, setWide] = useState(true)
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem(SIDE_HIDDEN_KEY) === '1')
+  // A file previewed from this page; the properties column gives it the room.
+  const [previewing, setPreviewing] = useState(false)
+  const workspaceOpen = useWorkspaceStore((s) => s.open)
+  const previewOpen = previewing && workspaceOpen
 
   const taskIdRef = useRef(taskId)
   taskIdRef.current = taskId
@@ -113,6 +125,13 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
   // The next read redraws the transcript whether or not the task moved.
   const forceRef = useRef(true)
   const streamRef = useRef<TaskStream | null>(null)
+  // Ends the followed reply on the page at once, shown as stopped.
+  const haltRef = useRef<(() => string) | null>(null)
+  // Runs the user stopped (request id -> task id): not followed again, even
+  // while the backend still reports them active.
+  const haltedRef = useRef(new Map<string, number>())
+  // A stopped run is still active: keep reading until it ends.
+  const haltWaitRef = useRef(false)
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const liveMsgRef = useRef<ChatMessage | null>(null)
   const frameRef = useRef<number | null>(null)
@@ -138,6 +157,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     frameRef.current = null
     streamRef.current?.stop()
     streamRef.current = null
+    haltRef.current = null
   }, [])
 
   // ---- Load ---------------------------------------------------------------
@@ -147,11 +167,14 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
   const schedulePoll = (current: BoardTaskDetail) => {
     if (pollRef.current) clearTimeout(pollRef.current)
     pollRef.current = null
-    if (!['queued', 'running', 'waiting'].includes(current.status)) return
-    pollRef.current = setTimeout(() => {
-      pollRef.current = null
-      if (taskIdRef.current === current.id && !streamRef.current) void refreshRef.current(current.id)
-    }, POLL_MS)
+    if (!['queued', 'running', 'waiting', 'stopping'].includes(current.status) && !haltWaitRef.current) return
+    pollRef.current = setTimeout(
+      () => {
+        pollRef.current = null
+        if (taskIdRef.current === current.id && !streamRef.current) void refreshRef.current(current.id)
+      },
+      current.status === 'queued' || current.status === 'stopping' ? QUICK_POLL_MS : POLL_MS
+    )
   }
 
   const commitLive = () => {
@@ -195,11 +218,16 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
       }
     }
 
-    const onEnd = () => {
-      if (streamRef.current !== stream) return
+    const settle = () => {
       streamRef.current = null
+      haltRef.current = null
       if (liveMsgRef.current) liveMsgRef.current = { ...liveMsgRef.current, isStreaming: false }
       commitLive()
+    }
+
+    const onEnd = () => {
+      if (streamRef.current !== stream) return
+      settle()
       // The stored copy replaces the streamed one, and picks up the next round
       // when a reply queued another.
       setTimeout(() => {
@@ -211,6 +239,15 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
 
     const stream = followTaskStream(requestId, afterSeq, onEvent, onEnd)
     streamRef.current = stream
+    // The caller reads the task again once it knows whether the stop landed.
+    haltRef.current = () => {
+      if (streamRef.current !== stream) return ''
+      haltedRef.current.set(requestId, current.id)
+      onEvent({ type: 'cancelled' } as StreamEvent)
+      stream.stop()
+      settle()
+      return requestId
+    }
   }
 
   const loadTranscript = async (current: BoardTaskDetail, approvals: BoardApproval[], load: number) => {
@@ -227,7 +264,22 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
       return
     }
     if (load !== loadRef.current) return
-    const { transcript: tr, sentSeen } = buildTranscript(current, page.messages || [], approvals, sentRef.current)
+    const active = page.active_request
+    // A stopped run of this task that has ended needs no remembering.
+    haltedRef.current.forEach((owner, requestId) => {
+      if (owner === current.id && (!active || active.request_id !== requestId)) haltedRef.current.delete(requestId)
+    })
+    // A run being stopped is not followed: what it still does is dropped.
+    const halted =
+      !!active?.request_id && (haltedRef.current.has(active.request_id) || current.status === 'stopping')
+    haltWaitRef.current = halted
+    const { transcript: tr, sentSeen } = buildTranscript(
+      current,
+      page.messages || [],
+      approvals,
+      sentRef.current,
+      halted
+    )
     if (sentSeen) sentRef.current = null
     forceRef.current = false
     liveMsgRef.current = null
@@ -235,8 +287,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     setTranscriptFailed(false)
     setAppended([])
     setLive(null)
-    const active = page.active_request
-    if (active && active.request_id) startStream(current, tr, active.request_id, active.after_seq || 0)
+    if (active && active.request_id && !halted) startStream(current, tr, active.request_id, active.after_seq || 0)
     else schedulePoll(current)
   }
 
@@ -272,6 +323,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
       prev.task.run_count !== current.run_count ||
       (prev.task.pending_display || '') !== (current.pending_display || '') ||
       current.status === 'running' ||
+      haltWaitRef.current ||
       prev.sig !== sig
     if (moved) await loadTranscript(current, approvals, load)
     else schedulePoll(current)
@@ -287,6 +339,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     taskRef.current = null
     forceRef.current = true
     liveMsgRef.current = null
+    haltWaitRef.current = false
     setTask(null)
     setLoadError('')
     setTranscript(null)
@@ -328,6 +381,14 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     stickRef.current = false
   }, [transcript, live, appended])
 
+  // Same signal App uses to show the workspace panel on a task page.
+  useEffect(() => {
+    setPreviewing(false)
+    return useWorkspaceStore.subscribe((s, prev) => {
+      if (s.current && s.current !== prev.current) setPreviewing(true)
+    })
+  }, [taskId])
+
   // Sized by the page, not the window: the navigation takes its share.
   useLayoutEffect(() => {
     const el = pageRef.current
@@ -367,6 +428,41 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     } catch (err) {
       setActionError((err as Error).message || t('board_action_failed'))
     }
+  }
+
+  // The properties column and a file preview never share the page: the toggle
+  // closes a preview and brings the column back.
+  const toggleSide = () => {
+    const show = previewOpen || sideHidden
+    if (show) localStorage.removeItem(SIDE_HIDDEN_KEY)
+    else localStorage.setItem(SIDE_HIDDEN_KEY, '1')
+    setSideHidden(!show)
+    if (previewOpen) void useWorkspaceStore.getState().closePanel(true)
+  }
+
+  // Stop ends this reply, not the task, which takes follow-ups as before.
+  const stopReply = async () => {
+    const current = taskRef.current
+    const requestId = haltRef.current?.() || ''
+    if (!current || !requestId) return
+    let cancelled = false
+    try {
+      const res = await apiClient.cancel({
+        requestId,
+        sessionId: current.session_id,
+        agentId: current.agent_id || undefined,
+        lang: getLang(),
+      })
+      cancelled = res.status === 'success' && !!res.cancelled
+    } catch {
+      cancelled = false
+    }
+    // Not stopped after all: follow the run again, and say so.
+    if (!cancelled) haltedRef.current.delete(requestId)
+    if (taskIdRef.current !== current.id) return
+    forceRef.current = true
+    await refreshRef.current(current.id)
+    if (!cancelled && taskIdRef.current === current.id) setSendError(t('board_stop_missed'))
   }
 
   const lastShownUserText = (): string => {
@@ -503,8 +599,28 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     }
     if (transcript.pending) items.push(<PendingItem key="pending" agent={agent} />)
 
-    // How a finished run ended, after the last entry.
-    if (shownTask.status === 'failed') {
+    // How the run ended, or that it is stopping, after the last entry.
+    if (shownTask.status === 'stopping') {
+      items.push(
+        <EventItem
+          key="stopping"
+          icon={<Loader2 size={11} className="animate-spin" />}
+          tone="running"
+          line={t('board_status_stopping')}
+          when={shownTask.updated_at}
+        />
+      )
+    } else if (taskStopped(shownTask)) {
+      items.push(
+        <EventItem
+          key="stopped"
+          icon={<Hand size={11} />}
+          tone="pending"
+          line={t('task_event_stopped')}
+          when={shownTask.updated_at}
+        />
+      )
+    } else if (shownTask.status === 'failed') {
       items.push(
         <EventItem
           key="failed"
@@ -574,21 +690,45 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
 
   const meta = task ? STATUS_META[task.status] || STATUS_META.queued : null
   const HeadIcon = meta ? meta.Icon : Loader2
-  const active = !!task && ['queued', 'running', 'waiting'].includes(task.status)
+  const active = !!task && ['queued', 'running', 'waiting', 'stopping'].includes(task.status)
+  const sideShown = !!task && !sideHidden && !previewOpen
+  // Wide: the properties take a column of their own beside everything. Narrow:
+  // they sit above the activity. Either way only the activity scrolls, and the
+  // composer stays at the bottom.
+  const twoCol = wide && sideShown
+  const gridClass = twoCol
+    ? 'grid-cols-[minmax(0,1fr)_320px] grid-rows-[auto_auto_minmax(0,1fr)]'
+    : sideShown
+      ? 'grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_auto_minmax(0,1fr)]'
+      : 'grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)]'
 
   return (
-    <div ref={scrollerRef} className="flex-1 min-w-0 overflow-y-auto p-6">
-      <div ref={pageRef} className="max-w-7xl mx-auto">
-        <button
-          type="button"
-          onClick={goBack}
-          className="inline-flex items-center gap-1.5 mb-3.5 text-[13px] text-content-secondary hover:text-accent cursor-pointer transition-colors"
-        >
-          <ArrowLeft size={13} />
-          <span>{t(BACK_LABEL[returnTab] || 'task_page_back')}</span>
-        </button>
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col px-6 pt-6">
+      <div ref={pageRef} className={`grid ${gridClass} gap-x-6 flex-1 min-h-0 w-full max-w-7xl mx-auto`}>
+        <div className="col-start-1 row-start-1 flex items-center justify-between gap-3 mb-3.5">
+          <button
+            type="button"
+            onClick={goBack}
+            className="inline-flex items-center gap-1.5 text-[13px] text-content-secondary hover:text-accent cursor-pointer transition-colors"
+          >
+            <ArrowLeft size={13} />
+            <span>{t(BACK_LABEL[returnTab] || 'task_page_back')}</span>
+          </button>
+          {task && (
+            <button
+              type="button"
+              onClick={toggleSide}
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[12.5px] cursor-pointer transition-colors ${
+                sideShown ? 'text-accent bg-accent-soft' : 'text-content-secondary hover:bg-surface-2'
+              }`}
+            >
+              <PanelRight size={12} />
+              <span>{t('task_props')}</span>
+            </button>
+          )}
+        </div>
 
-        <header className="flex items-start gap-3 mb-5">
+        <header className="col-start-1 row-start-2 flex items-start gap-3 pb-3.5 mb-3.5 border-b border-subtle">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${meta ? meta.tile : 'bg-surface-2'}`}
           >
@@ -615,10 +755,12 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
           {task && (
             <div className="flex items-center gap-1.5 shrink-0">
               {active ? (
-                <button type="button" onClick={() => void runAction('cancel')} className={HEAD_BTN}>
-                  <Square size={11} className="fill-current" />
-                  {t('board_cancel_task')}
-                </button>
+                task.status !== 'stopping' && (
+                  <button type="button" onClick={() => void runAction('cancel')} className={HEAD_BTN}>
+                    <Square size={11} className="fill-current" />
+                    {t('board_cancel_task')}
+                  </button>
+                )
               ) : (
                 <button type="button" onClick={() => void runAction('retry')} className={HEAD_BTN}>
                   <RotateCw size={12} />
@@ -638,20 +780,36 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
           )}
         </header>
 
-        <div className={wide ? 'grid grid-cols-[minmax(0,1fr)_320px] gap-7 items-start' : 'flex flex-col gap-7'}>
-          <main className="min-w-0">
+        {task && sideShown && (
+          <TaskSidebar
+            task={task}
+            agent={taskAgent}
+            onOpenTask={openTask}
+            onSaved={onSaved}
+            className={
+              twoCol
+                ? 'col-start-2 row-start-1 row-span-3 self-start max-h-[calc(100%-24px)] overflow-y-auto'
+                : 'col-start-1 row-start-3 max-h-[45vh] overflow-y-auto mb-3'
+            }
+          />
+        )}
+
+        <main className={`col-start-1 ${sideShown && !twoCol ? 'row-start-4' : 'row-start-3'} flex flex-col min-w-0 min-h-0`}>
+          <div ref={scrollerRef} className="flex-1 min-h-0 overflow-y-auto pr-1.5">
             {task && <TaskDescription task={task} agent={taskAgent} />}
             <div className="relative">{renderTranscript()}</div>
-            {task && !loadError && (
-              <TaskComposer status={task.status} sending={sending} error={sendError} onSend={sendReply} />
-            )}
-          </main>
-          {task && (
-            <div className={wide ? 'sticky top-0' : ''}>
-              <TaskSidebar task={task} agent={taskAgent} onOpenTask={openTask} onSaved={onSaved} />
-            </div>
+          </div>
+          {task && !loadError && (
+            <TaskComposer
+              task={task}
+              sending={sending}
+              error={sendError}
+              onSend={sendReply}
+              canStop={!!streamRef.current && !!live}
+              onStop={() => void stopReply()}
+            />
           )}
-        </div>
+        </main>
       </div>
     </div>
   )

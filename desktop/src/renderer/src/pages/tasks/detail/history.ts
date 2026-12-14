@@ -183,12 +183,14 @@ export interface SentReply {
 /**
  * Lay out the transcript. `sent` is a follow-up just sent that neither the
  * history nor the task carries yet; returns whether it is now accounted for.
+ * `halted` means the user stopped the live reply: it reads as cancelled, not live.
  */
 export function buildTranscript(
   task: BoardTaskDetail,
   history: HistoryMessage[],
   approvals: BoardApproval[],
-  sent: SentReply | null
+  sent: SentReply | null,
+  halted = false
 ): { transcript: Transcript; sentSeen: boolean } {
   let messages = history
   // A schedule keeps one session across its firings; show this one's.
@@ -255,8 +257,12 @@ export function buildTranscript(
           roundNo: rounds.length > 1 ? ri + 1 : 0,
         }
         if (msg.run_state === 'running' && i === parts.length - 1 && !part.peer) {
-          entry.live = true
-          liveKey = key
+          if (halted) {
+            entry.msg = { ...entry.msg, runState: undefined, isCancelled: true }
+          } else {
+            entry.live = true
+            liveKey = key
+          }
         }
         if (!part.peer) lastReply = entry
         entries.push(entry)
@@ -281,7 +287,7 @@ export function buildTranscript(
   }
   if (task.status === 'done' && lastReply) lastReply.result = true
 
-  const going = isActiveStatus(task.status)
+  const going = isActiveStatus(task.status) && !halted
   return {
     transcript: {
       task,

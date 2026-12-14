@@ -5,7 +5,7 @@ import { ArrowDown, CheckCircle2, ChevronDown, Hand } from 'lucide-react'
 import { t, tf } from '../../../i18n'
 import Markdown from '../../../components/Markdown'
 import { fullTime } from '../taskFormat'
-import { tint } from './status'
+import { taskStopped, tint } from './status'
 import { speakerName, type Speaker } from './TranscriptItems'
 import type { BoardTaskDetail } from '../../../taskTypes'
 
@@ -73,7 +73,7 @@ const TaskDescription: React.FC<{ task: BoardTaskDetail; agent: Speaker }> = ({ 
               <ArrowDown size={12} />
             </button>
           </div>
-        ) : task.status === 'waiting' ? (
+        ) : task.status === 'waiting' && !taskStopped(task) ? (
           <div className="px-4 pb-3">
             <button
               type="button"

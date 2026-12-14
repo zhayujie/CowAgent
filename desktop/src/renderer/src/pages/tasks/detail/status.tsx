@@ -26,10 +26,16 @@ export const STATUS_META: Record<BoardTaskStatus, StatusMeta> = {
   done: { Icon: CheckCircle2, tile: tint.success, color: 'text-success', label: 'board_lane_done' },
   failed: { Icon: XCircle, tile: 'bg-danger-soft', color: 'text-danger', label: 'board_status_failed' },
   cancelled: { Icon: Ban, tile: 'bg-surface-2', color: 'text-content-disabled', label: 'board_status_cancelled' },
+  stopping: { Icon: Loader2, spin: true, tile: 'bg-surface-2', color: 'text-content-tertiary', label: 'board_status_stopping' },
 }
 
-export function statusText(task: Pick<BoardTask, 'status'>): string {
-  if (task.status === 'waiting') return t('board_wait_approval')
+/** Waiting with no approval open: the user stopped its reply, and it waits for them to carry on. */
+export function taskStopped(task: Pick<BoardTask, 'status' | 'awaiting_approval'>): boolean {
+  return task.status === 'waiting' && task.awaiting_approval === false
+}
+
+export function statusText(task: Pick<BoardTask, 'status' | 'awaiting_approval'>): string {
+  if (task.status === 'waiting') return t(taskStopped(task) ? 'board_status_stopped' : 'board_wait_approval')
   return t((STATUS_META[task.status] || STATUS_META.queued).label)
 }
 
@@ -40,7 +46,7 @@ const PILL: Partial<Record<BoardTaskStatus, string>> = {
   failed: 'bg-danger-soft text-danger',
 }
 
-export const StatusPill: React.FC<{ task: Pick<BoardTask, 'status'> }> = ({ task }) => (
+export const StatusPill: React.FC<{ task: Pick<BoardTask, 'status' | 'awaiting_approval'> }> = ({ task }) => (
   <span
     className={`inline-flex items-center shrink-0 px-2 py-px rounded-full text-xs font-medium ${
       PILL[task.status] || 'bg-surface-2 text-content-tertiary'

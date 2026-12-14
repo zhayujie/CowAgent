@@ -2,7 +2,8 @@
 // /api/tasks*, /api/approvals* and /api/scheduler/calendar endpoints return them
 // (channel/web/api/tasks.py, channel/web/api/scheduler.py).
 
-export type BoardTaskStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled'
+// 'stopping': the user stopped the run and it is winding down.
+export type BoardTaskStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed' | 'cancelled' | 'stopping'
 export type BoardTaskSource = 'manual' | 'chat' | 'schedule' | 'task'
 export type NotifyLevel = 'all' | 'action_only' | 'silent'
 
@@ -71,6 +72,8 @@ export interface BoardTask {
   origin_channel: string
   target: TaskTargetView
   result_preview: string
+  /** Set on a waiting task: false means the user stopped its reply, not an approval. */
+  awaiting_approval?: boolean
 }
 
 export interface BoardTaskRef {

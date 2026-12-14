@@ -1,5 +1,5 @@
 import React from 'react'
-import { CircleAlert, GitCompareArrows, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react'
+import { CircleAlert, GitCompareArrows, Hand, Loader2, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react'
 import { getLang, t, tf } from '../../../i18n'
 import AgentAvatar from '../../../components/AgentAvatar'
 import { useAgentStore } from '../../../store/agentStore'
@@ -10,7 +10,7 @@ import type { BoardApproval, BoardTask, BoardTaskStatus } from '../../../taskTyp
 export const WARN_SOFT = 'bg-[color-mix(in_srgb,var(--warning)_14%,transparent)]'
 
 export const isOpenStatus = (status: BoardTaskStatus): boolean =>
-  status === 'queued' || status === 'running' || status === 'waiting'
+  status === 'queued' || status === 'running' || status === 'waiting' || status === 'stopping'
 
 /** A dot in the status colour; a running task pulses. */
 export const TaskMarker: React.FC<{ status: BoardTaskStatus; inline?: boolean }> = ({ status, inline }) =>
@@ -77,7 +77,21 @@ const BoardCard: React.FC<BoardCardProps> = ({ task, approvals, onOpen, onAction
   const open = isOpenStatus(status)
 
   let callout: React.ReactNode = null
-  if (status === 'waiting' || approvals.length > 0) {
+  if (status === 'stopping') {
+    callout = (
+      <div className="flex items-start gap-1.5 mt-2 px-2 py-1.5 rounded-lg text-[11.5px] leading-normal text-content-secondary bg-surface-2">
+        <Loader2 size={11} className="mt-[3px] flex-shrink-0 animate-spin" />
+        <span className="min-w-0 line-clamp-2 break-words">{t('board_status_stopping')}</span>
+      </div>
+    )
+  } else if (status === 'waiting' && !(task.awaiting_approval ?? approvals.length > 0)) {
+    callout = (
+      <div className={`flex items-start gap-1.5 mt-2 px-2 py-1.5 rounded-lg text-[11.5px] leading-normal text-warning ${WARN_SOFT}`}>
+        <Hand size={11} className="mt-[3px] flex-shrink-0" />
+        <span className="min-w-0 line-clamp-2 break-words">{t('board_status_stopped')}</span>
+      </div>
+    )
+  } else if (status === 'waiting' || approvals.length > 0) {
     const what = approvals
       .map((a) => a.label)
       .filter(Boolean)
@@ -119,17 +133,19 @@ const BoardCard: React.FC<BoardCardProps> = ({ task, approvals, onOpen, onAction
       className="group relative flex-shrink-0 px-3.5 py-3 rounded-xl border border-default bg-surface cursor-pointer transition-[border-color,box-shadow] hover:border-strong hover:shadow-sm"
     >
       {status === 'running' && <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-full bg-info" />}
-      <button
-        type="button"
-        title={t(open ? 'board_cancel_task' : 'board_delete')}
-        onClick={(e) => {
-          e.stopPropagation()
-          onAction(open ? 'cancel' : 'delete')
-        }}
-        className="absolute top-2 right-2 w-[22px] h-[22px] flex items-center justify-center rounded-md text-content-tertiary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-danger-soft hover:text-danger cursor-pointer transition-[opacity,background-color,color]"
-      >
-        {open ? <X size={12} /> : <Trash2 size={11} />}
-      </button>
+      {status !== 'stopping' && (
+        <button
+          type="button"
+          title={t(open ? 'board_cancel_task' : 'board_delete')}
+          onClick={(e) => {
+            e.stopPropagation()
+            onAction(open ? 'cancel' : 'delete')
+          }}
+          className="absolute top-2 right-2 w-[22px] h-[22px] flex items-center justify-center rounded-md text-content-tertiary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-danger-soft hover:text-danger cursor-pointer transition-[opacity,background-color,color]"
+        >
+          {open ? <X size={12} /> : <Trash2 size={11} />}
+        </button>
+      )}
       <div className="flex items-start gap-2 pr-3.5">
         <TaskMarker status={status} />
         <div
