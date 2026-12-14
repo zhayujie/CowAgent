@@ -1,5 +1,5 @@
 import {faArrowUpRightFromSquare} from '@fortawesome/free-solid-svg-icons';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Pressable, Text, View, type StyleProp, type ViewStyle} from 'react-native';
 import {getModels} from '../api/cowApi';
 import {getLang, tr} from '../i18n';
@@ -40,6 +40,7 @@ export function CowAgentServicePanel({
   const styles = useStyles();
   const [presets, setPresets] = useState<Presets>([]);
   const [site, setSite] = useState('');
+  const startedOn = useRef('');
   const {state, busy} = login;
 
   useEffect(() => {
@@ -64,6 +65,24 @@ export function CowAgentServicePanel({
     };
   }, [active]);
 
+  // A sign-in waiting on the browser belongs to the site it started on, so picking another drops it.
+  // The sign-in outlives this panel; after a remount its site is unknown and any pick drops it.
+  // While it is still starting, its reply could reopen the browser after a cancel; the tap waits.
+  const pickSite = (value: string) => {
+    if (state.phase === 'starting') {
+      return;
+    }
+    if (state.phase === 'waiting' && value !== startedOn.current) {
+      login.cancel();
+    }
+    setSite(value);
+  };
+
+  const start = () => {
+    startedOn.current = site;
+    login.start(site || undefined);
+  };
+
   return (
     <View style={[styles.body, style]}>
       <Text style={styles.desc}>{tr('connect_signin_desc')}</Text>
@@ -76,7 +95,7 @@ export function CowAgentServicePanel({
                 key={p.value}
                 label={labelText(p.label, p.value)}
                 active={p.value === site}
-                onPress={() => !busy && setSite(p.value)}
+                onPress={() => pickSite(p.value)}
               />
             ))}
           </View>
@@ -101,7 +120,7 @@ export function CowAgentServicePanel({
         <Pressable
           accessibilityRole="button"
           disabled={busy}
-          onPress={() => login.start(site || undefined)}
+          onPress={start}
           style={({pressed}) => [styles.start, pressed && styles.pressed]}>
           {busy ? (
             <ActivityIndicator color={t.onAccent} />
