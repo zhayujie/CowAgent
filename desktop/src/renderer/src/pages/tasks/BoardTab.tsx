@@ -150,7 +150,7 @@ const BoardTab: React.FC<BoardTabProps> = ({ registerHandle, onLoadingChange }) 
         }
         useTaskStore.getState().setEnabled(true)
         const list = taskData.tasks || []
-        busy = list.some((task) => task.status === 'running' || task.status === 'queued')
+        busy = list.some((task) => ['running', 'queued', 'stopping'].includes(task.status))
         setTasks(list)
         setCounts(taskData.counts || {})
         setApprovals(apprData.approvals || [])

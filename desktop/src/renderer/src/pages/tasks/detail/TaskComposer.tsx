@@ -1,31 +1,39 @@
 // Adding to a task: what a message does depends on where the run is.
 import React, { useLayoutEffect, useRef, useState } from 'react'
+import { Square } from 'lucide-react'
 import { t } from '../../../i18n'
 import Tooltip from '../../../components/Tooltip'
 import { PaperPlaneIcon } from '../../../components/icons'
-import type { BoardTaskStatus } from '../../../taskTypes'
+import type { BoardTaskDetail } from '../../../taskTypes'
+import { taskStopped } from './status'
 
-function composerMode(status: BoardTaskStatus): { hint: string; placeholder: string } {
+function composerMode(task: BoardTaskDetail): { hint: string; placeholder: string } {
+  const { status } = task
   if (status === 'running') return { hint: 'board_reply_hint_running', placeholder: 'board_reply_ph_running' }
   if (status === 'queued') return { hint: 'board_reply_hint_queued', placeholder: 'board_reply_ph_more' }
+  if (status === 'stopping') return { hint: 'board_reply_hint_stopping', placeholder: 'board_reply_ph_finished' }
+  if (taskStopped(task)) return { hint: 'board_reply_hint_stopped', placeholder: 'board_reply_ph_finished' }
   if (status === 'waiting') return { hint: 'board_reply_hint_waiting', placeholder: 'board_reply_ph_more' }
   return { hint: 'board_reply_hint_finished', placeholder: 'board_reply_ph_finished' }
 }
 
 interface TaskComposerProps {
-  status: BoardTaskStatus
+  task: BoardTaskDetail
   sending: boolean
   /** Shown in place of the hint, e.g. why the last send failed. */
   error: string
   /** Resolves true once sent, which clears the input. */
   onSend: (message: string) => Promise<boolean>
+  /** A reply is streaming in: an empty input offers Stop, which ends that reply, not the task. */
+  canStop: boolean
+  onStop: () => void
 }
 
-const TaskComposer: React.FC<TaskComposerProps> = ({ status, sending, error, onSend }) => {
+const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSend, canStop, onStop }) => {
   const [text, setText] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
-  const mode = composerMode(status)
+  const mode = composerMode(task)
 
   useLayoutEffect(() => {
     const el = inputRef.current
@@ -34,15 +42,16 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ status, sending, error, onS
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
   }, [text])
 
-  const canSend = !sending && !!text.trim()
+  const showStop = canStop && !text.trim()
+  const canSend = !sending && task.status !== 'stopping' && !!text.trim()
   const send = async () => {
     const message = text.trim()
-    if (!message || sending) return
+    if (!message || !canSend) return
     if (await onSend(message)) setText('')
   }
 
   return (
-    <div className="pl-11 pt-1">
+    <div className="flex-shrink-0 pl-11 pr-1.5 pt-2 pb-6">
       <div className="rounded-2xl border border-strong focus-within:border-accent bg-inset transition-colors">
         <textarea
           ref={inputRef}
@@ -64,16 +73,28 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ status, sending, error, onS
           <span className={`flex-1 min-w-0 pl-2 text-xs truncate ${error ? 'text-danger' : 'text-content-tertiary'}`}>
             {error || t(mode.hint)}
           </span>
-          <Tooltip label={t('chat_send')}>
-            <button
-              type="button"
-              onClick={() => void send()}
-              disabled={!canSend}
-              className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-btn bg-accent text-white hover:bg-accent-hover disabled:bg-surface-2 disabled:text-content-disabled disabled:cursor-not-allowed cursor-pointer transition-none [&_*]:transition-none relative -top-px"
-            >
-              <PaperPlaneIcon size={14} />
-            </button>
-          </Tooltip>
+          {showStop ? (
+            <Tooltip label={t('msg_stop')}>
+              <button
+                type="button"
+                onClick={onStop}
+                className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-btn bg-surface-2 text-content hover:bg-inset-2 cursor-pointer transition-colors relative -top-px"
+              >
+                <Square size={14} className="fill-current" />
+              </button>
+            </Tooltip>
+          ) : (
+            <Tooltip label={t('chat_send')}>
+              <button
+                type="button"
+                onClick={() => void send()}
+                disabled={!canSend}
+                className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-btn bg-accent text-white hover:bg-accent-hover disabled:bg-surface-2 disabled:text-content-disabled disabled:cursor-not-allowed cursor-pointer transition-none [&_*]:transition-none relative -top-px"
+              >
+                <PaperPlaneIcon size={14} />
+              </button>
+            </Tooltip>
+          )}
         </div>
       </div>
     </div>

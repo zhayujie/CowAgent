@@ -605,10 +605,20 @@ class ApiClient {
     })
   }
 
-  async cancel(opts: { requestId?: string; sessionId?: string; lang?: string }): Promise<{ status: string; cancelled: number }> {
+  async cancel(opts: {
+    requestId?: string
+    sessionId?: string
+    agentId?: string
+    lang?: string
+  }): Promise<{ status: string; cancelled: number }> {
     return this.request('/cancel', {
       method: 'POST',
-      body: JSON.stringify({ request_id: opts.requestId, session_id: opts.sessionId, lang: opts.lang }),
+      body: JSON.stringify({
+        request_id: opts.requestId,
+        session_id: opts.sessionId,
+        agent_id: opts.agentId,
+        lang: opts.lang,
+      }),
     })
   }
 
