@@ -50,6 +50,11 @@ MAX_DIFF_LINES = 3000
 COMPACT_OBJECTS = 2000
 COMPACT_PACKS = 20
 DELTA_WINDOW = 4
+# Files past this size are stored whole. Working out a delta between two unlike
+# files takes time that grows with the square of their size (about 2 s at
+# 256 KB and 25 s at 1 MB on a desktop), dulwich's native build overflows a
+# phone's thread stack on a few MB, and the delta is then larger than the file.
+DELTA_MAX_BYTES = 256 * 1024
 
 Entries = Dict[str, Tuple[int, bytes]]
 
@@ -579,8 +584,9 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
                 seen.add(obj.id)
                 objects.append(obj)
         # Working out a delta is slow, so a file is only compared with other
-        # versions of its path in this batch; one seen for the first time is
-        # stored whole, which keeps a first sync of many files cheap.
+        # versions of its path in this batch; one seen for the first time, or
+        # past DELTA_MAX_BYTES, is stored whole, which keeps a first sync of
+        # many files cheap.
         paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
         versions: Dict[bytes, int] = {}
         for obj in objects:
@@ -591,7 +597,7 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
             path = paths.get(obj.id)
             if not isinstance(obj, Blob):
                 similar.append((obj, path or b""))
-            elif path is not None and versions[path] > 1:
+            elif path is not None and versions[path] > 1 and obj.raw_length() <= DELTA_MAX_BYTES:
                 similar.append((obj, path))
             else:
                 whole.append((obj, None))
