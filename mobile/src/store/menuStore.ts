@@ -5,10 +5,10 @@ import type {MenuDoc, MenuGroup, MenuItem} from '../protocol/resources';
 import {readJSON, removeKey, writeJSON} from '../storage/kv';
 import {resetOnSignOut} from './reset';
 
-/** Mirrors MENU_DEFAULT / MENU_DEFAULT_HIDDEN / MENU_REQUIRED in the web console's core/menu.js. */
+/** Mirrors MENU_DEFAULT / MENU_DEFAULT_HIDDEN / MENU_REQUIRED in the web console's core/menu.js, with Settings last. */
 const MENU_DEFAULT: {id: string; views: string[]}[] = [
   {id: 'chat', views: ['chat', 'tasks', 'artifacts']},
-  {id: 'manage', views: ['agents', 'config', 'skills', 'memory', 'knowledge', 'channels']},
+  {id: 'manage', views: ['agents', 'skills', 'memory', 'knowledge', 'channels', 'config']},
   {id: 'monitor', views: ['logs']},
 ];
 const MENU_DEFAULT_HIDDEN = new Set(['artifacts']);
