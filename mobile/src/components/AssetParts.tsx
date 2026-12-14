@@ -108,14 +108,17 @@ export function DiffNote({children}: {children: string}) {
 }
 
 /** Why a file shows no diff lines, or '' when it has some. */
-export function diffNote(file: AssetDiff): string {
+export function diffNote(file: AssetDiff & {status?: AssetFileStatus}): string {
   if (file.binary) {
     return tr('assets_diff_binary');
   }
   if (file.too_large) {
     return tr('assets_diff_large');
   }
-  return file.lines.length ? '' : tr('assets_diff_empty');
+  if (file.lines.length) {
+    return '';
+  }
+  return tr(file.status && file.status !== 'modified' ? 'assets_diff_blank' : 'assets_diff_empty');
 }
 
 /** One row of a unified diff, both sides' line numbers in the gutter; long lines wrap. */

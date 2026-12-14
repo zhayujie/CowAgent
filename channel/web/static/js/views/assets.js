@@ -1044,7 +1044,7 @@ function selectAssetsVersion(id) {
 function _assetsDiff(file) {
     if (file.binary) return `<div class="assets-diff-note">${escapeHtml(t('assets_diff_binary'))}</div>`;
     if (file.too_large) return `<div class="assets-diff-note">${escapeHtml(t('assets_diff_large'))}</div>`;
-    if (!file.lines.length) return `<div class="assets-diff-note">${escapeHtml(t('assets_diff_empty'))}</div>`;
+    if (!file.lines.length) return `<div class="assets-diff-note">${escapeHtml(t(file.status === 'modified' ? 'assets_diff_empty' : 'assets_diff_blank'))}</div>`;
     let oldNo = 0, newNo = 0;
     const rows = file.lines.map(line => {
         const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);

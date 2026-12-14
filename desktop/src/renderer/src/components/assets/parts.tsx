@@ -98,10 +98,12 @@ export const Spinner: React.FC = () => (
 )
 
 /** A unified diff as a table with the old and new line numbers. */
-export function DiffTable({ file }: { file: AssetDiff }) {
+export function DiffTable({ file }: { file: AssetDiff & { status?: AssetFileStatus } }) {
   if (file.binary) return <DiffNote>{t('assets_diff_binary')}</DiffNote>
   if (file.too_large) return <DiffNote>{t('assets_diff_large')}</DiffNote>
-  if (!file.lines.length) return <DiffNote>{t('assets_diff_empty')}</DiffNote>
+  if (!file.lines.length) {
+    return <DiffNote>{t(file.status && file.status !== 'modified' ? 'assets_diff_blank' : 'assets_diff_empty')}</DiffNote>
+  }
   let oldNo = 0
   let newNo = 0
   const rows = file.lines.map((line, i) => {
