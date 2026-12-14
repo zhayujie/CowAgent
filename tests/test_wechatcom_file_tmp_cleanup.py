@@ -68,7 +68,8 @@ def test_upload_or_download_failure_still_cleans_up(channel, workspace, monkeypa
         raise mod.WeChatClientException(-1, "nope")
 
     channel.client.media.upload = staticmethod(_upload_fails)
-    channel._send_file(Reply(ReplyType.FILE, "https://example.com/r.pdf"), "user-1")
+    with pytest.raises(mod.WeChatClientException):
+        channel._send_file(Reply(ReplyType.FILE, "https://example.com/r.pdf"), "user-1")
     assert _leftovers(workspace) == []
 
     def _download_fails(*args, **kwargs):
