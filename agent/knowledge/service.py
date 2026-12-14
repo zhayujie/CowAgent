@@ -312,20 +312,13 @@ class KnowledgeService:
         if not root.is_dir():
             return False
 
-        def collect(dir_path: Path) -> list:
-            # Return sorted (rel_path, title) tuples for *.md under dir_path,
-            # excluding protected files at the knowledge root and dot files.
-            entries = []
-            for md in sorted(dir_path.rglob("*.[mM][dD]")):
-                rel = md.relative_to(root).as_posix()
-                if any(part.startswith(".") for part in md.relative_to(root).parts):
-                    continue
-                if rel in self.PROTECTED_FILES:
-                    continue
-                entries.append((rel, self._extract_title(md, md.stem)))
-            return entries
-
-        all_entries = collect(root)
+        all_entries = []
+        for rel, full_path, _st in self._iter_markdown_files(self.knowledge_dir):
+            if rel in self.PROTECTED_FILES:
+                continue
+            md = Path(full_path)
+            all_entries.append((rel, self._extract_title(md, md.stem)))
+        all_entries.sort(key=lambda item: item[0].split("/"))
         summaries = self._read_index_summaries()
         for old_rel, new_rel in (renamed or {}).items():
             if old_rel in summaries:
@@ -781,6 +774,36 @@ class KnowledgeService:
             files.append({"name": name, "title": title, "size": st.st_size})
         return files, children
 
+    def _iter_markdown_files(self, dir_path: str, prefix: str = ""):
+        """Yield ``(rel_posix, full_path, stat_result)`` for regular ``.md`` files.
+
+        Applies the same boundary as ``_scan_dir``: skips hidden dot-entries,
+        symlinks, Windows junctions, and non-file entries inside ``knowledge_dir``
+        while still traversing a symlinked ``knowledge_dir`` root itself.
+        """
+        try:
+            with os.scandir(dir_path) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            return
+        for entry in entries:
+            name = entry.name
+            if name.startswith("."):
+                continue
+            try:
+                if entry.is_symlink() or _is_junction(entry.path):
+                    continue
+                rel = f"{prefix}/{name}" if prefix else name
+                if entry.is_dir(follow_symlinks=False):
+                    yield from self._iter_markdown_files(entry.path, rel)
+                    continue
+                if not name.lower().endswith(".md") or not entry.is_file(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            yield rel, entry.path, st
+
     # ------------------------------------------------------------------
     # read — single file content
     # ------------------------------------------------------------------
@@ -843,18 +866,14 @@ class KnowledgeService:
 
         nodes = {}
         hrefs = {}
-        for md_file in knowledge_path.rglob("*.[mM][dD]"):
-            # as_posix() rather than str(): on Windows str() keeps the
-            # backslashes, and the console consumes these paths with "/"
-            # separators (category split, data-path match against the tree).
-            rel = md_file.relative_to(knowledge_path).as_posix()
-            if rel in ("index.md", "log.md"):
+        for rel, full_path, st in self._iter_markdown_files(self.knowledge_dir):
+            if rel in self.PROTECTED_FILES:
                 continue
             parts = rel.split("/")
             category = parts[0] if len(parts) > 1 else "root"
-            title = md_file.stem.replace("-", " ").title()
+            title = Path(full_path).stem.replace("-", " ").title()
             try:
-                h1, hrefs[rel] = _page_meta(str(md_file), md_file.stat(), with_links=True)
+                h1, hrefs[rel] = _page_meta(full_path, st, with_links=True)
                 title = h1 or title
             except OSError:
                 pass
