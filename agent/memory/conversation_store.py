@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     msg_count         INTEGER NOT NULL DEFAULT 0,
     pinned            INTEGER NOT NULL DEFAULT 0,
     context_usage     TEXT    NOT NULL DEFAULT '',
+    -- Recycle bin: 0 means not deleted; >0 is the epoch when it was moved.
+    deleted_at        INTEGER NOT NULL DEFAULT 0,
+    -- Epoch when it is purged for good; 0 means it never expires.
+    expires_at        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (agent_id, session_id)
 );
 
@@ -81,6 +85,9 @@ CREATE INDEX IF NOT EXISTS idx_messages_session
 
 CREATE INDEX IF NOT EXISTS idx_sessions_last_active
     ON sessions (agent_id, last_active);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_deleted_at
+    ON sessions (agent_id, deleted_at);
 """
 
 # Runs are an auxiliary table in the same file. Kept out of the core script so
@@ -199,6 +206,16 @@ _MIGRATION_ADD_CONTEXT_USAGE = """
 ALTER TABLE sessions ADD COLUMN context_usage TEXT NOT NULL DEFAULT '';
 """
 
+# Recycle bin: when the session was moved to the bin (0 = live), and when it
+# should be purged for good (0 = never expires).
+_MIGRATION_ADD_DELETED_AT = """
+ALTER TABLE sessions ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0;
+"""
+
+_MIGRATION_ADD_EXPIRES_AT = """
+ALTER TABLE sessions ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0;
+"""
+
 # Generic JSON sidecar for per-message attachments (TTS audio URL, future use).
 # Always optional — readers must tolerate missing column / empty / invalid JSON.
 _MIGRATION_ADD_MSG_EXTRAS = """
@@ -237,6 +254,38 @@ CREATE TABLE IF NOT EXISTS _migration_meta (
 """
 
 DEFAULT_MAX_AGE_DAYS: int = 30
+
+# Recycle bin retention, in months: how long a session stays recoverable after
+# it enters the bin (counted from the moment it was moved). 0 is "never".
+RECYCLE_RETENTION_OPTIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 24, 36)
+DEFAULT_RECYCLE_RETENTION_MONTHS = 1
+_RECYCLE_RETENTION_SETTING = "recycle_retention_months"
+_RECYCLE_SETTINGS_DDL = """
+CREATE TABLE IF NOT EXISTS recycle_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def _add_months_epoch(ts: int, months: int) -> int:
+    """Add calendar months to an epoch timestamp, clamping the day of month.
+
+    A plain 30-day month would drift over a year; the countdown the user picks
+    is calendar months, so the same day next month (or the last day of a
+    shorter month) is when it expires.
+    """
+    from datetime import datetime
+    import calendar
+
+    if not months:
+        return 0
+    d = datetime.fromtimestamp(int(ts))
+    total = d.year * 12 + (d.month - 1) + int(months)
+    year, month = divmod(total, 12)
+    month += 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return int(d.replace(year=year, month=month, day=day).timestamp())
 
 
 # The agent loop's one-call hint against repeating a tool. Earlier versions
@@ -2115,14 +2164,14 @@ class ConversationStore:
                 aid = self._agent_id
                 if channel_type:
                     total = conn.execute(
-                        "SELECT COUNT(*) FROM sessions WHERE agent_id = ? AND channel_type = ?",
+                        "SELECT COUNT(*) FROM sessions WHERE agent_id = ? AND channel_type = ? AND deleted_at = 0",
                         (aid, channel_type),
                     ).fetchone()[0]
                     rows = conn.execute(
                         """
                         SELECT session_id, title, created_at, last_active, msg_count, pinned
                         FROM sessions
-                        WHERE agent_id = ? AND channel_type = ?
+                        WHERE agent_id = ? AND channel_type = ? AND deleted_at = 0
                         ORDER BY pinned DESC, last_active DESC
                         LIMIT ? OFFSET ?
                         """,
@@ -2130,14 +2179,14 @@ class ConversationStore:
                     ).fetchall()
                 else:
                     total = conn.execute(
-                        "SELECT COUNT(*) FROM sessions WHERE agent_id = ?",
+                        "SELECT COUNT(*) FROM sessions WHERE agent_id = ? AND deleted_at = 0",
                         (aid,),
                     ).fetchone()[0]
                     rows = conn.execute(
                         """
                         SELECT session_id, title, created_at, last_active, msg_count, pinned
                         FROM sessions
-                        WHERE agent_id = ?
+                        WHERE agent_id = ? AND deleted_at = 0
                         ORDER BY pinned DESC, last_active DESC
                         LIMIT ? OFFSET ?
                         """,
@@ -2225,6 +2274,244 @@ class ConversationStore:
             finally:
                 conn.close()
 
+    # ------------------------------------------------------------------
+    # Recycle bin
+    # ------------------------------------------------------------------
+
+    def recycle_session(
+        self,
+        session_id: str,
+        retention_months: Optional[int] = None,
+        now: Optional[int] = None,
+    ) -> Optional[Dict[str, int]]:
+        """Move a live session into the recycle bin.
+
+        The session's messages stay where they are; only the markers change, so
+        a restore puts the conversation back untouched. The countdown starts
+        now: ``expires_at`` is ``retention_months`` calendar months later (0 =
+        never expires). Returns ``{"deleted_at", "expires_at"}`` or None when
+        there is no such live session.
+        """
+        at = int(time.time()) if now is None else int(now)
+        if retention_months is None:
+            retention_months = self.get_recycle_retention_months()
+        expires_at = _add_months_epoch(at, retention_months) if retention_months else 0
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE sessions SET deleted_at = ?, expires_at = ?, pinned = 0 "
+                        "WHERE agent_id = ? AND session_id = ? AND deleted_at = 0",
+                        (at, expires_at, self._agent_id, session_id),
+                    )
+                    if cur.rowcount <= 0:
+                        return None
+                return {"deleted_at": at, "expires_at": expires_at}
+            finally:
+                conn.close()
+
+    def restore_recycled_session(self, session_id: str) -> bool:
+        """Take a session back out of the recycle bin. True if it was in it."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE sessions SET deleted_at = 0, expires_at = 0 "
+                        "WHERE agent_id = ? AND session_id = ? AND deleted_at > 0",
+                        (self._agent_id, session_id),
+                    )
+                    return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    def is_session_recycled(self, session_id: str) -> bool:
+        """True when the session is sitting in this Agent's recycle bin."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT 1 FROM sessions WHERE agent_id = ? AND session_id = ? AND deleted_at > 0",
+                    (self._agent_id, session_id),
+                ).fetchone()
+                return row is not None
+            finally:
+                conn.close()
+
+    def list_recycled_sessions(self, page: int = 1, page_size: int = 200) -> Dict[str, Any]:
+        """One page of this Agent's recycled sessions, newest removal first."""
+        page = max(1, int(page or 1))
+        page_size = max(1, int(page_size or 200))
+        with self._lock:
+            conn = self._connect()
+            try:
+                aid = self._agent_id
+                total = conn.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE agent_id = ? AND deleted_at > 0",
+                    (aid,),
+                ).fetchone()[0]
+                rows = conn.execute(
+                    """
+                    SELECT session_id, title, created_at, last_active, msg_count,
+                           pinned, deleted_at, expires_at
+                    FROM sessions
+                    WHERE agent_id = ? AND deleted_at > 0
+                    ORDER BY deleted_at DESC, last_active DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    (aid, page_size, (page - 1) * page_size),
+                ).fetchall()
+            finally:
+                conn.close()
+        sessions = [
+            {
+                "session_id": r[0],
+                "title": r[1],
+                "created_at": r[2],
+                "last_active": r[3],
+                "msg_count": r[4],
+                "pinned": bool(r[5]),
+                "deleted_at": r[6],
+                "expires_at": r[7],
+            }
+            for r in rows
+        ]
+        return {
+            "sessions": sessions,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "has_more": (page - 1) * page_size + page_size < total,
+        }
+
+    def _recycled_ids(self, conn: sqlite3.Connection, where: str, params: tuple) -> List[str]:
+        rows = conn.execute(
+            f"SELECT session_id FROM sessions WHERE agent_id = ? AND deleted_at > 0 AND {where}",
+            (self._agent_id, *params),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def _purge_recycled_ids(self, conn: sqlite3.Connection, ids: List[str]) -> None:
+        aid = self._agent_id
+        with conn:
+            for sid in ids:
+                conn.execute(
+                    "DELETE FROM messages WHERE agent_id = ? AND session_id = ?",
+                    (aid, sid),
+                )
+                conn.execute(
+                    "DELETE FROM sessions WHERE agent_id = ? AND session_id = ?",
+                    (aid, sid),
+                )
+
+    def purge_expired_recycled_sessions(self, now: Optional[int] = None) -> List[str]:
+        """Delete recycled sessions whose countdown has run out.
+
+        Returns the session ids that were purged (empty when nothing expired).
+        """
+        at = int(time.time()) if now is None else int(now)
+        with self._lock:
+            conn = self._connect()
+            try:
+                ids = self._recycled_ids(
+                    conn, "expires_at > 0 AND expires_at <= ?", (at,)
+                )
+                if ids:
+                    self._purge_recycled_ids(conn, ids)
+                return ids
+            finally:
+                conn.close()
+
+    def list_expired_recycled_sessions(self, now: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Recycled sessions past their expiry, with the fields purge needs."""
+        at = int(time.time()) if now is None else int(now)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT session_id, title, deleted_at, expires_at, msg_count
+                    FROM sessions
+                    WHERE agent_id = ? AND deleted_at > 0
+                      AND expires_at > 0 AND expires_at <= ?
+                    ORDER BY expires_at ASC
+                    """,
+                    (self._agent_id, at),
+                ).fetchall()
+            finally:
+                conn.close()
+        return [
+            {
+                "session_id": r[0],
+                "title": r[1],
+                "deleted_at": r[2],
+                "expires_at": r[3],
+                "msg_count": r[4],
+            }
+            for r in rows
+        ]
+
+    def purge_all_recycled_sessions(self) -> List[str]:
+        """Permanently delete every session in this Agent's recycle bin."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                ids = self._recycled_ids(conn, "1 = 1", ())
+                if ids:
+                    self._purge_recycled_ids(conn, ids)
+                return ids
+            finally:
+                conn.close()
+
+    def get_recycle_retention_months(self) -> int:
+        """How long a newly binned session is kept (months; 0 = never)."""
+        try:
+            with self._lock:
+                conn = self._connect()
+                try:
+                    conn.executescript(_RECYCLE_SETTINGS_DDL)
+                    row = conn.execute(
+                        "SELECT value FROM recycle_settings WHERE key = ?",
+                        (_RECYCLE_RETENTION_SETTING,),
+                    ).fetchone()
+                finally:
+                    conn.close()
+            months = int(row[0]) if row else DEFAULT_RECYCLE_RETENTION_MONTHS
+        except Exception:
+            return DEFAULT_RECYCLE_RETENTION_MONTHS
+        if months == 0 or months in RECYCLE_RETENTION_OPTIONS:
+            return months
+        return DEFAULT_RECYCLE_RETENTION_MONTHS
+
+    def set_recycle_retention_months(self, months: int) -> int:
+        """Store the retention for sessions entering the bin from now on.
+
+        Accepts an option from RECYCLE_RETENTION_OPTIONS, or 0 for "never".
+        Raises ValueError for anything else. Returns the stored value.
+        """
+        try:
+            months = int(months)
+        except (TypeError, ValueError):
+            raise ValueError("retention must be a whole number of months")
+        if months != 0 and months not in RECYCLE_RETENTION_OPTIONS:
+            raise ValueError(
+                "retention must be one of %s or 0"
+                % (", ".join(str(m) for m in RECYCLE_RETENTION_OPTIONS),)
+            )
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.executescript(_RECYCLE_SETTINGS_DDL)
+                with conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO recycle_settings (key, value) VALUES (?, ?)",
+                        (_RECYCLE_RETENTION_SETTING, str(months)),
+                    )
+            finally:
+                conn.close()
+        return months
+
     def set_context_usage(self, session_id: str, usage: Optional[dict]) -> bool:
         """Store a session's context-usage snapshot (None clears it). Best-effort;
         returns True if the session existed."""
@@ -2283,12 +2570,12 @@ class ConversationStore:
             try:
                 if channel_type:
                     rows = conn.execute(
-                        "SELECT session_id FROM sessions WHERE agent_id = ? AND channel_type = ?",
+                        "SELECT session_id FROM sessions WHERE agent_id = ? AND channel_type = ? AND deleted_at = 0",
                         (self._agent_id, channel_type),
                     ).fetchall()
                 else:
                     rows = conn.execute(
-                        "SELECT session_id FROM sessions WHERE agent_id = ?",
+                        "SELECT session_id FROM sessions WHERE agent_id = ? AND deleted_at = 0",
                         (self._agent_id,),
                     ).fetchall()
             finally:
@@ -2306,12 +2593,12 @@ class ConversationStore:
             try:
                 if channel_type:
                     rows = conn.execute(
-                        "SELECT session_id, created_at FROM sessions WHERE agent_id = ? AND channel_type = ?",
+                        "SELECT session_id, created_at FROM sessions WHERE agent_id = ? AND channel_type = ? AND deleted_at = 0",
                         (self._agent_id, channel_type),
                     ).fetchall()
                 else:
                     rows = conn.execute(
-                        "SELECT session_id, created_at FROM sessions WHERE agent_id = ?",
+                        "SELECT session_id, created_at FROM sessions WHERE agent_id = ? AND deleted_at = 0",
                         (self._agent_id,),
                     ).fetchall()
             finally:
@@ -2760,6 +3047,20 @@ class ConversationStore:
                 logger.info("[ConversationStore] Migrated: added context_usage column")
             except Exception as e:
                 logger.warning(f"[ConversationStore] Migration (context_usage) failed: {e}")
+        if "deleted_at" not in cols:
+            try:
+                conn.execute(_MIGRATION_ADD_DELETED_AT)
+                conn.commit()
+                logger.info("[ConversationStore] Migrated: added deleted_at column")
+            except Exception as e:
+                logger.warning(f"[ConversationStore] Migration (deleted_at) failed: {e}")
+        if "expires_at" not in cols:
+            try:
+                conn.execute(_MIGRATION_ADD_EXPIRES_AT)
+                conn.commit()
+                logger.info("[ConversationStore] Migrated: added expires_at column")
+            except Exception as e:
+                logger.warning(f"[ConversationStore] Migration (expires_at) failed: {e}")
 
         msg_cols = {
             row[1]
@@ -2847,13 +3148,17 @@ class ConversationStore:
                     msg_count         INTEGER NOT NULL DEFAULT 0,
                     pinned            INTEGER NOT NULL DEFAULT 0,
                     context_usage     TEXT    NOT NULL DEFAULT '',
+                    deleted_at        INTEGER NOT NULL DEFAULT 0,
+                    expires_at        INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (agent_id, session_id)
                 );
                 INSERT INTO sessions_new
                     (agent_id, session_id, channel_type, title, context_start_seq,
-                     created_at, last_active, msg_count, pinned, context_usage)
+                     created_at, last_active, msg_count, pinned, context_usage,
+                     deleted_at, expires_at)
                 SELECT agent_id, session_id, channel_type, title, context_start_seq,
-                       created_at, last_active, msg_count, pinned, context_usage
+                       created_at, last_active, msg_count, pinned, context_usage,
+                       deleted_at, expires_at
                 FROM sessions;
                 DROP TABLE sessions;
                 ALTER TABLE sessions_new RENAME TO sessions;

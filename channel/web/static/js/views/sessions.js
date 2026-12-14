@@ -493,6 +493,10 @@ function _sessionItemEl(s, indent) {
         ${face}
         <span class="session-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
         <span class="session-status"></span>
+        <button class="session-recycle" onclick="event.stopPropagation(); recycleSession('${sid}', '${owner}')"
+                title="${escapeHtml(t('recycle_move'))}">
+            <i class="fas fa-recycle"></i>
+        </button>
         <button class="session-pin" onclick="event.stopPropagation(); toggleSessionPin('${sid}', '${owner}')"
                 title="${escapeHtml(t(s.pinned ? 'unpin_session' : 'pin_session'))}">
             <i class="fas fa-thumbtack"></i>
@@ -845,6 +849,46 @@ function deleteSession(sid, agentId) {
                 clearSessionUnread(sid, owner);
             })
             .catch(() => {});
+    });
+}
+
+// Move a session into the recycle bin. It disappears from the history list but
+// its messages are kept until the bin's countdown runs out, and it can be
+// restored from there. The current session behaves as it does after a delete:
+// the next conversation takes its place (or a new chat when none is left).
+function recycleSession(sid, agentId) {
+    showConfirmModal(t('recycle_confirm_title'), t('recycle_confirm_msg'), () => {
+        const owner = agentId || activeAgentId;
+        const recyclingCurrent = sid === sessionId && (!owner || owner === activeAgentId);
+        const next = recyclingCurrent ? _findNextSession(sid, owner) : null;
+
+        fetch(`/api/sessions/${encodeURIComponent(sid)}/recycle?agent_id=${encodeURIComponent(owner || '')}`, { method: 'POST' })
+            .then(r => r.json())
+            .then(data => {
+                if (data.status !== 'success') {
+                    _wsToast(data.message || t('recycle_failed'));
+                    return;
+                }
+                _wsToast(t('recycle_moved'));
+                if (!recyclingCurrent) {
+                    loadSessionList();
+                } else if (next) {
+                    switchSession(next.sessionId, next.agentId);
+                    loadSessionList();
+                } else {
+                    newChat(false);
+                }
+                // The bin may be the view on screen right now: show the session
+                // there at once instead of waiting for the user to reopen it.
+                if (typeof currentView !== 'undefined' && currentView === 'recycle'
+                        && typeof loadRecycleView === 'function') {
+                    loadRecycleView();
+                }
+                dropSessionDraft(sid, owner);
+                if (typeof dropMessageQueue === 'function') dropMessageQueue(sid, owner);
+                clearSessionUnread(sid, owner);
+            })
+            .catch(() => _wsToast(t('recycle_failed')));
     });
 }
 

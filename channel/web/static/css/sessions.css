@@ -562,6 +562,32 @@
 .session-item.pinned .session-pin { color: rgb(var(--cw-primary-400)); }
 .session-item.pinned .session-pin:hover { color: #ef4444; background: rgba(239, 68, 68, 0.1); }
 
+/* Recycle-bin button: shares the pin/rename look but uses a recycle symbol so
+   it never reads as the trash can beside it. Sits left of the pin. */
+.session-recycle {
+    flex-shrink: 0;
+    margin-right: -6px;
+    width: 22px;
+    height: 22px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    color: #9ca3af;
+    font-size: 10px;
+    transition: color 0.15s, background 0.15s;
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 0;
+}
+.session-item:hover .session-recycle { display: flex; }
+.session-recycle:hover {
+    color: rgb(var(--cw-primary-400));
+    background: rgb(var(--cw-primary-400) / 0.12);
+}
+.dark .session-recycle:hover { background: rgb(var(--cw-primary-400) / 0.18); }
+
 /* Inline title editor */
 .session-title-input {
     flex: 1;
@@ -641,3 +667,135 @@
     }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Recycle bin view                                                    */
+/* ------------------------------------------------------------------ */
+.recycle-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+.recycle-empty-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+    background: #fff;
+    color: #475569;
+    font-size: 13px;
+    cursor: pointer;
+    transition: color .15s, background .15s, border-color .15s;
+}
+.recycle-empty-btn:hover { color: #ef4444; border-color: rgba(239, 68, 68, .4); background: rgba(239, 68, 68, .06); }
+.dark .recycle-empty-btn { background: transparent; border-color: rgba(255, 255, 255, .1); color: #a3a3a3; }
+.dark .recycle-empty-btn:hover { color: #f87171; background: rgba(239, 68, 68, .12); }
+
+.recycle-retention-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+}
+.dark .recycle-retention-row { background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .08); }
+.recycle-retention-label { font-size: 13px; color: #334155; font-weight: 500; }
+.dark .recycle-retention-label { color: #d4d4d4; }
+.recycle-select {
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
+    background: #fff;
+    color: #334155;
+    font-size: 13px;
+    cursor: pointer;
+}
+.dark .recycle-select { background: #1f1f1f; border-color: rgba(255, 255, 255, .15); color: #d4d4d4; }
+.recycle-retention-hint { flex-basis: 100%; margin: 0; font-size: 12px; color: #94a3b8; }
+
+.recycle-list { display: flex; flex-direction: column; gap: 6px; }
+.recycle-empty {
+    padding: 36px 12px;
+    text-align: center;
+    font-size: 13px;
+    color: #9ca3af;
+}
+.recycle-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+}
+.dark .recycle-item { background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .08); }
+.recycle-item-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.recycle-item-icon { flex-shrink: 0; font-size: 12px; color: #9ca3af; width: 18px; text-align: center; }
+.recycle-item-text { min-width: 0; flex: 1; }
+.recycle-item-title {
+    font-size: 13px;
+    color: #111827;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dark .recycle-item-title { color: #e5e5e5; }
+.recycle-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 3px;
+    font-size: 11px;
+    color: #9ca3af;
+}
+.dark .recycle-item-meta { color: #737373; }
+.recycle-agent {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: rgba(148, 163, 184, .16);
+    color: #64748b;
+}
+.dark .recycle-agent { background: rgba(255, 255, 255, .08); color: #a3a3a3; }
+.recycle-item-expiry { color: #64748b; }
+.dark .recycle-item-expiry { color: #a3a3a3; }
+.recycle-item-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.recycle-restore-btn,
+.recycle-delete-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+    background: none;
+    color: #475569;
+    font-size: 12px;
+    cursor: pointer;
+    transition: color .15s, background .15s, border-color .15s;
+}
+.recycle-restore-btn:hover {
+    color: rgb(var(--cw-primary-500));
+    border-color: rgb(var(--cw-primary-400) / .5);
+    background: rgb(var(--cw-primary-400) / .1);
+}
+.recycle-delete-btn:hover { color: #ef4444; border-color: rgba(239, 68, 68, .4); background: rgba(239, 68, 68, .08); }
+.dark .recycle-restore-btn,
+.dark .recycle-delete-btn { border-color: rgba(255, 255, 255, .12); color: #a3a3a3; }
+.dark .recycle-restore-btn:hover { color: rgb(var(--cw-accent-ink)); background: rgb(var(--cw-primary-400) / .18); }
+.dark .recycle-delete-btn:hover { color: #f87171; background: rgba(239, 68, 68, .14); }
+@media (max-width: 640px) {
+    .recycle-item { flex-direction: column; align-items: stretch; }
+    .recycle-item-actions { justify-content: flex-end; }
+}
