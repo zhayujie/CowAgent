@@ -187,6 +187,7 @@ class ModelScopeBot(Bot):
                 return result
 
     def reply_text_stream(self, session, args=None):
+        res = None
         try:
             headers = {
                 "Content-Type": "application/json",
@@ -272,6 +273,9 @@ class ModelScopeBot(Bot):
         except Exception as e:
             logger.exception(e)
             return {"completion_tokens": 0, "content": "我现在有点累了，等会再来吧"}
+        finally:
+            if res is not None:
+                res.close()
 
     def create_img(self, query):
         try:
@@ -570,6 +574,7 @@ class ModelScopeBot(Bot):
         }
 
     def _handle_stream_response(self, session, args):
+        response = None
         try:
             headers = {
                 "Content-Type": "application/json",
@@ -622,8 +627,10 @@ class ModelScopeBot(Bot):
                     continue
                 last_data_at = time.monotonic()
 
-                if not line.startswith("data: ") or line[6:].strip() == "[DONE]":
+                if not line.startswith("data: "):
                     continue
+                if line[6:].strip() == "[DONE]":
+                    break
                 
                 try:
                     chunk = json.loads(line[6:])
@@ -808,6 +815,9 @@ class ModelScopeBot(Bot):
         except Exception as e:
             logger.error("[MODELSCOPE] stream tool call error: {}".format(e))
             yield {"error": True, "message": "{}".format(e), "status_code": 500}
+        finally:
+            if response is not None:
+                response.close()
 
     # ==================== Format Conversion ====================
 
