@@ -4,7 +4,7 @@ import {Platform, ScrollView, StyleSheet, Text, TextInput, View} from 'react-nat
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {createBoardTask, getTaskModels} from '../api/cowApi';
 import {AgentAvatar} from '../components/AgentAvatar';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 import {ModelSheet} from '../components/ComposerSheets';
 import {ActionButton, CardLabel, ChoiceSheet, Footnote, SettingCard, SettingRow} from '../components/settings';
 import {Sheet} from '../components/Sheet';
@@ -44,6 +44,7 @@ export function BoardTaskCreateScreen({navigation}: Props) {
   const [promptHeight, setPromptHeight] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reveal = useRevealFocused();
 
   useEffect(() => {
     readJSON<TargetChoice>(lastTargetKey(), null).then(saved => saved && setTarget(prev => prev ?? saved));
@@ -92,7 +93,7 @@ export function BoardTaskCreateScreen({navigation}: Props) {
     <View style={styles.root}>
       <PageHeader title={tr('board_create_title')} onBack={navigation.goBack} background={t.grouped} />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView {...reveal} style={styles.flex} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <SettingCard>
             <View style={styles.inRow}>
               <Text style={styles.inTitle}>{tr('task_name')}</Text>

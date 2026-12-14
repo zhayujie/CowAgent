@@ -8,7 +8,7 @@ import {openWebPage} from '../navigation/openWeb';
 import type {ProviderEntry} from '../protocol/resources';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
-import {AvoidKeyboard} from './AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from './AvoidKeyboard';
 import {CowAgentServicePanel} from './CowAgentServicePanel';
 import {useCowAgentSignIn} from './CowAgentSignIn';
 import {PickerSheet} from './forms';
@@ -49,6 +49,7 @@ export function OnboardingGuide({agentId, onDone}: {agentId?: string; onDone: ()
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const [step, setStep] = useState(1);
   const [providers, setProviders] = useState<ProviderEntry[] | null>(null);
   const [saving, setSaving] = useState(false);
@@ -210,6 +211,7 @@ export function OnboardingGuide({agentId, onDone}: {agentId?: string; onDone: ()
 
       <AvoidKeyboard style={styles.flex}>
         <ScrollView
+          {...reveal}
           style={styles.flex}
           contentContainerStyle={styles.body}
           keyboardShouldPersistTaps="handled"

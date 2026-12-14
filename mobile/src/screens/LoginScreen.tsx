@@ -35,7 +35,7 @@ import {isLocalKernelAvailable, LOCAL_SERVER_ID} from '../kernel/localKernel';
 import {activeServer, describeConnectError, useServerStore} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Step = 'welcome' | 'manual';
 type Where = 'local' | 'remote';
@@ -55,6 +55,7 @@ export function LoginScreen() {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const lang = useLangStore(s => s.lang);
   const local = isLocalKernelAvailable();
 
@@ -242,6 +243,7 @@ export function LoginScreen() {
   return (
     <AvoidKeyboard style={styles.root}>
       <ScrollView
+        {...reveal}
         contentContainerStyle={[styles.body, {paddingTop: insets.top + 12, paddingBottom: insets.bottom + 32}]}
         keyboardShouldPersistTaps="handled">
         <View style={styles.topBar}>

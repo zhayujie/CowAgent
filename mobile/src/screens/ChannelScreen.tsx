@@ -44,7 +44,7 @@ import {
   localized,
   missingFields,
 } from '../utils/channels';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'Channel'>;
 type Params = RootStackParamList['Channel'];
@@ -68,6 +68,7 @@ export function ChannelScreen({navigation, route}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const params = route.params;
   const data = useChannelStore(s => s.data);
   const error = useChannelStore(s => s.error);
@@ -293,6 +294,7 @@ export function ChannelScreen({navigation, route}: Props) {
       />
       <AvoidKeyboard style={styles.flex}>
         <ScrollView
+          {...reveal}
           contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
           keyboardShouldPersistTaps="handled">
           <View style={styles.identity}>
