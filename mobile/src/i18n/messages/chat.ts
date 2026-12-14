@@ -67,6 +67,7 @@ const zh = {
   chat_auto_speak: '自动播报回复',
   chat_auto_speak_on: '已开启自动播报',
   chat_auto_speak_off: '已关闭自动播报',
+  chat_auto_speak_not_configured: '服务端还没有配置语音合成模型，已关闭自动播报。可在「模型 → 语音合成」中配置',
   chat_edit: '编辑',
   chat_select_text: '选择文本',
   chat_action_unavailable: '这条消息还没有存好，暂时不能重试或编辑',
@@ -351,6 +352,8 @@ const en: Record<keyof typeof zh, string> = {
   chat_auto_speak: 'Read replies aloud',
   chat_auto_speak_on: 'Replies will be read aloud',
   chat_auto_speak_off: 'Replies will no longer be read aloud',
+  chat_auto_speak_not_configured:
+    'The server has no speech model yet, so auto read aloud is off. Add one under Models → Speech synthesis',
   chat_edit: 'Edit',
   chat_select_text: 'Select text',
   chat_action_unavailable: 'This message is not stored yet, so it cannot be retried or edited',

@@ -32,8 +32,11 @@ interface SpeechState {
 /** Bumped by every new request to play, so a slow one that lost the race stays quiet. */
 let ticket = 0;
 
+const notConfigured = (e: unknown) =>
+  e instanceof ApiError && e.kind === 'server' && /not configured/i.test(e.message);
+
 function failure(e: unknown): string {
-  if (e instanceof ApiError && e.kind === 'server' && /not configured/i.test(e.message)) {
+  if (notConfigured(e)) {
     return tr('chat_speak_not_configured');
   }
   return trf('chat_speak_failed', {error: e instanceof Error ? e.message : String(e)});
@@ -85,7 +88,13 @@ export const useSpeechStore = create<SpeechState>((set, get) => ({
       } catch (e) {
         if (own === ticket) {
           set({loadingId: null});
-          showToast(failure(e));
+          // Without a speech model every reply would fail the same way; say so once and stop trying.
+          if (notConfigured(e) && get().autoSpeak) {
+            get().setAutoSpeak(false);
+            showToast(tr('chat_auto_speak_not_configured'));
+          } else {
+            showToast(failure(e));
+          }
         }
         return;
       }
