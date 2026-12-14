@@ -224,3 +224,40 @@ def test_next_cron_occurrence_always_returns_future_instant():
     after = datetime(2026, 4, 5, 1, 30, 0).replace(tzinfo=zone).astimezone(timezone.utc)
     result = time_utils.next_cron_occurrence("0 1 * * *", after, zone)
     assert result > after
+
+
+def test_next_cron_occurrence_accepts_naive_after_with_zone():
+    """Passing a naive local reference datetime with an IANA zone must not raise TypeError."""
+    zone = ZoneInfo("Australia/Melbourne")
+    naive_after = datetime(2026, 10, 3, 12, 0, 0)
+    result = time_utils.next_cron_occurrence("0 1 * * *", naive_after, zone)
+    assert result.tzinfo == timezone.utc
+    assert result > naive_after.astimezone(timezone.utc)
+
+
+def test_execute_task_records_utc_last_error_at_for_zoned_task():
+    """Zoned task failures must record an aware UTC last_error_at, not naive server-local time."""
+    recorded = {}
+
+    def update_task(task_id, updates, missing_ok=False):
+        recorded[task_id] = dict(updates)
+
+    store = SimpleNamespace(update_task=update_task)
+
+    def boom(task):
+        raise RuntimeError("delivery failed")
+
+    service = SchedulerService(store, boom)
+
+    zoned_task = _cron_task("0 9 * * *", "America/New_York")
+    zoned_task["id"] = "zoned-err"
+    assert service._execute_task(zoned_task) is False
+    zoned_ts = datetime.fromisoformat(recorded["zoned-err"]["last_error_at"])
+    assert zoned_ts.tzinfo is not None
+    assert zoned_ts.utcoffset().total_seconds() == 0
+
+    legacy_task = _cron_task("0 9 * * *")
+    legacy_task["id"] = "legacy-err"
+    assert service._execute_task(legacy_task) is False
+    legacy_ts = datetime.fromisoformat(recorded["legacy-err"]["last_error_at"])
+    assert legacy_ts.tzinfo is None
