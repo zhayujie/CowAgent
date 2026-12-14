@@ -217,6 +217,21 @@ def _strip_leading_think(text: str) -> str:
     return "" if text.lstrip().startswith("<think>") else text
 
 
+# A peer Agent drives an inbound turn under the same "user" role the human uses,
+# so labelling every user-role message 用户 teaches the model that the Agent is
+# the user. Detect the delegation header and record the real sender instead.
+_DELEGATION_HEADER = re.compile(
+    "^Delegated by Agent ['\u2018\u201c](?P<name>.+?)['\u2019\u201d]")
+
+
+def _speaker_label(text: str) -> str:
+    """Speaker label for a user-role message: a peer Agent, or the human."""
+    match = _DELEGATION_HEADER.match(text.strip())
+    if match:
+        return "%s（同事 Agent 派工，非用户）" % match.group("name")
+    return "用户"
+
+
 class MemoryFlushManager:
     """
     Manages memory flush operations.
@@ -822,7 +837,7 @@ class MemoryFlushManager:
                 continue
             text = text.strip()
             if role == "user":
-                lines.append(f"用户: {text[:500]}")
+                lines.append(f"{_speaker_label(text)}: {text[:500]}")
             elif role == "assistant":
                 lines.append(f"助手: {text[:500]}")
         return "\n".join(lines)
@@ -918,6 +933,7 @@ class MemoryFlushManager:
 
         events: List[str] = []
         current_user_text = ""
+        current_user_label = "用户"
         for msg in msgs:
             role = msg.get("role", "")
             text = MemoryFlushManager._extract_text_from_content(msg.get("content", ""))
@@ -929,16 +945,18 @@ class MemoryFlushManager:
                 if len(text) <= 3:
                     continue
                 current_user_text = text[:120]
+                current_user_label = _speaker_label(text)
             elif role == "assistant" and current_user_text:
                 reply_summary = MemoryFlushManager._extract_first_meaningful_line(text)
                 if reply_summary:
-                    events.append(f"- 用户: {current_user_text} → 回复: {reply_summary}")
+                    events.append(f"- {current_user_label}: {current_user_text} → 回复: {reply_summary}")
                 else:
-                    events.append(f"- 用户: {current_user_text}")
+                    events.append(f"- {current_user_label}: {current_user_text}")
                 current_user_text = ""
+                current_user_label = "用户"
 
         if current_user_text:
-            events.append(f"- 用户: {current_user_text}")
+            events.append(f"- {current_user_label}: {current_user_text}")
 
         return "\n".join(events[:10])
     

@@ -25,7 +25,15 @@ def delegated_prompt(source_name: str, source_id: str, task: str) -> str:
     return (
         f"Delegated by Agent '{source_name}' ({source_id}).\n\n"
         f"Task:\n{task}\n\n"
-        "Return a concise result to the delegating Agent. Do not address the user directly."
+        "Return a concise result to the delegating Agent. Do not address the user directly.\n\n"
+        # A delegated turn is stored under the same "user" role the human uses,
+        # so say plainly who sent it; otherwise the model can mistake the
+        # delegating Agent for the human and address the user by the Agent's
+        # name or title.
+        "The delegating Agent named above is a peer Agent, NOT the user. The only "
+        "human is the user recorded in your user profile (USER.md, its name field). "
+        "Never address that person using an Agent's name or title. This task is not "
+        "shown to the user, so report results to the delegating Agent only."
     )
 
 
