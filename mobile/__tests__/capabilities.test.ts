@@ -1,5 +1,6 @@
 import type {CapabilityPick, ModelsState, SearchProviderMeta} from '../src/protocol/resources';
 import {
+  allowsEmptyModel,
   capabilityProviders,
   capabilitySummary,
   moveItem,
@@ -50,6 +51,13 @@ describe('resolveModels', () => {
     expect(resolveModels(data, {}, 'openai').map(o => o.value)).toEqual(['gpt-a', 'gpt-b']);
     expect(resolveModels(data, {}, '')).toEqual([]);
   });
+
+  it("names the vendor's default model, which may be left empty", () => {
+    const models = resolveModels(data, {provider_models: {deepseek: [{value: '', hint: '默认'}]}}, 'deepseek');
+    expect(models).toEqual([{value: '', label: '默认'}]);
+    expect(allowsEmptyModel(models)).toBe(true);
+    expect(allowsEmptyModel(resolveModels(data, {}, 'openai'))).toBe(false);
+  });
 });
 
 describe('resolveVoices', () => {
@@ -72,6 +80,12 @@ it('needsTypedModel only for catalog-less custom vendors', () => {
 it('capabilitySummary describes auto, off and explicit picks', () => {
   expect(capabilitySummary(data, 'vision')).toBe('自动');
   expect(capabilitySummary(data, 'tts')).toBe('关闭');
+  expect(
+    capabilitySummary(
+      {...data, capabilities: {...data.capabilities, tts: {current_provider: '', reply_mode: 'always'}}},
+      'tts',
+    ),
+  ).toBe('自动');
   expect(
     capabilitySummary(
       {...data, capabilities: {...data.capabilities, asr: {current_provider: 'zhipu', current_model: 'glm-asr'}}},
