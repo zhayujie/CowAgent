@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 from agent.tools.base_tool import ToolResult
 from agent.tools.phone.base import PhoneTool
 
-ACTIONS = ("start", "screen", "tap", "type", "scroll", "back", "finish")
+ACTIONS = ("start", "screen", "tap", "type", "submit", "scroll", "back", "finish")
 TEXT_LIMIT = 500
 SUMMARY_LIMIT = 60
 
@@ -35,18 +35,19 @@ class PhoneUi(PhoneTool):
     description: str = (
         "Operate another app on the user's Android phone through its screen, one step at a time. "
         "Use it when the user wants something done in an app, such as searching in it or changing a setting. "
-        "start opens the app by name and asks the user to allow it; then read the screen, which lists "
-        "its elements by number, and tap, type into or scroll them; back goes back; call finish once "
-        "done. Read the screen again after each step. The user sees every step and can take over at "
-        "any time, which ends it; when your reply ends they are offered the way back to the chat. "
-        "Use phone_open instead when only a link, a call or a message needs opening."
+        "start opens the app by name and asks the user to allow it. start and every step return the screen, "
+        "which lists its elements by number: tap, type into or scroll them; submit presses enter in a text "
+        "field, e.g. to search; back goes back; screen reads it again; call finish once done. The user sees "
+        "every step and can take over at any time, which ends it; when your reply ends they are offered the "
+        "way back to the chat."
     )
     params: dict = {
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": list(ACTIONS)},
             "app": {"type": "string", "description": "start: the app's name as shown on the phone, e.g. \"Settings\"."},
-            "element": {"type": "integer", "description": "tap / type: the element's number from the last screen."},
+            "element": {"type": "integer", "description": "tap / type / submit: the element's number from the last "
+                        "screen; submit defaults to the field typed into last."},
             "text": {"type": "string", "description": "type: the text to enter."},
             "direction": {"type": "string", "enum": ["down", "up"], "description": "scroll: default down."},
         },
@@ -72,11 +73,11 @@ class PhoneUi(PhoneTool):
             result = self.run_on_phone({"app": app[:60]}, errors=_ERRORS)
             if result.status == "error":
                 return result
-            return ToolResult.success({**_as_dict(result.result), "next": "Read the screen."})
+            return ToolResult.success(_as_dict(result.result))
         if not control.ready():
             return ToolResult.fail(f"Error: {_ERRORS['control_off']}")
         step: Dict[str, Any] = {}
-        if action in ("tap", "type"):
+        if action in ("tap", "type") or (action == "submit" and args.get("element") is not None):
             try:
                 step["element"] = int(args.get("element"))
             except (TypeError, ValueError):

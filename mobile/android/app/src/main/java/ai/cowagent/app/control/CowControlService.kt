@@ -2,6 +2,7 @@ package ai.cowagent.app.control
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 
 /**
@@ -14,13 +15,34 @@ class CowControlService : AccessibilityService() {
   lateinit var overlay: ControlOverlay
     private set
 
+  @Volatile private var watched: String? = null
+
+  /** When the watched app's screen last changed, in uptime milliseconds. */
+  @Volatile var lastChange = 0L
+
   override fun onServiceConnected() {
     super.onServiceConnected()
     overlay = ControlOverlay(this)
     instance = this
   }
 
-  override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    if (event != null && watched != null && event.packageName?.toString() == watched) {
+      lastChange = SystemClock.uptimeMillis()
+    }
+  }
+
+  /**
+   * Content changes arrive only while an app is being operated, and only that
+   * app's count: listening all the time would wake the service for every app.
+   */
+  fun watch(pkg: String?) {
+    watched = pkg
+    val info = serviceInfo ?: return
+    info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+      if (pkg != null) AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED else 0
+    serviceInfo = info
+  }
 
   override fun onInterrupt() = Unit
 

@@ -432,13 +432,22 @@ def test_ui_starts_through_the_app_then_steps_go_to_the_controller(phone, monkey
     tool = _ui(monkeypatch, control)
 
     started = tool.execute({"action": "start", "app": "Settings"})
-    assert started.status == "success" and started.result["app"] == "Settings"
+    assert started.status == "success" and started.result == {"app": "Settings"}
     assert seen[0]["tool"] == "phone_ui" and seen[0]["args"] == {"app": "Settings"}
 
     assert tool.execute({"action": "screen"}).result["elements"][0]["text"] == "Storage"
     assert tool.execute({"action": "tap", "element": "1"}).status == "success"
     assert tool.execute({"action": "scroll", "direction": "UP"}).status == "success"
     assert control.calls == [("screen", {}), ("tap", {"element": 1}), ("scroll", {"direction": "up"})]
+
+
+def test_ui_submit_presses_enter_in_the_last_field_or_the_one_named(phone, monkeypatch):
+    control = _Control()
+    tool = _ui(monkeypatch, control)
+    assert tool.execute({"action": "submit"}).status == "success"
+    assert tool.execute({"action": "submit", "element": "3"}).status == "success"
+    assert tool.execute({"action": "submit", "element": "x"}).status == "error"
+    assert control.calls == [("submit", {}), ("submit", {"element": 3})]
 
 
 def test_ui_start_with_control_off_lets_the_app_send_the_user_to_settings(phone, monkeypatch):
@@ -490,3 +499,4 @@ def test_ui_only_reads_in_read_only_mode():
 
     assert check_tool_call(READ_ONLY, "phone_ui", {"action": "screen"}).allowed
     assert not check_tool_call(READ_ONLY, "phone_ui", {"action": "tap", "element": 1}).allowed
+    assert not check_tool_call(READ_ONLY, "phone_ui", {"action": "submit"}).allowed

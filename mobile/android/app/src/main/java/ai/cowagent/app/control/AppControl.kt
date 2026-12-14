@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,13 +31,18 @@ class ControlError(val code: String, message: String = code) : Exception(message
 object AppControl {
   private const val MAX_ELEMENTS = 80
   private const val TEXT_CHARS = 80
-  private const val SETTLE_MS = 900L
+  // A step has settled once the app's screen stays unchanged this long, or after the cap
+  // (screens with a running animation never stay unchanged).
+  private const val QUIET_MS = 350L
+  private const val SETTLE_CAP_MS = 2500L
+  private const val LAUNCH_CAP_MS = 6000L
 
   private class Session(val pkg: String, val label: String) {
     var steps = 0
     @Volatile var takenOver = false
     @Volatile var finished = false
     var nodes: List<AccessibilityNodeInfo> = emptyList()
+    var lastField: AccessibilityNodeInfo? = null
   }
 
   @Volatile private var session: Session? = null
@@ -54,10 +61,14 @@ object AppControl {
     val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: throw ControlError("no_app")
     val s = Session(pkg, label)
     session = s
+    service.watch(pkg)
     service.overlay.show(label) { takeOver(s) }
     context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    Thread.sleep(SETTLE_MS)
-    return JSONObject().put("app", label)
+    val deadline = SystemClock.uptimeMillis() + LAUNCH_CAP_MS
+    while (service.rootInActiveWindow?.packageName?.toString() != pkg && SystemClock.uptimeMillis() < deadline) {
+      Thread.sleep(100)
+    }
+    return result(service, s).put("app", label)
   }
 
   /** The agent's turn is over: say so on the overlay and offer the way back, without leaving the app. */
@@ -66,6 +77,7 @@ object AppControl {
     val s = session ?: return
     session = null
     val service = CowControlService.instance ?: return
+    service.watch(null)
     if (s.takenOver) return
     service.overlay.done(summary.ifBlank { service.getString(R.string.control_done) }) { backToChat(service) }
   }
@@ -77,7 +89,10 @@ object AppControl {
   private fun takeOver(s: Session) {
     s.takenOver = true
     if (session === s) session = null
-    CowControlService.instance?.let { it.overlay.close(it.getString(R.string.control_taken_over)) }
+    CowControlService.instance?.let {
+      it.watch(null)
+      it.overlay.close(it.getString(R.string.control_taken_over))
+    }
   }
 
   private fun backToChat(service: CowControlService) {
@@ -111,38 +126,48 @@ object AppControl {
       throw ControlError("other_app", "The screen is no longer in ${s.label}. Read the screen once it is back, or finish.")
     }
     return when (action) {
-      "screen" -> screen(service, s, root)
+      "screen" -> {
+        service.overlay.step(service.getString(R.string.control_step_read))
+        screen(s, root)
+      }
       "tap" -> tap(service, s, node(s, args))
       "type" -> type(service, s, node(s, args), args.optString("text"))
+      "submit" -> submit(service, s, root, args)
       "scroll" -> scroll(service, s, root, args.optString("direction") == "up")
       "back" -> {
         s.steps++
         service.overlay.step(service.getString(R.string.control_step_back, s.steps))
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        settled()
+        result(service, s)
       }
       else -> throw ControlError("failed", "Unknown action: $action")
     }
   }
 
-  private fun screen(service: CowControlService, s: Session, root: AccessibilityNodeInfo): JSONObject {
-    service.overlay.step(service.getString(R.string.control_step_read))
+  private fun screen(s: Session, root: AccessibilityNodeInfo): JSONObject {
     val found = mutableListOf<AccessibilityNodeInfo>()
     var scrollable = false
     fun walk(node: AccessibilityNodeInfo?) {
       if (node == null || found.size >= MAX_ELEMENTS || !node.isVisibleToUser) return
       if (node.isScrollable) scrollable = true
-      if (!label(node).isNullOrBlank() || node.isEditable) found.add(node)
+      // Icon buttons have no text of their own, so they would otherwise be missing.
+      val icon = node.isClickable && !hasLabel(node)
+      if (!label(node).isNullOrBlank() || node.isEditable || icon) found.add(node)
       for (i in 0 until node.childCount) walk(node.getChild(i))
     }
     walk(root)
     s.nodes = found
+    val screenBounds = Rect().also { root.getBoundsInScreen(it) }
     val elements = JSONArray()
     found.forEachIndexed { i, node ->
       val e = JSONObject().put("n", i + 1).put("role", role(node))
       when {
         node.isPassword -> e.put("password", true)
         else -> label(node)?.let { e.put("text", it.take(TEXT_CHARS)) }
+      }
+      if (label(node).isNullOrBlank() && !node.isEditable) {
+        viewId(node)?.let { e.put("id", it) }
+        e.put("at", position(node, screenBounds))
       }
       if (node.isEditable && !node.isPassword) node.hintText?.toString()?.takeIf { it.isNotBlank() }?.let {
         e.put("hint", it.take(TEXT_CHARS))
@@ -154,17 +179,38 @@ object AppControl {
     return JSONObject().put("app", s.label).put("elements", elements).put("scrollable", scrollable)
   }
 
+  /** The screen once the step has settled, so the agent sees what it did without asking again. */
+  private fun result(service: CowControlService, s: Session): JSONObject {
+    settle(service)
+    val root = service.rootInActiveWindow
+      ?: return JSONObject().put("ok", true).put("next", "The screen cannot be read yet; read it again in a moment.")
+    if (root.packageName?.toString() != s.pkg) {
+      return JSONObject().put("ok", true).put("next", "The screen is no longer in ${s.label}. Read the screen once it is back, or finish.")
+    }
+    return screen(s, root)
+  }
+
+  private fun settle(service: CowControlService) {
+    val start = SystemClock.uptimeMillis()
+    service.lastChange = start
+    while (true) {
+      Thread.sleep(50)
+      val now = SystemClock.uptimeMillis()
+      if (now - service.lastChange >= QUIET_MS || now - start >= SETTLE_CAP_MS) return
+    }
+  }
+
   private fun tap(service: CowControlService, s: Session, node: AccessibilityNodeInfo): JSONObject {
     if (node.isPassword) throw ControlError("password_field")
     val bounds = Rect().also { node.getBoundsInScreen(it) }
     s.steps++
-    val name = label(node)?.take(24) ?: role(node)
+    val name = label(node)?.take(24) ?: viewId(node) ?: role(node)
     service.overlay.step(service.getString(R.string.control_step_tap, s.steps, name), bounds)
     var target: AccessibilityNodeInfo? = node
     while (target != null && !target.isClickable) target = target.parent
     val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
     if (!clicked) gesture(service, bounds)
-    return settled()
+    return result(service, s)
   }
 
   private fun type(service: CowControlService, s: Session, node: AccessibilityNodeInfo, text: String): JSONObject {
@@ -179,7 +225,29 @@ object AppControl {
     if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
       throw ControlError("failed", "The text could not be entered there.")
     }
-    return settled()
+    s.lastField = node
+    return result(service, s)
+  }
+
+  private fun submit(service: CowControlService, s: Session, root: AccessibilityNodeInfo, args: JSONObject): JSONObject {
+    val field = (if (args.has("element")) node(s, args) else null)
+      ?: s.lastField?.takeIf { it.refresh() }
+      ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+      ?: throw ControlError("failed", "No text field to submit. Type into one first.")
+    if (field.isPassword) throw ControlError("password_field")
+    if (!field.isEditable) throw ControlError("failed", "That element is not a text field.")
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      throw ControlError("failed", "This phone cannot press enter; tap the app's search or send button instead.")
+    }
+    val bounds = Rect().also { field.getBoundsInScreen(it) }
+    s.steps++
+    service.overlay.step(service.getString(R.string.control_step_submit, s.steps), bounds)
+    // Enter goes to the field that has input focus.
+    if (!field.isFocused) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+      throw ControlError("failed", "Enter did nothing here; tap the app's search or send button instead.")
+    }
+    return result(service, s)
   }
 
   private fun scroll(service: CowControlService, s: Session, root: AccessibilityNodeInfo, up: Boolean): JSONObject {
@@ -204,7 +272,7 @@ object AppControl {
     service.overlay.step(service.getString(R.string.control_step_scroll, s.steps))
     val action = if (up) AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
     target.performAction(action)
-    return settled()
+    return result(service, s)
   }
 
   private fun node(s: Session, args: JSONObject): AccessibilityNodeInfo {
@@ -226,16 +294,36 @@ object AppControl {
     }
   }
 
-  private fun settled(): JSONObject {
-    Thread.sleep(SETTLE_MS)
-    return JSONObject().put("ok", true).put("next", "Read the screen to see the result.")
-  }
-
   private fun label(node: AccessibilityNodeInfo): String? {
     if (node.isPassword) return null
     val text = node.text?.toString()?.trim()
     if (!text.isNullOrEmpty()) return text
     return node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
+  /** Whether the node or anything inside it carries text, as a list row or a labelled button does. */
+  private fun hasLabel(node: AccessibilityNodeInfo, depth: Int = 0): Boolean {
+    if (!label(node).isNullOrBlank() || node.isEditable) return true
+    if (depth >= 4) return false
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      if (hasLabel(child, depth + 1)) return true
+    }
+    return false
+  }
+
+  /** The developer's name for a view, e.g. "search_btn", which often says what an icon does. */
+  private fun viewId(node: AccessibilityNodeInfo): String? =
+    node.viewIdResourceName?.substringAfter(":id/")?.takeIf { it.isNotBlank() }?.take(40)
+
+  private fun position(node: AccessibilityNodeInfo, screen: Rect): String {
+    val r = Rect().also { node.getBoundsInScreen(it) }
+    if (screen.width() <= 0 || screen.height() <= 0) return "middle"
+    val y = (r.exactCenterY() - screen.top) / screen.height()
+    val x = (r.exactCenterX() - screen.left) / screen.width()
+    val row = if (y < 0.2f) "top" else if (y > 0.8f) "bottom" else "middle"
+    val col = if (x < 0.33f) "left" else if (x > 0.67f) "right" else "center"
+    return if (row == "middle" && col == "center") "middle" else "$row-$col"
   }
 
   private fun role(node: AccessibilityNodeInfo): String {

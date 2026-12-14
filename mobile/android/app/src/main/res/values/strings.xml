@@ -10,6 +10,7 @@
     <string name="control_step_read">Reading the screen</string>
     <string name="control_step_tap">Step %1$d: tap \"%2$s\"</string>
     <string name="control_step_type">Step %1$d: type text</string>
+    <string name="control_step_submit">Step %1$d: press enter</string>
     <string name="control_step_scroll">Step %1$d: scroll</string>
     <string name="control_step_back">Step %1$d: go back</string>
     <string name="control_take_over">Take over</string>

@@ -8,6 +8,7 @@
     <string name="control_step_read">正在查看屏幕</string>
     <string name="control_step_tap">第 %1$d 步：点击「%2$s」</string>
     <string name="control_step_type">第 %1$d 步：输入文字</string>
+    <string name="control_step_submit">第 %1$d 步：按回车</string>
     <string name="control_step_scroll">第 %1$d 步：滚动</string>
     <string name="control_step_back">第 %1$d 步：返回</string>
     <string name="control_take_over">接管</string>
