@@ -26,7 +26,7 @@ def test_send_uses_receiver_without_inbound_chat_id(loop):
     channel._bot = object()
     sent = []
 
-    async def fake_send(reply, chat_id, reply_to):
+    async def fake_send(reply, chat_id, reply_to, progress=None):
         sent.append((reply.content, chat_id, reply_to))
 
     channel._async_send = fake_send

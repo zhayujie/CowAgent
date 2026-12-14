@@ -17,6 +17,7 @@ Implementation note:
 """
 
 import asyncio
+import concurrent.futures
 import copy
 import os
 import re
@@ -603,13 +604,20 @@ class TelegramChannel(ChatChannel):
             if reply is None:
                 return
 
-        coro = self._async_send(reply, chat_id, reply_to)
+        progress = {"sent": False}
+        coro = self._async_send(reply, chat_id, reply_to, progress)
         try:
             future = asyncio.run_coroutine_threadsafe(coro, self._loop)
             # Media uploads through a proxy can be slow; let PTB's own timeouts win
             future.result(timeout=180)
+        except concurrent.futures.TimeoutError:
+            # The send may still finish on the loop, so a retry could post it twice.
+            logger.error(f"[Telegram] send timed out, not retrying (chat_id={chat_id})")
         except Exception as e:
-            logger.error(f"[Telegram] send failed: {e}")
+            logger.error(f"[Telegram] send failed: {e}", exc_info=True)
+            # chat_channel._send retries the whole reply: only worth it when nothing went out.
+            if not progress["sent"]:
+                raise
         finally:
             remove_download(downloaded)
 
@@ -662,7 +670,7 @@ class TelegramChannel(ChatChannel):
                 await asyncio.sleep(wait)
         raise last_err
 
-    async def _send_text(self, text: str, chat_id, reply_to_msg_id):
+    async def _send_text(self, text: str, chat_id, reply_to_msg_id, progress: dict = None):
         """Send markdown as Telegram HTML, splitting on the 4096-char cap.
 
         One malformed entity makes Telegram reject the whole message, so a
@@ -671,6 +679,7 @@ class TelegramChannel(ChatChannel):
         from telegram.constants import ParseMode
         from telegram.error import BadRequest
 
+        progress = {} if progress is None else progress
         for chunk in split_markdown(text, 4000):
             rendered = to_telegram_html(chunk)
             if not rendered:
@@ -698,126 +707,125 @@ class TelegramChannel(ChatChannel):
                     ),
                     label="send_message(plain)",
                 )
+            progress["sent"] = True
 
-    async def _async_send(self, reply: Reply, chat_id, reply_to_msg_id):
-        try:
-            rtype = reply.type
-            content = reply.content
+    async def _async_send(self, reply: Reply, chat_id, reply_to_msg_id, progress: dict = None):
+        progress = {} if progress is None else progress
+        rtype = reply.type
+        content = reply.content
 
-            if rtype == ReplyType.TEXT or rtype == ReplyType.INFO or rtype == ReplyType.ERROR:
-                text = str(content) if content is not None else ""
-                if not text:
-                    return
-                await self._send_text(text, chat_id, reply_to_msg_id)
+        if rtype == ReplyType.TEXT or rtype == ReplyType.INFO or rtype == ReplyType.ERROR:
+            text = str(content) if content is not None else ""
+            if not text:
+                return
+            await self._send_text(text, chat_id, reply_to_msg_id, progress)
 
-            elif rtype == ReplyType.IMAGE:
-                # Already a local BytesIO; send it directly
-                content.seek(0)
-                await self._send_with_retry(
-                    lambda: self._bot.send_photo(
-                        chat_id=chat_id,
-                        photo=content,
-                        reply_to_message_id=reply_to_msg_id,
-                        allow_sending_without_reply=True,
-                    ),
-                    label="send_photo",
-                )
+        elif rtype == ReplyType.IMAGE:
+            # Already a local BytesIO; send it directly
+            content.seek(0)
+            await self._send_with_retry(
+                lambda: self._bot.send_photo(
+                    chat_id=chat_id,
+                    photo=content,
+                    reply_to_message_id=reply_to_msg_id,
+                    allow_sending_without_reply=True,
+                ),
+                label="send_photo",
+            )
 
-            elif rtype == ReplyType.IMAGE_URL:
-                url = str(content)
-                if url.startswith("file://"):
-                    local = url[7:]
-                    # Open inside the lambda so each retry gets a fresh stream
-                    async def _send_local_photo():
-                        with open(local, "rb") as f:
-                            return await self._bot.send_photo(
-                                chat_id=chat_id, photo=f,
-                                reply_to_message_id=reply_to_msg_id,
-                                allow_sending_without_reply=True,
-                            )
-                    await self._send_with_retry(_send_local_photo, label="send_photo(file)")
-                else:
-                    await self._send_with_retry(
-                        lambda: self._bot.send_photo(
-                            chat_id=chat_id, photo=url,
-                            reply_to_message_id=reply_to_msg_id,
-                            allow_sending_without_reply=True,
-                        ),
-                        label="send_photo(url)",
-                    )
-
-            elif rtype == ReplyType.VOICE:
-                local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
-                async def _send_voice():
+        elif rtype == ReplyType.IMAGE_URL:
+            url = str(content)
+            if url.startswith("file://"):
+                local = url[7:]
+                # Open inside the lambda so each retry gets a fresh stream
+                async def _send_local_photo():
                     with open(local, "rb") as f:
-                        return await self._bot.send_voice(
-                            chat_id=chat_id, voice=f,
+                        return await self._bot.send_photo(
+                            chat_id=chat_id, photo=f,
                             reply_to_message_id=reply_to_msg_id,
                             allow_sending_without_reply=True,
                         )
-                await self._send_with_retry(_send_voice, label="send_voice")
+                await self._send_with_retry(_send_local_photo, label="send_photo(file)")
+            else:
+                await self._send_with_retry(
+                    lambda: self._bot.send_photo(
+                        chat_id=chat_id, photo=url,
+                        reply_to_message_id=reply_to_msg_id,
+                        allow_sending_without_reply=True,
+                    ),
+                    label="send_photo(url)",
+                )
 
-            elif rtype in (ReplyType.FILE, ReplyType.VIDEO):
-                # Videos go through send_video, everything else through send_document
-                local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
-                # File replies may carry an accompanying text caption
-                caption = getattr(reply, "text_content", None) or None
-                is_video = rtype == ReplyType.VIDEO or (isinstance(local, str) and local.lower().endswith(
-                    (".mp4", ".mov", ".avi", ".mkv", ".webm")
-                ))
+        elif rtype == ReplyType.VOICE:
+            local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
+            async def _send_voice():
+                with open(local, "rb") as f:
+                    return await self._bot.send_voice(
+                        chat_id=chat_id, voice=f,
+                        reply_to_message_id=reply_to_msg_id,
+                        allow_sending_without_reply=True,
+                    )
+            await self._send_with_retry(_send_voice, label="send_voice")
 
-                # Captions are capped far below a message, and an oversized one
-                # fails the upload itself. Anything too long follows separately.
-                overflow = None
-                if caption and len(caption) > CAPTION_LIMIT:
-                    caption, overflow = None, caption
+        elif rtype in (ReplyType.FILE, ReplyType.VIDEO):
+            # Videos go through send_video, everything else through send_document
+            local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
+            # File replies may carry an accompanying text caption
+            caption = getattr(reply, "text_content", None) or None
+            is_video = rtype == ReplyType.VIDEO or (isinstance(local, str) and local.lower().endswith(
+                (".mp4", ".mov", ".avi", ".mkv", ".webm")
+            ))
 
-                from telegram.constants import ParseMode
-                from telegram.error import BadRequest
+            # Captions are capped far below a message, and an oversized one
+            # fails the upload itself. Anything too long follows separately.
+            overflow = None
+            if caption and len(caption) > CAPTION_LIMIT:
+                caption, overflow = None, caption
 
-                file_name = getattr(reply, "file_name", None) or None
+            from telegram.constants import ParseMode
+            from telegram.error import BadRequest
 
-                async def _send_file(cap, mode):
-                    with open(local, "rb") as f:
-                        if is_video:
-                            return await self._bot.send_video(
-                                chat_id=chat_id, video=f, caption=cap, parse_mode=mode,
-                                filename=file_name,
-                                reply_to_message_id=reply_to_msg_id,
-                                allow_sending_without_reply=True,
-                            )
-                        return await self._bot.send_document(
-                            chat_id=chat_id, document=f, caption=cap, parse_mode=mode,
+            file_name = getattr(reply, "file_name", None) or None
+
+            async def _send_file(cap, mode):
+                with open(local, "rb") as f:
+                    if is_video:
+                        return await self._bot.send_video(
+                            chat_id=chat_id, video=f, caption=cap, parse_mode=mode,
                             filename=file_name,
                             reply_to_message_id=reply_to_msg_id,
                             allow_sending_without_reply=True,
                         )
-
-                label = "send_video" if is_video else "send_document"
-                try:
-                    await self._send_with_retry(
-                        lambda: _send_file(to_telegram_html(caption) if caption else None, ParseMode.HTML),
-                        label=label,
-                    )
-                except BadRequest as e:
-                    logger.warning(f"[Telegram] caption rejected ({e}); resending file without markup")
-                    await self._send_with_retry(lambda: _send_file(caption, None), label=f"{label}(plain)")
-
-                if overflow:
-                    await self._send_text(overflow, chat_id, reply_to_msg_id)
-
-            else:
-                # Fallback: send as plain text
-                await self._send_with_retry(
-                    lambda: self._bot.send_message(
-                        chat_id=chat_id, text=str(content),
+                    return await self._bot.send_document(
+                        chat_id=chat_id, document=f, caption=cap, parse_mode=mode,
+                        filename=file_name,
                         reply_to_message_id=reply_to_msg_id,
                         allow_sending_without_reply=True,
-                    ),
-                    label="send_message(fallback)",
+                    )
+
+            label = "send_video" if is_video else "send_document"
+            try:
+                await self._send_with_retry(
+                    lambda: _send_file(to_telegram_html(caption) if caption else None, ParseMode.HTML),
+                    label=label,
                 )
+            except BadRequest as e:
+                logger.warning(f"[Telegram] caption rejected ({e}); resending file without markup")
+                await self._send_with_retry(lambda: _send_file(caption, None), label=f"{label}(plain)")
+            progress["sent"] = True
 
-            logger.info(f"[Telegram] sent reply (type={rtype}, chat_id={chat_id})")
+            if overflow:
+                await self._send_text(overflow, chat_id, reply_to_msg_id, progress)
 
-        except Exception as e:
-            logger.error(f"[Telegram] _async_send error: {e}", exc_info=True)
+        else:
+            # Fallback: send as plain text
+            await self._send_with_retry(
+                lambda: self._bot.send_message(
+                    chat_id=chat_id, text=str(content),
+                    reply_to_message_id=reply_to_msg_id,
+                    allow_sending_without_reply=True,
+                ),
+                label="send_message(fallback)",
+            )
+
+        logger.info(f"[Telegram] sent reply (type={rtype}, chat_id={chat_id})")
