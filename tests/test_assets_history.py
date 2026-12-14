@@ -226,6 +226,35 @@ def test_compact_stores_files_seen_once_whole(tmp_path, monkeypatch):
     assert reopened.blob(sha).startswith(b"# Skill 7\n")
 
 
+def test_compact_stores_large_files_whole(tmp_path, monkeypatch):
+    from dulwich.objects import Blob
+    from agent.assets import repo as repo_mod
+    repo = make(tmp_path, "a")
+    big = "".join(f"- line {i} {'x' * 50}\n" for i in range(repo_mod.DELTA_MAX_BYTES // 60 + 100))
+    versions = []
+    for i in range(3):
+        write(repo.root, "knowledge/big.md", big + f"- appended {i}\n")
+        write(repo.root, "MEMORY.md", f"round {i}\n" * 20)
+        versions.append((repo.root / "knowledge" / "big.md").read_bytes())
+        repo.snapshot()
+    compared = []
+    real = repo_mod.pack_objects_to_data
+
+    def spy(objects, **kw):
+        if kw.get("deltify"):
+            compared.extend(o for o, _ in objects if isinstance(o, Blob))
+        return real(objects, **kw)
+
+    monkeypatch.setattr(repo_mod, "pack_objects_to_data", spy)
+    assert repo_mod.compact(repo.store, objects_at=10) > 0
+    assert len(compared) == 3
+    assert all(b.raw_length() <= repo_mod.DELTA_MAX_BYTES for b in compared)
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    [pack] = reopened.store.packs
+    blobs = {o.as_raw_string() for o in pack.iterobjects() if o.type_num == Blob.type_num}
+    assert set(versions) <= blobs
+
+
 def test_compact_leaves_an_earlier_pass_alone(tmp_path):
     from agent.assets.repo import compact
     repo = make(tmp_path, "a")
