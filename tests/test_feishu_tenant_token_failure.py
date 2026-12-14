@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from channel.feishu.feishu_channel import FeiShuChanel
@@ -89,7 +91,8 @@ def test_send_does_not_build_a_bearer_header_without_a_token():
     post = _post(TokenResponse(503))
 
     with patch("channel.feishu.feishu_channel.requests.post", side_effect=post):
-        channel.send(Reply(ReplyType.TEXT, "nightly report"), context)
+        with pytest.raises(RuntimeError, match="access token"):
+            channel.send(Reply(ReplyType.TEXT, "nightly report"), context)
 
     # Only the token request was attempted; nothing was mailed with "Bearer ".
     assert [call["url"] for call in post.calls] == [TOKEN_URL]
