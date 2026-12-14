@@ -10,6 +10,7 @@ replayed.
 import json
 import os
 import stat
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -165,6 +166,30 @@ def test_the_agent_cannot_reach_another_instances_device_directory(tmp_path, mon
     other.mkdir(parents=True)
     (other / "auth_secret").write_text("x")
     assert Read().execute({"path": str(other / "auth_secret")}).status == "error"
+
+
+def test_bash_refuses_the_device_directory(tmp_path, monkeypatch):
+    from agent.tools.bash.bash import Bash
+
+    monkeypatch.setenv("COW_DATA_DIR", str(tmp_path / "data"))
+    custom = tmp_path / "data" / "device"
+    for command in ("cat ~/.cow/device/session.key", f"cat {custom}/auth_secret"):
+        result = Bash().execute({"command": command})
+        assert result.status == "error" and "Access denied" in str(result.result), command
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_linked_context_file_does_not_bring_device_data_into_the_prompt(tmp_path, monkeypatch):
+    from agent.prompt.workspace import load_context_files
+
+    monkeypatch.setenv("COW_DATA_DIR", str(tmp_path / "data"))
+    secret = tmp_path / "data" / "device" / "session.key"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("device-secret")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    os.symlink(secret, workspace / "USER.md")
+    assert all("device-secret" not in f.content for f in load_context_files(str(workspace)))
 
 
 def test_the_agent_file_tools_refuse_the_device_directory(env):

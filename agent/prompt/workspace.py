@@ -130,12 +130,17 @@ def load_context_files(workspace_dir: str, files_to_load: Optional[List[str]] = 
             DEFAULT_BOOTSTRAP_FILENAME,  # Only exists when onboarding is incomplete
         ]
     
+    from agent.tools.utils.credentials import is_credential_path
+
     context_files = []
     
     for filename in files_to_load:
         filepath = os.path.join(workspace_dir, filename)
         
         if not os.path.exists(filepath):
+            continue
+        if is_credential_path(filepath):
+            logger.warning(f"[Workspace] Skipped {filename}: it points at credential data")
             continue
         
         # Onboarding ends here, not with the agent deleting the file: it may
