@@ -313,6 +313,73 @@ def test_bash_results_feed_the_index_and_survive_a_truncated_tail(tmp_path):
     assert command_files_from_result('{"output": "no files"}') == []
 
 
+# ---------------------------------------------------------------------------
+# Files changed under a directory (an external engine's turn)
+# ---------------------------------------------------------------------------
+
+def test_a_directory_diff_reports_new_and_changed_deliverables(tmp_path):
+    from agent.protocol.artifact import files_changed_in_dir, snapshot_dir_files
+
+    page = _touch(tmp_path / "site" / "index.html", "<p>old</p>")
+    _touch(tmp_path / "site" / "same.html")
+    before = snapshot_dir_files(str(tmp_path))
+    page.write_text("<p>newer</p>", encoding="utf-8")
+    fresh = _touch(tmp_path / "report.pdf", "pdf")
+    _touch(tmp_path / "app.py")
+    _touch(tmp_path / "memory" / "2026-12-14.md")
+    _touch(tmp_path / ".cache" / "a.png")
+    _touch(tmp_path / "node_modules" / "pkg" / "README.md")
+
+    found = files_changed_in_dir(str(tmp_path), before)
+    assert sorted(found) == sorted([os.path.realpath(page), os.path.realpath(fresh)])
+
+
+def test_a_directory_too_large_to_compare_reports_nothing(tmp_path, monkeypatch):
+    import agent.protocol.artifact as artifact
+
+    for i in range(5):
+        _touch(tmp_path / f"p{i}.html")
+    monkeypatch.setattr(artifact, "_SCAN_MAX_ENTRIES", 3)
+    assert artifact.snapshot_dir_files(str(tmp_path)) is None
+    assert artifact.files_changed_in_dir(str(tmp_path), None) == []
+
+
+def test_files_an_external_turn_reports_are_collected_even_outside_the_root(tmp_path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    page = _touch(tmp_path / "project" / "ai-news.html")
+    messages = [{"role": "assistant", "content": [{"type": "text", "text": "done"}],
+                 "extras": {"agent_id": "codex", "files_written": [str(page)]}}]
+    found = collect_message_artifacts(messages, str(root))
+    assert [(item["path"], item["kind"], item["source"]) for item in found] == [
+        (str(page), "html", "external")]
+
+
+def test_files_a_delegation_reports_are_collected(tmp_path):
+    page = _touch(tmp_path / "codex" / "page.html")
+    result = {"files_written": [str(page)], "agent_id": "codex", "status": "done", "content": "ok"}
+    found = collect_message_artifacts(
+        _tool_turn("agent_delegate", {"agent_id": "codex", "task": "x"}, result), str(tmp_path / "ws")
+    )
+    assert [(item["kind"], item["source"]) for item in found] == [("html", "agent_delegate")]
+
+
+def test_history_cards_include_files_an_external_turn_reported(tmp_path, monkeypatch):
+    from channel.web.api import sessions
+
+    page = _touch(tmp_path / "codex" / "ai-news.html")
+    sheet = _touch(tmp_path / "codex" / "table.csv")
+    monkeypatch.setattr(sessions, "_get_workspace_root", lambda *a: str(tmp_path / "ws"))
+    steps = [{
+        "type": "tool", "name": "agent_delegate", "arguments": {"agent_id": "codex"},
+        "result": json.dumps({"files_written": [str(sheet)], "content": "ok"}),
+    }]
+    cards = sessions._artifacts_from_steps(
+        steps, session_id="s1", extras={"files_written": [str(page), str(sheet)]},
+    )
+    assert [c["file_name"] for c in cards] == ["table.csv", "ai-news.html"]
+
+
 def test_history_cards_include_sent_documents_but_not_inline_media(tmp_path, monkeypatch):
     from channel.web.api import sessions
 
