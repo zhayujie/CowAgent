@@ -64,8 +64,10 @@ class SubagentSettings:
             # to. Turning it off is the deliberate act.
             enabled=bool(raw.get("enabled", True)),
             max_depth=_bounded("max_depth", 1, 1, 5, int),
-            max_concurrent=_bounded("max_concurrent", 3, 1, 10, int),
-            timeout_seconds=_bounded("timeout_seconds", 300.0, 10.0, 3600.0, float),
+            max_concurrent=_bounded("max_concurrent", 3, 1, 30, int),
+            # No 1-hour ceiling: long jobs are a legitimate choice, and the
+            # run is still cancellable and bounded by the caller's budget.
+            timeout_seconds=_bounded("timeout_seconds", 300.0, 10.0, 1e10, float),
         )
 
 

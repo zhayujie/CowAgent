@@ -225,8 +225,10 @@ class DelegationPolicy:
         max_message_chars = int(raw.get("max_message_chars", 8000))
         if not 1 <= max_depth <= 8:
             raise ValueError("max_depth must be between 1 and 8")
-        if not 0.01 <= timeout_seconds <= 3600:
-            raise ValueError("timeout_seconds must be between 0.01 and 3600")
+        # A long delegation is a scheduling decision, not a typo: only
+        # non-positive values (or infinity) are rejected.
+        if not 0 < timeout_seconds < float("inf"):
+            raise ValueError("timeout_seconds must be a positive number")
         if not 1 <= max_message_chars <= 100000:
             raise ValueError("max_message_chars must be between 1 and 100000")
         return cls(

@@ -23,6 +23,31 @@ from common.utils import expand_path
 from common.deployment import is_desktop
 
 
+def _max_timeout_from_config() -> int:
+    """Ceiling for waiting on a bash result.
+
+    Read from ``tools.bash.max_timeout`` (a top-level ``bash`` section is also
+    accepted), default 600, so raising it needs no source edit that a future
+    upgrade would wipe.
+    """
+    try:
+        from config import conf
+
+        cfg = conf()
+        if not isinstance(cfg, dict):
+            return 600
+        raw = cfg.get("tools") or {}
+        raw = raw.get("bash") if isinstance(raw, dict) else None
+        if not isinstance(raw, dict) or "max_timeout" not in raw:
+            raw = cfg.get("bash")
+        if not isinstance(raw, dict):
+            return 600
+        value = int(raw.get("max_timeout", 600))
+    except Exception:
+        return 600
+    return max(1, min(value, int(1e10)))
+
+
 class _Cancelled(Exception):
     """Raised inside the wait loop when the user cancelled the run."""
 
@@ -40,7 +65,7 @@ class Bash(BaseTool):
     # the ceiling for waiting on a result; a long-lived process is a different
     # thing and goes to run_in_background.
     DEFAULT_TIMEOUT = 120
-    MAX_TIMEOUT = 600
+    MAX_TIMEOUT = _max_timeout_from_config()
 
     name: str = "bash"
     description: str = f"""Execute a {'command' if _IS_WIN else 'bash command'} in the current working directory. Returns stdout and stderr. Output is truncated to last {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB (whichever is hit first). If truncated, full output is saved to a temp file. To wait for something and then act on it, use the task tool (or the scheduler for checks repeated over a long period), not a detached shell loop.
