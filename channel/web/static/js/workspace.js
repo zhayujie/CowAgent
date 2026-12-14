@@ -744,6 +744,7 @@ function renderFileCard(meta) {
             ${sub ? `<div class="file-card-sub">${escapeHtml(sub)}</div>` : ''}
         </div>
         <div class="file-card-actions">
+            ${btn('copy-path', 'ws_copy_path', 'fa-copy')}
             ${canPreview ? btn('preview', 'ws_preview', 'fa-eye') : ''}
             ${btn('download', 'ws_download', 'fa-download')}
             ${btn('artifacts', 'artifacts_view_in', 'fa-layer-group')}
@@ -866,6 +867,26 @@ document.addEventListener('click', async (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (action === 'artifacts') {
         openArtifactsFor(meta);
+        return;
+    }
+    if (action === 'copy-path') {
+        let absPath = meta.abs_path;
+        if (!absPath) {
+            try {
+                const full = await wsResolveMeta(meta);
+                absPath = full && full.abs_path;
+            } catch (_) {}
+        }
+        if (!absPath) {
+            _wsToast(t('ws_copy_path_failed'));
+            return;
+        }
+        try {
+            await copyToClipboard(absPath);
+            _wsToast(t('ws_path_copied'));
+        } catch (_) {
+            _wsToast(t('ws_copy_path_failed'));
+        }
         return;
     }
     if (action === 'download') {
