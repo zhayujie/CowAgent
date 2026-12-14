@@ -1,6 +1,6 @@
 import {sendMessage} from '../src/api/cowApi';
 import {subscribeChat, type ChatStreamHandlers} from '../src/realtime/chatStream';
-import {fromHistoryMessage, onReplySettled, useChatStore} from '../src/store/chatStore';
+import {fromHistoryMessage, onReplyVoiced, useChatStore} from '../src/store/chatStore';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -15,7 +15,7 @@ jest.mock('../src/api/cowApi', () => ({
 jest.mock('../src/realtime/chatStream', () => ({subscribeChat: jest.fn()}));
 
 let handlers: ChatStreamHandlers;
-const settled = jest.fn();
+const voiced = jest.fn();
 let off: () => void;
 
 beforeEach(() => {
@@ -26,7 +26,7 @@ beforeEach(() => {
     return jest.fn();
   });
   jest.mocked(sendMessage).mockResolvedValue({request_id: 'r1'} as never);
-  off = onReplySettled(settled);
+  off = onReplyVoiced(voiced);
 });
 
 afterEach(() => off());
@@ -46,28 +46,29 @@ it('keeps the server speech that follows the answer and reports it once the stre
   await useChatStore.getState().send('s1', 'hi');
   handlers.onEvent({type: 'done', content: 'hello', user_seq: 3, bot_seq: 4} as never);
   handlers.onEvent({type: 'voice_attach', url: '/uploads/v.mp3'} as never);
-  expect(settled).not.toHaveBeenCalled();
+  expect(voiced).not.toHaveBeenCalled();
 
   handlers.onEnd({kind: 'complete'});
 
   expect(reply().botSeq).toBe(4);
   expect(reply().audioUrl).toBe('/uploads/v.mp3');
-  expect(settled).toHaveBeenCalledWith('s1', reply().id, '/uploads/v.mp3');
+  expect(voiced).toHaveBeenCalledWith('s1', reply().id, '/uploads/v.mp3');
 });
 
-it('reports an answered reply without speech', async () => {
+it('stays quiet for a reply the server made no speech for', async () => {
   await useChatStore.getState().send('s1', 'hi');
   handlers.onEvent({type: 'done', content: 'hello'} as never);
   handlers.onEnd({kind: 'complete'});
 
-  expect(settled).toHaveBeenCalledWith('s1', reply().id, undefined);
+  expect(voiced).not.toHaveBeenCalled();
 });
 
 it('stays quiet for a reply that failed', async () => {
   await useChatStore.getState().send('s1', 'hi');
   handlers.onEvent({type: 'error', message: 'boom'} as never);
   handlers.onEvent({type: 'done', content: ''} as never);
+  handlers.onEvent({type: 'voice_attach', url: '/uploads/v.mp3'} as never);
   handlers.onEnd({kind: 'complete'});
 
-  expect(settled).not.toHaveBeenCalled();
+  expect(voiced).not.toHaveBeenCalled();
 });

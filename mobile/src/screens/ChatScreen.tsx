@@ -1,12 +1,5 @@
 import {faComments} from '@fortawesome/free-regular-svg-icons';
-import {
-  faArrowDown,
-  faChevronDown,
-  faInbox,
-  faPlus,
-  faVolumeHigh,
-  faVolumeXmark,
-} from '@fortawesome/free-solid-svg-icons';
+import {faArrowDown, faChevronDown, faInbox, faPlus} from '@fortawesome/free-solid-svg-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -1144,7 +1137,6 @@ export function ChatScreen({route, navigation}: Props) {
           </Pressable>
           <View style={styles.topRight}>
             <InboxBell onPress={() => navigation.navigate('Inbox')} />
-            <AutoSpeakToggle />
             {!empty && (
               <IconButton icon={faPlus} label={tr('session_new')} onPress={startNewChat} size={18} />
             )}
@@ -1539,24 +1531,6 @@ function InboxBell({onPress}: {onPress: () => void}) {
         </View>
       )}
     </IconButton>
-  );
-}
-
-/** Turns reading each new reply aloud on and off; lit while on. */
-function AutoSpeakToggle() {
-  const t = useTheme();
-  const on = useSpeechStore(s => s.autoSpeak);
-  return (
-    <IconButton
-      icon={on ? faVolumeHigh : faVolumeXmark}
-      label={tr('chat_auto_speak')}
-      color={on ? t.accent : t.t2}
-      size={16}
-      onPress={() => {
-        useSpeechStore.getState().setAutoSpeak(!on);
-        showToast(tr(on ? 'chat_auto_speak_off' : 'chat_auto_speak_on'));
-      }}
-    />
   );
 }
 

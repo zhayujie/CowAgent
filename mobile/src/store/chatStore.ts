@@ -157,15 +157,15 @@ export function onTurnEnd(fn: (sessionId: string, outcome: TurnOutcome) => void)
   return () => turnEnded.delete(fn);
 }
 
-const replySettled = new Set<(sessionId: string, messageId: string, audioUrl?: string) => void>();
+const replyVoiced = new Set<(sessionId: string, messageId: string, audioUrl: string) => void>();
 
 /**
- * Told once a reply's stream is over after a whole answer, with the speech the
- * server made for it when its auto voice reply is on.
+ * Told once a reply's stream is over after a whole answer the server's voice
+ * reply mode made speech for.
  */
-export function onReplySettled(fn: (sessionId: string, messageId: string, audioUrl?: string) => void): () => void {
-  replySettled.add(fn);
-  return () => replySettled.delete(fn);
+export function onReplyVoiced(fn: (sessionId: string, messageId: string, audioUrl: string) => void): () => void {
+  replyVoiced.add(fn);
+  return () => replyVoiced.delete(fn);
 }
 
 /** What retry and edit could do with a message, for the caller's toast. */
@@ -913,9 +913,10 @@ export const useChatStore = create<ChatState>((set, get) => {
           // After `done` only the audio tail was left; the next message may
           // already be streaming, which a history reload would wipe.
           if (ctl.settled) {
-            if (answered && end.kind === 'complete' && !ctl.stopped) {
+            if (answered && audioUrl && end.kind === 'complete' && !ctl.stopped) {
               const messageId = answered;
-              replySettled.forEach(fn => fn(turn.sessionId, messageId, audioUrl));
+              const url = audioUrl;
+              replyVoiced.forEach(fn => fn(turn.sessionId, messageId, url));
             }
             return;
           }
