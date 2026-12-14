@@ -20,9 +20,9 @@ import {tr, trf} from '../i18n';
 import {
   BUILTIN_VIEWS,
   isLocalOnlyHidden,
-  isPinnedAnchor,
   isPinnedMenuItem,
   menuItemIcon,
+  pinnedAnchorId,
   pinnedGroupId,
   pinnedGroupLabel,
 } from '../navigation/menuViews';
@@ -155,6 +155,7 @@ export function MenuEditorScreen({navigation}: Props) {
         {doc.groups.map(g => {
           const items = g.items.filter(i => editable(i) && !(local && isLocalOnlyHidden(i)));
           const pinnedHere = g.id === pinnedHome;
+          const anchorId = pinnedHere ? pinnedAnchorId(items) : null;
           // Holds only pages this app doesn't list, such as Logs.
           if (!items.length && !pinnedHere && groupKeepsPages(g)) {
             return null;
@@ -174,11 +175,11 @@ export function MenuEditorScreen({navigation}: Props) {
                 }>
                 {menuGroupLabel(g)}
               </GroupLabel>
-              {pinnedHere && !items.some(isPinnedAnchor) && artifactsRow(false)}
+              {pinnedHere && anchorId === null && artifactsRow(false)}
               {items.map(item => (
                 <React.Fragment key={item.id}>
                   {itemRow(item)}
-                  {pinnedHere && isPinnedAnchor(item) && artifactsRow(false)}
+                  {pinnedHere && item.id === anchorId && artifactsRow(false)}
                 </React.Fragment>
               ))}
               <SettingRow

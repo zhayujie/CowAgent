@@ -47,6 +47,16 @@ describe('menuSections', () => {
     expect(entries[1]).toMatchObject({kind: 'route', route: 'Artifacts'});
   });
 
+  it('lists Artifacts after Tasks when Tasks shares the chat page group', () => {
+    const [group] = doc.groups;
+    const withTasks: MenuDoc = {
+      groups: [{...group, items: [...group.items, {id: 'tasks', type: 'builtin', view: 'tasks', title: '', icon: ''}]}],
+    };
+    const keys = menuSections(withTasks)[0].entries.map(e => e.key);
+    expect(keys.slice(0, 1)).toEqual(['chat']);
+    expect(keys.slice(-2)).toEqual(['tasks', 'artifacts']);
+  });
+
   it("leaves Artifacts out when this device's switch is off", () => {
     expect(menuSections(doc, false, false).flatMap(s => s.entries.map(e => e.key))).not.toContain('artifacts');
   });
