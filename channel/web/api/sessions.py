@@ -383,8 +383,13 @@ def _list_sessions_across_agents(page: int, page_size: int, space: str = "") -> 
     # up as "selected". Keep the copy holding the bulk of the conversation —
     # that's the one the user recognises — and let the newest break a tie.
     by_id: Dict[str, dict] = {}
+    # Every copy of an id, so the client can still reach the turns that live in
+    # another Agent's store: the sidebar shows one row (the copy picked below,
+    # which is the one the user recognises) plus a toggle that lists the rest.
+    copies: Dict[str, List[dict]] = {}
     for session in merged:
         sid = session.get("session_id")
+        copies.setdefault(sid, []).append(session)
         kept = by_id.get(sid)
         if kept is None or (
             (int(session.get("msg_count") or 0), _as_epoch(session.get("last_active")))
@@ -393,6 +398,39 @@ def _list_sessions_across_agents(page: int, page_size: int, space: str = "") -> 
             by_id[sid] = session
     total -= len(merged) - len(by_id)
     merged = list(by_id.values())
+
+    # A split conversation gets a `segments` array describing each copy, largest
+    # first. Only ids that actually span several Agents carry it, so the common
+    # single-copy row is byte-for-byte what it was before. `total` is untouched:
+    # a conversation that lives in two stores is still one conversation.
+    for sid, group in copies.items():
+        if len(group) < 2:
+            continue
+        main = by_id.get(sid)
+        if main is None:
+            continue
+        group = sorted(
+            group,
+            key=lambda s: (
+                -int(s.get("msg_count") or 0),
+                -_as_epoch(s.get("last_active")),
+            ),
+        )
+        main["segments"] = [
+            {
+                "session_id": s.get("session_id"),
+                "title": s.get("title") or "",
+                "msg_count": int(s.get("msg_count") or 0),
+                "last_active": s.get("last_active"),
+                # Same shape as every other badge in the list: id/name/avatar.
+                "agent": {
+                    "id": (s.get("agent") or {}).get("id", ""),
+                    "name": (s.get("agent") or {}).get("name", ""),
+                    "avatar": (s.get("agent") or {}).get("avatar", ""),
+                },
+            }
+            for s in group
+        ]
 
     # Same ordering the per-Agent query applies, so a merged page looks exactly
     # like a single Agent's page does.

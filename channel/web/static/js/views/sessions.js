@@ -217,6 +217,51 @@ function _saveCollapsed(set) {
 }
 let _collapsedProjects = _loadCollapsed();
 
+// Session ids whose split history (the same id living in more than one Agent's
+// store) is expanded into per-Agent sub-rows. Deliberately not persisted: it is
+// a momentary look, and a stale id would expand a row the user never opened.
+// Kept module-level because the list is re-rendered wholesale on every change.
+const _expandedSegments = new Set();
+
+function _toggleSessionSegments(sid) {
+    if (_expandedSegments.has(sid)) _expandedSegments.delete(sid);
+    else _expandedSegments.add(sid);
+    _renderSessionList();
+}
+
+// The sub-rows for a split conversation: one per Agent holding part of it.
+// Clicking one opens that Agent's share of the turns instead of the largest.
+function _sessionSegmentEls(s, indent) {
+    if (!s.segments || s.segments.length < 2) return [];
+    if (!_expandedSegments.has(s.session_id)) return [];
+    return s.segments.map(seg => {
+        const agent = seg.agent || {};
+        const label = agent.name || agent.id || '';
+        const title = seg.title || t('untitled_session');
+        const isActive = seg.session_id === sessionId
+            && (!agent.id || agent.id === activeAgentId);
+        const row = document.createElement('div');
+        row.className = 'session-item session-segment' + (isActive ? ' active' : '')
+            + (indent ? ' session-item-indent' : '');
+        row.dataset.sessionId = seg.session_id;
+        if (agent.id) row.dataset.agentId = agent.id;
+        // Read out as "执行者 · Testing · 73" — who holds this share, what it is
+        // called, and how many messages it holds.
+        row.innerHTML = `
+            <i class="fas fa-code-branch session-icon"></i>
+            <span class="session-segment-agent" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+            <span class="session-title session-segment-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+            <span class="session-segment-count">${Number(seg.msg_count) || 0}</span>
+        `;
+        row.addEventListener('click', () => {
+            // Empty id means the default Agent, and "default" is the reserved
+            // alias for it, so both spellings address the same store.
+            switchSession(seg.session_id, agent.id || 'default');
+        });
+        return row;
+    });
+}
+
 function loadSessionList(onDone) {
     const container = document.getElementById('session-list');
     if (!container) return;
@@ -362,7 +407,12 @@ function _renderSessionList() {
         container.appendChild(header);
 
         if (!collapsed) {
-            group.items.forEach(s => container.appendChild(_sessionItemEl(s, indentItems)));
+            group.items.forEach(s => {
+                container.appendChild(_sessionItemEl(s, indentItems));
+                // A split conversation's sub-rows sit right under their row and
+                // re-render with the list, so every redraw keeps the expansion.
+                _sessionSegmentEls(s, indentItems).forEach(el => container.appendChild(el));
+            });
         }
     });
     refreshSessionStatus();
@@ -489,10 +539,22 @@ function _sessionItemEl(s, indent) {
             + (overflow > 0 ? `<span class="session-face-more">+${overflow}</span>` : '')
             + `</span>`
         : `<i class="fas ${s.pinned ? 'fa-thumbtack' : 'fa-message'} session-icon"></i>`;
+    // A conversation split across two Agents' stores cannot be shown as two
+    // rows (both would light up as "selected" — see the backend's dedupe), so
+    // the row carries a count instead: click it to reveal one sub-row per copy.
+    const split = s.segments && s.segments.length > 1 ? s.segments : null;
+    const expanded = split ? _expandedSegments.has(s.session_id) : false;
+    const segmentBadge = split
+        ? `<button class="session-seg-toggle${expanded ? ' open' : ''}"
+                   title="${escapeHtml(t('session_segments_hint'))}">
+               <i class="fas fa-layer-group"></i>${split.length}
+           </button>`
+        : '';
     item.innerHTML = `
         ${face}
         <span class="session-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
         <span class="session-status"></span>
+        ${segmentBadge}
         <button class="session-pin" onclick="event.stopPropagation(); toggleSessionPin('${sid}', '${owner}')"
                 title="${escapeHtml(t(s.pinned ? 'unpin_session' : 'pin_session'))}">
             <i class="fas fa-thumbtack"></i>
@@ -504,6 +566,15 @@ function _sessionItemEl(s, indent) {
             <i class="fas fa-trash-can"></i>
         </button>
     `;
+    // The toggle lives inside the row, so it must not bubble into the row's own
+    // click (which opens the largest copy).
+    const toggleEl = item.querySelector('.session-seg-toggle');
+    if (toggleEl) {
+        toggleEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            _toggleSessionSegments(s.session_id);
+        });
+    }
     item.addEventListener('click', () => switchSession(s.session_id, ownerId || undefined));
     applySessionStatus(item);
     return item;
@@ -675,11 +746,16 @@ function _reattachStream(sid) {
 }
 
 function switchSession(newSessionId, agentId) {
-    if (agentId && agentId !== activeAgentId) {
+    const agentChanged = !!agentId && agentId !== activeAgentId;
+    if (agentChanged) {
         activeAgentId = agentId;
         localStorage.setItem('cow_active_agent', activeAgentId);
     }
-    if (newSessionId === sessionId) {
+    // The same session id can exist in two Agents' stores (a conversation that
+    // changed hands mid-way). Re-opening it on the other Agent's share is a
+    // real switch, so it must not take the "already here" shortcut below —
+    // that would change the Agent but leave the previous share on screen.
+    if (newSessionId === sessionId && !agentChanged) {
         if (currentView !== 'chat') navigateTo('chat');
         // An Agent switch can land on the same session id of another Agent.
         swapComposerDraft();

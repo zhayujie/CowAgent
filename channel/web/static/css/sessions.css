@@ -482,6 +482,60 @@
    in a centered 16px box, so it needs a touch less left padding than the raw
    folder-icon offset (24px) to visually align. */
 .session-item-indent { padding-left: 21px; }
+
+/* A conversation whose turns are split across several Agents' stores carries a
+   small count button beside its title. The row itself still opens the largest
+   copy; the button reveals one sub-row per copy underneath. */
+.session-seg-toggle {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 18px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 9px;
+    background: rgba(148, 163, 184, 0.18);
+    color: #6b7280;
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.dark .session-seg-toggle { background: rgba(255, 255, 255, 0.08); color: #a3a3a3; }
+.session-seg-toggle:hover,
+.session-seg-toggle.open {
+    background: rgb(var(--cw-primary-400) / 0.16);
+    color: rgb(var(--cw-primary-500));
+}
+.dark .session-seg-toggle:hover,
+.dark .session-seg-toggle.open { color: rgb(var(--cw-accent-ink)); }
+.session-seg-toggle i { font-size: 9px; }
+
+/* Sub-row for one Agent's share of a split conversation. Indented one step
+   further than a normal row and set a touch quieter, so it reads as a child of
+   the row above rather than a peer. Height and padding stay inline so the list
+   keeps its rhythm. */
+.session-item.session-segment { padding-left: 31px; font-size: 12px; }
+.session-segment .session-icon { font-size: 9px; }
+.session-segment-agent {
+    flex-shrink: 0;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: #9ca3af;
+}
+.dark .session-segment-agent { color: #737373; }
+.session-segment .session-title { font-size: 12px; }
+.session-segment-count {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: #9ca3af;
+    font-variant-numeric: tabular-nums;
+}
+.dark .session-segment-count { color: #737373; }
 .session-delete {
     flex-shrink: 0;
     width: 22px;
