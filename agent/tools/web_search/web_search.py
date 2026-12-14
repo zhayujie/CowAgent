@@ -195,7 +195,7 @@ class WebSearch(BaseTool):
                     "Time range filter. Options: "
                     "'noLimit' (default), 'oneDay', 'oneWeek', 'oneMonth', 'oneYear', "
                     "or date range like '2025-01-01..2025-02-01'. "
-                    "Honored by bocha/zhipu/qianfan/linkai/deepseek/keenable/tinyfish; ignored by anysearch. "
+                    "Honored by bocha/zhipu/qianfan/linkai/deepseek/keenable; ignored by anysearch. "
                     "DeepSeek has no native freshness parameter, so it is translated into the "
                     "documented after:/before: query operators."
                 )
