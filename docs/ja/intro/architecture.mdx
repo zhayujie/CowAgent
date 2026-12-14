@@ -48,7 +48,7 @@ Agent のシステムワークスペースはデフォルトで `~/cow` にあ�
 ├── MEMORY.md          # コアメモリ
 ├── memory/            # 長期記憶ストレージ
 │   └── YYYY-MM-DD.md  # デイリーメモリ
-├── knowledge/         # パーソナルナレッジベース
+├── knowledge/         # ローカルナレッジベース
 │   ├── index.md       # ナレッジインデックス
 │   └── <category>/    # トピック別ページ
 ├── skills/            # カスタム Skill
@@ -134,7 +134,7 @@ Agent のシステムワークスペースはデフォルトで `~/cow` にあ�
 | `agent_max_context_turns` | 最大コンテキストターン数 | `30` |
 | `agent_max_steps` | タスクあたりの最大判断ステップ数 | `100` |
 | `agent_permission_mode` | 新規セッションが引き継ぐグローバルのデフォルト権限：`read-only` / `workspace-write` / `full-access` | 新規インストールは `workspace-write`、未設定時は `full-access` |
-| `knowledge` | パーソナルナレッジベースの有効化 | `true` |
+| `knowledge` | ローカルナレッジベースの有効化 | `true` |
 | `self_evolution_enabled` | 自己進化の有効化（新規インストールではデフォルト有効） | `false` |
 | `cow_lang` | UI・コマンド文言・システムプロンプトなどの言語。`auto` で自動検出、`zh` / `en` も指定可 | `auto` |
 | `timezone` | 日次メモリ・プロンプト日付・`time` ツール・夜間フラッシュ・スケジュール既定値に使う IANA タイムゾーン（例：`Asia/Tokyo`、`America/Los_Angeles`）。空文字はサーバーのローカル時刻を使用し、Docker 環境では `TZ` の設定も利用可能 | `""` |

@@ -1,0 +1,50 @@
+---
+title: Device Sync
+description: "Sync data assets such as memory, knowledge, skills and agent settings across CowAgent devices, through one main device or a private Git repository."
+---
+
+Device sync lets several CowAgent installs (computers, servers, phones and so on) share the same memory, knowledge, skills and agent settings. What is synced matches what [Version History](/memory/history) records; conversations, tasks, model settings and credentials are not synced.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/sync-devices.png" alt="Data sync" width="800" />
+</Frame>
+
+## Sync methods
+
+Turn on the switch on the **Data sync** card under **Config → Devices**, then pick a method:
+
+| Method | Description | Best for |
+| --- | --- | --- |
+| Main device | One CowAgent acts as the main device and the others sync with it | You have a computer or server that is always on |
+| Git repository | A private Git repository sits in the middle, and each device syncs with it | You have no always-on device |
+
+### Main device
+
+1. Pick the main device: this device, a connected remote device, or **Join another device with a pairing code**.
+2. Add the other devices: on the main device, click **Add device** and pick a connected device; or, on the device joining, enter the main device's address and a pairing code. Get the pairing code on the main device under **Devices connected to me › Let a device connect**.
+
+A device that joins only gets sync access and cannot open the main device's console. A phone cannot be the main device, but it can join one.
+
+### Git repository
+
+Enter the HTTPS address of a private repository and an access token with read and write access. The token is stored only on this device. Other devices join by entering the same repository.
+
+## Syncing and conflicts
+
+Once on, devices sync automatically: about every minute with a main device and about every two minutes with a Git repository. You can also click **Sync now**. The activity on the right of the card lists the files each device recently sent and received.
+
+When two devices change the same file:
+
+- **Memory files** (`MEMORY.md` and the daily memory under `memory/`): both sides' content is kept.
+- **Knowledge base index** (`knowledge/index.md`): rebuilt automatically after the merge.
+- **Other files**: the later change is kept for now and a conflict notice appears in the inbox, where you can compare the two and choose which version to keep.
+
+Every sync merge is recorded in the change history and can be undone at any time.
+
+## Stopping sync
+
+Turn off the **Data sync** switch to stop. Each device keeps its data and change history. Once the main device stops, the other devices can no longer sync.
+
+<Note>
+A device can be in only one sync group at a time: a main device cannot join another device, and a device that has joined another cannot become a main device.
+</Note>

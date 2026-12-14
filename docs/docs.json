@@ -91,6 +91,36 @@
       "source": "/ja/extensions/chat-api",
       "destination": "/ja/channels/chat-api",
       "permanent": true
+    },
+    {
+      "source": "/knowledge",
+      "destination": "/memory/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/knowledge/index",
+      "destination": "/memory/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/zh/knowledge",
+      "destination": "/zh/memory/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/zh/knowledge/index",
+      "destination": "/zh/memory/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/ja/knowledge",
+      "destination": "/ja/memory/knowledge",
+      "permanent": true
+    },
+    {
+      "source": "/ja/knowledge/index",
+      "destination": "/ja/memory/knowledge",
+      "permanent": true
     }
   ],
   "navigation": {
@@ -255,19 +285,26 @@
                 "pages": [
                   "memory/index",
                   "memory/context",
-                  "memory/deep-dream",
-                  "memory/self-evolution"
+                  "memory/deep-dream"
                 ]
-              }
-            ]
-          },
-          {
-            "tab": "Knowledge",
-            "groups": [
+              },
               {
                 "group": "Knowledge Base",
                 "pages": [
-                  "knowledge/index"
+                  "memory/knowledge"
+                ]
+              },
+              {
+                "group": "Self-Evolution",
+                "pages": [
+                  "memory/self-evolution"
+                ]
+              },
+              {
+                "group": "Versions & Sync",
+                "pages": [
+                  "memory/history",
+                  "memory/sync"
                 ]
               }
             ]
@@ -366,6 +403,7 @@
                 "group": "Release Notes",
                 "pages": [
                   "releases/overview",
+                  "releases/v2.3.1",
                   "releases/v2.3.0",
                   "releases/v2.2.2",
                   "releases/v2.2.1",
@@ -555,19 +593,26 @@
                 "pages": [
                   "zh/memory/index",
                   "zh/memory/context",
-                  "zh/memory/deep-dream",
-                  "zh/memory/self-evolution"
+                  "zh/memory/deep-dream"
                 ]
-              }
-            ]
-          },
-          {
-            "tab": "知识",
-            "groups": [
+              },
               {
                 "group": "知识库",
                 "pages": [
-                  "zh/knowledge/index"
+                  "zh/memory/knowledge"
+                ]
+              },
+              {
+                "group": "自主进化",
+                "pages": [
+                  "zh/memory/self-evolution"
+                ]
+              },
+              {
+                "group": "版本与同步",
+                "pages": [
+                  "zh/memory/history",
+                  "zh/memory/sync"
                 ]
               }
             ]
@@ -805,6 +850,7 @@
                   "ja/tools/env-config",
                   "ja/tools/web-fetch",
                   "ja/tools/scheduler",
+                  "ja/tools/task",
                   "ja/tools/delegate",
                   "ja/tools/subagent"
                 ]
@@ -855,19 +901,26 @@
                 "pages": [
                   "ja/memory/index",
                   "ja/memory/context",
-                  "ja/memory/deep-dream",
-                  "ja/memory/self-evolution"
+                  "ja/memory/deep-dream"
                 ]
-              }
-            ]
-          },
-          {
-            "tab": "ナレッジ",
-            "groups": [
+              },
               {
                 "group": "ナレッジベース",
                 "pages": [
-                  "ja/knowledge/index"
+                  "ja/memory/knowledge"
+                ]
+              },
+              {
+                "group": "自律進化",
+                "pages": [
+                  "ja/memory/self-evolution"
+                ]
+              },
+              {
+                "group": "バージョンと同期",
+                "pages": [
+                  "ja/memory/history",
+                  "ja/memory/sync"
                 ]
               }
             ]
@@ -965,6 +1018,7 @@
                 "group": "リリースノート",
                 "pages": [
                   "ja/releases/overview",
+                  "ja/releases/v2.3.1",
                   "ja/releases/v2.3.0",
                   "ja/releases/v2.2.2",
                   "ja/releases/v2.2.1",

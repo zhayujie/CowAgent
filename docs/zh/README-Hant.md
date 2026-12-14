@@ -50,7 +50,7 @@ CowAgent 輕量、易部署、可擴充，自由接入主流大模型，覆蓋�
 | [任務規劃](https://docs.cowagent.ai/zh/intro/architecture) | 理解複雜任務並自主分解執行，迴圈呼叫工具直到完成目標 |
 | [多智能體](https://docs.cowagent.ai/zh/multi-agent/team) | 創建多個 Agent 組成團隊，各自擁有獨立的職責、模型、技能與知識，在同一會話中分工協作 |
 | [長期記憶](https://docs.cowagent.ai/zh/memory) | 三層記憶架構（上下文 → 天級 → 核心），夢境蒸餾自動整理，支援關鍵詞與向量混合檢索 |
-| [知識庫](https://docs.cowagent.ai/zh/knowledge) | 自動整理結構化知識為 Markdown Wiki，構建持續增長的知識圖譜，視覺化瀏覽 |
+| [知識庫](https://docs.cowagent.ai/zh/memory/knowledge) | 自動整理結構化知識為 Markdown Wiki，構建持續增長的知識圖譜，視覺化瀏覽 |
 | [自主進化](https://docs.cowagent.ai/zh/memory/self-evolution) | 自動覆盤對話，最佳化技能、處理未完成事項、沉澱記憶與知識，在使用中持續成長 |
 | [技能](https://docs.cowagent.ai/zh/skills) | 從 [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub 等一鍵安裝；也可透過對話創造自定義技能 |
 | [工具](https://docs.cowagent.ai/zh/tools) | 內建檔案讀寫、終端、瀏覽器、定時任務、記憶檢索、聯網搜尋等 10+ 工具，支援 MCP 協議 |
@@ -195,7 +195,7 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 
 **長期記憶**採用三層架構：對話上下文（短期）→ 天級記憶（中期）→ MEMORY.md（長期）。每日自動執行**夢境蒸餾（Deep Dream）**，將分散記憶整合為精煉的長期記憶並生成敘事日記。詳見 [長期記憶](https://docs.cowagent.ai/zh/memory) · [夢境蒸餾](https://docs.cowagent.ai/zh/memory/deep-dream)。
 
-**個人知識庫** 與按時間記錄的記憶不同，以**主題為維度**組織結構化知識。Agent 在對話中自動整理有價值資訊，維護交叉引用與索引，Web 控制台可視覺化瀏覽知識圖譜。詳見 [個人知識庫](https://docs.cowagent.ai/zh/knowledge)。
+**本地知識庫** 與按時間記錄的記憶不同，以**主題為維度**組織結構化知識。Agent 在對話中自動整理有價值資訊，維護交叉引用與索引，Web 控制台可視覺化瀏覽知識圖譜。詳見 [本地知識庫](https://docs.cowagent.ai/zh/memory/knowledge)。
 
 <table>
   <tr>
@@ -204,8 +204,8 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
       <p align="center"><em>長期記憶 · 三層記憶 + 夢境蒸餾</em></p>
     </td>
     <td width="50%">
-      <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/zh/web-console-knowledge.png" alt="個人知識庫" />
-      <p align="center"><em>個人知識庫 · 自動整理的 Markdown Wiki</em></p>
+      <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/zh/web-console-knowledge.png" alt="本地知識庫" />
+      <p align="center"><em>本地知識庫 · 自動整理的 Markdown Wiki</em></p>
     </td>
   </tr>
 </table>

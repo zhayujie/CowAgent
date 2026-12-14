@@ -1,49 +1,59 @@
 ---
 title: v2.3.1 (准备中)
-description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制与跨设备同步、接入外部 Agent（Claude Code / Codex / Gemini CLI / OpenCode）、通道访问权限与集成页面、安卓 App 控制与健康数据、插件系统，工具、模型与安全性完善
+description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制与跨设备同步、外部 Agent 接入等能力，并完善工具、模型与安全性
 ---
 
 🌐 [English](https://docs.cowagent.ai/releases/v2.3.1) | [中文](https://docs.cowagent.ai/zh/releases/v2.3.1)
 
 ## 📋 后台任务与审批
 
-Agent 可以把工作放到后台执行：交代目标后它独立完成，你可以继续聊别的或关掉页面，做完或需要你拍板时再通知你。
+任务可交由 Agent 在后台独立执行，不阻塞当前会话，执行完成或需要审批时推送通知。
 
 <Frame>
   <img src="https://cdn.link-ai.tech/doc/task-board-v2-zh.png" alt="任务看板" width="800" />
 </Frame>
 
 - **后台执行**：可在看板、对话中或由定时任务创建，重启后继续执行；一个任务可按条目拆成多个子任务，不会重复创建。
-- **审批点**：用一句话写下「到哪一步先问我」，Agent 做到那里会停下并给出选项，确认后继续。
-- **看板与收件箱**：任务按状态分栏展示进度，待审批事项和新结果集中在收件箱处理，也可推送到飞书、微信等会话中直接回复。
-- **周视图**：定时任务按周展示安排，错过的执行可一键补跑。
-- **多端支持**：Web 控制台、桌面客户端和移动端均已支持（Thanks @zkjqd #4205, #4225, #4309、@ZedingZhang #4204, #4287）。
 
-<Frame>
-  <img src="https://cdn.link-ai.tech/doc/task-inbox-v2-zh.png" alt="收件箱与审批" width="800" />
-</Frame>
+- **定时任务周视图**：定时任务按周展示安排，错过的执行可一键补跑。
 
 <Frame>
   <img src="https://cdn.link-ai.tech/doc/task-calendar-zh.png" alt="定时任务周视图" width="800" />
 </Frame>
 
+- **审批点**：用一句话写明哪个环节需要审批，Agent 执行到该环节时暂停并给出选项，确认后继续。
+- **看板与收件箱**：任务按状态分栏展示进度，待审批事项和新结果集中在收件箱处理，也可推送到飞书、微信等会话中直接回复。
+
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/task-inbox-v2-zh.png" alt="收件箱与审批" width="800" />
+</Frame>
+
+- **多端支持**：Web 控制台、桌面客户端和移动端均已支持（Thanks @zkjqd #4205, #4225, #4309、@ZedingZhang #4204, #4287）。
+
+
 相关文档：[后台任务与审批](https://docs.cowagent.ai/zh/tools/task)
 
 ## 🔄 数据版本控制与跨设备同步
 
-人设、记忆、知识库和技能的每次修改都会被记录，并可在多台设备之间同步。
-
-<Frame>
-  <img src="https://cdn.link-ai.tech/doc/sync-history-zh.png" alt="数据版本控制" width="800" />
-</Frame>
+记忆、知识、技能、Agent 设定等数据资产，每次修改都会记录版本，支持查看差异、撤回与恢复，并可在多台设备之间同步。
 
 - **版本历史**：每次修改都可查看差异、撤销或恢复文件。
-- **跨设备同步**：连接另一台 CowAgent 或私有 Git 仓库即可同步，两端的修改自动合并，冲突时由你选择保留哪个版本。
-- **多端支持**：Web 控制台、桌面客户端和移动端均可使用（Thanks @zkjqd #4297、@ZedingZhang #4311）。
 
 <Frame>
-  <img src="https://cdn.link-ai.tech/doc/sync-devices-zh.png" alt="跨设备同步" width="600" />
+  <img src="https://cdn.link-ai.tech/doc/sync-history-v3-zh.png" alt="数据版本控制" width="800" />
 </Frame>
+
+- **跨设备同步**：连接另一台运行了 CowAgent 的设备或私有 Git 仓库即可同步，两端的修改自动合并，冲突时由你选择保留哪个版本。
+
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/sync-devices-v3-zh.png" alt="跨设备同步" width="600" />
+</Frame>
+
+- **多端支持**：Web 控制台、桌面客户端和移动端均可使用，大文件的版本记录不再拖慢手机（Thanks @zkjqd #4297, #4361、@ZedingZhang #4311）。
+
+相关文档：[版本管理](https://docs.cowagent.ai/zh/memory/history)、[设备同步](https://docs.cowagent.ai/zh/memory/sync)
 
 ## 🤝 外部 Agent
 
@@ -53,13 +63,13 @@ Agent 可以把工作放到后台执行：交代目标后它独立完成，你�
   <img src="https://cdn.link-ai.tech/doc/external-agent-chat-zh.png" alt="外部 Agent" width="800" />
 </Frame>
 
-- **快速创建**：新建 Agent 时选择引擎即可，控制台可检测环境并一键安装，也可直接使用 CowAgent 已配置的模型。
+- **快速创建**：新建 Agent 时可选择外部 Agent 引擎，控制台可检测环境并一键安装，可以直接复用 CowAgent 已配置的模型。
 - **团队协作**：可直接对话、被 @ 或接受委派，执行过程实时显示在对话中；与其他成员共用记忆、知识库和人设。
 - **权限控制**：操作请求由会话权限模式统一审批，也可随时切换回 CowAgent 引擎。
 
 相关文档：[外部 Agent](https://docs.cowagent.ai/zh/multi-agent/external)
 
-## 🔌 集成与访问权限
+## 🔌 通道访客管理
 
 原「通道」菜单升级为「集成」，聊天应用、访客页面和对话 API 统一管理。
 
@@ -69,28 +79,36 @@ Agent 可以把工作放到后台执行：交代目标后它独立完成，你�
 
 - **访问权限**：每个通道可设为所有人可用、仅管理员可用或受限访客，受限访客无法访问你的记忆和文件；管理员通过 `/claim` 口令认领或从联系人中选择。
 - **用户列表**：各通道和访客页面的联系人集中展示，支持备注名和头像。
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/integrations-users-v3-zh.png" alt="用户列表" width="800" />
+</Frame>
+
 - **访客页面**：每位访客拥有独立的文件夹和记忆，并发数和访问频率可配置（Thanks @nurlanmnn #4118, #4123）。
 - **多端支持**：桌面客户端和移动端同步支持（Thanks @zkjqd #4290）。
 
 相关文档：[集成概览](https://docs.cowagent.ai/zh/channels/index)
 
-## 📱 手机能力
+## 📱 安卓 App 控制
 
-在手机上运行时，Agent 可以操作手机上的其他应用，并读取健康数据。
+在 Android 手机上运行时，Agent 可以打开其他应用，读取屏幕内容并点击、输入、滑动，逐步完成任务。
 
 <Frame>
-  <img src="https://cdn.link-ai.tech/doc/phone-app-control-zh.jpg" alt="安卓 App 控制" width="300" />
+  <img src="https://cdn.link-ai.tech/doc/phone-app-control-zh.jpg" alt="安卓 App 控制" width="250" />
 </Frame>
 
-- **App 控制（Android）**：Agent 可以打开其他应用，读取屏幕并点击、输入、滑动，一步步完成任务。需在系统无障碍设置中开启，每次操作前征得你同意，屏幕顶部全程显示每一步，可随时接管。
-- **安全边界**：不读取也不填写密码；遇到支付、购买、发送消息、删除和修改账号等操作时停在最后一步，由你确认完成。
-- **健康数据**：读取步数、睡眠、心率、血氧和运动记录，支持 Android Health Connect 与 iOS HealthKit，只读不写。
+- **授权与可见**：需在系统无障碍设置中开启；操作每个应用前征得同意，可按应用设为始终允许；屏幕顶部显示每一步操作，可随时接管。
+- **安全边界**：不读取也不填写密码；涉及支付、购买、发送消息、删除和修改账号等操作时停在最后一步，由你确认完成。
+
+相关文档：[移动端](https://docs.cowagent.ai/zh/guide/mobile)
 
 ## 💬 对话与客户端
 
 - **消息排队**：回复进行中发送的消息自动排队，当前回复结束后依次发出，可随时编辑或删除（Thanks @zkjqd #4293）。
 - **引用追问**：选中回复中的文字即可引用追问（Thanks @PaperMisty #4271）；清空上下文前增加确认（Thanks @Shinemind-ops #4306）。
-- **移动端**：支持删除 Agent、更换头像，回复进行中可用 `/steer` 调整方向，折叠屏展开或折叠后布局跟随窗口（Thanks @zkjqd #4181、@ZedingZhang #4199、@fly0sheep-1734 #4194、@a1094174619 #4328）。
+- **新手引导**：首次使用时引导完成模型配置，并可设定助手的名称、称呼和风格，随时可跳过；Web 控制台、桌面客户端和移动端均已支持。
+- **Markdown 分栏编辑**：Markdown 文件可全屏编辑，左侧源码、右侧实时预览，分栏宽度可拖动调整。
+- **移动端**：回复可朗读，开启语音回复后自动播放；新增技能市场；可读取健康数据（步数、睡眠、心率等，支持 Android Health Connect 与 iOS HealthKit，只读不写），支持删除 Agent、更换头像，回复进行中可用 `/steer` 调整方向，折叠屏展开或折叠后布局跟随窗口，语音设置可自动选择厂商（Thanks @zkjqd #4181, #4316, #4362、@ZedingZhang #4199、@fly0sheep-1734 #4194、@a1094174619 #4328）。
 - **其他**：回复被输出长度截断时给出提示，会话列表可拖动调整宽度，运行中追加的消息不再丢失，桌面端文件预览自动刷新（Thanks @Podwarden #4176、@Shinemind-ops #4324、@JennyMa11 #4189、@shaojunying #4094, #4096、@zkjqd #4085、@code-code567 #4281, #4282）。
 
 ## 🧩 Agent 与工具
@@ -100,14 +118,14 @@ Agent 可以把工作放到后台执行：交代目标后它独立完成，你�
 - **记忆**：检索排序更准确，`memory_search` 支持按日期范围检索；新增 Gemini 向量模型预设，向量接口限流时自动退避重试，重建索引失败时保留原有索引（Thanks @kowkowhuang #4077, #4327、@c020627 #4226、@pcbeingused33 #4082, #4288, #4315、@quant-1729 #4356、@ZedingZhang #4203, #4234、@eric7h #4078, #4102, #4120）。
 - **知识库**：大型知识库按需加载，并发写入不再覆盖文档，构建图谱和索引时跳过符号链接与隐藏文件（Thanks @CrescentRuby #4037, #4076、@ZedingZhang #4207, #4209、@chuenchen309 #4101、@eric7h #4119、@xqnode #4354）。
 - **联网搜索**：新增 SerpApi、TinyFish 搜索与网页读取（Thanks @adarshdigievo #4069、@nurlanmnn #4239、@KeithZhai #4357）。
-- **定时任务**：可指定执行的 Agent 和模型，每次执行从干净的上下文开始；Telegram、钉钉、微信客服、企业微信机器人定时消息未送达时不再记为成功，钉钉、QQ 定时任务可发送图片和文件，移动端编辑任务不再改变收件人和时区（Thanks @kowkowhuang #3001、@JennyMa11 #4190、@ZedingZhang #4211, #4224, #4338, #4341, #4343, #4345、@nanami7777777 #4340、@pcbeingused33 #4347, #4349, #4358、@Manoj7ar #4325、@quant-1729 #4303、@SanderYaz #4321、@c020627 #4088, #4148, #4152, #4157）。
+- **定时任务**：可指定执行的 Agent 和模型，每次执行从干净的上下文开始；Agent 可主动安排后续跟进，对话中以卡片展示定时任务，可直接暂停或编辑；Telegram、钉钉、微信客服、企业微信机器人定时消息未送达时不再记为成功，钉钉、QQ 定时任务可发送图片和文件，移动端编辑任务不再改变收件人和时区（Thanks @kowkowhuang #3001、@JennyMa11 #4190、@ZedingZhang #4211, #4224, #4338, #4341, #4343, #4345、@nanami7777777 #4340、@pcbeingused33 #4347, #4349, #4358、@Manoj7ar #4325、@quant-1729 #4303、@SanderYaz #4321、@c020627 #4088, #4148, #4152, #4157）。
 
 ## 🤖 模型能力
 
 - **新模型**：新增 `MiniMax-M4`，支持对话与图像理解（Thanks @octo-patch #4213）。
 - **OpenAI 语音**：语音合成改用 `gpt-realtime-2.1-mini`，语音识别默认 `gpt-transcribe`，不支持的中转服务自动回退（Thanks @EslamOsama00 #4092、@pcbeingused33 #4317）。
 - **缓存统计**：OpenAI、Gemini、智谱、通义千问上报缓存命中 Token（Thanks @chuenchen309 #4103, #4104、@pcbeingused33 #4099, #4183、@FFXFF1 #4182）。
-- **稳定性**：自定义厂商可不填 API Key，也可关闭采样参数以兼容只接受固定取值的模型，流式回复为空时自动切换兜底模型，修复 Azure 与自定义厂商识图请求的地址和鉴权问题，修复 GPT-5、Claude、Gemini、DeepSeek、Kimi 及多家语音服务的兼容问题（Thanks @wl199501 #4302、@joelp22-maker #4283、@pcbeingused33 #4197, #4214, #4235, #4263, #4272, #4280, #4304, #4318, #4350、@mac146 #4212、@chuenchen309 #4080, #4100、@AaronZ345 #4084、@c020627 #4086, #4091, #4107, #4111, #4128, #4151, #4230、@xqnode #4331, #4352、@Manoj7ar #4326）。
+- **稳定性**：模型报错时显示可读的原因（如余额不足），自定义厂商可不填 API Key，也可关闭采样参数以兼容只接受固定取值的模型，流式回复为空时自动切换兜底模型，修复 Azure 与自定义厂商识图请求的地址和鉴权问题，修复 GPT-5、Claude、Gemini、DeepSeek、Kimi 及多家语音服务的兼容问题（Thanks @wl199501 #4302、@joelp22-maker #4283、@pcbeingused33 #4197, #4214, #4235, #4263, #4272, #4280, #4304, #4318, #4350、@mac146 #4212、@chuenchen309 #4080, #4100、@AaronZ345 #4084、@c020627 #4086, #4091, #4107, #4111, #4128, #4151, #4230、@xqnode #4331, #4352、@Manoj7ar #4326）。
 
 ## 🛡 安全加固
 
@@ -139,6 +157,5 @@ Agent 可以把工作放到后台执行：交代目标后它独立完成，你�
 - 数据版本控制依赖新增的 `dulwich`，`cow update` 会自动安装；手动拉取代码的需执行 `pip3 install -r requirements.txt`，未安装时该功能自动关闭。
 - 在控制台新接入的 Telegram 机器人默认仅管理员可用，可在「集成」中修改访问权限。
 - OpenAI 旧语音模型将陆续下线，已在配置中指定 `tts-1`、`whisper-1` 等模型的，建议改为新默认模型或清空配置。
-- Web 控制台和移动端输入框中的「引导」按钮已移除，回复进行中可直接输入 `/steer <指令>` 调整方向。
 
 **发布日期**：准备中 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)

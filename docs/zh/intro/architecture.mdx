@@ -48,7 +48,7 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 ├── MEMORY.md          # Core memory
 ├── memory/            # Long-term memory storage
 │   └── YYYY-MM-DD.md  # Daily memory
-├── knowledge/         # Personal knowledge base
+├── knowledge/         # Local knowledge base
 │   ├── index.md       # Knowledge index
 │   └── <category>/    # Topic-based pages
 ├── skills/            # Custom skills
@@ -136,7 +136,7 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
 | `agent_max_steps` | 单次任务最大决策步数 | `100` |
 | `agent_permission_mode` | 全局默认权限，新会话沿用：`read-only` / `workspace-write` / `full-access` | 新安装为 `workspace-write`，未配置时为 `full-access` |
 | `enable_thinking` | 是否启用深度思考模式 | `false` |
-| `knowledge` | 是否启用个人知识库 | `true` |
+| `knowledge` | 是否启用本地知识库 | `true` |
 | `self_evolution_enabled` | 是否启用自主进化 | `false` |
 | `cow_lang` | 界面、命令文案、系统提示词等的语言，`auto` 自动检测，可设为 `zh` / `en` | `auto` |
 | `timezone` | IANA 时区名称（如 `Asia/Shanghai`、`America/Los_Angeles`），用于每日记忆、提示词日期、`time` 工具、夜间归档与定时任务默认时区；留空则沿用服务器本地时区，Docker 用户也可直接设置 `TZ` | `""` |
