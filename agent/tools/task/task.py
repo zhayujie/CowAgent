@@ -22,9 +22,9 @@ _INTRO = (
     "steps while running, and its result or error once finished.\n"
 )
 _CREATE = (
-    "- create (title, prompt): start a new task. ONLY when the user explicitly asks "
-    "for background work, e.g. \"do it in the background\", \"let me know when it's "
-    "done\", \"后台做\", \"做完通知我\". Never on your own initiative, and never for "
+    "- create (title, prompt): start a new task for background work, e.g. when the user "
+    "says \"do it in the background\" or \"let me know when it's done\", or when it means "
+    "waiting for something that outlasts this reply and acting once it is done. Not for "
     "work you can finish right now in this reply. For a set time or a repeat, use the "
     "scheduler instead; for background work, use this, not a one-off scheduled job, and "
     "put any check-ins the user wants in `checkpoints` rather than in the brief. The task "
@@ -39,8 +39,13 @@ _SPLIT = (
     "key already has a task is not created again and its existing task is returned, so going "
     "over the same list again is safe. Add a version to the key (\"github:owner/repo#123@<head "
     "sha>\") when an item that changed should be handled again. Each `prompt` must stand on "
-    "its own. A task can split off at most {limit} tasks, and those cannot split further. "
-    "This is the only action available inside a background task.\n"
+    "its own. A task can split off at most {limit} tasks, and those cannot split further."
+)
+_SPLIT_ONLY = " This is the only action available inside a background task.\n"
+_IN_TASK = "Actions available inside this background task:\n"
+_END_SCHEDULE = (
+    "- end_schedule: in a run of a schedule, stop the schedule from running again. Only "
+    "when its brief says to stop once something happens and that has now happened.\n"
 )
 _MANAGE = (
     "- follow (task_id, message): pass the user's new instruction to an existing task, "
@@ -151,6 +156,11 @@ def _is_background(context) -> bool:
     return context is not None and bool(context.get("is_task") or context.get("is_scheduled_task"))
 
 
+def _is_schedule_run(context) -> bool:
+    """A run the task runner started for a schedule's firing."""
+    return bool(context and context.get("is_scheduled_task") and context.get("task_id"))
+
+
 class TaskTool(BaseTool):
     """With chat creation off a conversation still reads and acts on existing
     tasks; ``create`` just drops out of what the model is shown there."""
@@ -168,20 +178,35 @@ class TaskTool(BaseTool):
 
         return chat_create_enabled()
 
+    def _run_context(self):
+        return getattr(getattr(self, "context", None), "_current_context", None)
+
     @property
     def description(self) -> str:
+        context = self._run_context()
+        split = _SPLIT.format(limit=MAX_SPLIT_CHILDREN)
+        if _is_background(context):
+            return _IN_TASK + split + "\n" + (_END_SCHEDULE if _is_schedule_run(context) else "")
         if self._offers_create():
-            return (_INTRO + _CREATE + _SPLIT.format(limit=MAX_SPLIT_CHILDREN)
-                    + _MANAGE.format(after="create or follow"))
+            return _INTRO + _CREATE + split + _SPLIT_ONLY + _MANAGE.format(after="create or follow")
         return _INTRO + _MANAGE.format(after="follow")
 
     @property
     def params(self) -> dict:
+        context = self._run_context()
+        if _is_background(context):
+            actions = ["create"] + (["end_schedule"] if _is_schedule_run(context) else [])
+            return {
+                "type": "object",
+                "properties": {"action": {"type": "string", "enum": actions}, **_CREATE_PARAMS},
+                "required": ["action"],
+            }
         can_create = self._offers_create()
+        actions = [a for a in ACTIONS if can_create or a != "create"]
         return {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": [a for a in ACTIONS if can_create or a != "create"]},
+                "action": {"type": "string", "enum": actions},
                 "task_id": {
                     "type": "integer",
                     "description": "The task number, e.g. 3 for #3. For get, follow, cancel and delete.",
@@ -201,6 +226,8 @@ class TaskTool(BaseTool):
         if _is_background(context):
             if action == "create" and context.get("task_id"):
                 return self._split(args, context)
+            if action == "end_schedule" and _is_schedule_run(context):
+                return self._end_schedule(context)
             return ToolResult.fail("Error: a background run can only split off tasks (create with a key)")
         if action not in ACTIONS:
             return ToolResult.fail(f"Error: action must be one of {', '.join(ACTIONS)}")
@@ -374,6 +401,36 @@ class TaskTool(BaseTool):
             f"Created task #{task['id']} \"{task['title']}\"; it runs and reports on its own. "
             "Do not do its work in this run." + _model_note(model),
             display=created_display(task),
+        )
+
+    def _end_schedule(self, context) -> ToolResult:
+        """Turn off the schedule this run fired from. The schedule comes from the
+        run's own record, never from the model, and is only disabled: it stays
+        listed and the user can turn it back on."""
+        from agent.task import store as st
+        from agent.tools.scheduler.integration import get_task_store
+
+        try:
+            run = st.get_task_store().get_task(int(context.get("task_id")))
+        except (TypeError, ValueError):
+            run = None
+        schedule_id = (run or {}).get("schedule_id") or ""
+        if not run or run.get("source") != st.SOURCE_SCHEDULE or not schedule_id:
+            return ToolResult.fail("Error: this run does not belong to a schedule")
+        sched_store = get_task_store()
+        schedule = sched_store.get_task(schedule_id) if sched_store else None
+        if not schedule:
+            return ToolResult.fail("Error: the schedule this run belongs to no longer exists")
+        name = schedule.get("name") or schedule_id
+        if (schedule.get("schedule") or {}).get("type") == "once":
+            return ToolResult.success(f"Schedule \"{name}\" runs only once; there is nothing to end.")
+        if not schedule.get("enabled", True):
+            return ToolResult.success(f"Schedule \"{name}\" is already turned off.")
+        sched_store.enable_task(schedule_id, False)
+        logger.info(f"[task] Run #{run['id']} ended schedule {schedule_id}")
+        return ToolResult.success(
+            f"Schedule \"{name}\" is turned off and will not run again; the user can turn it "
+            "back on. Say in your result that it has ended."
         )
 
     def _follow(self, task: dict, message: str) -> ToolResult:
