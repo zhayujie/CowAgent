@@ -10,6 +10,7 @@ every other Agent under ``agents/<id>/``. End users' data (``users/``,
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import stat
@@ -33,6 +34,19 @@ _REGENERATED = re.compile(r"^(?P<workspace>agents/[^/]+/)?knowledge/index\.md$")
 _DAILY = re.compile(r"^(agents/[^/]+/)?memory/(users/[^/]+/)?\d{4}-\d{2}-\d{2}\.md$")
 # Who the agent is: two of them written apart are two characters, not one to put together.
 _IDENTITY = re.compile(r"^(agents/[^/]+/)?AGENT\.md$")
+
+
+@functools.lru_cache(maxsize=1)
+def _shipped_skills() -> frozenset:
+    """Skills the installation ships. Startup copies them over each workspace's
+    copy (``_sync_builtin_skills`` in app.py), so every device runs its own
+    install's version: carried between devices of different versions they would
+    only clash, and be overwritten at the next start anyway."""
+    builtin = Path(__file__).resolve().parents[2] / "skills"
+    try:
+        return frozenset(e.name for e in os.scandir(builtin) if e.is_dir() and (Path(e.path) / "SKILL.md").is_file())
+    except OSError:
+        return frozenset()
 
 
 def _skip_file(name: str) -> bool:
@@ -79,8 +93,9 @@ def _workspace(root: Path, prefix: str, unread: Set[str]) -> Iterator[Tuple[str,
             for name in files:
                 if not _skip_file(name) and (tree != "memory" or name.endswith(".md")):
                     yield f"{rel_dir}{name}", directory / name
+            shipped = _shipped_skills() if rel_dir == f"{prefix}skills/" else ()
             pending.extend((directory / d, f"{rel_dir}{d}/") for d in reversed(dirs)
-                           if d not in _SKIP_DIRS and not d.startswith("."))
+                           if d not in _SKIP_DIRS and not d.startswith(".") and d not in shipped)
 
 
 def iter_assets(root: Path, unread: Optional[Set[str]] = None) -> Iterator[Tuple[str, Path]]:
@@ -110,6 +125,8 @@ def is_asset_path(rel: str) -> bool:
     if parts[0] not in TREE_DIRS:
         return False
     if any(p in _SKIP_DIRS or p.startswith(".") for p in parts[1:-1]) or _skip_file(parts[-1]):
+        return False
+    if parts[0] == "skills" and len(parts) > 2 and parts[1] in _shipped_skills():
         return False
     return parts[0] != "memory" or parts[-1].endswith(".md")
 
