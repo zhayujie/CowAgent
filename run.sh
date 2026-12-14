@@ -589,7 +589,7 @@ select_model() {
     select_menu sel "$title" \
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)" \
         "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)" \
-        "OpenAI (gpt-6.2-sol, gpt-6.2-astra, etc.)" \
+        "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)" \
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)" \
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)" \
         "GLM (glm-5.3-flash, glm-5.3, etc.)" \
