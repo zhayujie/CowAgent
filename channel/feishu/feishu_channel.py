@@ -1079,7 +1079,7 @@ class FeiShuChanel(ChatChannel):
         if not access_token:
             # 拿不到 token 就不要再发一个注定 401 的请求了。
             logger.error("[FeiShu] no access token available, skip sending reply")
-            return
+            raise RuntimeError("[FeiShu] no access token available")
         headers = {
             "Authorization": "Bearer " + access_token,
             "Content-Type": "application/json",
@@ -1105,7 +1105,7 @@ class FeiShuChanel(ChatChannel):
             reply_content = self._upload_image_url(reply.content, access_token)
             if not reply_content:
                 logger.warning("[FeiShu] upload image failed")
-                return
+                raise RuntimeError("[FeiShu] upload image failed")
             msg_type = "image"
             content_key = "image_key"
         elif reply.type in (ReplyType.FILE, ReplyType.VIDEO):
@@ -1132,7 +1132,7 @@ class FeiShuChanel(ChatChannel):
                 upload_data = self._upload_video_url(reply.content, access_token)
                 if not upload_data or not upload_data.get('file_key'):
                     logger.warning("[FeiShu] upload video failed")
-                    return
+                    raise RuntimeError("[FeiShu] upload video failed")
 
                 # 视频使用 media 类型（根据官方文档）
                 # 错误码 230055 说明：上传 mp4 时必须使用 msg_type="media"
@@ -1147,7 +1147,7 @@ class FeiShuChanel(ChatChannel):
                                                  getattr(reply, "file_name", ""))
                 if not file_key:
                     logger.warning("[FeiShu] upload file failed")
-                    return
+                    raise RuntimeError("[FeiShu] upload file failed")
                 reply_content = file_key
                 msg_type = "file"
                 content_key = "file_key"
@@ -1157,7 +1157,7 @@ class FeiShuChanel(ChatChannel):
             file_key = self._upload_audio(reply.content, access_token)
             if not file_key:
                 logger.warning("[FeiShu] upload audio failed")
-                return
+                raise RuntimeError("[FeiShu] upload audio failed")
             reply_content = file_key
             msg_type = "audio"
             content_key = "file_key"
