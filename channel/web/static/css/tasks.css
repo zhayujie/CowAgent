@@ -492,7 +492,7 @@
     font-size: 13px;
     color: rgb(var(--cw-slate-400));
 }
-.approval-inbox-empty i { display: block; font-size: 22px; margin-bottom: 8px; color: rgb(var(--cw-primary-300)); }
+.approval-inbox-empty i { display: block; font-size: 22px; margin-bottom: 8px; opacity: .6; }
 /* An approval in the inbox: a plain card; the task it belongs to on a quiet
    top row, the ask below. Only the ask's icon carries the approval colour. */
 .approval-inbox-list > * { flex-shrink: 0; }
