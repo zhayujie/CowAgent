@@ -109,10 +109,37 @@ def daily(sessions: Iterable, workspaces: Iterable[str]) -> None:
             logger.warning(f"[DeepDream] Failed for {workspace}: {e}")
 
 
+def publish_dir(spec) -> str:
+    """The Agent's websites/ dir when it is served at a public address, else
+    "". Web pages and shared files belong there, the same as for an Agent
+    CowAgent runs itself."""
+    if not spec.workspace:
+        return ""
+    try:
+        from common.publish import get_publish_base_url, get_publish_dir
+
+        if not get_publish_base_url(spec.workspace):
+            return ""
+        return os.path.realpath(get_publish_dir(spec.workspace, ensure=True))
+    except Exception as e:
+        logger.debug(f"[ExternalAgent] websites dir unavailable for {spec.id}: {e}")
+        return ""
+
+
+def _publish_rules(spec) -> str:
+    try:
+        from common.publish import build_publish_prompt
+
+        return "\n".join(build_publish_prompt(spec.workspace)).strip() if spec.workspace else ""
+    except Exception as e:
+        logger.debug(f"[ExternalAgent] publish rules unavailable for {spec.id}: {e}")
+        return ""
+
+
 def session_context(spec) -> str:
     """What opens a session: the Agent's core files, the shared long-term
-    memory and knowledge index when it shares CowAgent's data, and the skills
-    picked for it."""
+    memory and knowledge index when it shares CowAgent's data, the skills
+    picked for it, and where its web pages and shared files go."""
     parts = _core_files(spec.workspace)
     root = memory_root(spec)
     if root:
@@ -120,6 +147,9 @@ def session_context(spec) -> str:
     skills = _skills_context(spec.id)
     if skills:
         parts.append(skills)
+    rules = _publish_rules(spec)
+    if rules:
+        parts.append(rules)
     if not parts:
         return ""
     return "Context from CowAgent, as of the start of this session:\n\n" + "\n\n".join(parts)
