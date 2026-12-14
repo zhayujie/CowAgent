@@ -62,8 +62,23 @@ _STREAM_ERROR = object()
 _STREAM_LENGTH = object()
 _FIRST_EVENT_TIMEOUT_SECONDS = 30
 # Budget for each later stream event, matching the web SSE stream. Without it
-# a stalled run parks the consumer forever and keeps the session lock.
-_STREAM_IDLE_TIMEOUT_SECONDS = 600
+# a stalled run parks the consumer forever and keeps the session lock. Read
+# from config ``openai_compat.stream_idle_timeout`` (default 600s) so a long
+# job is not cut off by the compatibility layer.
+
+def _stream_idle_seconds() -> float:
+    try:
+        from config import conf
+        raw_cfg = conf().get("openai_compat") or {}
+        if not isinstance(raw_cfg, dict):
+            raw_cfg = {}
+        value = float(raw_cfg.get("stream_idle_timeout", 600))
+    except Exception:
+        return 600.0
+    return value if 0 < value < float("inf") else 600.0
+
+
+_STREAM_IDLE_TIMEOUT_SECONDS = _stream_idle_seconds()
 
 _TEXT_ROLES = ("system", "developer", "user", "assistant")
 _PASSTHROUGH_EVENTS = ("subagent_step", "artifact", "peer_start", "peer_end")

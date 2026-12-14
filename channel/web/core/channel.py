@@ -44,6 +44,22 @@ from config import conf
 from common.deployment import is_app_bundled, is_mobile
 
 
+def _sse_idle_timeout_seconds() -> float:
+    """Idle budget for a web console SSE stream.
+
+    Read from ``web_sse_idle_timeout`` (default 1800s) so a long job that is
+    legitimately quiet — waiting on a slow subagent, say — is not cut off, and
+    raising it needs no source edit a future upgrade would wipe.
+    """
+    try:
+        from config import conf
+
+        value = float(conf().get("web_sse_idle_timeout", 1800))
+    except Exception:
+        return 1800.0
+    return value if 0 < value < float("inf") else 1800.0
+
+
 @singleton
 class WebChannel(ChatChannel):
     NOT_SUPPORT_REPLYTYPE = [ReplyType.VOICE]
@@ -52,7 +68,7 @@ class WebChannel(ChatChannel):
     SSE_REPLAY_MAX_BYTES = 4 * 1024 * 1024
     SSE_POST_DONE_TAIL_SECONDS = 60
     SSE_COMPLETED_TTL_SECONDS = 60
-    SSE_IDLE_TIMEOUT_SECONDS = 1800
+    SSE_IDLE_TIMEOUT_SECONDS = _sse_idle_timeout_seconds()
     # Requests without an SSE log (``stream: false`` polling, scheduler pushes)
     # never reach _drop_sse_request; the janitor forgets them this long after
     # it first sees them. A reply that comes later still reaches its session
@@ -1419,7 +1435,7 @@ class WebChannel(ChatChannel):
             cursor = max(0, int(after_seq))
         except (TypeError, ValueError):
             cursor = 0
-        idle_timeout = 600  # 10 minutes without any real event
+        idle_timeout = self.SSE_IDLE_TIMEOUT_SECONDS
         deadline = time.monotonic() + idle_timeout
         # A cancel only takes effect at the agent's next checkpoint, so the run
         # keeps emitting events (tool results, the partial reply) for a while
