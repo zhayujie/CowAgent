@@ -117,7 +117,7 @@ description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制�
 - **浏览器**：每个会话使用独立标签页；新增上传文件、按坐标点击等操作，可识别 Shadow DOM 和 iframe 中的元素（Thanks @6vision #4170, #4171, #4173、@Luckyou-d #4167、@c020627 #4087）。
 - **记忆**：检索排序更准确，`memory_search` 支持按日期范围检索；新增 Gemini 向量模型预设，向量接口限流时自动退避重试，重建索引失败时保留原有索引（Thanks @kowkowhuang #4077, #4327、@c020627 #4226、@pcbeingused33 #4082, #4288, #4315、@quant-1729 #4356、@ZedingZhang #4203, #4234、@eric7h #4078, #4102, #4120）。
 - **知识库**：大型知识库按需加载，并发写入不再覆盖文档，构建图谱和索引时跳过符号链接与隐藏文件（Thanks @CrescentRuby #4037, #4076、@ZedingZhang #4207, #4209、@chuenchen309 #4101、@eric7h #4119、@xqnode #4354）。
-- **联网搜索**：新增 SerpApi、TinyFish 搜索与网页读取（Thanks @adarshdigievo #4069、@nurlanmnn #4239、@KeithZhai #4357）。
+- **联网搜索**：新增 SerpApi、TinyFish 搜索与网页读取；Keenable 搜索可附带检索目标，结果更相关（Thanks @adarshdigievo #4069、@nurlanmnn #4239、@KeithZhai #4357、@wshuai190 #4394）。
 - **定时任务**：可指定执行的 Agent 和模型，每次执行从干净的上下文开始；Agent 可主动安排后续跟进，对话中以卡片展示定时任务，可直接暂停或编辑；飞书、Telegram、钉钉、微信客服、企业微信机器人定时消息未送达时不再记为成功，钉钉、QQ 定时任务可发送图片和文件，移动端编辑任务不再改变收件人和时区，同一次触发不再重复执行（Thanks @kowkowhuang #3001、@JennyMa11 #4190、@ZedingZhang #4211, #4224, #4338, #4341, #4343, #4345, #4390、@nanami7777777 #4340、@pcbeingused33 #4347, #4349, #4358, #4367, #4368、@Manoj7ar #4325、@quant-1729 #4303、@SanderYaz #4321、@c020627 #4088, #4148, #4152, #4157）。
 
 ## 🤖 模型能力
