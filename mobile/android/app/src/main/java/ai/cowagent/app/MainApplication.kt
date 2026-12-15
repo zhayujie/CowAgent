@@ -1,5 +1,6 @@
 package ai.cowagent.app
 
+import ai.cowagent.app.audio.CowAudioPackage
 import ai.cowagent.app.control.CowControlPackage
 import ai.cowagent.app.files.CowCertPackage
 import ai.cowagent.app.files.CowDownloadsPackage
@@ -29,6 +30,7 @@ class MainApplication : Application(), ReactApplication {
           add(CowDevicePackage())
           add(CowHealthPackage())
           add(CowControlPackage())
+          add(CowAudioPackage())
         },
     )
   }

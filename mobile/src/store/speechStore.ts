@@ -1,9 +1,9 @@
 import {create} from 'zustand';
-import {authedUrl, synthesizeSpeech} from '../api/cowApi';
+import {authedUrl, speechRequest} from '../api/cowApi';
 import {ApiError} from '../api/http';
 import {showToast} from '../components/Toast';
 import {tr, trf} from '../i18n';
-import {playClip, stopClip} from '../media/speech';
+import {playClip, playStream, stopClip} from '../media/speech';
 import {markdownText} from '../utils/markdownText';
 import {agentParam, useAgentStore} from './agentStore';
 import {onReplyVoiced, useChatStore, type ChatMessage} from './chatStore';
@@ -61,26 +61,33 @@ export const useSpeechStore = create<SpeechState>((set, get) => ({
       if (!text) {
         return;
       }
-      set({loadingId: message.id, playingId: null});
+      const request = speechRequest(
+        text,
+        sessionId
+          ? {sessionId, messageSeq: message.botSeq, agentId: agentParam(useAgentStore.getState().currentId)}
+          : {},
+      );
       try {
-        const res = await synthesizeSpeech(
-          text,
-          sessionId
-            ? {sessionId, messageSeq: message.botSeq, agentId: agentParam(useAgentStore.getState().currentId)}
-            : {},
-        );
-        url = res.audio_url;
+        // The speech starts on its first samples; the clip is kept for replay as it plays.
+        set({loadingId: null, playingId: message.id});
+        const heard = await playStream(request, () => {
+          if (own === ticket) {
+            set({playingId: null});
+          }
+        });
+        url = heard.audio_url;
+        if (sessionId) {
+          useChatStore.getState().setAudio(sessionId, message.id, url);
+        }
+        // A server that cannot stream answered a whole clip instead, not yet heard.
+        if (own !== ticket || heard.streamed) {
+          return;
+        }
       } catch (e) {
         if (own === ticket) {
-          set({loadingId: null});
+          set({loadingId: null, playingId: null});
           showToast(failure(e));
         }
-        return;
-      }
-      if (sessionId) {
-        useChatStore.getState().setAudio(sessionId, message.id, url);
-      }
-      if (own !== ticket) {
         return;
       }
     }
