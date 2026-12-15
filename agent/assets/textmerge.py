@@ -80,17 +80,30 @@ def merge_text(base: Optional[bytes], ours: bytes, theirs: bytes,
 
 
 _HEADING = re.compile(r"^#{1,6}\s")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE_OPEN = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _WORDY = re.compile(r"\w")
+
+
+def _advance_fence(fence: Optional[Tuple[str, int]], line: str) -> Optional[Tuple[str, int]]:
+    line = line.rstrip("\r\n")
+    if fence is None:
+        m = _FENCE_OPEN.match(line)
+        if not m or (m.group(1)[0] == "`" and "`" in m.group(2)):
+            return None
+        return m.group(1)[0], len(m.group(1))
+    char, length = fence
+    closing = line.strip()
+    if closing and len(closing) >= length and closing == char * len(closing):
+        return None
+    return fence
 
 
 def _sections(lines: Sequence[str]) -> List[Tuple[Optional[str], List[str]]]:
     out: List[Tuple[Optional[str], List[str]]] = [(None, [])]
-    fenced = False
+    fence = None
     for line in lines:
-        if _FENCE.match(line):
-            fenced = not fenced
-        if not fenced and _HEADING.match(line):
+        fence = _advance_fence(fence, line)
+        if fence is None and _HEADING.match(line):
             out.append((line.strip(), [line]))
         else:
             out[-1][1].append(line)
@@ -117,15 +130,16 @@ def union_sections(ours: bytes, theirs: bytes) -> Optional[bytes]:
         where.setdefault(head, i)
     added: List[List[str]] = []
     for head, lines in other:
-        fresh, fenced = [], False
+        fresh, fence = [], None
         for line in lines[1:] if head is not None else lines:
-            if _FENCE.match(line):
-                fenced = not fenced
+            next_fence = _advance_fence(fence, line)
+            if next_fence != fence or fence is not None:
                 fresh.append(line)
-            elif fenced or not _WORDY.search(line) or line.strip() not in seen:
+            elif not _WORDY.search(line) or line.strip() not in seen:
                 fresh.append(line)
-                if not fenced and _WORDY.search(line):
+                if _WORDY.search(line):
                     seen.add(line.strip())
+            fence = next_fence
         if not any(_WORDY.search(line) for line in fresh):
             continue
         if head in where:
@@ -164,8 +178,10 @@ def sort_sections(data: bytes) -> bytes:
         return data
     head: List[str] = []
     sections: List[List[str]] = []
+    fence = None
     for line in text.splitlines(keepends=True):
-        if line.startswith("## "):
+        fence = _advance_fence(fence, line)
+        if fence is None and line.startswith("## "):
             sections.append([line])
         elif sections:
             sections[-1].append(line)
