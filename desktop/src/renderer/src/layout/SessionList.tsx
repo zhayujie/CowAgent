@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { t, getLang } from '../i18n'
 import { useSessionStore, DEFAULT_SPACE_KEY } from '../store/sessionStore'
-import { useUIStore } from '../store/uiStore'
+import { useUIStore, SESSIONS_MIN_WIDTH } from '../store/uiStore'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { useChatStore } from '../store/chatStore'
 import { useUnreadStore } from '../store/unreadStore'
@@ -32,6 +32,8 @@ import AgentAvatar from '../components/AgentAvatar'
 import { Modal, Btn, TextInput } from '../pages/settings/primitives'
 
 const COLLAPSED_KEY = 'cow_collapsed_projects'
+// Window width kept for the expanded nav rail and a usable chat column.
+const SESSIONS_RESERVED_WIDTH = 640
 
 function loadCollapsed(): Set<string> {
   try {
@@ -174,6 +176,9 @@ const SessionList: React.FC = () => {
   const toggleSessions = useUIStore((s) => s.toggleSessions)
   const setSessionsCollapsed = useUIStore((s) => s.setSessionsCollapsed)
   const navCollapsed = useUIStore((s) => s.navCollapsed)
+  const sessionsWidth = useUIStore((s) => s.sessionsWidth)
+  const setSessionsWidth = useUIStore((s) => s.setSessionsWidth)
+  const [resizing, setResizing] = useState(false)
   const reloadRoot = useWorkspaceStore((s) => s.reloadRoot)
   const openPanel = useWorkspaceStore((s) => s.openPanel)
   const { isMac } = usePlatform()
@@ -367,8 +372,45 @@ const SessionList: React.FC = () => {
     }
   }
 
+  const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const panel = e.currentTarget.parentElement
+    if (!panel) return
+    const startX = e.clientX
+    const startWidth = panel.offsetWidth
+    const maxWidth = Math.max(SESSIONS_MIN_WIDTH, window.innerWidth - SESSIONS_RESERVED_WIDTH)
+    setResizing(true)
+    document.body.classList.add('is-col-resizing')
+    const onMove = (ev: MouseEvent) => {
+      setSessionsWidth(Math.min(maxWidth, startWidth + ev.clientX - startX))
+    }
+    const onUp = () => {
+      setResizing(false)
+      document.body.classList.remove('is-col-resizing')
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
+
   return (
-    <div className="session-list w-[240px] flex-shrink-0 flex flex-col h-full bg-surface border-r border-default">
+    <div
+      // Capped against the viewport so a width remembered on a large window
+      // can't crowd out the chat on a smaller one.
+      style={{
+        width: sessionsWidth,
+        maxWidth: `max(${SESSIONS_MIN_WIDTH}px, calc(100vw - ${SESSIONS_RESERVED_WIDTH}px))`,
+      }}
+      className="session-list relative flex-shrink-0 flex flex-col h-full bg-surface border-r border-default"
+    >
+      <div
+        onMouseDown={startResize}
+        className={`absolute -right-[3px] top-0 bottom-0 w-1.5 cursor-col-resize z-20 transition-colors hover:bg-accent/30 ${
+          resizing ? 'bg-accent/30' : ''
+        }`}
+      />
       <div className="flex items-center justify-between px-2 h-[44px] flex-shrink-0 titlebar-drag border-b border-default">
         <Tooltip label={t('session_history')}>
           <button
