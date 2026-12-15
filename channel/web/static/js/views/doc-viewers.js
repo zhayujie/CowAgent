@@ -12,21 +12,24 @@
  *
  * No session is passed on purpose. Memory files are anchored to the agent's
  * state root, and a session with a project open would resolve the same relative
- * path against that project instead.
+ * path against that project instead. ``agent`` names the Agent whose state
+ * root the path is under; empty means the default one.
  */
-async function docReadFile(relPath) {
-    const res = await fetch(`/api/workspace/read?path=${encodeURIComponent(relPath)}`);
+async function docReadFile(relPath, agent) {
+    const query = new URLSearchParams({ path: relPath });
+    if (agent) query.set('agent', agent);
+    const res = await fetch(`/api/workspace/read?${query}`);
     const data = await res.json();
     if (data.status !== 'success') throw new Error(data.message || 'read failed');
     return data;
 }
 
 /** Save one file's text. Returns the raw response, a conflict included. */
-async function docWriteFile(relPath, content, expectedMtime) {
+async function docWriteFile(relPath, content, expectedMtime, agent) {
     const res = await fetch('/api/workspace/write', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: relPath, content: content, expected_mtime: expectedMtime }),
+        body: JSON.stringify({ path: relPath, content: content, agent: agent || '', expected_mtime: expectedMtime }),
     });
     return res.json();
 }
@@ -66,8 +69,8 @@ const memoryEditor = createDocEditor({
         save: document.getElementById('memory-btn-save'),
         cancel: document.getElementById('memory-btn-cancel'),
     }),
-    read: (doc) => docReadFile(doc.relPath),
-    write: (doc, content, mtime) => docWriteFile(doc.relPath, content, mtime),
+    read: (doc) => docReadFile(doc.relPath, doc.agent),
+    write: (doc, content, mtime) => docWriteFile(doc.relPath, content, mtime, doc.agent),
     render: (doc) => docRenderBody('memory-viewer-content', doc.content),
     onState: (state) => docRenderTitle('memory-viewer-title', memoryEditor.current()?.filename, state),
 });
@@ -85,6 +88,7 @@ function openMemoryFile(filename, category) {
             // root; the editor addresses it there rather than rebuilding the
             // path from filename plus category.
             relPath: data.rel_path || filename,
+            agent: agent || '',
             content: data.content || '',
         });
     }).catch(() => {});

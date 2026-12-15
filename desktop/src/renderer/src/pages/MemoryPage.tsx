@@ -28,6 +28,8 @@ interface MemoryRef {
    * and category, so the backend resolves this for us when the file is opened.
    */
   relPath: string
+  /** The Agent whose state root `relPath` is under; empty for the default one. */
+  agentId: string
 }
 
 /**
@@ -39,10 +41,10 @@ interface MemoryRef {
  * session has open - editing or creating the wrong file.
  */
 const memoryEditor = createDocEditorStore<MemoryRef, WorkspaceReadResult & ApiResult>({
-  keyOf: (doc) => `${doc.category}:${doc.filename}`,
-  read: (doc) => apiClient.workspaceRead(doc.relPath),
+  keyOf: (doc) => `${doc.agentId}:${doc.category}:${doc.filename}`,
+  read: (doc) => apiClient.workspaceRead(doc.relPath, undefined, doc.agentId || undefined),
   write: (doc, content, expectedMtime) =>
-    apiClient.workspaceWrite({ path: doc.relPath, content, expectedMtime }),
+    apiClient.workspaceWrite({ path: doc.relPath, content, agent: doc.agentId, expectedMtime }),
 })
 
 const formatSize = (bytes: number): string => {
@@ -150,7 +152,12 @@ const MemoryPage: React.FC<MemoryPageProps> = ({ baseUrl }) => {
       return
     }
     setListError(null)
-    void memoryEditor.getState().open({ filename: item.filename, category: fileCategory, relPath })
+    void memoryEditor.getState().open({
+      filename: item.filename,
+      category: fileCategory,
+      relPath,
+      agentId: viewingAgentId,
+    })
   }
 
   const switchTab = async (next: Tab) => {
