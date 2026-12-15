@@ -7,6 +7,7 @@
  * never takes focus or clicks, so the app underneath is operated as usual.
  */
 import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
+import os from 'os'
 import path from 'path'
 
 interface Activity {
@@ -42,7 +43,7 @@ let onEscape: () => void = () => {}
 let showChat: () => void = () => {}
 
 export function startComputerOverlay(backend: Backend): void {
-  if (process.platform !== 'darwin') return
+  if (!overlaySupported()) return
   onEscape = () => void stop(backend)
   showChat = backend.showChat
   const fromOverlay = (event: Electron.IpcMainEvent) => !!overlay && event.sender === overlay.webContents
@@ -129,7 +130,33 @@ function clearDone(): void {
   doneTimer = null
 }
 
-function render(activity: Activity, done: boolean): void {
+/**
+ * The overlay has to stay out of the agent's screenshots. Windows keeps a window out of captures
+ * only from Windows 10 2004 (build 19041); before that it captures it as a black box instead.
+ */
+function overlaySupported(): boolean {
+  if (process.platform === 'darwin') return true
+  if (process.platform !== 'win32') return false
+  const [major, , build] = os.release().split('.').map(Number)
+  return major > 10 || (major === 10 && build >= 19041)
+}
+
+/** The backend reports physical pixels on Windows; windows are placed in DIPs. */
+function toDip(activity: Activity): Activity {
+  if (process.platform !== 'win32') return activity
+  const frame = rect(activity.frame)
+  const point = activity.point && activity.point.length >= 2 ? activity.point : null
+  const dipFrame = frame ? screen.screenToDipRect(null, frame) : null
+  const dipPoint = point ? screen.screenToDipPoint({ x: point[0], y: point[1] }) : null
+  return {
+    ...activity,
+    frame: dipFrame ? [dipFrame.x, dipFrame.y, dipFrame.width, dipFrame.height] : activity.frame,
+    point: dipPoint ? [dipPoint.x, dipPoint.y] : activity.point,
+  }
+}
+
+function render(raw: Activity, done: boolean): void {
+  const activity = toDip(raw)
   const anchor = rect(activity.frame) ?? (activity.point ? { x: activity.point[0], y: activity.point[1], width: 1, height: 1 } : null)
   const display = anchor ? screen.getDisplayMatching(anchor) : screen.getPrimaryDisplay()
   const win = ensureWindow()

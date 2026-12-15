@@ -960,6 +960,15 @@ app.whenReady().then(async () => {
     showChat: () => {
       if (!mainWindow) return
       if (mainWindow.isMinimized()) mainWindow.restore()
+      if (process.platform === 'win32') {
+        // Windows only flashes the taskbar for an app that asks for the foreground while
+        // another one is in front; a moment on top raises the window all the same.
+        mainWindow.setAlwaysOnTop(true)
+        mainWindow.show()
+        mainWindow.focus()
+        mainWindow.setAlwaysOnTop(false)
+        return
+      }
       mainWindow.show()
       app.focus({ steal: true })
     },

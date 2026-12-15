@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent.guest.contacts import ADMIN, GUEST, MEMBER, Access
 from agent.tools.computer import computer_tool
 from agent.tools.computer.activity import Activity
 from agent.tools.computer.computer_tool import Computer
@@ -85,8 +86,35 @@ class _Mac:
     def is_system_prompt(self, pid):
         return pid in self.prompt_pids
 
+    def refusal_for(self, pid):
+        return "system_prompt" if pid in self.prompt_pids else None
+
+    def app_alive(self, pid):
+        return True
+
+    def window_frame(self, app):
+        return (0, 0, 800, 600)
+
     def process_path(self, pid):
         return "/System/Applications/Notes.app/Contents/MacOS/Notes"
+
+    # Opening: the launched app comes up as ``opens``; ``matches`` is what app_matches answers.
+    opens = (77, "Calculator")
+    matches = True
+
+    def find_app(self, name):
+        return ("ref", "Calculator") if name.lower() == "calculator" else None
+
+    def launch(self, ref):
+        self.calls.append(("launch", ref))
+        self.front = self.opens
+        return True
+
+    def app_matches(self, pid, ref):
+        return self.matches if pid == self.opens[0] else (False if self.matches is not None else None)
+
+    def running_app(self, ref):
+        return None
 
     def other_apps(self, pid):
         return ["Safari"]
@@ -97,8 +125,10 @@ class _Mac:
     def describe(self, node):
         return f'{node.role} "{node.label}"'
 
-    def actions_of(self, ref):
-        return ["AXPress"]
+    def press(self, node):
+        if node.role != "AXButton":
+            return False
+        return self.perform(node.ref, "AXPress")
 
     def perform(self, ref, action):
         self.calls.append(("perform", action))
@@ -128,7 +158,7 @@ class _Mac:
 @pytest.fixture
 def mac(monkeypatch):
     fake = _Mac()
-    monkeypatch.setattr(computer_tool, "_mac", lambda: fake)
+    monkeypatch.setattr(computer_tool, "_system", lambda: fake)
     monkeypatch.setattr(computer_tool, "_state", computer_tool._State())
     monkeypatch.setattr(computer_tool, "activity", Activity())
     clock = SimpleNamespace(now=1000.0)
@@ -143,33 +173,33 @@ def mac(monkeypatch):
     return fake
 
 
-def _tool(channel="web", session="s1", from_desktop_app=True):
+def _tool(channel="web", session="s1", role=None, **turn):
+    """A tool in a turn on ``channel``; ``role`` is the sender's on an IM channel."""
     tool = Computer()
     tool.model = SimpleNamespace(channel_type=channel, session_id=session)
-    tool.context = SimpleNamespace(_current_context={"from_desktop_app": from_desktop_app})
+    context = {"channel_type": channel, **turn}
+    if role:
+        context["access"] = Access(role=role, channel_type=channel)
+    tool.context = SimpleNamespace(_current_context=context)
     tool.cancel_event = threading.Event()
     return tool
 
 
-def test_offered_only_in_the_desktop_apps_own_chats(monkeypatch):
+def test_offered_to_the_owner_wherever_they_write_from(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
     assert _tool().is_available()
-    assert not _tool(channel="feishu").is_available()
+    assert _tool(channel="feishu", role=ADMIN).is_available()
+    assert _tool(channel="weixin", role=ADMIN).is_available()
+    assert not _tool(channel="feishu", role=MEMBER).is_available()
+    assert not _tool(channel="telegram", role=GUEST).is_available()
+    assert _tool(channel="task", is_task=True, by_admin=True).is_available()
+    assert not _tool(channel="feishu", is_scheduled_task=True).is_available()
     monkeypatch.setattr(computer_tool, "is_desktop", lambda: False)
     assert not _tool().is_available()
     monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
     monkeypatch.setattr(sys, "platform", "linux")
     assert not _tool().is_available()
-
-
-def test_a_browser_reaching_the_console_over_the_network_cannot_operate_apps(mac, monkeypatch):
-    monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
-    remote = _tool(from_desktop_app=False)
-    assert not remote.is_available()
-    refused = remote.execute({"action": "screen"})
-    assert refused.status == "error" and "desktop app" in refused.result
-    assert mac.calls == [] and mac.prompts == 0
 
 
 def test_without_access_asks_macos_once_and_says_where_to_allow_it(mac):
@@ -180,6 +210,34 @@ def test_without_access_asks_macos_once_and_says_where_to_allow_it(mac):
     assert first.status == "error" and "Accessibility" in first.result
     assert second.status == "error"
     assert mac.prompts == 1
+
+
+def test_offered_on_windows_once_ui_automation_can_be_loaded(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
+    found = {"comtypes": object()}
+    monkeypatch.setattr(computer_tool.importlib.util, "find_spec", lambda name: found.get(name))
+    assert _tool().is_available()
+    found.clear()
+    assert not _tool().is_available()
+
+
+def test_open_operates_the_app_that_came_up(mac):
+    result = _tool().execute({"action": "open", "app": "Calculator"})
+    assert result.status == "success" and result.result.startswith("Opened Calculator.")
+    assert computer_tool._state.app.pid == 77
+    assert _tool().execute({"action": "open", "app": "Nope"}).status == "error"
+
+
+def test_open_takes_the_app_in_front_when_its_process_cannot_tell(mac):
+    # A shortcut may start something other than what it points at: whatever came up is taken.
+    mac.matches = None
+    assert _tool().execute({"action": "open", "app": "Calculator"}).status == "success"
+    assert computer_tool._state.app.pid == 77
+    mac.opens = mac.front
+    computer_tool._state = computer_tool._State()
+    refused = _tool().execute({"action": "open", "app": "Calculator"})
+    assert refused.status == "error" and "did not come to the front" in refused.result
 
 
 def test_screen_lists_the_front_apps_elements_by_number(mac):
@@ -263,13 +321,11 @@ def test_a_screenshot_goes_to_the_model_and_its_pixels_map_back_to_the_screen(ma
     from PIL import Image
 
     mac.screen_capture_granted = lambda prompt=False: True
-    mac.get_attribute = lambda ref, name: (100, 50) if name == "AXPosition" else (2800, 1400)
-    mac.CFRelease = lambda ref: None
+    mac.window_frame = lambda app: (100, 50, 2800, 1400)
     mac.capture_region = lambda path, frame: Image.new("RGB", (5600, 2800)).save(path) or True
     tool = _tool()
     tool.cwd = str(tmp_path)
     tool.execute({"action": "screen"})
-    computer_tool._state.app.window = lambda: object()
 
     shot = tool.execute({"action": "screenshot"})
 

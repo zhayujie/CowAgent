@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import sys
 import threading
@@ -5,6 +6,7 @@ import time
 import uuid
 from typing import Any, Dict, Optional
 
+from agent.guest.contacts import is_admin_turn
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.computer.activity import activity
 from common.deployment import is_desktop
@@ -25,9 +27,6 @@ OPEN_WAIT_S = 8.0
 # A screenshot's long edge, in pixels. Larger ones are shrunk on the model's side, and the
 # point it reads off would no longer be the point it clicks.
 SHOT_MAX = 1400
-# Controls that do what a click would when pressed through accessibility, without the pointer.
-_PRESSABLE = {"AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXLink",
-              "AXDisclosureTriangle", "AXMenuItem", "AXMenuBarItem", "AXTab", "AXSwitch", "AXToggle"}
 
 _ERRORS = {
     "no_access": "CowAgent is not allowed to operate apps yet. macOS has asked the user; tell them to turn on "
@@ -35,10 +34,11 @@ _ERRORS = {
     "no_capture": "CowAgent is not allowed to capture the screen. Tell the user to turn on CowAgent in System "
                   "Settings > Privacy & Security > Screen Recording and reopen CowAgent; until then, work from "
                   "the element list.",
-    "not_desktop": "Apps can only be operated from a chat in the desktop app on this computer.",
     "no_target": "No app is open to operate. Open one by name first.",
     "system_prompt": "That is a system permission or password prompt. Do not answer it: tell the user it is "
                      "waiting for them.",
+    "elevated": "That app runs as administrator, so it cannot be operated from here. Ask the user to do this "
+                "step themselves.",
     "not_front": "The app could not be brought to the front, so nothing was done. Open it again, or ask the "
                  "user to bring it up.",
     "no_app": "No app with that name is installed.",
@@ -67,9 +67,10 @@ class _State:
         self.shot_scale = 1.0
         self.prompted_at = 0.0
 
-    def set_app(self, mac, pid: int, name: str):
-        if mac.is_system_prompt(pid):
-            raise _Refusal("system_prompt")
+    def set_app(self, system, pid: int, name: str):
+        refusal = system.refusal_for(pid)
+        if refusal:
+            raise _Refusal(refusal)
         if self.app is not None and self.app.pid == pid:
             if name:
                 self.app_name = name
@@ -77,7 +78,7 @@ class _State:
         self.drop_snapshot()
         if self.app is not None:
             self.app.close()
-        self.app = mac.AppHandle(pid)
+        self.app = system.AppHandle(pid)
         self.app_name = name
         self.shot_frame = None
 
@@ -90,7 +91,13 @@ class _State:
 _state = _State()
 
 
-def _mac():
+_PLATFORMS = ("darwin", "win32")
+
+
+def _system():
+    if sys.platform == "win32":
+        from agent.tools.computer import windows
+        return windows
     from agent.tools.computer import macos
     return macos
 
@@ -102,8 +109,9 @@ class Computer(BaseTool):
         "wants something done in a desktop app. open brings an app to the front by name; screen reads the app "
         "in front. Every step returns the app's window, which lists its elements by number: click, type into or "
         "scroll them; key presses keys or shortcuts such as \"enter\" or \"cmd+l\". When the list lacks "
-        "something, take a screenshot of the window; click then takes x/y in its pixels. The user watches every step and can stop you at any time. Ask before sending messages, "
-        "deleting, paying or anything else hard to undo, unless the user asked for exactly that."
+        "something, take a screenshot of the window; click then takes x/y in its pixels. The user watches "
+        "every step and can stop you at any time. Ask before sending messages, deleting, paying or anything "
+        "else hard to undo, unless the user asked for exactly that."
     )
     params: dict = {
         "type": "object",
@@ -124,41 +132,37 @@ class Computer(BaseTool):
     }
 
     def is_available(self) -> bool:
-        if sys.platform != "darwin" or not is_desktop():
+        if sys.platform not in _PLATFORMS or not is_desktop():
             return False
-        # Only the user's own conversations: a chat channel may carry messages from anyone.
-        if getattr(getattr(self, "model", None), "channel_type", None) != "web":
+        if sys.platform == "win32" and importlib.util.find_spec("comtypes") is None:
             return False
-        return self._from_desktop_app() is not False
+        return self._by_admin() is not False
 
-    def _from_desktop_app(self) -> Optional[bool]:
-        """Whether the current turn was sent from the desktop app's window on this computer, rather
-        than from a browser reaching the console over the network; None before any turn."""
+    def _by_admin(self) -> Optional[bool]:
+        """Whether the current turn comes from an admin, or from a task one set up; None before any turn."""
         turn = getattr(getattr(self, "context", None), "_current_context", None)
         if turn is None:
             return None
-        return bool(turn.get("from_desktop_app"))
+        return is_admin_turn(turn)
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         action = str(args.get("action") or "").strip().lower()
         if action not in ACTIONS:
             return ToolResult.fail(f"Error: action must be one of {', '.join(ACTIONS)}.")
-        if sys.platform != "darwin":
-            return ToolResult.fail("Error: Operating apps is only available on macOS for now.")
-        if not self._from_desktop_app():
-            return _fail("not_desktop")
-        mac = _mac()
-        if not mac.accessibility_granted():
+        if sys.platform not in _PLATFORMS:
+            return ToolResult.fail("Error: Operating apps is only available on macOS and Windows.")
+        system = _system()
+        if not system.accessibility_granted():
             now = time.monotonic()
             if now - _state.prompted_at > 30:
                 _state.prompted_at = now
-                mac.accessibility_granted(prompt=True)
+                system.accessibility_granted(prompt=True)
             return _fail("no_access")
         with _state.lock:
             if self.is_cancelled():
                 return _fail("cancelled")
             try:
-                return getattr(self, f"_do_{action}")(mac, args)
+                return getattr(self, f"_do_{action}")(system, args)
             except _Refusal as refusal:
                 return _fail(refusal.code)
 
@@ -170,62 +174,62 @@ class Computer(BaseTool):
 
     # -- actions ---------------------------------------------------------------
 
-    def _do_open(self, mac, args) -> ToolResult:
+    def _do_open(self, system, args) -> ToolResult:
         name = str(args.get("app") or "").strip()[:80]
         if not name:
             return ToolResult.fail("Error: open needs the app's name.")
-        bundle = mac.find_app_bundle(name)
-        if not bundle:
+        found = system.find_app(name)
+        if not found:
             raise _Refusal("no_app")
-        label = os.path.basename(bundle)[:-4]
+        app, label = found
         # What was read from the app before no longer applies, its window frame included.
         _state.drop_snapshot()
         self._announce(label, "open", label)
-        if not mac.launch(bundle):
+        before = system.front_app()
+        if not system.launch(app):
             raise _Refusal("not_opened")
         deadline = time.monotonic() + OPEN_WAIT_S
         pid = None
         while time.monotonic() < deadline:
             if self.is_cancelled():
                 raise _Refusal("cancelled")
-            front = mac.front_app()
-            if front and mac.bundle_of(mac.process_path(front[0])) == bundle:
+            front = system.front_app()
+            matches = system.app_matches(front[0], app) if front else False
+            # None: the app cannot be told from its process, so the one that just came up is taken.
+            if matches or (matches is None and front != before):
                 pid = front[0]
                 label = front[1] or label
                 break
             time.sleep(0.2)
         if pid is None:
-            pid = mac.running_pid(bundle)
+            pid = system.running_app(app)
         if pid is None:
             raise _Refusal("not_opened")
-        _state.set_app(mac, pid, label)
+        _state.set_app(system, pid, label)
         _state.app.activate()
-        return self._screen(mac, f"Opened {label}.", settle=True)
+        return self._screen(system, f"Opened {label}.", settle=True)
 
-    def _do_screen(self, mac, args) -> ToolResult:
-        self._target(mac)
-        return self._screen(mac, "")
+    def _do_screen(self, system, args) -> ToolResult:
+        self._target(system)
+        return self._screen(system, "")
 
-    def _do_click(self, mac, args) -> ToolResult:
-        self._target(mac)
+    def _do_click(self, system, args) -> ToolResult:
+        self._target(system)
         if args.get("x") is not None and args.get("y") is not None:
             point = self._shot_point(args)
             self._announce(_state.app_name, "click", "", point)
-            self._front(mac)
-            mac.click_at(*point, double=bool(args.get("double")))
-            return self._screen(mac, f"Clicked at ({args.get('x')}, {args.get('y')}).", settle=True)
+            self._front(system)
+            system.click_at(*point, double=bool(args.get("double")))
+            return self._screen(system, f"Clicked at ({args.get('x')}, {args.get('y')}).", settle=True)
         node = self._element(args)
         self._announce(_state.app_name, "click", node.label, node.center)
-        self._front(mac)
-        done = False
-        if not args.get("double") and node.role in _PRESSABLE and "AXPress" in mac.actions_of(node.ref):
-            done = mac.perform(node.ref, "AXPress")
-        if not done:
-            mac.click_at(*node.center, double=bool(args.get("double")))
-        return self._screen(mac, f"Clicked {mac.describe(node)}.", settle=True)
+        self._front(system)
+        if args.get("double") or not system.press(node):
+            system.click_at(*node.center, double=bool(args.get("double")))
+        return self._screen(system, f"Clicked {system.describe(node)}.", settle=True)
 
-    def _do_type(self, mac, args) -> ToolResult:
-        self._target(mac)
+    def _do_type(self, system, args) -> ToolResult:
+        self._target(system)
         text = str(args.get("text") or "")[:TEXT_LIMIT]
         if not text:
             return ToolResult.fail("Error: type needs the text to enter.")
@@ -233,55 +237,55 @@ class Computer(BaseTool):
         if node is not None and node.subrole == "AXSecureTextField":
             raise _Refusal("password_field")
         self._announce(_state.app_name, "type", text[:40], node.center if node else None)
-        self._front(mac)
+        self._front(system)
         if node is not None:
-            if not mac.focus(node.ref):
-                mac.click_at(*node.center)
+            if not system.focus(node.ref):
+                system.click_at(*node.center)
             time.sleep(0.15)
             if isinstance(node.value, str) and node.value:
-                mac.press_keys(*mac.parse_keys("cmd+a"))
-        mac.type_text(text)
-        return self._screen(mac, f"Typed {len(text)} characters.", settle=True)
+                system.press_keys(*system.parse_keys("cmd+a"))
+        system.type_text(text)
+        return self._screen(system, f"Typed {len(text)} characters.", settle=True)
 
-    def _do_key(self, mac, args) -> ToolResult:
-        self._target(mac)
+    def _do_key(self, system, args) -> ToolResult:
+        self._target(system)
         combo = str(args.get("keys") or "").strip()
-        parsed = mac.parse_keys(combo)
+        parsed = system.parse_keys(combo)
         if parsed is None:
             raise _Refusal("bad_keys")
-        if parsed == mac.parse_keys("escape"):
+        if parsed == system.parse_keys("escape"):
             raise _Refusal("escape")
         self._announce(_state.app_name, "key", combo)
-        self._front(mac)
-        mac.press_keys(*parsed)
-        return self._screen(mac, f"Pressed {combo}.", settle=True)
+        self._front(system)
+        system.press_keys(*parsed)
+        return self._screen(system, f"Pressed {combo}.", settle=True)
 
-    def _do_scroll(self, mac, args) -> ToolResult:
-        self._target(mac)
+    def _do_scroll(self, system, args) -> ToolResult:
+        self._target(system)
         down = str(args.get("direction") or "down").lower() != "up"
         if args.get("element") is not None:
             node = self._element(args)
             frame = node.frame
         else:
-            frame = (_state.snapshot.window_frame if _state.snapshot else None) or self._window_frame(mac)
+            frame = (_state.snapshot.window_frame if _state.snapshot else None) or self._window_frame(system)
         x, y, w, h = frame
         center = (x + w / 2, y + h / 2)
         self._announce(_state.app_name, "scroll", "down" if down else "up", center)
-        self._front(mac)
-        mac.scroll_at(*center, int(max(200, h * 0.6)) * (1 if down else -1))
-        return self._screen(mac, f"Scrolled {'down' if down else 'up'}.", settle=True)
+        self._front(system)
+        system.scroll_at(*center, int(max(200, h * 0.6)) * (1 if down else -1))
+        return self._screen(system, f"Scrolled {'down' if down else 'up'}.", settle=True)
 
-    def _do_screenshot(self, mac, args) -> ToolResult:
-        self._target(mac)
-        if not mac.screen_capture_granted(prompt=True):
+    def _do_screenshot(self, system, args) -> ToolResult:
+        self._target(system)
+        if not system.screen_capture_granted(prompt=True):
             raise _Refusal("no_capture")
-        frame = self._window_frame(mac)
+        frame = self._window_frame(system)
         self._announce(_state.app_name, "look", "", None)
         folder = os.path.join(self.cwd or os.getcwd(), "tmp")
         os.makedirs(folder, exist_ok=True)
         _drop_old_shots(folder)
         path = os.path.join(folder, f"screen_{uuid.uuid4().hex[:8]}.png")
-        if not mac.capture_region(path, frame):
+        if not system.capture_region(path, frame):
             return ToolResult.fail("Error: The screenshot could not be taken.")
         width, height = _shrink(path, frame)
         _state.shot_frame = frame
@@ -294,14 +298,14 @@ class Computer(BaseTool):
 
     # -- helpers ---------------------------------------------------------------
 
-    def _target(self, mac):
+    def _target(self, system):
         """The app being operated, picking the one in front when none is yet."""
-        if _state.app is not None and mac.process_path(_state.app.pid):
+        if _state.app is not None and system.app_alive(_state.app.pid):
             return
-        front = mac.front_app()
+        front = system.front_app()
         if front is None:
             raise _Refusal("no_target")
-        _state.set_app(mac, front[0], front[1])
+        _state.set_app(system, front[0], front[1])
 
     def _element(self, args):
         try:
@@ -313,18 +317,11 @@ class Computer(BaseTool):
             raise _Refusal("no_element")
         return nodes[number - 1]
 
-    def _window_frame(self, mac):
-        window = _state.app.window()
-        if not window:
+    def _window_frame(self, system):
+        frame = system.window_frame(_state.app)
+        if not frame:
             raise _Refusal("no_window")
-        try:
-            position = mac.get_attribute(window, "AXPosition")
-            size = mac.get_attribute(window, "AXSize")
-        finally:
-            mac.CFRelease(window)
-        if not position or not size:
-            raise _Refusal("no_window")
-        return position[0], position[1], size[0], size[1]
+        return frame
 
     def _shot_point(self, args):
         frame = _state.shot_frame
@@ -341,57 +338,57 @@ class Computer(BaseTool):
             frame = _state.snapshot.window_frame
         activity.step(self._owner(), getattr(self, "cancel_event", None), app, action, target, point, frame)
 
-    def _front(self, mac):
+    def _front(self, system):
         """Bring the app being operated to the front, where clicks and keys land, or refuse:
         anything sent while another app is in front would land in that app."""
-        if self._in_front(mac):
+        if self._in_front(system):
             return
         _state.app.activate()
         for _ in range(10):
             time.sleep(0.1)
-            if self._in_front(mac):
+            if self._in_front(system):
                 return
         raise _Refusal("not_front")
 
-    def _in_front(self, mac) -> bool:
-        front = mac.front_app()
+    def _in_front(self, system) -> bool:
+        front = system.front_app()
         return _state.app.is_front() and front is not None and front[0] == _state.app.pid
 
-    def _screen(self, mac, lead: str, settle: bool = False) -> ToolResult:
+    def _screen(self, system, lead: str, settle: bool = False) -> ToolResult:
         """Read the app's window again, once it settles after a step. Another app that came to the
         front is only named, never taken over: it may be the user's own work, or a prompt that is
         theirs to answer."""
         if settle:
             before = _signature(_state.snapshot)
             _state.drop_snapshot()
-            _state.snapshot = self._settled(mac, before)
+            _state.snapshot = self._settled(system, before)
         if self.is_cancelled():
             raise _Refusal("cancelled")
-        front = mac.front_app()
+        front = system.front_app()
         if front and front[0] != _state.app.pid:
-            if mac.is_system_prompt(front[0]):
+            if system.is_system_prompt(front[0]):
                 note = f"A system prompt is now in front ({front[1]}); it is waiting for the user."
             else:
                 note = f"{front[1]} is now in front; open it to operate it."
             lead = f"{lead}\n{note}" if lead else note
         if not settle:
             _state.drop_snapshot()
-            _state.snapshot = mac.read_snapshot(_state.app)
+            _state.snapshot = system.read_snapshot(_state.app)
         if len(_state.snapshot.nodes) < 3:
             # A Chromium app builds its tree a moment after first being asked.
             _state.drop_snapshot()
             time.sleep(0.5)
-            _state.snapshot = mac.read_snapshot(_state.app)
+            _state.snapshot = system.read_snapshot(_state.app)
         snap = _state.snapshot
         self._announce(_state.app_name, "look", frame=snap.window_frame)
-        return ToolResult.success(_format(mac, snap, lead))
+        return ToolResult.success(_format(system, snap, lead))
 
-    def _settled(self, mac, before):
+    def _settled(self, system, before):
         """The window once it settles after a step; ``before`` is its signature from before the
         step, None when there is none to compare with."""
         start = time.monotonic()
         time.sleep(POLL_S)
-        snap = mac.read_snapshot(_state.app)
+        snap = system.read_snapshot(_state.app)
         cost = time.monotonic() - start - POLL_S
         last = _signature(snap)
         changed = before is None or last != before
@@ -403,7 +400,7 @@ class Computer(BaseTool):
             time.sleep(POLL_S)
             snap.release()
             began = time.monotonic()
-            snap = mac.read_snapshot(_state.app)
+            snap = system.read_snapshot(_state.app)
             cost = time.monotonic() - began
             current = _signature(snap)
             if changed and current == last:
@@ -437,13 +434,13 @@ def _signature(snap):
 _WINDOW_BUTTONS = frozenset({"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"})
 
 
-def _format(mac, snap, lead: str) -> str:
+def _format(system, snap, lead: str) -> str:
     lines = []
     if lead:
         lines.append(lead)
     title = f' — window "{snap.window_title}"' if snap.window_title else ""
     lines.append(f"App: {_state.app_name}{title}")
-    others = mac.other_apps(_state.app.pid)
+    others = system.other_apps(_state.app.pid)
     if others:
         lines.append("Other open apps: " + ", ".join(others))
     if snap.window_frame is None and not snap.nodes:
@@ -458,7 +455,7 @@ def _format(mac, snap, lead: str) -> str:
     size = sum(len(line) + 1 for line in lines)
     shown = 0
     for index, node in enumerate(snap.nodes, 1):
-        line = f"[{index}] {mac.describe(node)}"
+        line = f"[{index}] {system.describe(node)}"
         if size + len(line) > SCREEN_LIMIT:
             break
         lines.append(line)

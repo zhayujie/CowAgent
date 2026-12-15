@@ -14,6 +14,8 @@ from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_floa
     c_long, c_uint16, c_uint32, c_uint64, c_ulong, c_void_p
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.tools.computer.elements import PRESSABLE, Element, Snapshot, clip, collect, describe  # noqa: F401
+
 _FRAMEWORKS = "/System/Library/Frameworks/"
 _cf = ctypes.cdll.LoadLibrary(_FRAMEWORKS + "CoreFoundation.framework/CoreFoundation")
 _ax = ctypes.cdll.LoadLibrary(_FRAMEWORKS + "ApplicationServices.framework/ApplicationServices")
@@ -333,6 +335,20 @@ def other_apps(skip_pid: int, limit: int = 8) -> List[str]:
     return names
 
 
+def find_app(name: str) -> Optional[Tuple[str, str]]:
+    """The installed app called ``name``, as (bundle path, name)."""
+    bundle = find_app_bundle(name)
+    return (bundle, os.path.basename(bundle)[:-4]) if bundle else None
+
+
+def app_matches(pid: int, bundle_path: str) -> bool:
+    return bundle_of(process_path(pid)) == bundle_path
+
+
+def app_alive(pid: int) -> bool:
+    return bool(process_path(pid))
+
+
 def find_app_bundle(name: str) -> str:
     """The installed app called ``name``, by its file name or the name shown in Finder."""
     wanted = name.strip().lower().removesuffix(".app")
@@ -387,7 +403,7 @@ def launch(bundle_path: str) -> bool:
         return False
 
 
-def running_pid(bundle_path: str) -> Optional[int]:
+def running_app(bundle_path: str) -> Optional[int]:
     """A visible app process inside ``bundle_path``."""
     for window in visible_windows():
         if bundle_of(process_path(window["pid"])) == bundle_path:
@@ -476,163 +492,39 @@ class AppHandle:
         return _copy(self.element, "AXFocusedUIElement")
 
 
-class Node:
-    __slots__ = ("ref", "role", "subrole", "label", "value", "frame", "enabled", "focused", "depth")
-
-    def __init__(self, ref, role, subrole, label, value, frame, enabled, depth):
-        self.ref = ref
-        self.role = role
-        self.subrole = subrole
-        self.label = label
-        self.value = value
-        self.frame = frame
-        self.enabled = enabled
-        self.focused = False
-        self.depth = depth
-
-    @property
-    def center(self) -> Tuple[float, float]:
-        x, y, w, h = self.frame
-        return x + w / 2, y + h / 2
-
-
-# Controls a person acts on: listed with whatever text they carry, and they absorb the
-# text inside them so it is not listed a second time.
-_CONTROLS = {
-    "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXComboBox",
-    "AXTextField", "AXTextArea", "AXSlider", "AXIncrementor", "AXLink", "AXDisclosureTriangle",
-    "AXMenuItem", "AXMenuBarItem", "AXColorWell", "AXDateField", "AXRow", "AXTab",
-    "AXSegmentedControl", "AXSearchField", "AXSwitch", "AXToggle",
-}
-_TEXT_ROLES = {"AXStaticText", "AXHeading"}
-_ROW_PARTS = {"AXCell", "AXTextField", "AXTextArea", "AXImage", "AXGroup"}
-_SKIP_ROLES = {"AXScrollBar", "AXValueIndicator", "AXGrowArea", "AXRuler", "AXUnknown"}
-_FIELD_ROLES = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"}
-LABEL_LIMIT = 80
-
-
-class Snapshot:
-    """The elements of an app's front window, numbered from 1, with references held."""
-
-    def __init__(self):
-        self.nodes: List[Node] = []
-        self.window_title = ""
-        self.window_frame: Optional[Tuple[float, float, float, float]] = None
-        self.truncated = False
-        self._refs: List[int] = []
-
-    def release(self):
-        for ref in self._refs:
-            CFRelease(ref)
-        self._refs = []
-        self.nodes = []
-
-    def keep(self, ref: int) -> int:
-        self._refs.append(ref)
-        return ref
-
-
-def _clip(text: Any, limit: int = LABEL_LIMIT) -> str:
-    if not isinstance(text, str):
-        return ""
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[:limit - 1] + "…"
-
-
-def _visible(frame, bounds) -> bool:
-    if frame is None:
-        return False
-    x, y, w, h = frame
-    if w < 2 or h < 2:
-        return False
-    if bounds is None:
-        return True
-    bx, by, bw, bh = bounds
-    return x < bx + bw and x + w > bx and y < by + bh and y + h > by
+def _read(snap: Snapshot):
+    def read(element) -> Optional[Element]:
+        attrs = _attributes(element)
+        if attrs is None:
+            return None
+        role, subrole, title, description, value, placeholder, position, size, enabled, children = attrs
+        for child in children:
+            snap.keep(child)
+        frame = (position[0], position[1], size[0], size[1]) if position and size else None
+        return Element(role or "", subrole or "", title or "", description or "", value,
+                       placeholder if isinstance(placeholder, str) else "", frame, enabled is not False, children)
+    return read
 
 
 def read_snapshot(app: AppHandle, max_nodes: int = 600, max_visits: int = 3000,
                   budget_s: float = 3.0) -> Snapshot:
     """Walk the app's front window and any open menu, listing what can be seen or acted on."""
-    snap = Snapshot()
+    snap = Snapshot(CFRelease)
     window = app.window()
-    roots: List[int] = []
+    roots = []
     if window:
         snap.keep(window)
-        snap.window_title = _clip(get_attribute(window, "AXTitle"), 120)
+        snap.window_title = clip(get_attribute(window, "AXTitle"), 120)
         position = get_attribute(window, "AXPosition")
         size = get_attribute(window, "AXSize")
         if position and size:
             snap.window_frame = (position[0], position[1], size[0], size[1])
-        roots.append(window)
-    roots.extend(snap.keep(m) for m in app.popups())
+        roots.append((window, snap.window_frame))
+    roots.extend((snap.keep(m), None) for m in app.popups())
     if not roots:
         return snap
-
-    deadline = time.monotonic() + budget_s
-    visits = 0
     focused = app.focused_element()
-
-    def walk(element, depth: int, bounds, inside_control: bool, in_row: bool) -> List[str]:
-        """Visit ``element``; return the texts it holds that no listed control claimed."""
-        nonlocal visits
-        if visits >= max_visits or time.monotonic() > deadline:
-            snap.truncated = True
-            return []
-        visits += 1
-        attrs = _attributes(element)
-        if attrs is None:
-            return []
-        role, subrole, title, description, value, placeholder, position, size, enabled, children = attrs
-        for child in children:
-            snap.keep(child)
-        frame = (position[0], position[1], size[0], size[1]) if position and size else None
-        if role in _SKIP_ROLES:
-            return []
-        own = _clip(title) or _clip(description)
-        # Inside a row (a file, a chat, a message) the cells, names and icons are what the
-        # row says, not things to act on one by one.
-        as_text = role in _TEXT_ROLES or (in_row and role in _ROW_PARTS) or (
-            inside_control and role in ("AXImage", "AXGroup"))
-        is_control = not as_text and (
-            role in _CONTROLS or (role in ("AXImage", "AXGroup") and bool(own)))
-        clip_bounds = bounds
-        if role == "AXScrollArea" and frame:
-            clip_bounds = frame
-        index = None
-        if is_control and _visible(frame, bounds) and len(snap.nodes) < max_nodes:
-            index = len(snap.nodes)
-            snap.nodes.append(Node(element, role, subrole or "", "", None, frame,
-                                   enabled is not False, depth))
-        texts: List[str] = []
-        for child in children:
-            texts.extend(walk(child, depth + 1, clip_bounds, inside_control or index is not None,
-                              in_row or role == "AXRow"))
-        if as_text:
-            text = own or (_clip(value) if role != "AXImage" else "")
-            if text:
-                texts.insert(0, text)
-            if not texts or not _visible(frame, bounds):
-                return []
-            if inside_control:
-                return texts
-            if len(snap.nodes) < max_nodes:
-                snap.nodes.append(Node(element, role, subrole or "", _clip(" ".join(texts)), None, frame,
-                                       True, depth))
-            return []
-        if index is not None:
-            node = snap.nodes[index]
-            node.label = own or _clip(" ".join(texts)) or _clip(placeholder)
-            if role in _FIELD_ROLES or role in ("AXCheckBox", "AXRadioButton", "AXSlider", "AXSwitch",
-                                                "AXToggle", "AXPopUpButton", "AXIncrementor"):
-                node.value = value if subrole != "AXSecureTextField" else None
-                if role in _FIELD_ROLES and not own and placeholder:
-                    node.label = _clip(placeholder)
-            return []
-        return texts
-
-    for root in roots:
-        walk(root, 0, snap.window_frame if root == window else None, False, False)
+    collect(snap, roots, _read(snap), max_nodes, max_visits, budget_s)
     if focused:
         for node in snap.nodes:
             if CFEqual(node.ref, focused):
@@ -642,20 +534,24 @@ def read_snapshot(app: AppHandle, max_nodes: int = 600, max_visits: int = 3000,
     return snap
 
 
-_ROLE_NAMES = {
-    "AXButton": "button", "AXCheckBox": "checkbox", "AXRadioButton": "radio", "AXPopUpButton": "popup",
-    "AXMenuButton": "menu button", "AXComboBox": "combo box", "AXTextField": "text field",
-    "AXTextArea": "text area", "AXSlider": "slider", "AXIncrementor": "stepper", "AXLink": "link",
-    "AXDisclosureTriangle": "disclosure", "AXMenuItem": "menu item", "AXMenuBarItem": "menu",
-    "AXColorWell": "color well", "AXDateField": "date field", "AXRow": "row", "AXCell": "cell",
-    "AXTab": "tab", "AXSegmentedControl": "segmented", "AXSearchField": "search field",
-    "AXSwitch": "switch", "AXToggle": "toggle", "AXImage": "image", "AXGroup": "group",
-    "AXStaticText": "text", "AXHeading": "heading",
-}
-_SUBROLE_NAMES = {"AXSearchField": "search field", "AXSecureTextField": "password field",
-                  "AXTabButton": "tab", "AXSwitch": "switch", "AXToggle": "toggle",
-                  "AXCloseButton": "close window button", "AXMinimizeButton": "minimize window button",
-                  "AXZoomButton": "zoom window button", "AXFullScreenButton": "full screen button"}
+def window_frame(app: AppHandle) -> Optional[Tuple[float, float, float, float]]:
+    window = app.window()
+    if not window:
+        return None
+    try:
+        position = get_attribute(window, "AXPosition")
+        size = get_attribute(window, "AXSize")
+    finally:
+        CFRelease(window)
+    if not position or not size:
+        return None
+    return position[0], position[1], size[0], size[1]
+
+
+def press(node) -> bool:
+    """Press a control through accessibility, without the pointer; False when it has no such action."""
+    return node.role in PRESSABLE and "AXPress" in actions_of(node.ref) and perform(node.ref, "AXPress")
+
 
 # Processes that ask the user for permission or a password. They are the user's to answer.
 _SYSTEM_PROMPTS = {"universalAccessAuthWarn", "SecurityAgent", "coreautha", "loginwindow",
@@ -666,24 +562,9 @@ def is_system_prompt(pid: int) -> bool:
     return os.path.basename(process_path(pid)) in _SYSTEM_PROMPTS
 
 
-def describe(node: Node) -> str:
-    kind = _SUBROLE_NAMES.get(node.subrole) or _ROLE_NAMES.get(node.role) or node.role.removeprefix("AX").lower()
-    parts = [kind]
-    if node.label:
-        parts.append(f'"{node.label}"')
-    value = node.value
-    if node.role in ("AXCheckBox", "AXSwitch", "AXToggle") or (node.role == "AXRadioButton"):
-        if isinstance(value, (int, float, bool)):
-            parts.append("on" if value else "off")
-    elif isinstance(value, str) and value.strip() and value.strip() != node.label:
-        parts.append(f'value="{_clip(value)}"')
-    elif isinstance(value, float) and node.role in ("AXSlider", "AXIncrementor"):
-        parts.append(f"value={value:g}")
-    if node.focused:
-        parts.append("(focused)")
-    if not node.enabled:
-        parts.append("(disabled)")
-    return " ".join(parts)
+def refusal_for(pid: int) -> Optional[str]:
+    """Why the app with ``pid`` is not to be operated, as an error code, or None."""
+    return "system_prompt" if is_system_prompt(pid) else None
 
 
 # ---------------------------------------------------------------------------
