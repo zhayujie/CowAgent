@@ -594,7 +594,14 @@ def create_task(
         logger.info(f"[Task] #{task['id']} already exists for key {dedupe_key!r}")
         return task
     logger.info(f"[Task] #{task['id']} created ({source}): {title}")
-    wake_runner()
+    try:
+        wake_runner()
+    except Exception as e:
+        if source != st.SOURCE_SCHEDULE:
+            raise
+        # The board already owns this firing. Propagating the wake error
+        # would also run it inline, leaving the queued copy for a later poll.
+        logger.warning(f"[Task] Schedule {schedule_id} queued as #{task['id']} but could not wake runner: {e}")
     return task
 
 

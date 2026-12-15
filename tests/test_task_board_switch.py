@@ -50,6 +50,40 @@ def test_scheduled_agent_task_goes_to_the_board_on_any_config(tmp_path):
     assert task["source"] == st.SOURCE_SCHEDULE and task["schedule_id"] == "job1"
 
 
+def test_scheduled_task_stays_on_board_when_wake_fails(tmp_path):
+    from agent.tools.scheduler import integration
+
+    board = st.TaskStore(str(tmp_path / "tasks.db"))
+    schedule = {"id": "job1", "action": {"type": "agent_task", "task_description": "report"}}
+    with patch.object(st, "_store", board), patch.object(integration, "_is_channel_ready", return_value=True), \
+            patch("agent.task.runner.wake_runner", side_effect=RuntimeError("runner unavailable")) as wake, \
+            patch.object(integration, "_record_scheduler_run", return_value=None) as record, \
+            patch.object(integration, "_execute_agent_task", return_value=True) as inline:
+        assert integration._run_scheduled_task(schedule, object(), "a1") is True
+
+    wake.assert_called_once_with()
+    [task] = board.claim_next(2, scheduled=True)
+    assert task["schedule_id"] == "job1"
+    inline.assert_not_called()
+    record.assert_not_called()
+
+
+def test_scheduled_task_falls_back_inline_when_enqueue_fails(tmp_path):
+    from agent.tools.scheduler import integration
+
+    board = st.TaskStore(str(tmp_path / "tasks.db"))
+    schedule = {"id": "job1", "action": {"type": "agent_task", "task_description": "report"}}
+    with patch.object(st, "_store", board), patch.object(integration, "_is_channel_ready", return_value=True), \
+            patch.object(board, "create_task", side_effect=OSError("disk full")) as enqueue, \
+            patch.object(integration, "_record_scheduler_run", return_value=None), \
+            patch.object(integration, "_execute_agent_task", return_value=True) as inline:
+        assert integration._run_scheduled_task(schedule, object(), "a1") is True
+
+    enqueue.assert_called_once()
+    assert board.list_tasks() == []
+    inline.assert_called_once()
+
+
 def test_config_says_the_board_is_there():
     from channel.web.api import config as api
 
