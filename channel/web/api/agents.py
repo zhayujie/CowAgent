@@ -162,7 +162,7 @@ def _reload_agent_runtime(service, changed_agent_ids=None) -> None:
             logger.warning(f"[WebChannel] clear_agent({agent_id}) failed: {e}")
 
 
-_ENGINE_ACTIONS = ("list_engines", "check_engine", "install_engine", "engine_job")
+_ENGINE_ACTIONS = ("list_engines", "check_engine", "install_engine", "engine_job", "engine_sign_in")
 
 
 def _engines_supported() -> bool:
@@ -200,6 +200,14 @@ def _engine_action(action: str, body: dict, service) -> dict:
         return job
     if action == "install_engine":
         return probe.start_install(str(body.get("preset") or ""))
+    if action == "engine_sign_in":
+        # The device-code sign-in Codex itself offers, written to the home the
+        # engine reads; "status" polls it, "login" starts it, "cancel" stops it.
+        if get_preset(str(body.get("preset") or "")).get("sign_in") != "chatgpt":
+            raise ValueError("this engine has no console sign-in")
+        from models.codex.web_login import engine_codex_setup
+
+        return engine_codex_setup.dispatch(str(body.get("op") or "status"))
 
     agent_id = str(body.get("id") or "").strip()
     stored = None

@@ -797,6 +797,19 @@ def test_check_runs_a_prompt_and_reports_sign_in(monkeypatch):
     assert login["status"] == probe.NEEDS_LOGIN
 
 
+def test_console_sign_in_is_offered_only_where_the_engine_has_one(monkeypatch):
+    from channel.web.api.agents import _engine_action
+    from models.codex import web_login
+
+    calls = []
+    monkeypatch.setattr(web_login.engine_codex_setup, "dispatch", lambda op: calls.append(op) or {"phase": "idle"})
+    assert _engine_action("engine_sign_in", {"preset": "codex", "op": "login"}, None) == {"phase": "idle"}
+    assert _engine_action("engine_sign_in", {"preset": "codex"}, None) == {"phase": "idle"}
+    assert calls == ["login", "status"]
+    with pytest.raises(ValueError):
+        _engine_action("engine_sign_in", {"preset": "gemini", "op": "login"}, None)
+
+
 def test_tool_steps_are_named_by_what_they_do():
     from agent.external.session import _step_name
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Download, Link2, Loader2, Plus, Stethoscope, X } from 'lucide-react'
+import { ChevronRight, Download, Link2, Loader2, LogIn, Plus, Stethoscope, X } from 'lucide-react'
 import { t } from '../../i18n'
 import apiClient from '../../api/client'
 import type { AgentEngine } from '../../types'
@@ -58,9 +58,18 @@ interface EngineCheckResult {
   fallback?: boolean
   login?: string
   env_keys?: string[]
+  sign_in?: string
   title?: string
   message?: string
   output?: string
+}
+
+interface SignInSnapshot {
+  phase: string
+  signed_in?: boolean
+  user_code?: string
+  verification_url?: string
+  message?: string
 }
 
 interface EngineJob {
@@ -245,6 +254,7 @@ type CheckState =
   | { state: 'idle' }
   | { state: 'checking' | 'installing' }
   | { state: 'done'; result: EngineCheckResult }
+  | { state: 'signing_in'; result: EngineCheckResult; code?: string; url?: string }
 
 function loginHint(r: EngineCheckResult): string {
   const keys = (r.env_keys || []).join(' / ')
@@ -342,6 +352,46 @@ export const EngineFields: React.FC<{
       })
   }
 
+  // The device-code sign-in the engine offers itself; once the user
+  // authorizes in the browser, the engine is checked again.
+  const cancelSignIn = useRef<() => void>(() => {})
+  const signIn = async (result: EngineCheckResult) => {
+    const mine = ++seq.current
+    const call = (op: string) =>
+      engineApi<SignInSnapshot>({ action: 'engine_sign_in', preset: draftRef.current.choice, op })
+    let canceled = false
+    cancelSignIn.current = () => {
+      canceled = true
+      call('cancel').catch(() => {})
+    }
+    setCheck({ state: 'signing_in', result })
+    try {
+      let snap = await call('login')
+      while (!['idle', 'error'].includes(snap.phase)) {
+        // Left the form or picked another engine: drop the pending code.
+        if (mine !== seq.current) {
+          call('cancel').catch(() => {})
+          return
+        }
+        // A cancel sent before the code arrived had nothing to stop yet.
+        if (canceled && snap.phase === 'waiting') call('cancel').catch(() => {})
+        setCheck({ state: 'signing_in', result, ...(canceled ? {} : { code: snap.user_code, url: snap.verification_url }) })
+        await new Promise((r) => setTimeout(r, 1500))
+        snap = await call('status')
+      }
+      if (mine !== seq.current) return
+      if (snap.phase === 'error') {
+        setCheck({ state: 'done', result: { status: 'error', title: t('agents_engine_sign_in_failed'), message: snap.message || '' } })
+      } else if (snap.signed_in) runCheck()
+      else setCheck({ state: 'done', result })
+    } catch (err) {
+      if (mine === seq.current) {
+        setCheck({ state: 'done', result: { status: 'error', title: t('agents_engine_sign_in_failed'), message: (err as Error).message } })
+      }
+    }
+  }
+  useEffect(() => () => void seq.current++, [])
+
   // A preset is checked as soon as it is picked; a saved Agent's only when it
   // has no variables yet; a command of one's own on demand once typed in.
   const first = useRef(true)
@@ -380,7 +430,14 @@ export const EngineFields: React.FC<{
         </Field>
       )}
 
-      <EngineStatus check={check} catalog={catalog} onCheck={runCheck} onInstall={install} />
+      <EngineStatus
+        check={check}
+        catalog={catalog}
+        onCheck={runCheck}
+        onInstall={install}
+        onSignIn={signIn}
+        onCancelSignIn={() => cancelSignIn.current()}
+      />
 
       <Field label={t('agents_engine_env')} labelTip={t('agents_engine_env_hint')}>
         <div className="space-y-2">
@@ -480,19 +537,53 @@ export const EngineFields: React.FC<{
   )
 }
 
+// The device code the user enters on the authorization page.
+const SignInCode: React.FC<{ code: string; url: string }> = ({ code, url }) => {
+  const parts = t('agents_engine_sign_in_code').split(/(\{url\}|\{code\})/)
+  return (
+    <p className="mt-1.5 text-xs text-content-tertiary break-words">
+      {parts.map((part, i) =>
+        part === '{url}' ? (
+          <a
+            key={i}
+            href={url}
+            onClick={(e) => {
+              e.preventDefault()
+              window.open(url, '_blank', 'noopener,noreferrer')
+            }}
+            className="text-accent underline"
+          >
+            {url}
+          </a>
+        ) : part === '{code}' ? (
+          <code key={i} className="px-1.5 py-0.5 rounded bg-elevated border border-default font-mono text-[13px] font-semibold text-content-primary select-all">
+            {code}
+          </code>
+        ) : (
+          part
+        ),
+      )}
+    </p>
+  )
+}
+
 const EngineStatus: React.FC<{
   check: CheckState
   catalog: EngineCatalog | null
   onCheck: () => void
   onInstall: () => void
-}> = ({ check, catalog, onCheck, onInstall }) => {
+  onSignIn: (result: EngineCheckResult) => void
+  onCancelSignIn: () => void
+}> = ({ check, catalog, onCheck, onInstall, onSignIn, onCancelSignIn }) => {
   const busy = check.state === 'checking' || check.state === 'installing'
   let dot = ''
   let text = t('agents_engine_status_unknown')
   let extra = ''
   let installable = false
+  let signInFor: EngineCheckResult | null = null
   if (check.state === 'checking') text = t('agents_engine_checking')
   else if (check.state === 'installing') text = t('agents_engine_installing')
+  else if (check.state === 'signing_in') text = t('agents_engine_signing_in')
   else if (check.state === 'done') {
     const r = check.result
     if (r.status === 'ready') {
@@ -512,6 +603,7 @@ const EngineStatus: React.FC<{
       dot = 'bg-amber-500'
       text = t('agents_engine_needs_login')
       extra = loginHint(r)
+      if (r.sign_in === 'chatgpt') signInFor = r
     } else {
       dot = 'bg-danger'
       text = r.title || t('agents_engine_error')
@@ -521,14 +613,27 @@ const EngineStatus: React.FC<{
   return (
     <div className="rounded-btn border border-default bg-surface-2 px-3 py-2.5">
       <div className="flex items-center gap-2 min-h-[30px]">
-        {busy ? (
+        {busy || check.state === 'signing_in' ? (
           <Loader2 size={13} className="animate-spin text-content-tertiary flex-shrink-0" />
         ) : (
           <span className={`w-2 h-2 rounded-full flex-shrink-0 ${dot || 'bg-content-tertiary opacity-50'}`} />
         )}
         <span className="flex-1 min-w-0 text-sm text-content-secondary">{text}</span>
-        {!busy && (
+        {check.state === 'signing_in' && (
+          <Btn onClick={onCancelSignIn} className="!px-3 !py-1 text-xs flex-shrink-0">
+            {t('cancel')}
+          </Btn>
+        )}
+        {!busy && check.state !== 'signing_in' && (
           <div className="flex items-center gap-2 flex-shrink-0">
+            {signInFor && (
+              <Btn variant="primary" onClick={() => onSignIn(signInFor!)} className="!px-3 !py-1 text-xs">
+                <span className="flex items-center gap-1">
+                  <LogIn size={13} />
+                  {t('agents_engine_sign_in')}
+                </span>
+              </Btn>
+            )}
             {installable && (
               <Btn variant="primary" onClick={onInstall} className="!px-3 !py-1 text-xs">
                 <span className="flex items-center gap-1">
@@ -547,6 +652,7 @@ const EngineStatus: React.FC<{
         )}
       </div>
       {extra && <p className="mt-1.5 text-xs text-content-tertiary whitespace-pre-line break-words">{extra}</p>}
+      {check.state === 'signing_in' && check.code && <SignInCode code={check.code} url={check.url || ''} />}
     </div>
   )
 }

@@ -18,12 +18,25 @@ description: "将 Claude Code、Codex、Gemini CLI、OpenCode 等外部 Agent �
 在「智能体团队」中点击「创建智能体」，在「Agent 引擎」中选择外部 Agent：
 
 1. 选择 Claude Code、Codex、Gemini CLI、OpenCode，或通过「自定义命令」填写其他支持 ACP 的程序（如 `goose acp`）。
-2. 点击「检测」确认是否可用。未安装时可「一键安装」（需要 Node.js）；未登录时在终端运行其登录命令（如 `claude`、`codex login`），或在「环境变量」中填写 API Key。
+2. 点击「检测」确认是否可用。未安装时可「一键安装」（需要 Node.js）；未登录时按下方「登录」操作。
 3. 按需设置工作目录、默认权限和环境变量后创建。
 
 <img src="https://cdn.link-ai.tech/doc/external-agent-v2-zh.png" alt="创建外部 Agent" width="340" />
 
-外部 Agent 使用其自身的账号登录。进程在会话首次调用时启动，会话清空或闲置 30 分钟后自动停止。
+进程在会话首次调用时启动，会话清空或闲置 30 分钟后自动停止。
+
+## 登录
+
+外部 Agent 使用自己的账号，需在运行 CowAgent 的电脑上登录，任选一种方式，完成后点击「检测」：
+
+| 引擎 | 账号登录 | API Key |
+| --- | --- | --- |
+| Claude Code | 终端运行 `npx @anthropic-ai/claude-code`，按提示登录 | `ANTHROPIC_API_KEY` |
+| Codex | 点击「用 ChatGPT 登录」，在浏览器打开链接并输入代码 | `OPENAI_API_KEY` |
+| Gemini CLI | 终端运行 `gemini`，选择 Login with Google | `GEMINI_API_KEY` |
+| OpenCode | 终端运行 `opencode auth login` | — |
+
+API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 Key」复用已配置的 Key。
 
 外部 Agent 不能作为默认 Agent 或单独绑定 IM 渠道，但可以作为渠道团队的成员。其技能、知识库和核心文件由外部程序自行管理，不在详情页中显示。
 

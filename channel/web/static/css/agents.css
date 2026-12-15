@@ -461,6 +461,14 @@
     font-size: 11.5px; color: rgb(var(--cw-slate-500)); margin-top: 4px;
     white-space: pre-wrap; word-break: break-word;
 }
+.agent-engine-status-extra a { color: rgb(var(--cw-primary-600)); text-decoration: underline; }
+.dark .agent-engine-status-extra a { color: rgb(var(--cw-accent-ink)); }
+.agent-engine-code {
+    font-family: ui-monospace, monospace; font-size: 13px; font-weight: 600; letter-spacing: 0.05em;
+    padding: 1px 6px; border-radius: 4px; background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-800));
+    user-select: all;
+}
+.dark .agent-engine-code { background: rgba(255,255,255,.08); color: rgb(var(--cw-slate-100)); }
 .agent-engine-dot {
     width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0;
     background: rgb(var(--cw-slate-300));

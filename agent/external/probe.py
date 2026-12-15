@@ -133,7 +133,8 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
         detail = {"status": status, "message": str(e), "agent": session.agent_info}
         if status == NEEDS_LOGIN and spec.preset:
             preset = get_preset(spec.preset)
-            detail.update(login=preset.get("login", ""), env_keys=list(preset.get("env_keys") or []))
+            detail.update(login=preset.get("login", ""), env_keys=list(preset.get("env_keys") or []),
+                          sign_in=preset.get("sign_in", ""))
         return detail
     except Exception as e:
         return {"status": ERROR, "message": str(e)}

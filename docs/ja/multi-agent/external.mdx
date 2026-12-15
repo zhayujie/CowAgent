@@ -18,12 +18,25 @@ description: "Claude Code、Codex、Gemini CLI、OpenCode などの外部 Agent 
 **Agent Team** で **New Agent** をクリックし、**Agent engine** で **External agent** を選びます。
 
 1. Claude Code、Codex、Gemini CLI、OpenCode から選ぶか、**Custom command** でその他の ACP 対応プログラム（例: `goose acp`）を指定します。
-2. **Check** をクリックして使えるかを確認します。未インストールの場合は **Install** でインストールできます（Node.js が必要）。未サインインの場合は、ターミナルでそのプログラムのサインインコマンド（`claude`、`codex login` など）を実行するか、**Environment variables** に API キーを設定します。
+2. **Check** をクリックして使えるかを確認します。未インストールの場合は **Install** でインストールできます（Node.js が必要）。未サインインの場合は、下記の「サインイン」を参照してください。
 3. 必要に応じて作業ディレクトリ、デフォルトの権限、環境変数を設定して作成します。
 
 <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/external-agent-create.png" alt="外部 Agent の作成" width="340" />
 
-外部 Agent は自身のアカウントでサインインして動作します。プロセスは会話で初めて呼び出されたときに起動し、会話がクリアされるか 30 分間使われないと自動的に停止します。
+プロセスは会話で初めて呼び出されたときに起動し、会話がクリアされるか 30 分間使われないと自動的に停止します。
+
+## サインイン
+
+外部 Agent は自身のアカウントを使い、CowAgent を実行しているコンピューターでサインインします。いずれかの方法で行い、完了したら **Check** をクリックします。
+
+| エンジン | アカウントでサインイン | API キー |
+| --- | --- | --- |
+| Claude Code | ターミナルで `npx @anthropic-ai/claude-code` を実行し、案内に従う | `ANTHROPIC_API_KEY` |
+| Codex | **Sign in with ChatGPT** をクリックし、ブラウザでリンクを開いてコードを入力 | `OPENAI_API_KEY` |
+| Gemini CLI | ターミナルで `gemini` を実行し、Login with Google を選択 | `GEMINI_API_KEY` |
+| OpenCode | ターミナルで `opencode auth login` を実行 | — |
+
+API キーは **Environment variables** に設定するか、**Use CowAgent's model key** をクリックして設定済みのキーを再利用できます。
 
 外部 Agent はデフォルトの Agent にはできず、単独で IM チャネルに紐付けることもできませんが、チャネルのチームのメンバーにはなれます。スキル、ナレッジベース、コアファイルは外部プログラム側で管理されるため、詳細ページには表示されません。
 

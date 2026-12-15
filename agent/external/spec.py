@@ -35,7 +35,8 @@ _ENV_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 # left in a mode that approves on its own, the agent would never send the
 # requests the permission mode answers. ``env`` is what the program needs to
 # run unattended; the engine's own env overrides it. ``login`` and
-# ``env_keys`` tell the user how to sign it in. ``config_env`` maps the
+# ``env_keys`` tell the user how to sign it in; ``sign_in`` names a sign-in
+# the console can run for it instead. ``config_env`` maps the
 # variables it reads to CowAgent's own model settings, offered when one is set;
 # ``model`` is CowAgent's model, passed only when it is of ``model_prefix``.
 _ASKING = ["default"]
@@ -48,7 +49,8 @@ PRESETS: Dict[str, dict] = {
         "install": ["npm", "install", "-g", "@agentclientprotocol/claude-agent-acp"],
         "writable": ["~/.claude", "~/.claude.json", "~/.npm", "~/.cache"],
         "modes": {"read-only": _ASKING, "workspace-write": _ASKING, "full-access": _ASKING},
-        "login": "claude",
+        # The adapter bundles Claude Code without putting `claude` on PATH.
+        "login": "npx @anthropic-ai/claude-code",
         "env_keys": ["ANTHROPIC_API_KEY"],
         "config_env": {"ANTHROPIC_API_KEY": "claude_api_key", "ANTHROPIC_BASE_URL": "claude_api_base",
                        "ANTHROPIC_MODEL": "model"},
@@ -66,7 +68,8 @@ PRESETS: Dict[str, dict] = {
             "workspace-write": ["auto", "agent"],
             "full-access": ["auto", "agent"],
         },
-        "login": "codex login",
+        "login": "npx @openai/codex login --device-auth",
+        "sign_in": "chatgpt",
         "env_keys": ["OPENAI_API_KEY", "CODEX_API_KEY"],
         "config_env": {"OPENAI_API_KEY": "open_ai_api_key", "OPENAI_BASE_URL": "open_ai_api_base"},
     },

@@ -903,6 +903,20 @@ function engineLoginHint(result) {
     return result.message || '';
 }
 
+function engineLoginDocs() {
+    const base = currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai';
+    return `<a href="${base}/multi-agent/external" target="_blank" rel="noopener">${escapeHtml(t('agents_engine_login_docs'))}</a>`;
+}
+
+// The device code the user enters on the authorization page.
+function engineSignInHtml(s) {
+    if (!s.user_code) return '';
+    const url = escapeHtml(s.verification_url || '');
+    return t('agents_engine_sign_in_code')
+        .replace('{url}', `<a href="${url}" target="_blank" rel="noopener">${url}</a>`)
+        .replace('{code}', `<code class="agent-engine-code">${escapeHtml(s.user_code)}</code>`);
+}
+
 function renderEngineStatus(prefix, key) {
     const box = document.getElementById(`${prefix}-engine-status`);
     if (!box) return;
@@ -911,11 +925,15 @@ function renderEngineStatus(prefix, key) {
                  onclick="${fn}('${prefix}','${escapeHtml(key)}')"><i class="fas ${icon} mr-1"></i>${escapeHtml(label)}</button>`;
     const checkBtn = button('checkEngine', t('agents_engine_check'), 'fa-stethoscope');
     const entry = engineChecks[key];
-    let dot = '', text = t('agents_engine_status_unknown'), extra = '', actions = checkBtn;
+    let dot = '', text = t('agents_engine_status_unknown'), extra = '', extraHtml = '', actions = checkBtn;
     if (entry && entry.state === 'checking') {
         text = t('agents_engine_checking'); actions = '';
     } else if (entry && entry.state === 'installing') {
         text = t('agents_engine_installing'); actions = '';
+    } else if (entry && entry.state === 'signing_in') {
+        text = t('agents_engine_signing_in');
+        extraHtml = entry.canceled ? '' : engineSignInHtml(entry.signIn || {});
+        actions = button('cancelEngineSignIn', t('cancel'), 'fa-xmark');
     } else if (entry && entry.result) {
         const r = entry.result;
         if (r.status === 'ready') {
@@ -928,19 +946,24 @@ function renderEngineStatus(prefix, key) {
             else extra = r.npm ? t('agents_engine_not_on_path') : t('agents_engine_need_npm');
             if (r.fallback) { dot = 'warn'; extra = t('agents_engine_fallback'); }
         } else if (r.status === 'needs_login') {
-            dot = 'warn'; text = t('agents_engine_needs_login'); extra = engineLoginHint(r);
+            dot = 'warn'; text = t('agents_engine_needs_login');
+            extraHtml = `${escapeHtml(engineLoginHint(r))} ${engineLoginDocs()}`;
+            if (r.sign_in === 'chatgpt') {
+                actions = button('signInEngine', t('agents_engine_sign_in'), 'fa-right-to-bracket', true) + checkBtn;
+            }
         } else {
             dot = 'bad'; text = r.title || t('agents_engine_error'); extra = r.message || '';
         }
     }
-    const busy = entry && (entry.state === 'checking' || entry.state === 'installing');
+    const busy = entry && ['checking', 'installing', 'signing_in'].includes(entry.state);
     const mark = busy
         ? '<i class="fas fa-circle-notch fa-spin agent-engine-spin"></i>'
         : `<span class="agent-engine-dot ${dot}"></span>`;
+    if (extra) extraHtml = escapeHtml(extra);
     box.innerHTML = `<div class="agent-engine-status-row">${mark}
             <span class="agent-engine-status-text">${escapeHtml(text)}</span>
             <span class="agent-engine-actions">${actions}</span>
-        </div>${extra ? `<div class="agent-engine-status-extra">${escapeHtml(extra)}</div>` : ''}`;
+        </div>${extraHtml ? `<div class="agent-engine-status-extra">${extraHtml}</div>` : ''}`;
 }
 
 let _engineCheckSeq = 0;
@@ -992,6 +1015,57 @@ function installEngine(prefix, key) {
         .catch(err => _engineCheckDone(prefix, key, {
             status: 'error', title: t('agents_engine_install_failed'), message: err.message,
         }));
+}
+
+let _engineSignInTimer = null;
+
+// Signs the engine in with the device-code flow it offers itself; once the
+// user authorizes in the browser, the engine is checked again.
+function signInEngine(prefix, key) {
+    const preset = getDropdownValue(document.getElementById(`${prefix}-engine-preset`));
+    const result = (engineChecks[key] || {}).result;
+    engineChecks[key] = { state: 'signing_in', preset, result };
+    renderEngineStatus(prefix, key);
+    _engineSignInStep(prefix, key, 'login');
+}
+
+function _engineSignInStep(prefix, key, op) {
+    clearTimeout(_engineSignInTimer);
+    const entry = engineChecks[key];
+    if (!entry || entry.state !== 'signing_in') return;
+    const failed = message => _engineCheckDone(prefix, key, {
+        status: 'error', title: t('agents_engine_sign_in_failed'), message,
+    });
+    const cancel = () => engineApi({ action: 'engine_sign_in', preset: entry.preset, op: 'cancel' });
+    engineApi({ action: 'engine_sign_in', preset: entry.preset, op }).then(s => {
+        // The form closed or another engine was picked: drop the pending code.
+        const closed = !document.getElementById(`${prefix}-engine-status`);
+        if (engineChecks[key] !== entry || closed) {
+            if (closed && engineChecks[key] === entry) delete engineChecks[key];
+            if ((engineChecks[key] || {}).state !== 'signing_in') cancel().catch(() => {});
+            return;
+        }
+        // A cancel sent before the code arrived had nothing to stop yet.
+        if (entry.canceled && s.phase === 'waiting') cancel().catch(() => {});
+        if (s.phase === 'error') return failed(s.message || '');
+        if (s.phase === 'idle') {
+            if (s.signed_in) checkEngine(prefix, key);
+            else _engineCheckDone(prefix, key, entry.result || { status: 'needs_login' });
+            return;
+        }
+        entry.signIn = s;
+        renderEngineStatus(prefix, key);
+        _engineSignInTimer = setTimeout(() => _engineSignInStep(prefix, key, 'status'), 1500);
+    }).catch(err => failed(err.message));
+}
+
+function cancelEngineSignIn(prefix, key) {
+    const entry = engineChecks[key];
+    if (!entry || entry.state !== 'signing_in') return;
+    entry.canceled = true;
+    engineApi({ action: 'engine_sign_in', preset: entry.preset, op: 'cancel' })
+        .then(() => _engineSignInStep(prefix, key, 'status'))
+        .catch(() => {});
 }
 
 // The status dot a roster card shows for an Agent checked in this page view.
