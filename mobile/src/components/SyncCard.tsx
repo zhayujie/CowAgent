@@ -45,7 +45,7 @@ const MAX_NODES = 4;
 // The picture: where the data lives on top, the devices below
 // ---------------------------------------------------------------------------
 
-type SlotBase = SyncNode | {more: number} | {add: true};
+type SlotBase = SyncNode | {more: number};
 type Slot = SlotBase & {x: number};
 
 const HUB_DISC = 52;
@@ -64,7 +64,7 @@ function curvePoint(x0: number, y0: number, x1: number, y1: number, mid: number,
   };
 }
 
-function SyncTopology({model, onAdd}: {model: SyncModel; onAdd: () => void}) {
+function SyncTopology({model}: {model: SyncModel}) {
   const t = useTheme();
   const styles = useStyles();
   const [width, setWidth] = useState(0);
@@ -74,9 +74,6 @@ function SyncTopology({model, onAdd}: {model: SyncModel; onAdd: () => void}) {
   const raw: SlotBase[] = [...shown];
   if (more > 0) {
     raw.push({more});
-  }
-  if (model.canAdd && !model.nodes.length) {
-    raw.push({add: true});
   }
   const hubX = width / 2;
   const top = HUB_TOP + HUB_DISC + 44;
@@ -97,8 +94,8 @@ function SyncTopology({model, onAdd}: {model: SyncModel; onAdd: () => void}) {
                 return null;
               }
               const d = `M ${hubX} ${top} C ${hubX} ${mid}, ${slot.x} ${mid}, ${slot.x} ${bottom}`;
-              const off = 'add' in slot || !slot.online;
-              const live = !('add' in slot) && !!slot.live;
+              const off = !slot.online;
+              const live = !!slot.live;
               return (
                 <React.Fragment key={i}>
                   <Path
@@ -119,7 +116,7 @@ function SyncTopology({model, onAdd}: {model: SyncModel; onAdd: () => void}) {
           </Svg>
 
           {slots.map((slot, i) =>
-            'more' in slot || 'add' in slot || !slot.live || !slot.count ? null : (
+            'more' in slot || !slot.live || !slot.count ? null : (
               <View
                 key={`tag${i}`}
                 style={[styles.edgeTag, {left: (hubX + slot.x) / 2 - 34, top: mid - 10}]}
@@ -153,22 +150,6 @@ function SyncTopology({model, onAdd}: {model: SyncModel; onAdd: () => void}) {
                     <Text style={styles.moreText}>+{slot.more}</Text>
                   </View>
                 </View>
-              );
-            }
-            if ('add' in slot) {
-              return (
-                <Pressable
-                  key={`n${i}`}
-                  accessibilityRole="button"
-                  onPress={onAdd}
-                  style={({pressed}) => [styles.node, pos, pressed && styles.pressed]}>
-                  <View style={[styles.disc, styles.addDisc]}>
-                    <Icon icon={faPlus} size={15} color={t.t3} />
-                  </View>
-                  <Text style={styles.nodeName} numberOfLines={1}>
-                    {tr('sync_add')}
-                  </Text>
-                </Pressable>
               );
             }
             return (
@@ -436,7 +417,7 @@ export function SyncCard({
 
       {model && sync && (
         <View style={styles.body}>
-          <SyncTopology model={model} onAdd={() => setSheet('add')} />
+          <SyncTopology model={model} />
           <SyncFeed model={model} recent={recent} onHistory={onHistory} onVersion={onVersion} />
           {!!sync.conflicts && <ConflictsRow sync={sync} onOpen={onInbox} />}
           {!local && (
@@ -512,7 +493,6 @@ const useStyles = makeStyles(t => ({
   },
   hubDisc: {width: HUB_DISC, height: HUB_DISC, borderRadius: radius.md},
   selfDisc: {borderColor: t.accentLine, backgroundColor: t.accentSoft},
-  addDisc: {borderStyle: 'dashed', borderColor: t.line2, backgroundColor: 'transparent'},
   moreDisc: {backgroundColor: t.bg2},
   moreText: {fontSize: 13, fontWeight: '600', color: t.t2},
   moon: {

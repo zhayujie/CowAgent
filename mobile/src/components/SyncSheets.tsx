@@ -692,6 +692,8 @@ export function SyncAddSheet({
   const shown = new Set(syncCandidates(sync, servers, activeId).map(s => s.id));
   const listed = servers.filter(s => shown.has(s.id) || progress[s.id]);
   const reach = useReach(listed, visible);
+  // Devices are saved but none is listed: they all sync already.
+  const allIn = servers.some(s => !s.local && s.id !== activeId);
 
   const add = async (server: ServerProfile) => {
     let added;
@@ -726,11 +728,12 @@ export function SyncAddSheet({
                   secure
                 />
               )}
+              {!!hubName && <Text style={styles.desc}>{trf('sync_add_desc', {name: hubName})}</Text>}
               <Label>{tr('devices_mine')}</Label>
               <View style={styles.list}>
                 {!listed.length ? (
                   <StaticRow last>
-                    <Text style={styles.cellMeta}>{tr('sync_add_none')}</Text>
+                    <Text style={styles.cellMeta}>{tr(allIn ? 'sync_add_all_in' : 'sync_add_none')}</Text>
                   </StaticRow>
                 ) : (
                   listed.map((s, i) => (

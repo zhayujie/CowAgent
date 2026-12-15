@@ -163,7 +163,6 @@ export interface SyncModel {
   selfId?: string;
   /** What the device the app drives is called in the feed. */
   selfName: string;
-  canAdd?: boolean;
   git?: boolean;
 }
 
@@ -207,7 +206,6 @@ export function buildSyncModel(sync: AssetsSync, selfName: string): SyncModel {
       hubName: name,
       selfId: self.id,
       selfName: name,
-      canAdd: true,
     };
   }
 
