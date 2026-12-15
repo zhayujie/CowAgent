@@ -15,6 +15,7 @@ there is no default model — ``voice_to_text_model`` / ``text_to_voice_model``
 must be set, otherwise an error Reply is returned.
 """
 import datetime
+import os
 import random
 
 import requests
@@ -43,6 +44,8 @@ class CustomVoice(Voice):
     DEFAULT_ASR_MODEL = ""
     DEFAULT_TTS_MODEL = ""
     DEFAULT_VOICE = "alloy"
+    # The PCM an OpenAI-compatible gateway streams: 24 kHz, mono, 16-bit.
+    STREAM_PCM_FORMAT = (24000, 1, 2)
 
     def __init__(self, voice_type: str):
         self.voice_type = voice_type
@@ -104,32 +107,67 @@ class CustomVoice(Voice):
             logger.error(f"[Custom] voiceToText exception: {e}", exc_info=True)
             return Reply(ReplyType.ERROR, "我暂时还无法听清您的语音，请稍后再试吧~")
 
+    def _post_speech(self, text, response_format=None, streaming=False):
+        """POST /audio/speech and return the open response."""
+        api_key, api_base = self._resolve_credentials()
+        model = (conf().get("text_to_voice_model") or self.DEFAULT_TTS_MODEL).strip()
+        if not api_base or not model:
+            raise ValueError(
+                f"missing config: api_base={bool(api_base)}, text_to_voice_model={model!r}"
+            )
+        payload = {
+            "model": model,
+            "input": text,
+            "voice": conf().get("tts_voice_id") or self.DEFAULT_VOICE,
+        }
+        # Optional: pin the audio container. Local OpenAI-compatible servers
+        # (e.g. qwentts.cpp) stream raw PCM unless asked for a container, and
+        # a headerless PCM file is unplayable once a channel forwards it.
+        if response_format:
+            payload["response_format"] = response_format
+        if streaming:
+            payload["stream_format"] = "audio"
+        return requests.post(
+            f"{api_base.rstrip('/')}/audio/speech",
+            headers={
+                "Authorization": "Bearer " + api_key,
+                "Content-Type": "application/json",
+                **self._extra_headers(),
+            },
+            json=payload,
+            timeout=REQUEST_TIMEOUT,
+            stream=True,
+        )
+
+    def textToVoiceStream(self, text):
+        try:
+            # A WAV header states the clip length, which is unknown until the
+            # last sample, so a streamed clip is only ever raw PCM.
+            response = self._post_speech(text, response_format="pcm", streaming=True)
+        except Exception as e:
+            logger.warning(f"[Custom] textToVoiceStream unavailable: {e}")
+            return None
+        mime = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if response.status_code != 200 or mime != "audio/pcm":
+            logger.warning(
+                f"[Custom] textToVoiceStream not streamed: status={response.status_code}, "
+                f"content-type={mime!r}"
+            )
+            response.close()
+            return None
+
+        def chunks():
+            try:
+                yield from response.iter_content(4096)
+            finally:
+                response.close()
+
+        return chunks()
+
     def textToVoice(self, text):
         try:
-            api_key, api_base = self._resolve_credentials()
-            model = (conf().get("text_to_voice_model") or self.DEFAULT_TTS_MODEL).strip()
-            if not api_base or not model:
-                logger.error(
-                    f"[Custom] textToVoice missing config: api_base={bool(api_base)}, "
-                    f"text_to_voice_model={model!r}"
-                )
-                return Reply(ReplyType.ERROR, "遇到了一点小问题，请稍后再问我吧")
-            url = f"{api_base.rstrip('/')}/audio/speech"
-            response = requests.post(
-                url,
-                headers={
-                    "Authorization": "Bearer " + api_key,
-                    "Content-Type": "application/json",
-                    **self._extra_headers(),
-                },
-                json={
-                    "model": model,
-                    "input": text,
-                    "voice": conf().get("tts_voice_id") or self.DEFAULT_VOICE,
-                },
-                timeout=REQUEST_TIMEOUT,
-                stream=True,
-            )
+            response_format = (conf().get("text_to_voice_response_format") or "").strip()
+            response = self._post_speech(text, response_format)
             if response.status_code != 200:
                 logger.error(
                     f"[Custom] textToVoice failed: status={response.status_code}, "
@@ -145,8 +183,23 @@ class CustomVoice(Voice):
                     f"[Custom] textToVoice audio too large: over {MAX_FILE_BYTES} bytes"
                 )
                 return Reply(ReplyType.ERROR, "遇到了一点小问题，请稍后再问我吧")
+            # Name the clip for the container it actually carries: an
+            # OpenAI-compatible server may answer WAV while the request omitted
+            # response_format, and channels forward this path as a file.
+            try:
+                with open(file_name, "rb") as fh:
+                    head = fh.read(4)
+                if head == b"RIFF":
+                    wav_name = file_name[: -len(".mp3")] + ".wav"
+                    os.replace(file_name, wav_name)
+                    file_name = wav_name
+            except OSError as relabel_error:
+                logger.warning(f"[Custom] could not relabel audio file: {relabel_error}")
             logger.info("[Custom] textToVoice success")
             return Reply(ReplyType.VOICE, file_name)
+        except ValueError as e:
+            logger.error(f"[Custom] textToVoice {e}")
+            return Reply(ReplyType.ERROR, "遇到了一点小问题，请稍后再问我吧")
         except Exception as e:
             logger.error(f"[Custom] textToVoice exception: {e}", exc_info=True)
             return Reply(ReplyType.ERROR, "遇到了一点小问题，请稍后再问我吧")
