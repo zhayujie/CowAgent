@@ -20,6 +20,7 @@ def test_every_backend_has_a_search_matching_its_declared_args():
             expected.append("freshness")
         if backend.accepts_summary:
             expected.append("summary")
+        expected.extend(backend.params)
         assert names == expected, backend.name
 
 

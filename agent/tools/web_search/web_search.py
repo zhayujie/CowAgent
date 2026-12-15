@@ -66,7 +66,9 @@ import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils import serpapi, tinyfish
-from agent.tools.web_search.providers import PROVIDERS, anonymous_opt_in, get_provider  # noqa: F401
+from agent.tools.web_search.providers import (  # noqa: F401
+    KEENABLE_OBJECTIVE_MAX_CHARS, PROVIDERS, anonymous_opt_in, get_provider,
+)
 from common.log import logger
 from config import conf
 
@@ -942,7 +944,8 @@ class WebSearch(BaseTool):
     # Keenable
     # ------------------------------------------------------------------
 
-    def _search_keenable(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
+    def _search_keenable(self, query: str, count: int, freshness: str, summary: bool,
+                         objective: Any = None) -> ToolResult:
         api_key = _get_api_key("keenable")
         # Keenable serves anonymous traffic on a public endpoint that wants an
         # app title instead of a key (rate limited per IP: 10 requests/s,
@@ -967,6 +970,11 @@ class WebSearch(BaseTool):
             "snippet_max_length": 1000 if summary else 300,
         }
         payload.update(self._keenable_build_freshness_filter(freshness))
+        # Optional hint written by the model; sent only when non-blank and
+        # never logged.
+        objective = objective.strip()[:KEENABLE_OBJECTIVE_MAX_CHARS].strip() if isinstance(objective, str) else ""
+        if objective:
+            payload["objective"] = objective
 
         logger.debug(
             f"[WebSearch] keenable: query='{query}', max_results={payload['max_results']}, keyed={bool(api_key)}"

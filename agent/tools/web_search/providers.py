@@ -90,7 +90,22 @@ class SearchProvider:
             call.append(freshness)
         if self.accepts_summary:
             call.append(summary)
+        call.extend(args.get(name) for name in self.params)
         return getattr(tool, f"_search_{self.name}")(*call)
+
+
+KEENABLE_OBJECTIVE_MAX_CHARS = 1000
+
+KEENABLE_PARAMS: Dict[str, dict] = {
+    "objective": {
+        "type": "string",
+        "description": (
+            "Optional. One to three sentences on what a useful result must contain and context the query "
+            "leaves out (names, dates, places, sources to prefer or avoid). Self-contained; no personal or "
+            "sensitive information."
+        ),
+    },
+}
 
 
 PROVIDERS: Tuple[SearchProvider, ...] = (
@@ -118,7 +133,8 @@ PROVIDERS: Tuple[SearchProvider, ...] = (
     SearchProvider("searchapi", "SearchApi", key_field="searchapi_api_key", env="SEARCHAPI_API_KEY"),
     SearchProvider("searxng", "SearXNG", url_field="searxng_url", url_env="SEARXNG_URL"),
     SearchProvider("keenable", "Keenable", key_field="keenable_api_key", env="KEENABLE_API_KEY",
-                   anonymous_field="keenable_anonymous", accepts_freshness=True, accepts_summary=True),
+                   anonymous_field="keenable_anonymous", accepts_freshness=True, accepts_summary=True,
+                   params=KEENABLE_PARAMS),
     SearchProvider("serpapi", "SerpApi", key_field="serpapi_api_key", env="SERPAPI_API_KEY"),
     SearchProvider("tinyfish", "TinyFish", key_field="tinyfish_api_key", env="TINYFISH_API_KEY",
                    accepts_freshness=True),
