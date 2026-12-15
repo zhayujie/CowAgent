@@ -1190,10 +1190,6 @@ class WebChannel(ChatChannel):
                 addressed = _addressed_agent_id(typed_prompt, roster)
             if addressed and addressed != resolved_agent_id:
                 context["speaker_agent_id"] = addressed
-            # Sent from the desktop app's own window, rather than from a browser that
-            # reached the console over the network: only such a turn may operate this computer.
-            if _is_loopback_request() and _desktop_token_matches():
-                context["from_desktop_app"] = True
             if is_voice_input:
                 # Web channel runs its own TTS post-pipeline via
                 # _maybe_dispatch_auto_tts; don't set desire_rtype here or

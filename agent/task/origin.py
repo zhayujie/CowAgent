@@ -55,6 +55,8 @@ def origin_from_scheduled_action(action: dict, agent_id: str = "") -> Dict[str, 
         origin["dingtalk_sender_staff_id"] = action["dingtalk_sender_staff_id"]
     if action.get("silent"):
         origin["silent"] = True
+    if "by_admin" in action:
+        origin["by_admin"] = bool(action["by_admin"])
     return origin
 
 

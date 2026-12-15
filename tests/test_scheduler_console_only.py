@@ -84,7 +84,7 @@ def test_create_without_channel_makes_a_console_task(tmp_path):
     saved = store.get_task(res["task"]["id"])
     assert saved["agent_id"] == "helper"
     assert saved["action"] == {"type": "agent_task", "channel_type": "web", "receiver": "",
-                               "task_description": "summarise the week"}
+                               "task_description": "summarise the week", "by_admin": True}
 
 
 def test_create_still_refuses_a_web_session_as_recipient(tmp_path):

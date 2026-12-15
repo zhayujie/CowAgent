@@ -195,7 +195,7 @@ class TasksHandler:
                 prompt=prompt,
                 agent_id=agent_id,
                 source=st.SOURCE_MANUAL,
-                origin=apply_target({"agent_id": agent_id}, target),
+                origin=apply_target({"agent_id": agent_id, "by_admin": True}, target),
                 checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
                 dedupe_key=str(data.get("key") or "").strip()[:200],

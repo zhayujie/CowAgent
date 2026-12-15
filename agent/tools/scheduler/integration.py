@@ -8,6 +8,7 @@ import threading
 import time
 import unicodedata
 from typing import Dict, Optional
+from agent.guest.contacts import created_by_admin
 from config import conf
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
@@ -1066,6 +1067,7 @@ def _execute_agent_task(
         # Mark this as a scheduled task execution to prevent recursive task creation
         context["is_scheduled_task"] = True
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
+        context["by_admin"] = created_by_admin(action)
         
         try:
             # Each run starts clean: earlier runs of the task are not its context.
@@ -1349,6 +1351,7 @@ def _execute_skill_call(
         # an empty skill result is a legitimate outcome instead of a retry.
         context["is_scheduled_task"] = True
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
+        context["by_admin"] = created_by_admin(action)
 
         try:
             reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=True)

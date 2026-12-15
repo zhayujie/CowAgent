@@ -272,6 +272,7 @@ class TaskTool(BaseTool):
         from agent.task import store as st
         from agent.task.checkpoints import normalize_checkpoints
         from agent.task import targets
+        from agent.guest.contacts import is_admin_turn
         from agent.task.origin import origin_from_context
         from agent.task.runner import create_task, origin_context_summary
 
@@ -281,6 +282,7 @@ class TaskTool(BaseTool):
             return ToolResult.fail("Error: prompt is required for create")
         agent = self.context
         origin = origin_from_context(context)
+        origin["by_admin"] = is_admin_turn(context)
         # The task runs in its own session, which has no prefs: without this it
         # would get the global mode, possibly more than this conversation has.
         if getattr(agent, "permission_mode", None):

@@ -248,6 +248,41 @@ def _try_claim(text: str, channel_type: str, instance_id: str, sender: str, name
 MESSAGE_DB_WAIT = 1.0
 
 
+def is_admin_turn(context) -> bool:
+    """Whether a turn comes from the owner: the console or terminal, a personal channel, an admin
+    of an IM channel, or a task one of them set up."""
+    if context is None:
+        return False
+    if context.get("is_task") or context.get("is_scheduled_task"):
+        return bool(context.get("by_admin"))
+    access = context.get("access")
+    if access is not None:
+        return access.role == ADMIN
+    channel_type = str(context.get("channel_type") or "")
+    return channel_type in _OWNER_CHANNELS or is_personal(channel_type)
+
+
+def created_by_admin(record: Optional[dict]) -> bool:
+    """Whether a task or schedule was set up by the owner, as recorded when it was created. One
+    stored before that was recorded counts as the owner's when it came from the console, the
+    terminal or a personal channel, or from an admin's private chat."""
+    record = record or {}
+    if "by_admin" in record:
+        return bool(record["by_admin"])
+    channel_type = str(record.get("channel_type") or "")
+    if not channel_type or channel_type in _OWNER_CHANNELS or is_personal(channel_type):
+        return True
+    receiver = str(record.get("receiver") or "")
+    if record.get("is_group") or not receiver:
+        return False
+    try:
+        contact = store.contact_by_receiver(str(record.get("instance_id") or channel_type), receiver)
+    except Exception as e:
+        logger.warning(f"[Contacts] Could not read who set up a task: {e}")
+        return False
+    return bool(contact and contact.get("role") == ADMIN)
+
+
 def resolve(context, channel=None) -> Optional[Access]:
     """Record the sender and decide who answers them. None for messages that
     are not from someone reaching an IM channel. Never raises."""

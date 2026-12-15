@@ -24,7 +24,8 @@ from config import conf
 _ALLOWED_ACTION_TYPES = ("send_message", "agent_task")
 
 # Origin, permissions and channel-specific delivery IDs are server-managed.
-_PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode", "dingtalk_sender_staff_id")
+_PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode", "dingtalk_sender_staff_id",
+                            "by_admin")
 
 
 def _resolve_instance_agent_id(instance_id: str) -> str:
@@ -899,6 +900,8 @@ class SchedulerCreateHandler:
                 action["content"] = content
             else:
                 action["task_description"] = content
+                # Set up in the console, which only its owner reaches.
+                action["by_admin"] = True
                 if action_in.get("silent"):
                     action["silent"] = True
                 _set_task_model(action, action_in.get("model"), action_in.get("provider"))

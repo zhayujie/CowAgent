@@ -19,6 +19,7 @@ from agent.tools.scheduler.time_utils import (
     utc_now,
 )
 
+from agent.guest.contacts import created_by_admin, is_admin_turn
 from agent.tools.base_tool import BaseTool, ToolResult
 from bridge.context import Context
 from common import i18n
@@ -294,6 +295,7 @@ class SchedulerTool(BaseTool):
                 "origin_session_id": context.get("session_id") or "",
                 "origin_agent_id": context.get("agent_id") or "",
                 "permission_mode": self._creator_permission_mode(context),
+                "by_admin": is_admin_turn(context),
             }
             # silent only applies to ai_task; fixed messages always deliver
             if kwargs.get("silent", False):
@@ -521,6 +523,7 @@ class SchedulerTool(BaseTool):
                 if recorded:
                     mode = min(normalize_mode(recorded, mode), mode, key=MODES.index)
                 action["permission_mode"] = mode
+                action["by_admin"] = created_by_admin(action) and is_admin_turn(self.current_context)
         elif message:
             if action.get("type") != "send_message":
                 return _SchedulerError("错误: 该任务是 AI 任务，请用 ai_task 修改内容")

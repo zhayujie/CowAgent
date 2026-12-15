@@ -344,6 +344,7 @@ def _recovery_note(task: dict) -> str:
 
 def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict = None):
     """Run one round. ``outcome`` gets ``step_limit`` when the run was cut off."""
+    from agent.guest.contacts import created_by_admin
     from bridge.context import Context, ContextType
     from common.runtime_identity import identity_scope
 
@@ -366,6 +367,7 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict
     if task.get("source") == st.SOURCE_SCHEDULE:
         # Lets the run end with nothing to report, as scheduled runs may.
         context["is_scheduled_task"] = True
+    context["by_admin"] = created_by_admin(task.get("origin"))
     context["display"] = _round_display(task, prompt)
     from agent.task.origin import serving_web_channel
 
