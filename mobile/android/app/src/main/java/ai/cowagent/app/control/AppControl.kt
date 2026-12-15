@@ -31,10 +31,12 @@ class ControlError(val code: String, message: String = code) : Exception(message
 object AppControl {
   private const val MAX_ELEMENTS = 80
   private const val TEXT_CHARS = 80
-  // A step has settled once the app's screen stays unchanged this long, or after the cap
-  // (screens with a running animation never stay unchanged).
-  private const val QUIET_MS = 350L
-  private const val SETTLE_CAP_MS = 2500L
+  // A step has settled once the app's screen, having changed, stays unchanged for QUIET_MS, or
+  // when it has not changed within REACT_MS, or after the cap (screens with a running animation
+  // never stay unchanged).
+  private const val REACT_MS = 350L
+  private const val QUIET_MS = 200L
+  private const val SETTLE_CAP_MS = 1200L
   private const val LAUNCH_CAP_MS = 6000L
   private const val LOAD_CAP_MS = 2000L
   // A page between two screens shows little more than its back button and a title.
@@ -42,6 +44,8 @@ object AppControl {
 
   private class Session(val pkg: String, val label: String) {
     var steps = 0
+    /** When the latest step was sent, in uptime milliseconds: changes after it are its effect. */
+    var actedAt = 0L
     @Volatile var takenOver = false
     @Volatile var finished = false
     var nodes: List<AccessibilityNodeInfo> = emptyList()
@@ -75,6 +79,8 @@ object AppControl {
     while (service.rootInActiveWindow?.packageName?.toString() != pkg && SystemClock.uptimeMillis() < deadline) {
       Thread.sleep(100)
     }
+    // Settled from the moment the app is in front: it may still be drawing its first screen.
+    s.actedAt = SystemClock.uptimeMillis()
     return result(service, s).put("app", label)
   }
 
@@ -147,6 +153,7 @@ object AppControl {
       throw ControlError("in_chat")
     }
     if (pkg != s.pkg) throw leftApp(service, s, pkg)
+    s.actedAt = SystemClock.uptimeMillis()
     return when (action) {
       "screen" -> {
         service.overlay.step(service.getString(R.string.control_step_read))
@@ -203,7 +210,7 @@ object AppControl {
 
   /** The screen once the step has settled, so the agent sees what it did without asking again. */
   private fun result(service: CowControlService, s: Session): JSONObject {
-    settle(service)
+    settle(service, s.actedAt)
     val deadline = SystemClock.uptimeMillis() + LOAD_CAP_MS
     while (true) {
       val root = service.rootInActiveWindow
@@ -227,13 +234,17 @@ object AppControl {
     pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
   }.getOrDefault(pkg)
 
-  private fun settle(service: CowControlService) {
-    val start = SystemClock.uptimeMillis()
-    service.lastChange = start
+  private fun settle(service: CowControlService, actedAt: Long) {
     while (true) {
-      Thread.sleep(50)
       val now = SystemClock.uptimeMillis()
-      if (now - service.lastChange >= QUIET_MS || now - start >= SETTLE_CAP_MS) return
+      val changed = service.lastChange
+      if (now - actedAt >= SETTLE_CAP_MS) return
+      if (changed < actedAt) {
+        if (now - actedAt >= REACT_MS) return
+      } else if (now - changed >= QUIET_MS) {
+        return
+      }
+      Thread.sleep(30)
     }
   }
 
