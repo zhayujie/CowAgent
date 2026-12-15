@@ -100,14 +100,9 @@ KEENABLE_PARAMS: Dict[str, dict] = {
     "objective": {
         "type": "string",
         "description": (
-            "Optional. Two or three natural sentences, with no field labels and no line breaks, that cover: "
-            "the exact facts, entities, numbers, dates or names a useful page must contain; task context the "
-            "query does not state (who, where, when, eligibility, date window); which kinds of sources count "
-            "or must be excluded; what is already established from earlier steps; and what is still unknown. "
-            "Every sentence must be self-contained: name the entities, places, dates and figures explicitly, "
-            "and never refer to 'the task', 'the clue', 'the question', 'above' or earlier results. Do not "
-            "paste the conversation, and do not include personal, confidential or sensitive information. "
-            "At most 1,000 characters."
+            "Optional. One to three sentences on what a useful result must contain and context the query "
+            "leaves out (names, dates, places, sources to prefer or avoid). Self-contained; no personal or "
+            "sensitive information."
         ),
     },
 }

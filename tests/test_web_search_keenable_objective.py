@@ -1,6 +1,5 @@
 """Keenable's optional `objective`: visible and sent only for Keenable, and
 every other backend's schema and call stay as they were."""
-import json
 import logging
 from unittest.mock import MagicMock
 
