@@ -4,6 +4,7 @@ import { Shrink, Trash2, Sliders } from 'lucide-react'
 import { apiClient } from '../api/client'
 import { t } from '../i18n'
 import { useChatStore } from '../store/chatStore'
+import { askConfirm } from '../store/confirmStore'
 import { sessionOwner } from '../store/sessionStore'
 import type { ContextUsage } from '../types'
 import ContextUsageDonut, {
@@ -82,6 +83,8 @@ const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
   pinnedRef.current = pinned
   const compactingRef = useRef(false)
   compactingRef.current = compacting
+  const streamingRef = useRef(isStreaming)
+  streamingRef.current = isStreaming
   const usageRef = useRef<ContextUsage | null>(null)
   usageRef.current = usage
 
@@ -194,15 +197,27 @@ const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
   }, [open, positionCard])
 
   // --- actions ---
-  const doClear = () => {
-    if (compacting) return
-    if (isStreaming) {
+  const clearBlocked = () => {
+    if (compactingRef.current) return true
+    if (streamingRef.current) {
       flashToast(t('ctx_busy_turn'))
-      return
+      return true
     }
+    return false
+  }
+
+  const doClear = async () => {
+    if (clearBlocked()) return
+    closeCard()
+    const ok = await askConfirm({
+      titleKey: 'chat_clear_context',
+      msgKey: 'ctx_clear_confirm',
+      okKey: 'ctx_act_clear',
+    })
+    // A reply may have started while the dialog was open.
+    if (!ok || clearBlocked()) return
     onClearContext()
     setUsage(null)
-    closeCard()
   }
 
   const doAdjust = () => {

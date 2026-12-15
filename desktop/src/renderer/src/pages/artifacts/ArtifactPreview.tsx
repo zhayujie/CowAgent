@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Plus, MessageSquare, ListPlus, ExternalLink, FolderOpen, Download, EyeOff, X, Pencil, FileX, Loader2,
+  Plus, MessageSquare, ListPlus, ExternalLink, FolderOpen, Download, EyeOff, X, Pencil, SquarePen, FileX, Loader2,
 } from 'lucide-react'
 import { t } from '../../i18n'
 import apiClient from '../../api/client'
@@ -12,6 +12,8 @@ import { MENU_KINDS, MENU_TITLE_MAX, newMenuId } from '../../lib/menu'
 import { usePlatform } from '../../hooks/usePlatform'
 import { findAgent, selectMultiAgent, useAgentStore } from '../../store/agentStore'
 import { useMenuStore } from '../../store/menuStore'
+import { useMdEditorStore } from '../../store/mdEditorStore'
+import { docRefusal } from '../../store/docEditorStore'
 import { useArtifactStore, artName, ART_TITLE_MAX, type ArtifactShown } from '../../store/artifactStore'
 import { downloadArtifact } from './ArtifactCard'
 import { dateTime } from './format'
@@ -113,6 +115,7 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ item, onJump, resizin
   const { isMac } = usePlatform()
   const multiAgent = useAgentStore(selectMultiAgent)
   const adding = useArtifactStore((s) => s.adding)
+  const fileSeq = useArtifactStore((s) => s.fileSeq[item.abs_path] || 0)
   const { add, remove, closePreview, flash } = useArtifactStore.getState()
 
   const entry = useMemo<WorkspaceEntry>(
@@ -132,7 +135,39 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ item, onJump, resizin
   )
 
   const canAdd = item.id == null && item.exists && !!item.origin?.session_id
+  const canEdit = item.exists && item.kind === 'markdown'
   const canMenu = item.exists && MENU_KINDS.has(item.kind)
+
+  /** Edit the file in the fullscreen editor, in its own session's workspace. */
+  const edit = async () => {
+    const session = item.session_id || item.origin?.session_id || ''
+    const agent = item.agent_id || item.origin?.agent_id || ''
+    let res: Awaited<ReturnType<typeof apiClient.workspaceRead>>
+    try {
+      res = await apiClient.workspaceRead(item.abs_path, session, agent)
+    } catch (e) {
+      flash(`${t('ws_edit_load_failed')}: ${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
+    if (res.status !== 'success') {
+      flash(res.message || t('ws_edit_load_failed'))
+      return
+    }
+    if (!res.editable) {
+      flash(docRefusal(res))
+      return
+    }
+    useMdEditorStore.getState().open({
+      name: artName(item),
+      path: item.rel_path,
+      // A text area reports CRLF as LF, so a CRLF file would look modified at once.
+      content: res.content.replace(/\r\n/g, '\n'),
+      mtime: res.mtime,
+      write: (content, expectedMtime) =>
+        apiClient.workspaceWrite({ path: item.abs_path, content, session, agent, expectedMtime }),
+      onSaved: () => useArtifactStore.getState().touchFile(item.abs_path),
+    })
+  }
   const canReveal = item.exists && !!item.abs_path && !!window.electronAPI?.revealPath && !apiClient.isRemote()
 
   const openExternally = async () => {
@@ -224,6 +259,11 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ item, onJump, resizin
               <MessageSquare size={14} />
             </HeadButton>
           )}
+          {canEdit && (
+            <HeadButton label={t('doc_edit')} onClick={() => void edit()}>
+              <SquarePen size={14} />
+            </HeadButton>
+          )}
           {canMenu && (
             <HeadButton label={t('menu_add_to_menu')} onClick={addToMenu}>
               <ListPlus size={15} />
@@ -261,7 +301,8 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ item, onJump, resizin
 
       <div className="flex-1 min-h-0 overflow-auto" style={resizing ? { pointerEvents: 'none' } : undefined}>
         {item.exists ? (
-          <FilePreview file={entry} />
+          // Keyed so a save from the editor re-reads the file: its URL is unchanged.
+          <FilePreview key={fileSeq} file={entry} />
         ) : (
           <div className="h-full flex flex-col items-center justify-center gap-2.5 text-content-tertiary text-[13px]">
             <FileX size={24} className="opacity-50" />

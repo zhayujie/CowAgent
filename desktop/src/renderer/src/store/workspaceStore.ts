@@ -3,6 +3,7 @@ import apiClient from '../api/client'
 import { t } from '../i18n'
 import { isEditable } from '../lib/fileKind'
 import { askConfirm } from './confirmStore'
+import { guardMdEditor, useMdEditorStore } from './mdEditorStore'
 import type { Artifact, ArtifactOrigin, WorkspaceEntry } from '../types'
 
 const WIDTH_KEY = 'cow_workspace_width'
@@ -350,13 +351,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const previewable = turnArtifacts.filter((a) => a.previewable)
     set({ turnArtifacts: [] })
     // Never replace an open editor: the file cards stay in the message either way.
-    if (autoOpenSuppressed || edit || previewable.length !== 1) return
+    if (autoOpenSuppressed || edit || useMdEditorStore.getState().target || previewable.length !== 1) return
     // The turn just ended, so it isn't persisted with a seq yet; the Agent is
     // the session's owner, worked out when the file is taken to the artifacts view.
     preview(previewable[0], { origin: { session_id: sessionId, agent_id: '', turn_seq: null } })
   },
 
   guardUnsavedEdit: async () => {
+    // The fullscreen Markdown editor covers the conversation it was opened from.
+    if (!(await guardMdEditor())) return false
     const { edit } = get()
     if (!edit?.dirty) return true
     const ok = await askConfirm({
@@ -402,6 +405,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     // keeps a CRLF file from looking modified the instant it loads. It also means
     // saving rewrites the file with LF endings, as the web console does.
     const content = res.content.replace(/\r\n/g, '\n')
+    if (current.kind === 'markdown') {
+      set({ editNotice: null })
+      useMdEditorStore.getState().open({
+        name: current.name,
+        path: current.path,
+        content,
+        mtime: res.mtime,
+        write: (text, expectedMtime) =>
+          apiClient.workspaceWrite({ path: target, content: text, session: sessionId, expectedMtime }),
+        onSaved: ({ size, mtime }) =>
+          set((s) =>
+            s.current?.path === current.path
+              ? {
+                  current: { ...s.current, size: size ?? s.current.size, mtime: mtime ?? s.current.mtime },
+                  previewSeq: s.previewSeq + 1,
+                }
+              : s
+          ),
+      })
+      return
+    }
     set({
       open: true,
       tab: 'preview',

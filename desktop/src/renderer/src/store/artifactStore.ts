@@ -51,6 +51,8 @@ interface ArtifactState {
   /** Bumped when the selection should be brought to the middle of the view. */
   revealSeq: number
   notice: { text: string; shown: boolean } | null
+  /** Bumped per absolute path when the file is rewritten here, so its views repaint. */
+  fileSeq: Record<string, number>
 
   setKind: (kind: KindFilter) => void
   setQuery: (query: string) => void
@@ -69,6 +71,7 @@ interface ArtifactState {
   remove: (item: ArtifactShown) => Promise<void>
   add: (item: ArtifactShown) => Promise<void>
   flash: (text: string) => void
+  touchFile: (absPath: string) => void
 }
 
 /** What the view calls the file: the name the user gave it, else its file name. */
@@ -179,6 +182,7 @@ export const useArtifactStore = create<ArtifactState>((set, get) => {
     selected: null,
     revealSeq: 0,
     notice: null,
+    fileSeq: {},
 
     setKind: (kind) => {
       if (kind === get().kind) return
@@ -365,6 +369,8 @@ export const useArtifactStore = create<ArtifactState>((set, get) => {
       // The text stays while it fades out.
       noticeTimer = setTimeout(() => set((s) => ({ notice: s.notice && { ...s.notice, shown: false } })), NOTICE_MS)
     },
+
+    touchFile: (absPath) => set((s) => ({ fileSeq: { ...s.fileSeq, [absPath]: (s.fileSeq[absPath] || 0) + 1 } })),
   }
 })
 

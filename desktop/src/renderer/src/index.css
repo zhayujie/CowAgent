@@ -229,6 +229,17 @@ body[data-wallpaper='on'] .session-list.bg-surface {
   -webkit-backdrop-filter: none;
 }
 
+/* While a column edge is dragged, an iframe under the pointer would take the
+   mousemove stream, and text would get selected along the way. */
+body.is-col-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+body.is-col-resizing iframe,
+body.is-col-resizing webview {
+  pointer-events: none;
+}
+
 /* ---- New-chat home page under a wallpaper ------------------------
    When a wallpaper is active, the empty chat home keeps its original
    centered layout; the suggestion cards just get a premium frosted-glass

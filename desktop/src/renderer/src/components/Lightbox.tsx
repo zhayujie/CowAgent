@@ -43,7 +43,9 @@ const Lightbox: React.FC = () => {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/85 cursor-zoom-out"
+      // no-drag: the close button sits over the titlebar's drag strip, which
+      // would otherwise turn a click on it into a window drag.
+      className="titlebar-no-drag fixed inset-0 z-[9999] flex items-center justify-center bg-black/85 cursor-zoom-out"
       onClick={close}
       role="dialog"
       aria-modal="true"

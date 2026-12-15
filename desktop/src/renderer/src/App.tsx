@@ -19,6 +19,7 @@ import { guardDocEditors } from './store/docEditorStore'
 import WorkspacePanel from './components/WorkspacePanel'
 import Lightbox from './components/Lightbox'
 import ConfirmDialog from './components/ConfirmDialog'
+import MarkdownEditor from './components/MarkdownEditor'
 import { initUpdateListener } from './store/updateStore'
 import { isChatConfigured, useOnboardingStore } from './store/onboardingStore'
 import OnboardingWizard from './components/OnboardingWizard'
@@ -424,6 +425,10 @@ const App: React.FC = () => {
           {(isChat || (isTaskDetail && taskPreview)) && !showProductGate && !showOnboarding && <WorkspacePanel />}
         </div>
       </div>
+      {/* Last: Electron applies -webkit-app-region in document order, ignoring
+          z-index, so the drag strips of the headers underneath would otherwise
+          swallow clicks on the editor's own header buttons. */}
+      <MarkdownEditor />
     </div>
   )
 }

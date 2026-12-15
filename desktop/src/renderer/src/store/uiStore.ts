@@ -2,6 +2,9 @@ import { create } from 'zustand'
 
 const NAV_KEY = 'cow_nav_collapsed'
 const SESSIONS_KEY = 'cow_sessions_collapsed'
+const SESSIONS_WIDTH_KEY = 'cow_session_panel_width'
+export const SESSIONS_MIN_WIDTH = 240
+const SESSIONS_MAX_WIDTH = 600
 const TASK_NOTIFY_KEY = 'cow_task_notify'
 const TASK_NOTIFY_SOUND_KEY = 'cow_task_notify_sound'
 
@@ -15,6 +18,9 @@ interface UIState {
   sessionsCollapsed: boolean
   toggleSessions: () => void
   setSessionsCollapsed: (v: boolean) => void
+  /** Session list width in px, set by dragging its right edge. */
+  sessionsWidth: number
+  setSessionsWidth: (w: number) => void
 
   /** OS notification when an agent run finishes (done or error). */
   taskNotify: boolean
@@ -31,6 +37,15 @@ interface UIState {
 function readBool(key: string, fallback = false): boolean {
   const v = localStorage.getItem(key)
   return v === null ? fallback : v === '1'
+}
+
+function clampSessionsWidth(w: number): number {
+  return Math.round(Math.max(SESSIONS_MIN_WIDTH, Math.min(SESSIONS_MAX_WIDTH, w)))
+}
+
+function readSessionsWidth(): number {
+  const raw = parseInt(localStorage.getItem(SESSIONS_WIDTH_KEY) || '', 10)
+  return Number.isFinite(raw) ? clampSessionsWidth(raw) : SESSIONS_MIN_WIDTH
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -56,6 +71,12 @@ export const useUIStore = create<UIState>((set) => ({
   setSessionsCollapsed: (v) => {
     localStorage.setItem(SESSIONS_KEY, v ? '1' : '0')
     set({ sessionsCollapsed: v })
+  },
+  sessionsWidth: readSessionsWidth(),
+  setSessionsWidth: (w) => {
+    const next = clampSessionsWidth(w)
+    localStorage.setItem(SESSIONS_WIDTH_KEY, String(next))
+    set({ sessionsWidth: next })
   },
 
   taskNotify: readBool(TASK_NOTIFY_KEY, true),
