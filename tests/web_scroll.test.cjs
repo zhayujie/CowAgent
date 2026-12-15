@@ -68,6 +68,19 @@ test('already at bottom does not suppress the next upward gesture', () => {
     assert.equal(s.run('_autoScrollEnabled'), false);
 });
 
+test('a wheel that never moved the list does not pause the follow a send forces', () => {
+    const s = setup();
+    s.box.scrollHeight = 1200;
+    s.listeners.wheel({ deltaY: -1 }); // e.g. scrolled inside a code block
+    s.run('scrollChatToBottom(true)');
+    s.scroll(s.box.scrollTop); // the event of that forced scroll
+    assert.equal(s.run('_autoScrollEnabled'), true);
+    s.box.scrollHeight = 1300; // the loading indicator lands below
+    s.run('scrollChatToBottom()');
+    s.flush();
+    assert.equal(s.box.scrollTop, 1200);
+});
+
 test('stream updates coalesce and queued scrolling respects a later user pause', () => {
     const s = setup();
     s.scroll(900); // establish the current position as the browser scroll event does

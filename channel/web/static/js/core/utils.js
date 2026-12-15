@@ -158,6 +158,9 @@ function scrollChatToBottom(force) {
     if (force) {
         cancelQueuedChatScroll();
         _autoScrollEnabled = true;
+        // A wheel that never moved the list leaves its intent behind; read by
+        // this scroll's event, it would turn following off again at once.
+        _userScrollIntent = null;
         _applyChatBottomScroll();
         return;
     }
