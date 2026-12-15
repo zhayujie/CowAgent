@@ -22,6 +22,8 @@ interface AssetsState {
   syncNow: () => Promise<void>;
   /** Throws what the server refused with. */
   leave: () => Promise<void>;
+  /** The main device turns one device away; throws what the server refused with. */
+  removeDevice: (deviceId: string) => Promise<void>;
   applySync: (sync?: AssetsSync) => void;
 }
 
@@ -88,6 +90,10 @@ export const useAssetsStore = create<AssetsState>((set, get) => ({
 
   leave: async () => {
     get().applySync((await assetsSync({action: 'leave'})).sync);
+  },
+
+  removeDevice: async deviceId => {
+    get().applySync((await assetsSync({action: 'remove', device: deviceId})).sync);
   },
 
   applySync: sync => {

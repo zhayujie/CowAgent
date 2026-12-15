@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { Check, KeyRound, Loader2, Plus, Server, GitBranch } from 'lucide-react'
+import { Check, Clock, KeyRound, Loader2, RotateCw, Server, GitBranch } from 'lucide-react'
 import { t, tf } from '../../i18n'
-import apiClient from '../../api/client'
+import apiClient, { type PairingCode } from '../../api/client'
 import { instanceHost, type Instance } from '../../api/instances'
 import type { AssetsResult, AssetsSync, SyncAction } from '../../assetsTypes'
 import { useAssetsStore } from '../../store/assetsStore'
@@ -65,17 +65,17 @@ async function syncCall(item: Instance | null, body: SyncAction, selfName: strin
         sync?: AssetsSync
       })
     : await localCall(() => apiClient.assetsSync(body), selfName)
-  if (data.status !== 'success') throw new Error(syncFailureText(data, item ? item.name : undefined))
+  if (data.status !== 'success') throw new Error(syncFailureText(data))
   return data
 }
 
-/** A pairing link from the device keeping the data. */
-async function syncInvite(item: Instance | null, selfName: string): Promise<string> {
+/** A pairing code from the device keeping the data. */
+async function syncPairing(item: Instance | null, selfName: string): Promise<PairingCode> {
   const data = (
     item
       ? await remotePost(item, '/api/pairing', { base_url: item.url }, 10000)
       : await localCall(() => apiClient.createPairing(apiClient.getInstance()?.url || ''), selfName)
-  ) as AssetsResult & { link?: string }
+  ) as AssetsResult & PairingCode
   if (data.status !== 'success' || !data.link) {
     throw new Error(
       data.reason === 'local_only'
@@ -83,8 +83,10 @@ async function syncInvite(item: Instance | null, selfName: string): Promise<stri
         : data.message || t('devices_pair_failed'),
     )
   }
-  return data.link
+  return data
 }
+
+const syncInvite = async (item: Instance | null, selfName: string): Promise<string> => (await syncPairing(item, selfName)).link
 
 /** Devices the app can drive that could join: not the one it drives, not one syncing here already. */
 function syncCandidates(sync: AssetsSync | null, items: Instance[], activeId: string): Instance[] {
@@ -189,13 +191,6 @@ const PickRow: React.FC<{
   </label>
 )
 
-const StaticRow: React.FC<{ children: React.ReactNode; action?: React.ReactNode }> = ({ children, action }) => (
-  <div className="flex items-center gap-3 px-3.5 py-2.5">
-    {children}
-    {action && <span className="flex-shrink-0 flex items-center max-w-[45%]">{action}</span>}
-  </div>
-)
-
 const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({ label, hint, children }) => (
   <label className="grid gap-1.5">
     <span className="text-xs font-medium text-content-secondary">{label}</span>
@@ -219,8 +214,6 @@ const LinkBtn: React.FC<{ onClick: () => void; disabled?: boolean; children: Rea
   </button>
 )
 
-const BTN_SM = '!h-7 !px-3 !py-0 !text-xs inline-flex items-center justify-center gap-1 whitespace-nowrap'
-
 /** Runs one device's step and shows it on its row; `strict` lets a failure stop the whole run. */
 function useProgress() {
   const [progress, setProgress] = useState<Progress>({})
@@ -240,20 +233,19 @@ function useProgress() {
 }
 
 // ---------------------------------------------------------------------------
-// Turning sync on: which device keeps the data, and who syncs with it
+// Turning sync on: which device keeps the data for this one
 // ---------------------------------------------------------------------------
 
 export const SyncSetupDialog: React.FC<{
   open: boolean
   selfName: string
   onClose: () => void
-  onDone: (failed: string[]) => void
+  onDone: () => void
   onBusy: (busy: boolean) => void
 }> = ({ open, selfName, onClose, onDone, onBusy }) => {
   const sync = useAssetsStore((s) => s.sync)
   const { items, activeId, status, refreshStatus } = useInstanceStore()
   const [hub, setHub] = useState('self')
-  const [members, setMembers] = useState<Record<string, boolean>>({})
   const [url, setUrl] = useState('')
   const [token, setToken] = useState('')
   const [link, setLink] = useState('')
@@ -265,7 +257,6 @@ export const SyncSetupDialog: React.FC<{
   useEffect(() => {
     if (!open) return
     setHub('self')
-    setMembers({})
     setUrl('')
     setToken('')
     setLink('')
@@ -278,13 +269,10 @@ export const SyncSetupDialog: React.FC<{
 
   const candidates = syncCandidates(sync, items, activeId)
   const pairLink = link.trim().startsWith('cowagent://')
-  const optional = hub === 'code' ? [] : candidates.filter((i) => i.id !== hub)
-  const showMembers = hub !== 'code' && !(hub === 'self' && !optional.length)
 
   const pickHub = (id: string) => {
     if (busy) return
     setHub(id)
-    setMembers((m) => ({ ...m, [id]: false }))
     setError('')
   }
 
@@ -295,7 +283,6 @@ export const SyncSetupDialog: React.FC<{
   const start = async () => {
     if (busy) return
     const hubItem = candidates.find((i) => i.id === hub) || null
-    const chosen = candidates.filter((i) => i.id !== hub && members[i.id] && !unusable(status[i.id]))
     const linkText = link.trim()
     if (hub === 'git' && !url.trim()) return setError(t('assets_err_fill'))
     if (hub === 'code' && (!linkText || (!pairLink && !code.trim()))) return setError(t('assets_err_fill'))
@@ -305,19 +292,13 @@ export const SyncSetupDialog: React.FC<{
     onBusy(true)
     setError('')
     setProgress({})
-    const failed: string[] = []
-    const addOne = (item: Instance, from: Instance | null) =>
-      track(item.id, async () => syncCall(item, { action: 'join', link: await syncInvite(from, selfName) }, selfName))
     try {
       if (hub === 'self') {
         await syncCall(null, { action: 'host' }, selfName)
-        for (const item of chosen) if (!(await addOne(item, null))) failed.push(item.name)
       } else if (hub === 'code') {
         await syncCall(null, { action: 'join', link: linkText, code: code.trim() }, selfName)
       } else if (hub === 'git') {
-        const body: SyncAction = { action: 'git', url: url.trim(), token: token.trim() }
-        await syncCall(null, body, selfName)
-        for (const item of chosen) if (!(await track(item.id, () => syncCall(item, body, selfName)))) failed.push(item.name)
+        await syncCall(null, { action: 'git', url: url.trim(), token: token.trim() }, selfName)
       } else if (hubItem) {
         await track(hubItem.id, () => syncCall(hubItem, { action: 'host' }, selfName), true)
         await track(
@@ -325,7 +306,6 @@ export const SyncSetupDialog: React.FC<{
           async () => syncCall(null, { action: 'join', link: await syncInvite(hubItem, selfName) }, selfName),
           true,
         )
-        for (const item of chosen) if (!(await addOne(item, hubItem))) failed.push(item.name)
       }
     } catch (e) {
       setBusy(false)
@@ -335,7 +315,7 @@ export const SyncSetupDialog: React.FC<{
     }
     setBusy(false)
     onBusy(false)
-    onDone(failed)
+    onDone()
   }
 
   const selfCell = <SelfCell sync={sync} selfName={selfName} />
@@ -454,129 +434,149 @@ export const SyncSetupDialog: React.FC<{
           </div>
         )}
 
-        {showMembers && (
-          <>
-            <Label>{t('sync_members_label')}</Label>
-            <PickList>
-              {hub !== 'self' && (
-                <PickRow type="checkbox" checked disabled onChange={() => {}} state={progress.self}>
-                  {selfCell}
-                </PickRow>
-              )}
-              {optional.map((item) => (
-                <PickRow
-                  key={item.id}
-                  type="checkbox"
-                  checked={!!members[item.id] && !unusable(status[item.id])}
-                  disabled={busy || unusable(status[item.id])}
-                  onChange={(on) => setMembers((m) => ({ ...m, [item.id]: on }))}
-                  state={progress[item.id]}
-                >
-                  <ItemCell item={item} status={status[item.id]} />
-                </PickRow>
-              ))}
-            </PickList>
-          </>
-        )}
       </div>
     </Modal>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Adding a device once sync is on
+// How another device joins: from itself, with this pairing code at hand
 // ---------------------------------------------------------------------------
+
+type Pairing = PairingCode & { expiresAt: number }
+
+const Step: React.FC<{ n: number; children: React.ReactNode }> = ({ n, children }) => (
+  <li className="flex gap-2.5">
+    <span className="w-5 h-5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold flex items-center justify-center flex-shrink-0">
+      {n}
+    </span>
+    <span className="min-w-0 leading-5">{children}</span>
+  </li>
+)
 
 export const SyncAddDialog: React.FC<{
   open: boolean
   selfName: string
   hubName: string
   onClose: () => void
-  onAdded: () => void
-}> = ({ open, selfName, hubName, onClose, onAdded }) => {
+}> = ({ open, selfName, hubName, onClose }) => {
   const sync = useAssetsStore((s) => s.sync)
-  const { items, activeId, status, refreshStatus, openAdd, addRequest } = useInstanceStore()
-  const [token, setToken] = useState('')
-  const { progress, setProgress, track } = useProgress()
+  const items = useInstanceStore((s) => s.items)
+  const [pairing, setPairing] = useState<Pairing | null>(null)
+  const [error, setError] = useState('')
+  const [now, setNow] = useState(Date.now())
+
+  const mode = sync?.mode
+  // Who can hand out a pairing code for the main device: itself, or this app when it drives it.
+  const inviterItem =
+    mode === 'kernel' && sync?.remote?.id ? items.find((i) => i.token && i.instance_id === sync.remote?.id) || null : null
+  const canInvite = mode === 'hub' || !!inviterItem
+  const name = mode === 'hub' ? sync?.self?.name || selfName : hubName
+
+  const fetchPairing = async () => {
+    setPairing(null)
+    setError('')
+    try {
+      const data = await syncPairing(mode === 'hub' ? null : inviterItem, selfName)
+      setPairing({ ...data, expiresAt: Date.now() + (data.expires_in || 300) * 1000 })
+    } catch (e) {
+      setError((e as Error)?.message || t('devices_pair_failed'))
+    }
+  }
 
   useEffect(() => {
     if (!open) return
-    setToken('')
-    setProgress({})
-  }, [open, setProgress])
+    setPairing(null)
+    setError('')
+    if (canInvite) void fetchPairing()
+    // Once per opening: the code stays valid while the dialog is up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
 
-  // On opening, and back from connecting one more device: it may answer now.
-  const adding = !!addRequest
+  const left = pairing ? Math.max(0, Math.round((pairing.expiresAt - now) / 1000)) : 0
+  const expired = !!pairing && left === 0
   useEffect(() => {
-    if (open && !adding) void refreshStatus()
-  }, [open, adding, refreshStatus])
+    if (!open || !pairing || expired) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [open, pairing, expired])
 
-  const mode = sync?.mode
-  // Who hands out pairing codes: this device, the main device if the app can drive it, or nobody (git).
-  const inviterItem =
-    mode === 'kernel' && sync?.remote?.id ? items.find((i) => i.token && i.instance_id === sync.remote?.id) || null : null
-  const canInvite = mode === 'hub' || mode === 'git' || !!inviterItem
-
-  const shown = new Set(syncCandidates(sync, items, activeId).map((i) => i.id))
-  const listed = items.filter((i) => shown.has(i.id) || progress[i.id])
-
-  const add = async (item: Instance) => {
-    let added
-    if (mode === 'git') {
-      const body: SyncAction = { action: 'git', url: sync?.remote?.url || '', token: token.trim() }
-      added = await track(item.id, () => syncCall(item, body, selfName))
-    } else {
-      added = await track(item.id, async () =>
-        syncCall(item, { action: 'join', link: await syncInvite(mode === 'hub' ? null : inviterItem, selfName) }, selfName),
-      )
-    }
-    if (added) onAdded()
+  const bold = (text: string) => {
+    const [before, after] = text.split('{name}')
+    return (
+      <>
+        {before}
+        <b className="font-semibold text-content">{name}</b>
+        {after}
+      </>
+    )
   }
 
   return (
-    <Modal open={open && !adding} title={t('sync_add')} onClose={onClose}>
-      {!canInvite ? (
-        <p className="text-sm text-content-secondary leading-relaxed">{tf('sync_add_on_hub', { name: hubName })}</p>
-      ) : (
-        <div className="!mt-0">
-          {mode === 'git' && (
-            <div className="mb-1">
-              <Field label={t('assets_git_token')} hint={t('sync_add_git_hint')}>
-                <TextInput type="password" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} />
-              </Field>
-            </div>
+    <Modal open={open} title={t('sync_add')} onClose={onClose}>
+      <ol className="space-y-2.5 text-[13px] text-content-secondary">
+        <Step n={1}>{t('sync_join_step_open')}</Step>
+        <Step n={2}>
+          {mode === 'git' ? (
+            <>
+              {t('sync_join_step_git')}
+              <span className="block mt-0.5 text-xs font-mono text-content-tertiary break-all">{sync?.remote?.url}</span>
+            </>
+          ) : (
+            bold(t('sync_join_step_hub'))
           )}
-          <Label>{t('devices_out_title')}</Label>
-          <PickList>
-            {!listed.length ? (
-              <StaticRow>
-                <span className="text-xs text-content-tertiary">{t('sync_add_none')}</span>
-              </StaticRow>
+        </Step>
+      </ol>
+      {mode !== 'git' &&
+        (!canInvite ? (
+          <p className="mt-4 text-xs text-content-tertiary">{bold(t('sync_join_code_on_hub'))}</p>
+        ) : (
+          <div className="mt-4 flex items-center gap-4 p-3.5 rounded-xl border border-default bg-[color-mix(in_srgb,var(--bg-base)_60%,transparent)]">
+            {error ? (
+              <span className="text-xs text-danger">{error}</span>
+            ) : !pairing ? (
+              <span className="flex-1 flex justify-center py-8 text-content-tertiary">
+                <Loader2 size={16} className="animate-spin" />
+              </span>
             ) : (
-              listed.map((item) => (
-                <StaticRow
-                  key={item.id}
-                  action={
-                    progress[item.id] ? (
-                      <ProgressMark state={progress[item.id]} />
-                    ) : (
-                      <Btn className={BTN_SM} disabled={unusable(status[item.id])} onClick={() => void add(item)}>
-                        {t('sync_join')}
-                      </Btn>
-                    )
-                  }
-                >
-                  <ItemCell item={item} status={status[item.id]} />
-                </StaticRow>
-              ))
+              <>
+                {pairing.qr_image && (
+                  <img
+                    src={pairing.qr_image}
+                    alt="QR"
+                    className={`w-28 h-28 flex-shrink-0 rounded-lg bg-white p-1.5 ring-1 ring-black/5 ${expired ? 'opacity-20' : ''}`}
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-content-tertiary">{t('sync_join_code')}</div>
+                  <div
+                    className={`mt-1 mb-1.5 font-mono text-xl leading-none font-semibold tracking-[0.18em] text-content select-all ${
+                      expired ? 'line-through opacity-40' : ''
+                    }`}
+                  >
+                    {pairing.code}
+                  </div>
+                  {pairing.urls.map((u) => (
+                    <div key={u} className="text-xs font-mono text-content-tertiary break-all select-all">
+                      {u}
+                    </div>
+                  ))}
+                  {expired ? (
+                    <LinkBtn onClick={() => void fetchPairing()}>
+                      <RotateCw size={11} />
+                      {t('devices_regenerate')}
+                    </LinkBtn>
+                  ) : (
+                    <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-content-tertiary">
+                      <Clock size={12} />
+                      {tf('devices_expires_in', { t: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` })}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
-          </PickList>
-          <LinkBtn onClick={() => openAdd()}>
-            <Plus size={11} />
-            {t('devices_connect_other')}
-          </LinkBtn>
-        </div>
-      )}
+          </div>
+        ))}
     </Modal>
   )
 }

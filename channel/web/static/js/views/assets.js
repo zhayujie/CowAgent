@@ -1,22 +1,21 @@
 /* Settings > Devices > Data sync: the user's assets (memory, skills, rules,
    knowledge) kept the same across devices.
-   - Off: a switch. Turning it on asks which device keeps the data (this
-     one, one the console connects to, or a git repository) and which
-     devices sync with it.
+   - Off: a switch. Turning it on asks which device keeps the data for this
+     one: itself, one the console connects to, one by pairing code, or a
+     git repository.
    - On: the devices around where the data lives, what went between them
-     lately, adding a device, syncing now.
+     lately, how another device joins, syncing now. The main device can
+     turn a device away.
    - The change history: every version with its diff, undoing one, putting
      a file back as it was.
-   A device this console can already drive (core/instances.js) joins in one
-   step: the console asks the device keeping the data for a pairing code and
-   hands it to the joining device. Any other device enters a pairing code,
-   and then shows among the devices that connect to the one keeping the data.
-   Classic script sharing the global scope. */
+   A device always joins from itself, so the picture keeps one main device
+   in the middle. Classic script sharing the global scope. */
 
 let assetsSync = null;          // /api/assets/status .sync
 let assetsHistory = { versions: [], more: false, path: '', selected: '', loading: false, detail: null };
-let syncSetup = null;           // the turn-on dialog: { hub, members, url, token, link, code, busy, error }
-let syncDialog = null;          // the add-device dialog: { token, error }
+let syncSetup = null;           // the turn-on dialog: { hub, url, token, link, code, busy, error }
+let syncDialog = null;          // the how-to-join dialog: { pairing, error }
+let syncDialogTimer = null;
 let syncProgress = {};          // instance item id (or 'self') -> 'busy' | 'ok' | error text
 let syncRecent = [];            // latest versions, where no transfers are known
 let syncRendered = '';          // what the card last drew, to skip identical redraws
@@ -90,7 +89,6 @@ function _loadSyncRecent() {
 /** The console's saved devices changed or answered: redraw what lists them. */
 function _syncInstancesChanged() {
     if (syncSetup) _renderSyncSetupLists();
-    if (syncDialog) _renderSyncDialogList();
 }
 
 // ---------------------------------------------------------------------------
@@ -174,7 +172,7 @@ function onSyncSwitch(el) {
 }
 
 // ---------------------------------------------------------------------------
-// Turning sync on: which device keeps the data, and who syncs with it
+// Turning sync on: which device keeps the data for this one
 // ---------------------------------------------------------------------------
 
 /** Devices the console can drive that could join: not the one it drives, not one syncing here. */
@@ -198,7 +196,7 @@ function _syncOffline(item) {
 }
 
 function openSyncSetup() {
-    syncSetup = { hub: 'self', members: {}, url: '', token: '', link: '', code: '', busy: false, error: '' };
+    syncSetup = { hub: 'self', url: '', token: '', link: '', code: '', busy: false, error: '' };
     syncDialog = null;
     syncProgress = {};
     _renderSyncSetup();
@@ -217,14 +215,15 @@ function _closeSyncDialogs() {
     syncSetup = null;
     syncDialog = null;
     syncProgress = {};
+    clearInterval(syncDialogTimer);
     document.getElementById('sync-dialog-overlay').classList.add('hidden');
 }
 
 function closeSyncDialog() {
     if (syncSetup && syncSetup.busy) return;
-    const added = !!syncDialog;
+    const joining = !!syncDialog;
     _closeSyncDialogs();
-    if (added) loadAssetsSync();
+    if (joining) loadAssetsSync();
 }
 
 function _renderSyncSetup() {
@@ -243,7 +242,6 @@ function _renderSyncSetup() {
             <div class="sync-label">${escapeHtml(t('sync_hub_label'))}</div>
             <div id="sync-setup-hubs"></div>
             <div id="sync-setup-extra">${_syncSetupExtra()}</div>
-            <div id="sync-setup-members"></div>
         </div>
         <div class="sync-dialog-foot">
             <span id="sync-setup-error" class="sync-error">${escapeHtml(s.error)}</span>
@@ -257,8 +255,7 @@ function _renderSyncSetup() {
 function _renderSyncSetupLists() {
     const s = syncSetup;
     const hubs = document.getElementById('sync-setup-hubs');
-    const members = document.getElementById('sync-setup-members');
-    if (!s || !hubs || !members) return;
+    if (!s || !hubs) return;
     const items = _syncCandidates();
     const self = (assetsSync && assetsSync.self) || {};
     const radio = (id, cell, disabled) => `
@@ -284,22 +281,6 @@ function _renderSyncSetupLists() {
         </div>
         ${s.hub === 'code' ? '' : `<button type="button" class="sync-link" onclick="pickSyncHub('code')" ${s.busy ? 'disabled' : ''}>
             <i class="fas fa-key"></i>${escapeHtml(t('sync_use_code'))}</button>`}`;
-
-    const optional = s.hub === 'code' ? [] : items.filter(item => item.id !== s.hub);
-    if (s.hub === 'code' || (s.hub === 'self' && !optional.length)) {
-        members.innerHTML = '';
-        return;
-    }
-    const check = (id, cell, locked) => `
-        <label class="sync-pick-row${locked ? ' is-disabled' : ''}">
-            <input type="checkbox" ${locked || s.members[id] ? 'checked' : ''} ${s.busy || locked ? 'disabled' : ''}
-                   onchange="pickSyncMember('${id}', this.checked)">
-            ${cell}
-            <span class="sync-pick-state">${_syncProgressHtml(id)}</span>
-        </label>`;
-    const rows = (s.hub === 'self' ? '' : check('self', selfCell, true))
-        + optional.map(item => check(item.id, _syncItemCell(item), false)).join('');
-    members.innerHTML = `<div class="sync-label">${escapeHtml(t('sync_members_label'))}</div><div class="sync-pick">${rows}</div>`;
 }
 
 /** Fields for keeping the data in git, or joining a device by pairing code. */
@@ -357,7 +338,6 @@ function pickSyncHub(id) {
     if (!s || s.busy) return;
     const fieldsChange = s.hub !== id && [s.hub, id].some(h => h === 'git' || h === 'code');
     s.hub = id;
-    delete s.members[id];
     if (fieldsChange) {
         document.getElementById('sync-setup-extra').innerHTML = _syncSetupExtra();
         const focus = id === 'git' ? 'sync-git-url' : id === 'code' ? 'sync-join-link' : '';
@@ -365,10 +345,6 @@ function pickSyncHub(id) {
     }
     _syncSetupError('');
     _renderSyncSetupLists();
-}
-
-function pickSyncMember(id, on) {
-    if (syncSetup) syncSetup.members[id] = on;
 }
 
 function onSyncLinkInput(value) {
@@ -387,7 +363,6 @@ async function startSync() {
     if (!s || s.busy) return;
     const items = _syncCandidates();
     const hub = items.find(item => item.id === s.hub) || null;
-    const members = items.filter(item => item.id !== s.hub && s.members[item.id]);
     const link = s.link.trim();
     if (s.hub === 'git' && !s.url.trim()) return _syncSetupError(t('assets_err_fill'));
     if (s.hub === 'code' && (!link || (!link.startsWith('cowagent://') && !s.code.trim()))) return _syncSetupError(t('assets_err_fill'));
@@ -399,30 +374,19 @@ async function startSync() {
     _renderSyncSetup();
     renderSyncCard();
     const self = { id: 'self', name: _devicesName() };
-    const failed = [];
     try {
         if (s.hub === 'self') {
             await _syncCall(null, { action: 'host' });
-            for (const item of members) {
-                if (!await _syncAddOne(item, null)) failed.push(item.name);
-            }
         } else if (s.hub === 'code') {
             await _syncCall(null, { action: 'join', link, code: s.code.trim() });
         } else if (s.hub === 'git') {
-            const body = { action: 'git', url: s.url.trim(), token: s.token.trim() };
-            await _syncCall(null, body);
-            for (const item of members) {
-                if (!await _syncTrack(item, () => _syncCall(item, body))) failed.push(item.name);
-            }
+            await _syncCall(null, { action: 'git', url: s.url.trim(), token: s.token.trim() });
         } else {
             await _syncTrack(hub, () => _syncCall(hub, { action: 'host' }), true);
             await _syncTrack(self, async () => {
                 const invite = await _syncInvite(hub);
                 await _syncCall(null, { action: 'join', link: invite.link });
             }, true);
-            for (const item of members) {
-                if (!await _syncAddOne(item, hub)) failed.push(item.name);
-            }
         }
     } catch (err) {
         s.busy = false;
@@ -432,7 +396,7 @@ async function startSync() {
         return;
     }
     _closeSyncDialogs();
-    _shareToast(failed.length ? t('sync_some_failed').replace('{names}', failed.join('、')) : t('assets_joined'));
+    _shareToast(t('assets_joined'));
     await loadAssetsSync();
     if (typeof _loadDevices === 'function') _loadDevices();
     setTimeout(loadAssetsSync, 5000);
@@ -445,7 +409,7 @@ async function startSync() {
 /** POST /api/assets/sync on this device (item null) or on a saved device. */
 async function _syncCall(item, body) {
     const data = await _syncRequest(item, '/api/assets/sync', body, 30000);
-    if (data.status !== 'success') throw new Error(_syncFailure(data, item));
+    if (data.status !== 'success') throw new Error(_syncFailure(data));
     return data;
 }
 
@@ -483,8 +447,7 @@ async function _syncRequest(item, path, body, timeout) {
     }
 }
 
-function _syncFailure(data, item) {
-    if (item && data.reason === 'already_syncing') return t('sync_err_busy').replace('{name}', item.name);
+function _syncFailure(data) {
     const key = {
         invalid: 'assets_err_fill', invalid_code: 'devices_err_code_invalid', locked: 'assets_err_locked',
         unreachable: 'assets_err_join_unreachable', self: 'devices_err_self', is_hub: 'assets_err_is_hub',
@@ -492,14 +455,6 @@ function _syncFailure(data, item) {
         sync_unavailable: 'assets_err_upgrade', auth: 'assets_err_git_auth', not_found: 'assets_err_git_missing',
     }[data.reason];
     return key ? t(key) : (data.message || t('assets_err_generic'));
-}
-
-/** Join a saved device to the data on `hub` (null: this device). */
-function _syncAddOne(item, hub) {
-    return _syncTrack(item, async () => {
-        const invite = await _syncInvite(hub);
-        await _syncCall(item, { action: 'join', link: invite.link });
-    });
 }
 
 /** Run one device's step, showing its progress on its row; `strict` lets a failure stop the whole run. */
@@ -533,7 +488,7 @@ function _syncBuildModel(sync) {
         const name = self.name || _devicesName();
         return {
             center: { icon: _syncIcon(self.platform), name, sub: t('sync_main_device'), self: true },
-            nodes: (group.devices || []).map(d => _syncMemberNode(d, now, false)),
+            nodes: (group.devices || []).map(d => ({ ..._syncMemberNode(d, now, false), removable: true })),
             events: group.events || [], hubName: instanceActive() ? name : thisDevice, selfId: self.id, canAdd: true,
         };
     }
@@ -577,7 +532,7 @@ function _syncMemberNode(d, now, self) {
     const towards = up >= down;
     const seen = Math.max(d.last_seen_at || 0, up, down);
     return {
-        icon: _syncIcon(d.platform), name: d.name, self, online: !!d.online || self,
+        id: d.id, icon: _syncIcon(d.platform), name: d.name, self, online: !!d.online || self,
         sub: self ? `${t('devices_this_device')} · ${_assetsAgo(seen) || '—'}` : (_assetsAgo(seen) || t('assets_waiting')),
         live: now - Math.max(up, down) < SYNC_LIVE_SECONDS,
         dir: towards ? 'up' : 'down', count: towards ? d.up_files : d.down_files,
@@ -648,7 +603,8 @@ function _drawSyncTopo() {
         const cls = `${slot.self ? ' is-self' : ''}${slot.online ? '' : ' is-off'}${slot.live ? ' is-live' : ''}`;
         return `<div class="sync-topo-node${cls}" style="left:${slot.x}px;top:${rowY}px">
                 <div class="sync-topo-disc"><i class="${slot.icon}"></i>
-                    ${slot.moon ? `<span class="sync-topo-moon" title="${escapeHtml(t('sync_consolidate'))}"><i class="fas fa-moon"></i></span>` : ''}</div>
+                    ${slot.moon ? `<span class="sync-topo-moon" title="${escapeHtml(t('sync_consolidate'))}"><i class="fas fa-moon"></i></span>` : ''}
+                    ${slot.removable ? `<button class="sync-topo-remove" onclick="removeSyncDevice('${escapeHtml(slot.id)}')" title="${escapeHtml(t('sync_remove'))}"><i class="fas fa-xmark"></i></button>` : ''}</div>
                 <div class="sync-topo-name">${escapeHtml(slot.name || '')}</div>
                 <div class="sync-topo-sub">${escapeHtml(slot.sub || '')}</div>
             </div>`;
@@ -732,10 +688,10 @@ function confirmAssetsLeave() {
 }
 
 // ---------------------------------------------------------------------------
-// Adding a device
+// How another device joins: from itself, with this pairing code at hand
 // ---------------------------------------------------------------------------
 
-/** Who hands out pairing codes: this device, the main device if the console drives it, or nobody (git). */
+/** Who can hand out a pairing code for the main device: itself, or this console when it drives it. */
 function _syncInviter() {
     const sync = assetsSync || {};
     if (sync.mode === 'hub') return { ok: true, item: null };
@@ -744,92 +700,116 @@ function _syncInviter() {
         const item = id ? instanceList().find(i => i.token && i.instance_id === id) : null;
         return { ok: !!item, item };
     }
-    return { ok: false, item: null, git: true };
+    return { ok: false, item: null };
+}
+
+function _syncHubName() {
+    const sync = assetsSync || {};
+    if (sync.mode === 'hub') return (sync.self || {}).name || _devicesName();
+    return (syncModel && syncModel.hubName) || '';
 }
 
 function openSyncAdd() {
-    syncDialog = { token: '', error: '' };
     syncSetup = null;
-    syncProgress = {};
+    syncDialog = { pairing: null, error: '' };
     _renderSyncDialog();
     _showSyncDialog(false);
-    refreshInstanceStatus();
+    _syncDialogPair();
+}
+
+function _syncDialogPair() {
+    const dialog = syncDialog;
+    const inviter = _syncInviter();
+    if (!dialog || !inviter.ok) return;
+    dialog.pairing = null;
+    dialog.error = '';
+    _renderSyncPair();
+    _syncInvite(inviter.item).then(data => {
+        if (syncDialog !== dialog) return;
+        dialog.pairing = { ...data, expiresAt: Date.now() + (data.expires_in || 300) * 1000 };
+        _renderSyncPair();
+        clearInterval(syncDialogTimer);
+        syncDialogTimer = setInterval(() => (syncDialog === dialog ? _renderSyncPair() : clearInterval(syncDialogTimer)), 1000);
+    }).catch(err => {
+        if (syncDialog !== dialog) return;
+        dialog.error = err.message || t('devices_pair_failed');
+        _renderSyncPair();
+    });
 }
 
 function _renderSyncDialog() {
     const box = document.getElementById('sync-dialog');
     if (!box || !syncDialog) return;
     const sync = assetsSync || {};
+    const name = escapeHtml(_syncHubName());
+    const git = sync.mode === 'git';
+    const step = (n, html) => `<li><span class="sync-step-no">${n}</span><span class="min-w-0">${html}</span></li>`;
+    const second = git
+        ? `${escapeHtml(t('sync_join_step_git'))}<span class="sync-step-mono">${escapeHtml((sync.remote || {}).url || '')}</span>`
+        : escapeHtml(t('sync_join_step_hub')).replace('{name}', `<b>${name}</b>`);
     const inviter = _syncInviter();
-    let body;
-    if (sync.mode === 'kernel' && !inviter.ok) {
-        body = `<p class="sync-sub mt-4">${escapeHtml(t('sync_add_on_hub').replace('{name}', (syncModel && syncModel.hubName) || ''))}</p>`;
-    } else {
-        const token = inviter.git
-            ? `<div class="sync-fields">
-                   ${_syncField('sync-add-token', t('assets_git_token'), syncDialog.token, '', 'syncDialog.token=this.value', 'password', t('sync_add_git_hint'))}
-               </div>`
-            : '';
-        body = `${token}
-            <div class="sync-label">${escapeHtml(t('devices_out_title'))}</div>
-            <div id="sync-dialog-list"></div>
-            <button class="sync-link" onclick="syncConnectNew()"><i class="fas fa-plus"></i>${escapeHtml(t('devices_connect_other'))}</button>`;
-    }
+    const pair = git ? ''
+        : inviter.ok ? '<div id="sync-pair" class="sync-pair"></div>'
+        : `<p class="sync-field-hint mt-4">${escapeHtml(t('sync_join_code_on_hub')).replace('{name}', name)}</p>`;
     box.innerHTML = `
         <div class="sync-dialog-head">
             <h3 class="sync-title">${escapeHtml(t('sync_add'))}</h3>
             <button class="dev-icon-btn" onclick="closeSyncDialog()"><i class="fas fa-xmark"></i></button>
         </div>
         <div class="sync-dialog-body">
-            ${body}
-            <div id="sync-dialog-error" class="sync-error mt-3">${escapeHtml(syncDialog.error)}</div>
+            <ol class="sync-steps">${step(1, escapeHtml(t('sync_join_step_open')))}${step(2, second)}</ol>
+            ${pair}
         </div>`;
-    _renderSyncDialogList();
+    _renderSyncPair();
 }
 
-function _renderSyncDialogList() {
-    const el = document.getElementById('sync-dialog-list');
-    if (!el || !syncDialog) return;
-    const shown = new Set(_syncCandidates().map(item => item.id));
-    const items = instanceList().filter(item => shown.has(item.id) || syncProgress[item.id]);
-    if (!items.length) {
-        el.innerHTML = `<div class="sync-pick"><div class="sync-pick-row is-static text-xs text-slate-400 dark:text-slate-500">${escapeHtml(t('sync_add_none'))}</div></div>`;
+function _renderSyncPair() {
+    const el = document.getElementById('sync-pair');
+    const d = syncDialog;
+    if (!el || !d) return;
+    if (d.error) {
+        el.innerHTML = `<div class="sync-error">${escapeHtml(d.error)}</div>`;
         return;
     }
-    el.innerHTML = `<div class="sync-pick">${items.map(item => {
-        const action = syncProgress[item.id]
-            ? _syncProgressHtml(item.id)
-            : `<button class="sync-btn is-small" onclick="addSyncDevice('${item.id}')" ${_syncOffline(item) ? 'disabled' : ''}>${escapeHtml(t('sync_join'))}</button>`;
-        return `<div class="sync-pick-row is-static">${_syncItemCell(item)}<span class="sync-pick-state">${action}</span></div>`;
-    }).join('')}</div>`;
-}
-
-/** Connect to one more device, then come back here to add it. */
-function syncConnectNew() {
-    document.getElementById('sync-dialog-overlay').classList.add('hidden');
-    openInstanceAdd({
-        onClose: () => {
-            if (!syncDialog) return;
-            document.getElementById('sync-dialog-overlay').classList.remove('hidden');
-            _renderSyncDialogList();
-        },
-    });
-}
-
-async function addSyncDevice(id) {
-    const item = instanceList().find(i => i.id === id);
-    const sync = assetsSync || {};
-    if (!item || !syncDialog) return;
-    syncDialog.error = '';
-    document.getElementById('sync-dialog-error').textContent = '';
-    if (sync.mode === 'git') {
-        const body = { action: 'git', url: (sync.remote || {}).url || '', token: syncDialog.token.trim() };
-        await _syncTrack(item, () => _syncCall(item, body));
-    } else {
-        await _syncAddOne(item, _syncInviter().item);
+    const p = d.pairing;
+    if (!p) {
+        el.innerHTML = '<div class="sync-pair-wait"><i class="fas fa-spinner fa-spin"></i></div>';
+        return;
     }
-    if (typeof _loadDevices === 'function') _loadDevices();
-    setTimeout(loadAssetsSync, 4000);
+    const left = Math.max(0, Math.round((p.expiresAt - Date.now()) / 1000));
+    const expired = left === 0;
+    if (expired) clearInterval(syncDialogTimer);
+    const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    const qr = p.qr_image ? `<img src="${p.qr_image}" alt="QR" class="${expired ? 'opacity-20' : ''}">` : '';
+    el.innerHTML = `
+        ${qr ? `<div class="sync-pair-qr">${qr}</div>` : ''}
+        <div class="min-w-0 flex-1">
+            <div class="sync-field-hint">${escapeHtml(t('sync_join_code'))}</div>
+            <div class="dev-code sync-pair-code text-slate-800 dark:text-slate-100 ${expired ? 'line-through opacity-40' : ''}">${escapeHtml(p.code || '')}</div>
+            ${(p.urls || []).map(u => `<div class="sync-step-mono">${escapeHtml(u)}</div>`).join('')}
+            ${expired
+                ? `<button class="sync-link" onclick="_syncDialogPair()"><i class="fas fa-rotate-right"></i>${escapeHtml(t('devices_regenerate'))}</button>`
+                : `<div class="sync-pair-clock"><i class="far fa-clock"></i>${escapeHtml(t('devices_expires_in').replace('{t}', clock))}</div>`}
+        </div>`;
+}
+
+/** The main device turns one device away; it stops syncing and keeps what it has. */
+function removeSyncDevice(id) {
+    const device = (((assetsSync || {}).group || {}).devices || []).find(d => d.id === id);
+    if (!device) return;
+    showConfirmDialog({
+        title: t('sync_remove_title').replace('{name}', device.name),
+        message: t('sync_remove_confirm'),
+        okText: t('sync_remove'),
+        tone: 'danger',
+        onConfirm: () => _assetsPost('/api/assets/sync', { action: 'remove', device: id }).then(data => {
+            if (data.status !== 'success') return _shareToast(_syncFailure(data));
+            _syncApply(data);
+            renderSyncCard();
+            _shareToast(t('sync_removed').replace('{name}', device.name));
+            if (typeof _loadDevices === 'function') _loadDevices();
+        }).catch(() => _shareToast(t('assets_err_generic'))),
+    });
 }
 
 // ---------------------------------------------------------------------------

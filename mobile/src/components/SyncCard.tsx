@@ -8,6 +8,7 @@ import {
   faMoon,
   faPlus,
   faRotate,
+  faXmark,
 } from '@fortawesome/free-solid-svg-icons';
 import React, {useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, type StyleProp, Text, View, type ViewStyle} from 'react-native';
@@ -15,7 +16,6 @@ import Svg, {Circle, Path} from 'react-native-svg';
 import {tr, trf} from '../i18n';
 import type {AssetsSync, AssetVersion, SyncEvent} from '../protocol/assets';
 import {useAssetsStore} from '../store/assetsStore';
-import {useLocalServer} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {
@@ -64,7 +64,7 @@ function curvePoint(x0: number, y0: number, x1: number, y1: number, mid: number,
   };
 }
 
-function SyncTopology({model}: {model: SyncModel}) {
+function SyncTopology({model, onRemove}: {model: SyncModel; onRemove: (node: SyncNode) => void}) {
   const t = useTheme();
   const styles = useStyles();
   const [width, setWidth] = useState(0);
@@ -152,13 +152,25 @@ function SyncTopology({model}: {model: SyncModel}) {
                 </View>
               );
             }
+            const removable = !!slot.removable && !!slot.id;
             return (
-              <View key={`n${i}`} style={[styles.node, pos, !slot.online && styles.off]}>
+              <Pressable
+                key={`n${i}`}
+                accessibilityRole={removable ? 'button' : undefined}
+                accessibilityHint={removable ? tr('sync_remove') : undefined}
+                disabled={!removable}
+                onPress={() => onRemove(slot)}
+                style={({pressed}) => [styles.node, pos, !slot.online && styles.off, pressed && styles.pressed]}>
                 <View style={[styles.disc, slot.self && styles.selfDisc]}>
                   <Icon icon={platformIcon(slot.platform)} size={17} color={slot.self ? t.accent : t.t2} />
                   {slot.moon && (
                     <View style={styles.moon} accessibilityLabel={tr('sync_consolidate')}>
                       <Icon icon={faMoon} size={8} color={t.kind.media[1]} />
+                    </View>
+                  )}
+                  {removable && (
+                    <View style={styles.remove}>
+                      <Icon icon={faXmark} size={8} color={t.t3} />
                     </View>
                   )}
                 </View>
@@ -168,7 +180,7 @@ function SyncTopology({model}: {model: SyncModel}) {
                 <Text style={styles.nodeSub} numberOfLines={1}>
                   {slot.sub}
                 </Text>
-              </View>
+              </Pressable>
             );
           })}
         </>
@@ -322,12 +334,12 @@ export function SyncCard({
 }) {
   const t = useTheme();
   const styles = useStyles();
-  const local = useLocalServer();
   const sync = useAssetsStore(s => s.sync);
   const recent = useAssetsStore(s => s.recent);
-  const {load, syncNow, leave} = useAssetsStore.getState();
+  const {load, syncNow, leave, removeDevice} = useAssetsStore.getState();
   const [sheet, setSheet] = useState<'setup' | 'add' | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [removing, setRemoving] = useState<SyncNode | null>(null);
   const [setupBusy, setSetupBusy] = useState(false);
   const [, setMinute] = useState(0);
 
@@ -363,20 +375,28 @@ export function SyncCard({
     }
   };
 
-  const afterSetup = async (failed: string[]) => {
+  const runRemove = async () => {
+    const node = removing;
+    if (!node?.id) {
+      return;
+    }
+    let text = trf('sync_removed', {name: node.name});
+    try {
+      await removeDevice(node.id);
+      onDevicesChanged();
+    } catch (e) {
+      text = syncFailureText(e);
+    }
+    setRemoving(null);
+    setTimeout(() => notice(text), SHEET_DISMISS_MS);
+  };
+
+  const afterSetup = async () => {
     setSheet(null);
-    setTimeout(
-      () => notice(failed.length ? trf('sync_some_failed', {names: failed.join(', ')}) : tr('assets_joined')),
-      SHEET_DISMISS_MS,
-    );
+    setTimeout(() => notice(tr('assets_joined')), SHEET_DISMISS_MS);
     await load();
     onDevicesChanged();
     setTimeout(load, 5000);
-  };
-
-  const closeAdd = () => {
-    setSheet(null);
-    load();
   };
 
   return (
@@ -417,16 +437,14 @@ export function SyncCard({
 
       {model && sync && (
         <View style={styles.body}>
-          <SyncTopology model={model} />
+          <SyncTopology model={model} onRemove={setRemoving} />
           <SyncFeed model={model} recent={recent} onHistory={onHistory} onVersion={onVersion} />
           {!!sync.conflicts && <ConflictsRow sync={sync} onOpen={onInbox} />}
-          {!local && (
-            <TileButtons
-              inSheet
-              style={styles.tiles}
-              items={[{icon: faPlus, label: tr('sync_add'), onPress: () => setSheet('add')}]}
-            />
-          )}
+          <TileButtons
+            inSheet
+            style={styles.tiles}
+            items={[{icon: faPlus, label: tr('sync_add'), onPress: () => setSheet('add')}]}
+          />
         </View>
       )}
       {!on && !!sync?.enabled && (
@@ -451,11 +469,7 @@ export function SyncCard({
         visible={sheet === 'add'}
         selfName={selfName}
         hubName={model?.hubName || ''}
-        onClose={closeAdd}
-        onAdded={() => {
-          onDevicesChanged();
-          setTimeout(load, 4000);
-        }}
+        onClose={() => setSheet(null)}
       />
       <ConfirmSheet
         visible={confirm}
@@ -465,6 +479,15 @@ export function SyncCard({
         danger
         onConfirm={runLeave}
         onClose={() => setConfirm(false)}
+      />
+      <ConfirmSheet
+        visible={!!removing}
+        title={trf('sync_remove_title', {name: removing?.name || ''})}
+        message={tr('sync_remove_confirm')}
+        confirmLabel={tr('sync_remove')}
+        danger
+        onConfirm={runRemove}
+        onClose={() => setRemoving(null)}
       />
     </SettingCard>
   );
@@ -498,6 +521,19 @@ const useStyles = makeStyles(t => ({
   moon: {
     position: 'absolute',
     right: -5,
+    top: -5,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.isDark ? t.bg1 : t.bg0,
+    borderWidth: 1,
+    borderColor: t.line2,
+  },
+  remove: {
+    position: 'absolute',
+    left: -5,
     top: -5,
     width: 17,
     height: 17,

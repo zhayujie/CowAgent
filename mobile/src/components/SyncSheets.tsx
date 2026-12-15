@@ -1,16 +1,17 @@
 import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
-import {faCircle, faSquare} from '@fortawesome/free-regular-svg-icons';
+import {faCircle} from '@fortawesome/free-regular-svg-icons';
 import {
   faCheck,
   faCircleDot,
+  faClock,
   faCodeBranch,
   faKeyboard,
   faQrcode,
+  faRotateRight,
   faServer,
-  faSquareCheck,
 } from '@fortawesome/free-solid-svg-icons';
 import React, {useCallback, useEffect, useState, type ReactNode} from 'react';
-import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {assetsSync, createPairing, renameInstance} from '../api/cowApi';
 import {ApiError, HttpClient, http} from '../api/http';
 import {discover, sameDevice, type PairTarget} from '../api/pairing';
@@ -67,8 +68,8 @@ async function clientFor(server: ServerProfile): Promise<HttpClient> {
   return client;
 }
 
-/** Turns a request's failure into words; `name` says which server, `saved` whether it is not the one in use. */
-function describe(e: unknown, name: string, saved: boolean): Error {
+/** Turns a request's failure into words; `name` says which server. */
+function describe(e: unknown, name: string): Error {
   if (e instanceof ApiError) {
     if (e.kind === 'network' || e.kind === 'timeout') {
       return new Error(trf('sync_err_unreachable', {name}));
@@ -79,7 +80,7 @@ function describe(e: unknown, name: string, saved: boolean): Error {
     if (e.kind === 'unauthorized') {
       return new Error(trf('sync_err_no_token', {name}));
     }
-    return new Error(syncFailureText(e, saved));
+    return new Error(syncFailureText(e));
   }
   return e instanceof Error ? e : new Error(tr('assets_err_generic'));
 }
@@ -94,12 +95,12 @@ async function syncCall(server: ServerProfile | null, body: SyncAction, selfName
     const client = server ? await clientFor(server) : http;
     return (await assetsSync(body, client)).sync;
   } catch (e) {
-    throw describe(e, name, !!server);
+    throw describe(e, name);
   }
 }
 
-/** A pairing link from the server keeping the data. */
-async function syncInvite(server: ServerProfile | null, selfName: string): Promise<string> {
+/** A pairing code from the server keeping the data. */
+async function syncPairing(server: ServerProfile | null, selfName: string): Promise<PairingCode> {
   const name = server ? server.name : selfName;
   let data: PairingCode;
   try {
@@ -110,13 +111,16 @@ async function syncInvite(server: ServerProfile | null, selfName: string): Promi
     if (failureReason(e) === 'local_only') {
       throw new Error(trf('sync_err_local_only', {name}));
     }
-    throw describe(e, name, !!server);
+    throw describe(e, name);
   }
   if (!data.link) {
     throw new Error(tr('assets_err_generic'));
   }
-  return data.link;
+  return data;
 }
+
+const syncInvite = async (server: ServerProfile | null, selfName: string): Promise<string> =>
+  (await syncPairing(server, selfName)).link;
 
 /** Saved servers that could join: not the one in use, not one syncing here already. */
 function syncCandidates(sync: AssetsSync | null, servers: ServerProfile[], activeId: string | null): ServerProfile[] {
@@ -263,7 +267,6 @@ function ServerCell({server, reach}: {server: ServerProfile; reach?: Reach}) {
 }
 
 function PickRow({
-  type,
   checked,
   disabled,
   onPress,
@@ -271,7 +274,6 @@ function PickRow({
   last,
   children,
 }: {
-  type: 'radio' | 'checkbox';
   checked: boolean;
   disabled?: boolean;
   onPress: () => void;
@@ -281,20 +283,19 @@ function PickRow({
 }) {
   const t = useTheme();
   const styles = useStyles();
-  const mark = type === 'radio' ? (checked ? faCircleDot : faCircle) : checked ? faSquareCheck : faSquare;
   return (
     <Pressable
-      accessibilityRole={type}
+      accessibilityRole="radio"
       accessibilityState={{checked, disabled}}
       disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [
         styles.row,
         last && styles.rowLast,
-        type === 'radio' && checked && styles.rowPicked,
+        checked && styles.rowPicked,
         pressed && styles.pressed,
       ]}>
-      <Icon icon={mark} size={16} color={checked ? t.accent : t.t4} />
+      <Icon icon={checked ? faCircleDot : faCircle} size={16} color={checked ? t.accent : t.t4} />
       <View style={[styles.rowBody, disabled && !checked && styles.dim]}>{children}</View>
       {!!state && (
         <View style={styles.rowState}>
@@ -302,16 +303,6 @@ function PickRow({
         </View>
       )}
     </Pressable>
-  );
-}
-
-function StaticRow({action, last, children}: {action?: ReactNode; last?: boolean; children: ReactNode}) {
-  const styles = useStyles();
-  return (
-    <View style={[styles.row, last && styles.rowLast]}>
-      <View style={styles.rowBody}>{children}</View>
-      {!!action && <View style={styles.rowState}>{action}</View>}
-    </View>
   );
 }
 
@@ -357,21 +348,8 @@ function Field({
   );
 }
 
-function SmallButton({label, onPress, disabled}: {label: string; onPress: () => void; disabled?: boolean}) {
-  const styles = useStyles();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={({pressed}) => [styles.small, pressed && styles.pressed, disabled && styles.dim]}>
-      <Text style={styles.smallText}>{label}</Text>
-    </Pressable>
-  );
-}
-
 // ---------------------------------------------------------------------------
-// Turning sync on: which server keeps the data, and who syncs with it
+// Turning sync on: which server keeps the data for this one
 // ---------------------------------------------------------------------------
 
 export function SyncSetupSheet({
@@ -384,7 +362,7 @@ export function SyncSetupSheet({
   visible: boolean;
   selfName: string;
   onClose: () => void;
-  onDone: (failed: string[]) => void;
+  onDone: () => void;
   onBusy: (busy: boolean) => void;
 }) {
   const t = useTheme();
@@ -396,7 +374,6 @@ export function SyncSetupSheet({
   const local = useLocalServer();
   // `new`: a device not connected yet, by the address typed below.
   const [hub, setHub] = useState(local ? '' : 'self');
-  const [members, setMembers] = useState<Record<string, boolean>>({});
   const [address, setAddress] = useState('');
   const [code, setCode] = useState('');
   const [url, setUrl] = useState('');
@@ -413,7 +390,6 @@ export function SyncSetupSheet({
       return;
     }
     setHub(local ? '' : 'self');
-    setMembers({});
     setAddress('');
     setCode('');
     setUrl('');
@@ -423,16 +399,11 @@ export function SyncSetupSheet({
     setProgress({});
   }, [visible, local, setProgress]);
 
-  const optional = candidates.filter(s => s.id !== hub);
-  // The phone's agent only joins a main device; bringing others in is left to a computer.
-  const showMembers = !local && !!hub && !!optional.length;
-
   const pickHub = (id: string) => {
     if (busy) {
       return;
     }
     setHub(id);
-    setMembers(m => ({...m, [id]: false}));
     setError('');
   };
 
@@ -463,9 +434,6 @@ export function SyncSetupSheet({
     onBusy(true);
     setError('');
     setProgress({});
-    const failed: string[] = [];
-    const addOne = (server: ServerProfile, from: ServerProfile | null) =>
-      track(server.id, async () => syncCall(server, {action: 'join', link: await syncInvite(from, selfName)}, selfName));
     try {
       if (target) {
         try {
@@ -475,22 +443,10 @@ export function SyncSetupSheet({
         }
         setHub(hubServer.id);
       }
-      const chosen = candidates.filter(s => s.id !== hubServer?.id && members[s.id]);
       if (hub === 'self' && !target) {
         await syncCall(null, {action: 'host'}, selfName);
-        for (const s of chosen) {
-          if (!(await addOne(s, null))) {
-            failed.push(s.name);
-          }
-        }
       } else if (hub === 'git' && !target) {
-        const body: SyncAction = {action: 'git', url: url.trim(), token: token.trim()};
-        await syncCall(null, body, selfName);
-        for (const s of chosen) {
-          if (!(await track(s.id, () => syncCall(s, body, selfName)))) {
-            failed.push(s.name);
-          }
-        }
+        await syncCall(null, {action: 'git', url: url.trim(), token: token.trim()}, selfName);
       } else if (hubServer) {
         const main = hubServer;
         await track(main.id, () => syncCall(main, {action: 'host'}, selfName), true);
@@ -499,11 +455,6 @@ export function SyncSetupSheet({
           async () => syncCall(null, {action: 'join', link: await syncInvite(main, selfName)}, selfName),
           true,
         );
-        for (const s of chosen) {
-          if (!(await addOne(s, main))) {
-            failed.push(s.name);
-          }
-        }
       }
     } catch (e) {
       setBusy(false);
@@ -513,7 +464,7 @@ export function SyncSetupSheet({
     }
     setBusy(false);
     onBusy(false);
-    onDone(failed);
+    onDone();
   };
 
   const selfCell = <SelfCell sync={sync} selfName={selfName} />;
@@ -529,7 +480,6 @@ export function SyncSetupSheet({
             <View style={[styles.list, styles.listGap]}>
               {!local && (
                 <PickRow
-                  type="radio"
                   checked={hub === 'self'}
                   disabled={busy}
                   onPress={() => pickHub('self')}
@@ -541,7 +491,6 @@ export function SyncSetupSheet({
               {candidates.map((s, i) => (
                 <PickRow
                   key={s.id}
-                  type="radio"
                   checked={hub === s.id}
                   disabled={busy || reach[s.id] === 'offline'}
                   onPress={() => pickHub(s.id)}
@@ -592,31 +541,6 @@ export function SyncSetupSheet({
             </>
           )}
 
-          {showMembers && (
-            <>
-              <Label>{tr('sync_members_label')}</Label>
-              <View style={styles.list}>
-                {hub !== 'self' && (
-                  <PickRow type="checkbox" checked disabled onPress={() => undefined} state={progress.self}>
-                    {selfCell}
-                  </PickRow>
-                )}
-                {optional.map((s, i) => (
-                  <PickRow
-                    key={s.id}
-                    type="checkbox"
-                    checked={!!members[s.id]}
-                    disabled={busy || reach[s.id] === 'offline'}
-                    onPress={() => setMembers(m => ({...m, [s.id]: !m[s.id]}))}
-                    state={progress[s.id]}
-                    last={i === optional.length - 1}>
-                    <ServerCell server={s} reach={reach[s.id]} />
-                  </PickRow>
-                ))}
-              </View>
-            </>
-          )}
-
           {hub !== 'git' && (
             <Pressable
               accessibilityRole="button"
@@ -654,107 +578,165 @@ export function SyncSetupSheet({
 }
 
 // ---------------------------------------------------------------------------
-// Adding a device once sync is on
+// How another device joins: from itself, with this pairing code at hand
 // ---------------------------------------------------------------------------
+
+type Pairing = PairingCode & {expiresAt: number};
+
+const countdown = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+
+function Bold({text, name, small}: {text: string; name: string; small?: boolean}) {
+  const styles = useStyles();
+  const [before, after] = text.split('{name}');
+  return (
+    <Text style={small ? styles.hint : styles.stepText}>
+      {before}
+      <Text style={styles.stepName}>{name}</Text>
+      {after}
+    </Text>
+  );
+}
+
+function Step({n, children}: {n: number; children: ReactNode}) {
+  const styles = useStyles();
+  return (
+    <View style={styles.step}>
+      <Text style={styles.stepNo}>{n}</Text>
+      <View style={styles.flex}>{children}</View>
+    </View>
+  );
+}
 
 export function SyncAddSheet({
   visible,
   selfName,
   hubName,
   onClose,
-  onAdded,
 }: {
   visible: boolean;
   selfName: string;
   hubName: string;
   onClose: () => void;
-  onAdded: () => void;
 }) {
+  const t = useTheme();
   const styles = useStyles();
   const sync = useAssetsStore(s => s.sync);
   const servers = useServerStore(s => s.servers);
-  const activeId = useServerStore(s => s.activeId);
-  const [token, setToken] = useState('');
-  const {progress, setProgress, track} = useProgress();
-
-  useEffect(() => {
-    if (visible) {
-      setToken('');
-      setProgress({});
-    }
-  }, [visible, setProgress]);
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(Date.now());
 
   const mode = sync?.mode;
-  // Who hands out pairing codes: the server in use, the main device if the app holds a token for it, or nobody (git).
+  // Who can hand out a pairing code for the main device: the server in use, or the main device if the app holds a token for it.
   const inviter =
     mode === 'kernel' && sync?.remote?.id ? servers.find(s => !s.local && s.instanceId === sync.remote?.id) || null : null;
-  const canInvite = mode === 'hub' || mode === 'git' || !!inviter;
-  const shown = new Set(syncCandidates(sync, servers, activeId).map(s => s.id));
-  const listed = servers.filter(s => shown.has(s.id) || progress[s.id]);
-  const reach = useReach(listed, visible);
-  // Devices are saved but none is listed: they all sync already.
-  const allIn = servers.some(s => !s.local && s.id !== activeId);
+  const canInvite = mode === 'hub' || !!inviter;
+  const name = mode === 'hub' ? sync?.self?.name || selfName : hubName;
 
-  const add = async (server: ServerProfile) => {
-    let added;
-    if (mode === 'git') {
-      const body: SyncAction = {action: 'git', url: sync?.remote?.url || '', token: token.trim()};
-      added = await track(server.id, () => syncCall(server, body, selfName));
-    } else {
-      added = await track(server.id, async () =>
-        syncCall(server, {action: 'join', link: await syncInvite(mode === 'hub' ? null : inviter, selfName)}, selfName),
-      );
+  const fetchPairing = useCallback(async () => {
+    setPairing(null);
+    setError('');
+    try {
+      const data = await syncPairing(mode === 'hub' ? null : inviter, selfName);
+      setPairing({...data, expiresAt: Date.now() + (data.expires_in || 300) * 1000});
+    } catch (e) {
+      setError(e instanceof Error ? e.message : tr('assets_err_generic'));
     }
-    if (added) {
-      onAdded();
+  }, [mode, inviter, selfName]);
+
+  useEffect(() => {
+    if (!visible) {
+      return;
     }
-  };
+    setPairing(null);
+    setError('');
+    if (canInvite) {
+      fetchPairing();
+    }
+    // Once per opening: the code stays valid while the sheet is up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
+  const left = pairing ? Math.max(0, Math.round((pairing.expiresAt - now) / 1000)) : 0;
+  const expired = !!pairing && left === 0;
+  useEffect(() => {
+    if (!visible || !pairing || expired) {
+      return;
+    }
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [visible, pairing, expired]);
 
   return (
     <Sheet visible={visible} onClose={onClose} title={tr('sync_add')}>
-      <ScrollView style={styles.scroll} bounces={false} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.scroll} bounces={false}>
         <View style={styles.body}>
-          {!canInvite ? (
-            <Text style={styles.desc}>{trf('sync_add_on_hub', {name: hubName})}</Text>
-          ) : (
-            <>
-              {mode === 'git' && (
-                <Field
-                  label={tr('assets_git_token')}
-                  hint={tr('sync_add_git_hint')}
-                  value={token}
-                  onChange={setToken}
-                  editable
-                  secure
-                />
+          <View style={styles.steps}>
+            <Step n={1}>
+              <Text style={styles.stepText}>{tr('sync_join_step_open')}</Text>
+            </Step>
+            <Step n={2}>
+              {mode === 'git' ? (
+                <>
+                  <Text style={styles.stepText}>{tr('sync_join_step_git')}</Text>
+                  <Text style={styles.stepMono} selectable>
+                    {sync?.remote?.url}
+                  </Text>
+                </>
+              ) : (
+                <Bold text={tr('sync_join_step_hub')} name={name} />
               )}
-              {!!hubName && <Text style={styles.desc}>{trf('sync_add_desc', {name: hubName})}</Text>}
-              <Label>{tr('devices_mine')}</Label>
-              <View style={styles.list}>
-                {!listed.length ? (
-                  <StaticRow last>
-                    <Text style={styles.cellMeta}>{tr(allIn ? 'sync_add_all_in' : 'sync_add_none')}</Text>
-                  </StaticRow>
+            </Step>
+          </View>
+          {mode !== 'git' &&
+            (!canInvite ? (
+              <Bold text={tr('sync_join_code_on_hub')} name={name} small />
+            ) : (
+              <View style={styles.pair}>
+                {error ? (
+                  <Text style={styles.error}>{error}</Text>
+                ) : !pairing ? (
+                  <ActivityIndicator size="small" color={t.t3} style={styles.pairWait} />
                 ) : (
-                  listed.map((s, i) => (
-                    <StaticRow
-                      key={s.id}
-                      last={i === listed.length - 1}
-                      action={
-                        progress[s.id] ? (
-                          <ProgressMark state={progress[s.id]} />
-                        ) : (
-                          <SmallButton label={tr('sync_join')} disabled={reach[s.id] !== 'online'} onPress={() => add(s)} />
-                        )
-                      }>
-                      <ServerCell server={s} reach={reach[s.id]} />
-                    </StaticRow>
-                  ))
+                  <>
+                    {!!pairing.qr_image && (
+                      <Image
+                        source={{uri: pairing.qr_image}}
+                        accessibilityLabel={tr('devices_code')}
+                        style={[styles.pairQr, expired && styles.dim]}
+                        resizeMode="contain"
+                      />
+                    )}
+                    <View style={styles.flex}>
+                      <Text style={styles.cellMeta}>{tr('sync_join_code')}</Text>
+                      <Text style={[styles.pairCode, expired && styles.pairCodeExpired]} selectable>
+                        {pairing.code}
+                      </Text>
+                      {pairing.urls.map(u => (
+                        <Text key={u} style={styles.stepMono} selectable numberOfLines={1}>
+                          {u}
+                        </Text>
+                      ))}
+                      {expired ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          hitSlop={6}
+                          onPress={fetchPairing}
+                          style={({pressed}) => [styles.link, pressed && styles.pressed]}>
+                          <Icon icon={faRotateRight} size={11} color={t.accent} />
+                          <Text style={[styles.linkText, styles.accent]}>{tr('devices_regenerate')}</Text>
+                        </Pressable>
+                      ) : (
+                        <View style={styles.clock}>
+                          <Icon icon={faClock} size={10} color={t.t3} />
+                          <Text style={styles.cellMeta}>{trf('devices_expires_in', {t: countdown(left)})}</Text>
+                        </View>
+                      )}
+                    </View>
+                  </>
                 )}
               </View>
-              <Text style={styles.hint}>{tr('sync_add_more')}</Text>
-            </>
-          )}
+            ))}
         </View>
       </ScrollView>
     </Sheet>
@@ -825,7 +807,41 @@ const useStyles = makeStyles(t => ({
   pressed: {opacity: 0.6},
   link: {flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 12, paddingVertical: 2},
   linkText: {fontSize: 13, color: t.t3},
-  hint: {fontSize: 12, lineHeight: 18, color: t.t4, marginTop: 8},
+  hint: {fontSize: 12, lineHeight: 18, color: t.t4, marginTop: 16},
+  accent: {color: t.accent},
+  steps: {gap: 12, marginTop: 4},
+  step: {flexDirection: 'row', gap: 10},
+  stepNo: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    overflow: 'hidden',
+    textAlign: 'center',
+    lineHeight: 20,
+    fontSize: 11,
+    fontWeight: '600',
+    color: t.accent,
+    backgroundColor: t.accentSoft,
+  },
+  stepText: {fontSize: 14, lineHeight: 20, color: t.t2},
+  stepName: {fontWeight: '600', color: t.t1},
+  stepMono: {fontFamily: MONO, fontSize: 12, lineHeight: 17, color: t.t3, marginTop: 2},
+  pair: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginTop: 16,
+    padding: 12,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: t.line1,
+    backgroundColor: t.isDark ? t.bg2 : t.bg0,
+  },
+  pairWait: {flex: 1, paddingVertical: 36},
+  pairQr: {width: 96, height: 96, borderRadius: 8, backgroundColor: '#fff'},
+  pairCode: {fontFamily: MONO, fontSize: 20, fontWeight: '600', letterSpacing: 2, color: t.t1, marginTop: 4, marginBottom: 4},
+  pairCodeExpired: {opacity: 0.4, textDecorationLine: 'line-through'},
+  clock: {flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6},
   fieldWrap: {marginTop: 14},
   fieldLabel: {fontSize: 12, fontWeight: '500', color: t.t2, marginBottom: 6},
   field: {
@@ -841,17 +857,6 @@ const useStyles = makeStyles(t => ({
   },
   mono: {fontFamily: MONO, letterSpacing: 2},
   fieldHint: {fontSize: 12, lineHeight: 17, color: t.t4, marginTop: 6},
-  small: {
-    height: 30,
-    paddingHorizontal: 12,
-    borderRadius: radius.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.isDark ? t.bg3 : t.bg2,
-    borderWidth: 1,
-    borderColor: t.line1,
-  },
-  smallText: {fontSize: 13, fontWeight: '500', color: t.t1},
   footer: {paddingHorizontal: 12, paddingTop: 10},
   error: {fontSize: 12, lineHeight: 18, color: t.danger, marginBottom: 8},
   actions: {flexDirection: 'row', gap: 10},

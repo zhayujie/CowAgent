@@ -122,6 +122,29 @@ def test_the_hub_notes_what_went_where(tmp_path, server):
     assert view["devices"]["d_xyz"]["down_at"] > 0
 
 
+def test_the_main_device_turns_one_away(tmp_path, server, monkeypatch):
+    from agent.assets import service as service_mod
+    from channel.web.core import devices
+
+    url, service = server
+    removed = []
+    monkeypatch.setattr(service_mod, "hub_devices", lambda: [{"id": "d_abc", "name": "laptop", "scope": "sync"}])
+    monkeypatch.setattr(devices, "remove", lambda device_id: removed.append(device_id) or True)
+    service._round_lock = threading.Lock()
+    service.status = lambda: {}
+    a = _repo(tmp_path, "laptop")
+    _write(a.root, "MEMORY.md", "- likes tea\n")
+    sync_round(a, Remote(url, "cow", TOKEN))
+    assert "d_abc" in service.activity.view()["devices"]
+
+    AssetService.remove_device(service, "d_abc")
+    assert removed == ["d_abc"]
+    assert "d_abc" not in service.activity.view()["devices"]
+    with pytest.raises(SyncError) as e:
+        AssetService.remove_device(service, "d_console")
+    assert e.value.reason == "not_found"
+
+
 @pytest.mark.parametrize("token", ["", "wrong", "cowd.d_console.secret"])
 def test_only_sync_tokens_get_in(tmp_path, server, token):
     url, _ = server

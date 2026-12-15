@@ -77,9 +77,8 @@ const FAILURE_KEYS: Record<string, string> = {
   local_only: 'sync_err_phone_host',
 }
 
-/** What a refused sync request means; `name` is the saved device asked, when not this one. */
-export function syncFailureText(data: AssetsResult, name?: string): string {
-  if (name && data.reason === 'already_syncing') return tf('sync_err_busy', { name })
+/** What a refused sync request means. */
+export function syncFailureText(data: AssetsResult): string {
   const key = data.reason ? FAILURE_KEYS[data.reason] : ''
   return key ? t(key) : data.message || t('assets_err_generic')
 }
@@ -89,6 +88,8 @@ export function syncFailureText(data: AssetsResult, name?: string): string {
 // ---------------------------------------------------------------------------
 
 export interface SyncNode {
+  /** The device's id on the main device, for turning it away. */
+  id?: string
   /** A platform name, or 'git' / 'github' / 'gitlab' for a repository. */
   platform: string
   name: string
@@ -102,6 +103,8 @@ export interface SyncNode {
   moon?: boolean
   /** The data's home could not be reached on the last round. */
   off?: boolean
+  /** Shown on the main device, which can turn it away. */
+  removable?: boolean
 }
 
 export interface SyncModel {
@@ -120,6 +123,7 @@ function memberNode(d: SyncDevice, now: number, self: boolean): SyncNode {
   const towards = up >= down
   const seen = Math.max(d.last_seen_at || 0, up, down)
   return {
+    id: d.id,
     platform: d.platform,
     name: d.name,
     self,
@@ -145,7 +149,7 @@ export function buildSyncModel(sync: AssetsSync, selfName: string, remote: boole
     const group = sync.group || { devices: [], events: [] }
     return {
       center: { platform: self.platform, name, sub: t('sync_main_device'), self: true },
-      nodes: (group.devices || []).map((d) => memberNode(d, now, false)),
+      nodes: (group.devices || []).map((d) => ({ ...memberNode(d, now, false), removable: true })),
       events: group.events || [],
       hubName: remote ? name : thisDevice,
       selfId: self.id,

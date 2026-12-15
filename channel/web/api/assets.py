@@ -78,7 +78,7 @@ class AssetsStatusHandler:
 
 
 class AssetsSyncHandler:
-    """POST {action: host|join|git|leave|now, ...}."""
+    """POST {action: host|join|git|leave|remove|now, ...}."""
 
     def POST(self):
         _require_auth()
@@ -100,6 +100,8 @@ class AssetsSyncHandler:
                                 str(data.get("token") or ""))
             elif action == "leave":
                 service.leave()
+            elif action == "remove":
+                service.remove_device(str(data.get("device") or ""))
             elif action == "now":
                 service.sync_now()
             else:

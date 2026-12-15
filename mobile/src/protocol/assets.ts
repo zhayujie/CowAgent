@@ -106,4 +106,5 @@ export type SyncAction =
   | {action: 'join'; link: string; code?: string}
   | {action: 'git'; url: string; token: string; username?: string}
   | {action: 'leave'}
+  | {action: 'remove'; device: string}
   | {action: 'now'};

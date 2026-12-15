@@ -91,6 +91,29 @@
   background: var(--bg-surface);
   border: 1px solid rgb(99 102 241 / 0.3);
 }
+.sync-topo-remove {
+  position: absolute;
+  right: -7px;
+  top: -7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-tertiary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.sync-topo-node:hover .sync-topo-remove,
+.sync-topo-remove:focus-visible { opacity: 1; }
+.sync-topo-remove:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
 .sync-topo-tag {
   position: absolute;
   transform: translate(-50%, -50%);

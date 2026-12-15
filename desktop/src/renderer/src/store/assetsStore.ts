@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import apiClient from '../api/client'
 import type { AssetsSync, AssetVersion } from '../assetsTypes'
+import { syncFailureText } from '../components/assets/assetsFormat'
+import { t } from '../i18n'
 import type { BoardApproval } from '../taskTypes'
 import { useTaskStore } from './taskStore'
 
@@ -23,6 +25,8 @@ interface AssetsState {
   loadRecent: () => Promise<void>
   syncNow: () => Promise<void>
   leave: () => Promise<void>
+  /** The main device turns one device away; the failure in words, or '' when it is gone. */
+  removeDevice: (deviceId: string) => Promise<string>
   openHistory: (path?: string) => void
   closeHistory: () => void
   /** A version was undone or a file put back; pages watching this re-read. */
@@ -95,6 +99,17 @@ export const useAssetsStore = create<AssetsState>((set, get) => {
         if (data.status === 'success') applyChange(data.sync)
       } catch {
         // the switch stays on; the next refresh shows the truth
+      }
+    },
+
+    removeDevice: async (deviceId) => {
+      try {
+        const data = await apiClient.assetsSync({ action: 'remove', device: deviceId })
+        if (data.status !== 'success') return syncFailureText(data)
+        applyChange(data.sync)
+        return ''
+      } catch {
+        return t('assets_err_generic')
       }
     },
 

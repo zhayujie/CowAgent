@@ -10,6 +10,7 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  X,
 } from 'lucide-react'
 import { t, tf } from '../../i18n'
 import type { AssetsSync, AssetVersion, SyncEvent } from '../../assetsTypes'
@@ -62,7 +63,15 @@ type Slot = SlotBase & { x: number }
 const HUB_Y = 38
 const ROW_Y = 226
 
-function SyncTopology({ model, onAdd }: { model: SyncModel; onAdd: () => void }) {
+function SyncTopology({
+  model,
+  onAdd,
+  onRemove,
+}: {
+  model: SyncModel
+  onAdd: () => void
+  onRemove: (node: SyncNode) => void
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
 
@@ -176,6 +185,17 @@ function SyncTopology({ model, onAdd }: { model: SyncModel; onAdd: () => void })
                       <Moon size={9} />
                     </span>
                   )}
+                  {slot.removable && slot.id && (
+                    <button
+                      type="button"
+                      className="sync-topo-remove"
+                      title={t('sync_remove')}
+                      aria-label={t('sync_remove')}
+                      onClick={() => onRemove(slot)}
+                    >
+                      <X size={10} strokeWidth={2.5} />
+                    </button>
+                  )}
                 </div>
                 <div className="sync-topo-name">{slot.name}</div>
                 <div className="sync-topo-sub">{slot.sub}</div>
@@ -286,7 +306,7 @@ const SyncCard: React.FC<{
 }> = ({ selfName, remote, notice, onDevicesChanged }) => {
   const sync = useAssetsStore((s) => s.sync)
   const recent = useAssetsStore((s) => s.recent)
-  const { load, syncNow, leave, openHistory, openInbox } = useAssetsStore.getState()
+  const { load, syncNow, leave, removeDevice: removeFromSync, openHistory, openInbox } = useAssetsStore.getState()
   const [dialog, setDialog] = useState<'setup' | 'add' | null>(null)
   const [setupBusy, setSetupBusy] = useState(false)
   const [, setMinute] = useState(0)
@@ -317,17 +337,25 @@ const SyncCard: React.FC<{
     onDevicesChanged()
   }
 
-  const afterSetup = async (failed: string[]) => {
+  const afterSetup = async () => {
     setDialog(null)
-    notice(failed.length ? tf('sync_some_failed', { names: failed.join('、') }) : t('assets_joined'))
+    notice(t('assets_joined'))
     await load()
     onDevicesChanged()
     setTimeout(() => void load(), 5000)
   }
 
-  const closeAdd = () => {
-    setDialog(null)
-    void load()
+  const removeDevice = async (node: SyncNode) => {
+    const ok = await askConfirm({
+      titleKey: 'sync_remove_title',
+      msgKey: 'sync_remove_confirm',
+      okKey: 'sync_remove',
+      vars: { name: node.name },
+    })
+    if (!ok || !node.id) return
+    const failure = await removeFromSync(node.id)
+    notice(failure || tf('sync_removed', { name: node.name }))
+    if (!failure) onDevicesChanged()
   }
 
   const model = on && sync ? buildSyncModel(sync, selfName, remote) : null
@@ -381,7 +409,7 @@ const SyncCard: React.FC<{
         <>
           {/* Settings is one narrow column: the picture spans it, the feed sits below. */}
           <div className="mt-5 grid gap-4 grid-cols-1">
-            <SyncTopology model={model} onAdd={() => setDialog('add')} />
+            <SyncTopology model={model} onAdd={() => setDialog('add')} onRemove={(node) => void removeDevice(node)} />
             <SyncFeed model={model} recent={recent} onHistory={() => openHistory()} />
           </div>
           {!!sync.conflicts && <ConflictsRow sync={sync} onOpen={openInbox} />}
@@ -392,18 +420,14 @@ const SyncCard: React.FC<{
         open={dialog === 'setup'}
         selfName={selfName}
         onClose={() => setDialog(null)}
-        onDone={(failed) => void afterSetup(failed)}
+        onDone={() => void afterSetup()}
         onBusy={setSetupBusy}
       />
       <SyncAddDialog
         open={dialog === 'add'}
         selfName={selfName}
         hubName={model?.hubName || ''}
-        onClose={closeAdd}
-        onAdded={() => {
-          onDevicesChanged()
-          setTimeout(() => void load(), 4000)
-        }}
+        onClose={() => setDialog(null)}
       />
     </div>
   )

@@ -278,8 +278,11 @@ class AssetService:
                 self._retrying = True
                 self.kick()
         except SyncError as e:
-            self.state.update(error=str(e)[:300], reason=e.reason or "unreachable")
-            logger.info(f"[Assets] Sync failed ({e.reason}): {e}")
+            reason = e.reason or "unreachable"
+            # Rounds keep coming every minute; say it once, not each time.
+            if reason != self.state["reason"]:
+                logger.info(f"[Assets] Sync failed ({reason}): {e}")
+            self.state.update(error=str(e)[:300], reason=reason)
         except AssetError as e:
             self.state.update(error=str(e)[:300], reason=e.reason or "error")
             logger.warning(f"[Assets] Sync paused: {e}")
@@ -537,6 +540,21 @@ class AssetService:
         logger.info(f"[Assets] Syncing with git repository {_strip_auth(url)}")
         self.state.update(error="", reason="")
         self.kick()
+        return self.status()
+
+    def remove_device(self, device_id: str) -> dict:
+        """The device others sync with turns one of them away. It keeps
+        what it has and, on its next round, finds it was removed."""
+        from agent.assets.sync import SyncError
+        from channel.web.core import devices
+
+        device = next((d for d in hub_devices() if d.get("id") == device_id), None)
+        if self.mode() != MODE_HUB or device is None:
+            raise SyncError("That device does not sync with this one", "not_found")
+        with self._round_lock:
+            devices.remove(device_id)
+            self.activity.forget(device_id)
+        logger.info(f"[Assets] Removed {device.get('name') or device_id} from sync")
         return self.status()
 
     def leave(self) -> dict:
