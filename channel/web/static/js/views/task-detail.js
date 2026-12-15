@@ -10,6 +10,8 @@ let boardDetailLoad = 0;
 let boardDetailStream = null;
 let boardDetailPollTimer = null;
 let boardDetailSending = false;
+// Files for the next follow-up, as the chat keeps them; `_uploading` until /upload answers.
+let boardDetailFiles = [];
 let boardDetailRounds = 0;
 // The follow-up just sent, until the transcript has it: a scheduled task's
 // round stores its message only with the first step, after the run took it
@@ -127,6 +129,8 @@ function showTaskPage(taskId) {
     boardDetailEl('side').dataset.taskId = '';
     boardDetailEl('composer').classList.add('hidden');
     boardDetailEl('actions').classList.add('hidden');
+    boardDetailFiles = [];
+    renderBoardDetailFiles();
     document.getElementById('task-page-scroll').scrollTop = 0;
     closeTaskFilePreview();
     const rosterReady = (typeof agentCatalog !== 'undefined' && agentCatalog.length) ? Promise.resolve() : loadAgentCatalog();
@@ -372,7 +376,7 @@ function loadBoardTranscript(task, approvals, load) {
         if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
             chat.appendChild(boardUserItem(pendingText, new Date(), true));
         } else if (sent) {
-            chat.appendChild(boardUserItem(sent.text, sent.at));
+            chat.appendChild(boardUserItem(sent.text, sent.at, false, sent.files));
         }
         if (task.status === 'done' && lastReply) markBoardResult(lastReply);
         // The run in progress reads as in a chat: its reply so far with dots
@@ -457,15 +461,21 @@ function boardItemHead(who, what, when, extra) {
     </div>`;
 }
 
-function boardUserItem(text, ts, queued) {
+function boardUserItem(text, ts, queued, attachments) {
     const el = document.createElement('div');
     el.className = 'td-item is-user' + (queued ? ' is-queued' : '');
     const tag = queued ? `<span class="td-queued-tag"><i class="far fa-clock"></i>${escapeHtml(t('board_reply_waiting'))}</span>` : '';
+    let body = text;
+    if (!attachments) {
+        const parsed = parseAttachmentMarkers(text);
+        body = parsed.text;
+        attachments = parsed.attachments;
+    }
     el.innerHTML = `
         <div class="td-avatar is-user"><i class="fas fa-user"></i></div>
         <div class="td-item-main">
             ${boardItemHead(t('task_you'), t('task_followup'), formatTime(ts), tag)}
-            <div class="td-card msg-content">${renderMarkdown(text)}</div>
+            <div class="td-card msg-content">${userAttachmentsHtml(attachments)}${body ? renderMarkdown(body) : ''}</div>
         </div>`;
     el.querySelector('.td-card').dataset.rawText = text;
     applyHighlighting(el);
@@ -1075,13 +1085,13 @@ function boardComposerMode(task) {
     if (task.status === 'stopping') return { hint: 'board_reply_hint_stopping', placeholder: 'board_reply_ph_finished' };
     if (boardTaskStopped(task)) return { hint: 'board_reply_hint_stopped', placeholder: 'board_reply_ph_finished' };
     if (task.status === 'waiting') return { hint: 'board_reply_hint_waiting', placeholder: 'board_reply_ph_more' };
-    return { hint: 'board_reply_hint_finished', placeholder: 'board_reply_ph_finished' };
+    return { hint: '', placeholder: 'board_reply_ph_finished' };
 }
 
 function renderBoardDetailComposer(task) {
     const mode = boardComposerMode(task);
     boardDetailEl('composer').classList.remove('hidden');
-    boardDetailEl('hint').textContent = t(mode.hint);
+    boardDetailEl('hint').textContent = mode.hint ? t(mode.hint) : '';
     boardDetailEl('input').placeholder = t(mode.placeholder);
     updateBoardDetailSend();
 }
@@ -1100,7 +1110,47 @@ function updateBoardDetailSend() {
     send.classList.toggle('send-btn-cancel', stop);
     send.innerHTML = `<i class="fas ${stop ? 'fa-stop' : 'fa-paper-plane'} text-sm"></i>`;
     send.title = stop ? t('tip_cancel') : '';
-    send.disabled = !stop && (boardDetailSending || !boardDetailTask || boardDetailTask.status === 'stopping' || !input.value.trim());
+    const uploading = boardDetailFiles.some(f => f._uploading);
+    const empty = !input.value.trim() && !boardDetailFiles.length;
+    send.disabled = !stop && (boardDetailSending || uploading || !boardDetailTask || boardDetailTask.status === 'stopping' || empty);
+}
+
+function renderBoardDetailFiles() {
+    const box = boardDetailEl('files');
+    box.classList.toggle('hidden', !boardDetailFiles.length);
+    box.innerHTML = boardDetailFiles.map((f, idx) => {
+        const name = escapeHtml(f.file_name);
+        const remove = `<button class="att-remove" data-idx="${idx}"><i class="fas fa-xmark"></i></button>`;
+        if (f._uploading) return `<div class="att-chip att-uploading"><i class="fas fa-spinner fa-spin"></i><span class="att-name">${name}</span></div>`;
+        if (f.file_type === 'image') return `<div class="att-thumb"><img src="${f.preview_url}" alt="${name}">${remove}</div>`;
+        const icon = f.file_type === 'video' ? 'fa-film' : 'fa-file-alt';
+        return `<div class="att-chip"><i class="fas ${icon}"></i><span class="att-name">${name}</span>${remove}</div>`;
+    }).join('');
+    updateBoardDetailSend();
+}
+
+function uploadBoardDetailFiles(files) {
+    const task = boardDetailTask;
+    if (!task || !files || !files.length) return;
+    for (const file of files) {
+        const entry = { file_name: file.name || 'image.png', file_type: 'file', _uploading: true };
+        boardDetailFiles.push(entry);
+        const form = new FormData();
+        form.append('file', file, entry.file_name);
+        form.append('session_id', task.session_id);
+        fetch('/upload', { method: 'POST', body: form }).then(r => r.json()).then(data => {
+            if (!data || data.status !== 'success') throw new Error(data && data.message);
+            Object.assign(entry, {
+                file_path: data.file_path, file_name: data.file_name, file_type: data.file_type, preview_url: data.preview_url,
+            });
+            delete entry._uploading;
+        }).catch(err => {
+            console.warn('[TaskBoard] upload failed:', err);
+            boardDetailFiles = boardDetailFiles.filter(f => f !== entry);
+            boardDetailEl('hint').textContent = t('board_action_failed');
+        }).finally(renderBoardDetailFiles);
+    }
+    renderBoardDetailFiles();
 }
 
 function stopBoardDetailReply() {
@@ -1132,7 +1182,8 @@ function sendBoardDetailReply() {
     const task = boardDetailTask;
     const input = boardDetailEl('input');
     const message = input.value.trim();
-    if (!task || !message || boardDetailSending) return;
+    const files = boardDetailFiles.slice();
+    if (!task || (!message && !files.length) || files.some(f => f._uploading) || boardDetailSending) return;
     boardDetailSending = true;
     updateBoardDetailSend();
     // A reply that starts a round shows at once with the Agent's dots under
@@ -1141,28 +1192,31 @@ function sendBoardDetailReply() {
     if (task.status !== 'running') {
         const chat = boardDetailEl('chat');
         chat.querySelectorAll('.td-pending').forEach(el => el.remove());
-        shown.push(chat.appendChild(boardUserItem(message, new Date())), chat.appendChild(boardPendingItem(task)));
+        shown.push(chat.appendChild(boardUserItem(message, new Date(), false, files)), chat.appendChild(boardPendingItem(task)));
         scrollBoardDetailToEnd(true);
     }
+    const attachments = files.map(f => ({ file_path: f.file_path, file_name: f.file_name, file_type: f.file_type }));
     boardFetchJSON(`/api/tasks/${task.id}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, attachments }),
     }).then(data => {
         input.value = '';
         input.style.height = '';
         input.style.overflowY = '';
+        boardDetailFiles = boardDetailFiles.filter(f => !files.includes(f));
+        renderBoardDetailFiles();
         if (data.mode === 'steer') {
             boardDetailEl('chat').querySelectorAll('.td-pending').forEach(el => el.remove());
             // The round may already show this follow-up above the live reply
             // (queued just as the run took it); don't add a second copy below.
-            if (boardLastUserText() !== message) {
-                boardDetailEl('chat').appendChild(boardUserItem(message, new Date()));
+            if (files.length || boardLastUserText() !== message) {
+                boardDetailEl('chat').appendChild(boardUserItem(message, new Date(), false, files));
             }
             scrollBoardDetailToEnd(true);
             return;
         }
-        boardDetailSentReply = { taskId: task.id, text: boardUserText(message), at: new Date() };
+        boardDetailSentReply = { taskId: task.id, text: boardUserText(message), files, at: new Date() };
         boardDetailTask = null;
         refreshBoardDetail(task.id).then(() => scrollBoardDetailToEnd(true));
         loadTaskBoard();
@@ -1222,6 +1276,24 @@ function autoGrowBoardDetailInput() {
     boardDetailEl('send').addEventListener('click', () => {
         if (boardDetailCanStop()) stopBoardDetailReply();
         else sendBoardDetailReply();
+    });
+    const fileInput = boardDetailEl('file-input');
+    boardDetailEl('attach').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+        uploadBoardDetailFiles(Array.from(fileInput.files || []));
+        fileInput.value = '';
+    });
+    input.addEventListener('paste', (e) => {
+        const files = Array.from(e.clipboardData?.items || []).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+        if (!files.length) return;
+        e.preventDefault();
+        uploadBoardDetailFiles(files);
+    });
+    boardDetailEl('files').addEventListener('click', (e) => {
+        const btn = e.target.closest('.att-remove');
+        if (!btn) return;
+        boardDetailFiles.splice(Number(btn.dataset.idx), 1);
+        renderBoardDetailFiles();
     });
 
     // The chat's bubble actions are bound to its own message list.

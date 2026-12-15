@@ -14,6 +14,7 @@ import AgentAvatar from '../../../components/AgentAvatar'
 import Tooltip from '../../../components/Tooltip'
 import ApprovalCard from '../../../components/inbox/ApprovalCard'
 import { useLightboxStore } from '../../../components/Lightbox'
+import { parseAttachmentMarkers } from '../../../lib/fileKind'
 import { relTime } from '../taskFormat'
 import { tint } from './status'
 import type { AgentProfile, Attachment, ChatMessage } from '../../../types'
@@ -64,27 +65,64 @@ const TypingDots: React.FC = () => (
   </div>
 )
 
-export const UserItem: React.FC<{ text: string; at: number; queued?: boolean }> = ({ text, at, queued }) => (
-  <div className="group/item relative flex gap-3 pb-[18px]">
-    <ThreadLine top="top-9" />
-    <div className="relative z-[1] w-8 h-8 shrink-0 rounded-full flex items-center justify-center bg-surface-2 text-content-tertiary">
-      <User size={14} />
+const UserFiles: React.FC<{ files: Attachment[] }> = ({ files }) => {
+  const openLightbox = useLightboxStore((s) => s.open)
+  return (
+    <div className="flex flex-wrap gap-2 mb-2">
+      {files.map((att, i) => {
+        if (att.file_type === 'image') {
+          const url = att.preview_url ? apiClient.getFileUrl(att.preview_url) : apiClient.getServeFileUrl(att.file_path)
+          return (
+            <img
+              key={i}
+              src={url}
+              alt={att.file_name}
+              onClick={() => openLightbox(url)}
+              className="max-w-[220px] max-h-[180px] rounded-xl object-cover border border-default cursor-zoom-in"
+            />
+          )
+        }
+        return (
+          <div key={i} title={att.file_path} className="flex items-center gap-1.5 px-3 py-2 bg-surface-2 rounded-xl text-xs text-content-secondary">
+            <FileIcon size={13} />
+            {att.file_name}
+          </div>
+        )
+      })}
     </div>
-    <div className="min-w-0 flex-1">
-      <ItemHead who={t('task_you')} what={t('task_followup')} when={formatTime(at)}>
-        {queued && (
-          <span className="inline-flex items-center gap-1 text-[11px] text-content-tertiary">
-            <Clock size={11} />
-            {t('board_reply_waiting')}
-          </span>
-        )}
-      </ItemHead>
-      <div className={`${CARD} border-default ${queued ? 'opacity-65' : ''}`}>
-        <Markdown content={text} />
+  )
+}
+
+export const UserItem: React.FC<{ text: string; at: number; queued?: boolean; files?: Attachment[] }> = ({
+  text,
+  at,
+  queued,
+  files,
+}) => {
+  const parsed = files ? { text, attachments: files } : parseAttachmentMarkers(text)
+  return (
+    <div className="group/item relative flex gap-3 pb-[18px]">
+      <ThreadLine top="top-9" />
+      <div className="relative z-[1] w-8 h-8 shrink-0 rounded-full flex items-center justify-center bg-surface-2 text-content-tertiary">
+        <User size={14} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <ItemHead who={t('task_you')} what={t('task_followup')} when={formatTime(at)}>
+          {queued && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-content-tertiary">
+              <Clock size={11} />
+              {t('board_reply_waiting')}
+            </span>
+          )}
+        </ItemHead>
+        <div className={`${CARD} border-default ${queued ? 'opacity-65' : ''}`}>
+          {!!parsed.attachments?.length && <UserFiles files={parsed.attachments} />}
+          {!!parsed.text && <Markdown content={parsed.text} />}
+        </div>
       </div>
     </div>
-  </div>
-)
+  )
+}
 
 /** The Agent about to reply: its face and the typing dots, as in a chat. */
 export const PendingItem: React.FC<{ agent: Speaker }> = ({ agent }) => (

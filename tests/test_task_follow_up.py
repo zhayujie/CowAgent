@@ -309,3 +309,25 @@ def test_a_crashed_round_leaves_the_earlier_result_alone(store):
     task = store.get_task(task_id)
     assert task["status"] == st.FAILED and task["error"] == "provider unavailable"
     assert task["result"] == "first draft" and task["error_kind"] == ""
+
+
+def test_a_follow_up_carries_its_attachments(store, tmp_path):
+    """Files sent with a follow-up reach the task as the chat's reference lines."""
+    from channel.web.api import tasks as api
+
+    task_id = store.create_task("report", "write it")["id"]
+    (tmp_path / "notes").mkdir()
+    body = {"message": "use these", "attachments": [
+        {"file_type": "image", "file_path": "/up/shot.png"},
+        {"file_type": "workspace_ref", "file_path": "notes"},
+        {"file_type": "file", "file_path": ""},
+    ]}
+    with patch.object(api, "_require_auth"), patch.object(api.web, "header"), \
+            patch.object(api.web, "data", return_value=json.dumps(body).encode()), \
+            patch.object(api, "_get_workspace_root", return_value=str(tmp_path)), \
+            patch("agent.task.runner.reply_to_task", return_value="queued") as reply:
+        assert json.loads(api.TaskActionHandler().POST(str(task_id), "reply"))["mode"] == "queued"
+    message = reply.call_args.args[1]
+    assert message.splitlines()[0] == "use these"
+    assert message.splitlines()[1].endswith(": /up/shot.png]")
+    assert message.splitlines()[2].endswith(": notes]") and len(message.splitlines()) == 3

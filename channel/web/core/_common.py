@@ -561,6 +561,40 @@ def _get_workspace_root(session_id: str = None, agent_id: str = None) -> str:
     return get_agent_registry().get(agent_id).workspace
 
 
+def _attachment_refs(attachments, root: str) -> List[str]:
+    """One ``[Kind: path]`` line per attachment (paths from /upload, or
+    ``workspace_ref`` paths relative to ``root``) for the agent to open."""
+    from common import i18n
+
+    refs = []
+    for att in attachments or []:
+        if not isinstance(att, dict):
+            continue
+        ftype = att.get("file_type", "file")
+        fpath = att.get("file_path", "")
+        if not fpath:
+            continue
+        if ftype == "workspace_ref":
+            # Already lives in the workspace (dragged from the file panel or
+            # picked with @); reference it in place so the agent opens the
+            # original instead of an uploaded copy. Naming the kind tells the
+            # agent whether to `read` it or `ls` into it.
+            label = (
+                i18n.t('工作空间目录', 'Workspace directory') if os.path.isdir(os.path.join(root, fpath))
+                else i18n.t('工作空间文件', 'Workspace file')
+            )
+        elif ftype == "image":
+            label = i18n.t('图片', 'Image')
+        elif ftype == "video":
+            label = i18n.t('视频', 'Video')
+        elif ftype == "directory":
+            label = i18n.t('目录', 'Directory')
+        else:
+            label = i18n.t('文件', 'File')
+        refs.append(f"[{label}: {fpath}]")
+    return refs
+
+
 _SECRETS = {}
 _SECRETS_LOCK = threading.Lock()
 

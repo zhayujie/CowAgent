@@ -39,10 +39,15 @@
                             </div>
                             <div id="board-detail-composer" class="td-composer hidden">
                                 <div class="composer-card">
+                                    <div id="board-detail-files" class="attachment-preview hidden"></div>
                                     <div class="composer-identity-row">
                                         <textarea id="board-detail-input" class="composer-textarea" rows="1"></textarea>
                                     </div>
                                     <div class="composer-toolbar">
+                                        <button id="board-detail-attach" type="button" class="composer-icon-btn">
+                                            <i class="fas fa-paperclip"></i>
+                                        </button>
+                                        <input type="file" id="board-detail-file-input" class="hidden" multiple>
                                         <span id="board-detail-hint" class="text-xs text-slate-400 dark:text-slate-500 truncate"></span>
                                         <div class="composer-group composer-group-end">
                                             <button id="board-detail-send" class="composer-send-btn" disabled>

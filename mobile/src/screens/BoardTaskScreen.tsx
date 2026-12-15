@@ -10,6 +10,7 @@ import {
   faEllipsis,
   faHand,
   faHourglassHalf,
+  faPaperclip,
   faStop,
   faUser,
 } from '@fortawesome/free-solid-svg-icons';
@@ -17,14 +18,17 @@ import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import {useIsFocused} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Image, Platform, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {boardTaskAction, getBoardTask, getHistory, replyBoardTask} from '../api/cowApi';
+import {boardTaskAction, getBoardTask, getHistory, replyBoardTask, serverFileUrl} from '../api/cowApi';
 import {ApiError} from '../api/http';
 import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AttachSheet, type AttachSource} from '../components/ComposerSheets';
+import {AttachmentTray} from '../components/Dock';
 import {Icon} from '../components/Icon';
 import {Markdown} from '../components/Markdown';
 import {MessageItem} from '../components/MessageItem';
+import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {ApprovalCard} from '../components/TaskParts';
 import {showToast, ToastHost} from '../components/Toast';
 import {EmptyState, IconButton, PageHeader} from '../components/ui';
@@ -32,8 +36,11 @@ import {tr, trf, type MessageKey} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {HistoryMessage, HistoryPage} from '../protocol/events';
 import type {BoardTask, TaskApproval} from '../protocol/resources';
+import {openFileRef, useImageViewer} from '../files/openFile';
+import {canTakePhoto, pickDocuments, pickPhotos, takePhoto} from '../media/picker';
 import {useAgentStore} from '../store/agentStore';
-import {fromHistoryMessage, type ChatMessage} from '../store/chatStore';
+import {fromHistoryMessage, splitAttachments, type ChatMessage} from '../store/chatStore';
+import {MAX_ATTACHMENTS, useTaskComposerStore} from '../store/composerStore';
 import {describeConnectError} from '../store/serverStore';
 import {useTaskInboxStore, useTaskLive, watchingTask} from '../store/taskInboxStore';
 import {keepView, peekCard, peekView} from '../store/viewCache';
@@ -179,6 +186,8 @@ export function BoardTaskScreen({navigation, route}: Props) {
   const [inputHeight, setInputHeight] = useState(INPUT_LINE);
   const growInput = (height: number) => setInputHeight(Math.min(INPUT_MAX, Math.max(INPUT_LINE, height)));
   const [sending, setSending] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const attachments = useTaskComposerStore(s => s.items);
   const [stopping, setStopping] = useState(false);
   // Set the moment Stop is pressed so the page reads as stopped at once, before the server catches up.
   const [halted, setHalted] = useState(false);
@@ -416,6 +425,34 @@ export function BoardTaskScreen({navigation, route}: Props) {
     }
   }, [task]);
 
+  useEffect(() => {
+    const {clear} = useTaskComposerStore.getState();
+    clear();
+    return clear;
+  }, [taskId]);
+
+  const pick = (source: AttachSource) => {
+    setAttachOpen(false);
+    setTimeout(async () => {
+      if (!task) {
+        return;
+      }
+      try {
+        const files =
+          source === 'photos' ? await pickPhotos() : source === 'camera' ? await takePhoto() : await pickDocuments();
+        if (!files.length) {
+          return;
+        }
+        const skipped = useTaskComposerStore.getState().add(files, task.session_id, task.agent_id || null);
+        if (skipped) {
+          showToast(trf('chat_attach_skipped', {max: MAX_ATTACHMENTS, n: skipped}));
+        }
+      } catch (e) {
+        showToast(describeConnectError(e));
+      }
+    }, SHEET_DISMISS_MS);
+  };
+
   const agent = useMemo(() => {
     const id = task?.agent_id || defaultId || '';
     return agents.find(a => a.id === id) ?? roster.find(a => a.id === id) ?? null;
@@ -424,12 +461,17 @@ export function BoardTaskScreen({navigation, route}: Props) {
 
   const send = async () => {
     const message = draft.trim();
-    if (!task || !message || sending) {
+    const store = useTaskComposerStore.getState();
+    const files = store.items
+      .filter(a => a.status === 'done' && a.path)
+      .map(a => ({name: a.name, path: a.path as string, kind: a.kind}));
+    if (!task || (!message && !files.length) || store.items.some(a => a.status === 'uploading') || sending) {
       return;
     }
     setSending(true);
     try {
-      await replyBoardTask(task.id, message);
+      await replyBoardTask(task.id, message, files);
+      store.clear();
       setDraft('');
       setInputHeight(INPUT_LINE);
       setSent({text: userText(message), at: Date.now() / 1000});
@@ -512,9 +554,14 @@ export function BoardTaskScreen({navigation, route}: Props) {
       : task.status === 'queued' || task.status === 'waiting'
       ? 'board_reply_ph_more'
       : 'board_reply_ph_finished';
-  const canSend = !!draft.trim() && !sending;
+  const uploading = attachments.some(a => a.status === 'uploading');
+  const ready = attachments.some(a => a.status === 'done');
+  const canSend = (!!draft.trim() || ready) && !uploading && !sending;
   // With nothing typed, a task still working offers to stop; typing turns it back into send, to steer it.
-  const canStop = !draft.trim() && (task.status === 'running' || task.status === 'queued' || task.status === 'stopping');
+  const canStop =
+    !draft.trim() &&
+    !attachments.length &&
+    (task.status === 'running' || task.status === 'queued' || task.status === 'stopping');
 
   return (
     <View style={styles.root}>
@@ -598,6 +645,11 @@ export function BoardTaskScreen({navigation, route}: Props) {
 
         <View style={[styles.composer, {paddingBottom: insets.bottom + 6}]}>
           <View style={styles.composerCard}>
+            <AttachmentTray
+              items={attachments}
+              onRemove={id => useTaskComposerStore.getState().remove(id)}
+              onRetry={id => useTaskComposerStore.getState().retry(id, task.session_id, task.agent_id || null)}
+            />
             <TextInput
               value={draft}
               onChangeText={setDraft}
@@ -611,6 +663,14 @@ export function BoardTaskScreen({navigation, route}: Props) {
               style={[styles.input, {height: inputHeight}]}
             />
             <View style={styles.composerBar}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr('composer_attach_a11y')}
+                onPress={() => setAttachOpen(true)}
+                hitSlop={4}
+                style={({pressed}) => [styles.attach, pressed && styles.pressed]}>
+                <Icon icon={faPaperclip} size={17} color={t.t2} />
+              </Pressable>
               {canStop ? (
                 <Pressable
                   accessibilityRole="button"
@@ -645,6 +705,13 @@ export function BoardTaskScreen({navigation, route}: Props) {
         </View>
       </AvoidKeyboard>
 
+      <AttachSheet
+        visible={attachOpen}
+        onClose={() => setAttachOpen(false)}
+        onPick={pick}
+        canTakePhoto={canTakePhoto}
+        remaining={MAX_ATTACHMENTS - attachments.length}
+      />
       <ToastHost bottom={insets.bottom + 120} />
     </View>
   );
@@ -767,6 +834,7 @@ function Timeline({
 function FollowUp({text, at, queued}: {text: string; at?: number; queued?: boolean}) {
   const t = useTheme();
   const styles = useStyles();
+  const {text: body, attachments: files} = splitAttachments(text);
   const when = queued ? tr('board_reply_waiting') : at ? clockTime(at) : '';
   return (
     <View style={styles.item}>
@@ -780,9 +848,37 @@ function FollowUp({text, at, queued}: {text: string; at?: number; queued?: boole
           {queued && <Icon icon={faClock} size={10} color={t.t4} />}
         </View>
         <View style={[styles.userCard, queued && styles.userCardQueued]}>
-          <Text style={styles.userText} selectable>
-            {text}
-          </Text>
+          {!!files?.length && (
+            <View style={styles.userFiles}>
+              {files.map((f, i) =>
+                f.kind === 'image' ? (
+                  <Pressable
+                    key={`${f.path}-${i}`}
+                    accessibilityRole="imagebutton"
+                    accessibilityLabel={trf('chat_view_image', {name: f.name})}
+                    onPress={() => useImageViewer.getState().show({name: f.name, kind: 'image', rawUrl: serverFileUrl(f.path)})}>
+                    <Image source={{uri: f.previewUri}} style={styles.userImage} resizeMethod="resize" />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    key={`${f.path}-${i}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={trf('file_open_named', {path: f.name})}
+                    onPress={() => openFileRef(f.path)}
+                    style={styles.userFile}>
+                    <Text style={styles.userFileName} numberOfLines={1} ellipsizeMode="middle">
+                      {f.name}
+                    </Text>
+                  </Pressable>
+                ),
+              )}
+            </View>
+          )}
+          {!!body && (
+            <Text style={styles.userText} selectable>
+              {body}
+            </Text>
+          )}
         </View>
       </View>
     </View>
@@ -927,6 +1023,10 @@ const useStyles = makeStyles(t => ({
   },
   userCardQueued: {borderStyle: 'dashed', backgroundColor: 'transparent'},
   userText: {fontSize: 15, lineHeight: 22, color: t.t1},
+  userFiles: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8},
+  userImage: {width: 96, height: 96, borderRadius: 10, backgroundColor: t.bg2},
+  userFile: {maxWidth: 220, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, backgroundColor: t.bg2},
+  userFileName: {fontSize: 13, color: t.t2},
   eventIcon: {width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, alignItems: 'center', justifyContent: 'center'},
   eventLine: {flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: AVATAR},
   eventText: {flex: 1, fontSize: 13, color: t.t2},
@@ -968,7 +1068,8 @@ const useStyles = makeStyles(t => ({
     color: t.t1,
     textAlignVertical: 'top',
   },
-  composerBar: {flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 8, paddingTop: 4, paddingBottom: 8},
+  composerBar: {flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 4, paddingBottom: 8},
+  attach: {width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center'},
   send: {width: 38, height: 38, borderRadius: 19, marginRight: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.green},
   sendOff: {backgroundColor: t.bg3},
   stop: {backgroundColor: t.t4},

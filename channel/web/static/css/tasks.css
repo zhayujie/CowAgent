@@ -802,6 +802,9 @@
 }
 .dark .td-item .td-card { border-color: rgba(255, 255, 255, 0.1); color: rgb(var(--cw-slate-200)); }
 .td-item.is-queued .td-card { opacity: 0.65; }
+.td-item .td-card .user-msg-attachments { align-items: flex-start; }
+.td-item .td-card .user-msg-file { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-600)); }
+.dark .td-item .td-card .user-msg-file { background: rgba(255, 255, 255, 0.08); color: rgb(var(--cw-slate-300)); }
 .td-icon-btn { padding: 2px 4px; font-size: 12px; color: rgb(var(--cw-slate-300)); cursor: pointer; transition: color 0.12s ease; }
 .td-icon-btn:hover { color: rgb(var(--cw-slate-500)); }
 .dark .td-icon-btn { color: rgb(var(--cw-slate-600)); }

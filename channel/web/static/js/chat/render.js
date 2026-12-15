@@ -55,32 +55,7 @@ function createUserMessageEl(content, timestamp, attachments) {
         }
     }
 
-    let attachHtml = '';
-    if (attachments && attachments.length > 0) {
-        const items = attachments.map(a => {
-            if (a.file_type === 'image') {
-                // History replay recovers attachments from prompt markers, which
-                // carry only the local file_path — route it through /api/file.
-                const src = (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
-                return `<img src="${src}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
-            }
-            const icon = a.file_type === 'video'
-                ? 'fa-film'
-                : (a.file_type === 'directory' ? 'fa-folder-tree'
-                : (a.is_dir ? 'fa-folder' : 'fa-file-alt'));
-            const suffix = a.file_type === 'directory' && a.file_count
-                ? ` (${a.file_count})`
-                : '';
-            // Workspace references stay openable in the preview panel.
-            const openable = a.file_type === 'workspace_ref'
-                ? ` data-ws-open="${escapeHtml(a.file_path)}" title="${escapeHtml(a.file_path)}"`
-                : '';
-            return `<div class="user-msg-file${openable ? ' is-openable' : ''}"${openable}>` +
-                `<i class="fas ${icon}"></i> ${escapeHtml(a.file_name)}${suffix}</div>`;
-        }).join('');
-        attachHtml = `<div class="user-msg-attachments">${items}</div>`;
-    }
-
+    const attachHtml = userAttachmentsHtml(attachments);
     const textHtml = content ? renderMarkdown(content) : '';
     el.innerHTML = `
         <div class="max-w-[75%] sm:max-w-[60%]">
@@ -102,6 +77,32 @@ function createUserMessageEl(content, timestamp, attachments) {
     el.dataset.rawContent = content || '';
     highlightMentions(el.querySelector('.msg-content'));
     return el;
+}
+
+function userAttachmentsHtml(attachments) {
+    if (!attachments || !attachments.length) return '';
+    const items = attachments.map(a => {
+        if (a.file_type === 'image') {
+            // History replay recovers attachments from prompt markers, which
+            // carry only the local file_path — route it through /api/file.
+            const src = (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
+            return `<img src="${src}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
+        }
+        const icon = a.file_type === 'video'
+            ? 'fa-film'
+            : (a.file_type === 'directory' ? 'fa-folder-tree'
+            : (a.is_dir ? 'fa-folder' : 'fa-file-alt'));
+        const suffix = a.file_type === 'directory' && a.file_count
+            ? ` (${a.file_count})`
+            : '';
+        // Workspace references stay openable in the preview panel.
+        const openable = a.file_type === 'workspace_ref'
+            ? ` data-ws-open="${escapeHtml(a.file_path)}" title="${escapeHtml(a.file_path)}"`
+            : '';
+        return `<div class="user-msg-file${openable ? ' is-openable' : ''}"${openable}>` +
+            `<i class="fas ${icon}"></i> ${escapeHtml(a.file_name)}${suffix}</div>`;
+    }).join('');
+    return `<div class="user-msg-attachments">${items}</div>`;
 }
 
 // Folded step bodies of replayed history are built on first expand. A page of

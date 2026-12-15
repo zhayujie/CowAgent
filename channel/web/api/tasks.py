@@ -12,7 +12,7 @@ import time
 
 import web
 
-from channel.web.core._common import _request_agent_id, _require_auth
+from channel.web.core._common import _attachment_refs, _get_workspace_root, _request_agent_id, _require_auth
 from common.log import logger
 
 _RESULT_PREVIEW = 240
@@ -462,7 +462,18 @@ class TaskActionHandler:
                     return _error("task not found")
                 return _ok(task=_task_card(task))
             elif action == "reply":
-                mode = runner.reply_to_task(task_id, str(_body().get("message") or ""))
+                data = _body()
+                message = str(data.get("message") or "").strip()
+                attachments = data.get("attachments") or []
+                if attachments and isinstance(attachments, list):
+                    from agent.task.store import get_task_store
+
+                    task = get_task_store().get_task(task_id)
+                    root = _get_workspace_root(task["session_id"], task.get("agent_id") or None) if task else ""
+                    refs = _attachment_refs(attachments, root)
+                    if refs:
+                        message = "\n".join([message, *refs] if message else refs)
+                mode = runner.reply_to_task(task_id, message)
                 if not mode:
                     return _error("task cannot take a message right now")
                 return _ok(mode=mode)

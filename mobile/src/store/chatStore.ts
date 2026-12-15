@@ -246,7 +246,7 @@ const MARKER_KINDS: Record<string, AttachmentKind> = {
 const MARKER_LINE = /^\[([^\]:]+):\s*(.+)\]$/;
 
 /** History only keeps the prompt text, so attachments come back from its trailing `[label: path]` lines. */
-function splitAttachments(content: string): {text: string; attachments?: MessageAttachment[]} {
+export function splitAttachments(content: string): {text: string; attachments?: MessageAttachment[]} {
   const lines = content.split('\n');
   const found: MessageAttachment[] = [];
   while (lines.length) {

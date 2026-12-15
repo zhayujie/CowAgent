@@ -27,7 +27,7 @@ import TaskDescription from './detail/TaskDescription'
 import TaskSidebar from './detail/TaskSidebar'
 import TaskComposer from './detail/TaskComposer'
 import { CONFIG_FIELD_MAX_STEPS, focusConfigField } from '../../lib/configFocus'
-import type { ChatMessage, StreamEvent } from '../../types'
+import type { Attachment, ChatMessage, StreamEvent } from '../../types'
 import type { BoardApproval, BoardTask, BoardTaskDetail } from '../../taskTypes'
 
 interface TaskDetailPageProps {
@@ -79,7 +79,7 @@ interface LiveReply {
 
 /** Shown after the transcript until it is next read: what was just sent, and the live reply. */
 type Appended =
-  | { type: 'user'; key: string; text: string; at: number }
+  | { type: 'user'; key: string; text: string; at: number; files?: Attachment[] }
   | { type: 'pending'; key: string }
   | { type: 'live'; key: string }
 
@@ -476,7 +476,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
     return ''
   }
 
-  const sendReply = async (message: string): Promise<boolean> => {
+  const sendReply = async (message: string, files: Attachment[] = []): Promise<boolean> => {
     const current = taskRef.current
     if (!current || sendingRef.current) return false
     sendingRef.current = true
@@ -490,21 +490,21 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
       setTranscript((prev) => (prev ? { ...prev, pending: false } : prev))
       setAppended((prev) => [
         ...prev.filter((a) => a.type !== 'pending'),
-        { type: 'user', key: shown[0], text: message, at: stamp / 1000 },
+        { type: 'user', key: shown[0], text: message, at: stamp / 1000, files },
         { type: 'pending', key: shown[1] },
       ])
       scrollEndRef.current = true
     }
     try {
-      const mode = await apiClient.replyBoardTask(current.id, message)
+      const mode = await apiClient.replyBoardTask(current.id, message, files)
       if (mode === 'steer') {
         // The round may already show this follow-up above the live reply
         // (queued just as the run took it); don't add a second copy below.
-        const duplicate = lastShownUserText() === userText(message)
+        const duplicate = !files.length && lastShownUserText() === userText(message)
         setTranscript((prev) => (prev ? { ...prev, pending: false } : prev))
         setAppended((prev) => {
           const rest = prev.filter((a) => a.type !== 'pending')
-          return duplicate ? rest : [...rest, { type: 'user', key: shown[0], text: message, at: stamp / 1000 }]
+          return duplicate ? rest : [...rest, { type: 'user', key: shown[0], text: message, at: stamp / 1000, files }]
         })
         scrollEndRef.current = true
         return true
@@ -660,7 +660,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
 
     for (const extra of appended) {
       if (extra.type === 'user') {
-        items.push(<UserItem key={extra.key} text={extra.text} at={extra.at} />)
+        items.push(<UserItem key={extra.key} text={extra.text} at={extra.at} files={extra.files} />)
       } else if (extra.type === 'pending') {
         items.push(<PendingItem key={extra.key} agent={agent} />)
       } else if (liveMsg && live && !live.entryKey) {
@@ -801,6 +801,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
           </div>
           {task && !loadError && (
             <TaskComposer
+              key={task.id}
               task={task}
               sending={sending}
               error={sendError}

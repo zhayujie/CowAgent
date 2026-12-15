@@ -28,7 +28,7 @@ from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, check_prefix
 from channel.web.core import providers
 from channel.web.core._common import (
-    _addressed_agent_id, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
+    _addressed_agent_id, _attachment_refs, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
     _desktop_token_matches, _first_value, _get_upload_dir, _get_workspace_root,
     IMAGE_EXTENSIONS, _is_loopback_request, _is_password_enabled,
     _is_within_directory, _log_bind_failure, MAX_LOCAL_IMPORT_BYTES,
@@ -1137,37 +1137,11 @@ class WebChannel(ChatChannel):
 
             # Append file references to the prompt (same format as QQ channel)
             if attachments:
-                file_refs = []
-                for att in attachments:
-                    ftype = att.get("file_type", "file")
-                    fpath = att.get("file_path", "")
-                    if not fpath:
-                        continue
-                    if ftype == "workspace_ref":
-                        # Already lives in the workspace (dragged from the file panel
-                        # or picked with @); reference it in place so the agent opens
-                        # the original instead of an uploaded copy. Naming the kind
-                        # tells the agent whether to `read` it or `ls` into it.
-                        # Resolve relative to the session's working root (project
-                        # dir when opened, else the workspace).
-                        is_dir = os.path.isdir(
-                            os.path.join(
-                                _get_workspace_root(session_id, resolved_agent_id), fpath
-                            )
-                        )
-                        label = (
-                            i18n.t('工作空间目录', 'Workspace directory') if is_dir
-                            else i18n.t('工作空间文件', 'Workspace file')
-                        )
-                        file_refs.append(f"[{label}: {fpath}]")
-                    elif ftype == "image":
-                        file_refs.append(f"[{i18n.t('图片', 'Image')}: {fpath}]")
-                    elif ftype == "video":
-                        file_refs.append(f"[{i18n.t('视频', 'Video')}: {fpath}]")
-                    elif ftype == "directory":
-                        file_refs.append(f"[{i18n.t('目录', 'Directory')}: {fpath}]")
-                    else:
-                        file_refs.append(f"[{i18n.t('文件', 'File')}: {fpath}]")
+                # workspace_ref paths resolve against the session's working root
+                # (project dir when opened, else the workspace).
+                file_refs = _attachment_refs(
+                    attachments, _get_workspace_root(session_id, resolved_agent_id)
+                )
                 if file_refs:
                     prompt = prompt + "\n" + "\n".join(file_refs)
                     logger.info(f"[WebChannel] Attached {len(file_refs)} file(s) to message")

@@ -941,8 +941,13 @@ export async function updateBoardTask(
 }
 
 /** `steer`: the running round takes it after its current step; otherwise it queues or starts a round. */
-export async function replyBoardTask(taskId: number, message: string) {
-  return http.request<{mode: string}>(`/api/tasks/${taskId}/reply`, {body: {message}});
+export async function replyBoardTask(
+  taskId: number,
+  message: string,
+  attachments: {name: string; path: string; kind: string}[] = [],
+) {
+  const files = attachments.map(a => ({file_path: a.path, file_name: a.name, file_type: a.kind}));
+  return http.request<{mode: string}>(`/api/tasks/${taskId}/reply`, {body: {message, attachments: files}});
 }
 
 /** With `etag` from the last answer, the server holds the request up to `wait` seconds until the counts move. */

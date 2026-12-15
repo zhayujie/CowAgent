@@ -1917,8 +1917,9 @@ class ApiClient {
   }
 
   // A follow-up message: steers the running round, or queues / reopens the task.
-  async replyBoardTask(id: number, message: string): Promise<ReplyMode> {
-    const data = await this.taskPost<{ mode: ReplyMode }>(`/api/tasks/${id}/reply`, { message })
+  async replyBoardTask(id: number, message: string, attachments: Attachment[] = []): Promise<ReplyMode> {
+    const files = attachments.map(({ file_path, file_name, file_type }) => ({ file_path, file_name, file_type }))
+    const data = await this.taskPost<{ mode: ReplyMode }>(`/api/tasks/${id}/reply`, { message, attachments: files })
     return data.mode
   }
 

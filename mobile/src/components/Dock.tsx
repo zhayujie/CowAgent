@@ -274,20 +274,7 @@ export const Dock = forwardRef<DockHandle, Props>(function DockInner(
       )}
 
       <View style={styles.card}>
-        {attachments.length > 0 && (
-          <HorizontalScroll
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.tray}>
-            {attachments.map(a => (
-              <AttachmentChip
-                key={a.id}
-                item={a}
-                onRemove={() => onRemoveAttachment(a.id)}
-                onRetry={() => onRetryAttachment(a.id)}
-              />
-            ))}
-          </HorizontalScroll>
-        )}
+        <AttachmentTray items={attachments} onRemove={onRemoveAttachment} onRetry={onRetryAttachment} />
 
         {voiceMode ? (
           // A voice message takes only the attachments already uploaded.
@@ -463,6 +450,29 @@ function SuggestionRow({
         </Text>
       </View>
     </Pressable>
+  );
+}
+
+/** The files waiting to go with the next message, above the input. */
+export function AttachmentTray({
+  items,
+  onRemove,
+  onRetry,
+}: {
+  items: PendingAttachment[];
+  onRemove: (id: string) => void;
+  onRetry: (id: string) => void;
+}) {
+  const styles = useStyles();
+  if (!items.length) {
+    return null;
+  }
+  return (
+    <HorizontalScroll keyboardShouldPersistTaps="handled" contentContainerStyle={styles.tray}>
+      {items.map(a => (
+        <AttachmentChip key={a.id} item={a} onRemove={() => onRemove(a.id)} onRetry={() => onRetry(a.id)} />
+      ))}
+    </HorizontalScroll>
   );
 }
 
