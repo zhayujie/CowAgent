@@ -1,4 +1,5 @@
 import {
+  faBookOpen,
   faBrain,
   faLink,
   faPlug,
@@ -8,9 +9,12 @@ import {
   faTerminal,
 } from '@fortawesome/free-solid-svg-icons';
 import React, {useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Pressable, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Linking, Pressable, Text, TextInput, View} from 'react-native';
 import {agentEngineAction} from '../api/cowApi';
-import {tr, trf, type MessageKey} from '../i18n';
+import {getLang, tr, trf, type MessageKey} from '../i18n';
+import {openWebPage} from '../navigation/openWeb';
+import {copyText} from '../utils/clipboard';
+import {showToast} from './Toast';
 import type {AgentEngine} from '../protocol/resources';
 import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
@@ -80,9 +84,18 @@ interface CheckResult {
   fallback?: boolean;
   login?: string;
   env_keys?: string[];
+  sign_in?: string;
   title?: string;
   message?: string;
   output?: string;
+}
+
+interface SignInSnapshot {
+  phase: string;
+  signed_in?: boolean;
+  user_code?: string;
+  verification_url?: string;
+  message?: string;
 }
 
 interface EngineJob {
@@ -301,7 +314,11 @@ export function EnginePickerRow({
   );
 }
 
-type CheckState = {state: 'idle'} | {state: 'checking' | 'installing'} | {state: 'done'; result: CheckResult};
+type CheckState =
+  | {state: 'idle'}
+  | {state: 'checking' | 'installing'}
+  | {state: 'done'; result: CheckResult}
+  | {state: 'signing_in'; result: CheckResult; code?: string; url?: string};
 
 const PERMISSION_KEYS: Record<Permission, {label: MessageKey; desc: MessageKey}> = {
   'read-only': {label: 'composer_perm_read_only', desc: 'composer_perm_read_only_desc'},
@@ -396,6 +413,58 @@ export function EngineFields({
       });
   };
 
+  // The device-code sign-in the engine offers itself; once the user
+  // authorizes in the browser, the engine is checked again.
+  const cancelSignIn = useRef<() => void>(() => {});
+  const signIn = async (result: CheckResult) => {
+    const mine = ++seq.current;
+    const call = (op: string) =>
+      agentEngineAction<SignInSnapshot>({action: 'engine_sign_in', preset: draftRef.current.choice, op});
+    let canceled = false;
+    cancelSignIn.current = () => {
+      canceled = true;
+      call('cancel').catch(() => {});
+    };
+    setCheck({state: 'signing_in', result});
+    try {
+      let snap = await call('login');
+      while (!['idle', 'error'].includes(snap.phase)) {
+        // Left the form or picked another engine: drop the pending code.
+        if (mine !== seq.current) {
+          call('cancel').catch(() => {});
+          return;
+        }
+        // A cancel sent before the code arrived had nothing to stop yet.
+        if (canceled && snap.phase === 'waiting') {
+          call('cancel').catch(() => {});
+        }
+        setCheck({state: 'signing_in', result, ...(canceled ? {} : {code: snap.user_code, url: snap.verification_url})});
+        await new Promise(r => setTimeout(r, 1500));
+        snap = await call('status');
+      }
+      if (mine !== seq.current) {
+        return;
+      }
+      if (snap.phase === 'error') {
+        setCheck({state: 'done', result: {status: 'error', title: tr('engine_sign_in_failed'), message: snap.message ?? ''}});
+      } else if (snap.signed_in) {
+        runCheck();
+      } else {
+        setCheck({state: 'done', result});
+      }
+    } catch (e) {
+      if (mine === seq.current) {
+        setCheck({state: 'done', result: {status: 'error', title: tr('engine_sign_in_failed'), message: describeConnectError(e)}});
+      }
+    }
+  };
+  useEffect(
+    () => () => {
+      seq.current++;
+    },
+    [],
+  );
+
   // A preset is checked as soon as it is picked; a saved Agent's only when it has no variables yet.
   const opened = useRef(false);
   useEffect(() => {
@@ -436,7 +505,14 @@ export function EngineFields({
             chevron
           />
         )}
-        <StatusRow check={check} catalog={catalog} onCheck={runCheck} onInstall={install} />
+        <StatusRow
+          check={check}
+          catalog={catalog}
+          onCheck={runCheck}
+          onInstall={install}
+          onSignIn={signIn}
+          onCancelSignIn={() => cancelSignIn.current()}
+        />
       </SettingCard>
 
       <CardLabel desc={tr('engine_env_hint')}>{tr('engine_env')}</CardLabel>
@@ -615,23 +691,34 @@ function StatusRow({
   catalog,
   onCheck,
   onInstall,
+  onSignIn,
+  onCancelSignIn,
 }: {
   check: CheckState;
   catalog: EngineCatalog | null;
   onCheck: () => void;
   onInstall: () => void;
+  onSignIn: (result: CheckResult) => void;
+  onCancelSignIn: () => void;
 }) {
   const t = useTheme();
   const styles = useStyles();
-  const busy = check.state === 'checking' || check.state === 'installing';
+  const busy = check.state === 'checking' || check.state === 'installing' || check.state === 'signing_in';
   let dot = t.t4;
   let text = tr('engine_status_unknown');
   let extra = '';
   let installable = false;
+  let signInFor: CheckResult | null = null;
+  let loginDocs = false;
   if (check.state === 'checking') {
     text = tr('engine_checking');
   } else if (check.state === 'installing') {
     text = tr('engine_installing');
+  } else if (check.state === 'signing_in') {
+    text = tr('engine_signing_in');
+    if (check.code) {
+      extra = trf('engine_sign_in_code', {url: check.url ?? '', code: check.code});
+    }
   } else if (check.state === 'done') {
     const r = check.result;
     if (r.status === 'ready') {
@@ -653,34 +740,67 @@ function StatusRow({
       dot = t.warn;
       text = tr('engine_needs_login');
       extra = loginHint(r);
+      loginDocs = true;
+      if (r.sign_in === 'chatgpt') {
+        signInFor = r;
+      }
     } else {
       dot = t.danger;
       text = r.title || tr('engine_error');
       extra = r.message ?? '';
     }
   }
+  const signingIn = check.state === 'signing_in' ? check : null;
+  // The code goes to the clipboard, so it only needs pasting on the page.
+  const openAuthorization = async () => {
+    if (!signingIn?.code || !signingIn.url) {
+      return;
+    }
+    if (await copyText(signingIn.code)) {
+      showToast(tr('common_copied'));
+    }
+    Linking.openURL(signingIn.url).catch(() => showToast(tr('file_link_unsupported')));
+  };
+  let action: React.ReactNode;
+  if (signingIn) {
+    action = (
+      <View style={styles.statusActions}>
+        {!!signingIn.code && <SmallButton label={tr('engine_sign_in_open')} primary onPress={openAuthorization} />}
+        <SmallButton label={tr('common_cancel')} onPress={onCancelSignIn} />
+      </View>
+    );
+  } else if (!busy) {
+    action = (
+      <View style={styles.statusActions}>
+        {signInFor && <SmallButton label={tr('engine_sign_in')} primary onPress={() => onSignIn(signInFor!)} />}
+        {installable && <SmallButton label={tr('engine_install')} primary onPress={onInstall} />}
+        <SmallButton label={tr('engine_check')} onPress={onCheck} />
+      </View>
+    );
+  }
   return (
-    <SettingRow
-      leading={
-        <View style={styles.statusTile}>
-          {busy ? <ActivityIndicator size="small" color={t.t3} /> : <View style={[styles.dot, {backgroundColor: dot}]} />}
-        </View>
-      }
-      title={text}
-      detail={extra || undefined}
-      fullDetail
-      action={
-        busy ? undefined : (
-          <View style={styles.statusActions}>
-            {installable && <SmallButton label={tr('engine_install')} primary onPress={onInstall} />}
-            <SmallButton label={tr('engine_check')} onPress={onCheck} />
+    <>
+      <SettingRow
+        leading={
+          <View style={styles.statusTile}>
+            {busy ? <ActivityIndicator size="small" color={t.t3} /> : <View style={[styles.dot, {backgroundColor: dot}]} />}
           </View>
-        )
-      }
-      last
-    />
+        }
+        title={text}
+        detail={extra || undefined}
+        fullDetail
+        action={action}
+        last={!loginDocs}
+      />
+      {loginDocs && (
+        <SettingRow icon={faBookOpen} title={tr('engine_login_docs')} onPress={() => openWebPage(engineDocsUrl())} last />
+      )}
+    </>
   );
 }
+
+const engineDocsUrl = () =>
+  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/multi-agent/external`;
 
 function SmallButton({label, primary, onPress}: {label: string; primary?: boolean; onPress: () => void}) {
   const t = useTheme();
