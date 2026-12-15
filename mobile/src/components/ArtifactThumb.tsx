@@ -3,6 +3,7 @@ import {Dimensions, Platform, StyleSheet, Text, View} from 'react-native';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import {WebView, type WebViewNavigation} from 'react-native-webview';
 import {serverUrl} from '../api/cowApi';
+import {NO_WEB_VIEW} from '../navigation/openWeb';
 import type {Artifact} from '../protocol/events';
 import {usePaneWidth} from '../theme/layout';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -76,7 +77,7 @@ export function hasThumb(a: Artifact): boolean {
     return false;
   }
   if (a.kind === 'html') {
-    return true;
+    return !NO_WEB_VIEW;
   }
   return TEXT_KINDS.has(a.kind) && (a.size ?? 0) <= TEXT_MAX_BYTES;
 }

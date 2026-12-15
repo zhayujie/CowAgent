@@ -30,6 +30,7 @@ class JSI_EXPORT CowNativeTurboModule : public ArkTSTurboModule {
     COW_ARKTS_METHOD(callAsync, saveDownload, 3);
     COW_ARKTS_METHOD(callAsync, share, 3);
     COW_ARKTS_METHOD(callAsync, takeShared, 0);
+    COW_ARKTS_METHOD(callAsync, copyText, 1);
   }
 };
 
