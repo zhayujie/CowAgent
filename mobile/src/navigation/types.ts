@@ -19,7 +19,7 @@ export type RootStackParamList = {
   /** `agentId` is the request-ready id: undefined for the default Agent. */
   MemoryDoc: {filename: string; category: MemoryCategory; title: string; agentId?: string};
   /** `edit` opens straight into the editor, as a freshly created page does. */
-  KnowledgeDoc: {path: string; title: string; agentId?: string; edit?: boolean};
+  KnowledgeDoc: {path: string; title: string; agentId?: string; edit?: boolean; historyDir?: string};
   FilePreview: {file: ChatFile};
   /** A text file where the chat works, opened for editing; `path` may be absolute. */
   WorkspaceFile: {path: string; name: string; kind: string; relPath?: string};

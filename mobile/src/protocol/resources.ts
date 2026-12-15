@@ -298,6 +298,8 @@ export interface KnowledgeTree {
   /** Root files (index.md, log.md) are not counted. */
   stats?: {pages: number; size: number};
   enabled?: boolean;
+  /** Where the base sits in the version history, '' when it is not kept there. */
+  history_dir?: string;
 }
 
 /** `GET /api/knowledge/read`. index.md and log.md come back with `editable: false`. */
