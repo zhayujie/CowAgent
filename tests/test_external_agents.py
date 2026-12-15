@@ -848,8 +848,22 @@ def test_check_does_not_take_an_api_error_reply_as_ready():
     assert probe._failed_reply("Hello there") is None
     assert probe._failed_reply("") == "the agent finished without a reply"
     message = probe._failed_reply('API Error: 404 {"error": "model_not_found"}\nmore')
-    assert message == 'API Error: 404 {"error": "model_not_found"}'
+    assert probe._readable(message) == ('API Error: 404 {"error": "model_not_found"}', 0)
     assert probe._failed_reply("unexpected status 401 Unauthorized") is not None
+
+
+def test_a_rejected_credential_reads_plainly_and_says_how_to_sign_in():
+    from agent.external.spec import parse_spec
+
+    inner = json.dumps({"error": {"code": 403, "message": "Permission denied on the service.",
+                                  "status": "PERMISSION_DENIED"}}, indent=2)
+    raw = json.dumps({"error": {"message": inner, "code": 403, "status": "Forbidden"}})
+    spec = parse_spec({"id": "g", "protocol": "acp", "preset": "gemini"})
+    detail = probe._failure(spec, probe.ERROR, raw, {})
+    assert detail["message"] == "Permission denied on the service. (HTTP 403)"
+    assert detail["login"] == "gemini" and detail["env_keys"] == ["GEMINI_API_KEY"]
+    other = probe._failure(spec, probe.ERROR, '{"error": {"code": 500, "message": "boom"}}', {})
+    assert other["message"] == "boom (HTTP 500)" and "login" not in other
 
 
 def test_install_only_runs_a_preset_installer():

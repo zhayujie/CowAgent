@@ -606,13 +606,16 @@ const EngineStatus: React.FC<{
     } else if (r.status === 'needs_login') {
       dot = 'bg-amber-500'
       text = t('agents_engine_needs_login')
-      extra = loginHint(r)
-      loginDocs = true
-      if (r.sign_in === 'chatgpt') signInFor = r
     } else {
       dot = 'bg-danger'
       text = r.title || t('agents_engine_error')
       extra = r.message || ''
+    }
+    // Not signed in, or its credentials were refused: say how to sign in.
+    if (r.login) {
+      extra = r.status === 'needs_login' ? loginHint(r) : `${r.message || ''}\n${loginHint(r)}`
+      loginDocs = true
+      if (r.sign_in === 'chatgpt') signInFor = r
     }
   }
   return (

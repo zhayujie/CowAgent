@@ -79,8 +79,40 @@ def _failed_reply(reply: str) -> Optional[str]:
     if _OK_RE.search(reply):
         return None
     if _ERROR_RE.search(reply):
-        return reply.splitlines()[0][:300]
+        return reply
     return None
+
+
+def _readable(message: str):
+    """An API error a program passed on as raw JSON, often nested one in
+    another, as its innermost message and HTTP code (0 when none)."""
+    text, code = message, 0
+    decoder = json.JSONDecoder()
+    while "{" in text:
+        try:
+            data, _ = decoder.raw_decode(text, text.index("{"))
+        except ValueError:
+            break
+        error = data.get("error", data) if isinstance(data, dict) else None
+        if not isinstance(error, dict) or not isinstance(error.get("message"), str):
+            break
+        if isinstance(error.get("code"), int):
+            code = error["code"]
+        text = error["message"]
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    text = (lines[0] if lines else message.strip())[:300]
+    return (f"{text} (HTTP {code})" if code else text), code
+
+
+def _failure(spec, status: str, message: str, agent_info) -> dict:
+    """A failed check; a sign-in problem carries how to sign the engine in."""
+    message, code = _readable(message)
+    detail = {"status": status, "message": message, "agent": agent_info}
+    if (status == NEEDS_LOGIN or code in (401, 403)) and spec.preset:
+        preset = get_preset(spec.preset)
+        detail.update(login=preset.get("login", ""), env_keys=list(preset.get("env_keys") or []),
+                      sign_in=preset.get("sign_in", ""))
+    return detail
 
 
 def check(engine: Mapping, agent_id: str = "probe") -> dict:
@@ -118,7 +150,7 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
         reply = turn.content().strip()
         failure = _failed_reply(reply)
         if failure:
-            return {"status": ERROR, "message": failure, "agent": session.agent_info}
+            return _failure(spec, ERROR, failure, session.agent_info)
         return {
             "status": READY,
             "agent": session.agent_info,
@@ -130,14 +162,9 @@ def check(engine: Mapping, agent_id: str = "probe") -> dict:
                 "agent": session.agent_info}
     except AcpError as e:
         status = NEEDS_LOGIN if e.code == AUTH_REQUIRED or "not signed in" in str(e) else ERROR
-        detail = {"status": status, "message": str(e), "agent": session.agent_info}
-        if status == NEEDS_LOGIN and spec.preset:
-            preset = get_preset(spec.preset)
-            detail.update(login=preset.get("login", ""), env_keys=list(preset.get("env_keys") or []),
-                          sign_in=preset.get("sign_in", ""))
-        return detail
+        return _failure(spec, status, str(e), session.agent_info)
     except Exception as e:
-        return {"status": ERROR, "message": str(e)}
+        return _failure(spec, ERROR, str(e), None)
     finally:
         session.close()
         shutil.rmtree(cwd, ignore_errors=True)

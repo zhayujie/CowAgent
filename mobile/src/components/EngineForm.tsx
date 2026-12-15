@@ -739,15 +739,18 @@ function StatusRow({
     } else if (r.status === 'needs_login') {
       dot = t.warn;
       text = tr('engine_needs_login');
-      extra = loginHint(r);
-      loginDocs = true;
-      if (r.sign_in === 'chatgpt') {
-        signInFor = r;
-      }
     } else {
       dot = t.danger;
       text = r.title || tr('engine_error');
       extra = r.message ?? '';
+    }
+    // Not signed in, or its credentials were refused: say how to sign in.
+    if (r.login) {
+      extra = r.status === 'needs_login' ? loginHint(r) : `${r.message ?? ''}\n${loginHint(r)}`;
+      loginDocs = true;
+      if (r.sign_in === 'chatgpt') {
+        signInFor = r;
+      }
     }
   }
   const signingIn = check.state === 'signing_in' ? check : null;

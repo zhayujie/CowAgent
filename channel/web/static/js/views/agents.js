@@ -947,12 +947,17 @@ function renderEngineStatus(prefix, key) {
             if (r.fallback) { dot = 'warn'; extra = t('agents_engine_fallback'); }
         } else if (r.status === 'needs_login') {
             dot = 'warn'; text = t('agents_engine_needs_login');
-            extraHtml = `${escapeHtml(engineLoginHint(r))} ${engineLoginDocs()}`;
+        } else {
+            dot = 'bad'; text = r.title || t('agents_engine_error');
+            if (!r.login) extra = r.message || '';
+        }
+        // Not signed in, or its credentials were refused: say how to sign in.
+        if (r.login) {
+            const why = r.status === 'needs_login' ? '' : `${escapeHtml(r.message || '')}\n`;
+            extraHtml = `${why}${escapeHtml(engineLoginHint(r))} ${engineLoginDocs()}`;
             if (r.sign_in === 'chatgpt') {
                 actions = button('signInEngine', t('agents_engine_sign_in'), 'fa-right-to-bracket', true) + checkBtn;
             }
-        } else {
-            dot = 'bad'; text = r.title || t('agents_engine_error'); extra = r.message || '';
         }
     }
     const busy = entry && ['checking', 'installing', 'signing_in'].includes(entry.state);
