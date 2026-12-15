@@ -29,6 +29,7 @@ import {
   BookOpen,
   Image as ImageIcon,
   Settings,
+  MousePointerClick,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { t } from '../i18n'
@@ -66,6 +67,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   send: Send,
   web_search: Search,
   browser: Globe,
+  computer: MousePointerClick,
   env_config: KeyRound,
   scheduler: Clock,
   memory_get: Brain,

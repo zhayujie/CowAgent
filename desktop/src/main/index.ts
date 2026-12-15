@@ -10,6 +10,7 @@ import { setupUnreadBadgeIPC } from './badge'
 import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery } from './updater'
 import { setupThemeIPC, loadAppConfig } from './themes'
 import { setupHttpRelayIPC } from './http-relay'
+import { startComputerOverlay } from './computer-overlay'
 import {
   setupAppIconIPC,
   applyCachedAppIcon,
@@ -952,6 +953,17 @@ app.whenReady().then(async () => {
     console.warn('[app-icon] shortcut repair failed:', (e as Error).message)
   }
   await startBackend()
+  startComputerOverlay({
+    isReady: () => pythonBackend?.getStatus() === 'ready',
+    getPort: () => pythonBackend?.getPort() ?? 0,
+    getToken: () => pythonBackend?.getDesktopToken() ?? '',
+    showChat: () => {
+      if (!mainWindow) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      app.focus({ steal: true })
+    },
+  })
 
   // Wire auto-update: a first silent check a few seconds after launch (so it
   // doesn't compete with backend startup), then poll every 4 hours so a

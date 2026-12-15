@@ -150,6 +150,7 @@ from agent.tools.phone import (
     PhoneCalendar, PhoneContacts, PhoneDevice, PhoneHealth, PhoneLocation, PhoneOpen, PhonePhotos, PhoneShare,
     PhoneUi,
 )
+from agent.tools.computer import Computer
 
 # Export all tools (including optional ones that might be None)
 __all__ = [
@@ -187,6 +188,7 @@ __all__ = [
     'PhoneDevice',
     'PhoneHealth',
     'PhoneUi',
+    'Computer',
 ]
 
 """
