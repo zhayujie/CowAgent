@@ -18,16 +18,16 @@ An external agent is a program that runs on its own on this machine and speaks t
 In **Agent Team**, click **New Agent** and choose **External agent** under **Agent engine**:
 
 1. Pick Claude Code, Codex, Gemini CLI or OpenCode, or use **Custom command** for any other ACP program (e.g. `goose acp`).
-2. Click **Check** to see whether it is ready. If it is not installed, click **Install** (Node.js required). If it is not signed in, see [Sign in](#sign-in) below.
+2. Click **Check** to see whether it is ready. If it is not installed, click **Install** (Node.js required). If it is not signed in, see [Sign in](#login) below.
 3. Set the working directory, default permission and environment variables as needed, then create it.
 
 <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/external-agent-create.png" alt="Create an external agent" width="340" />
 
 Its process starts the first time a conversation calls it, and stops when the conversation is cleared or has been idle for 30 minutes.
 
-## Sign in
+## Sign in {#login}
 
-An external agent uses its own account, signed in on the computer running CowAgent. Use either way, then click **Check**:
+An external agent uses its own account. Sign in either way, then click **Check**:
 
 | Engine | Account sign-in | API key |
 | --- | --- | --- |

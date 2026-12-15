@@ -905,7 +905,7 @@ function engineLoginHint(result) {
 
 function engineLoginDocs() {
     const base = currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai';
-    return `<a href="${base}/multi-agent/external" target="_blank" rel="noopener">${escapeHtml(t('agents_engine_login_docs'))}</a>`;
+    return `<a href="${base}/multi-agent/external#login" target="_blank" rel="noopener">${escapeHtml(t('agents_engine_login_docs'))}</a>`;
 }
 
 // The device code the user enters on the authorization page.

@@ -257,7 +257,7 @@ type CheckState =
   | { state: 'signing_in'; result: EngineCheckResult; code?: string; url?: string }
 
 const engineDocsUrl = () =>
-  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/multi-agent/external`
+  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/multi-agent/external#login`
 
 function loginHint(r: EngineCheckResult): string {
   const keys = (r.env_keys || []).join(' / ')

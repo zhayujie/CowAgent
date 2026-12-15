@@ -803,7 +803,7 @@ function StatusRow({
 }
 
 const engineDocsUrl = () =>
-  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/multi-agent/external`;
+  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/multi-agent/external#login`;
 
 function SmallButton({label, primary, onPress}: {label: string; primary?: boolean; onPress: () => void}) {
   const t = useTheme();
