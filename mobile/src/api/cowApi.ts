@@ -368,7 +368,6 @@ export type AgentPatch = Partial<
   Pick<AgentProfile, 'name' | 'description' | 'enabled' | 'skills'> & {
     model: string;
     bot_type: string;
-    make_default: boolean;
     /** Null moves an Agent off its external engine onto CowAgent, for good. */
     engine: AgentEngine | null;
   }

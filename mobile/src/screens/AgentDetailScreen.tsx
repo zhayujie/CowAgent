@@ -8,11 +8,9 @@ import {
   faIdBadge,
   faMicrochip,
   faPlug,
-  faPowerOff,
   faPuzzlePiece,
   faRobot,
   faScaleBalanced,
-  faStar,
   faUser,
 } from '@fortawesome/free-solid-svg-icons';
 import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
@@ -33,7 +31,6 @@ import {
   FieldSheet,
   SettingCard,
   SettingRow,
-  SwitchRow,
   type Choice,
 } from '../components/settings';
 import {showToast, ToastHost} from '../components/Toast';
@@ -114,7 +111,6 @@ export function AgentDetailScreen({route, navigation}: Props) {
   const [editing, setEditing] = useState<Editing>(null);
   const [providers, setProviders] = useState<ProviderEntry[] | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [confirmDefault, setConfirmDefault] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [knowledgeSheet, setKnowledgeSheet] = useState(false);
@@ -318,33 +314,6 @@ export function AgentDetailScreen({route, navigation}: Props) {
           ))}
         </SettingCard>
 
-        {!isDefault && (
-          <>
-            <CardLabel>{tr('agent_manage')}</CardLabel>
-            <SettingCard>
-              {!archived && (
-                <SettingRow
-                  icon={faStar}
-                  title={tr('agent_make_default')}
-                  detail={tr('agent_make_default_desc')}
-                  onPress={() => setConfirmDefault(true)}
-                  chevron
-                />
-              )}
-              <SwitchRow
-                icon={faPowerOff}
-                title={tr('agent_enabled')}
-                detail={archived ? tr('agent_archived_desc') : tr('agent_archive_desc')}
-                value={!archived}
-                onValueChange={v =>
-                  apply({enabled: v}, v ? tr('agent_restored') : tr('agent_archived')).catch(() => undefined)
-                }
-                last
-              />
-            </SettingCard>
-          </>
-        )}
-
         <CardLabel>{tr('agent_info')}</CardLabel>
         <SettingCard>
           <SettingRow
@@ -410,20 +379,6 @@ export function AgentDetailScreen({route, navigation}: Props) {
           apply({model: pick.model, bot_type: pick.provider}, tr('common_saved')).catch(() => undefined);
         }}
         onClose={() => setPickerOpen(false)}
-      />
-      <ConfirmSheet
-        visible={confirmDefault}
-        title={trf('agent_make_default_title', {name: agent.name})}
-        message={agent.model ? tr('agent_make_default_msg_model') : tr('agent_make_default_msg')}
-        confirmLabel={tr('agent_set_default')}
-        onConfirm={async () => {
-          try {
-            await apply({make_default: true}, tr('agent_set_default_done'));
-          } finally {
-            setConfirmDefault(false);
-          }
-        }}
-        onClose={() => setConfirmDefault(false)}
       />
       <ConfirmSheet
         visible={confirmDelete}
