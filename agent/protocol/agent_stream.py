@@ -265,6 +265,16 @@ _IMAGE_ATTACHED = (
     "The attached image paths, in order, are: "
 )
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
+_TOOL_IMAGE_ATTACHED = "The image from the tool result above is attached: "
+
+
+def _holds_tool_result(msg: Dict[str, Any], tool_use_id: str) -> bool:
+    content = msg.get("content")
+    return msg.get("role") == "user" and isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == "tool_result"
+        and block.get("tool_use_id") == tool_use_id
+        for block in content
+    )
 
 
 def _ui_language() -> str:
@@ -611,6 +621,10 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # The latest image a tool result carried, as (tool_use_id, path), and its
+        # block once built: sent after that result only while this run lasts.
+        self._tool_image: Optional[tuple] = None
+        self._tool_image_block: Optional[Dict[str, Any]] = None
         # Set when the run fails because the model could not be reached or was
         # overloaded rather than because of what was sent: the run stays in the
         # history so a follow-up can carry it on.
@@ -1319,6 +1333,8 @@ class AgentStreamExecutor:
         self.messages.append(self.run_user_message)
         self._run_images = None
         self._run_images_disabled = False
+        self._tool_image = None
+        self._tool_image_block = None
         try:
             from agent.security import outbound
             self._outbound_grants = outbound.take_refused(self.agent)
@@ -3003,6 +3019,9 @@ class AgentStreamExecutor:
             # Record tool result for failure tracking
             success = result.status == "success"
             self._record_tool_result(tool_name, arguments, success, result_dict["result"])
+            if success and getattr(result, "image", None):
+                self._tool_image = (tool_id, result.image)
+                self._tool_image_block = None
 
             # Auto-refresh skills after skill creation
             if tool_name == "bash" and result.status == "success":
@@ -3645,6 +3664,10 @@ class AgentStreamExecutor:
         if "vision" not in (self.tools or {}):
             return self.messages
 
+        # Only the request that answers the tool result carries its image (and its retries):
+        # once the model has replied it has looked, and resending it every turn costs as much again.
+        tool_image = self._tool_image if self._tool_image and not self._replied_since(self._tool_image[0]) else None
+        tool_image_block = self._tool_image_content() if tool_image else None
         prepared = []
         for msg in self.messages:
             content = msg.get("content")
@@ -3652,6 +3675,16 @@ class AgentStreamExecutor:
                 note = {"type": "text", "text": _IMAGE_ATTACHED + json.dumps(list(images), ensure_ascii=False)}
                 msg = {**msg, "content": content + [note, *images.values()]}
                 self._images_in_request = True
+            elif tool_image and _holds_tool_result(msg, tool_image[0]):
+                if tool_image_block is None:
+                    msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_NOT_ATTACHED}]}
+                else:
+                    # A message of its own: most providers take images only in user content,
+                    # not in a tool's result.
+                    prepared.append(msg)
+                    note = {"type": "text", "text": _TOOL_IMAGE_ATTACHED + tool_image[1]}
+                    msg = {"role": "user", "content": [note, tool_image_block]}
+                    self._images_in_request = True
             elif msg.get("role") == "user" and _IMAGE_MARKER_RE.search(_user_text(content)):
                 # A model that answered earlier images directly would otherwise
                 # describe one it no longer (or never) received.
@@ -3661,6 +3694,41 @@ class AgentStreamExecutor:
                     msg = {**msg, "content": f"{content}\n{_IMAGE_NOT_ATTACHED}"}
             prepared.append(msg)
         return prepared
+
+    def _replied_since(self, tool_use_id: str) -> bool:
+        for msg in reversed(self.messages):
+            if _holds_tool_result(msg, tool_use_id):
+                return False
+            if msg.get("role") == "assistant":
+                return True
+        return True
+
+    def _native_vision(self):
+        """The vision tool when the main model would analyze images itself, else None."""
+        vision = (self.tools or {}).get("vision")
+        if vision is None or not hasattr(vision, "runs_on_main_model"):
+            return None
+        vision.model = self.model
+        try:
+            return vision if vision.runs_on_main_model() else None
+        except Exception as e:
+            logger.debug(f"[Agent] Native image input skipped: {e}")
+            return None
+
+    def _tool_image_content(self) -> Optional[Dict[str, Any]]:
+        """The block for the latest tool image, when the main model can take it."""
+        if self._run_images_disabled:
+            return None
+        vision = self._native_vision()
+        if vision is None:
+            return None
+        if self._tool_image_block is None:
+            try:
+                self._tool_image_block = vision._build_image_content(self._tool_image[1])
+            except Exception as e:
+                logger.warning(f"[Agent] Cannot attach image {self._tool_image[1]}: {e}")
+                return None
+        return self._tool_image_block
 
     def _run_image_blocks(self) -> Dict[str, Dict[str, Any]]:
         """Image blocks for the query's attached images, when the main model
@@ -3672,15 +3740,8 @@ class AgentStreamExecutor:
         """
         if self._run_images_disabled or self.run_user_message is None:
             return {}
-        vision = (self.tools or {}).get("vision")
-        if vision is None or not hasattr(vision, "runs_on_main_model"):
-            return {}
-        vision.model = self.model
-        try:
-            if not vision.runs_on_main_model():
-                return {}
-        except Exception as e:
-            logger.debug(f"[Agent] Native image input skipped: {e}")
+        vision = self._native_vision()
+        if vision is None:
             return {}
 
         if self._run_images is None:

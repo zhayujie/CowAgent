@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.protocol.agent_stream import _IMAGE_ATTACHED, _IMAGE_NOT_ATTACHED, AgentStreamExecutor
+from agent.protocol.agent_stream import (_IMAGE_ATTACHED, _IMAGE_NOT_ATTACHED, _TOOL_IMAGE_ATTACHED,
+                                         AgentStreamExecutor)
 from agent.tools.vision.vision import Vision
 from config import conf
 from models.claudeapi.claude_api_bot import ClaudeAPIBot
@@ -167,6 +168,49 @@ def test_rejected_image_request_retries_without_images(workspace):
     assert _images(model.requests[1]) == []
     assert _has_note(model.requests[1][-1]) and not _has_note(model.requests[1][-1], _IMAGE_ATTACHED)
     assert ex.run_user_message in ex.messages
+
+
+def _tool_turn(ex, tool_use_id, image=None):
+    ex.messages.append({"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool_use_id, "name": "computer", "input": {}}]})
+    ex.messages.append({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_use_id, "content": "saved"}]})
+    if image:
+        ex._tool_image = (tool_use_id, image)
+        ex._tool_image_block = None
+
+
+def test_a_tool_image_follows_its_result_for_this_run_only(workspace):
+    ex = _executor(workspace, _Model())
+    _start_run(ex, "look at the app")
+    _tool_turn(ex, "t1", "tmp/photo.png")
+    _tool_turn(ex, "t2", "tmp/photo.png")
+
+    sent = ex._prepare_messages()
+
+    assert len(_images(sent)) == 1
+    assert sent[-2]["content"][0]["tool_use_id"] == "t2"
+    assert sent[-1]["role"] == "user" and _has_note(sent[-1], _TOOL_IMAGE_ATTACHED)
+    assert _images(ex.messages) == []
+    assert len(_images(ex._prepare_messages())) == 1
+
+    ex.messages.append({"role": "assistant", "content": [{"type": "text", "text": "I see it."}]})
+    later = ex._prepare_messages()
+    assert _images(later) == [] and not any(_has_note(m, _TOOL_IMAGE_ATTACHED) for m in later)
+    assert not any(_has_note(m) for m in later)
+
+
+def test_a_tool_image_points_a_text_only_model_to_the_vision_tool(workspace):
+    model = _Model()
+    model.bot.supports_vision = False
+    ex = _executor(workspace, model)
+    _start_run(ex, "look at the app")
+    _tool_turn(ex, "t1", "tmp/photo.png")
+
+    sent = ex._prepare_messages()
+
+    assert _images(sent) == [] and sent[-1]["content"][0]["tool_use_id"] == "t1"
+    assert _has_note(sent[-1])
 
 
 def _gemini_parts(monkeypatch, messages):
