@@ -112,12 +112,17 @@ class TaskRunner:
         while not self._stop.is_set():
             try:
                 store = st.get_task_store()
-                for task in store.claim_next(_SCHEDULED_BATCH, scheduled=True):
+                # A follow-up can requeue a task while the previous worker is
+                # still delivering its result. Let that worker release its
+                # cancel key before another round takes over the same id.
+                with self._lock:
+                    scheduled = self._scheduled.copy()
+                for task in store.claim_next(_SCHEDULED_BATCH, scheduled=True, exclude_ids=scheduled):
                     self._launch(task)
                 with self._lock:
-                    busy = len(self._active) - len(self._scheduled)
-                free = task_settings()["max_concurrency"] - busy
-                for task in store.claim_next(free, scheduled=False):
+                    busy = self._active.keys() - self._scheduled
+                free = task_settings()["max_concurrency"] - len(busy)
+                for task in store.claim_next(free, scheduled=False, exclude_ids=busy):
                     self._launch(task)
             except Exception as e:
                 logger.error(f"[Task] Dispatcher error: {e}")

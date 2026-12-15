@@ -217,6 +217,54 @@ def test_stop_during_agent_setup_reaches_the_bridge_cancel_event(store, monkeypa
     assert registry.get_event(key) is None and not registry.has_active(session_key)
 
 
+@pytest.mark.parametrize("source", [st.SOURCE_MANUAL, st.SOURCE_SCHEDULE])
+def test_follow_up_keeps_its_cancel_event_after_previous_delivery(store, source):
+    from agent.protocol import get_cancel_registry
+    from bridge.agent_bridge import AgentBridge
+
+    task = store.create_task("t", "do it", source=source)
+    active = runner.TaskRunner()
+    bridge = SimpleNamespace(agent_registry=SimpleNamespace(default_agent_id="main"),
+                             _cancel_key=AgentBridge._cancel_key)
+    observed = []
+
+    def dispatch():
+        with patch.object(active._stop, "is_set", side_effect=[False, True]), \
+                patch.object(active._wake, "wait"):
+            active._loop()
+
+    def deliver(*args, **kwargs):
+        runner.reply_to_task(task["id"], "go on")
+        # Give the dispatcher a turn before the first worker reaches cleanup.
+        dispatch()
+        observed.append(store.get_task(task["id"])["status"])
+
+    def run_agent(current, agent_id, prompt, token, outcome):
+        if current["run_count"] == 1:
+            return _reply()
+        event = get_cancel_registry().get_event(token)
+        runner.cancel_task(task["id"])
+        observed.append((prompt, event.is_set(), store.get_task(task["id"])["status"]))
+        return _reply(cancelled=True)
+
+    with patch.object(runner, "get_runner", return_value=active), patch.object(runner, "wake_runner"), \
+            patch.object(runner, "_get_bridge", return_value=bridge), \
+            patch.object(runner, "task_settings", return_value={"max_concurrency": 2}), \
+            patch.object(runner, "deliver_result", side_effect=deliver), \
+            patch.object(runner, "_run_agent", side_effect=run_agent), \
+            patch.object(threading.Thread, "start", autospec=True) as start:
+        dispatch()
+        # Run each captured worker synchronously so delivery controls the race.
+        start.call_args.args[0].run()
+        dispatch()
+        assert start.call_count == 2
+        start.call_args.args[0].run()
+
+    assert observed == [st.QUEUED, ("go on", True, st.STOPPING)]
+    assert store.get_task(task["id"])["status"] == st.CANCELLED
+    assert not active.is_active(task["id"])
+
+
 def test_a_run_in_flight_is_stopping_until_it_ends(store):
     task = _running(store)
     active = MagicMock()
