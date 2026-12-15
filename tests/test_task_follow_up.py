@@ -35,6 +35,20 @@ def test_follow_ups_claim_before_new_tasks(store):
     assert [t["id"] for t in store.claim_next(1)] == [fresh["id"]]
 
 
+def test_excluded_follow_up_does_not_use_a_slot(store):
+    running = store.create_task("running", "p")
+    store.claim_next(1)
+    first = store.create_task("first", "p")
+    second = store.create_task("second", "p")
+    fresh = store.create_task("new", "p")
+    store.update_task(first["id"], run_count=1)
+
+    claimed = store.claim_next(1, exclude_ids={first["id"], running["id"]})
+    assert [task["id"] for task in claimed] == [second["id"]]
+    assert store.get_task(first["id"])["run_count"] == 1
+    assert [task["id"] for task in store.claim_next(2)] == [first["id"], fresh["id"]]
+
+
 def test_restart_requeues_with_a_recovery_note(store):
     from agent.task import runner as runner_mod
 

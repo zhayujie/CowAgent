@@ -562,11 +562,13 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def claim_next(self, limit: int, scheduled: Optional[bool] = None) -> List[Dict[str, Any]]:
+    def claim_next(self, limit: int, scheduled: Optional[bool] = None, *,
+                   exclude_ids: Optional[set] = None) -> List[Dict[str, Any]]:
         """Move up to ``limit`` queued tasks to running; only scheduled ones or
         only the rest when ``scheduled`` says so. A task that has run before
         goes first, since it is back in the queue because someone followed it
-        up or decided on it; new tasks then follow, oldest first."""
+        up or decided on it; new tasks then follow, oldest first. Tasks in
+        ``exclude_ids`` stay queued without taking up a slot."""
         if limit <= 0:
             return []
         sql = "SELECT id FROM tasks WHERE status = ?"
@@ -575,12 +577,15 @@ class TaskStore:
             sql += " AND source = ?" if scheduled else " AND source != ?"
             params.append(SOURCE_SCHEDULE)
         sql += " ORDER BY CASE WHEN run_count > 0 THEN 0 ELSE 1 END, updated_at ASC, id ASC LIMIT ?"
-        params.append(int(limit))
+        # Look past excluded rows without binding one SQLite parameter per worker.
+        params.append(int(limit) + len(exclude_ids or ()))
         claimed = []
         with self._lock:
             conn = self._connect()
             try:
                 rows = conn.execute(sql, params).fetchall()
+                if exclude_ids:
+                    rows = [row for row in rows if row["id"] not in exclude_ids][:limit]
                 now = time.time()
                 for row in rows:
                     cur = conn.execute(
