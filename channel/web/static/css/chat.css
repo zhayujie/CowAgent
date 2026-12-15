@@ -488,17 +488,9 @@
     font-size: 11px;
     color: rgb(var(--cw-slate-400));
 }
-/* Row actions show on hover or focus; always on touch screens. */
 .message-queue-actions {
     display: flex;
     flex-shrink: 0;
-    opacity: 0;
-    transition: opacity 0.12s ease;
-}
-.message-queue-item:hover .message-queue-actions,
-.message-queue-item:focus-within .message-queue-actions { opacity: 1; }
-@media (hover: none) {
-    .message-queue-actions { opacity: 1; }
 }
 .message-queue-btn {
     display: inline-flex;

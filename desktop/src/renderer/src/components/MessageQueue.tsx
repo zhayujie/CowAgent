@@ -62,7 +62,7 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
     <div
       ref={ref}
       aria-live="polite"
-      className="absolute bottom-full left-3.5 right-3.5 z-0 max-h-[min(40vh,240px)] overflow-y-auto overflow-x-hidden rounded-t-xl border border-b-0 border-default bg-inset px-1.5 py-1 text-[12.5px]"
+      className="absolute bottom-[calc(100%+1px)] left-3.5 right-3.5 z-0 max-h-[min(40vh,240px)] overflow-y-auto overflow-x-hidden rounded-t-xl border border-b-0 border-strong bg-inset px-1.5 py-1 text-[12.5px]"
     >
       <div className="flex items-center justify-between gap-2 px-1 py-0.5 text-[11.5px] text-content-tertiary">
         <button
@@ -110,7 +110,7 @@ const MessageQueue: React.FC<MessageQueueProps> = ({ sessionId, onEdit }) => {
                     {item.attachments.length}
                   </span>
                 )}
-                <span className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                <span className="flex shrink-0">
                   <ItemButton label={t('queue_send_now')} onClick={() => void sendNow(sessionId, item.id)}>
                     <CornerDownLeft size={12} />
                   </ItemButton>
