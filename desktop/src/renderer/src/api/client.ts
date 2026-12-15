@@ -789,8 +789,9 @@ class ApiClient {
    * Unlike the preview URL used for rendering, this reports the `mtime` to pass
    * back on save and whether the file is editable at all.
    */
-  async workspaceRead(path: string, session?: string): Promise<WorkspaceReadResult & ApiResult> {
-    return this.request(`/api/workspace/read?path=${encodeURIComponent(path)}${this.sessionQuery(session)}`)
+  async workspaceRead(path: string, session?: string, agent?: string): Promise<WorkspaceReadResult & ApiResult> {
+    const agentQuery = agent ? `&agent=${encodeURIComponent(agent)}` : ''
+    return this.request(`/api/workspace/read?path=${encodeURIComponent(path)}${this.sessionQuery(session)}${agentQuery}`)
   }
 
   /**
@@ -805,6 +806,8 @@ class ApiClient {
     path: string
     content: string
     session?: string
+    /** The Agent the session belongs to, when it may not be the default one. */
+    agent?: string
     expectedMtime?: number | null
   }): Promise<WorkspaceWriteResult & ApiResult> {
     return this.request('/api/workspace/write', {
@@ -813,6 +816,7 @@ class ApiClient {
         path: args.path,
         content: args.content,
         session: args.session || '',
+        agent: args.agent || '',
         expected_mtime: args.expectedMtime ?? null,
       }),
     })
