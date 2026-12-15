@@ -5,6 +5,7 @@ Provides streaming output, event system, and complete tool-call loop
 """
 import contextvars
 import copy
+import hashlib
 import json
 import re
 import time
@@ -616,7 +617,7 @@ class AgentStreamExecutor:
         self.failed_transiently = False
         
         # Tool failure tracking for retry protection
-        self.tool_failure_history = []  # List of (tool_name, args_hash, success) tuples
+        self.tool_failure_history = []  # List of (tool_name, args_hash, success, result_hash) tuples
         
         # Track files to send (populated by read tool)
         self.files_to_send = []  # List of file metadata dicts
@@ -1165,11 +1166,15 @@ class AgentStreamExecutor:
         # Count consecutive calls (both success and failure) for same tool + args
         # This catches infinite loops where tool succeeds but LLM keeps calling it
         same_args_calls = 0
-        for name, ahash, success in reversed(self.tool_failure_history):
-            if name == tool_name and ahash == args_hash:
-                same_args_calls += 1
-            else:
+        latest = None
+        for name, ahash, success, rhash in reversed(self.tool_failure_history):
+            if name != tool_name or ahash != args_hash:
                 break  # Different tool or args, stop counting
+            # Reading a screen or page again is progress while what it returns changes.
+            if same_args_calls and rhash != latest:
+                break
+            latest = rhash
+            same_args_calls += 1
         
         # Stop at 5 consecutive calls with same args (whether success or failure)
         if same_args_calls >= 5:
@@ -1177,7 +1182,7 @@ class AgentStreamExecutor:
         
         # Count consecutive failures for same tool + args
         same_args_failures = 0
-        for name, ahash, success in reversed(self.tool_failure_history):
+        for name, ahash, success, _ in reversed(self.tool_failure_history):
             if name == tool_name and ahash == args_hash:
                 if not success:
                     same_args_failures += 1
@@ -1191,7 +1196,7 @@ class AgentStreamExecutor:
         
         # Count consecutive failures for same tool (any args)
         same_tool_failures = 0
-        for name, ahash, success in reversed(self.tool_failure_history):
+        for name, ahash, success, _ in reversed(self.tool_failure_history):
             if name == tool_name:
                 if not success:
                     same_tool_failures += 1
@@ -1213,13 +1218,31 @@ class AgentStreamExecutor:
         
         return False, "", False, False
     
-    def _record_tool_result(self, tool_name: str, args: dict, success: bool):
+    def _record_tool_result(self, tool_name: str, args: dict, success: bool, result: Any = None):
         """Record tool execution result for failure tracking"""
         args_hash = self._hash_args(args)
-        self.tool_failure_history.append((tool_name, args_hash, success))
+        result_str = json.dumps(result, sort_keys=True, ensure_ascii=False, default=str)
+        result_hash = hashlib.md5(result_str.encode()).hexdigest()[:8]
+        self.tool_failure_history.append((tool_name, args_hash, success, result_hash))
         # Keep only last 50 records to avoid memory bloat
         if len(self.tool_failure_history) > 50:
             self.tool_failure_history = self.tool_failure_history[-50:]
+
+    def _identical_calls(self, tool_name: str, args_hash: str, successes_only: bool = False) -> int:
+        """Recent calls with these args that returned what the latest such call did.
+
+        The same args alone are no loop: a screen or page read again answers
+        differently once it has changed.
+        """
+        count, latest = 0, None
+        for name, ahash, success, rhash in reversed(self.tool_failure_history[-10:]):
+            if name != tool_name or ahash != args_hash or (successes_only and not success):
+                continue
+            if not count:
+                latest = rhash
+            if rhash == latest:
+                count += 1
+        return count
 
     def _inject_loop_hint(self) -> None:
         """Tell the model to answer with what it already has, for one call.
@@ -1550,9 +1573,8 @@ class AgentStreamExecutor:
                         # Debug: Check if tool is being called repeatedly with same args
                         if turn > 2:
                             # Check last N tool calls for repeats
-                            repeat_count = sum(
-                                1 for name, ahash, _ in self.tool_failure_history[-10:]
-                                if name == tool_call["name"] and ahash == self._hash_args(tool_call["arguments"])
+                            repeat_count = self._identical_calls(
+                                tool_call["name"], self._hash_args(tool_call["arguments"])
                             )
                             if repeat_count >= 3:
                                 logger.warning(
@@ -1652,10 +1674,7 @@ class AgentStreamExecutor:
                             args_hash = self._hash_args(tool_calls[0]["arguments"])
                             
                             # Count recent successful calls with same tool+args
-                            recent_success_count = 0
-                            for name, ahash, success in reversed(self.tool_failure_history[-10:]):
-                                if name == tool_name and ahash == args_hash and success:
-                                    recent_success_count += 1
+                            recent_success_count = self._identical_calls(tool_name, args_hash, successes_only=True)
                             
                             # If tool was called successfully 3+ times with same args, add hint to stop loop
                             if recent_success_count >= 3:
@@ -2983,7 +3002,7 @@ class AgentStreamExecutor:
 
             # Record tool result for failure tracking
             success = result.status == "success"
-            self._record_tool_result(tool_name, arguments, success)
+            self._record_tool_result(tool_name, arguments, success, result_dict["result"])
 
             # Auto-refresh skills after skill creation
             if tool_name == "bash" and result.status == "success":

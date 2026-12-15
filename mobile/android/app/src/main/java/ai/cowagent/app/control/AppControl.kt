@@ -36,6 +36,9 @@ object AppControl {
   private const val QUIET_MS = 350L
   private const val SETTLE_CAP_MS = 2500L
   private const val LAUNCH_CAP_MS = 6000L
+  private const val LOAD_CAP_MS = 2000L
+  // A page between two screens shows little more than its back button and a title.
+  private const val LOADING_MAX = 3
 
   private class Session(val pkg: String, val label: String) {
     var steps = 0
@@ -46,23 +49,27 @@ object AppControl {
   }
 
   @Volatile private var session: Session? = null
+  /** The user took the last session over: whatever comes next asks them again. */
+  @Volatile private var handedBack = false
 
   @JvmStatic
-  fun ready() = CowControlService.instance != null
+  fun ready() = CowControlService.instance?.connected() == true
 
   /** Whether the agent is still working in an app the user let it operate. */
   @JvmStatic
   fun active() = session?.let { !it.takenOver } ?: false
 
   fun start(context: Context, query: String): JSONObject {
-    val service = CowControlService.instance ?: throw ControlError("control_off")
+    val service = CowControlService.instance?.takeIf { it.connected() } ?: throw ControlError("control_off")
     val (pkg, label) = findApp(context, query) ?: throw ControlError("no_app")
     if (pkg == context.packageName) throw ControlError("self_app")
     val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: throw ControlError("no_app")
     val s = Session(pkg, label)
+    // Nothing is operated unless the user can see it happen.
+    if (!service.overlay.show(label) { takeOver(s) }) throw ControlError("control_off")
+    handedBack = false
     session = s
     service.watch(pkg)
-    service.overlay.show(label) { takeOver(s) }
     context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     val deadline = SystemClock.uptimeMillis() + LAUNCH_CAP_MS
     while (service.rootInActiveWindow?.packageName?.toString() != pkg && SystemClock.uptimeMillis() < deadline) {
@@ -88,6 +95,7 @@ object AppControl {
 
   private fun takeOver(s: Session) {
     s.takenOver = true
+    handedBack = true
     if (session === s) session = null
     CowControlService.instance?.let {
       it.watch(null)
@@ -103,11 +111,22 @@ object AppControl {
 
   @JvmStatic
   fun call(action: String, argsJson: String): String = try {
-    step(action, JSONObject(argsJson.ifBlank { "{}" })).toString()
+    val args = JSONObject(argsJson.ifBlank { "{}" })
+    (if (action == "start") reopen(args.optString("app")) else step(action, args)).toString()
   } catch (e: ControlError) {
     JSONObject().put("error", e.code).put("message", e.message).toString()
   } catch (e: Exception) {
     JSONObject().put("error", "failed").put("message", e.toString()).toString()
+  }
+
+  /**
+   * Starts another app for a conversation where the user already allowed it. The service opens
+   * it itself, so this works while the chat is in the background, where no one could answer.
+   */
+  private fun reopen(app: String): JSONObject {
+    val service = CowControlService.instance ?: throw ControlError("control_off")
+    if (handedBack) throw ControlError("taken_over")
+    return start(service, app)
   }
 
   private fun step(action: String, args: JSONObject): JSONObject {
@@ -122,16 +141,19 @@ object AppControl {
     }
     val root = service.rootInActiveWindow ?: throw ControlError("no_screen")
     val pkg = root.packageName?.toString()
-    if (pkg != s.pkg) {
-      throw ControlError("other_app", "The screen is no longer in ${s.label}. Read the screen once it is back, or finish.")
+    // The user looking in on the chat pauses the session; the kernel waits for them to go back.
+    if (pkg == service.packageName) {
+      service.overlay.step(service.getString(R.string.control_paused, s.label))
+      throw ControlError("in_chat")
     }
+    if (pkg != s.pkg) throw leftApp(service, s, pkg)
     return when (action) {
       "screen" -> {
         service.overlay.step(service.getString(R.string.control_step_read))
         screen(s, root)
       }
-      "tap" -> tap(service, s, node(s, args))
-      "type" -> type(service, s, node(s, args), args.optString("text"))
+      "tap" -> target(s, args)?.let { tap(service, s, it) } ?: gone(s, root, args)
+      "type" -> target(s, args)?.let { type(service, s, it, args.optString("text")) } ?: gone(s, root, args)
       "submit" -> submit(service, s, root, args)
       "scroll" -> scroll(service, s, root, args.optString("direction") == "up")
       "back" -> {
@@ -147,17 +169,17 @@ object AppControl {
   private fun screen(s: Session, root: AccessibilityNodeInfo): JSONObject {
     val found = mutableListOf<AccessibilityNodeInfo>()
     var scrollable = false
+    val screenBounds = Rect().also { root.getBoundsInScreen(it) }
     fun walk(node: AccessibilityNodeInfo?) {
       if (node == null || found.size >= MAX_ELEMENTS || !node.isVisibleToUser) return
       if (node.isScrollable) scrollable = true
       // Icon buttons have no text of their own, so they would otherwise be missing.
       val icon = node.isClickable && !hasLabel(node)
       if (!label(node).isNullOrBlank() || node.isEditable || icon) found.add(node)
-      for (i in 0 until node.childCount) walk(node.getChild(i))
+      reachable(node, screenBounds).forEach { walk(it) }
     }
     walk(root)
     s.nodes = found
-    val screenBounds = Rect().also { root.getBoundsInScreen(it) }
     val elements = JSONArray()
     found.forEachIndexed { i, node ->
       val e = JSONObject().put("n", i + 1).put("role", role(node))
@@ -182,13 +204,28 @@ object AppControl {
   /** The screen once the step has settled, so the agent sees what it did without asking again. */
   private fun result(service: CowControlService, s: Session): JSONObject {
     settle(service)
-    val root = service.rootInActiveWindow
-      ?: return JSONObject().put("ok", true).put("next", "The screen cannot be read yet; read it again in a moment.")
-    if (root.packageName?.toString() != s.pkg) {
-      return JSONObject().put("ok", true).put("next", "The screen is no longer in ${s.label}. Read the screen once it is back, or finish.")
+    val deadline = SystemClock.uptimeMillis() + LOAD_CAP_MS
+    while (true) {
+      val root = service.rootInActiveWindow
+        ?: return JSONObject().put("ok", true).put("next", "The screen cannot be read yet; read it again in a moment.")
+      val pkg = root.packageName?.toString()
+      if (pkg != s.pkg) return JSONObject().put("ok", true).put("next", leftApp(service, s, pkg).message)
+      val shown = screen(s, root)
+      // A page still loading lists next to nothing yet: worth a moment here rather than another turn of the agent.
+      if (shown.getJSONArray("elements").length() > LOADING_MAX || SystemClock.uptimeMillis() >= deadline) return shown
+      Thread.sleep(200)
     }
-    return screen(s, root)
   }
+
+  private fun leftApp(service: CowControlService, s: Session, pkg: String?): ControlError {
+    val now = pkg?.let { appName(service, it) } ?: "another screen"
+    return ControlError("other_app", "The screen is now in $now, no longer in ${s.label}. Read the screen once it is back, or finish.")
+  }
+
+  private fun appName(context: Context, pkg: String): String = runCatching {
+    val pm = context.packageManager
+    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+  }.getOrDefault(pkg)
 
   private fun settle(service: CowControlService) {
     val start = SystemClock.uptimeMillis()
@@ -254,6 +291,7 @@ object AppControl {
     var best: AccessibilityNodeInfo? = null
     var bestArea = 0
     val r = Rect()
+    val screenBounds = Rect().also { root.getBoundsInScreen(it) }
     fun walk(node: AccessibilityNodeInfo?) {
       if (node == null || !node.isVisibleToUser) return
       if (node.isScrollable) {
@@ -264,7 +302,7 @@ object AppControl {
           bestArea = area
         }
       }
-      for (i in 0 until node.childCount) walk(node.getChild(i))
+      reachable(node, screenBounds).forEach { walk(it) }
     }
     walk(root)
     val target = best ?: throw ControlError("failed", "Nothing on this screen scrolls.")
@@ -275,11 +313,20 @@ object AppControl {
     return result(service, s)
   }
 
-  private fun node(s: Session, args: JSONObject): AccessibilityNodeInfo {
+  private fun node(s: Session, args: JSONObject): AccessibilityNodeInfo =
+    target(s, args) ?: throw ControlError("failed", "No element ${args.optInt("element", 0)} on the last screen. Read the screen again.")
+
+  /** The element numbered on the last screen, or null when it has left the screen since. */
+  private fun target(s: Session, args: JSONObject): AccessibilityNodeInfo? {
     val n = args.optInt("element", 0)
-    return s.nodes.getOrNull(n - 1)?.takeIf { it.refresh() }
+    val node = s.nodes.getOrNull(n - 1)
       ?: throw ControlError("failed", "No element $n on the last screen. Read the screen again.")
+    return node.takeIf { it.refresh() }
   }
+
+  /** A popup that closed by itself takes its elements along; the new screen saves a turn of reading it. */
+  private fun gone(s: Session, root: AccessibilityNodeInfo, args: JSONObject): JSONObject =
+    screen(s, root).put("next", "Element ${args.optInt("element", 0)} is no longer on the screen. This is the screen now.")
 
   private fun gesture(service: CowControlService, bounds: Rect) {
     val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
@@ -292,6 +339,25 @@ object AppControl {
     if (service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), callback, null)) {
       latch.await(2, TimeUnit.SECONDS)
     }
+  }
+
+  /**
+   * The children a touch can still reach. Later children draw on top, and a sheet or
+   * dialog drawn inside the app's own window sits on a clickable mask that fills the
+   * screen, so everything before that mask is hidden behind it.
+   */
+  private fun reachable(node: AccessibilityNodeInfo, screen: Rect): List<AccessibilityNodeInfo> {
+    val kids = (0 until node.childCount).mapNotNull { node.getChild(it) }
+    val mask = kids.indexOfLast { it.isVisibleToUser && masks(it, screen) }
+    return if (mask > 0) kids.subList(mask, kids.size) else kids
+  }
+
+  private fun masks(node: AccessibilityNodeInfo, screen: Rect): Boolean {
+    val r = Rect().also { node.getBoundsInScreen(it) }
+    if (r.width() < screen.width() * 0.9f || r.height() < screen.height() * 0.8f) return false
+    if (node.isClickable) return true
+    // A plain wrapper of the same size may hold the clickable mask.
+    return node.childCount == 1 && node.getChild(0)?.let { masks(it, screen) } == true
   }
 
   private fun label(node: AccessibilityNodeInfo): String? {

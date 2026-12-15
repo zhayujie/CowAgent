@@ -573,7 +573,7 @@ interface NativeControl {
 
 // Only APKs built with app control can operate other apps; the steps after start go straight to it.
 const controlModule = Platform.OS === 'android' ? (NativeModules.CowControl as NativeControl | undefined) : undefined;
-const control = controlModule?.available ? controlModule : undefined;
+export const control = controlModule?.available ? controlModule : undefined;
 
 const ui: Handler = {
   ask: args => ({action: 'ui', target: str(args.app)}),

@@ -2,7 +2,7 @@
     <string name="reminder_channel">定时提醒</string>
     <string name="reply_channel">回复完成</string>
     <string name="control_service_label">CowAgent 操作其他应用</string>
-    <string name="control_service_description">开启后，当你让 CowAgent 在某个应用里帮你操作时，它可以读取这个应用的屏幕内容，并代你点击、输入和滚动。每次开始前都会先征得你同意，屏幕顶部全程显示它正在做什么，你点“接管”就会立即停止。它不会读取或输入密码。</string>
+    <string name="control_service_description">开启后，当你让 CowAgent 在某个应用里帮你操作时，它可以读取这个应用的屏幕内容，并代你点击、输入和滚动。每个对话第一次开始前都会先征得你同意，屏幕顶部全程显示它正在做什么，你点“接管”就会立即停止。它不会读取或输入密码。</string>
     <string name="control_running">CowAgent 正在操作「%1$s」</string>
     <string name="control_step_start">已打开，准备开始</string>
     <string name="control_step_read">正在查看屏幕</string>
@@ -11,6 +11,7 @@
     <string name="control_step_submit">第 %1$d 步：按回车</string>
     <string name="control_step_scroll">第 %1$d 步：滚动</string>
     <string name="control_step_back">第 %1$d 步：返回</string>
+    <string name="control_paused">已暂停，回到「%1$s」后继续</string>
     <string name="control_take_over">接管</string>
     <string name="control_taken_over">已停止，交还给你</string>
     <string name="control_done">操作完成</string>

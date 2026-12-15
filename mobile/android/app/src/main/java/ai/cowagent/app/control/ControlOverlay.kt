@@ -19,6 +19,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * What the user sees while the agent works in another app: a bar at the top that
@@ -40,17 +42,29 @@ class ControlOverlay(private val service: AccessibilityService) {
 
   private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, service.resources.displayMetrics)
 
-  fun show(app: String, onTakeOver: () -> Unit) = main.post {
-    if (bar == null) {
-      addFrame()
-      addBar()
+  /** Puts the bar up and waits for it; false when the system refused the windows. */
+  fun show(app: String, onTakeOver: () -> Unit): Boolean {
+    var shown = false
+    val latch = CountDownLatch(1)
+    val put = Runnable {
+      shown = bar != null || runCatching {
+        addFrame()
+        addBar()
+      }.onFailure { clear() }.isSuccess
+      if (shown) {
+        title?.text = service.getString(R.string.control_running, app)
+        step?.text = service.getString(R.string.control_step_start)
+        step?.maxLines = 1
+        button?.text = service.getString(R.string.control_take_over)
+        button?.setOnClickListener { onTakeOver() }
+        dismiss?.visibility = View.GONE
+      }
+      latch.countDown()
     }
-    title?.text = service.getString(R.string.control_running, app)
-    step?.text = service.getString(R.string.control_step_start)
-    step?.maxLines = 1
-    button?.text = service.getString(R.string.control_take_over)
-    button?.setOnClickListener { onTakeOver() }
-    dismiss?.visibility = View.GONE
+    if (Looper.myLooper() == Looper.getMainLooper()) put.run() else main.post(put)
+    if (latch.await(SHOW_WAIT_MS, TimeUnit.MILLISECONDS) && shown) return true
+    hide()
+    return false
   }
 
   fun step(text: String, bounds: Rect? = null) = main.post {
@@ -85,7 +99,9 @@ class ControlOverlay(private val service: AccessibilityService) {
     main.postDelayed({ hide() }, CLOSE_MS)
   }
 
-  fun hide() = main.post {
+  fun hide() = main.post { clear() }
+
+  private fun clear() {
     main.removeCallbacks(clearFrame)
     listOfNotNull(bar, frame).forEach { runCatching { windows.removeView(it) } }
     bar = null
@@ -215,5 +231,6 @@ class ControlOverlay(private val service: AccessibilityService) {
     private val ACCENT = Color.rgb(18, 111, 252)
     private const val FRAME_MS = 2500L
     private const val CLOSE_MS = 1800L
+    private const val SHOW_WAIT_MS = 3000L
   }
 }

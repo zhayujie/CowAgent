@@ -1,5 +1,6 @@
 import json
 import re
+import time
 from typing import Any, Dict, Optional
 
 from agent.tools.base_tool import ToolResult
@@ -8,6 +9,9 @@ from agent.tools.phone.base import PhoneTool
 ACTIONS = ("start", "screen", "tap", "type", "submit", "scroll", "back", "finish")
 TEXT_LIMIT = 500
 SUMMARY_LIMIT = 60
+# How long a step waits while the user looks in on the chat, checking every POLL seconds.
+PAUSE_WAIT_S = 60.0
+PAUSE_POLL_S = 0.5
 
 _ERRORS = {
     "control_off": "App control is off. Ask the user to turn on \"CowAgent app control\" in the phone's "
@@ -18,7 +22,14 @@ _ERRORS = {
     "no_app": "No app with that name is installed.",
     "no_screen": "The screen cannot be read right now; try screen again in a moment.",
     "password_field": "That is a password field: ask the user to fill it in themselves.",
+    "in_chat": "The user is still in the chat, not in the app. Read the screen again to keep waiting, "
+               "or finish and tell them where you got to.",
 }
+
+
+# Conversations where the user allowed operating apps. Later starts skip asking: the user is
+# then usually inside the app being operated, with no way to answer in the chat.
+_allowed_sessions = set()
 
 
 def _control():
@@ -68,11 +79,20 @@ class PhoneUi(PhoneTool):
             app = str(args.get("app") or "").strip()
             if not app:
                 return ToolResult.fail("Error: start needs the app's name.")
+            session = str(getattr(getattr(self, "model", None), "session_id", "") or "")
+            if session in _allowed_sessions and control.ready():
+                answer = _ask_control(control, "start", {"app": app[:60]})
+                # Once the user took over, the next start asks them again.
+                if answer.get("error") != "taken_over":
+                    return _step_result(answer)
+                _allowed_sessions.discard(session)
             # Goes to the app even with control off: it asks the user, then opens the
             # accessibility settings where control is turned on.
             result = self.run_on_phone({"app": app[:60]}, errors=_ERRORS)
             if result.status == "error":
                 return result
+            if session:
+                _allowed_sessions.add(session)
             return ToolResult.success(_as_dict(result.result))
         if not control.ready():
             return ToolResult.fail(f"Error: {_ERRORS['control_off']}")
@@ -86,16 +106,33 @@ class PhoneUi(PhoneTool):
             step["text"] = str(args.get("text") or "")[:TEXT_LIMIT]
         if action == "scroll":
             step["direction"] = "up" if str(args.get("direction") or "").lower() == "up" else "down"
-        answer = _as_dict(json.loads(str(control.call(action, json.dumps(step)))))
-        code = answer.get("error")
-        if code:
-            return ToolResult.fail(f"Error: {_ERRORS.get(code) or answer.get('message') or code}")
-        return ToolResult.success(answer)
+        answer = _ask_control(control, action, step)
+        waited = 0.0
+        # The user went to look at the chat: carry on once they are back in the app.
+        while answer.get("error") == "in_chat" and waited < PAUSE_WAIT_S:
+            cancel = getattr(self, "cancel_event", None)
+            if cancel is not None and cancel.is_set():
+                return ToolResult.fail("Error: Stopped by the user.")
+            time.sleep(PAUSE_POLL_S)
+            waited += PAUSE_POLL_S
+            answer = _ask_control(control, action, step)
+        return _step_result(answer)
 
     def run_end(self, final_response: str, cancelled: bool) -> None:
         control = _control()
         if control is not None and control.active():
             control.done(_summary(final_response))
+
+
+def _ask_control(control, action: str, step: Dict[str, Any]) -> Dict[str, Any]:
+    return _as_dict(json.loads(str(control.call(action, json.dumps(step)))))
+
+
+def _step_result(answer: Dict[str, Any]) -> ToolResult:
+    code = answer.get("error")
+    if code:
+        return ToolResult.fail(f"Error: {_ERRORS.get(code) or answer.get('message') or code}")
+    return ToolResult.success(answer)
 
 
 def _summary(reply: str) -> str:

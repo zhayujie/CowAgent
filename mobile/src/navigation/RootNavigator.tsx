@@ -106,7 +106,7 @@ export function RootNavigator() {
   const langHydrated = useLangStore(s => s.hydrated);
   const authed = useServerStore(s => s.authed);
   const activeId = useServerStore(s => s.activeId);
-  // A fresh chat for every sign-in or server switch, short of reopening the one iOS just closed;
+  // A fresh chat for every sign-in or server switch, short of reopening the one the app was closed on;
   // the last one's session lives on the server left.
   const initialChat = useMemo(() => {
     const resumed = authed ? chatToResume(activeId) : null;

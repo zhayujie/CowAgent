@@ -238,12 +238,16 @@ export function ChatScreen({route, navigation}: Props) {
   );
 
   useEffect(() => {
-    const chat = useChatStore.getState();
-    chat.setCurrentSession(sessionId);
-    if (!isNew) {
-      chat.loadHistory(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
+    useChatStore.getState().setCurrentSession(sessionId);
+  }, [sessionId]);
+
+  // The history is kept by the session's Agent: asked before the Agents load, it would come from the default one.
+  const agentKnown = !!currentAgentId;
+  useEffect(() => {
+    if (!isNew && agentKnown) {
+      useChatStore.getState().loadHistory(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
     }
-  }, [sessionId, isNew]);
+  }, [sessionId, isNew, agentKnown]);
 
   // A reply read aloud belongs to its chat; it stops when the chat changes or closes.
   useEffect(() => () => useSpeechStore.getState().stop(), [sessionId]);
@@ -252,15 +256,21 @@ export function ChatScreen({route, navigation}: Props) {
   const recovered = useLinkStore(s => s.recovered);
   const reloadMissed = useRef(() => {});
   reloadMissed.current = () => {
-    useAgentStore.getState().load().catch(() => undefined);
+    const agents = useAgentStore.getState().load().catch(() => undefined);
     useMenuStore.getState().load().catch(() => undefined);
     useSessionStore.getState().refresh();
     useOverviewStore.getState().load().catch(() => undefined);
     getModels().then(state => setModelMissing(!chatModelReady(state)), () => setModelMissing(m => m ?? false));
-    useProjectStore.getState().load(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
-    if (!isNew && !useChatStore.getState().messages[sessionId]?.length) {
-      useChatStore.getState().loadHistory(sessionId, useAgentStore.getState().currentId).catch(() => undefined);
-    }
+    agents.then(() => {
+      const agentId = useAgentStore.getState().currentId;
+      if (!agentId) {
+        return;
+      }
+      useProjectStore.getState().load(sessionId, agentId).catch(() => undefined);
+      if (!isNew && !useChatStore.getState().messages[sessionId]?.length) {
+        useChatStore.getState().loadHistory(sessionId, agentId).catch(() => undefined);
+      }
+    });
   };
   useEffect(() => {
     if (recovered) {

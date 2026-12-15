@@ -44,12 +44,19 @@ class CowControlService : AccessibilityService() {
     serviceInfo = info
   }
 
+  /**
+   * Still connected to the system. Once the system lets go (the user switched it off, or it is
+   * marked as failed after the app crashed) the instance can outlive the connection for a while,
+   * and its overlay windows are refused.
+   */
+  fun connected() = runCatching { serviceInfo != null }.getOrDefault(false)
+
   override fun onInterrupt() = Unit
 
   override fun onUnbind(intent: Intent?): Boolean {
     instance = null
     AppControl.end()
-    overlay.hide()
+    if (::overlay.isInitialized) overlay.hide()
     return super.onUnbind(intent)
   }
 

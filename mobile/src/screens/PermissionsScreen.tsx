@@ -4,6 +4,7 @@ import {
   faCalendarDays,
   faCamera,
   faGear,
+  faHandPointer,
   faLocationDot,
   faMicrophone,
   faWifi,
@@ -28,6 +29,7 @@ import {
 } from '../media/permissions';
 import type {RootStackParamList} from '../navigation/types';
 import {askNotifications} from '../notify/notice';
+import {control} from '../phone/handlers';
 import {makeStyles, useTheme} from '../theme/theme';
 
 type Props = StackScreenProps<RootStackParamList, 'Permissions'>;
@@ -56,10 +58,12 @@ export function PermissionsScreen({navigation}: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const [states, setStates] = useState<Partial<Record<AppPermission, PermissionState>>>({});
+  const [controlOn, setControlOn] = useState<boolean | null>(null);
 
   const refresh = useCallback(async () => {
     const next = await Promise.all(APP_PERMISSIONS.map(checkPermission));
     setStates(Object.fromEntries(APP_PERMISSIONS.map((p, i) => [p, next[i]])));
+    control?.isEnabled().then(setControlOn, () => setControlOn(false));
   }, []);
 
   // Coming back from the system settings is where these change.
@@ -97,10 +101,20 @@ export function PermissionsScreen({navigation}: Props) {
                 detail={tr(META[p].use)}
                 value={state ? tr(STATE_LABEL[state]) : '…'}
                 onPress={state && state !== 'unavailable' ? () => onPress(p) : undefined}
-                last={i === APP_PERMISSIONS.length - 1 && !SHOWS_LOCAL_NETWORK}
+                last={i === APP_PERMISSIONS.length - 1 && !SHOWS_LOCAL_NETWORK && !control}
               />
             );
           })}
+          {control && (
+            <SettingRow
+              icon={faHandPointer}
+              title={tr('perm_control')}
+              detail={tr('perm_control_use')}
+              value={controlOn == null ? '…' : tr(controlOn ? 'perm_control_on' : 'perm_control_off')}
+              onPress={() => control?.openSettings()}
+              last={!SHOWS_LOCAL_NETWORK}
+            />
+          )}
           {SHOWS_LOCAL_NETWORK && (
             <SettingRow
               icon={faWifi}

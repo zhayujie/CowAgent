@@ -441,6 +441,31 @@ def test_ui_starts_through_the_app_then_steps_go_to_the_controller(phone, monkey
     assert control.calls == [("screen", {}), ("tap", {"element": 1}), ("scroll", {"direction": "up"})]
 
 
+def test_ui_asks_once_per_conversation_until_the_user_takes_over(phone, monkeypatch):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {"app": "Settings"}})
+    control = _Control(answers={"start": {"app": "Maps"}})
+    tool = _ui(monkeypatch, control)
+    tool.model.session_id = "s-once"
+
+    assert tool.execute({"action": "start", "app": "Settings"}).status == "success"
+    # Asked already: the controller opens the next app itself, with the chat out of sight.
+    again = tool.execute({"action": "start", "app": "Maps"})
+    assert again.status == "success" and again.result == {"app": "Maps"}
+    assert len(seen) == 1 and control.calls == [("start", {"app": "Maps"})]
+
+    other = _ui(monkeypatch, control)
+    other.model.session_id = "s-other"
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {"app": "Maps"}})
+    assert other.execute({"action": "start", "app": "Maps"}).status == "success"
+    assert len(seen) == 2
+
+    control.answers["start"] = {"error": "taken_over"}
+    _app(phone, lambda r: seen.append(r) or {"ok": False, "error": "declined"})
+    taken = tool.execute({"action": "start", "app": "Maps"})
+    assert taken.status == "error" and "declined" in taken.result and len(seen) == 3
+
+
 def test_ui_submit_presses_enter_in_the_last_field_or_the_one_named(phone, monkeypatch):
     control = _Control()
     tool = _ui(monkeypatch, control)
@@ -477,6 +502,33 @@ def test_ui_reports_why_a_step_did_not_run(phone, monkeypatch):
     assert tool.execute({"action": "swipe"}).status == "error"
 
     assert _ui(monkeypatch, None).execute({"action": "screen"}).status == "error"
+
+
+def test_ui_waits_while_the_user_looks_in_on_the_chat(phone, monkeypatch):
+    from agent.tools.phone import phone_ui
+    monkeypatch.setattr(phone_ui, "PAUSE_POLL_S", 0.01)
+    control = _Control(answers={"tap": {"error": "in_chat"}})
+    tool = _ui(monkeypatch, control)
+    original = control.call
+
+    def back_after_three(action, args):
+        if len(control.calls) == 3:
+            control.answers["tap"] = {"app": "Maps", "elements": []}
+        return original(action, args)
+
+    control.call = back_after_three
+    done = tool.execute({"action": "tap", "element": 1})
+    assert done.status == "success" and len(control.calls) == 4
+
+    monkeypatch.setattr(phone_ui, "PAUSE_WAIT_S", 0.05)
+    control.answers["tap"] = {"error": "in_chat"}
+    still = tool.execute({"action": "tap", "element": 1})
+    assert still.status == "error" and "still in the chat" in still.result
+
+    import threading
+    tool.cancel_event = threading.Event()
+    tool.cancel_event.set()
+    assert "Stopped" in tool.execute({"action": "tap", "element": 1}).result
 
 
 def test_ui_hands_back_with_the_reply_once_the_turn_ends(phone, monkeypatch):

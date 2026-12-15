@@ -1,7 +1,16 @@
 diff --git a/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt b/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
-index 4570fc2..8c72087 100644
+index 4570fc2..34d2ee4 100644
 --- a/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
 +++ b/node_modules/react-native-audio-recorder-player/android/src/main/java/com/dooboolab.audiorecorderplayer/RNAudioRecorderPlayerModule.kt
+@@ -22,7 +22,7 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
+     private var audioFileURL = ""
+     private var subsDurationMillis = 500
+     private var _meteringEnabled = false
+-    private var mediaRecorder: MediaRecorder? = null
++    @Volatile private var mediaRecorder: MediaRecorder? = null
+     private var mediaPlayer: MediaPlayer? = null
+     private var recorderRunnable: Runnable? = null
+     private var mTask: TimerTask? = null
 @@ -41,16 +41,9 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
                  // On devices that run Android 10 (API level 29) or higher
                  // your app can contribute to well-defined media collections such as MediaStore.Downloads without requesting any storage-related permissions
@@ -40,7 +49,33 @@ index 4570fc2..8c72087 100644
          }
  
          var newMediaRecorder: MediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-@@ -190,14 +189,17 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
+@@ -111,15 +110,22 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
+             mediaRecorder = newMediaRecorder
+ 
+             val systemTime = SystemClock.elapsedRealtime()
++            val recorder = newMediaRecorder
+             recorderRunnable = object : Runnable {
+                 override fun run() {
++                    // Stop and release run on the module thread, so a tick may find this recorder
++                    // stopped, released or replaced; reading it then throws and kills the app.
++                    if (mediaRecorder !== recorder) {
++                        return
++                    }
+                     val time = SystemClock.elapsedRealtime() - systemTime - totalPausedRecordTime
+                     val obj = Arguments.createMap()
+                     obj.putDouble("currentPosition", time.toDouble())
+                     if (_meteringEnabled) {
+-                        var maxAmplitude = 0
+-                        if (mediaRecorder != null) {
+-                            maxAmplitude = mediaRecorder!!.maxAmplitude
++                        val maxAmplitude = try {
++                            recorder.maxAmplitude
++                        } catch (e: IllegalStateException) {
++                            return
+                         }
+                         var dB = -160.0
+                         val maxAudioSize = 32767.0
+@@ -190,14 +196,17 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
              return
          }
  
@@ -60,7 +95,7 @@ index 4570fc2..8c72087 100644
          }
      }
  
-@@ -252,7 +254,7 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
+@@ -252,7 +261,7 @@ class RNAudioRecorderPlayerModule(private val reactContext: ReactApplicationCont
                          val key = iterator.nextKey()
                          headers.put(key, httpHeaders.getString(key))
                      }
