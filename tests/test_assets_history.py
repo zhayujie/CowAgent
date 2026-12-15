@@ -930,3 +930,21 @@ def test_cards_that_no_longer_ask_anything_are_closed(tmp_path):
     with patch.object(st, "_store", store):
         assert conflicts.retire_stale() == 2
     assert [c["payload"]["path"] for c in store.list_approvals(status=st.PENDING)] == ["RULE.md"]
+
+
+def test_a_joined_device_still_shows_its_group_after_a_restart(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    svc, s = _service(tmp_path, monkeypatch)
+    s._save_settings({"mode": svc.MODE_KERNEL, "url": "https://hub.example", "joined": True})
+    group = {"hub": {"id": "dev_hub", "name": "server"}, "devices": [{"id": "d_1", "name": "laptop"}], "events": []}
+    response = MagicMock()
+    response.json.return_value = {"status": "success", "group": group}
+    monkeypatch.setattr("requests.get", lambda *a, **k: response)
+    s._refresh_group()
+    assert s.status()["group"] == group
+
+    again = svc.AssetService(s.root, tmp_path / "assets")
+    assert again.status()["group"] == group
+    again.leave()
+    assert svc.AssetService(s.root, tmp_path / "assets").state["group"] is None

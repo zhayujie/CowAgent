@@ -84,8 +84,11 @@ class AssetService:
         self._held_lock = threading.Lock()
         self._retrying = False
         # ``group``: the devices syncing with the one this device joined, as
-        # that device last described them.
-        self.state = {"syncing": False, "last_sync_at": 0, "error": "", "reason": "", "group": None}
+        # that device last described them. Kept in the settings, so a restart
+        # shows them before its first round reaches that device.
+        group = self.settings().get("group")
+        self.state = {"syncing": False, "last_sync_at": 0, "error": "", "reason": "",
+                      "group": group if isinstance(group, dict) else None}
 
     # ------------------------------------------------------------ settings
 
@@ -303,6 +306,10 @@ class AssetService:
             return
         if body.get("status") == "success" and isinstance(body.get("group"), dict):
             self.state["group"] = body["group"]
+            data = self.settings()
+            if data.get("mode") == MODE_KERNEL and data.get("group") != body["group"]:
+                data["group"] = body["group"]
+                self._save_settings(data)
 
     def note_transfer(self, device: dict, direction: str, before: Optional[bytes] = None) -> None:
         """A device syncing here sent changes ("up") or took them ("down")."""
