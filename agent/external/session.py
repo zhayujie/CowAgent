@@ -437,7 +437,11 @@ class ExternalSession:
                 self.close()
                 raise
             model = _session_model(created)
+            info = self.agent_info
+            program = " ".join(filter(None, [info.get("title") or info.get("name"), info.get("version")]))
             logger.info(f"[ExternalAgent] {self.spec.id} {'resumed' if self.resumed else 'started'} "
+                        f"on {self.spec.preset or os.path.basename(self.spec.command[0])}"
+                        f"{f' [{program}]' if program else ''} "
                         f"(mode={self.mode}, model={model or 'unknown'}, "
                         f"tools={'shared' if self._grant else 'none'}, cwd={self.cwd})")
 
