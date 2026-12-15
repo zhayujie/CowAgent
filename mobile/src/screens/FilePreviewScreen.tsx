@@ -16,9 +16,10 @@ import {ToastHost} from '../components/Toast';
 import {Chip, IconButton} from '../components/ui';
 import {type ChatFile, fileHttpError, fileKeyOf, viewUrlOf} from '../files/chatFile';
 import {useDownloadStore} from '../files/downloadStore';
-import {downloadFile, MEDIA_KINDS, openAsWebPage, openWithSystem} from '../files/openFile';
+import {downloadFile, MEDIA_KINDS, openAsWebPage, openInBrowser, openWithSystem} from '../files/openFile';
 import {tr, trf} from '../i18n';
 import {EDGE_ONLY, useFullBackSwipe} from '../navigation/gestures';
+import {NO_WEB_VIEW} from '../navigation/openWeb';
 import type {RootStackParamList} from '../navigation/types';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -51,6 +52,8 @@ export function FilePreviewScreen({route, navigation}: Props) {
   const unsupported = !isPage && !media && !TEXT_KINDS.has(file.kind);
   // Pages and media load themselves in a view; only text is fetched here.
   const live = isPage || !!media;
+  // Where that view can't render they go to the browser instead.
+  const outside = live && NO_WEB_VIEW;
   const [attempt, setAttempt] = useState(0);
   const [text, setText] = useState<string | null>(null);
   const [pageReady, setPageReady] = useState(false);
@@ -80,6 +83,8 @@ export function FilePreviewScreen({route, navigation}: Props) {
     if (live) {
       if (!viewUrlOf(file)) {
         setError(isPage ? tr('file_page_no_preview') : tr('file_no_url'));
+      } else if (outside && isPage) {
+        openInBrowser(file);
       }
       return;
     }
@@ -105,7 +110,7 @@ export function FilePreviewScreen({route, navigation}: Props) {
     return () => {
       alive = false;
     };
-  }, [file, isPage, live, unsupported, attempt]);
+  }, [file, isPage, live, outside, unsupported, attempt]);
 
   const retry = useCallback(() => {
     setError(null);
@@ -138,7 +143,7 @@ export function FilePreviewScreen({route, navigation}: Props) {
     [navigation, retry],
   );
 
-  const loading = !error && !unsupported && (live ? !pageReady : text === null);
+  const loading = !error && !unsupported && !outside && (live ? !pageReady : text === null);
   const tooLong = text !== null && text.length > MAX_PREVIEW_CHARS;
   const shown = tooLong ? text.slice(0, MAX_PREVIEW_CHARS) : text;
   const meta = fileMeta(file);
@@ -164,6 +169,17 @@ export function FilePreviewScreen({route, navigation}: Props) {
         <View style={styles.failedActions}>
           <Chip label={tr('common_retry')} active onPress={retry} />
           <Chip label={tr('file_open_in_browser')} onPress={() => openAsWebPage(file)} />
+        </View>
+      </View>
+    );
+  } else if (outside) {
+    body = (
+      <View style={styles.failed}>
+        <Text style={styles.failedTitle}>{tr('file_browser_only_title')}</Text>
+        <Text style={styles.failedHint}>{[file.name, meta].filter(Boolean).join('\n')}</Text>
+        <View style={styles.failedActions}>
+          <Chip label={tr('media_open_in_browser')} active onPress={() => openInBrowser(file)} />
+          <Chip label={downloadLabel} onPress={() => downloadFile(file)} />
         </View>
       </View>
     );
