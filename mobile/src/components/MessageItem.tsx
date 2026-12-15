@@ -47,6 +47,7 @@ import {type ChatFile, sameFile} from '../files/chatFile';
 import {openFileRef, useImageViewer} from '../files/openFile';
 import {markdownText} from '../utils/markdownText';
 import {scheduleLinkOf, scheduleLinksOf} from '../utils/scheduleLink';
+import {taskLinkOf, taskLinksOf} from '../utils/taskLink';
 import {AgentAvatar} from './AgentAvatar';
 import {KindTile} from './ArtifactStrip';
 import {Dots} from './Dots';
@@ -56,6 +57,7 @@ import {RowToggleContext, useAnchoredRow, useRowToggle} from './listAnchor';
 import {Markdown} from './Markdown';
 import {PhoneTrust} from './PhoneTrust';
 import {ScheduleCard} from './ScheduleCard';
+import {TaskLinkCard} from './TaskLinkCard';
 import {copyMessage, openMessageMenu, useMessageMenu, type MessageMenuItems} from './MessageMenu';
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
 const ROW_PADDING = 14;
@@ -354,6 +356,7 @@ function AssistantTurn({
   const hiddenCalls = steps.slice(0, -FOLD_KEEP).filter(s => s.kind === 'tool').length;
   const files = message.files ?? [];
   const schedules = scheduleLinksOf(message.steps, message.scheduleTaskId);
+  const tasks = taskLinksOf(message.steps);
   // Folding hides how the reply got there, never what it delivered.
   const foldedFiles = folded
     ? steps
@@ -458,6 +461,18 @@ function AssistantTurn({
               <View style={[styles.files, (!!message.content || !!files.length) && styles.filesAfterText]}>
                 {schedules.map(s => (
                   <ScheduleCard key={s.id} taskId={s.id} name={s.name} sent={s.sent} />
+                ))}
+              </View>
+            )}
+
+            {tasks.length > 0 && (
+              <View
+                style={[
+                  styles.files,
+                  (!!message.content || !!files.length || !!schedules.length) && styles.filesAfterText,
+                ]}>
+                {tasks.map(task => (
+                  <TaskLinkCard key={task.id} taskId={task.id} name={task.name} />
                 ))}
               </View>
             )}
@@ -804,8 +819,9 @@ function ToolDetail({step}: {step: ToolStep}) {
   const styles = useStyles();
   const failed = step.status === 'error';
   const output = step.result ?? step.progress;
-  // A scheduled task shows as a card under the reply instead.
-  const display = scheduleLinkOf(step.name, step.display) ? undefined : step.display;
+  // A scheduled or background task shows as a card under the reply instead.
+  const display =
+    scheduleLinkOf(step.name, step.display) || taskLinkOf(step.name, step.display) ? undefined : step.display;
   // A settled tool with nothing to show drops the section, as the web console does.
   const showOutput = !!display || !!output || step.status === 'running';
   return (

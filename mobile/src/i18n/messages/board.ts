@@ -4,6 +4,7 @@ const zh = {
   board_tab: '看板',
   board_tab_scheduled: '定时',
   board_new: '新建后台任务',
+  board_task_card_name: '后台任务',
   board_view_list: '列表',
   board_view_week: '周视图',
 
@@ -186,6 +187,7 @@ const en: Record<keyof typeof zh, string> = {
   board_tab: 'Board',
   board_tab_scheduled: 'Scheduled',
   board_new: 'New background task',
+  board_task_card_name: 'Background task',
   board_view_list: 'List',
   board_view_week: 'Week',
 

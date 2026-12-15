@@ -2,6 +2,7 @@ import {fileFromEvent, fileFromSendResult, mergeFile, sameFile} from '../files/c
 import type {StreamEvent} from '../protocol/events';
 import type {ChatMessage, Step, ToolStep} from '../store/chatStore';
 import {scheduleLinkOf} from './scheduleLink';
+import {taskLinkOf} from './taskLink';
 
 /** One reply followed live outside a chat session, read the way the chat store reads its turns. */
 export interface LiveReply {
@@ -99,7 +100,11 @@ export function applyLiveEvent(prev: LiveReply, event: StreamEvent, now = Date.n
           result: event.result || undefined,
           display: event.display || undefined,
           progress: undefined,
-          keepOpen: !!event.display && s.name !== 'agent_delegate' && !scheduleLinkOf(s.name, event.display),
+          keepOpen:
+            !!event.display &&
+            s.name !== 'agent_delegate' &&
+            !scheduleLinkOf(s.name, event.display) &&
+            !taskLinkOf(s.name, event.display),
           file: s.name === 'send' && event.status === 'success' ? fileFromSendResult(event.result) ?? undefined : undefined,
         })),
       );

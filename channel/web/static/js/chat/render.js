@@ -318,8 +318,10 @@ function renderStepsHtml(steps, keepContent, carded) {
                 : (step.name || '');
             // Same rule as the live stream: a tool that wrote its outcome for
             // a person shows that, not the form the model was handed. A
-            // scheduler link becomes the task's card instead.
-            const display = step.name === 'scheduler' && scheduleCardLink(step.display) ? null : step.display;
+            // scheduler or started-task link becomes a card instead.
+            const asCard = (step.name === 'scheduler' && scheduleCardLink(step.display))
+                || (step.name === 'task' && !step.is_error && taskCardHtml(step.display));
+            const display = asCard ? null : step.display;
             const body = lazyStepBodyAttr(() => {
                 const outputHtml = display
                     ? `<div class="tool-display-output has-content">${renderMarkdown(String(display))}</div>`

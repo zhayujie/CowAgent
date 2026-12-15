@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import Markdown from './Markdown'
 import { handoffTarget } from '../lib/handoff'
 import { scheduleLinkOf } from '../lib/scheduleLink'
+import { taskLinkOf } from '../lib/taskLink'
 import { permLabel } from '../lib/permission'
 import { useSessionSettingsStore } from '../store/sessionSettingsStore'
 
@@ -150,8 +151,8 @@ const ToolStep: React.FC<{ step: MessageStep }> = ({ step }) => {
   // A hand-off's answer is the teammate's own bubble, so this row stays shut:
   // what it holds that the bubble does not is the task that was handed over.
   const handoff = isError ? null : handoffTarget(step)
-  // A scheduled task shows as a card under the reply instead.
-  const display = scheduleLinkOf(step) ? '' : step.display
+  // A scheduled or background task shows as a card under the reply instead.
+  const display = scheduleLinkOf(step) || taskLinkOf(step) ? '' : step.display
   // A tool that wrote something for a person to read opens itself, and a sub
   // agent's first step is the first sign of life from a call that runs for
   // minutes. Everything else stays shut: its output is a trace. Opening is

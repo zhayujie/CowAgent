@@ -19,6 +19,7 @@ import type {
 } from '../protocol/events';
 import {subscribeChat} from '../realtime/chatStream';
 import {scheduleLinkOf} from '../utils/scheduleLink';
+import {taskLinkOf} from '../utils/taskLink';
 import {agentParam, useAgentStore} from './agentStore';
 import {resetOnSignOut} from './reset';
 import {onServerEnvelope} from './serverStore';
@@ -698,8 +699,12 @@ export const useChatStore = create<ChatState>((set, get) => {
           display: event.display || undefined,
           progress: undefined,
           // The reader just waited for an outcome written for them; a hand-off's is the bubble
-          // below, a scheduled task's the card under the reply.
-          keepOpen: !!event.display && s.name !== DELEGATE_TOOL && !scheduleLinkOf(s.name, event.display),
+          // below, a scheduled or background task's the card under the reply.
+          keepOpen:
+            !!event.display &&
+            s.name !== DELEGATE_TOOL &&
+            !scheduleLinkOf(s.name, event.display) &&
+            !taskLinkOf(s.name, event.display),
           file:
             s.name === SEND_TOOL && event.status === 'success'
               ? fileFromSendResult(event.result) ?? undefined

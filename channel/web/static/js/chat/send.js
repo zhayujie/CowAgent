@@ -710,9 +710,11 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     const outputLabel = toolEl.querySelector('.tool-output-label');
                     const outputEl = toolEl.querySelector('.tool-live-output');
                     const displayEl = toolEl.querySelector('.tool-display-output');
-                    // A scheduler link becomes the task's card under the reply.
+                    // A scheduler or started-task link becomes a card under the reply.
                     const scheduleLink = !isError && item.tool === 'scheduler' ? scheduleCardLink(item.display) : null;
-                    const display = scheduleLink ? '' : item.display;
+                    const taskCard = !isError && item.tool === 'task' && typeof taskCardHtml === 'function'
+                        && !!taskCardHtml(item.display);
+                    const display = scheduleLink || taskCard ? '' : item.display;
                     if (outputLabel) outputLabel.textContent = isError ? 'Error' : 'Output';
                     if (displayEl && display) {
                         displayEl.innerHTML = renderMarkdown(String(display));
@@ -736,7 +738,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                         if (outputSection) outputSection.remove();
                     }
                     if (isError) toolEl.classList.add('tool-failed');
-                    if (!isError && item.tool === 'task' && item.display && typeof appendTaskCard === 'function') {
+                    if (taskCard) {
                         appendTaskCard(mediaEl, item.display);
                     }
                     if (scheduleLink) appendScheduleCard(mediaEl, scheduleLink);
