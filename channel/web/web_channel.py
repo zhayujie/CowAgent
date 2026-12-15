@@ -69,6 +69,7 @@ from channel.web.api.pages import (  # noqa: F401
     AssetsHandler, ChatHandler, HealthHandler, InstanceWorkerHandler, RootHandler,
 )
 from channel.web.api.phone import PHONE_URLS, PhoneAnswerHandler, PhonePollHandler  # noqa: F401
+from channel.web.api.computer import COMPUTER_URLS, ComputerActivityHandler, ComputerStopHandler  # noqa: F401
 from channel.web.api.scheduler import (  # noqa: F401
     SchedulerCalendarHandler, SchedulerCreateHandler, SchedulerDeleteHandler, SchedulerHandler,
     SchedulerInstancesHandler, SchedulerRecipientsHandler,
@@ -186,6 +187,7 @@ URLS = (
     '/api/feishu/register', 'FeishuRegisterHandler',
     '/api/tools', 'ToolsHandler',
     *PHONE_URLS,
+    *COMPUTER_URLS,
     '/api/mcp/servers', 'McpServersHandler',
     '/api/mcp/servers/test', 'McpServerTestHandler',
     '/api/skills', 'SkillsHandler',
