@@ -23,6 +23,9 @@ export function playSpeech(key: string, url: string): void {
   el.onended = () => settle(el)
   el.onpause = () => settle(el)
   el.onerror = () => settle(el)
+  el.ontimeupdate = () => {
+    if (audio === el) listeners.forEach((l) => l())
+  }
   listeners.forEach((l) => l())
   el.play().catch(() => settle(el))
 }
@@ -43,6 +46,11 @@ function subscribe(listener: () => void) {
 
 export function useSpeechPlaying(key: string): boolean {
   return useSyncExternalStore(subscribe, () => playingKey === key)
+}
+
+/** Seconds played of `key`'s audio, 0 when it isn't the one playing. */
+export function useSpeechTime(key: string): number {
+  return useSyncExternalStore(subscribe, () => (audio && playingKey === key ? audio.currentTime : 0))
 }
 
 /** The audio URL stored on a reply (`extras.audio.url`). */

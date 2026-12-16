@@ -26,6 +26,7 @@ import TaskLinkCard from './TaskLinkCard'
 import { taskLinksOf } from '../lib/taskLink'
 import { useLightboxStore } from './Lightbox'
 import AgentAvatar from './AgentAvatar'
+import VoicePill from './VoicePill'
 import Tooltip from './Tooltip'
 import { useAgentStore } from '../store/agentStore'
 import { useSessionSettingsStore, selectSharedConversation } from '../store/sessionSettingsStore'
@@ -148,6 +149,12 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const speechLoading = speechBusy || !!message.speechPending
 
+  // A read-aloud adds the voice pill, making the bubble taller.
+  useEffect(() => {
+    if (speechUrl) onMediaLoad?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [speechUrl])
+
   const speak = async () => {
     if (playing) {
       stopSpeech()
@@ -232,17 +239,14 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
         <div className="max-w-[75%] rounded-2xl rounded-br-md px-4 py-2.5 bg-bubble-user text-bubble-user-text">
-          {message.voiceUrl && (
-            <button
-              type="button"
-              onClick={() => (playing ? stopSpeech() : playSpeech(message.id, message.voiceUrl!))}
-              className="flex items-center gap-1.5 mb-1 text-xs opacity-80 hover:opacity-100 cursor-pointer transition-opacity"
-            >
-              {playing ? <Square size={12} /> : <Volume2 size={14} />}
-              {t(playing ? 'msg_voice_stop' : 'msg_voice_play')}
-            </button>
-          )}
-          <div className="text-sm whitespace-pre-wrap break-words">
+          {message.voiceUrl && <VoicePill speechKey={message.id} url={message.voiceUrl} onAccent />}
+          <div
+            className={
+              message.voiceUrl
+                ? 'mt-1.5 text-xs opacity-80 whitespace-pre-wrap break-words'
+                : 'text-sm whitespace-pre-wrap break-words'
+            }
+          >
             <MentionText text={message.display || message.content} onAccent />
           </div>
         </div>
@@ -415,6 +419,12 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
                   </button>
                 )
               })}
+            </div>
+          )}
+
+          {canSpeak && (storedSpeechUrl || speechUrl) && (
+            <div className="mt-2">
+              <VoicePill speechKey={message.id} url={storedSpeechUrl || speechUrl} />
             </div>
           )}
 
