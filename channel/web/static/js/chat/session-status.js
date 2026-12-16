@@ -117,6 +117,9 @@ window.addEventListener('beforeunload', () => { saveComposerDraft(); _persistDra
 // user wasn't looking at it. Persisted so an unseen result survives a reload.
 const _UNREAD_KEY = 'cow_unread_sessions';
 const _unread = new Set(_loadJSON(_UNREAD_KEY, []));
+// When each conversation was last looked at (ms), so a result that ended
+// before then does not bring the dot back.
+const _readAt = new Map();
 
 function _persistUnread() {
     try { localStorage.setItem(_UNREAD_KEY, JSON.stringify([..._unread])); } catch (_) {}
@@ -131,10 +134,12 @@ function _isViewingSession(sid, agentId) {
         && document.hasFocus();
 }
 
-function markSessionUnread(sid, agentId) {
+/** ``endedAt`` (epoch seconds) is when the result came in, if known. */
+function markSessionUnread(sid, agentId, endedAt) {
     if (!sid || _isViewingSession(sid, agentId)) return;
     const key = runtimeSessionKey(sid, agentId || activeAgentId);
     if (_unread.has(key)) return;
+    if (endedAt && (_readAt.get(key) || 0) >= endedAt * 1000) return;
     _unread.add(key);
     _persistUnread();
     refreshSessionStatus();
@@ -142,6 +147,7 @@ function markSessionUnread(sid, agentId) {
 
 function clearSessionUnread(sid, agentId) {
     const key = runtimeSessionKey(sid, agentId || activeAgentId);
+    _readAt.set(key, Date.now());
     if (!_unread.delete(key)) return;
     _persistUnread();
     refreshSessionStatus();

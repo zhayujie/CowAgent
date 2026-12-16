@@ -19,6 +19,8 @@ let schedulerNotifyStarted = false;
 // what it sees twice). One stuck for hours is let go.
 const schedulerPendingRuns = new Map();
 const SCHEDULER_PENDING_MAX_AGE = 2 * 3600;
+// Finished runs this tab has already marked unread.
+const schedulerHandledRuns = new Set();
 
 function startSchedulerNotifyPolling() {
     if (schedulerNotifyStarted) return;  // one loop process-wide
@@ -133,8 +135,13 @@ function maybeNotifyScheduledRun(run) {
     }
     // Skip failed runs — nothing was delivered to the session to jump to.
     if (run.status && run.status !== 'done') return;
+    // A finished run keeps coming back in the poll until a newer one starts.
+    if (run.run_id) {
+        if (schedulerHandledRuns.has(run.run_id)) return;
+        schedulerHandledRuns.add(run.run_id);
+    }
     rememberTaskRun(run);
-    markSessionUnread(sid, run.agent_id || '');
+    markSessionUnread(sid, run.agent_id || '', run.ended_at);
 
     // Manual "run now": route the notification back to the tab the user clicked
     // in. Only the originating tab has _manualRunOrigin[task_id] set, so other
