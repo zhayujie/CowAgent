@@ -43,8 +43,9 @@ interface ChatState {
   getSession: (sid: string) => SessionRuntime
   ensureSession: (sid: string) => void
 
-  /** `display` is shown for the turn instead of `text`, which the agent still gets. */
-  send: (sid: string, text: string, attachments: Attachment[], display?: string) => Promise<void>
+  /** `display` is shown for the turn instead of `text`, which the agent still gets.
+   *  `voiceUrl` sends `text` as the transcript of that recording. */
+  send: (sid: string, text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => Promise<void>
   cancel: (sid: string) => Promise<void>
   regenerate: (sid: string, botMessageId: string) => Promise<void>
   editUserMessage: (sid: string, messageId: string) => { text: string; attachments: Attachment[] } | null
@@ -878,12 +879,13 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!get().sessions[sid]) patchSession(sid, { ...EMPTY })
     },
 
-    send: async (sid, text, attachments, display) => {
+    send: async (sid, text, attachments, display, voiceUrl) => {
       const userMsg: ChatMessage = {
         id: uid('user'),
         role: 'user',
         content: text,
         display: display || undefined,
+        voiceUrl: voiceUrl || undefined,
         timestamp: Date.now() / 1000,
         attachments: attachments.length ? attachments : undefined,
       }
@@ -916,6 +918,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           agentId: owner || undefined,
           speakerAgentId: addressed && addressed !== owner ? addressed : undefined,
           display: display || undefined,
+          isVoice: !!voiceUrl,
         })
         // The server is the authority on who took the turn; repaint the live
         // bubble if it resolved the mention differently than we guessed.
@@ -997,7 +1000,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // drop the user+bot messages locally from idx-? : remove from the user msg onward
       const userIdx = s.messages.indexOf(userMsg)
       patchMessages(sid, (msgs) => msgs.slice(0, userIdx))
-      await get().send(sid, userMsg.content, userMsg.attachments || [], userMsg.display)
+      await get().send(sid, userMsg.content, userMsg.attachments || [], userMsg.display, userMsg.voiceUrl)
     },
 
     editUserMessage: (sid, messageId) => {

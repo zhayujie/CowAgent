@@ -51,7 +51,8 @@ interface SlashCommand {
 }
 
 interface ChatInputProps {
-  onSend: (message: string, attachments: Attachment[]) => void
+  /** `voiceUrl`: `message` is the transcript of that mic recording. */
+  onSend: (message: string, attachments: Attachment[], voiceUrl?: string) => void
   onNewChat: () => void
   onStop: () => void
   onClearContext: () => void
@@ -121,8 +122,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Voice input: record via MediaRecorder, transcribe via the configured ASR
-  // provider (same flow as the web console's mic button).
+  // provider and send it as a voice message (same flow as the web console's
+  // mic button).
   const [micState, setMicState] = useState<'idle' | 'recording' | 'busy'>('idle')
+  const voiceSendableRef = useRef(false)
+  voiceSendableRef.current = !isStreaming && !compacting
   const [micError, setMicError] = useState('')
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -151,11 +155,15 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
 
   const uploadRecording = async (blob: Blob) => {
     setMicState('busy')
+    const recordedSid = draftSidRef.current
     try {
       const res = await apiClient.voiceAsr(blob)
-      if (res.status === 'success' && res.text) {
-        const recognized = res.text
-        // Fill the recognized text into the input for the user to review and send.
+      const recognized = res.status === 'success' ? (res.text || '').trim() : ''
+      if (recognized && res.audio_url && voiceSendableRef.current && draftSidRef.current === recordedSid) {
+        onSend(recognized, [], res.audio_url)
+      } else if (recognized) {
+        // A running reply, a compaction or a switched conversation can't take
+        // it now: leave the transcript in the input to send when ready.
         setText((prev) => (prev ? (prev.endsWith(' ') ? prev : prev + ' ') + recognized : recognized))
         requestAnimationFrame(() => {
           const el = textareaRef.current

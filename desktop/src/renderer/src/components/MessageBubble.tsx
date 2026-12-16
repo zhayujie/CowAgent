@@ -232,6 +232,16 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>
         )}
         <div className="max-w-[75%] rounded-2xl rounded-br-md px-4 py-2.5 bg-bubble-user text-bubble-user-text">
+          {message.voiceUrl && (
+            <button
+              type="button"
+              onClick={() => (playing ? stopSpeech() : playSpeech(message.id, message.voiceUrl!))}
+              className="flex items-center gap-1.5 mb-1 text-xs opacity-80 hover:opacity-100 cursor-pointer transition-opacity"
+            >
+              {playing ? <Square size={12} /> : <Volume2 size={14} />}
+              {t(playing ? 'msg_voice_stop' : 'msg_voice_play')}
+            </button>
+          )}
           <div className="text-sm whitespace-pre-wrap break-words">
             <MentionText text={message.display || message.content} onAccent />
           </div>

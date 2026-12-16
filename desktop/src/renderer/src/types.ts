@@ -210,6 +210,8 @@ export interface ChatMessage {
   content: string
   /** Shown in place of `content` on a user turn; the agent still gets `content`. */
   display?: string
+  /** A user turn spoken into the mic: its recording, with `content` as the transcript. */
+  voiceUrl?: string
   /** Unix seconds. Backend history uses `created_at`; we normalize to `timestamp`. */
   timestamp: number
   attachments?: Attachment[]

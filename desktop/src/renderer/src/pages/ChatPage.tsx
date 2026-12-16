@@ -323,7 +323,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
   }, [messages, activeId, isStreaming, cancelQueuedScroll, scrollToBottom, updateScrollButton])
 
   const handleSend = useCallback(
-    async (text: string, attachments: Attachment[], display?: string) => {
+    async (text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => {
       const sid = activeId
       const isFirst = (useChatStore.getState().sessions[sid]?.messages.length ?? 0) === 0
       titlePendingRef.current = isFirst
@@ -333,7 +333,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       followBottomRef.current = true
       cancelQueuedScroll()
       useTimelineStore.getState().setJumping(false)
-      await send(sid, text, attachments, display)
+      await send(sid, text, attachments, display, voiceUrl)
       // After the first message, refresh the list and ask backend to title it.
       if (isFirst) {
         try {
@@ -618,7 +618,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       </div>
 
       <ChatInput
-        onSend={handleSend}
+        onSend={(text, attachments, voiceUrl) => void handleSend(text, attachments, undefined, voiceUrl)}
         onNewChat={handleNewChat}
         onStop={handleStop}
         onClearContext={handleClearContext}
