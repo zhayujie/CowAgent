@@ -832,10 +832,20 @@ def _tray_window(ref: AppRef) -> Optional[int]:
     return best
 
 
-def in_tray(ref: AppRef) -> bool:
-    """Whether ``ref`` runs with its window put away in the tray. Only the app brings such a window
-    back: shown from outside, it stays blank to clicks; started again, the app may open a second copy."""
-    return running_app(ref) is None and _tray_window(ref) is not None
+def in_tray(ref: AppRef) -> Optional[int]:
+    """The process of ``ref`` running with its window put away in the tray, or None. Only the app
+    brings such a window back: shown from outside, it stays blank to clicks; started from its bare
+    executable, the app may open a second copy."""
+    if running_app(ref) is not None:
+        return None
+    hwnd = _tray_window(ref)
+    return _window_pid(hwnd) if hwnd else None
+
+
+def starts_from_shortcut(ref: AppRef) -> bool:
+    """Whether ``ref`` is started from its Start menu shortcut, which asks a copy already running
+    to bring its window back."""
+    return ref.target.lower().endswith(".lnk")
 
 
 def launch(ref: AppRef) -> bool:

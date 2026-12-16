@@ -199,7 +199,8 @@ class Computer(BaseTool):
         # What was read from the app before no longer applies, its window frame included.
         _state.drop_snapshot()
         self._announce(label, "open", label)
-        if system.in_tray(app):
+        tray = system.in_tray(app)
+        if tray and not system.starts_from_shortcut(app):
             raise _Refusal("in_tray")
         before = system.front_app()
         if not system.launch(app):
@@ -219,6 +220,9 @@ class Computer(BaseTool):
             time.sleep(0.2)
         if pid is None:
             pid = system.running_app(app)
+        # A second copy is not the one the user works in; only its tray icon brings that one back.
+        if tray and pid != tray:
+            raise _Refusal("in_tray")
         if pid is None:
             raise _Refusal("not_opened")
         _state.set_app(system, pid, label)

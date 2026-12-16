@@ -418,9 +418,9 @@ def _mdquote(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"').replace("*", "")
 
 
-def in_tray(bundle_path: str) -> bool:
+def in_tray(bundle_path: str) -> Optional[int]:
     """Opening a running app asks it to bring its window back, so no app is left out of reach."""
-    return False
+    return None
 
 
 def launch(bundle_path: str) -> bool:

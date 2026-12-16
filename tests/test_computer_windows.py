@@ -118,13 +118,20 @@ def test_the_first_open_waits_for_the_apps_and_later_ones_do_not(monkeypatch):
 def test_an_app_is_in_the_tray_only_while_it_has_no_window_up(monkeypatch):
     chatter = AppRef("Chatter.exe", exe="Chatter.exe", name="畅聊")
     monkeypatch.setattr(windows, "_tray_window", lambda ref: 2949690)
+    monkeypatch.setattr(windows, "_window_pid", lambda hwnd: 5100 if hwnd == 2949690 else 0)
     monkeypatch.setattr(windows, "running_app", lambda ref: None)
-    assert windows.in_tray(chatter)
+    assert windows.in_tray(chatter) == 5100
     monkeypatch.setattr(windows, "running_app", lambda ref: 5100)
-    assert not windows.in_tray(chatter)
+    assert windows.in_tray(chatter) is None
     monkeypatch.setattr(windows, "running_app", lambda ref: None)
     monkeypatch.setattr(windows, "_tray_window", lambda ref: None)
-    assert not windows.in_tray(chatter)
+    assert windows.in_tray(chatter) is None
+
+
+def test_an_app_started_from_its_shortcut_can_be_asked_back_from_the_tray():
+    assert windows.starts_from_shortcut(AppRef(r"C:\ProgramData\Start Menu\Programs\畅聊.LNK"))
+    assert not windows.starts_from_shortcut(AppRef("shell:AppsFolder\\D:\\Chatter\\Chatter.exe"))
+    assert not windows.starts_from_shortcut(AppRef(r"D:\Chatter\Chatter.exe"))
 
 
 def test_only_a_hidden_window_titled_with_the_apps_name_is_taken_for_its_main_window(monkeypatch):

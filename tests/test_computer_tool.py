@@ -105,10 +105,15 @@ class _Mac:
     def find_app(self, name):
         return ("ref", "Calculator") if name.lower() == "calculator" else None
 
-    tray = False
+    # The process kept in the tray, and whether the app starts from its shortcut.
+    tray = None
+    shortcut = False
 
     def in_tray(self, ref):
         return self.tray
+
+    def starts_from_shortcut(self, ref):
+        return self.shortcut
 
     def launch(self, ref):
         self.calls.append(("launch", ref))
@@ -258,10 +263,24 @@ def test_open_takes_the_app_in_front_when_its_process_cannot_tell(mac):
 
 
 def test_open_leaves_an_app_in_the_tray_for_the_user_to_bring_up(mac):
-    mac.tray = True
+    mac.tray = 77
     refused = _tool().execute({"action": "open", "app": "Calculator"})
     assert refused.status == "error" and "tray icon" in refused.result
     assert ("launch", "ref") not in mac.calls
+
+
+def test_open_brings_an_app_back_from_the_tray_through_its_shortcut(mac):
+    mac.tray, mac.shortcut = 77, True
+    assert _tool().execute({"action": "open", "app": "Calculator"}).status == "success"
+    assert computer_tool._state.app.pid == 77
+
+
+def test_open_does_not_take_a_second_copy_the_shortcut_started(mac):
+    mac.tray, mac.shortcut = 55, True
+    refused = _tool().execute({"action": "open", "app": "Calculator"})
+    assert refused.status == "error" and "tray icon" in refused.result
+    assert ("launch", "ref") in mac.calls
+    assert computer_tool._state.app is None
 
 
 def test_screen_lists_the_front_apps_elements_by_number(mac):
