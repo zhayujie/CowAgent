@@ -30,9 +30,11 @@ SHOT_MAX = 1400
 
 _ERRORS = {
     "no_access": "CowAgent is not allowed to operate apps yet. macOS has asked the user; tell them to turn on "
-                 "CowAgent in System Settings > Privacy & Security > Accessibility, then try again.",
+                 "CowAgent in System Settings > Privacy & Security > Accessibility, then try again; if it is "
+                 "already on, quit and reopen CowAgent.",
     "no_capture": "CowAgent is not allowed to capture the screen. Tell the user to turn on CowAgent in System "
-                  "Settings > Privacy & Security > Screen Recording and reopen CowAgent; until then, work from "
+                  "Settings > Privacy & Security > Screen & System Audio Recording (Screen Recording on older "
+                  "macOS) and reopen CowAgent; until then, work from "
                   "the element list.",
     "no_target": "No app is open to operate. Open one by name first.",
     "system_prompt": "That is a system permission or password prompt. Do not answer it: tell the user it is "
