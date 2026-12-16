@@ -7,6 +7,7 @@ import contextvars
 import copy
 import hashlib
 import json
+import os
 import re
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -266,6 +267,7 @@ _IMAGE_ATTACHED = (
 )
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
 _TOOL_IMAGE_ATTACHED = "The image from the tool result above is attached: "
+_TOOL_IMAGE_AGAIN = "This screenshot is attached again below; look at it yourself."
 
 
 def _holds_tool_result(msg: Dict[str, Any], tool_use_id: str) -> bool:
@@ -621,10 +623,12 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
-        # The latest image a tool result carried, as (tool_use_id, path), and its
-        # block once built: sent after that result only while this run lasts.
-        self._tool_image: Optional[tuple] = None
-        self._tool_image_block: Optional[Dict[str, Any]] = None
+        # Images tool results carried, as (tool_use_id, path), and their blocks once
+        # built: each is sent after its result, until the model replies.
+        self._tool_images: List[tuple] = []
+        self._tool_image_blocks: Dict[str, Dict[str, Any]] = {}
+        # Every image a tool produced in this run, which vision then shows again.
+        self._tool_image_paths: set = set()
         # Set when the run fails because the model could not be reached or was
         # overloaded rather than because of what was sent: the run stays in the
         # history so a follow-up can carry it on.
@@ -1333,8 +1337,9 @@ class AgentStreamExecutor:
         self.messages.append(self.run_user_message)
         self._run_images = None
         self._run_images_disabled = False
-        self._tool_image = None
-        self._tool_image_block = None
+        self._tool_images = []
+        self._tool_image_blocks = {}
+        self._tool_image_paths = set()
         try:
             from agent.security import outbound
             self._outbound_grants = outbound.take_refused(self.agent)
@@ -3001,7 +3006,7 @@ class AgentStreamExecutor:
             # Execute tool
             start_time = time.time()
             try:
-                result: ToolResult = tool.execute_tool(arguments)
+                result: ToolResult = self._screenshot_again(tool_name, arguments) or tool.execute_tool(arguments)
             finally:
                 tool.progress_callback = None
                 tool.cancel_event = None
@@ -3020,8 +3025,8 @@ class AgentStreamExecutor:
             success = result.status == "success"
             self._record_tool_result(tool_name, arguments, success, result_dict["result"])
             if success and getattr(result, "image", None):
-                self._tool_image = (tool_id, result.image)
-                self._tool_image_block = None
+                self._tool_images.append((tool_id, result.image))
+                self._tool_image_paths.add(os.path.normpath(result.image))
 
             # Auto-refresh skills after skill creation
             if tool_name == "bash" and result.status == "success":
@@ -3666,24 +3671,30 @@ class AgentStreamExecutor:
 
         # Only the request that answers the tool result carries its image (and its retries):
         # once the model has replied it has looked, and resending it every turn costs as much again.
-        tool_image = self._tool_image if self._tool_image and not self._replied_since(self._tool_image[0]) else None
-        tool_image_block = self._tool_image_content() if tool_image else None
+        self._tool_images = [image for image in self._tool_images if not self._replied_since(image[0])]
+        kept = {path for _, path in self._tool_images}
+        self._tool_image_blocks = {path: block for path, block in self._tool_image_blocks.items() if path in kept}
         prepared = []
         for msg in self.messages:
             content = msg.get("content")
+            held = [path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)]
             if msg is self.run_user_message and images and isinstance(content, list):
                 note = {"type": "text", "text": _IMAGE_ATTACHED + json.dumps(list(images), ensure_ascii=False)}
                 msg = {**msg, "content": content + [note, *images.values()]}
                 self._images_in_request = True
-            elif tool_image and _holds_tool_result(msg, tool_image[0]):
-                if tool_image_block is None:
+            elif held:
+                shown = []
+                for path in held:
+                    block = self._tool_image_content(path)
+                    if block is not None:
+                        shown += [{"type": "text", "text": _TOOL_IMAGE_ATTACHED + path}, block]
+                if len(shown) < 2 * len(held):
                     msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_NOT_ATTACHED}]}
-                else:
+                if shown:
                     # A message of its own: most providers take images only in user content,
                     # not in a tool's result.
                     prepared.append(msg)
-                    note = {"type": "text", "text": _TOOL_IMAGE_ATTACHED + tool_image[1]}
-                    msg = {"role": "user", "content": [note, tool_image_block]}
+                    msg = {"role": "user", "content": shown}
                     self._images_in_request = True
             elif msg.get("role") == "user" and _IMAGE_MARKER_RE.search(_user_text(content)):
                 # A model that answered earlier images directly would otherwise
@@ -3719,20 +3730,32 @@ class AgentStreamExecutor:
             logger.debug(f"[Agent] Native image input skipped: {e}")
             return None
 
-    def _tool_image_content(self) -> Optional[Dict[str, Any]]:
-        """The block for the latest tool image, when the main model can take it."""
+    def _tool_image_content(self, path: str) -> Optional[Dict[str, Any]]:
+        """The block for a tool image, when the main model can take it."""
         if self._run_images_disabled:
             return None
         vision = self._native_vision(any_vision_model=True)
         if vision is None:
             return None
-        if self._tool_image_block is None:
+        if path not in self._tool_image_blocks:
             try:
-                self._tool_image_block = vision._build_image_content(self._tool_image[1])
+                self._tool_image_blocks[path] = vision._build_image_content(path)
             except Exception as e:
-                logger.warning(f"[Agent] Cannot attach image {self._tool_image[1]}: {e}")
+                logger.warning(f"[Agent] Cannot attach image {path}: {e}")
                 return None
-        return self._tool_image_block
+        return self._tool_image_blocks[path]
+
+    def _screenshot_again(self, tool_name: str, arguments: Dict) -> Optional[ToolResult]:
+        """A screenshot a tool took in this run, asked about through vision: shown to the main
+        model again, which looked at it before, instead of described by a separate call."""
+        if tool_name != "vision" or self._run_images_disabled:
+            return None
+        path = str((arguments or {}).get("image") or "").strip()
+        if not path or os.path.normpath(path) not in self._tool_image_paths:
+            return None
+        if self._native_vision(any_vision_model=True) is None:
+            return None
+        return ToolResult.success(_TOOL_IMAGE_AGAIN, image=path)
 
     def _run_image_blocks(self) -> Dict[str, Dict[str, Any]]:
         """Image blocks for the query's attached images, when the main model

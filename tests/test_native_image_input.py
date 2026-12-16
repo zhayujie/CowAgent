@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from agent.protocol.agent_stream import (_IMAGE_ATTACHED, _IMAGE_NOT_ATTACHED, _TOOL_IMAGE_ATTACHED,
-                                         AgentStreamExecutor)
+from agent.protocol.agent_stream import (_IMAGE_ATTACHED, _IMAGE_NOT_ATTACHED, _TOOL_IMAGE_AGAIN,
+                                         _TOOL_IMAGE_ATTACHED, AgentStreamExecutor)
 from agent.tools.vision.vision import Vision
 from config import conf
 from models.claudeapi.claude_api_bot import ClaudeAPIBot
@@ -176,8 +176,7 @@ def _tool_turn(ex, tool_use_id, image=None):
     ex.messages.append({"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": tool_use_id, "content": "saved"}]})
     if image:
-        ex._tool_image = (tool_use_id, image)
-        ex._tool_image_block = None
+        ex._tool_images.append((tool_use_id, image))
 
 
 def test_a_tool_image_follows_its_result_for_this_run_only(workspace):
@@ -198,6 +197,65 @@ def test_a_tool_image_follows_its_result_for_this_run_only(workspace):
     later = ex._prepare_messages()
     assert _images(later) == [] and not any(_has_note(m, _TOOL_IMAGE_ATTACHED) for m in later)
     assert not any(_has_note(m) for m in later)
+
+
+def _screenshot_and_vision(ex, old_path, new_path):
+    """One batch: a fresh screenshot, and vision asked about an earlier one."""
+    ex.messages.append({"role": "assistant", "content": [
+        {"type": "tool_use", "id": "shot", "name": "computer", "input": {"action": "screenshot"}},
+        {"type": "tool_use", "id": "look", "name": "vision", "input": {"image": old_path, "question": "q"}}]})
+    shot = ex._execute_tool({"id": "shot", "name": "computer", "arguments": {"action": "screenshot"}},
+                            tool_override=_Screenshot(new_path))
+    look = ex._execute_tool({"id": "look", "name": "vision", "arguments": {"image": old_path, "question": "q"}})
+    ex.messages.append({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "shot", "content": shot["result"]},
+        {"type": "tool_result", "tool_use_id": "look", "content": look["result"]}]})
+    return look
+
+
+class _Screenshot:
+    name = "computer"
+
+    def __init__(self, path):
+        self.path = path
+
+    def execute_tool(self, arguments):
+        from agent.tools.base_tool import ToolResult
+        return ToolResult.success(f"Screenshot saved to: {self.path}", image=self.path)
+
+
+def test_vision_on_an_earlier_screenshot_shows_it_again_to_the_main_model(workspace):
+    (workspace / "tmp" / "new.png").write_bytes(PIXEL_PNG)
+    old, new = str(workspace / "tmp" / "photo.png"), str(workspace / "tmp" / "new.png")
+    model = _Model()
+    ex = _executor(workspace, model)
+    _start_run(ex, "operate the app")
+    ex._tool_image_paths.add(old)
+
+    with patch.object(Vision, "execute", side_effect=AssertionError("no separate vision call")):
+        look = _screenshot_and_vision(ex, old, new)
+
+    assert look["status"] == "success" and look["result"] == _TOOL_IMAGE_AGAIN
+    sent = ex._prepare_messages()
+    assert len(_images(sent)) == 2
+    assert [b["text"] for b in sent[-1]["content"] if b.get("type") == "text"] == [
+        _TOOL_IMAGE_ATTACHED + new, _TOOL_IMAGE_ATTACHED + old]
+
+
+def test_vision_on_an_image_no_tool_took_still_runs(workspace):
+    ex = _executor(workspace, _Model())
+    _start_run(ex, "describe it")
+    assert ex._screenshot_again("vision", {"image": str(workspace / "tmp" / "photo.png")}) is None
+
+
+def test_vision_still_describes_a_screenshot_once_images_were_rejected(workspace):
+    ex = _executor(workspace, _Model())
+    _start_run(ex, "operate the app")
+    path = str(workspace / "tmp" / "photo.png")
+    ex._tool_image_paths.add(path)
+    assert ex._screenshot_again("vision", {"image": path}) is not None
+    ex._run_images_disabled = True
+    assert ex._screenshot_again("vision", {"image": path}) is None
 
 
 def test_a_tool_image_goes_to_a_main_model_that_sees_even_with_another_vision_model(workspace, monkeypatch):
