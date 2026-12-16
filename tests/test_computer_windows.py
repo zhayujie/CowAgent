@@ -74,3 +74,32 @@ def test_a_process_belongs_to_an_app_by_its_executable_or_the_apps_own_folder():
     assert windows._same_app(notepad, notepad, system)
     assert not windows._same_app(r"C:\Windows\System32\cmd.exe", notepad, system)
     assert not windows._same_app("", notepad, system)
+
+
+
+def test_the_first_open_waits_for_the_apps_and_later_ones_do_not(monkeypatch):
+    import threading
+
+    notepad = [("Notepad", AppRef("notepad.exe", exe="notepad.exe"))]
+    paint = [("Paint", AppRef("mspaint.exe", exe="mspaint.exe"))]
+    reads, release = [notepad, paint], threading.Event()
+    calls = []
+
+    def read():
+        calls.append(1)
+        if len(calls) > 1:
+            release.wait(5)
+        return reads[len(calls) - 1]
+
+    monkeypatch.setattr(windows, "_APPS", {"at": 0.0, "list": [], "loading": None})
+    monkeypatch.setattr(windows, "_read_apps", read)
+
+    assert windows._installed_apps() == notepad and len(calls) == 1
+    assert windows._installed_apps() == notepad and len(calls) == 1
+
+    # Once stale, the list read before is answered while it is read again.
+    windows._APPS["at"] -= windows._APPS_KEEP_S + 1
+    assert windows._installed_apps() == notepad
+    release.set()
+    windows._APPS["loading"].join(5)
+    assert windows._installed_apps() == paint and len(calls) == 2

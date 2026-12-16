@@ -66,6 +66,7 @@ class _State:
         self.shot_frame = None
         self.shot_scale = 1.0
         self.prompted_at = 0.0
+        self.apps_warmed = False
 
     def set_app(self, system, pid: int, name: str):
         refusal = system.refusal_for(pid)
@@ -136,7 +137,16 @@ class Computer(BaseTool):
             return False
         if sys.platform == "win32" and importlib.util.find_spec("comtypes") is None:
             return False
-        return self._by_admin() is not False
+        if self._by_admin() is False:
+            return False
+        if sys.platform == "win32" and not _state.apps_warmed:
+            # The first open would otherwise wait seconds for the Start menu to be read.
+            _state.apps_warmed = True
+            try:
+                _system().warm_apps()
+            except Exception as e:
+                logger.debug(f"[Computer] Could not read the installed apps ahead: {e}")
+        return True
 
     def _by_admin(self) -> Optional[bool]:
         """Whether the current turn comes from an admin, or from a task one set up; None before any turn."""

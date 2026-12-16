@@ -18,6 +18,7 @@ import time
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from agent.tools.computer.elements import PRESSABLE, Element, Snapshot, clip, collect, describe  # noqa: F401
+from common.log import logger
 
 # ---------------------------------------------------------------------------
 # Control types to the roles the element list uses
@@ -212,6 +213,11 @@ if sys.platform == "win32":
     class _INPUT(Structure):
         _fields_ = [("type", DWORD), ("u", _INPUTUNION)]
 
+    class _GUITHREADINFO(Structure):
+        _fields_ = [("cbSize", DWORD), ("flags", DWORD), ("hwndActive", HWND), ("hwndFocus", HWND),
+                    ("hwndCapture", HWND), ("hwndMenuOwner", HWND), ("hwndMoveSize", HWND),
+                    ("hwndCaret", HWND), ("rcCaret", wintypes.RECT)]
+
     class _PROCESSENTRY32W(Structure):
         _fields_ = [("dwSize", DWORD), ("cntUsage", DWORD), ("th32ProcessID", DWORD),
                     ("th32DefaultHeapID", ULONG_PTR), ("th32ModuleID", DWORD), ("cntThreads", DWORD),
@@ -236,12 +242,18 @@ if sys.platform == "win32":
     user32.ShowWindow.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = LONG
+    user32.GetWindow.argtypes = [HWND, wintypes.UINT]
+    user32.GetWindow.restype = HWND
     user32.AttachThreadInput.argtypes = [DWORD, DWORD, BOOL]
     user32.SendInput.argtypes = [wintypes.UINT, POINTER(_INPUT), ctypes.c_int]
     user32.SendInput.restype = wintypes.UINT
     user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
     user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
     user32.MapVirtualKeyW.restype = wintypes.UINT
+    user32.GetGUIThreadInfo.argtypes = [DWORD, POINTER(_GUITHREADINFO)]
+    user32.SendMessageTimeoutW.argtypes = [HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                           wintypes.UINT, wintypes.UINT, POINTER(ULONG_PTR)]
+    user32.SendMessageTimeoutW.restype = wintypes.LPARAM
     kernel32.OpenProcess.argtypes = [DWORD, BOOL, DWORD]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -266,6 +278,7 @@ _QUERY_LIMITED = 0x1000
 _STILL_ACTIVE = 259
 _GWL_STYLE, _GWL_EXSTYLE = -16, -20
 _WS_EX_TOOLWINDOW, _WS_EX_APPWINDOW = 0x80, 0x40000
+_WS_CAPTION, _GW_OWNER = 0x00C00000, 4
 _DWMWA_EXTENDED_FRAME_BOUNDS, _DWMWA_CLOAKED = 9, 14
 _FRAME_HOST = "ApplicationFrameWindow"
 _CORE_WINDOW = "Windows.UI.Core.CoreWindow"
@@ -370,6 +383,15 @@ class _Window(NamedTuple):
     main: bool
 
 
+def _owned_popup(hwnd) -> bool:
+    """A window without a title bar that a visible window of the app owns, such as a WinUI
+    flyout or tooltip host. Dialogs have a title bar; a main window may be owned by a hidden one."""
+    owner = user32.GetWindow(hwnd, _GW_OWNER)
+    if not owner or not user32.IsWindowVisible(owner):
+        return False
+    return user32.GetWindowLongW(hwnd, _GWL_STYLE) & _WS_CAPTION != _WS_CAPTION
+
+
 def _windows(minimized: bool = False) -> List[_Window]:
     """Visible top-level windows, front to back, minimized ones too with ``minimized``. ``main``: a
     window an app works in, rather than one of its menus or tooltips."""
@@ -395,7 +417,8 @@ def _windows(minimized: bool = False) -> List[_Window]:
             continue
         ex_style = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
         tool = bool(ex_style & _WS_EX_TOOLWINDOW) and not ex_style & _WS_EX_APPWINDOW
-        main = not tool and cls != _MENU_CLASS and (iconic or (frame[2] >= 40 and frame[3] >= 40))
+        main = not tool and cls != _MENU_CLASS and not _owned_popup(hwnd) \
+            and (iconic or (frame[2] >= 40 and frame[3] >= 40))
         windows.append(_Window(hwnd, _owner_pid(hwnd, cls), cls, frame, main))
     return windows
 
@@ -586,8 +609,11 @@ def other_apps(skip_pid: int, limit: int = 8) -> List[str]:
     return names
 
 
-_APPS: Dict[str, Any] = {"at": 0.0, "list": []}
+_APPS: Dict[str, Any] = {"at": 0.0, "list": [], "loading": None}
+_APPS_LOCK = threading.Lock()
 _APPS_KEEP_S = 300
+# Reading the Start menu takes seconds; an open waits this long for a first read under way.
+_APPS_WAIT_S = 30
 
 
 def _start_menu_shortcuts() -> List[Tuple[str, str]]:
@@ -660,9 +686,37 @@ def _start_apps() -> List[Tuple[str, str]]:
     return apps
 
 
-def _installed_apps() -> List[Tuple[str, AppRef]]:
-    if _APPS["list"] and time.monotonic() - _APPS["at"] < _APPS_KEEP_S:
-        return _APPS["list"]
+def warm_apps() -> threading.Thread:
+    """Read the installed apps in the background, unless a read is under way."""
+    with _APPS_LOCK:
+        loading = _APPS["loading"]
+        if loading is None or not loading.is_alive():
+            loading = threading.Thread(target=_load_apps, name="computer-apps", daemon=True)
+            _APPS["loading"] = loading
+            loading.start()
+        return loading
+
+
+def _installed_apps(fresh: bool = False) -> List[Tuple[str, AppRef]]:
+    """The installed apps. Once read, a stale list is still answered while it is read again, unless
+    ``fresh``."""
+    age = time.monotonic() - _APPS["at"]
+    if not _APPS["list"] or (fresh and age > 10):
+        warm_apps().join(_APPS_WAIT_S)
+    elif age >= _APPS_KEEP_S:
+        warm_apps()
+    return _APPS["list"]
+
+
+def _load_apps():
+    try:
+        _APPS["list"] = _read_apps()
+        _APPS["at"] = time.monotonic()
+    except Exception as e:
+        logger.warning(f"[Computer] Could not read the installed apps: {e}")
+
+
+def _read_apps() -> List[Tuple[str, AppRef]]:
     shortcuts = _start_menu_shortcuts()
     targets = _shortcut_targets([path for _, path in shortcuts])
     exe_by_name: Dict[str, str] = {}
@@ -675,9 +729,7 @@ def _installed_apps() -> List[Tuple[str, AppRef]]:
         apps.append((name, AppRef(path, exe=exe)))
     # The All apps list has Store apps too, and the names Windows shows in the user's language.
     started = [(name, start_app_ref(app_id, _known_folder, exe_by_name, name)) for name, app_id in _start_apps()]
-    _APPS["list"] = started + apps
-    _APPS["at"] = time.monotonic()
-    return _APPS["list"]
+    return started + apps
 
 
 def _exe_on_path(name: str) -> str:
@@ -707,6 +759,9 @@ def _exe_on_path(name: str) -> str:
 def find_app(name: str) -> Optional[Tuple[AppRef, str]]:
     """The installed app called ``name``, as (ref, name)."""
     found = pick_app(name, _installed_apps())
+    if not found:
+        # It may have been installed since the list was read.
+        found = pick_app(name, _installed_apps(fresh=True))
     if found:
         return found
     exe = _exe_on_path(name)
@@ -1085,20 +1140,38 @@ def type_text(text: str):
             continue
         if char == "\n":
             press_keys(0x0D, SHIFT)
-            continue
-        if char == "\t":
+        elif char == "\t":
             press_keys(0x09)
-            continue
-        units = char.encode("utf-16-le")
-        events = []
-        for i in range(0, len(units), 2):
-            unit = int.from_bytes(units[i:i + 2], "little")
-            for up in (False, True):
-                event = _INPUT(type=1)
-                event.u.ki = _KEYBDINPUT(wVk=0, wScan=unit, dwFlags=0x4 | (0x2 if up else 0))
-                events.append(event)
-        _send(events)
-        time.sleep(0.004)
+        else:
+            units = char.encode("utf-16-le")
+            events = []
+            for i in range(0, len(units), 2):
+                unit = int.from_bytes(units[i:i + 2], "little")
+                for up in (False, True):
+                    event = _INPUT(type=1)
+                    event.u.ki = _KEYBDINPUT(wVk=0, wScan=unit, dwFlags=0x4 | (0x2 if up else 0))
+                    events.append(event)
+            _send(events)
+        _key_taken()
+
+
+_KEY_WAIT_MS = 200
+
+
+def _key_taken():
+    """Wait until the window taking the keys has handled the last one. An app that falls behind
+    reads every typed character still queued as the latest, so "0123" would come out "3333"."""
+    info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
+    hwnd = info.hwndFocus if user32.GetGUIThreadInfo(0, byref(info)) else None
+    hwnd = hwnd or user32.GetForegroundWindow()
+    if not hwnd:
+        time.sleep(0.01)
+        return
+    # The first answer comes once the app is back at its message loop, with the key possibly
+    # still queued behind it; the second, once it has taken that key too.
+    result = ULONG_PTR()
+    for _ in range(2):
+        user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x2, _KEY_WAIT_MS, byref(result))
 
 
 def _mouse(flags: int, data: int = 0) -> "_INPUT":
