@@ -827,6 +827,9 @@ function renderVoicePill(audioUrl) {
         </button>
         <div class="voice-pill-track"><div class="voice-pill-fill"></div></div>
         <span class="voice-pill-time">0:00</span>
+        <a class="voice-pill-dl" href="${audioUrl}" download="${escapeHtml(audioUrl.split('?')[0].split('/').pop() || 'voice')}" data-tip-float data-tooltip="${t('voice_download')}" aria-label="${t('voice_download')}">
+            <i class="fas fa-download"></i>
+        </a>
         <audio preload="metadata" src="${audioUrl}"></audio>
     `;
     const btn = wrap.querySelector('.voice-pill-btn');
