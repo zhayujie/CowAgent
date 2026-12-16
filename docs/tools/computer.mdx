@@ -1,24 +1,24 @@
 ---
 title: computer - Computer Use
-description: "The computer tool operates apps on macOS and Windows from the desktop client: it reads window controls, clicks, types, presses keys and scrolls, and falls back to screenshots and clicking by position when a control cannot be read."
+description: "The computer tool operates apps on macOS and Windows: it reads window controls, clicks, types, presses keys and scrolls, and falls back to screenshots and clicking by position when a control cannot be read."
 ---
 
-Operate apps on your computer from the desktop client. The agent reads the controls in a window through the system accessibility interface and clicks, types into and scrolls them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
+Operate apps on your computer, on macOS and Windows. The agent reads the controls in a window through the system accessibility interface and clicks, types into and scrolls them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
 
 <Frame>
-  <img src="https://cdn.link-ai.tech/doc/computer-use-v2-en.png" alt="Computer use" width="800" />
+  <img src="https://cdn.link-ai.tech/doc/computer-use-v3-en.png" alt="Computer use" width="800" />
 </Frame>
 
 ## Requirements
 
 | Item | Details |
 | --- | --- |
-| Environment | CowAgent desktop client on macOS or Windows |
+| Environment | CowAgent running on the macOS or Windows machine itself, as the desktop client or from source |
 | Who can use it | The admin's chats, and tasks and scheduled tasks the admin created |
 | macOS permissions | Accessibility (required); Screen & System Audio Recording (Screen Recording on older macOS) for screenshots |
 | Windows permissions | None; apps running as administrator cannot be operated; an app put away in the tray has to be opened from its tray icon first |
 
-On first use, macOS asks for permission; turn it on under System Settings > Privacy & Security. After turning on Screen & System Audio Recording, reopen CowAgent. If Accessibility is already on but access is still denied, quit and reopen CowAgent as well.
+On first use, macOS asks for permission; turn it on under System Settings > Privacy & Security, for CowAgent with the desktop client, or for the terminal app it was started from when run from source. After turning on Screen & System Audio Recording, reopen that app. If Accessibility is already on but access is still denied, quit and reopen it as well.
 
 ## Workflow
 
@@ -40,11 +40,11 @@ On first use, macOS asks for permission; turn it on under System Settings > Priv
 
 ## Watch and Stop
 
-While it works, the window being operated is outlined, each click is marked, and the app and current step show at the bottom. Click Stop or press Esc to end it at once; it returns to the chat when done. The overlay stays out of screenshots. On Windows it needs Windows 10 2004 or later; on earlier versions, stop from the chat.
+In the desktop client, while it works, the window being operated is outlined, each click is marked, and the app and current step show at the bottom. Click Stop or press Esc to end it at once; it returns to the chat when done. The overlay stays out of screenshots. On Windows it needs Windows 10 2004 or later; on earlier versions, stop from the chat. Run from source, there is no overlay: the steps show in the chat, and you stop from there.
 
 ## Safety Limits
 
 - It never answers system permission or password prompts; you complete them yourself
 - It never fills in password fields
-- It never sends Esc, which is kept for stopping it
+- In the desktop client it never sends Esc, which is kept for stopping it
 - Before sending messages, deleting, paying or anything else hard to undo, it asks first unless you asked for exactly that

@@ -201,8 +201,10 @@ def test_offered_to_the_owner_wherever_they_write_from(monkeypatch):
     assert _tool(channel="task", is_task=True, by_admin=True).is_available()
     assert not _tool(channel="feishu", is_scheduled_task=True).is_available()
     monkeypatch.setattr(computer_tool, "is_desktop", lambda: False)
+    assert _tool().is_available()
+    monkeypatch.setattr(computer_tool, "is_mobile", lambda: True)
     assert not _tool().is_available()
-    monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
+    monkeypatch.setattr(computer_tool, "is_mobile", lambda: False)
     monkeypatch.setattr(sys, "platform", "linux")
     assert not _tool().is_available()
 
@@ -215,6 +217,16 @@ def test_without_access_asks_macos_once_and_says_where_to_allow_it(mac):
     assert first.status == "error" and "Accessibility" in first.result
     assert second.status == "error"
     assert mac.prompts == 1
+
+
+def test_names_the_app_macos_grants_access_to(mac, monkeypatch):
+    mac.granted = False
+    monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
+    assert "turn on CowAgent in" in _tool().execute({"action": "screen"}).result
+    monkeypatch.setattr(computer_tool, "is_desktop", lambda: False)
+    assert "turn on the terminal app CowAgent runs in" in _tool().execute({"action": "screen"}).result
+    mac.host_app = lambda: "Terminal"
+    assert "turn on Terminal in" in _tool().execute({"action": "screen"}).result
 
 
 def test_offered_on_windows_once_ui_automation_can_be_loaded(monkeypatch):
@@ -284,7 +296,8 @@ def test_type_replaces_a_fields_text_and_refuses_passwords(mac):
     assert ("type", "secret") not in mac.calls
 
 
-def test_escape_is_left_to_the_user(mac):
+def test_escape_is_left_to_the_user_where_it_stops_the_run(mac, monkeypatch):
+    monkeypatch.setattr(computer_tool, "is_desktop", lambda: True)
     tool = _tool()
     tool.execute({"action": "screen"})
     refused = tool.execute({"action": "key", "keys": "escape"})
@@ -292,6 +305,9 @@ def test_escape_is_left_to_the_user(mac):
     assert tool.execute({"action": "key", "keys": "enter"}).status == "success"
     assert mac.calls[-1] == ("keys", 36, 0)
     assert tool.execute({"action": "key", "keys": "cmd+nope"}).status == "error"
+    monkeypatch.setattr(computer_tool, "is_desktop", lambda: False)
+    assert tool.execute({"action": "key", "keys": "escape"}).status == "success"
+    assert mac.calls[-1] == ("keys", 53, 0)
 
 
 def test_another_app_coming_to_the_front_is_named_not_taken_over(mac):

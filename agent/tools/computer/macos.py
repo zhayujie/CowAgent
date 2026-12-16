@@ -267,6 +267,28 @@ def bundle_of(path: str) -> str:
     return path[:marker + 4] if marker >= 0 else ""
 
 
+def _parent_pid(pid: int) -> int:
+    try:
+        done = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=2)
+        return int(done.stdout.strip() or 0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
+def host_app() -> str:
+    """The app macOS grants permissions to for this process when it is not an app itself: the
+    topmost app among its ancestors, such as the terminal it was started from; '' when none is."""
+    name, pid = "", _parent_pid(os.getpid())
+    for _ in range(16):
+        if pid <= 1:
+            break
+        bundle = bundle_of(process_path(pid))
+        if bundle:
+            name = os.path.splitext(os.path.basename(bundle))[0]
+        pid = _parent_pid(pid)
+    return name
+
+
 def _own_bundle() -> str:
     """The app this backend ships in, or, in a source run, the desktop shell that started it."""
     import sys
@@ -368,7 +390,7 @@ def find_app_bundle(name: str) -> str:
                 return os.path.join(folder, entry)
             if not partial and wanted in stem:
                 partial = os.path.join(folder, entry)
-    # Localized names ("微信" for WeChat.app) are only known to Spotlight.
+    # Localized names (an app's name in the user's language) are only known to Spotlight.
     return _spotlight_app(name.strip(), exact=True) or partial or _spotlight_app(name.strip(), exact=False)
 
 
