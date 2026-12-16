@@ -39,6 +39,7 @@ class ControlOverlay(private val service: AccessibilityService) {
   private var dismiss: TextView? = null
   private var frame: FrameView? = null
   private val clearFrame = Runnable { frame?.target = null }
+  private var backLater: Runnable? = null
 
   private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, service.resources.displayMetrics)
 
@@ -52,6 +53,7 @@ class ControlOverlay(private val service: AccessibilityService) {
         addBar()
       }.onFailure { clear() }.isSuccess
       if (shown) {
+        cancelBack()
         title?.text = service.getString(R.string.control_running, app)
         step?.text = service.getString(R.string.control_step_start)
         step?.maxLines = 1
@@ -76,7 +78,7 @@ class ControlOverlay(private val service: AccessibilityService) {
     }
   }
 
-  /** The agent is done: what it found, and the way back to the chat, until the user picks one. */
+  /** The agent is done: says what it found, then goes back to the chat unless the user dismisses it to stay. */
   fun done(summary: String, onBack: () -> Unit) = main.post {
     if (bar == null) return@post
     main.removeCallbacks(clearFrame)
@@ -84,12 +86,21 @@ class ControlOverlay(private val service: AccessibilityService) {
     title?.text = service.getString(R.string.control_done_title)
     step?.text = summary
     step?.maxLines = 2
-    button?.text = service.getString(R.string.control_back)
-    button?.setOnClickListener {
-      hide()
+    val back = Runnable {
+      clear()
       onBack()
     }
+    button?.text = service.getString(R.string.control_back)
+    button?.setOnClickListener { back.run() }
     dismiss?.visibility = View.VISIBLE
+    cancelBack()
+    backLater = back
+    main.postDelayed(back, BACK_AFTER_MS)
+  }
+
+  private fun cancelBack() {
+    backLater?.let { main.removeCallbacks(it) }
+    backLater = null
   }
 
   /** Says how it ended for a moment, then leaves the screen to the user. */
@@ -103,6 +114,7 @@ class ControlOverlay(private val service: AccessibilityService) {
 
   private fun clear() {
     main.removeCallbacks(clearFrame)
+    cancelBack()
     listOfNotNull(bar, frame).forEach { runCatching { windows.removeView(it) } }
     bar = null
     title = null
@@ -231,6 +243,7 @@ class ControlOverlay(private val service: AccessibilityService) {
     private val ACCENT = Color.rgb(18, 111, 252)
     private const val FRAME_MS = 2500L
     private const val CLOSE_MS = 1800L
+    private const val BACK_AFTER_MS = 2000L
     private const val SHOW_WAIT_MS = 3000L
   }
 }

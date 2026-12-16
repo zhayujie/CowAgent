@@ -84,7 +84,7 @@ object AppControl {
     return result(service, s).put("app", label)
   }
 
-  /** The agent's turn is over: say so on the overlay and offer the way back, without leaving the app. */
+  /** The agent's turn is over: say so on the overlay, then go back to the chat unless the user stays. */
   @JvmStatic
   fun done(summary: String) {
     val s = session ?: return
