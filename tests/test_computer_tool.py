@@ -105,6 +105,11 @@ class _Mac:
     def find_app(self, name):
         return ("ref", "Calculator") if name.lower() == "calculator" else None
 
+    tray = False
+
+    def in_tray(self, ref):
+        return self.tray
+
     def launch(self, ref):
         self.calls.append(("launch", ref))
         self.front = self.opens
@@ -238,6 +243,13 @@ def test_open_takes_the_app_in_front_when_its_process_cannot_tell(mac):
     computer_tool._state = computer_tool._State()
     refused = _tool().execute({"action": "open", "app": "Calculator"})
     assert refused.status == "error" and "did not come to the front" in refused.result
+
+
+def test_open_leaves_an_app_in_the_tray_for_the_user_to_bring_up(mac):
+    mac.tray = True
+    refused = _tool().execute({"action": "open", "app": "Calculator"})
+    assert refused.status == "error" and "tray icon" in refused.result
+    assert ("launch", "ref") not in mac.calls
 
 
 def test_screen_lists_the_front_apps_elements_by_number(mac):

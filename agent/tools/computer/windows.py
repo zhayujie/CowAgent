@@ -794,8 +794,9 @@ def running_app(ref: AppRef) -> Optional[int]:
 
 def _tray_window(ref: AppRef) -> Optional[int]:
     """The main window of a running copy of ``ref`` hidden away in the tray, the largest one when
-    there are several. Starting such an app again may open a second copy of it instead. Apps keep
-    other hidden windows too, to receive messages: only one titled with the app's name is taken."""
+    there are several. Apps keep other hidden windows too, to receive messages: only one titled with
+    the app's name is taken. A window shown from outside still counts while the system keeps it
+    cloaked: the app itself has not brought it back."""
     name = ref.name.strip().casefold()
     if not name:
         return None
@@ -808,7 +809,7 @@ def _tray_window(ref: AppRef) -> Optional[int]:
     user32.EnumWindows(_WNDENUMPROC(visit), 0)
     best, best_area, matches = None, 0.0, {}
     for hwnd in handles:
-        if user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, _GW_OWNER):
+        if user32.GetWindow(hwnd, _GW_OWNER) or (user32.IsWindowVisible(hwnd) and not _cloaked(hwnd)):
             continue
         if name not in _window_text(hwnd).casefold():
             continue
@@ -826,17 +827,18 @@ def _tray_window(ref: AppRef) -> Optional[int]:
     return best
 
 
+def in_tray(ref: AppRef) -> bool:
+    """Whether ``ref`` runs with its window put away in the tray. Only the app brings such a window
+    back: shown from outside, it stays blank to clicks; started again, the app may open a second copy."""
+    return running_app(ref) is None and _tray_window(ref) is not None
+
+
 def launch(ref: AppRef) -> bool:
     """Start the app, or bring it up when it already has a window, as opening it from the Start
     menu would for most apps."""
     pid = running_app(ref)
     if pid is not None:
         AppHandle(pid).activate()
-        return True
-    hidden = _tray_window(ref)
-    if hidden:
-        user32.ShowWindow(hidden, 5)
-        _bring_front(hidden)
         return True
     try:
         os.startfile(ref.target)

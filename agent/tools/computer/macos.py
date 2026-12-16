@@ -396,6 +396,11 @@ def _mdquote(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"').replace("*", "")
 
 
+def in_tray(bundle_path: str) -> bool:
+    """Opening a running app asks it to bring its window back, so no app is left out of reach."""
+    return False
+
+
 def launch(bundle_path: str) -> bool:
     try:
         return subprocess.run(["open", bundle_path], capture_output=True, timeout=10).returncode == 0

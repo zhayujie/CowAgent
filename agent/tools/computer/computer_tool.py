@@ -45,6 +45,8 @@ _ERRORS = {
                  "user to bring it up.",
     "no_app": "No app with that name is installed.",
     "not_opened": "The app did not come to the front. Try open again, or ask the user to bring it up.",
+    "in_tray": "The app is running in the tray, and only the user can bring its window back from there. "
+               "Ask them to open it from its tray icon, then open it again.",
     "no_window": "The app has no open window.",
     "no_element": "There is no such element on the last screen. Read the screen again for current numbers.",
     "password_field": "That is a password field: ask the user to fill it in themselves.",
@@ -197,6 +199,8 @@ class Computer(BaseTool):
         # What was read from the app before no longer applies, its window frame included.
         _state.drop_snapshot()
         self._announce(label, "open", label)
+        if system.in_tray(app):
+            raise _Refusal("in_tray")
         before = system.front_app()
         if not system.launch(app):
             raise _Refusal("not_opened")

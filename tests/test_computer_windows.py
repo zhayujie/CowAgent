@@ -105,32 +105,27 @@ def test_the_first_open_waits_for_the_apps_and_later_ones_do_not(monkeypatch):
     assert windows._installed_apps() == paint and len(calls) == 2
 
 
-def test_an_app_hidden_in_the_tray_is_shown_rather_than_started_again(monkeypatch):
-    import types
-
-    shown, started = [], []
-    monkeypatch.setattr(windows, "user32", types.SimpleNamespace(ShowWindow=lambda hwnd, cmd: shown.append((hwnd, cmd))),
-                        raising=False)
-    monkeypatch.setattr(windows, "running_app", lambda ref: None)
-    monkeypatch.setattr(windows, "_bring_front", lambda hwnd: True)
-    monkeypatch.setattr(windows.os, "startfile", lambda target: started.append(target), raising=False)
-    weixin = AppRef("Weixin.exe", exe="Weixin.exe")
-
+def test_an_app_is_in_the_tray_only_while_it_has_no_window_up(monkeypatch):
+    weixin = AppRef("Weixin.exe", exe="Weixin.exe", name="微信")
     monkeypatch.setattr(windows, "_tray_window", lambda ref: 2949690)
-    assert windows.launch(weixin) and shown == [(2949690, 5)] and started == []
-
+    monkeypatch.setattr(windows, "running_app", lambda ref: None)
+    assert windows.in_tray(weixin)
+    monkeypatch.setattr(windows, "running_app", lambda ref: 30712)
+    assert not windows.in_tray(weixin)
+    monkeypatch.setattr(windows, "running_app", lambda ref: None)
     monkeypatch.setattr(windows, "_tray_window", lambda ref: None)
-    assert windows.launch(weixin) and started == ["Weixin.exe"]
+    assert not windows.in_tray(weixin)
 
 
 def test_only_a_hidden_window_titled_with_the_apps_name_is_taken_for_its_main_window(monkeypatch):
     import types
 
-    windows_ = {  # hwnd: (title, visible, size, pid)
-        1: ("WxTrayIconMessageWindow", False, (1280, 960), 30712),
-        2: ("微信", False, (1342, 902), 30712),
-        3: ("微信", False, (1342, 902), 4242),
-        4: ("微信", True, (900, 600), 30712),
+    windows_ = {  # hwnd: (title, visible, size, pid, cloaked)
+        1: ("WxTrayIconMessageWindow", False, (1280, 960), 30712, False),
+        2: ("微信", False, (1342, 902), 30712, True),
+        3: ("微信", False, (1342, 902), 4242, False),
+        4: ("微信", True, (900, 600), 30712, False),
+        5: ("微信", True, (800, 500), 30712, True),
     }
     monkeypatch.setattr(windows, "_WNDENUMPROC", lambda visit: visit, raising=False)
     monkeypatch.setattr(windows, "user32", types.SimpleNamespace(
@@ -141,9 +136,13 @@ def test_only_a_hidden_window_titled_with_the_apps_name_is_taken_for_its_main_wi
     monkeypatch.setattr(windows, "_window_text", lambda hwnd: windows_[hwnd][0])
     monkeypatch.setattr(windows, "_frame", lambda hwnd: (0.0, 0.0) + tuple(float(v) for v in windows_[hwnd][2]))
     monkeypatch.setattr(windows, "_window_pid", lambda hwnd: windows_[hwnd][3])
+    monkeypatch.setattr(windows, "_cloaked", lambda hwnd: windows_[hwnd][4])
     monkeypatch.setattr(windows, "app_matches", lambda pid, ref: pid == 30712)
 
     assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) == 2
     assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe")) is None
     del windows_[2]
+    # Shown from outside but still cloaked: the app has not brought it back.
+    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) == 5
+    del windows_[5]
     assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) is None
