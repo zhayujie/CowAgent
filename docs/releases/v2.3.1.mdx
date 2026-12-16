@@ -1,6 +1,6 @@
 ---
 title: v2.3.1
-description: "CowAgent 2.3.1: background tasks with approvals, data version history and cross-device sync, and external agents, plus improvements to tools, models and security"
+description: "CowAgent 2.3.1: background tasks with approvals, computer and phone automation, data version history and cross-device sync, external agents, and channel guest management, plus improvements to tools, models and security"
 ---
 
 🌐 [English](https://docs.cowagent.ai/releases/v2.3.1) | [中文](https://docs.cowagent.ai/zh/releases/v2.3.1)
@@ -31,6 +31,35 @@ Hand a task to an agent to run on its own in the background without blocking the
 - **Everywhere**: available in the Web Console, the desktop client and the mobile app (Thanks @zkjqd #4205, #4225, #4309, @ZedingZhang #4204, #4287).
 
 Related docs: [Background Tasks & Approvals](https://docs.cowagent.ai/tools/task)
+
+## 💻 Computer Use
+
+Running on macOS or Windows (from source or in the desktop client), the agent can open apps on your computer, read their windows, and click, type, press keys and scroll to get a task done step by step.
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/computer-use-v3-en.png" alt="Computer use" width="800" />
+</Frame>
+
+- **Reading the screen**: it reads the controls in a window through the system accessibility interface and acts on them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
+- **Permission and visibility**: macOS needs the Accessibility permission, plus Screen & System Audio Recording for screenshots. In the desktop client, while it works, the window being operated is highlighted and the current step shows at the bottom; click Stop or press Esc to end it, and it returns to the chat when done.
+- **Safety limits**: only available in the admin's chats and tasks. It never answers system permission or password prompts and never fills in passwords. Before sending messages, deleting, paying or anything else hard to undo, it asks first unless you asked for exactly that.
+
+> Upcoming versions will bring lower-latency real-time voice and video stream interaction.
+
+Related docs: [computer - Computer Use](https://docs.cowagent.ai/tools/computer)
+
+## 📱 Phone Automation
+
+When running on an Android phone, the agent can open other apps, read what is on screen, and tap, type and swipe to get a task done step by step.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/phone-app-control.jpg" alt="Phone automation" width="250" />
+</Frame>
+
+- **Permission and visibility**: turn it on in the system Accessibility settings. It asks before using each app, and you can always allow an app. Each step shows at the top of the screen, you can take over at any time, and it returns to the chat when done.
+- **Safety limits**: it never reads or fills in passwords. For payments, purchases, sending messages, deleting things or changing account settings, it stops at the last step for you to finish.
+
+Related docs: [Mobile App](https://docs.cowagent.ai/guide/mobile)
 
 ## 🔄 Data Version History & Cross-Device Sync
 
@@ -85,33 +114,6 @@ The former Channels menu is now **Integrations**, managing chat apps, guest page
 - **Everywhere**: supported in the desktop client and the mobile app too (Thanks @zkjqd #4290).
 
 Related docs: [Integrations Overview](https://docs.cowagent.ai/channels/index)
-
-## 💻 Computer Use
-
-Running on macOS or Windows, the agent can open apps on your computer, read their windows, and click, type, press keys and scroll to get a task done step by step, in the desktop client or from source.
-
-<Frame>
-  <img src="https://cdn.link-ai.tech/doc/computer-use-v3-en.png" alt="Computer use" width="800" />
-</Frame>
-
-- **Reading the screen**: it reads the controls in a window through the system accessibility interface and acts on them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
-- **Permission and visibility**: macOS needs the Accessibility permission, plus Screen & System Audio Recording for screenshots. In the desktop client, while it works, the window being operated is highlighted and the current step shows at the bottom; click Stop or press Esc to end it, and it returns to the chat when done.
-- **Safety limits**: only available in the admin's chats and tasks. It never answers system permission or password prompts and never fills in passwords. Before sending messages, deleting, paying or anything else hard to undo, it asks first unless you asked for exactly that.
-
-Related docs: [computer - Computer Use](https://docs.cowagent.ai/tools/computer)
-
-## 📱 Android App Control
-
-When running on an Android phone, the agent can open other apps, read what is on screen, and tap, type and swipe to get a task done step by step.
-
-<Frame>
-  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/phone-app-control.jpg" alt="Android app control" width="250" />
-</Frame>
-
-- **Permission and visibility**: turn it on in the system Accessibility settings. It asks before using each app, and you can always allow an app. Each step shows at the top of the screen, you can take over at any time, and it returns to the chat when done.
-- **Safety limits**: it never reads or fills in passwords. For payments, purchases, sending messages, deleting things or changing account settings, it stops at the last step for you to finish.
-
-Related docs: [Mobile App](https://docs.cowagent.ai/guide/mobile)
 
 ## 💬 Chat & Clients
 
@@ -169,4 +171,4 @@ Before upgrading, note:
 - Telegram bots newly connected from the console answer admins only by default. Change this under Integrations.
 - OpenAI's older speech models are being retired. If your config names models such as `tts-1` or `whisper-1`, switch to the new defaults or clear the setting.
 
-**Release date**: 2026.12.15 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)
+**Release date**: 2026.12.16 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)

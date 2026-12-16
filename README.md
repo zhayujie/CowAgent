@@ -245,7 +245,7 @@ Learn more: [Skills overview](https://docs.cowagent.ai/skills/index) · [Creatin
 
 ## 🏷 Changelog
 
-> **2026.12.15:** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — Background tasks with approvals, data version history and cross-device sync, external agents, tool, model and security improvements.
+> **2026.12.16:** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — Background tasks with approvals, computer and phone automation, data version history and cross-device sync, external agents, channel guest management, tool, model and security improvements.
 
 > **2026.11.25:** [v2.3.0](https://github.com/zhayujie/CowAgent/releases/tag/2.3.0) — Mobile app (iOS / Android / HarmonyOS, public beta), device management and multi-device connections, the CowAgent model service and Codex subscription access, tool, channel and security improvements.
 

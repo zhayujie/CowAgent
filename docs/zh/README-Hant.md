@@ -243,7 +243,7 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 
 ## 🏷 更新日誌
 
-> **2026.12.15：** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — 新增背景任務與審批、資料版本控制與跨裝置同步、外部 Agent 接入等能力，並完善工具、模型與安全性
+> **2026.12.16：** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — 新增背景任務與審批、電腦和手機自動化操作、資料版本控制與跨裝置同步、外部 Agent 接入、通道訪客管理，並完善工具、模型與安全性
 
 > **2026.11.25：** [v2.3.0](https://github.com/zhayujie/CowAgent/releases/tag/2.3.0) — 發布行動端 App（iOS / Android / 鴻蒙，公開測試）、新增裝置管理與多裝置連接、新增 CowAgent 模型服務與 Codex 訂閱接入、工具、通道與安全性完善
 

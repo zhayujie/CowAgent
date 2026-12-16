@@ -1,6 +1,6 @@
 ---
 title: v2.3.1
-description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制与跨设备同步、外部 Agent 接入等能力，并完善工具、模型与安全性
+description: CowAgent 2.3.1：新增后台任务与审批、电脑和手机自动化操作、数据版本控制与跨设备同步、外部 Agent 接入、通道访客管理，并完善工具、模型与安全性
 ---
 
 🌐 [English](https://docs.cowagent.ai/releases/v2.3.1) | [中文](https://docs.cowagent.ai/zh/releases/v2.3.1)
@@ -33,6 +33,35 @@ description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制�
 
 
 相关文档：[后台任务与审批](https://docs.cowagent.ai/zh/tools/task)
+
+## 💻 电脑自动化操作（Computer Use）
+
+在 macOS 和 Windows 上运行时（源码部署或桌面客户端），Agent 可以打开电脑上的应用，读取界面并点击、输入、按键和滚动，逐步完成任务。
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/computer-use-v3-zh.png" alt="电脑自动化操作" width="800" />
+</Frame>
+
+- **界面识别**：通过系统无障碍接口读取窗口中的控件并按编号操作；控件无法读取时截取窗口画面，按坐标点击。
+- **授权与可见**：macOS 需开启「辅助功能」权限，截图还需开启「录屏与系统录音」权限；在桌面客户端中，执行时被操作的窗口高亮显示，底部提示当前步骤，可点击「停止」或按 Esc 中止，完成后自动回到对话。
+- **安全边界**：仅管理员的对话和任务可用；不处理系统授权与密码弹窗，不填写密码；发送消息、删除、支付等难以撤销的操作，除非你已明确要求，执行前会先确认。
+
+> 后续版本将实现更低延迟的实时语音及视频流交互
+
+相关文档：[computer - 电脑操作](https://docs.cowagent.ai/zh/tools/computer)
+
+## 📱 手机自动化操作
+
+在 Android 手机上运行时，Agent 可以打开其他应用，读取屏幕内容并点击、输入、滑动，逐步完成任务。
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/phone-app-control-zh.jpg" alt="手机自动化操作" width="250" />
+</Frame>
+
+- **授权与可见**：需在系统无障碍设置中开启；操作每个应用前征得同意，可按应用设为始终允许；屏幕顶部显示每一步操作，可随时接管，完成后自动回到对话。
+- **安全边界**：不读取也不填写密码；涉及支付、购买、发送消息、删除和修改账号等操作时停在最后一步，由你确认完成。
+
+相关文档：[移动端](https://docs.cowagent.ai/zh/guide/mobile)
 
 ## 🔄 数据版本控制与跨设备同步
 
@@ -88,33 +117,6 @@ description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制�
 - **多端支持**：桌面客户端和移动端同步支持（Thanks @zkjqd #4290）。
 
 相关文档：[集成概览](https://docs.cowagent.ai/zh/channels/index)
-
-## 💻 电脑操作
-
-在 macOS 和 Windows 上运行时，Agent 可以打开电脑上的应用，读取界面并点击、输入、按键和滚动，逐步完成任务，桌面客户端和源码部署均可使用。
-
-<Frame>
-  <img src="https://cdn.link-ai.tech/doc/computer-use-v3-zh.png" alt="电脑操作" width="800" />
-</Frame>
-
-- **界面识别**：通过系统无障碍接口读取窗口中的控件并按编号操作；控件无法读取时截取窗口画面，按坐标点击。
-- **授权与可见**：macOS 需开启「辅助功能」权限，截图还需开启「录屏与系统录音」权限；在桌面客户端中，执行时被操作的窗口高亮显示，底部提示当前步骤，可点击「停止」或按 Esc 中止，完成后自动回到对话。
-- **安全边界**：仅管理员的对话和任务可用；不处理系统授权与密码弹窗，不填写密码；发送消息、删除、支付等难以撤销的操作，除非你已明确要求，执行前会先确认。
-
-相关文档：[computer - 电脑操作](https://docs.cowagent.ai/zh/tools/computer)
-
-## 📱 安卓 App 控制
-
-在 Android 手机上运行时，Agent 可以打开其他应用，读取屏幕内容并点击、输入、滑动，逐步完成任务。
-
-<Frame>
-  <img src="https://cdn.link-ai.tech/doc/phone-app-control-zh.jpg" alt="安卓 App 控制" width="250" />
-</Frame>
-
-- **授权与可见**：需在系统无障碍设置中开启；操作每个应用前征得同意，可按应用设为始终允许；屏幕顶部显示每一步操作，可随时接管，完成后自动回到对话。
-- **安全边界**：不读取也不填写密码；涉及支付、购买、发送消息、删除和修改账号等操作时停在最后一步，由你确认完成。
-
-相关文档：[移动端](https://docs.cowagent.ai/zh/guide/mobile)
 
 ## 💬 对话与客户端
 
@@ -172,4 +174,4 @@ description: CowAgent 2.3.1：新增后台任务与审批、数据版本控制�
 - 在控制台新接入的 Telegram 机器人默认仅管理员可用，可在「集成」中修改访问权限。
 - OpenAI 旧语音模型将陆续下线，已在配置中指定 `tts-1`、`whisper-1` 等模型的，建议改为新默认模型或清空配置。
 
-**发布日期**：2026.12.15 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)
+**发布日期**：2026.12.16 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)
