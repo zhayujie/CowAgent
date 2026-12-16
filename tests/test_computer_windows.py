@@ -103,3 +103,21 @@ def test_the_first_open_waits_for_the_apps_and_later_ones_do_not(monkeypatch):
     release.set()
     windows._APPS["loading"].join(5)
     assert windows._installed_apps() == paint and len(calls) == 2
+
+
+def test_an_app_hidden_in_the_tray_is_shown_rather_than_started_again(monkeypatch):
+    import types
+
+    shown, started = [], []
+    monkeypatch.setattr(windows, "user32", types.SimpleNamespace(ShowWindow=lambda hwnd, cmd: shown.append((hwnd, cmd))),
+                        raising=False)
+    monkeypatch.setattr(windows, "running_app", lambda ref: None)
+    monkeypatch.setattr(windows, "_bring_front", lambda hwnd: True)
+    monkeypatch.setattr(windows.os, "startfile", lambda target: started.append(target), raising=False)
+    weixin = AppRef("Weixin.exe", exe="Weixin.exe")
+
+    monkeypatch.setattr(windows, "_tray_window", lambda ref: 2949690)
+    assert windows.launch(weixin) and shown == [(2949690, 5)] and started == []
+
+    monkeypatch.setattr(windows, "_tray_window", lambda ref: None)
+    assert windows.launch(weixin) and started == ["Weixin.exe"]

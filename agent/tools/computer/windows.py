@@ -790,12 +790,45 @@ def running_app(ref: AppRef) -> Optional[int]:
     return None
 
 
+def _tray_window(ref: AppRef) -> Optional[int]:
+    """The main window of a running copy of ``ref`` hidden away in the tray, the largest one when
+    there are several. Starting such an app again may open a second copy of it instead."""
+    handles: List[int] = []
+
+    def visit(hwnd, _):
+        handles.append(hwnd)
+        return True
+
+    user32.EnumWindows(_WNDENUMPROC(visit), 0)
+    best, best_area, matches = None, 0.0, {}
+    for hwnd in handles:
+        if user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, _GW_OWNER) or not _window_text(hwnd):
+            continue
+        ex_style = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+        if ex_style & _WS_EX_TOOLWINDOW and not ex_style & _WS_EX_APPWINDOW:
+            continue
+        frame = _frame(hwnd)
+        if frame is None or frame[2] < 200 or frame[3] < 150 or frame[2] * frame[3] <= best_area:
+            continue
+        pid = _window_pid(hwnd)
+        if pid not in matches:
+            matches[pid] = app_matches(pid, ref) is True
+        if matches[pid]:
+            best, best_area = hwnd, frame[2] * frame[3]
+    return best
+
+
 def launch(ref: AppRef) -> bool:
     """Start the app, or bring it up when it already has a window, as opening it from the Start
     menu would for most apps."""
     pid = running_app(ref)
     if pid is not None:
         AppHandle(pid).activate()
+        return True
+    hidden = _tray_window(ref)
+    if hidden:
+        user32.ShowWindow(hidden, 5)
+        _bring_front(hidden)
         return True
     try:
         os.startfile(ref.target)
