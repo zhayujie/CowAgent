@@ -244,7 +244,8 @@
                 "pages": [
                   "tools/web-search",
                   "tools/vision",
-                  "tools/browser"
+                  "tools/browser",
+                  "tools/computer"
                 ]
               },
               {
@@ -552,7 +553,8 @@
                 "pages": [
                   "zh/tools/web-search",
                   "zh/tools/vision",
-                  "zh/tools/browser"
+                  "zh/tools/browser",
+                  "zh/tools/computer"
                 ]
               },
               {
@@ -860,7 +862,8 @@
                 "pages": [
                   "ja/tools/web-search",
                   "ja/tools/vision",
-                  "ja/tools/browser"
+                  "ja/tools/browser",
+                  "ja/tools/computer"
                 ]
               },
               {

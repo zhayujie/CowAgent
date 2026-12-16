@@ -86,6 +86,20 @@ The former Channels menu is now **Integrations**, managing chat apps, guest page
 
 Related docs: [Integrations Overview](https://docs.cowagent.ai/channels/index)
 
+## 💻 Computer Use
+
+In the desktop client, the agent can open apps on your computer, read their windows, and click, type, press keys and scroll to get a task done step by step, on macOS and Windows.
+
+<Frame>
+  <img src="https://cdn.link-ai.tech/doc/computer-use-v2-en.png" alt="Computer use" width="800" />
+</Frame>
+
+- **Reading the screen**: it reads the controls in a window through the system accessibility interface and acts on them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
+- **Permission and visibility**: macOS needs the Accessibility permission, plus Screen & System Audio Recording for screenshots. While it works, the window being operated is highlighted and the current step shows at the bottom; click Stop or press Esc to end it, and it returns to the chat when done.
+- **Safety limits**: only available in the admin's chats and tasks. It never answers system permission or password prompts and never fills in passwords. Before sending messages, deleting, paying or anything else hard to undo, it asks first unless you asked for exactly that.
+
+Related docs: [computer - Computer Use](https://docs.cowagent.ai/tools/computer)
+
 ## 📱 Android App Control
 
 When running on an Android phone, the agent can open other apps, read what is on screen, and tap, type and swipe to get a task done step by step.
@@ -94,7 +108,7 @@ When running on an Android phone, the agent can open other apps, read what is on
   <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/phone-app-control.jpg" alt="Android app control" width="250" />
 </Frame>
 
-- **Permission and visibility**: turn it on in the system Accessibility settings. It asks before using each app, and you can always allow an app. Each step shows at the top of the screen, and you can take over at any time.
+- **Permission and visibility**: turn it on in the system Accessibility settings. It asks before using each app, and you can always allow an app. Each step shows at the top of the screen, you can take over at any time, and it returns to the chat when done.
 - **Safety limits**: it never reads or fills in passwords. For payments, purchases, sending messages, deleting things or changing account settings, it stops at the last step for you to finish.
 
 Related docs: [Mobile App](https://docs.cowagent.ai/guide/mobile)
@@ -105,7 +119,7 @@ Related docs: [Mobile App](https://docs.cowagent.ai/guide/mobile)
 - **Quote to ask**: select text in a reply to quote it in a follow-up (Thanks @PaperMisty #4271); clearing the context now asks for confirmation (Thanks @Shinemind-ops #4306).
 - **First-run guide**: on first use, a guide walks you through setting up a model and, optionally, the assistant's name, how it addresses you and its style. It can be skipped at any time. Available in the Web Console, the desktop client and the mobile app.
 - **Split Markdown editor**: edit Markdown files full screen with the source on the left and a live preview on the right, and drag the divider to resize.
-- **Mobile**: replies can be read aloud, playing automatically when voice replies are on; a new skill market; health data can be read (steps, sleep, heart rate and more, via Android Health Connect and iOS HealthKit, read-only); agents can be deleted and their avatars changed; `/steer` adjusts a reply in progress; the layout follows the window when a foldable is opened or closed; and speech settings can pick a provider automatically (Thanks @zkjqd #4181, #4316, #4362, @ZedingZhang #4199, @fly0sheep-1734 #4194, @a1094174619 #4328).
+- **Mobile**: replies can be read aloud, playing automatically when voice replies are on; a new skill market; health data can be read (steps, sleep, heart rate and more, via Android Health Connect and iOS HealthKit, read-only); agents can be deleted and their avatars changed; `/steer` adjusts a reply in progress; the layout follows the window when a foldable is opened or closed; and speech settings can pick a provider automatically (Thanks @zkjqd #4181, #4316, #4362, #4397, @ZedingZhang #4199, @fly0sheep-1734 #4194, @a1094174619 #4328).
 - **Other**: a notice when a reply is cut off by the output length limit, a resizable session list, a button on file cards to copy the full path, messages added during a run are no longer lost, and file previews in the desktop client refresh automatically (Thanks @Podwarden #4176, @Shinemind-ops #4324, #4382, @JennyMa11 #4189, @shaojunying #4094, #4096, @zkjqd #4085, @code-code567 #4281, #4282).
 
 ## 🧩 Agents & Tools
