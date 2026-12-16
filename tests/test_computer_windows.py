@@ -121,3 +121,29 @@ def test_an_app_hidden_in_the_tray_is_shown_rather_than_started_again(monkeypatc
 
     monkeypatch.setattr(windows, "_tray_window", lambda ref: None)
     assert windows.launch(weixin) and started == ["Weixin.exe"]
+
+
+def test_only_a_hidden_window_titled_with_the_apps_name_is_taken_for_its_main_window(monkeypatch):
+    import types
+
+    windows_ = {  # hwnd: (title, visible, size, pid)
+        1: ("WxTrayIconMessageWindow", False, (1280, 960), 30712),
+        2: ("微信", False, (1342, 902), 30712),
+        3: ("微信", False, (1342, 902), 4242),
+        4: ("微信", True, (900, 600), 30712),
+    }
+    monkeypatch.setattr(windows, "_WNDENUMPROC", lambda visit: visit, raising=False)
+    monkeypatch.setattr(windows, "user32", types.SimpleNamespace(
+        EnumWindows=lambda visit, _: [visit(hwnd, 0) for hwnd in windows_],
+        IsWindowVisible=lambda hwnd: windows_[hwnd][1],
+        GetWindow=lambda hwnd, cmd: 0,
+        GetWindowLongW=lambda hwnd, index: 0), raising=False)
+    monkeypatch.setattr(windows, "_window_text", lambda hwnd: windows_[hwnd][0])
+    monkeypatch.setattr(windows, "_frame", lambda hwnd: (0.0, 0.0) + tuple(float(v) for v in windows_[hwnd][2]))
+    monkeypatch.setattr(windows, "_window_pid", lambda hwnd: windows_[hwnd][3])
+    monkeypatch.setattr(windows, "app_matches", lambda pid, ref: pid == 30712)
+
+    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) == 2
+    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe")) is None
+    del windows_[2]
+    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) is None

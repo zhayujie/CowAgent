@@ -115,10 +115,12 @@ def parse_keys(combo: str) -> Optional[Tuple[int, int]]:
 
 class AppRef(NamedTuple):
     """An installed app. ``target`` is what launches it (a shortcut, an executable or a
-    shell:AppsFolder entry); ``exe`` and ``family`` tell its process, when known."""
+    shell:AppsFolder entry); ``exe`` and ``family`` tell its process, when known; ``name`` is
+    what the Start menu calls it."""
     target: str
     exe: str = ""
     family: str = ""
+    name: str = ""
 
 
 def _norm(path: str) -> str:
@@ -763,7 +765,7 @@ def find_app(name: str) -> Optional[Tuple[AppRef, str]]:
         # It may have been installed since the list was read.
         found = pick_app(name, _installed_apps(fresh=True))
     if found:
-        return found
+        return found[0]._replace(name=found[1]), found[1]
     exe = _exe_on_path(name)
     if exe:
         return AppRef(exe, exe=exe), os.path.splitext(os.path.basename(exe))[0]
@@ -792,7 +794,11 @@ def running_app(ref: AppRef) -> Optional[int]:
 
 def _tray_window(ref: AppRef) -> Optional[int]:
     """The main window of a running copy of ``ref`` hidden away in the tray, the largest one when
-    there are several. Starting such an app again may open a second copy of it instead."""
+    there are several. Starting such an app again may open a second copy of it instead. Apps keep
+    other hidden windows too, to receive messages: only one titled with the app's name is taken."""
+    name = ref.name.strip().casefold()
+    if not name:
+        return None
     handles: List[int] = []
 
     def visit(hwnd, _):
@@ -802,7 +808,9 @@ def _tray_window(ref: AppRef) -> Optional[int]:
     user32.EnumWindows(_WNDENUMPROC(visit), 0)
     best, best_area, matches = None, 0.0, {}
     for hwnd in handles:
-        if user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, _GW_OWNER) or not _window_text(hwnd):
+        if user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, _GW_OWNER):
+            continue
+        if name not in _window_text(hwnd).casefold():
             continue
         ex_style = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
         if ex_style & _WS_EX_TOOLWINDOW and not ex_style & _WS_EX_APPWINDOW:
