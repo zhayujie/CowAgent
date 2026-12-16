@@ -160,7 +160,11 @@ object AppControl {
         screen(s, root)
       }
       "tap" -> target(s, args)?.let { tap(service, s, it) } ?: gone(s, root, args)
-      "type" -> target(s, args)?.let { type(service, s, it, args.optString("text")) } ?: gone(s, root, args)
+      "type" -> if (args.has("element")) {
+        target(s, args)?.let { type(service, s, it, args.optString("text")) } ?: gone(s, root, args)
+      } else {
+        type(service, s, focusedField(s, root), args.optString("text"))
+      }
       "submit" -> submit(service, s, root, args)
       "scroll" -> scroll(service, s, root, args.optString("direction") == "up")
       "back" -> {
@@ -202,6 +206,9 @@ object AppControl {
         e.put("hint", it.take(TEXT_CHARS))
       }
       if (node.isCheckable) e.put("checked", node.isChecked)
+      // Options such as a size or a tab show which one is picked by being selected, not checked.
+      if (node.isSelected) e.put("selected", true)
+      if (node.isEditable && node.isFocused) e.put("focused", true)
       if (!node.isEnabled) e.put("disabled", true)
       elements.put(e)
     }
@@ -263,7 +270,7 @@ object AppControl {
 
   private fun type(service: CowControlService, s: Session, node: AccessibilityNodeInfo, text: String): JSONObject {
     if (node.isPassword) throw ControlError("password_field")
-    if (!node.isEditable) throw ControlError("failed", "That element is not a text field.")
+    if (!node.isEditable) throw ControlError("failed", "That element is not a text field; tap it first if it opens one.")
     val bounds = Rect().also { node.getBoundsInScreen(it) }
     s.steps++
     service.overlay.step(service.getString(R.string.control_step_type, s.steps), bounds)
@@ -276,6 +283,12 @@ object AppControl {
     s.lastField = node
     return result(service, s)
   }
+
+  /** The field a search page or a reply box usually opens with the keyboard already up. */
+  private fun focusedField(s: Session, root: AccessibilityNodeInfo): AccessibilityNodeInfo =
+    root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+      ?: s.lastField?.takeIf { it.refresh() }
+      ?: throw ControlError("failed", "No text field has focus. Give the field's number, or tap one first.")
 
   private fun submit(service: CowControlService, s: Session, root: AccessibilityNodeInfo, args: JSONObject): JSONObject {
     val field = (if (args.has("element")) node(s, args) else null)

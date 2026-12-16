@@ -17,6 +17,7 @@ _ERRORS = {
     "control_off": "App control is off. Ask the user to turn on \"CowAgent app control\" in the phone's "
                    "Settings > Accessibility, then try again.",
     "not_started": "No app is being operated. Call start first; the user is asked to allow it.",
+    "control_off_step": "App control is off. Call start again: it asks the user to turn it on.",
     "taken_over": "The user took over. Stop operating the app and tell them where you got to.",
     "self_app": "CowAgent cannot operate itself.",
     "no_app": "No app with that name is installed.",
@@ -58,7 +59,7 @@ class PhoneUi(PhoneTool):
             "action": {"type": "string", "enum": list(ACTIONS)},
             "app": {"type": "string", "description": "start: the app's name as shown on the phone, e.g. \"Settings\"."},
             "element": {"type": "integer", "description": "tap / type / submit: the element's number from the last "
-                        "screen; submit defaults to the field typed into last."},
+                        "screen; type defaults to the field in focus, submit to the field typed into last."},
             "text": {"type": "string", "description": "type: the text to enter."},
             "direction": {"type": "string", "enum": ["down", "up"], "description": "scroll: default down."},
         },
@@ -93,11 +94,11 @@ class PhoneUi(PhoneTool):
                 return result
             if session:
                 _allowed_sessions.add(session)
-            return ToolResult.success(_as_dict(result.result))
+            return _step_result(_as_dict(result.result))
         if not control.ready():
-            return ToolResult.fail(f"Error: {_ERRORS['control_off']}")
+            return ToolResult.fail(f"Error: {_ERRORS['control_off_step']}")
         step: Dict[str, Any] = {}
-        if action in ("tap", "type") or (action == "submit" and args.get("element") is not None):
+        if action == "tap" or (action in ("type", "submit") and args.get("element") is not None):
             try:
                 step["element"] = int(args.get("element"))
             except (TypeError, ValueError):
@@ -132,7 +133,42 @@ def _step_result(answer: Dict[str, Any]) -> ToolResult:
     code = answer.get("error")
     if code:
         return ToolResult.fail(f"Error: {_ERRORS.get(code) or answer.get('message') or code}")
+    if isinstance(answer.get("elements"), list):
+        return ToolResult.success(_screen_text(answer))
     return ToolResult.success(answer)
+
+
+def _screen_text(answer: Dict[str, Any]) -> str:
+    """The screen as one line per element, which takes about half the tokens of its JSON."""
+    lines = [str(answer["next"])] if answer.get("next") else []
+    lines.append(f"App: {answer.get('app') or ''}")
+    elements = answer["elements"]
+    for element in elements:
+        if isinstance(element, dict):
+            lines.append(f"[{element.get('n')}] {_element_text(element)}")
+    if not elements:
+        lines.append("Nothing on the screen can be read yet.")
+    if answer.get("scrollable"):
+        lines.append("The screen scrolls.")
+    return "\n".join(lines)
+
+
+def _element_text(element: Dict[str, Any]) -> str:
+    parts = [str(element.get("role") or "text")]
+    if element.get("password"):
+        parts.append("(password)")
+    elif element.get("text"):
+        parts.append(json.dumps(str(element["text"]), ensure_ascii=False))
+    if element.get("hint"):
+        parts.append("hint=" + json.dumps(str(element["hint"]), ensure_ascii=False))
+    if element.get("id"):
+        parts.append(f"id={element['id']}")
+    if element.get("at"):
+        parts.append(f"at {element['at']}")
+    if "checked" in element:
+        parts.append("on" if element["checked"] else "off")
+    parts.extend(f"({flag})" for flag in ("selected", "focused", "disabled") if element.get(flag))
+    return " ".join(parts)
 
 
 def _summary(reply: str) -> str:

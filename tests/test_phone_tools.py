@@ -435,10 +435,50 @@ def test_ui_starts_through_the_app_then_steps_go_to_the_controller(phone, monkey
     assert started.status == "success" and started.result == {"app": "Settings"}
     assert seen[0]["tool"] == "phone_ui" and seen[0]["args"] == {"app": "Settings"}
 
-    assert tool.execute({"action": "screen"}).result["elements"][0]["text"] == "Storage"
+    assert tool.execute({"action": "screen"}).result == 'App: Settings\n[1] text "Storage"'
     assert tool.execute({"action": "tap", "element": "1"}).status == "success"
     assert tool.execute({"action": "scroll", "direction": "UP"}).status == "success"
     assert control.calls == [("screen", {}), ("tap", {"element": 1}), ("scroll", {"direction": "up"})]
+
+
+def test_ui_lists_the_screen_one_line_per_element(phone, monkeypatch):
+    screen = {
+        "app": "Shop", "scrollable": True, "next": "Element 9 is no longer on the screen. This is the screen now.",
+        "elements": [
+            {"n": 1, "role": "input", "text": "milk tea", "hint": "Search", "focused": True},
+            {"n": 2, "role": "button", "id": "cart_btn", "at": "bottom-right"},
+            {"n": 3, "role": "button", "text": "Large\n¥18", "selected": True},
+            {"n": 4, "role": "checkbox", "text": "Less ice", "checked": False},
+            {"n": 5, "role": "input", "password": True},
+            {"n": 6, "role": "button", "text": "Pay", "disabled": True},
+        ],
+    }
+    shown = _ui(monkeypatch, _Control(answers={"screen": screen})).execute({"action": "screen"}).result
+    assert shown.splitlines() == [
+        "Element 9 is no longer on the screen. This is the screen now.",
+        "App: Shop",
+        '[1] input "milk tea" hint="Search" (focused)',
+        "[2] button id=cart_btn at bottom-right",
+        '[3] button "Large\\n¥18" (selected)',
+        '[4] checkbox "Less ice" off',
+        "[5] input (password)",
+        '[6] button "Pay" (disabled)',
+        "The screen scrolls.",
+    ]
+
+    empty = _ui(monkeypatch, _Control(answers={"screen": {"app": "Shop", "elements": []}})).execute({"action": "screen"})
+    assert empty.result == "App: Shop\nNothing on the screen can be read yet."
+    finished = _ui(monkeypatch, _Control(answers={"finish": {"ok": True, "steps": 3}})).execute({"action": "finish"})
+    assert finished.result == {"ok": True, "steps": 3}
+
+
+def test_ui_types_into_the_field_in_focus_unless_one_is_named(phone, monkeypatch):
+    control = _Control()
+    tool = _ui(monkeypatch, control)
+    assert tool.execute({"action": "type", "text": "milk tea"}).status == "success"
+    assert tool.execute({"action": "type", "element": "2", "text": "hi"}).status == "success"
+    assert tool.execute({"action": "type", "element": "x", "text": "hi"}).status == "error"
+    assert control.calls == [("type", {"text": "milk tea"}), ("type", {"element": 2, "text": "hi"})]
 
 
 def test_ui_asks_once_per_conversation_until_the_user_takes_over(phone, monkeypatch):
@@ -493,7 +533,7 @@ def test_ui_start_with_control_off_lets_the_app_send_the_user_to_settings(phone,
 
 def test_ui_reports_why_a_step_did_not_run(phone, monkeypatch):
     off = _ui(monkeypatch, _Control(ready=False)).execute({"action": "screen"})
-    assert off.status == "error" and "Accessibility" in off.result
+    assert off.status == "error" and "Call start again" in off.result
 
     tool = _ui(monkeypatch, _Control(answers={"tap": {"error": "taken_over"}}))
     taken = tool.execute({"action": "tap", "element": 2})
