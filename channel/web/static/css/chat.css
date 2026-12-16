@@ -1120,8 +1120,8 @@
 }
 
 /* --------------------------------------------------------------------
- * Voice pill — compact custom audio player used by mic uploads and TTS
- * replies. Replaces the bulky native <audio controls> with a play/pause
+ * Voice pill — compact custom audio player used by mic uploads (replies
+ * play from their speak button). Replaces the bulky native <audio controls> with a play/pause
  * icon + thin progress bar + duration counter so it blends into chat
  * bubbles without the chrome-grey browser default look.
  * ------------------------------------------------------------------ */
@@ -1142,9 +1142,6 @@
 .dark .voice-pill {
     background: rgba(255, 255, 255, 0.08);
     color: rgb(var(--cw-slate-300));
-}
-.voice-pill[data-loading="1"] {
-    opacity: 0.65;
 }
 .voice-pill-btn {
     width: 22px;

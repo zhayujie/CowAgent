@@ -237,6 +237,7 @@ function dispatchMessage(text, attachments) {
 }
 
 function reloadHistoryView() {
+    stopBotSpeech();
     messagesDiv.innerHTML = '';
     historyPage = 0;
     historyHasMore = false;
@@ -378,7 +379,6 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     <div class="agent-steps"></div>
                     <div class="answer-content sse-streaming"></div>
                     <div class="media-content"></div>
-                    <div class="bot-audio-slot"></div>
                 </div>
                 <div class="bot-message-meta flex items-center gap-2 mt-1.5 flex-wrap">
                     <span class="text-xs text-slate-400 dark:text-slate-500">${formatTime(timestamp)}</span>
@@ -426,6 +426,15 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
     // Holds the live EventSource so terminal events (done/voice_attach/error)
     // can close it. During replay there is no live connection (null).
     let currentEs = null;
+
+    // After `done` the reply's speak button spins while the stream waits on
+    // its speech. A stream with none to wait for ends before the timer fires.
+    let speechPendingTimer = null;
+    let speechPendingEl = null;
+    function clearSpeechPending() {
+        if (speechPendingTimer) { clearTimeout(speechPendingTimer); speechPendingTimer = null; }
+        if (speechPendingEl) { setBotSpeechLoading(speechPendingEl, false); speechPendingEl = null; }
+    }
 
     // Deltas may arrive in a burst (an upstream that buffers the reply and
     // flushes it at once). Re-rendering the whole answer per delta would then
@@ -921,6 +930,14 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     refreshTimeline();
                 }
                 renderBotSpeakerButton(botEl, finalText);
+                clearSpeechPending();
+                if (!cancelled && finalText && targetBotEl) {
+                    speechPendingTimer = setTimeout(() => {
+                        speechPendingTimer = null;
+                        speechPendingEl = targetBotEl;
+                        setBotSpeechLoading(targetBotEl, true);
+                    }, SPEECH_PENDING_DELAY_MS);
+                }
                 scrollChatToBottom();
 
                 if (typeof maybeAutoOpenArtifact === 'function') maybeAutoOpenArtifact();
@@ -928,9 +945,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 if (sessionPanelOpen) loadSessionList();
 
             } else if (item.type === 'voice_attach') {
-                // TTS finished — attach a playable audio element to the
-                // persisted bot bubble. If history is still loading after a
-                // session switch, keep the attachment until that bubble exists.
+                // TTS finished — give the persisted bot bubble its speech. If
+                // history is still loading after a session switch, keep the
+                // attachment until that bubble exists.
+                clearSpeechPending();
                 if (item.url && completedBotSeq !== null) {
                     rememberPendingVoiceAttachment(
                         ownerSession, completedBotSeq, item.url
@@ -940,12 +958,14 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
 
             } else if (item.type === 'stream_end') {
                 done = true;
+                clearSpeechPending();
                 if (currentEs) { currentEs.close(); }
                 delete activeStreams[requestId];
                 clearOwnerRequest();
 
             } else if (item.type === 'resync_required') {
                 done = true;
+                clearSpeechPending();
                 settlePendingTools();
                 if (currentEs) { currentEs.close(); }
                 delete activeStreams[requestId];
@@ -957,6 +977,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
 
             } else if (item.type === 'error') {
                 done = true;
+                clearSpeechPending();
                 settlePendingTools();
                 if (currentEs) { currentEs.close(); }
                 delete activeStreams[requestId];
@@ -1105,6 +1126,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
 
             // Exhausted retries. Only surface the failure in the owning view —
             // a background session must not mutate the currently shown chat.
+            clearSpeechPending();
             clearOwnerRequest();
             settlePendingTools();
             if (!isActive()) return;
