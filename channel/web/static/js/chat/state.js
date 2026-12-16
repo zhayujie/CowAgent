@@ -13,6 +13,8 @@ let sessionActiveRequest = {};   // agent_id + session_id -> request_id
 const PENDING_VOICE_ATTACH_TTL_MS = 2 * 60 * 1000;
 const PENDING_VOICE_ATTACH_MAX = 100;
 const pendingVoiceAttachments = new Map(); // session_id:bot_seq -> pending audio
+// With no speech to make, the backend ends the stream right after `done`.
+const SPEECH_PENDING_DELAY_MS = 400;
 
 function runtimeSessionKey(sid, agentId = activeAgentId) {
     return `${agentId || defaultAgentId || 'default'}::${sid}`;
