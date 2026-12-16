@@ -379,6 +379,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     <div class="agent-steps"></div>
                     <div class="answer-content sse-streaming"></div>
                     <div class="media-content"></div>
+                    <div class="bot-audio-slot"></div>
                 </div>
                 <div class="bot-message-meta flex items-center gap-2 mt-1.5 flex-wrap">
                     <span class="text-xs text-slate-400 dark:text-slate-500">${formatTime(timestamp)}</span>

@@ -643,6 +643,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
                 ${stepsHtml ? `<div class="agent-steps">${stepsHtml}</div>` : ''}
                 <div class="answer-content">${renderMarkdown(displayContent)}</div>
                 <div class="media-content">${artifactsHtml}${stepTaskCardsHtml(msg && msg.steps)}${stepScheduleCardsHtml(msg && msg.steps)}${scheduleCardHtml(msg && msg.schedule_task_id, '', true)}</div>
+                <div class="bot-audio-slot"></div>
             </div>
             <div class="bot-message-meta flex items-center gap-2 mt-1.5 flex-wrap">
                 <span class="text-xs text-slate-400 dark:text-slate-500">${formatTime(timestamp)}</span>
@@ -672,8 +673,9 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     return el;
 }
 
-// A reply's speech is played from its speak button, which turns into a stop
-// button while it plays. One reply speaks at a time.
+// A reply's speech shows as a voice pill under the answer. Its speak button
+// plays the pill's audio and turns into a stop button while it plays. One
+// reply speaks at a time.
 let _speechAudio = null;
 let _speechBotEl = null;
 
@@ -699,20 +701,24 @@ function stopBotSpeech() {
     if (botEl) _setSpeakState(botEl, 'idle');
 }
 
-function playBotSpeech(botEl) {
-    const url = botEl && botEl.dataset.audioUrl;
-    if (!url) return;
-    stopBotSpeech();
-    const audio = new Audio(url);
-    _speechAudio = audio;
-    _speechBotEl = botEl;
-    _setSpeakState(botEl, 'playing');
+// Track a reply's pill audio, whether the pill or the speak button started it.
+function _bindBotSpeech(botEl, audio) {
+    audio.addEventListener('play', () => {
+        if (_speechAudio === audio) return;
+        stopBotSpeech();
+        _speechAudio = audio;
+        _speechBotEl = botEl;
+        _setSpeakState(botEl, 'playing');
+    });
     const settle = () => { if (_speechAudio === audio) stopBotSpeech(); };
     audio.addEventListener('ended', settle);
     audio.addEventListener('pause', settle);
     audio.addEventListener('error', settle);
-    // Autoplay may be blocked by the browser; the button stays to play it.
-    audio.play().catch(settle);
+}
+
+function playBotSpeech(botEl) {
+    const audio = botEl && botEl.querySelector('.bot-audio-slot audio');
+    if (audio) audio.play().catch(() => {});
 }
 
 function _onSpeakClick(btn, botEl, text) {
@@ -734,16 +740,30 @@ function setBotSpeechLoading(botEl, on) {
     }
 }
 
-// Give a bot bubble its speech, from a live TTS push or history replay.
+// Give a bot bubble its speech as a voice pill, from a live TTS push, a
+// manual read-aloud or history replay. History replay never autoplays.
 // Silent failures: never throws.
 function attachAudioToBotBubble(botEl, audioUrl, opts) {
     try {
         if (!botEl || !audioUrl) return;
-        botEl.dataset.audioUrl = audioUrl;
+        const slot = botEl.querySelector('.bot-audio-slot');
+        if (!slot) return;
+        if (botEl.dataset.audioUrl !== audioUrl) {
+            if (_speechBotEl === botEl) stopBotSpeech();
+            botEl.dataset.audioUrl = audioUrl;
+            slot.innerHTML = '';
+            slot.style.marginTop = '6px';
+            const pill = renderVoicePill(audioUrl);
+            slot.appendChild(pill);
+            _bindBotSpeech(botEl, pill.querySelector('audio'));
+            // The pill makes the bubble taller; keep a reader at the bottom there.
+            if (botEl.isConnected) refreshChatScrollControls();
+        }
         const btn = botEl.querySelector('.speak-msg-btn');
-        if (!btn) return;
-        btn.style.display = '';
-        if (!btn.onclick) btn.onclick = () => _onSpeakClick(btn, botEl, '');
+        if (btn) {
+            btn.style.display = '';
+            if (!btn.onclick) btn.onclick = () => _onSpeakClick(btn, botEl, '');
+        }
         setBotSpeechLoading(botEl, false);
         if (opts && opts.autoplay && botEl.isConnected) playBotSpeech(botEl);
     } catch (_) { /* silent */ }
@@ -822,8 +842,8 @@ function renderVoicePill(audioUrl) {
     };
     const setIcon = (state) => {
         btn.dataset.state = state;
-        btn.querySelector('i').className = state === 'pause' ? 'fas fa-pause' : 'fas fa-play';
-        btn.setAttribute('aria-label', state === 'pause' ? 'pause' : 'play');
+        btn.querySelector('i').className = state === 'stop' ? 'fas fa-stop' : 'fas fa-play';
+        btn.setAttribute('aria-label', state === 'stop' ? 'stop' : 'play');
     };
 
     audio.addEventListener('loadedmetadata', () => {
@@ -841,8 +861,18 @@ function renderVoicePill(audioUrl) {
         fill.style.width = '0%';
         timeEl.textContent = fmt(audio.duration || 0);
     });
-    audio.addEventListener('play',  () => setIcon('pause'));
-    audio.addEventListener('pause', () => setIcon('play'));
+    audio.addEventListener('play', () => {
+        setIcon('stop');
+        // One voice plays at a time, a reply's or the user's own.
+        document.querySelectorAll('.voice-pill audio').forEach(other => {
+            if (other !== audio) other.pause();
+        });
+    });
+    // Stopping, like the desktop's, starts it over next time.
+    audio.addEventListener('pause', () => {
+        setIcon('play');
+        if (!audio.ended) audio.currentTime = 0;
+    });
 
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -903,10 +933,24 @@ function _triggerManualTts(botEl, text) {
         .then(data => {
             if (data && data.status === 'success' && data.audio_url) {
                 attachAudioToBotBubble(botEl, data.audio_url, { autoplay: true });
+                return true;
             }
+            return false;
         })
-        .catch(() => {})
-        .finally(() => setBotSpeechLoading(botEl, false));
+        .catch(() => false)
+        .then(ok => {
+            setBotSpeechLoading(botEl, false);
+            if (!ok) _flashSpeakFailed(botEl);
+        });
+}
+
+function _flashSpeakFailed(botEl) {
+    const btn = botEl.querySelector('.speak-msg-btn');
+    if (!btn) return;
+    btn.dataset.tooltip = t('speak_msg_failed');
+    setTimeout(() => {
+        if (btn.dataset.state === 'idle') btn.dataset.tooltip = t('speak_msg');
+    }, 2500);
 }
 
 function addUserMessage(content, timestamp, attachments) {
