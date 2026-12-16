@@ -662,7 +662,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     `;
     el.querySelector('.answer-content').dataset.rawMd = displayContent;
     if (msg?.extras?.output_truncated) showOutputTruncation(el);
-    // Existing TTS attachment (history replay): mount the player up-front.
+    // Existing TTS attachment (history replay): wire it to the speak button.
     const existingAudio = msg && msg.extras && msg.extras.audio && msg.extras.audio.url;
     if (existingAudio) {
         attachAudioToBotBubble(el, existingAudio, { autoplay: false });
@@ -673,20 +673,99 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     return el;
 }
 
-// Append (or replace) a small audio player inside a bot bubble's
-// dedicated `.bot-audio-slot`. Used by both live TTS pushes and history
-// replay. Silent failures: never throws.
+// A reply's speech shows as a voice pill under the answer. Its speak button
+// plays the pill's audio and turns into a stop button while it plays. One
+// reply speaks at a time.
+let _speechAudio = null;
+let _speechBotEl = null;
+
+function _setSpeakState(botEl, state) {
+    const btn = botEl && botEl.querySelector('.speak-msg-btn');
+    if (!btn) return;
+    btn.dataset.state = state;
+    const icon = btn.querySelector('i');
+    if (icon) {
+        icon.className = state === 'loading' ? 'fas fa-spinner fa-spin'
+            : state === 'playing' ? 'fas fa-stop' : 'fas fa-volume-up';
+    }
+    btn.dataset.tooltip = t(state === 'loading' ? 'speak_msg_loading'
+        : state === 'playing' ? 'speak_msg_stop' : 'speak_msg');
+}
+
+function stopBotSpeech() {
+    const audio = _speechAudio;
+    const botEl = _speechBotEl;
+    _speechAudio = null;
+    _speechBotEl = null;
+    if (audio) audio.pause();
+    if (botEl) _setSpeakState(botEl, 'idle');
+}
+
+// Track a reply's pill audio, whether the pill or the speak button started it.
+function _bindBotSpeech(botEl, audio) {
+    audio.addEventListener('play', () => {
+        if (_speechAudio === audio) return;
+        stopBotSpeech();
+        _speechAudio = audio;
+        _speechBotEl = botEl;
+        _setSpeakState(botEl, 'playing');
+    });
+    const settle = () => { if (_speechAudio === audio) stopBotSpeech(); };
+    audio.addEventListener('ended', settle);
+    audio.addEventListener('pause', settle);
+    audio.addEventListener('error', settle);
+}
+
+function playBotSpeech(botEl) {
+    const audio = botEl && botEl.querySelector('.bot-audio-slot audio');
+    if (audio) audio.play().catch(() => {});
+}
+
+function _onSpeakClick(btn, botEl, text) {
+    if (_speechBotEl === botEl) { stopBotSpeech(); return; }
+    if (btn.dataset.state === 'loading') return;
+    if (botEl.dataset.audioUrl) { playBotSpeech(botEl); return; }
+    if (text) _triggerManualTts(botEl, text);
+}
+
+// Shown while the stream waits on the reply's speech after `done`.
+function setBotSpeechLoading(botEl, on) {
+    const btn = botEl && botEl.querySelector('.speak-msg-btn');
+    if (!btn) return;
+    if (on) {
+        btn.style.display = '';
+        _setSpeakState(botEl, 'loading');
+    } else if (btn.dataset.state === 'loading') {
+        _setSpeakState(botEl, 'idle');
+    }
+}
+
+// Give a bot bubble its speech as a voice pill, from a live TTS push, a
+// manual read-aloud or history replay. History replay never autoplays.
+// Silent failures: never throws.
 function attachAudioToBotBubble(botEl, audioUrl, opts) {
     try {
         if (!botEl || !audioUrl) return;
         const slot = botEl.querySelector('.bot-audio-slot');
         if (!slot) return;
-        slot.innerHTML = '';
-        slot.style.marginTop = '6px';
-        const pill = renderVoicePill(audioUrl, { autoplay: !!(opts && opts.autoplay) });
-        slot.appendChild(pill);
-        const speakBtn = botEl.querySelector('.speak-msg-btn');
-        if (speakBtn) speakBtn.style.display = 'none';
+        if (botEl.dataset.audioUrl !== audioUrl) {
+            if (_speechBotEl === botEl) stopBotSpeech();
+            botEl.dataset.audioUrl = audioUrl;
+            slot.innerHTML = '';
+            slot.style.marginTop = '6px';
+            const pill = renderVoicePill(audioUrl);
+            slot.appendChild(pill);
+            _bindBotSpeech(botEl, pill.querySelector('audio'));
+            // The pill makes the bubble taller; keep a reader at the bottom there.
+            if (botEl.isConnected) refreshChatScrollControls();
+        }
+        const btn = botEl.querySelector('.speak-msg-btn');
+        if (btn) {
+            btn.style.display = '';
+            if (!btn.onclick) btn.onclick = () => _onSpeakClick(btn, botEl, '');
+        }
+        setBotSpeechLoading(botEl, false);
+        if (opts && opts.autoplay && botEl.isConnected) playBotSpeech(botEl);
     } catch (_) { /* silent */ }
 }
 
@@ -739,8 +818,7 @@ function flushPendingVoiceAttachments(sid, autoplay) {
 
 // Build a compact play/pause + progress + duration pill that wraps a
 // hidden <audio>. Returns the root element; safe to embed anywhere.
-function renderVoicePill(audioUrl, opts) {
-    opts = opts || {};
+function renderVoicePill(audioUrl) {
     const wrap = document.createElement('div');
     wrap.className = 'voice-pill';
     wrap.innerHTML = `
@@ -749,6 +827,9 @@ function renderVoicePill(audioUrl, opts) {
         </button>
         <div class="voice-pill-track"><div class="voice-pill-fill"></div></div>
         <span class="voice-pill-time">0:00</span>
+        <a class="voice-pill-dl" href="${audioUrl}" download="${escapeHtml(audioUrl.split('?')[0].split('/').pop() || 'voice')}" data-tip-float data-tooltip="${t('voice_download')}" aria-label="${t('voice_download')}">
+            <i class="fas fa-download"></i>
+        </a>
         <audio preload="metadata" src="${audioUrl}"></audio>
     `;
     const btn = wrap.querySelector('.voice-pill-btn');
@@ -764,8 +845,8 @@ function renderVoicePill(audioUrl, opts) {
     };
     const setIcon = (state) => {
         btn.dataset.state = state;
-        btn.querySelector('i').className = state === 'pause' ? 'fas fa-pause' : 'fas fa-play';
-        btn.setAttribute('aria-label', state === 'pause' ? 'pause' : 'play');
+        btn.querySelector('i').className = state === 'stop' ? 'fas fa-stop' : 'fas fa-play';
+        btn.setAttribute('aria-label', state === 'stop' ? 'stop' : 'play');
     };
 
     audio.addEventListener('loadedmetadata', () => {
@@ -783,8 +864,18 @@ function renderVoicePill(audioUrl, opts) {
         fill.style.width = '0%';
         timeEl.textContent = fmt(audio.duration || 0);
     });
-    audio.addEventListener('play',  () => setIcon('pause'));
-    audio.addEventListener('pause', () => setIcon('play'));
+    audio.addEventListener('play', () => {
+        setIcon('stop');
+        // One voice plays at a time, a reply's or the user's own.
+        document.querySelectorAll('.voice-pill audio').forEach(other => {
+            if (other !== audio) other.pause();
+        });
+    });
+    // Stopping, like the desktop's, starts it over next time.
+    audio.addEventListener('pause', () => {
+        setIcon('play');
+        if (!audio.ended) audio.currentTime = 0;
+    });
 
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -794,29 +885,20 @@ function renderVoicePill(audioUrl, opts) {
             audio.pause();
         }
     });
-
-    if (opts.autoplay) {
-        // Autoplay may be blocked by the browser; fall back silently and
-        // let the user tap the play button.
-        const tryPlay = () => audio.play().catch(() => {});
-        if (audio.readyState >= 2) tryPlay();
-        else audio.addEventListener('canplay', tryPlay, { once: true });
-    }
     return wrap;
 }
 
-// Show the manual "read aloud" button when TTS is configured but the
-// bubble has no audio yet. Lazily probes capability via /api/models so
-// we don't expose the button when nothing can synthesize speech.
+// Wire the "read aloud" button. A bubble without audio only shows it when
+// TTS is configured, probed lazily via /api/models so we don't expose the
+// button when nothing can synthesize speech.
 function renderBotSpeakerButton(botEl, text) {
     if (!botEl || !text || !text.trim()) return;
     const btn = botEl.querySelector('.speak-msg-btn');
     if (!btn) return;
-    if (botEl.querySelector('.bot-audio-slot audio')) return;
+    btn.onclick = () => _onSpeakClick(btn, botEl, text);
+    if (botEl.dataset.audioUrl) return;
     _isTtsReady().then(ready => {
-        if (!ready) return;
-        btn.style.display = '';
-        btn.onclick = () => _triggerManualTts(btn, botEl, text);
+        if (ready) btn.style.display = '';
     });
 }
 
@@ -839,12 +921,8 @@ function _isTtsReady() {
     return _ttsReadyPromise;
 }
 
-function _triggerManualTts(btn, botEl, text) {
-    if (btn.dataset.busy === '1') return;
-    btn.dataset.busy = '1';
-    const icon = btn.querySelector('i');
-    const prev = icon ? icon.className : '';
-    if (icon) icon.className = 'fas fa-spinner fa-spin';
+function _triggerManualTts(botEl, text) {
+    _setSpeakState(botEl, 'loading');
     const payload = { text, session_id: sessionId };
     const rawSeq = botEl.dataset.seq;
     const messageSeq = rawSeq === undefined || rawSeq === '' ? null : Number(rawSeq);
@@ -858,13 +936,24 @@ function _triggerManualTts(btn, botEl, text) {
         .then(data => {
             if (data && data.status === 'success' && data.audio_url) {
                 attachAudioToBotBubble(botEl, data.audio_url, { autoplay: true });
+                return true;
             }
+            return false;
         })
-        .catch(() => {})
-        .finally(() => {
-            btn.dataset.busy = '0';
-            if (icon) icon.className = prev || 'fas fa-volume-up';
+        .catch(() => false)
+        .then(ok => {
+            setBotSpeechLoading(botEl, false);
+            if (!ok) _flashSpeakFailed(botEl);
         });
+}
+
+function _flashSpeakFailed(botEl) {
+    const btn = botEl.querySelector('.speak-msg-btn');
+    if (!btn) return;
+    btn.dataset.tooltip = t('speak_msg_failed');
+    setTimeout(() => {
+        if (btn.dataset.state === 'idle') btn.dataset.tooltip = t('speak_msg');
+    }, 2500);
 }
 
 function addUserMessage(content, timestamp, attachments) {

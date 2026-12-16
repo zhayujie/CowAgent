@@ -27,6 +27,7 @@ import { useSessionStore, sessionOwner } from '../store/sessionStore'
 import { useAgentStore } from '../store/agentStore'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { startNewChat } from '../lib/newChat'
+import { stopSpeech } from '../lib/speech'
 import { CONFIG_FIELD_MAX_TOKENS, focusConfigField } from '../lib/configFocus'
 import { followingAfterUserScroll, shouldApplyBottomScroll, shouldFollowContentChange, shouldShowScrollToBottom } from '../lib/chatScroll'
 
@@ -139,6 +140,9 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
     setViewing(activeId)
     return () => setViewing(null)
   }, [activeId])
+
+  // A reply read aloud belongs to its conversation: leaving it ends the reading.
+  useEffect(() => stopSpeech, [activeId])
 
   // Load history when switching to a session that hasn't been loaded yet.
   useEffect(() => {
@@ -319,7 +323,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
   }, [messages, activeId, isStreaming, cancelQueuedScroll, scrollToBottom, updateScrollButton])
 
   const handleSend = useCallback(
-    async (text: string, attachments: Attachment[], display?: string) => {
+    async (text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => {
       const sid = activeId
       const isFirst = (useChatStore.getState().sessions[sid]?.messages.length ?? 0) === 0
       titlePendingRef.current = isFirst
@@ -329,7 +333,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       followBottomRef.current = true
       cancelQueuedScroll()
       useTimelineStore.getState().setJumping(false)
-      await send(sid, text, attachments, display)
+      await send(sid, text, attachments, display, voiceUrl)
       // After the first message, refresh the list and ask backend to title it.
       if (isFirst) {
         try {
@@ -614,7 +618,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       </div>
 
       <ChatInput
-        onSend={handleSend}
+        onSend={(text, attachments, voiceUrl) => void handleSend(text, attachments, undefined, voiceUrl)}
         onNewChat={handleNewChat}
         onStop={handleStop}
         onClearContext={handleClearContext}

@@ -41,6 +41,7 @@ import { BasePresetChips, ManageKeyLink, activeBasePreset, initialApiBase, order
 import { CODEX_PROVIDER_ID, CodexVendorModal } from './CodexLogin'
 import { COWAGENT_PROVIDER_ID, CowAgentSignInCard } from '../../components/CowAgentSignIn'
 import { isChatConfigured } from '../../store/onboardingStore'
+import { forgetTtsState } from '../../lib/speech'
 
 // Whether the "add custom provider" entry is available. Defaults to true.
 const allowCustomProviders = product.models?.allowCustomProviders !== false
@@ -85,6 +86,7 @@ const ModelsTab: React.FC<ModelsTabProps> = ({ baseUrl, addVendor, onAddVendorHa
   const clearVendorEdit = useCallback(() => setVendorEditId(null), [])
 
   const load = useCallback(async () => {
+    forgetTtsState()
     try {
       const fresh = await apiClient.getModels()
       setData(fresh)

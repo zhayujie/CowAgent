@@ -1,10 +1,11 @@
 import { create } from 'zustand'
 import apiClient from '../api/client'
 import { useWorkspaceStore } from './workspaceStore'
-import { sessionOwner } from './sessionStore'
+import { sessionOwner, useSessionStore } from './sessionStore'
 import { cfgFor } from './sessionSettingsStore'
 import { findAgent } from './agentStore'
 import { notifyRunDone } from '../lib/taskNotify'
+import { isVoiceReplyOn, playSpeech } from '../lib/speech'
 import { useUnreadStore } from './unreadStore'
 import { parseAttachmentMarkers } from '../lib/fileKind'
 import { handoffPayload } from '../lib/handoff'
@@ -42,8 +43,9 @@ interface ChatState {
   getSession: (sid: string) => SessionRuntime
   ensureSession: (sid: string) => void
 
-  /** `display` is shown for the turn instead of `text`, which the agent still gets. */
-  send: (sid: string, text: string, attachments: Attachment[], display?: string) => Promise<void>
+  /** `display` is shown for the turn instead of `text`, which the agent still gets.
+   *  `voiceUrl` sends `text` as the transcript of that recording. */
+  send: (sid: string, text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => Promise<void>
   cancel: (sid: string) => Promise<void>
   regenerate: (sid: string, botMessageId: string) => Promise<void>
   editUserMessage: (sid: string, messageId: string) => { text: string; attachments: Attachment[] } | null
@@ -84,6 +86,12 @@ export function onTurnEnd(fn: TurnEndListener): () => void {
 // the history is left to load on the next visit to the session.
 const RELOAD_AFTER_DROP_ATTEMPTS = 30
 const RELOAD_AFTER_DROP_INTERVAL_MS = 2000
+
+const POST_DONE_TAIL_MS = 1500
+// The backend ends a stream at most 60s after `done` (SSE_POST_DONE_TAIL_SECONDS).
+const SPEECH_TAIL_MS = 65_000
+// With no speech to make, the backend ends the stream right after `done`.
+const SPEECH_PENDING_DELAY_MS = 400
 
 // A reply running with no stream here (the window was reloaded mid-reply, or
 // its stream dropped while the backend went on) is followed by rereading the
@@ -360,7 +368,14 @@ export const useChatStore = create<ChatState>((set, get) => {
   const attachStream = (sid: string, requestId: string, botId: string) => {
     const es = apiClient.createSSEStream(requestId)
     streams[sid] = es
+    // Known by the time the answer is in.
+    void isVoiceReplyOn()
     let tailTimer: ReturnType<typeof setTimeout> | null = null
+    let closed = false
+    // The bubble shown waiting on its speech after `done`, and the timer that
+    // marks it: a stream with nothing to wait for ends at once, before it fires.
+    let speechTimer: ReturnType<typeof setTimeout> | null = null
+    let speechMsgId = ''
     // Set on a user-initiated cancel so a trailing error event doesn't fire a
     // spurious "task failed" notification.
     let userCancelled = false
@@ -428,9 +443,18 @@ export const useChatStore = create<ChatState>((set, get) => {
     }
 
     const closeStream = () => {
+      closed = true
       if (tailTimer) {
         clearTimeout(tailTimer)
         tailTimer = null
+      }
+      if (speechTimer) {
+        clearTimeout(speechTimer)
+        speechTimer = null
+      }
+      if (speechMsgId) {
+        updateMsg(sid, speechMsgId, (m) => (m.speechPending ? { ...m, speechPending: false } : m))
+        speechMsgId = ''
       }
       es.close()
       if (streams[sid] === es) delete streams[sid]
@@ -761,19 +785,40 @@ export const useChatStore = create<ChatState>((set, get) => {
             notifyRunDone(sid, 'done', data.content || '')
             useWorkspaceStore.getState().maybeAutoOpen()
           }
-          // Backend keeps the stream open for a short tail (e.g. TTS audio via
-          // voice_attach). Close it ourselves if nothing else arrives.
+          // The backend keeps the stream open after `done` for the reply's
+          // speech (`voice_attach`) and ends it with `stream_end`. Without
+          // voice replies only a short tail is kept, as an older backend
+          // holds the stream for a minute and sends no `stream_end`.
           if (tailTimer) clearTimeout(tailTimer)
-          tailTimer = setTimeout(closeStream, 1500)
+          tailTimer = setTimeout(closeStream, POST_DONE_TAIL_MS)
+          if (!stopped) {
+            const id = main.id
+            void isVoiceReplyOn().then((on) => {
+              if (!on || closed) return
+              if (tailTimer) clearTimeout(tailTimer)
+              tailTimer = setTimeout(closeStream, SPEECH_TAIL_MS)
+              speechMsgId = id
+              speechTimer = setTimeout(() => {
+                speechTimer = null
+                updateMsg(sid, id, (m) => ({ ...m, speechPending: true }))
+              }, SPEECH_PENDING_DELAY_MS)
+            })
+          }
           break
         }
 
+        case 'stream_end':
+          closeStream()
+          break
+
         case 'voice_attach':
-          if (data.audio_url) {
+          if (data.url) {
+            const url = data.url
             updateMsg(sid, main.id, (m) => ({
               ...m,
-              extras: { ...(m.extras || {}), audio: data.audio_url },
+              extras: { ...(m.extras || {}), audio: { url, kind: 'tts' } },
             }))
+            if (useSessionStore.getState().activeId === sid) playSpeech(main.id, url)
           }
           finishStream('done')
           break
@@ -834,12 +879,13 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!get().sessions[sid]) patchSession(sid, { ...EMPTY })
     },
 
-    send: async (sid, text, attachments, display) => {
+    send: async (sid, text, attachments, display, voiceUrl) => {
       const userMsg: ChatMessage = {
         id: uid('user'),
         role: 'user',
         content: text,
         display: display || undefined,
+        voiceUrl: voiceUrl || undefined,
         timestamp: Date.now() / 1000,
         attachments: attachments.length ? attachments : undefined,
       }
@@ -872,6 +918,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           agentId: owner || undefined,
           speakerAgentId: addressed && addressed !== owner ? addressed : undefined,
           display: display || undefined,
+          isVoice: !!voiceUrl,
         })
         // The server is the authority on who took the turn; repaint the live
         // bubble if it resolved the mention differently than we guessed.
@@ -953,7 +1000,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // drop the user+bot messages locally from idx-? : remove from the user msg onward
       const userIdx = s.messages.indexOf(userMsg)
       patchMessages(sid, (msgs) => msgs.slice(0, userIdx))
-      await get().send(sid, userMsg.content, userMsg.attachments || [], userMsg.display)
+      await get().send(sid, userMsg.content, userMsg.attachments || [], userMsg.display, userMsg.voiceUrl)
     },
 
     editUserMessage: (sid, messageId) => {

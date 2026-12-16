@@ -1135,16 +1135,13 @@
     color: rgb(var(--cw-slate-600));
     font-size: 12px;
     line-height: 1;
-    max-width: 240px;
+    max-width: 260px;
     user-select: none;
     cursor: default;
 }
 .dark .voice-pill {
     background: rgba(255, 255, 255, 0.08);
     color: rgb(var(--cw-slate-300));
-}
-.voice-pill[data-loading="1"] {
-    opacity: 0.65;
 }
 .voice-pill-btn {
     width: 22px;
@@ -1189,6 +1186,21 @@
     flex-shrink: 0;
     min-width: 28px;
     text-align: right;
+}
+.voice-pill-dl {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
+    color: inherit;
+    opacity: 0.65;
+    transition: opacity 0.15s;
+}
+.voice-pill-dl:hover {
+    opacity: 1;
 }
 .voice-pill audio { display: none; }
 

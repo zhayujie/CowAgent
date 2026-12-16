@@ -714,6 +714,7 @@ function switchSession(newSessionId, agentId) {
     historyHasMore = false;
     historyLoading = false;
 
+    stopBotSpeech();
     messagesDiv.innerHTML = '';
     resetChatScrollForSession();
     if (typeof resetTimeline === 'function') resetTimeline();

@@ -210,6 +210,8 @@ export interface ChatMessage {
   content: string
   /** Shown in place of `content` on a user turn; the agent still gets `content`. */
   display?: string
+  /** A user turn spoken into the mic: its recording, with `content` as the transcript. */
+  voiceUrl?: string
   /** Unix seconds. Backend history uses `created_at`; we normalize to `timestamp`. */
   timestamp: number
   attachments?: Attachment[]
@@ -229,6 +231,8 @@ export interface ChatMessage {
   kind?: 'evolution' | 'divider'
   extras?: Record<string, unknown>
   isStreaming?: boolean
+  /** The answer is in and the stream is still waiting on its speech. */
+  speechPending?: boolean
   isCancelled?: boolean
   /** A reply that never reached its answer: cut off (a crash, a quit) or still running. */
   runState?: RunState
@@ -454,6 +458,7 @@ export type StreamEventType =
   | 'done'
   | 'cancelled'
   | 'voice_attach'
+  | 'stream_end'
   | 'error'
 
 export interface StreamEvent {
@@ -502,7 +507,8 @@ export interface StreamEvent {
   file_name?: string
   file_type?: string
   web_url?: string
-  audio_url?: string
+  /** `voice_attach`: the reply's synthesized audio. */
+  url?: string
   /** `artifact` event fields. */
   rel_path?: string
   kind?: FileKind

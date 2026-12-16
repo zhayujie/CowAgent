@@ -120,6 +120,7 @@ function newChat(optimistic = true, inherit = true) {
     resetSendBtnSendMode();  // fresh session has no in-flight reply
     startPolling();  // bump generation so old loop self-cancels, new loop uses fresh sessionId
     if (typeof resetTimeline === 'function') resetTimeline();
+    stopBotSpeech();
     messagesDiv.innerHTML = '';
     resetChatScrollForSession();
     const ws = document.createElement('div');
