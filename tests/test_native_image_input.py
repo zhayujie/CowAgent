@@ -200,6 +200,33 @@ def test_a_tool_image_follows_its_result_for_this_run_only(workspace):
     assert not any(_has_note(m) for m in later)
 
 
+def test_a_tool_image_goes_to_a_main_model_that_sees_even_with_another_vision_model(workspace, monkeypatch):
+    monkeypatch.setitem(conf(), "tools", {"vision": {"model": "some-other-vision-model"}})
+    ex = _executor(workspace, _Model())
+    _start_run(ex, "look at the app [图片: tmp/photo.png]")
+    _tool_turn(ex, "t1", "tmp/photo.png")
+
+    sent = ex._prepare_messages()
+
+    assert len(_images(sent)) == 1
+    assert _has_note(sent[-1], _TOOL_IMAGE_ATTACHED)
+
+
+def test_a_rejected_tool_image_falls_back_to_the_vision_tool(workspace):
+    model = _Model(fail_with_images="image input is not supported for this model")
+    ex = _executor(workspace, model)
+    _start_run(ex, "look at the app")
+    _tool_turn(ex, "t1", "tmp/photo.png")
+
+    with patch.object(ex, "_identify_complete_turns", return_value=[]):
+        text, _, _ = ex._call_llm_stream()
+
+    assert text == "ok" and len(model.requests) == 2
+    assert len(_images(model.requests[0])) == 1
+    assert _images(model.requests[1]) == []
+    assert _has_note(model.requests[1][-1])
+
+
 def test_a_tool_image_points_a_text_only_model_to_the_vision_tool(workspace):
     model = _Model()
     model.bot.supports_vision = False

@@ -3703,14 +3703,18 @@ class AgentStreamExecutor:
                 return True
         return True
 
-    def _native_vision(self):
-        """The vision tool when the main model would analyze images itself, else None."""
+    def _native_vision(self, any_vision_model: bool = False):
+        """The vision tool when the main model would analyze images itself, else None.
+
+        ``any_vision_model``: the main model looks even when vision is set to another
+        model, as for a screenshot whose pixels it has to click itself."""
         vision = (self.tools or {}).get("vision")
         if vision is None or not hasattr(vision, "runs_on_main_model"):
             return None
         vision.model = self.model
         try:
-            return vision if vision.runs_on_main_model() else None
+            sees = vision.main_model_sees_images() if any_vision_model else vision.runs_on_main_model()
+            return vision if sees else None
         except Exception as e:
             logger.debug(f"[Agent] Native image input skipped: {e}")
             return None
@@ -3719,7 +3723,7 @@ class AgentStreamExecutor:
         """The block for the latest tool image, when the main model can take it."""
         if self._run_images_disabled:
             return None
-        vision = self._native_vision()
+        vision = self._native_vision(any_vision_model=True)
         if vision is None:
             return None
         if self._tool_image_block is None:
