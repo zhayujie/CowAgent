@@ -1,5 +1,17 @@
-import React, { useState } from 'react'
-import { Copy, Check, ChartColumn, RefreshCw, Trash2, File as FileIcon, Folder, Sprout } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import {
+  Copy,
+  Check,
+  ChartColumn,
+  RefreshCw,
+  Trash2,
+  File as FileIcon,
+  Folder,
+  Sprout,
+  Volume2,
+  Square,
+  Loader2,
+} from 'lucide-react'
 import type { Attachment, ChatMessage, MessageUsage } from '../types'
 import { t, tf } from '../i18n'
 import apiClient from '../api/client'
@@ -17,6 +29,8 @@ import AgentAvatar from './AgentAvatar'
 import Tooltip from './Tooltip'
 import { useAgentStore } from '../store/agentStore'
 import { useSessionSettingsStore, selectSharedConversation } from '../store/sessionSettingsStore'
+import { useSessionStore } from '../store/sessionStore'
+import { isTtsReady, playSpeech, speechUrlOf, stopSpeech, useSpeechPlaying } from '../lib/speech'
 import { product } from '@product'
 
 interface MessageBubbleProps {
@@ -113,6 +127,54 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     navigator.clipboard.writeText(message.content)
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
+  }
+
+  const sessionId = useSessionStore((s) => s.activeId)
+  const playing = useSpeechPlaying(message.id)
+  const [speechUrl, setSpeechUrl] = useState('')
+  const [speechBusy, setSpeechBusy] = useState(false)
+  const [speechFailed, setSpeechFailed] = useState(false)
+  const [ttsReady, setTtsReady] = useState(false)
+  const storedSpeechUrl = speechUrlOf(message.extras)
+  const canSpeak = !isUser && !message.isStreaming && !!message.content.trim()
+  useEffect(() => {
+    if (!canSpeak || storedSpeechUrl) return
+    let live = true
+    isTtsReady().then((ready) => live && setTtsReady(ready))
+    return () => {
+      live = false
+    }
+  }, [canSpeak, storedSpeechUrl])
+
+  const speechLoading = speechBusy || !!message.speechPending
+
+  const speak = async () => {
+    if (playing) {
+      stopSpeech()
+      return
+    }
+    if (speechLoading) return
+    let url = storedSpeechUrl || speechUrl
+    if (!url) {
+      setSpeechBusy(true)
+      try {
+        const res = await apiClient.voiceTts(message.content, sessionId || undefined, message.botSeq)
+        if (res.status === 'success' && res.audio_url) {
+          url = res.audio_url
+          setSpeechUrl(url)
+        }
+      } catch {
+        /* reported below */
+      } finally {
+        setSpeechBusy(false)
+      }
+    }
+    if (!url) {
+      setSpeechFailed(true)
+      setTimeout(() => setSpeechFailed(false), 2500)
+      return
+    }
+    playSpeech(message.id, url)
   }
 
   // Open a sent file: prefer the local path via Electron (Finder / default
@@ -363,11 +425,37 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
         {/* Hover actions (only when finished) */}
         {!message.isStreaming && (message.content || message.error) && (
-          <div className="flex items-center gap-0.5 mt-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div
+            className={`flex items-center gap-0.5 mt-1 transition-opacity ${
+              playing || speechLoading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            }`}
+          >
             <span className="text-[11px] text-content-tertiary mr-1">{fmtTime(message.timestamp)}</span>
             <HoverAction onClick={copy} title={t('msg_copy')}>
               {copied ? <Check size={13} /> : <Copy size={13} />}
             </HoverAction>
+            {canSpeak && (storedSpeechUrl || ttsReady || message.speechPending) && (
+              <HoverAction
+                onClick={speak}
+                title={t(
+                  speechFailed
+                    ? 'msg_speak_failed'
+                    : speechLoading
+                      ? 'msg_speak_loading'
+                      : playing
+                        ? 'msg_speak_stop'
+                        : 'msg_speak',
+                )}
+              >
+                {speechLoading ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : playing ? (
+                  <Square size={11} />
+                ) : (
+                  <Volume2 size={13} />
+                )}
+              </HoverAction>
+            )}
             {usageLabel(message.usage) && (
               <Tooltip label={usageLabel(message.usage)}>
                 <span className="inline-flex items-center justify-center w-7 h-7 rounded-md cursor-pointer transition-colors text-content-tertiary hover:text-content hover:bg-surface-2">

@@ -2082,10 +2082,15 @@ class ApiClient {
     return this.postFormData('/api/voice/asr', formData)
   }
 
-  async voiceTts(text: string, sessionId?: string): Promise<{ status: string; audio_url?: string; message?: string }> {
+  // With the reply's seq the backend also stores the audio on that message.
+  async voiceTts(
+    text: string,
+    sessionId?: string,
+    messageSeq?: number,
+  ): Promise<{ status: string; audio_url?: string; message?: string }> {
     return this.request('/api/voice/tts', {
       method: 'POST',
-      body: JSON.stringify({ text, session_id: sessionId }),
+      body: JSON.stringify({ text, session_id: sessionId, message_seq: messageSeq }),
     })
   }
 

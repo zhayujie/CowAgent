@@ -27,6 +27,7 @@ import { useSessionStore, sessionOwner } from '../store/sessionStore'
 import { useAgentStore } from '../store/agentStore'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { startNewChat } from '../lib/newChat'
+import { stopSpeech } from '../lib/speech'
 import { CONFIG_FIELD_MAX_TOKENS, focusConfigField } from '../lib/configFocus'
 import { followingAfterUserScroll, shouldApplyBottomScroll, shouldFollowContentChange, shouldShowScrollToBottom } from '../lib/chatScroll'
 
@@ -139,6 +140,9 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
     setViewing(activeId)
     return () => setViewing(null)
   }, [activeId])
+
+  // A reply read aloud belongs to its conversation: leaving it ends the reading.
+  useEffect(() => stopSpeech, [activeId])
 
   // Load history when switching to a session that hasn't been loaded yet.
   useEffect(() => {
