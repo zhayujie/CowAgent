@@ -105,15 +105,24 @@ class _Mac:
     def find_app(self, name):
         return ("ref", "Calculator") if name.lower() == "calculator" else None
 
-    # The process kept in the tray, and whether the app starts from its shortcut.
+    # The process kept in the tray, whether the app starts from its shortcut, and whether
+    # starting it brings that process's window back.
     tray = None
     shortcut = False
+    tray_comes_back = True
 
     def in_tray(self, ref):
         return self.tray
 
     def starts_from_shortcut(self, ref):
         return self.shortcut
+
+    def has_window(self, pid):
+        return self.tray_comes_back and pid == self.tray and ("launch", "ref") in self.calls
+
+    def close_other_copies(self, keep):
+        self.calls.append(("close_other_copies", keep))
+        return 1
 
     def launch(self, ref):
         self.calls.append(("launch", ref))
@@ -269,17 +278,19 @@ def test_open_leaves_an_app_in_the_tray_for_the_user_to_bring_up(mac):
     assert ("launch", "ref") not in mac.calls
 
 
-def test_open_brings_an_app_back_from_the_tray_through_its_shortcut(mac):
-    mac.tray, mac.shortcut = 77, True
-    assert _tool().execute({"action": "open", "app": "Calculator"}).status == "success"
-    assert computer_tool._state.app.pid == 77
-
-
-def test_open_does_not_take_a_second_copy_the_shortcut_started(mac):
+def test_open_takes_the_tray_copy_back_and_closes_a_second_copy_in_front(mac):
+    # The shortcut brings the tray copy (55) back, and also opens a second copy (77) in front.
     mac.tray, mac.shortcut = 55, True
+    assert _tool().execute({"action": "open", "app": "Calculator"}).status == "success"
+    assert computer_tool._state.app.pid == 55
+    assert ("close_other_copies", 55) in mac.calls
+
+
+def test_open_leaves_the_tray_to_the_user_when_the_shortcut_does_not_bring_it_back(mac):
+    mac.tray, mac.shortcut, mac.tray_comes_back = 55, True, False
     refused = _tool().execute({"action": "open", "app": "Calculator"})
     assert refused.status == "error" and "tray icon" in refused.result
-    assert ("launch", "ref") in mac.calls
+    assert ("launch", "ref") in mac.calls and ("close_other_copies", 55) in mac.calls
     assert computer_tool._state.app is None
 
 

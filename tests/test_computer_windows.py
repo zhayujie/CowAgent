@@ -128,6 +128,35 @@ def test_an_app_is_in_the_tray_only_while_it_has_no_window_up(monkeypatch):
     assert windows.in_tray(chatter) is None
 
 
+def test_a_shortcut_is_started_by_the_shell_and_anything_else_directly(monkeypatch):
+    import types
+
+    started = []
+    monkeypatch.setattr(windows, "running_app", lambda ref: None)
+    monkeypatch.setattr(windows.subprocess, "Popen", lambda args, **kw: started.append(("shell", args[1])))
+    monkeypatch.setattr(windows, "os", types.SimpleNamespace(startfile=lambda target: started.append(("direct", target))),
+                        raising=False)
+    assert windows.launch(AppRef(r"C:\Start Menu\畅聊.lnk"))
+    assert windows.launch(AppRef("shell:AppsFolder\\Example.Chatter"))
+    assert started == [("shell", r"C:\Start Menu\畅聊.lnk"), ("direct", "shell:AppsFolder\\Example.Chatter")]
+
+
+def test_only_other_processes_of_the_same_executable_are_asked_to_close(monkeypatch):
+    import types
+
+    exe = r"D:\Chatter\Chatter.exe"
+    paths = {5100: exe, 6200: exe, 7300: r"D:\Chatter\ChatterHelper.exe"}
+    shown = [types.SimpleNamespace(hwnd=pid * 10, pid=pid, main=True) for pid in paths]
+    shown.append(types.SimpleNamespace(hwnd=1, pid=6200, main=False))
+    closed = []
+    monkeypatch.setattr(windows, "_windows", lambda minimized=False: shown)
+    monkeypatch.setattr(windows, "process_path", lambda pid: paths.get(pid, ""))
+    monkeypatch.setattr(windows, "user32", types.SimpleNamespace(
+        PostMessageW=lambda hwnd, msg, w, l: closed.append((hwnd, msg))), raising=False)
+    assert windows.close_other_copies(5100) == 1
+    assert closed == [(62000, windows._WM_CLOSE)]
+
+
 def test_an_app_started_from_its_shortcut_can_be_asked_back_from_the_tray():
     assert windows.starts_from_shortcut(AppRef(r"C:\ProgramData\Start Menu\Programs\畅聊.LNK"))
     assert not windows.starts_from_shortcut(AppRef("shell:AppsFolder\\D:\\Chatter\\Chatter.exe"))

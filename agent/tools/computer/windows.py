@@ -247,6 +247,7 @@ if sys.platform == "win32":
     user32.SetForegroundWindow.argtypes = [HWND]
     user32.BringWindowToTop.argtypes = [HWND]
     user32.ShowWindow.argtypes = [HWND, ctypes.c_int]
+    user32.PostMessageW.argtypes = [HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
     user32.GetWindowLongW.restype = LONG
     user32.GetWindow.argtypes = [HWND, wintypes.UINT]
@@ -286,6 +287,7 @@ _STILL_ACTIVE = 259
 _GWL_STYLE, _GWL_EXSTYLE = -16, -20
 _WS_EX_TOOLWINDOW, _WS_EX_APPWINDOW = 0x80, 0x40000
 _WS_CAPTION, _GW_OWNER = 0x00C00000, 4
+_WM_CLOSE = 0x0010
 _DWMWA_EXTENDED_FRAME_BOUNDS, _DWMWA_CLOAKED = 9, 14
 _FRAME_HOST = "ApplicationFrameWindow"
 _CORE_WINDOW = "Windows.UI.Core.CoreWindow"
@@ -848,6 +850,25 @@ def starts_from_shortcut(ref: AppRef) -> bool:
     return ref.target.lower().endswith(".lnk")
 
 
+def has_window(pid: int) -> bool:
+    """Whether the process ``pid`` has a window up that the user works in."""
+    return any(window.main and window.pid == pid for window in _windows(minimized=True))
+
+
+def close_other_copies(keep: int) -> int:
+    """Ask the windows of every other process running the executable of ``keep`` to close, as
+    their close button would; the number asked."""
+    exe = _norm(process_path(keep))
+    if not exe:
+        return 0
+    asked = 0
+    for window in _windows(minimized=True):
+        if window.main and window.pid != keep and _norm(process_path(window.pid)) == exe:
+            user32.PostMessageW(window.hwnd, _WM_CLOSE, 0, 0)
+            asked += 1
+    return asked
+
+
 def launch(ref: AppRef) -> bool:
     """Start the app, or bring it up when it already has a window, as opening it from the Start
     menu would for most apps."""
@@ -855,16 +876,19 @@ def launch(ref: AppRef) -> bool:
     if pid is not None:
         AppHandle(pid).activate()
         return True
-    try:
-        os.startfile(ref.target)
-        return True
-    except OSError:
-        pass
-    try:
-        subprocess.Popen(["explorer.exe", ref.target], creationflags=0x08000000)
-        return True
-    except OSError:
-        return False
+    # Started by the shell, as a double-click starts it: started from this process, a shortcut
+    # may open a second copy of an app instead of handing over to the one running.
+    starters = [lambda: subprocess.Popen(["explorer.exe", ref.target], creationflags=0x08000000),
+                lambda: os.startfile(ref.target)]
+    if not starts_from_shortcut(ref):
+        starters.reverse()
+    for start in starters:
+        try:
+            start()
+            return True
+        except OSError:
+            continue
+    return False
 
 
 def _key(vk: int, up: bool) -> "_INPUT":

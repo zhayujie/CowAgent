@@ -210,19 +210,27 @@ class Computer(BaseTool):
         while time.monotonic() < deadline:
             if self.is_cancelled():
                 raise _Refusal("cancelled")
-            front = system.front_app()
-            matches = system.app_matches(front[0], app) if front else False
-            # None: the app cannot be told from its process, so the one that just came up is taken.
-            if matches or (matches is None and front != before):
-                pid = front[0]
-                label = front[1] or label
-                break
+            if tray:
+                # The copy in the tray brings its window back, wherever it lands.
+                if system.has_window(tray):
+                    pid = tray
+                    break
+            else:
+                front = system.front_app()
+                matches = system.app_matches(front[0], app) if front else False
+                # None: the app cannot be told from its process, so the one that just came up is taken.
+                if matches or (matches is None and front != before):
+                    pid = front[0]
+                    label = front[1] or label
+                    break
             time.sleep(0.2)
-        if pid is None:
+        if tray:
+            # The start may also open a second copy, not the one the user works in.
+            system.close_other_copies(tray)
+            if pid is None:
+                raise _Refusal("in_tray")
+        elif pid is None:
             pid = system.running_app(app)
-        # A second copy is not the one the user works in; only its tray icon brings that one back.
-        if tray and pid != tray:
-            raise _Refusal("in_tray")
         if pid is None:
             raise _Refusal("not_opened")
         _state.set_app(system, pid, label)
