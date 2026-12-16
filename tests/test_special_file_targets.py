@@ -29,7 +29,10 @@ def test_reading_tools_refuse_a_fifo_without_a_writer(pipe, name, alias):
     target = pipe
     if alias:
         target = pipe.with_name("alias.txt")
-        target.symlink_to(pipe)
+        try:
+            target.symlink_to(pipe)
+        except OSError:
+            pytest.skip("symlinks are not permitted on this platform")
     # Fork retains the actual imported repository modules. The bounded worker
     # makes a blocking regression observable without stranding the test suite.
     context = multiprocessing.get_context("fork")
@@ -68,7 +71,10 @@ def test_write_preserves_existing_fifo_instead_of_replacing_it(pipe, alias):
     target = pipe
     if alias:
         target = pipe.with_name("alias.txt")
-        target.symlink_to(pipe)
+        try:
+            target.symlink_to(pipe)
+        except OSError:
+            pytest.skip("symlinks are not permitted on this platform")
     result = Write({"cwd": str(pipe.parent)}).execute({"path": str(target), "content": "new text\n"})
     assert result.status == "error"
     assert "regular file" in result.result
@@ -90,7 +96,10 @@ def test_regular_symlink_targets_and_new_files_keep_the_existing_contract(tmp_pa
     source = memory / "note.txt"
     source.write_text("old text\n", encoding="utf-8")
     link = memory / "alias.txt"
-    link.symlink_to(source)
+    try:
+        link.symlink_to(source)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     assert Edit({"cwd": str(tmp_path)}).execute({"path": str(link), "oldText": "old", "newText": "edited"}).status == "success"
     assert link.is_symlink()
     assert Write({"cwd": str(tmp_path)}).execute({"path": str(link), "content": "new text\n"}).status == "success"

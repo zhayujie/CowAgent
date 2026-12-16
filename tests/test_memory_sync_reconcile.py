@@ -162,7 +162,10 @@ def test_a_symlinked_knowledge_root_is_not_mistaken_for_an_empty_one(tmp_path, s
     (shared / "knowledge" / "shared-page.md").write_text(
         "# shared\nGLACIERQUARTZ7731\n", encoding="utf-8"
     )
-    (workspace / "knowledge").symlink_to(shared / "knowledge", target_is_directory=True)
+    try:
+        (workspace / "knowledge").symlink_to(shared / "knowledge", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
 
     manager = _manager(workspace)
     asyncio.run(manager.sync())

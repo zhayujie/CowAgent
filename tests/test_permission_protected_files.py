@@ -92,5 +92,8 @@ def test_shared_project_preserves_registered_workspace_settings(tmp_path, monkey
 
 
 def test_symlink_to_a_protected_file_is_refused(ws):
-    (ws / "link.json").symlink_to(ws / "mcp.json")
+    try:
+        (ws / "link.json").symlink_to(ws / "mcp.json")
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     assert not _check(ws, "write", {"path": "link.json"}).allowed
