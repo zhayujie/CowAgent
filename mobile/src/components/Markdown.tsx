@@ -13,7 +13,6 @@ import {
   Image,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -40,27 +39,20 @@ import {languageOf} from '../utils/highlight';
 import {copyText} from '../utils/clipboard';
 import {CodeText} from './CodeText';
 import {FileSheet} from './FileViews';
+import {HorizontalScroll} from './HorizontalScroll';
 import {Icon} from './Icon';
 import {showToast} from './Toast';
 
-const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
+// A bare "monospace" in Chrome on Chinese Windows resolves to NSimSun, a serif face.
+const MONO = Platform.select({
+  ios: 'Menlo',
+  web: "'JetBrains Mono', 'Fira Code', Consolas, ui-monospace, Menlo, monospace",
+  default: 'monospace',
+});
 // Web preview renders inside a phone-sized frame (see web/index.html).
 // Horizontal padding of the message column (and the scrollbar on web).
 const COLUMN_INSET = 18 * 2;
 const MIN_COL_WIDTH = 110;
-const INLINE_BOX_PAD = 5;
-// A box cannot wrap, and a list marker or the punctuation after it needs room on the same line;
-// a box near a full line has no line it fits on, so Android leaves it past the edge.
-const INLINE_BOX_MAX_SHARE = 0.6;
-
-/** Rough width of a monospace run: wide (CJK) glyphs take about twice a narrow one. */
-function monoWidth(text: string, fontSize: number): number {
-  let width = 0;
-  for (const ch of text) {
-    width += /[\u1100-\uffef]/.test(ch) ? fontSize : fontSize * 0.62;
-  }
-  return width;
-}
 
 /**
  * Tables scroll sideways, so a drag that starts as a text selection in a cell is taken over by
@@ -132,23 +124,9 @@ class ChatRenderer extends Renderer {
 
   codespan(text: string, codeStyle?: TextStyle): ReactNode {
     const path = codeFilePath(text);
-    // Text spans can only paint square tints, so the tint goes on a rounded box when the code fits one.
-    const {backgroundColor, ...glyphs} = StyleSheet.flatten(codeStyle) ?? {};
     if (!path) {
-      // Android rests an inline box on the baseline; the nudge puts its text back on the line.
-      const fits =
-        !text.includes('\n') &&
-        monoWidth(text, glyphs.fontSize ?? 13) + INLINE_BOX_PAD * 2 <= this.contentWidth * INLINE_BOX_MAX_SHARE;
-      if (fits) {
-        return (
-          <View key={this.getKey()} style={[styles.inlineCode, {backgroundColor, maxWidth: this.contentWidth}]}>
-            <Text style={[glyphs, styles.inlineCodeText]}>{text}</Text>
-          </View>
-        );
-      }
-      // Code too long for a box keeps its tint as a square span and wraps with the text.
       return (
-        <Text key={this.getKey()} selectable={this.canSelect} style={[glyphs, {backgroundColor}]}>
+        <Text key={this.getKey()} selectable={this.canSelect} style={codeStyle}>
           {text}
         </Text>
       );
@@ -160,7 +138,7 @@ class ChatRenderer extends Renderer {
         accessibilityRole="link"
         accessibilityLabel={trf('file_open_named', {path})}
         onPress={() => openFileRef(path)}
-        style={[glyphs, styles.codeLink, {color: this.t.accent}]}>
+        style={[codeStyle, styles.codeLink, {color: this.t.accent}]}>
         {text}
       </Text>
     );
@@ -225,12 +203,12 @@ class ChatRenderer extends Renderer {
       </View>
     );
     return (
-      <ScrollView key={this.getKey()} horizontal showsHorizontalScrollIndicator={false}>
+      <HorizontalScroll key={this.getKey()}>
         <View style={tableStyle}>
           {renderRow(header, 'h', true)}
           {rows.map((row, i) => renderRow(row, `r${i}`, false))}
         </View>
-      </ScrollView>
+      </HorizontalScroll>
     );
   }
 }
@@ -257,7 +235,8 @@ function buildStyles(t: Palette): MarkedStyles {
       fontStyle: 'normal',
       fontWeight: '400',
       color: t.inlineCodeText,
-      backgroundColor: t.inlineCodeBg,
+      // The library tints code spans unless told otherwise.
+      backgroundColor: 'transparent',
     },
     code: {
       // The title bar and the code each pad themselves; the library's own padding would inset both.
@@ -407,9 +386,9 @@ function CodeBlock({
           <Text style={[styles.codeCopyText, {color: t.t2}]}>{tr('common_copy')}</Text>
         </Pressable>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeScroll}>
+      <HorizontalScroll contentContainerStyle={styles.codeScroll}>
         <CodeText code={code} lang={lang} style={textStyle} selectable={selectable} />
-      </ScrollView>
+      </HorizontalScroll>
     </View>
   );
 }
@@ -484,13 +463,6 @@ const styles = StyleSheet.create({
   imageMissing: {fontSize: 12, marginVertical: 4},
   fileChip: {fontWeight: '500', textDecorationLine: 'underline'},
   codeBox: {overflow: 'hidden'},
-  inlineCode: {
-    paddingHorizontal: INLINE_BOX_PAD,
-    paddingVertical: 1,
-    borderRadius: 5,
-    transform: [{translateY: Platform.OS === 'android' ? 4 : 2}],
-  },
-  inlineCodeText: {lineHeight: 18},
   codeHead: {
     flexDirection: 'row',
     alignItems: 'center',

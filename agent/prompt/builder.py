@@ -254,7 +254,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "send": "send a local file to the user (local files only; put URLs directly in the reply text)",
             "vision": "analyze images (recognition, description, OCR, etc.)",
             "subagent": "hand a self-contained task to a sub agent and get back only its conclusion",
-            "task": "manage this conversation's background tasks: create (only when the user asks), check, follow up, stop",
+            "task": "run long or waiting work in the background without blocking this chat; check, follow up, stop",
         }
     else:
         core_summaries = {
@@ -277,7 +277,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "send": "发送本地文件给用户（仅限本地文件，URL直接放在回复文本中）",
             "vision": "分析图片内容（识别、描述、OCR文字提取等）",
             "subagent": "把一件自成一体的任务交给子 Agent，只拿回它的结论",
-            "task": "管理本会话的后台任务：创建（仅在用户明确要求时）、查询、补充要求、停止",
+            "task": "把耗时或需要等待的工作放到后台，不阻塞当前对话；查询、补充要求、停止",
         }
 
     # Preferred display order
@@ -497,8 +497,8 @@ def _build_memory_section(
     if not has_memory_tools:
         return []
 
-    from datetime import datetime
-    today_file = datetime.now().strftime("%Y-%m-%d") + ".md"
+    from common.timezone import now_in_timezone
+    today_file = now_in_timezone().strftime("%Y-%m-%d") + ".md"
 
     if language == "en":
         lines = [
@@ -533,6 +533,7 @@ def _build_memory_section(
         f"- Structured knowledge → `{kb_dir}/` (see the knowledge system)",
             "- Append → `edit` tool with empty oldText",
             "- Modify → `edit` tool with oldText set to the text to replace",
+            "- Info that only holds on this machine (paths, ports, environment setup) → note which device",
             "- **Never write sensitive info** (API keys, tokens, etc.)",
             "",
             "**Principle**: use memory naturally, as if you simply knew it; don't bring it up unless asked.",
@@ -571,6 +572,7 @@ def _build_memory_section(
             f"- 结构化知识 → `{kb_dir}/`（见知识系统）",
             "- 追加 → `edit` 工具，oldText 留空",
             "- 修改 → `edit` 工具，oldText 填写要替换的文本",
+            "- 只属于本机的信息（路径、端口、环境配置等）注明所在设备",
             "- **禁止写入敏感信息**（API密钥、令牌等）",
             "",
             "**使用原则**: 自然使用记忆，就像你本来就知道；不用刻意提起，除非用户问起。",
@@ -1119,6 +1121,11 @@ def _build_runtime_section(runtime_info: Dict[str, Any], language: str) -> List[
                 runtime_parts.append(f"{model_label}={runtime_info['model']}")
     elif runtime_info.get("model"):
         runtime_parts.append(f"{model_label}={runtime_info['model']}")
+    if callable(runtime_info.get("_get_device")):
+        try:
+            runtime_parts.append(f"{'device' if is_en else '设备'}={runtime_info['_get_device']()}")
+        except Exception as e:
+            logger.debug(f"[PromptBuilder] Failed to get device name: {e}")
     if runtime_info.get("workspace"):
         runtime_parts.append(f"{workspace_label}={runtime_info['workspace']}")
     # Only add channel if it's not the default "web"

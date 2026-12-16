@@ -45,4 +45,6 @@ cow restore cow-backup.zip --workspace ~/cow-restored
 
 恢复命令会在写入前校验归档格式和所有路径。它会覆盖同名文件，但不会删除目标目录中无关的现有文件。如果检测到当前 CowAgent 数据，会先在所选归档旁创建 `cow-pre-restore-*.zip` 回滚备份。
 
+显式指定 `--workspace` 时，命令还可能为即将覆盖已有文件的每个工作区生成单独的回滚包，保存这些文件的原内容。要恢复这部分文件，请将对应归档传给 `cow restore`，并用 `--workspace` 指定命令打印的目标路径。原实例的配置保存在实例回滚包中。
+
 无人值守脚本可传入 `--yes` 确认覆盖。

@@ -54,3 +54,30 @@ def test_unknown_tool_falls_through_to_the_not_found_path():
 def test_split_advice_only_goes_to_the_file_writing_tools():
     assert "use edit rather than" in _cut_off_message("the output token limit", "write")
     assert "use edit rather than" not in _cut_off_message("the output token limit", "bash")
+
+
+# A stream that ends with no finish_reason, cut right after a "}" inside the
+# content (#4198). json-repair would close the string and the object.
+_CUT_AFTER_BRACE = '{"path": "/root/cow/billing.py", "content": "RATES = {\\"basic\\": 12, \\"pro\\": 36}'
+
+
+def test_cut_args_ending_in_brace_without_finish_reason_are_not_repaired():
+    args, error = _parse_tool_args(_CUT_AFTER_BRACE, None, "write")
+    assert args == {}
+    assert "cut off by the reply ending before the model finished" in error
+
+
+def test_cut_args_ending_in_brace_at_the_token_limit_still_report_the_limit():
+    args, error = _parse_tool_args(_CUT_AFTER_BRACE, "length", "write")
+    assert args == {}
+    assert "cut off by the output token limit" in error
+
+
+def test_valid_args_without_finish_reason_still_parse():
+    assert _parse_tool_args('{"path": "a.py", "content": "x"}', None, "write") == ({"path": "a.py", "content": "x"}, None)
+
+
+def test_repairable_args_from_a_finished_reply_are_still_repaired():
+    args, error = _parse_tool_args('{"path": "a.py", "content": "x",}', "tool_calls", "write")
+    assert error is None
+    assert args == {"path": "a.py", "content": "x"}

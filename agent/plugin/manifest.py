@@ -22,7 +22,8 @@ KNOWN_PERMISSIONS = frozenset({
     "fs.write",     # writes files outside its own data directory
     "shell",        # runs commands or subprocesses
     "send",         # sends messages on the owner's behalf
-    "hook.modify",  # rewrites messages, tool results or replies
+    "hook.modify",  # rewrites messages, tool results or replies, or refuses tool calls
+    "identity",     # decides who a channel sender is and what role they get
 })
 WRITE_PERMISSIONS = frozenset({"fs.write", "shell", "send"})
 

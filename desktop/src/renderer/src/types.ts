@@ -81,9 +81,17 @@ export interface ElectronAPI {
   setAppIcon?: (iconUrl: string, icoUrl?: string) => Promise<boolean>
   setAppTitle?: (title: string) => Promise<boolean>
   // Show a native OS notification; clicking it focuses the window and fires
-  // onOpenSession with the session id.
-  notify?: (payload: { title?: string; body?: string; sessionId?: string; silent?: boolean; force?: boolean }) => Promise<boolean>
+  // onOpenSession with the session id, or onOpenRoute with the app route.
+  notify?: (payload: {
+    title?: string
+    body?: string
+    sessionId?: string
+    route?: string
+    silent?: boolean
+    force?: boolean
+  }) => Promise<boolean>
   onOpenSession?: (callback: (sessionId: string) => void) => () => void
+  onOpenRoute?: (callback: (route: string) => void) => () => void
   // Number of conversations with unseen results, shown as a badge on the
   // taskbar (Windows) / Dock (macOS) icon; 0 clears it.
   setUnreadBadge?: (count: number) => void
@@ -160,9 +168,11 @@ export interface ToolRetrievalMetadata {
 
 /** A single ordered step inside an assistant turn (matches backend history). */
 export interface MessageStep {
-  type: 'thinking' | 'content' | 'tool' | 'retrieval'
+  type: 'thinking' | 'content' | 'tool' | 'retrieval' | 'fallback'
   content?: string
   retrieval?: ToolRetrievalMetadata
+  /** `fallback`: the backup model the turn switched to, and why. */
+  fallback?: { model: string; reason?: string }
   // tool step fields
   id?: string
   name?: string
@@ -223,8 +233,12 @@ export interface ChatMessage {
   /** A reply that never reached its answer: cut off (a crash, a quit) or still running. */
   runState?: RunState
   error?: string
+  /** The provider's own reply for a failed model call, folded under the message. */
+  errorDetail?: string
   /** request_id of a server-pushed (scheduler) message, used to dedupe polls. */
   pushRequestId?: string
+  /** The scheduled task that sent this message, shown as its card. */
+  scheduleTaskId?: string
 }
 
 export interface Attachment {
@@ -422,6 +436,7 @@ export type StreamEventType =
   | 'delta'
   | 'reasoning'
   | 'tool_retrieval'
+  | 'model_fallback'
   | 'tool_start'
   | 'tool_progress'
   | 'tool_end'
@@ -444,6 +459,8 @@ export type StreamEventType =
 export interface StreamEvent {
   type: StreamEventType
   content?: string
+  /** `done` for a failed model call: the provider's own reply. */
+  error_detail?: string
   tool?: string
   tool_call_id?: string
   arguments?: Record<string, unknown>
@@ -467,8 +484,11 @@ export interface StreamEvent {
   permission_denied?: boolean
   /** `tool_end`: the mode that refused the call. */
   permission_mode?: string
-  /** `error`: why the stream ended, e.g. `unknown_request` once the backend restarted. */
+  /** `error`: why the stream ended, e.g. `unknown_request` once the backend restarted.
+   *  `model_fallback`: the error that made the selected model give way. */
   reason?: string
+  /** `model_fallback`: the backup model now answering. */
+  model?: string
   /** `subagent_step` event fields: which step of which card, and how it went. */
   card_id?: string
   step_id?: string
@@ -600,6 +620,8 @@ export interface HistoryMessage {
   usage?: MessageUsage
   /** Set on an assistant turn whose run stopped short of its answer. */
   run_state?: RunState
+  /** Set on a message a scheduled task sent into this conversation. */
+  schedule_task_id?: string
 }
 
 export type RunState = 'interrupted' | 'running'
@@ -611,6 +633,8 @@ export interface HistoryPage {
   page_size: number
   has_more: boolean
   context_start_seq?: number
+  /** A reply still being generated in this session, to follow over SSE. */
+  active_request?: { request_id: string; after_seq: number }
 }
 
 /** One entry in the navigation timeline: a user message, by its stored seq. */
@@ -899,6 +923,16 @@ export type ModelsAction =
   | { action: 'set_search_credential'; provider?: string; api_key?: string; url?: string; anonymous?: boolean }
   // ChatGPT-subscription (Codex) device sign-in; every call returns the setup snapshot.
   | { action: 'codex_status' | 'codex_login' | 'codex_cancel' | 'codex_refresh' | 'codex_logout' }
+  // CowAgent account sign-in: issues and saves a cowagent provider key; every call returns its state.
+  | { action: 'cowagent_login_status' | 'cowagent_login_cancel'; ack?: boolean }
+  | {
+      action: 'cowagent_login_start'
+      api_base?: string
+      use_for_chat?: boolean
+      name?: string
+      platform?: string
+      app_version?: string
+    }
 
 // ============================================================
 // Channels
@@ -932,6 +966,49 @@ export interface ChannelInfo {
   instance_name?: string
   project_dir?: string
   session_namespace?: boolean
+  // Only the account's owner can message it (personal WeChat): no access settings.
+  personal?: boolean
+  // Who else gets answered: '' everyone, 'blocked' nobody, 'guest' with limits.
+  access_others?: '' | 'blocked' | 'guest'
+  /** An open channel (Telegram, Discord) nobody has been made the admin of yet. */
+  access_unclaimed?: boolean
+}
+
+/** Someone a channel or guest page has met, as the console lists them. */
+export interface Contact {
+  id: string
+  kind: 'user' | 'group'
+  channel_type: string
+  instance_id: string
+  /** The owner's alias when set, else the name the channel reported. */
+  name: string
+  avatar: string
+  alias: string
+  alias_avatar: string
+  channel_name: string
+  channel_avatar: string
+  role: string
+  personal?: boolean
+  messages: number
+  last_seen: number
+}
+
+/** Settings for guests on a channel restricted to "guests with limits". */
+export interface ChannelGuestSettings {
+  tools: string[]
+  /** Empty means no limit. */
+  daily_messages: number | null
+}
+
+/** One channel's access settings, as access_* actions return them. */
+export interface ChannelAccessView {
+  others: '' | 'blocked' | 'guest'
+  guest: ChannelGuestSettings
+  admins: Contact[]
+  /** People who have messaged the bot and are not admins. */
+  contacts: Contact[]
+  /** Proposed first admin (e.g. a Feishu app's owner), when there is none yet. */
+  suggested: { id: string; name: string; avatar?: string } | null
 }
 
 // The full /api/channels response. Legacy single-Agent installs only populate
@@ -967,6 +1044,23 @@ export interface AgentProfile {
   knowledge?: string[]
   // "shared" (reads the default Agent's knowledge base) or "own" (private dir).
   knowledge_mode?: 'shared' | 'own'
+  // Set when the Agent's turns run on an external program (Claude Code, Codex,
+  // ...) instead of CowAgent itself. Secret-looking env values arrive masked.
+  engine?: AgentEngine | null
+}
+
+export interface AgentEngine {
+  protocol?: string
+  preset?: string
+  command?: string[] | string
+  args?: string[]
+  cwd?: string
+  permission_mode?: string
+  timeout_seconds?: number
+  env?: Record<string, string>
+  share_assets?: boolean
+  mode?: string
+  writable?: string[]
 }
 
 // A stored channel_instances record from the roster (team.json).
@@ -1004,6 +1098,18 @@ export interface ToolInfo {
   description: string
 }
 
+export interface BrowserSettings {
+  status: string
+  message?: string
+  runtime: 'local' | 'container'
+  max_tabs: number
+  /** Seconds; 0 never closes. */
+  idle_timeout: number
+  configured: { max_tabs: boolean; idle_timeout: boolean }
+  defaults: { max_tabs: number; idle_timeout: number }
+  limits: { max_tabs: number; idle_timeout: number }
+}
+
 export interface SkillInfo {
   name: string
   display_name?: string
@@ -1028,6 +1134,23 @@ export interface SkillInstallMeta {
   display_description?: string
   icon?: string
   version?: string
+}
+
+export interface SkillHubItem {
+  name: string
+  display_name?: string
+  description?: string
+  category?: string
+  version?: string
+  featured?: boolean
+  installed?: boolean
+}
+
+export interface SkillHubList {
+  status: string
+  message?: string
+  skills?: SkillHubItem[]
+  has_more?: boolean
 }
 
 export type McpTransport = 'stdio' | 'sse' | 'streamable-http'
@@ -1188,6 +1311,8 @@ export interface KnowledgeList {
   tree: KnowledgeDir[]
   stats: { pages: number; size: number }
   enabled: boolean
+  /** Where this base sits in version history; empty when it is not kept there. */
+  history_dir?: string
 }
 
 // What `/api/knowledge/read` answers. `mtime` and `editable` mirror the
@@ -1250,6 +1375,8 @@ export interface TaskSchedule {
   expression?: string
   seconds?: number
   run_at?: string
+  // IANA zone of a task that declares its own; cron and run_at are read in it.
+  timezone?: string
 }
 
 export interface TaskAction {
@@ -1269,6 +1396,9 @@ export interface TaskAction {
   // unchanged (e.g. DingTalk needs the sender staff id to reply).
   dingtalk_sender_staff_id?: string
   silent?: boolean
+  // Model an agent task runs on; empty runs on its Agent's own.
+  model?: string
+  provider?: string
 }
 
 export interface SchedulerTask {
@@ -1313,6 +1443,9 @@ export interface SchedulerRun {
   trigger?: string
   // Short, length-capped peek at what was delivered.
   output_preview?: string
+  // The background task the run handed its work to, and whether it still exists.
+  background_task_id?: number | null
+  background_task_exists?: boolean
 }
 
 // One run plus the full delivered body, for the history detail dialog. Mirrors

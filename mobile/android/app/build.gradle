@@ -117,6 +117,14 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
+/**
+ * Operating other apps (the phone_ui tool) runs through an accessibility service, declared in
+ * src/control/AndroidManifest.xml. Every build carries it; the user still turns it on in the
+ * system's accessibility settings. App stores review accessibility services apart, so a build
+ * meant for one can leave it out with -PcowAppControl=false.
+ */
+def appControl = (findProperty("cowAppControl") ?: "true").toString().toBoolean()
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -140,6 +148,10 @@ android {
     sourceSets {
         main {
             assets.srcDirs += kernelAssetsDir
+        }
+        if (appControl) {
+            debug.manifest.srcFile "src/control/AndroidManifest.xml"
+            release.manifest.srcFile "src/control/AndroidManifest.xml"
         }
     }
     signingConfigs {

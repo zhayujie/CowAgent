@@ -5,6 +5,7 @@ Agent Bridge - Integrates Agent system with existing COW bridge
 import os
 import re
 import threading
+import time
 import uuid
 from typing import Dict, Iterator, Optional, List, Tuple
 
@@ -15,6 +16,7 @@ from agent.protocol import (
     get_cancel_registry,
     get_steer_registry,
 )
+from agent.protocol.agent_stream import ModelCallError, model_error_text
 from agent.protocol.step_writer import StepWriter
 from bridge.agent_event_handler import AgentEventHandler
 from bridge.agent_initializer import AgentInitializer
@@ -26,6 +28,14 @@ from common.log import logger
 from common.utils import expand_path
 from config import conf
 from models.openai_compatible_bot import OpenAICompatibleBot
+
+# Session runtimes unused for this long are evicted (``agent_session_idle_hours``).
+# Off by default: a rebuilt runtime restores only part of the earlier context.
+DEFAULT_SESSION_IDLE_HOURS = 0
+# The idle sweep runs on the request path at most this often.
+_RUNTIME_SWEEP_INTERVAL_SECONDS = 300
+# Slack added to the self-evolution idle window: its trigger scans once a minute.
+_EVOLUTION_SCAN_MARGIN_SECONDS = 120
 
 
 def add_openai_compatible_support(bot_instance):
@@ -316,6 +326,18 @@ class AgentLLMModel(LLMModel):
         self._bot_model = None
         self._bot_type = None
 
+    def drop_session_pin(self) -> bool:
+        """Leave the session's pinned model for the rest of this run and
+        answer on the one the conversation would use without it. The pin is
+        applied again when the next run fetches the agent. False when nothing
+        is pinned or a fallback link already took over."""
+        if not self._session_model or self._fallback_model:
+            return False
+        logger.warning(f"[AgentLLMModel] pinned model {self._session_model} failed; "
+                       "using the Agent's own model for the rest of this run")
+        self.set_session_override(None, None)
+        return True
+
     def catalog_model_meta(self) -> dict:
         """Model-catalog metadata for the effective provider+model, or {}.
 
@@ -584,6 +606,49 @@ class AgentLLMModel(LLMModel):
         return chunk
 
 
+def excluded_tools_for(context) -> set:
+    """Tools a run may not use. Background runs must not schedule more
+    background work, and only a task's own run has a task to pause for
+    approval or to split (the task tool allows nothing but splitting there)."""
+    excluded = set()
+    if context and (context.get("is_scheduled_task") or context.get("is_task")):
+        excluded.add("scheduler")
+        if not (context.get("is_task") and context.get("task_id")):
+            excluded.add("task")
+    if not (context and context.get("is_task")):
+        excluded.add("request_approval")
+    return excluded
+
+
+def _chunk_as_agent_event(chunk) -> Optional[dict]:
+    """A teammate's streamed reply chunk as the event a local run emits."""
+    if not isinstance(chunk, dict):
+        return None
+    kind = chunk.get("chunk_type")
+    if kind in ("content", "reasoning"):
+        delta = str(chunk.get("delta") or "")
+        if not delta:
+            return None
+        event_type = "message_update" if kind == "content" else "reasoning_update"
+        return {"type": event_type, "data": {"delta": delta}}
+    if kind == "tool_start":
+        return {"type": "tool_execution_start", "data": {
+            "tool_call_id": chunk.get("tool_id"), "tool_name": chunk.get("tool") or "tool",
+            "arguments": chunk.get("arguments") or {},
+        }}
+    if kind == "tool_end":
+        try:
+            elapsed = float(str(chunk.get("elapsed") or "0").rstrip("s"))
+        except ValueError:
+            elapsed = 0.0
+        return {"type": "tool_execution_end", "data": {
+            "tool_call_id": chunk.get("tool_id"), "tool_name": chunk.get("tool") or "tool",
+            "status": chunk.get("status") or "success", "result": chunk.get("result") or "",
+            "execution_time": elapsed,
+        }}
+    return None
+
+
 class AgentBridge:
     """
     Bridge class that integrates super Agent with COW
@@ -602,6 +667,10 @@ class AgentBridge:
         self._agent_instances: Dict[Tuple[str, str], Agent] = {}
         self._default_agents: Dict[str, Agent] = {}
         self._agents_lock = threading.RLock()
+        # Last use of each session runtime and the next idle sweep; see
+        # evict_idle_runtimes().
+        self._runtime_last_used: Dict[Tuple[str, str], float] = {}
+        self._next_runtime_sweep = 0.0
         # Backward-compatible view for integrations that inspect sessions of
         # the configured default agent directly.
         self.agents: Dict[str, Agent] = {}
@@ -618,6 +687,8 @@ class AgentBridge:
         try:
             from agent.tools.scheduler.integration import init_scheduler
             for profile in self.agent_registry.list(include_disabled=False):
+                if profile.is_external:
+                    continue
                 if init_scheduler(self, profile.workspace, profile.id):
                     self.scheduler_agent_ids.add(profile.id)
             self.scheduler_initialized = bool(self.scheduler_agent_ids)
@@ -632,12 +703,16 @@ class AgentBridge:
             logger.warning(f"[AgentBridge] Evolution trigger init failed: {e}")
 
         try:
-            from agent.task.settings import is_enabled as task_enabled
-            if task_enabled():
-                from agent.task.runner import ensure_runner
-                ensure_runner(self)
+            from agent.task.runner import ensure_runner
+            ensure_runner(self)
         except Exception as e:
             logger.warning(f"[AgentBridge] Task runner init failed: {e}")
+
+        try:
+            from agent.assets.service import start as start_assets
+            start_assets(self)
+        except Exception as e:
+            logger.warning(f"[AgentBridge] Asset history init failed: {e}")
 
     def create_agent(self, system_prompt: str, tools: List = None, **kwargs) -> Agent:
         """
@@ -901,7 +976,8 @@ class AgentBridge:
         return profile.id
 
     def _peer_speaker(self, named: str, host_agent_id: str):
-        """The teammate a turn names when it is hosted in another process.
+        """The teammate a turn names when it is answered outside this runtime:
+        hosted in another process, or a roster Agent on an external engine.
 
         None for an id that is empty, the owner's, a local Agent's, or that no
         transport knows — every one of which the ordinary path already handles.
@@ -910,10 +986,14 @@ class AgentBridge:
         if not named or named == host_agent_id:
             return None
         try:
-            self.agent_registry.get_addressed(named, require_enabled=False)
-            return None  # local: answered here, as always
+            profile = self.agent_registry.get_addressed(named, require_enabled=False)
         except Exception:
             pass
+        else:
+            from agent import external
+
+            # Local unless an external engine answers for it.
+            return external.peer_for(profile)
         try:
             from agent.multiagent import get_transport, peer as peer_of
 
@@ -923,8 +1003,10 @@ class AgentBridge:
         except Exception:
             return None
 
-    def _speak_on_peer(self, query: str, session_id: str, host_agent_id: str, peer,
-                       channel_type: str = "") -> Reply:
+    def _speak_on_peer(
+        self, query: str, session_id: str, host_agent_id: str, peer,
+        channel_type: str = "", show_output_limit_notice: bool = False, on_event=None,
+    ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
         The conversation stays the owner's — same session, same transcript — and
@@ -932,9 +1014,11 @@ class AgentBridge:
         for. The teammate is given the conversation so far so it answers in
         context rather than cold.
         """
+        from agent import external
         from agent.multiagent import MODE_SPEAK, InvokeRequest, PeerAgent, get_transport, resolve_teammate
 
         owner = self.agent_registry.get(host_agent_id, require_enabled=False)
+        permission_mode = external.session_mode(session_id, owner.id)
 
         members = [owner.id]
         for member_id in self._session_members(session_id, host_agent_id):
@@ -961,12 +1045,20 @@ class AgentBridge:
             timeout_seconds=self._delegation_timeout(),
             mode=MODE_SPEAK,
             history=tuple(self._shared_history(session_id, owner.id)),
+            permission_mode=permission_mode,
         )
         logger.info(
             f"[AgentBridge] Turn addressed to peer {peer.id}; "
             f"answering in {owner.id}'s conversation, session={session_id}"
         )
-        result = get_transport().invoke(request)
+        def forward(event) -> None:
+            if not isinstance(event, dict) or event.get("type") != "chunk":
+                return
+            relayed = _chunk_as_agent_event(event.get("data"))
+            if relayed is not None:
+                on_event(relayed)
+
+        result = get_transport().invoke(request, on_event=forward if on_event else None)
         if not result.ok:
             return Reply(ReplyType.ERROR, f"{peer.name} could not answer: {result.error}")
 
@@ -975,12 +1067,29 @@ class AgentBridge:
         # nothing local ran to write it down.
         turn = [
             {"role": "user", "content": [{"type": "text", "text": query}]},
-            {"role": "assistant", "content": [{"type": "text", "text": content}]},
+            *(result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]),
         ]
+        if result.files:
+            closing = next((m for m in reversed(turn) if m.get("role") == "assistant"), None)
+            if closing is not None:
+                closing["extras"] = {**(closing.get("extras") or {}), "files_written": list(result.files)}
+            if on_event:
+                from agent.protocol.artifact import peer_artifacts
+
+                for artifact in peer_artifacts(result.files, session_id, owner.id):
+                    on_event({"type": "artifact", "timestamp": time.time(), "data": artifact})
+        if result.output_truncated:
+            turn[-1]["extras"] = {**(turn[-1].get("extras") or {}), "output_truncated": True}
+            if show_output_limit_notice:
+                from agent.protocol.agent_stream import output_limit_notice
+
+                content += output_limit_notice()
         self._persist_messages(
             session_id, self._attribute_to_speaker(turn, peer.id), channel_type, owner.id
         )
-        return Reply(ReplyType.TEXT, content)
+        reply = Reply(ReplyType.TEXT, content)
+        reply.output_truncated = result.output_truncated
+        return reply
 
     @staticmethod
     def _session_members(session_id: str, host_agent_id: str) -> list:
@@ -1222,6 +1331,127 @@ class AgentBridge:
     def _runtime_key(agent_id: str, session_id: str) -> Tuple[str, str]:
         return agent_id, session_id
 
+    # ------------------------------------------------------------------
+    # Idle runtime eviction
+    # ------------------------------------------------------------------
+    #
+    # One runtime is built per (agent, session) and used to live until the
+    # process exits. On IM channels every user and group is its own session
+    # and nobody ever deletes one, so the map grew with every conversation the
+    # bot had ever had. The transcript is persisted, so a runtime that has sat
+    # idle can be dropped and rebuilt from the store on its next turn, exactly
+    # as after a restart.
+
+    def _runtime_last_used_map(self) -> Dict[Tuple[str, str], float]:
+        """Last-use time per runtime key. Caller must hold ``_agents_lock``."""
+        last_used = getattr(self, "_runtime_last_used", None)
+        if last_used is None:
+            last_used = self._runtime_last_used = {}
+        return last_used
+
+    def _touch_runtime(self, key: Tuple[str, str]) -> None:
+        """Record that *key* was just used. Caller must hold ``_agents_lock``."""
+        self._runtime_last_used_map()[key] = time.time()
+
+    @staticmethod
+    def _runtime_idle_ttl_seconds() -> float:
+        """How long a session runtime may sit unused before it is evicted.
+
+        0 disables eviction. The value is never below the self-evolution idle
+        window (plus one scan of its trigger), because that review reads the
+        live runtime and must get to see a session before it goes away.
+        """
+        raw = conf().get("agent_session_idle_hours", DEFAULT_SESSION_IDLE_HOURS)
+        try:
+            hours = float(raw)
+        except (TypeError, ValueError):
+            hours = DEFAULT_SESSION_IDLE_HOURS
+        if hours <= 0:
+            return 0.0
+        ttl = hours * 3600
+        try:
+            from agent.evolution.config import get_evolution_config
+
+            evolution = get_evolution_config()
+            if evolution.enabled:
+                ttl = max(ttl, evolution.idle_seconds + _EVOLUTION_SCAN_MARGIN_SECONDS)
+        except Exception as e:
+            logger.debug(f"[AgentBridge] evolution config unavailable for idle TTL: {e}")
+        return ttl
+
+    def _runtime_is_busy(self, agent_id: str, session_id: str, agent) -> bool:
+        """Whether the runtime may still be in use by a run."""
+        if getattr(agent, "_evo_run_active", False):
+            return True
+        try:
+            scoped = self._cancel_key(
+                agent_id, session_id, self.agent_registry.default_agent_id
+            )
+            return get_cancel_registry().has_active(scoped)
+        except Exception:
+            return False
+
+    def _maybe_evict_idle_runtimes(self, keep: Optional[Tuple[str, str]] = None) -> int:
+        """Evict idle session runtimes, at most once per sweep interval.
+
+        Runs on the request path under ``_agents_lock``; the sweep is a single
+        pass over the map, so it stays cheap even with many sessions. *keep* is
+        the runtime the caller is about to use. Returns the number evicted.
+        """
+        now = time.time()
+        if now < getattr(self, "_next_runtime_sweep", 0.0):
+            return 0
+        self._next_runtime_sweep = now + _RUNTIME_SWEEP_INTERVAL_SECONDS
+        ttl = self._runtime_idle_ttl_seconds()
+        if ttl <= 0:
+            return 0
+        return self.evict_idle_runtimes(ttl, now=now, keep=keep)
+
+    def evict_idle_runtimes(
+        self,
+        idle_seconds: float,
+        now: Optional[float] = None,
+        keep: Optional[Tuple[str, str]] = None,
+    ) -> int:
+        """Drop session runtimes unused for at least *idle_seconds*.
+
+        Runtimes that are mid-run are kept, as are the per-agent default
+        runtimes, which are not tied to a conversation. The next turn of an
+        evicted session rebuilds its runtime and restores the transcript from
+        the conversation store. Returns the number of runtimes evicted.
+        """
+        now = time.time() if now is None else now
+        evicted = []
+        with self._agents_lock:
+            last_used = self._runtime_last_used_map()
+            # Forget timestamps of runtimes that were removed elsewhere
+            # (clear_session, clear_agent, roster changes).
+            for key in [k for k in last_used if k not in self._agent_instances]:
+                last_used.pop(key, None)
+            for key, agent in list(self._agent_instances.items()):
+                if key == keep:
+                    continue
+                used_at = last_used.setdefault(key, now)
+                if now - used_at < idle_seconds:
+                    continue
+                agent_id, session_id = key
+                if self._runtime_is_busy(agent_id, session_id, agent):
+                    continue
+                self._agent_instances.pop(key, None)
+                last_used.pop(key, None)
+                if (
+                    agent_id == self.agent_registry.default_agent_id
+                    and self.agents.get(session_id) is agent
+                ):
+                    self.agents.pop(session_id, None)
+                evicted.append(key)
+        if evicted:
+            logger.info(
+                f"[AgentBridge] Evicted {len(evicted)} idle session runtime(s) "
+                f"(idle >= {idle_seconds / 3600:.1f}h); {len(self._agent_instances)} remain"
+            )
+        return len(evicted)
+
     @staticmethod
     def _cancel_key(agent_id: str, token: str, default_agent_id: str) -> str:
         """Keep legacy token keys for the default agent, namespace the rest."""
@@ -1241,6 +1471,7 @@ class AgentBridge:
         agent_id: str = None,
         host_agent_id: str = None,
         permission_mode: str = None,
+        project_origin: Optional[Tuple[str, str]] = None,
     ) -> Optional[Agent]:
         """
         Get agent instance for the given session
@@ -1253,6 +1484,8 @@ class AgentBridge:
                 ``agent_id``. Set when the user addressed a teammate directly:
                 the teammate answers as itself, but reads and continues the
                 host's transcript instead of starting a private one.
+            project_origin: Session id and owner id used to resolve the project
+                for a local delegation with its own private transcript.
         
         Returns:
             Agent instance for this session
@@ -1272,6 +1505,8 @@ class AgentBridge:
 
             host_id = self._resolve_agent_id(host_agent_id or resolved_agent_id)
             key = self._runtime_key(resolved_agent_id, session_id)
+            self._maybe_evict_idle_runtimes(keep=key)
+            self._touch_runtime(key)
             agent = self._agent_instances.get(key)
             if agent is None:
                 agent = self.initializer.initialize_agent(
@@ -1288,7 +1523,8 @@ class AgentBridge:
             # agent. Memory/skills stay anchored to the workspace regardless.
             # Project and per-session settings belong to the conversation, so a
             # guest follows the host's, not its own unrelated ones.
-            self._apply_session_project(agent, session_id, host_id)
+            project_session_id, project_agent_id = project_origin or (session_id, host_id)
+            self._apply_session_project(agent, project_session_id, project_agent_id)
             # Same idea for the session's permission mode, a per-conversation
             # override that falls back to the global config. The model is not
             # shared with a guest — see apply_session_prefs.
@@ -1549,6 +1785,12 @@ class AgentBridge:
                 session_id = context.kwargs.get("session_id") or context.get("session_id")
                 request_id = context.kwargs.get("request_id") or context.get("request_id")
 
+            channel_type = (context.get("channel_type") or "") if context else ""
+            background = bool(context and (context.get("is_scheduled_task") or context.get("is_task")))
+            show_output_limit_notice = bool(
+                channel_type and channel_type not in ("web", "agent", "openai_api")
+                and not background and not context.get("is_delegated_task")
+            )
             resolved_agent_id = (
                 self.route_context(context)
                 if context is not None
@@ -1573,11 +1815,27 @@ class AgentBridge:
             addressed = (context.get("speaker_agent_id") if context else "") or ""
             remote_speaker = self._peer_speaker(addressed, resolved_agent_id)
             if remote_speaker is not None:
-                return self._speak_on_peer(
+                reply = self._speak_on_peer(
                     query, session_id, resolved_agent_id, remote_speaker,
-                    channel_type=(context.get("channel_type") or "") if context else "",
+                    channel_type=channel_type, show_output_limit_notice=show_output_limit_notice,
+                    on_event=context.get("on_event") if context else None,
                 )
+                if channel_type == "web":
+                    context["output_truncated"] = getattr(reply, "output_truncated", False)
+                return reply
             speaker_agent_id = self._resolve_speaker(resolved_agent_id, context)
+            if speaker_agent_id == resolved_agent_id:
+                from agent import external
+
+                owner_engine = external.peer_for(
+                    self.agent_registry.get(resolved_agent_id, require_enabled=False)
+                )
+                if owner_engine is not None:
+                    return self._speak_on_peer(
+                        query, session_id, resolved_agent_id, owner_engine,
+                        channel_type=(context.get("channel_type") or "") if context else "",
+                        on_event=context.get("on_event") if context else None,
+                    )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
             # was routed to. Emit one line naming the target Agent and, when
@@ -1652,6 +1910,7 @@ class AgentBridge:
                 agent_id=speaker_agent_id,
                 host_agent_id=resolved_agent_id,
                 permission_mode=context.get("delegated_permission_mode"),
+                project_origin=context.get("delegated_project_origin"),
             )
             if not agent:
                 return Reply(ReplyType.ERROR, "Failed to initialize super agent")
@@ -1672,14 +1931,7 @@ class AgentBridge:
             original_tools = agent.tools
             filtered_tools = original_tools
             
-            # Background runs must not schedule or spawn more background work,
-            # and only a task's own run has a task to pause for approval.
-            excluded_tools = set()
-            background = bool(context and (context.get("is_scheduled_task") or context.get("is_task")))
-            if background:
-                excluded_tools.update(("scheduler", "task"))
-            if not (context and context.get("is_task")):
-                excluded_tools.add("request_approval")
+            excluded_tools = excluded_tools_for(context)
             if excluded_tools and any(tool.name in excluded_tools for tool in agent.tools):
                 filtered_tools = [tool for tool in agent.tools if tool.name not in excluded_tools]
                 agent.tools = filtered_tools
@@ -1753,8 +2005,6 @@ class AgentBridge:
                 if user_seq is not None:
                     event_handler.handle_event({"type": "user_stored", "data": {"user_seq": user_seq}})
 
-            channel_type = (context.get("channel_type") or "") if context else ""
-
             def write_reply(messages: list):
                 # Stamp every reply with its author, the owner's included. In a
                 # shared conversation a guest reconstructs "who said what" from
@@ -1781,6 +2031,8 @@ class AgentBridge:
                 # turn_end may rely on the step being in the transcript.
                 if writer is not None and event.get("type") == "turn_end":
                     writer.step()
+                if channel_type == "web" and event.get("type") == "agent_end":
+                    context["output_truncated"] = bool(event.get("data", {}).get("output_truncated"))
                 event_handler.handle_event(event)
 
             # Mark this session as mid-run so the self-evolution idle scan does
@@ -1808,6 +2060,7 @@ class AgentBridge:
                     # the scheduler sends no message at all.
                     allow_empty_response=bool(context and context.get("is_scheduled_task")),
                     on_executor=writer.bind if writer is not None else None,
+                    show_output_limit_notice=show_output_limit_notice,
                 )
             except Exception:
                 # Keep the steps finished before the failure.
@@ -1909,9 +2162,14 @@ class AgentBridge:
                     ]
                     if extras:
                         reply.extra_replies = extras
+                    reply.cancelled = run_status == "cancelled"
                     return reply
-            
-            return Reply(ReplyType.TEXT, response)
+
+            reply = Reply(ReplyType.TEXT, response)
+            # Callers that act on a finished run (the task runner) tell a stop
+            # from a completed answer by this.
+            reply.cancelled = run_status == "cancelled"
+            return reply
             
         except Exception as e:
             logger.error(f"Agent reply error: {e}")
@@ -1931,6 +2189,8 @@ class AgentBridge:
                     get_steer_registry().unregister(scoped_session_id, steer_inbox)
                 except Exception:
                     pass
+            if isinstance(e, ModelCallError):
+                return Reply(ReplyType.ERROR, model_error_text(str(e), e.detail))
             return Reply(ReplyType.ERROR, f"Agent error: {str(e)}")
 
         finally:
@@ -2136,8 +2396,7 @@ class AgentBridge:
             display = context.get("display") if context else None
             if display:
                 user_msg["extras"] = {"display": display}
-            store.append_messages(session_id, [user_msg], channel_type=channel_type)
-            return True
+            return store.append_messages(session_id, [user_msg], channel_type=channel_type)
         except Exception as e:
             logger.warning(
                 f"[AgentBridge] Failed to pre-persist user message for session={session_id}: {e}"

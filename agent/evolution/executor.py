@@ -20,12 +20,13 @@ remember_scheduled_output, channel_factory) rather than introducing a fork.
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
 from common.log import logger
+from common.timezone import now_in_timezone
 
+from agent.assets import service as assets
 from agent.evolution.backup import create_backup
 from agent.evolution.config import get_evolution_config
 from agent.evolution.prompts import (
@@ -408,6 +409,7 @@ def run_evolution_for_session(
 
     transaction: Optional[_EvolutionWriteTransaction] = None
     workspace_lock: Optional[threading.Lock] = None
+    recording = False
     try:
         if hasattr(agent_bridge, "get_cached_agent"):
             agent = agent_bridge.get_cached_agent(session_id, agent_id=agent_id)
@@ -469,11 +471,11 @@ def run_evolution_for_session(
         # the daily file, but MEMORY.md is cheap to snapshot and keeps undo safe
         # if the model ever edits it.
         today_daily = Path(workspace_dir) / "memory" / (
-            datetime.now().strftime("%Y-%m-%d") + ".md"
+            now_in_timezone().strftime("%Y-%m-%d") + ".md"
         )
         if user_id:
             today_daily = Path(workspace_dir) / "memory" / "users" / user_id / (
-                datetime.now().strftime("%Y-%m-%d") + ".md"
+                now_in_timezone().strftime("%Y-%m-%d") + ".md"
             )
         # AGENT.md (persona) is backed up too so a rare persona edit is undoable.
         # Persona is workspace-global (not per-user): it always lives at the
@@ -493,6 +495,7 @@ def run_evolution_for_session(
                 backup_files.append(skill_md)
         backup_id = create_backup(workspace_dir, backup_files)
         _backup_n = sum(1 for f in backup_files if Path(f).exists())
+        recording = assets.hold()
 
         # Snapshot the whole workspace (path -> mtime/size) so we can reliably
         # detect ANY file change — including new output files written when
@@ -605,6 +608,8 @@ def run_evolution_for_session(
             if transaction is not None:
                 transaction.rollback()
         finally:
+            if recording:
+                assets.release("evolve")
             if workspace_lock is not None:
                 workspace_lock.release()
             with _running_lock:

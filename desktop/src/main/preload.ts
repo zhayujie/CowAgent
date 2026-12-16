@@ -132,13 +132,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setAppTitle: (title: string) => ipcRenderer.invoke('set-app-title', title) as Promise<boolean>,
 
   // Show a native OS notification; clicking it focuses the window and asks the
-  // renderer (via onOpenSession) to open the given session.
-  notify: (payload: { title?: string; body?: string; sessionId?: string; silent?: boolean; force?: boolean }) =>
-    ipcRenderer.invoke('notify', payload) as Promise<boolean>,
+  // renderer to open the given session (onOpenSession) or route (onOpenRoute).
+  notify: (payload: {
+    title?: string
+    body?: string
+    sessionId?: string
+    route?: string
+    silent?: boolean
+    force?: boolean
+  }) => ipcRenderer.invoke('notify', payload) as Promise<boolean>,
   onOpenSession: (callback: (sessionId: string) => void) => {
     const handler = (_event: unknown, sessionId: string) => callback(sessionId)
     ipcRenderer.on('open-session', handler)
     return () => ipcRenderer.removeListener('open-session', handler)
+  },
+  onOpenRoute: (callback: (route: string) => void) => {
+    const handler = (_event: unknown, route: string) => callback(route)
+    ipcRenderer.on('open-route', handler)
+    return () => ipcRenderer.removeListener('open-route', handler)
   },
   setUnreadBadge: (count: number) => ipcRenderer.send('set-unread-badge', count),
 

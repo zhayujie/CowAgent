@@ -50,7 +50,7 @@ CowAgent 輕量、易部署、可擴充，自由接入主流大模型，覆蓋�
 | [任務規劃](https://docs.cowagent.ai/zh/intro/architecture) | 理解複雜任務並自主分解執行，迴圈呼叫工具直到完成目標 |
 | [多智能體](https://docs.cowagent.ai/zh/multi-agent/team) | 創建多個 Agent 組成團隊，各自擁有獨立的職責、模型、技能與知識，在同一會話中分工協作 |
 | [長期記憶](https://docs.cowagent.ai/zh/memory) | 三層記憶架構（上下文 → 天級 → 核心），夢境蒸餾自動整理，支援關鍵詞與向量混合檢索 |
-| [知識庫](https://docs.cowagent.ai/zh/knowledge) | 自動整理結構化知識為 Markdown Wiki，構建持續增長的知識圖譜，視覺化瀏覽 |
+| [知識庫](https://docs.cowagent.ai/zh/memory/knowledge) | 自動整理結構化知識為 Markdown Wiki，構建持續增長的知識圖譜，視覺化瀏覽 |
 | [自主進化](https://docs.cowagent.ai/zh/memory/self-evolution) | 自動覆盤對話，最佳化技能、處理未完成事項、沉澱記憶與知識，在使用中持續成長 |
 | [技能](https://docs.cowagent.ai/zh/skills) | 從 [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub 等一鍵安裝；也可透過對話創造自定義技能 |
 | [工具](https://docs.cowagent.ai/zh/tools) | 內建檔案讀寫、終端、瀏覽器、定時任務、記憶檢索、聯網搜尋等 10+ 工具，支援 MCP 協議 |
@@ -148,9 +148,9 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 | --- | --- | :-: | :-: | :-: | :-: | :-: | :-: |
 | [DeepSeek](https://docs.cowagent.ai/zh/models/deepseek) | deepseek-flash (V4.1) / pro | ✅ | ✅ | | | | |
 | [Claude](https://docs.cowagent.ai/zh/models/claude) | claude-opus-5-5 / sonnet-5-5 | ✅ | ✅ | | | | |
-| [OpenAI](https://docs.cowagent.ai/zh/models/openai) | gpt-6.2-sol / gpt-6.2-astra | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Gemini](https://docs.cowagent.ai/zh/models/gemini) | gemini-4-neon | ✅ | ✅ | ✅ | | | |
-| [MiniMax](https://docs.cowagent.ai/zh/models/minimax) | MiniMax-M3.1-Flash / M3 | ✅ | ✅ | ✅ | | ✅ | |
+| [OpenAI](https://docs.cowagent.ai/zh/models/openai) | gpt-6.3-astra / gpt-6.2-sol | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Gemini](https://docs.cowagent.ai/zh/models/gemini) | gemini-4-neon | ✅ | ✅ | ✅ | | | ✅ |
+| [MiniMax](https://docs.cowagent.ai/zh/models/minimax) | MiniMax-M3.1-Flash / M4 / M3 | ✅ | ✅ | ✅ | | ✅ | |
 | [智譜 GLM](https://docs.cowagent.ai/zh/models/glm) | glm-5.3-flash、glm-5v-turbo | ✅ | ✅ | | ✅ | | ✅ |
 | [通義千問](https://docs.cowagent.ai/zh/models/qwen) | qwen3.8-flash | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [Kimi](https://docs.cowagent.ai/zh/models/kimi) | kimi-k3.1-pro / kimi-k3 | ✅ | ✅ | | | | |
@@ -195,7 +195,7 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 
 **長期記憶**採用三層架構：對話上下文（短期）→ 天級記憶（中期）→ MEMORY.md（長期）。每日自動執行**夢境蒸餾（Deep Dream）**，將分散記憶整合為精煉的長期記憶並生成敘事日記。詳見 [長期記憶](https://docs.cowagent.ai/zh/memory) · [夢境蒸餾](https://docs.cowagent.ai/zh/memory/deep-dream)。
 
-**個人知識庫** 與按時間記錄的記憶不同，以**主題為維度**組織結構化知識。Agent 在對話中自動整理有價值資訊，維護交叉引用與索引，Web 控制台可視覺化瀏覽知識圖譜。詳見 [個人知識庫](https://docs.cowagent.ai/zh/knowledge)。
+**本地知識庫** 與按時間記錄的記憶不同，以**主題為維度**組織結構化知識。Agent 在對話中自動整理有價值資訊，維護交叉引用與索引，Web 控制台可視覺化瀏覽知識圖譜。詳見 [本地知識庫](https://docs.cowagent.ai/zh/memory/knowledge)。
 
 <table>
   <tr>
@@ -204,8 +204,8 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
       <p align="center"><em>長期記憶 · 三層記憶 + 夢境蒸餾</em></p>
     </td>
     <td width="50%">
-      <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/zh/web-console-knowledge.png" alt="個人知識庫" />
-      <p align="center"><em>個人知識庫 · 自動整理的 Markdown Wiki</em></p>
+      <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/zh/web-console-knowledge.png" alt="本地知識庫" />
+      <p align="center"><em>本地知識庫 · 自動整理的 Markdown Wiki</em></p>
     </td>
   </tr>
 </table>
@@ -242,6 +242,8 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 <br/>
 
 ## 🏷 更新日誌
+
+> **2026.12.16：** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — 新增背景任務與審批、電腦和手機自動化操作、資料版本控制與跨裝置同步、外部 Agent 接入、通道訪客管理，並完善工具、模型與安全性
 
 > **2026.11.25：** [v2.3.0](https://github.com/zhayujie/CowAgent/releases/tag/2.3.0) — 發布行動端 App（iOS / Android / 鴻蒙，公開測試）、新增裝置管理與多裝置連接、新增 CowAgent 模型服務與 Codex 訂閱接入、工具、通道與安全性完善
 

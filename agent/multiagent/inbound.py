@@ -73,6 +73,9 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
         return fail(f"Invalid delegation policy: {exc}", target.id, target.name)
     if not policy.enabled:
         return fail("Agent delegation is disabled", target.id, target.name)
+    if target.is_external:
+        return fail(f"'{target.id}' runs on an external engine and is not served to peers",
+                    target.id, target.name)
     # Enforce this side's allowlist too; a clear drops a transcript, so it is
     # gated the same way.
     if not policy.allows(source_id, target.id):
@@ -172,14 +175,9 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
     context["run_id"] = run_id
     context["parent_run_id"] = current_agent_run_id() or ""
     context["task_source"] = TASK_SOURCE
-    # The caller's mode travels with the hand-off, but a remote caller can only
-    # narrow this instance's mode, never widen it.
-    inherited_mode = str(payload.get("permission_mode") or "").strip()
+    inherited_mode = _narrowed_mode(payload)
     if inherited_mode:
-        local_mode = global_mode()
-        context["delegated_permission_mode"] = min(
-            normalize_mode(inherited_mode, local_mode), local_mode, key=MODES.index
-        )
+        context["delegated_permission_mode"] = inherited_mode
 
     # The caller's side brackets and attributes these; here we only decide what
     # crosses the wire, and it is the same set a local hand-off relays.
@@ -222,6 +220,16 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
     })
 
 
+def _narrowed_mode(payload: dict) -> str:
+    """The caller's mode travels with the hand-off, but a remote caller can only
+    narrow this instance's mode, never widen it."""
+    inherited_mode = str(payload.get("permission_mode") or "").strip()
+    if not inherited_mode:
+        return ""
+    local_mode = global_mode()
+    return min(normalize_mode(inherited_mode, local_mode), local_mode, key=MODES.index)
+
+
 def _serve_speak(
     payload: dict,
     agent_bridge,
@@ -252,9 +260,14 @@ def _serve_speak(
     session_id = _speak_session_id(root_session_id)
     transcript = _attributed_history(payload.get("history"), local, target.id)
     spoken = []
+    output_truncated = False
 
     def relay(chunk) -> None:
+        nonlocal output_truncated
         if not isinstance(chunk, dict):
+            return
+        if chunk.get("chunk_type") == "finish_reason":
+            output_truncated = chunk.get("finish_reason") == "length"
             return
         if chunk.get("chunk_type") == "content":
             spoken.append(str(chunk.get("delta") or ""))
@@ -282,6 +295,7 @@ def _serve_speak(
             request_id=request_id or None,
             members=members,
             transcript=transcript,
+            permission_mode=_narrowed_mode(payload) or None,
         )
     except Exception as exc:
         return fail(str(exc))
@@ -291,6 +305,7 @@ def _serve_speak(
         "request_id": request_id,
         "status": "done",
         "content": "".join(spoken),
+        "output_truncated": output_truncated,
         "agent_id": target.id,
         "agent_name": target.name,
         "duration": round(time.monotonic() - started_at, 3),

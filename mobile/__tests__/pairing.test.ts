@@ -35,7 +35,7 @@ beforeEach(async () => {
   http.setBaseUrl(home.baseUrl);
   http.setToken('home-token');
   http.setIdentityCheck(null);
-  useServerStore.setState({servers: [home], activeId: home.id, authed: true, returnTo: null, problem: null});
+  useServerStore.setState({servers: [home], activeId: home.id, authed: true, problem: null});
 });
 
 describe('parsePairLink', () => {

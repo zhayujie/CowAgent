@@ -1,0 +1,88 @@
+---
+title: 外部 Agent
+description: "Claude Code、Codex、Gemini CLI、OpenCode などの外部 Agent を CowAgent のチームに加え、会話、委任、@ での呼び出しに使えます。権限はセッションの権限モードで一元管理されます。"
+---
+
+外部 Agent は、このマシン上で独立して動作し、[Agent Client Protocol（ACP）](https://agentclientprotocol.com) に対応したプログラムです。Claude Code、Codex、Gemini CLI、OpenCode などが該当します。追加すると自身のモデルとツールで作業し、CowAgent 上では他のメンバーと同じように使えます。
+
+- 直接会話する、または会話の中で `@名前` で呼び出す
+- 他の Agent から委任を受けられ、返信とツールの実行過程が会話にリアルタイムで表示される
+- 同じ会話の中では文脈を保持し、追加の質問や委任は前回の作業の続きから進む
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/external-agent-chat.png" alt="外部 Agent との会話" width="800" />
+</Frame>
+
+## 作成
+
+**Agent Team** で **New Agent** をクリックし、**Agent engine** で **External agent** を選びます。
+
+1. Claude Code、Codex、Gemini CLI、OpenCode から選ぶか、**Custom command** でその他の ACP 対応プログラム（例: `goose acp`）を指定します。
+2. **Check** をクリックして使えるかを確認します。未インストールの場合は **Install** でインストールできます（Node.js が必要）。未サインインの場合は、下記の [サインイン](#login) を参照してください。
+3. 必要に応じて作業ディレクトリ、デフォルトの権限、環境変数を設定して作成します。
+
+<img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/external-agent-create.png" alt="外部 Agent の作成" width="340" />
+
+プロセスは会話で初めて呼び出されたときに起動し、会話がクリアされるか 30 分間使われないと自動的に停止します。
+
+## サインイン {#login}
+
+外部 Agent は自身のアカウントを使います。いずれかの方法でサインインし、完了したら **Check** をクリックします。
+
+| エンジン | アカウントでサインイン | API キー |
+| --- | --- | --- |
+| Claude Code | ターミナルで `npx @anthropic-ai/claude-code` を実行し、案内に従う | `ANTHROPIC_API_KEY` |
+| Codex | **Sign in with ChatGPT** をクリックし、ブラウザでリンクを開いてコードを入力 | `OPENAI_API_KEY` |
+| Gemini CLI | ターミナルで `gemini` を実行し、Login with Google を選択 | `GEMINI_API_KEY` |
+| OpenCode | ターミナルで `opencode auth login` を実行 | — |
+
+API キーは **Environment variables** に設定するか、**Use CowAgent's model key** をクリックして設定済みのキーを再利用できます。
+
+外部 Agent はデフォルトの Agent にはできず、単独で IM チャネルに紐付けることもできませんが、チャネルのチームのメンバーにはなれます。スキル、ナレッジベース、コアファイルは外部プログラム側で管理されるため、詳細ページには表示されません。
+
+## 設定項目
+
+外部 Agent は `team.json` に保存され、エンジンの設定は `engine` フィールドにあります。
+
+```json
+{
+  "id": "claude",
+  "name": "Claude Code",
+  "engine": {
+    "protocol": "acp",
+    "preset": "claude-code",
+    "cwd": "~/code/my-app",
+    "env": {"ANTHROPIC_API_KEY": "${CLAUDE_API_KEY}"}
+  }
+}
+```
+
+| フィールド | 説明 |
+| --- | --- |
+| `protocol` | 接続プロトコル。現在は `acp` |
+| `preset` | 組み込みプリセット: `claude-code`、`codex`、`gemini`、`opencode` |
+| `command` / `args` | プリセットを使わない場合に、ACP サーバーを起動するコマンドを指定します。例: `"command": ["goose", "acp"]` |
+| `cwd` | 作業ディレクトリ。デフォルトは会話に紐付いたプロジェクトのディレクトリで、紐付けがなければその Agent のワークスペース |
+| `permission_mode` | 権限の上限: `read-only`、`workspace-write`（デフォルト）、`full-access` |
+| `timeout_seconds` | 1 回のタスクのタイムアウト。デフォルトは委任のタイムアウト設定に従います |
+| `env` | プロセスに渡す環境変数。`${変数名}` は `~/.cow/.env` またはシステムの環境変数から読み込みます |
+| `mode` | 外部 Agent のセッションモード id を手動で指定します。通常は設定不要です |
+| `writable` | サンドボックス有効時に追加で書き込みを許可するパス |
+
+プリセットはインストール済みのアダプター（`claude-agent-acp`、`codex-acp` など）を優先して使い、未インストールの場合は初回利用時に `npx` で取得します。
+
+## 権限
+
+外部 Agent はファイルの変更やコマンドの実行の前に許可を求め、CowAgent は組み込みツールと同じルールで承認します。
+
+- 適用されるモードは、その Agent の権限の上限と現在の会話の権限モードのうち、より厳しい方です。
+- `workspace-write` では作業ディレクトリ内への書き込みのみを許可し、設定ファイルや認証情報などの保護対象ファイルは常に拒否します。
+- `read-only` では読み取りと読み取り専用のコマンドのみを許可します。
+- 判断できないリクエスト（パスの指定がない、モードの切り替えなど）は `full-access` でのみ許可します。
+- 許可はその 1 回の操作にのみ有効です。
+
+拒否された操作は結果に含めて返されます。起動時に外部 Agent を確認を求めるセッションモード（Claude Code の場合は `default`）に切り替え、切り替えられない場合は起動しません。
+
+`agent_security.sandbox` を有効にすると、外部プロセスは OS のサンドボックス内で動作し、作業ディレクトリと自身の状態ディレクトリ（`~/.claude` など）にのみ書き込めます。ネットワークアクセスは `sandbox_network` の制限を受けません。
+
+CowAgent 自身の認証情報（`~/.cow/.env` の変数、設定内の API キー）は、`env` で `${変数名}` として明示的に参照しない限り外部プロセスに渡されません。コンソールでは環境変数の値はマスクして表示されます。

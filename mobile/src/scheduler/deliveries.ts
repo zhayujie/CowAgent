@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import {AppState, Platform} from 'react-native';
+import {create} from 'zustand';
 import {http} from '../api/http';
 import {showToast} from '../components/Toast';
 import {tr, trf} from '../i18n';
@@ -10,6 +11,7 @@ import {useAgentStore} from '../store/agentStore';
 import {useChatStore} from '../store/chatStore';
 import {useServerStore} from '../store/serverStore';
 import {useSessionStore} from '../store/sessionStore';
+import {checkTaskSummary} from '../store/taskInboxStore';
 
 /**
  * A scheduled task delivers into a session's history; nothing streams it to the app.
@@ -51,9 +53,15 @@ function deliver(run: TaskRun) {
 /** Per server, so what fired while the app was away is caught up on its return. */
 const cursors = new Map<string, {since: number; seen: Set<string>}>();
 
+/** Goes up when a run starts or lands, or the server is reached again; the schedule pages reload on it. */
+export const useScheduleRuns = create<{version: number}>(() => ({version: 0}));
+const bumpRuns = () => useScheduleRuns.setState(s => ({version: s.version + 1}));
+
 function watch(server: string): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let failing = false;
+  const states = new Map<string, string>();
   // Runs from before the app first looked are already in the history it loads.
   const cursor = cursors.get(server) ?? {since: Math.floor(Date.now() / 1000), seen: new Set<string>()};
   cursors.set(server, cursor);
@@ -63,6 +71,12 @@ function watch(server: string): () => void {
     try {
       const res = await http.request<{runs?: TaskRun[]}>(`/api/scheduler/runs?since=${cursor.since}&limit=20&agent_id=`);
       const runs = [...(res.runs ?? [])].sort((a, b) => a.started_at - b.started_at);
+      const moved = runs.filter(r => states.get(r.run_id) !== r.status);
+      moved.forEach(r => states.set(r.run_id, r.status));
+      if (!stopped && (moved.length || failing)) {
+        bumpRuns();
+      }
+      failing = false;
       // A run still going is asked about again until it lands.
       const running = runs.filter(r => r.status === 'running').map(r => r.started_at);
       for (const run of runs) {
@@ -78,6 +92,7 @@ function watch(server: string): () => void {
       cursor.since = Math.max(cursor.since, latest);
     } catch {
       // Asked again on the next tick.
+      failing = true;
     }
     if (!stopped) {
       timer = setTimeout(tick, POLL_MS);
@@ -128,6 +143,8 @@ function watchAway(server: string): () => void {
         return;
       }
       etag = res.etag;
+      // Background tasks have no wait of their own; this loop's wake-ups ask after them too.
+      checkTaskSummary(true).catch(() => undefined);
       for (const run of res.runs ?? []) {
         const failed = FAILED.has(run.status);
         if ((!FINISHED.has(run.status) && !failed) || told.has(run.run_id) || cursor?.seen.has(run.run_id)) {

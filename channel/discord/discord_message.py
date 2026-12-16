@@ -30,6 +30,8 @@ class DiscordMessage(ChatMessage):
         from_user_nick = getattr(author, "display_name", None) or getattr(author, "name", None) or from_user_id
         self.from_user_id = from_user_id
         self.from_user_nickname = from_user_nick
+        avatar = getattr(author, "display_avatar", None)
+        self.from_user_avatar = self.actual_user_avatar = str(getattr(avatar, "url", "") or "")
         self.to_user_id = bot_user_id or "discord_bot"
         self.to_user_nickname = bot_user_id or "discord_bot"
 

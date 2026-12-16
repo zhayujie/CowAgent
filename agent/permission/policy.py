@@ -138,11 +138,14 @@ _MUTATING_TOOLS = frozenset({"evolution_undo"})
 
 # Tools where only some sub-actions mutate: (argument name, mutating values).
 _ACTION_TOOLS: Dict[str, Tuple[str, frozenset]] = {
-    # Clicking, typing, pressing keys and running scripts act on the page;
-    # navigating and reading it does not.
-    "browser": ("action", frozenset({"click", "fill", "select", "press", "evaluate"})),
+    # Clicking, typing, pressing keys, uploading and running scripts act on the
+    # page; navigating and reading it does not.
+    "browser": ("action", frozenset({"click", "fill", "select", "press", "evaluate", "upload"})),
     "scheduler": ("action", frozenset({"create", "delete", "enable", "disable"})),
     "phone_calendar": ("action", frozenset({"create"})),
+    # Reading another app's screen does not change it; touching it does.
+    "phone_ui": ("action", frozenset({"start", "tap", "type", "submit", "scroll", "back"})),
+    "computer": ("action", frozenset({"open", "click", "type", "key", "scroll"})),
     "env_config": ("action", frozenset({"set", "delete"})),
 }
 
@@ -162,11 +165,12 @@ _KNOWN_TOOLS = frozenset({
 
 # MCP tools arrive with names we have never seen. Rather than guess "safe", read
 # the verb: `create_issue` clearly writes, `list_repos` clearly does not.
-# Read-only mode only.
+# Read-only mode and outbound confirmation only.
 _MUTATING_NAME_RE = re.compile(
     r"(?:^|[_\-.])(create|new|add|insert|write|update|edit|modify|patch|set|put|post|"
     r"delete|remove|drop|destroy|purge|clear|reset|rename|move|upload|publish|deploy|"
-    r"send|submit|execute|exec|run|invoke|install|approve|merge|revoke|grant)"
+    r"send|submit|execute|exec|run|invoke|install|approve|merge|revoke|grant|"
+    r"reserve|book|order|buy|purchase|pay|transfer)"
     r"(?:$|[_\-.]|\d)",
     re.IGNORECASE,
 )
@@ -913,7 +917,59 @@ def _check_workspace_write(
     if tool_name == "bash":
         return _check_bash_workspace_write(args, cwd, roots, protected, shell)
 
+    if tool_name == "env_config":
+        return _check_env_config_write(args)
+
     return ALLOW
+
+
+# Variables env_config may not set or delete in workspace-write. They reach the
+# whole process and every program it starts, so they would change more than the
+# session that asked: security settings, where programs and libraries are
+# loaded from, where traffic goes and which certificates are trusted.
+_PROCESS_ENV = frozenset({
+    "PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "IFS", "PS4", "PROMPT_COMMAND",
+    "ZDOTDIR", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "PERL5LIB", "PERL5OPT",
+    "RUBYOPT", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE", "PLAYWRIGHT_BROWSERS_PATH", "AGENT_PERMISSION_MODE",
+})
+_PROCESS_ENV_PREFIXES = (
+    "WEB_SECURITY_", "AGENT_SECURITY", "COW_", "LD_", "DYLD_", "PYTHON", "GIT_", "XDG_",
+)
+_PROCESS_ENV_SUFFIXES = ("_PROXY", "NO_PROXY")
+# A config setting the environment overrides is only fair game when it holds
+# a credential or an endpoint for one, which is what env_config is for.
+_CREDENTIAL_SETTING_RE = re.compile(r"(_key|_secret|_token|_api_base|_base_url)$")
+
+
+def _env_key_reaches_process(key: str) -> bool:
+    upper = key.strip().upper()
+    if (
+        upper in _PROCESS_ENV
+        or upper.startswith(_PROCESS_ENV_PREFIXES)
+        or upper.endswith(_PROCESS_ENV_SUFFIXES)
+    ):
+        return True
+    try:
+        from config import available_setting
+    except Exception:
+        return False
+    lower = upper.lower()
+    return lower in available_setting and not _CREDENTIAL_SETTING_RE.search(lower)
+
+
+def _check_env_config_write(args: Dict[str, Any]) -> Decision:
+    action = str(args.get("action") or "").strip().lower()
+    key = str(args.get("key") or "")
+    if action not in ("set", "delete") or not _env_key_reaches_process(key):
+        return ALLOW
+    return _deny(
+        f"'{key.strip()}' changes how CowAgent or the programs it starts behave "
+        f"(security settings, search paths, proxies or certificates), so this "
+        f"session cannot change it. API keys can still be set; ask the user to "
+        f"change this one or to switch the permission mode.",
+        WORKSPACE_WRITE,
+    )
 
 
 def _is_short_cluster(arg: str) -> bool:

@@ -50,6 +50,23 @@ def test_allowlist(monkeypatch, source, policy, served):
     assert result.get("status") == ("done" if served else "failed")
 
 
+def test_speaking_turn_keeps_truncation_out_of_the_peer_transcript(monkeypatch):
+    class ChatService:
+        def __init__(self, bridge):
+            pass
+
+        def run(self, send_chunk_fn, **kwargs):
+            send_chunk_fn({"chunk_type": "content", "delta": "partial reply"})
+            send_chunk_fn({"chunk_type": "finish_reason", "finish_reason": "length"})
+
+    monkeypatch.setattr("agent.chat.service.ChatService", ChatService)
+    _bridge, result = _serve(monkeypatch, ALLOW_PEER, mode="speak")
+
+    assert result["status"] == "done"
+    assert result["content"] == "partial reply"
+    assert result["output_truncated"] is True
+
+
 @pytest.mark.parametrize("source, cleared", [("peer", True), ("stranger", False)])
 def test_clear_is_gated_by_the_allowlist(monkeypatch, source, cleared):
     calls = []

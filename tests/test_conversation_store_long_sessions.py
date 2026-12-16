@@ -3,12 +3,22 @@
 import os
 import sqlite3
 import sys
+import contextlib
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent.memory.conversation_store import ConversationStore
+
+
+@contextlib.contextmanager
+def _closing(store):
+    """Close the store's connection before the temporary directory is removed on Windows."""
+    try:
+        yield store
+    finally:
+        store.close_thread_connection()
 
 
 def _user(text):
@@ -71,8 +81,7 @@ def _seed(store, sid, turns):
 
 
 def test_restore_keeps_only_the_requested_turns():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         _seed(store, "s", turns=6)
 
         msgs = store.load_messages("s", max_turns=2)
@@ -84,8 +93,7 @@ def test_restore_keeps_only_the_requested_turns():
 
 
 def test_restore_returns_everything_when_within_budget():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         _seed(store, "s", turns=3)
 
         exact = store.load_messages("s", max_turns=3)
@@ -97,8 +105,7 @@ def test_restore_returns_everything_when_within_budget():
 
 
 def test_restore_honours_context_boundary():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         _seed(store, "s", turns=2)
         store.clear_context("s")
         store.append_messages("s", [_user("fresh"), _assistant("reply")])
@@ -116,6 +123,7 @@ def test_msg_count_tracks_appends_and_deletes():
         # Deleting the first turn removes its user message and the reply rows.
         store.delete_message_pair("s", user_seq=1)
         assert _msg_count(store, "s") == _actual_count(db, "s") == 9
+        store.close_thread_connection()
 
 
 def test_prune_scheduled_pairs_keeps_newest_and_count_in_sync():
@@ -135,3 +143,4 @@ def test_prune_scheduled_pairs_keeps_newest_and_count_in_sync():
             "hello", "hi", "[SCHEDULED] run 3", "result 3",
         ]
         assert _msg_count(store, "s") == _actual_count(db, "s") == 4
+        store.close_thread_connection()

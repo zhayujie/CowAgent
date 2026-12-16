@@ -68,6 +68,7 @@ function swapComposerDraft() {
     if (chatInput.value) autoResizeComposer(); else resetComposerHeight();
     updateSendBtnState();
     refreshSessionStatus();
+    renderMessageQueue();
 }
 
 /**

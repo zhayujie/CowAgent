@@ -2,6 +2,7 @@ import {faFileLines, faFolder} from '@fortawesome/free-regular-svg-icons';
 import {
   faArrowRightArrowLeft,
   faChevronRight,
+  faClockRotateLeft,
   faEllipsis,
   faFileCirclePlus,
   faFileImport,
@@ -14,7 +15,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import {useFocusEffect} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
-import React, {useCallback, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {FlatList, Pressable, RefreshControl, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {getKnowledgeGraph, getKnowledgeTree, importKnowledge, knowledgeAction} from '../api/cowApi';
@@ -32,6 +33,7 @@ import {pickDocuments} from '../media/picker';
 import type {RootStackParamList} from '../navigation/types';
 import type {KnowledgeGraph as GraphData, KnowledgeTree} from '../protocol/resources';
 import {agentParam, useViewedAgent} from '../store/agentStore';
+import {useAssetsStore} from '../store/assetsStore';
 import {describeConnectError} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -130,6 +132,12 @@ export function KnowledgeScreen({navigation}: Props) {
   const [search, setSearch] = useState('');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const generation = useRef(0);
+  const historyOn = useAssetsStore(s => !!s.sync?.enabled);
+  const historyDir = historyOn ? tree?.history_dir || '' : '';
+
+  useEffect(() => {
+    useAssetsStore.getState().load();
+  }, []);
 
   const loadTree = useCallback(
     async (refresh = false) => {
@@ -216,7 +224,7 @@ export function KnowledgeScreen({navigation}: Props) {
   };
 
   const openDoc = (path: string, title: string) =>
-    navigation.navigate('KnowledgeDoc', {path, title, agentId: scope});
+    navigation.navigate('KnowledgeDoc', {path, title, agentId: scope, historyDir});
 
   const needCategory = (purpose: 'doc' | 'import') => {
     if (!categories.length) {
@@ -295,7 +303,13 @@ export function KnowledgeScreen({navigation}: Props) {
       throw new Error(actionError(e));
     }
     await reload();
-    navigation.navigate('KnowledgeDoc', {path: created, title: name.replace(/\.md$/i, ''), agentId: scope, edit: true});
+    navigation.navigate('KnowledgeDoc', {
+      path: created,
+      title: name.replace(/\.md$/i, ''),
+      agentId: scope,
+      edit: true,
+      historyDir,
+    });
   };
 
   const renameCategory = async (value: string, path: string) => {
@@ -438,14 +452,24 @@ export function KnowledgeScreen({navigation}: Props) {
         onTitlePress={viewed.multi ? () => setSheet({kind: 'agent'}) : undefined}
         onBack={navigation.goBack}
         right={
-          <IconButton
-            icon={faPlus}
-            label={tr('common_create')}
-            filled
-            size={13}
-            color={t.t1}
-            onPress={() => setSheet({kind: 'create'})}
-          />
+          <View style={styles.headerActions}>
+            {!!historyDir && (
+              <IconButton
+                icon={faClockRotateLeft}
+                label={tr('assets_history')}
+                size={13}
+                onPress={() => navigation.navigate('AssetsHistory', {path: historyDir})}
+              />
+            )}
+            <IconButton
+              icon={faPlus}
+              label={tr('common_create')}
+              filled
+              size={13}
+              color={t.t1}
+              onPress={() => setSheet({kind: 'create'})}
+            />
+          </View>
         }
       />
       <Segmented
@@ -671,6 +695,7 @@ export function KnowledgeScreen({navigation}: Props) {
 
 const useStyles = makeStyles(t => ({
   root: {flex: 1, backgroundColor: t.bg0},
+  headerActions: {flexDirection: 'row', alignItems: 'center', gap: 6},
   list: {paddingTop: 2, flexGrow: 1},
   searchBox: {
     flexDirection: 'row',

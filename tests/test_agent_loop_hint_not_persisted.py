@@ -140,6 +140,27 @@ def test_no_hint_when_loop_is_not_detected():
     assert len(executor.messages) == 6
 
 
+def test_hint_is_not_stored_by_the_step_writer():
+    from agent.protocol.step_writer import StepWriter
+
+    stored = []
+    writer = StepWriter(stored.extend, skip_query=True)
+    executor = _HintExecutor(script=_loop_script(3), max_turns=5)
+    writer.bind(executor)
+    emit = executor._emit_event
+
+    def on_event(event_type, data=None):
+        if event_type == "turn_end":
+            writer.step()
+        emit(event_type, data)
+
+    executor._emit_event = on_event
+    executor.run_stream("read the file")
+
+    assert _has_loop_hint(executor.call_snapshots[3])
+    assert stored and not _has_loop_hint(stored)
+
+
 def test_repeated_hints_do_not_accumulate():
     # Five identical successes: a hint fires after the third, fourth and fifth
     # turn, and each one must be dropped by the call that consumed it.

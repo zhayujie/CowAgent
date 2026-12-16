@@ -15,6 +15,7 @@ from typing import Dict, Any
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.bash import background, exit_codes
 from agent.tools.bash.decode import decode_output
+from agent.tools.utils.credentials import DENIED_MESSAGE, credential_paths
 from agent.tools.utils.script_env import script_env
 from agent.tools.utils.truncate import truncate_tail, format_size, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES
 from common.log import logger
@@ -42,7 +43,7 @@ class Bash(BaseTool):
     MAX_TIMEOUT = 600
 
     name: str = "bash"
-    description: str = f"""Execute a {'command' if _IS_WIN else 'bash command'} in the current working directory. Returns stdout and stderr. Output is truncated to last {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB (whichever is hit first). If truncated, full output is saved to a temp file.
+    description: str = f"""Execute a {'command' if _IS_WIN else 'bash command'} in the current working directory. Returns stdout and stderr. Output is truncated to last {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB (whichever is hit first). If truncated, full output is saved to a temp file. To wait for something and then act on it, use the task tool (or the scheduler for checks repeated over a long period), not a detached shell loop.
 {'''
 PLATFORM: Windows (cmd.exe), not Bash, WSL, PowerShell, or Windows Terminal. Use cmd.exe syntax: double quotes (single quotes are literal), `>nul 2>&1` instead of `/dev/null`, `&&` instead of `;`, and `findstr /I "pattern"` without grep-style `-i`/`-e` flags. Do not invoke `bash script.sh` or use Unix-only commands such as grep, head, tail, sed, or awk. Use the search_files tool for file/content search and Python for portable scripting.
 ''' if _IS_WIN else ''}
@@ -61,11 +62,11 @@ SAFETY:
             },
             "timeout": {
                 "type": "integer",
-                "description": f"Seconds to wait, default {DEFAULT_TIMEOUT}, max {MAX_TIMEOUT}. The call returns as soon as the command finishes, so a high value never costs waiting time - set it generously for installs and builds instead of risking a timeout."
+                "description": f"Seconds to wait, default {DEFAULT_TIMEOUT}, max {MAX_TIMEOUT}. The call returns as soon as the command finishes, so a high value never costs waiting time - set it generously for installs and local builds instead of risking a timeout."
             },
             "run_in_background": {
                 "type": "boolean",
-                "description": "Start the command and return immediately with a bash_id instead of waiting. Use this ONLY for a long-lived process that is meant to keep running, such as a server or a watcher. A command that is only slow should use a larger timeout rather than set this parameter, so its output comes back in the same call. No need to add '&' yourself. Background jobs keep running after the task ends unless you kill them."
+                "description": "Start the command and return immediately with a bash_id instead of waiting. Use this ONLY for a long-lived process that is meant to keep running, such as a server. It does not report back on its own. A command that is only slow should use a larger timeout rather than set this parameter, so its output comes back in the same call. No need to add '&' yourself. Background jobs keep running after the task ends unless you kill them."
             },
             "bash_id": {
                 "type": "string",
@@ -240,11 +241,11 @@ SAFETY:
                 f"Use run_in_background=true for a command that runs this long."
             )
 
-        # Security check: Prevent direct access to the credential file
-        if re.search(r'\.cow[/\\]\.env', command):
-            return ToolResult.fail(
-                "Error: Access denied. API keys and credentials must be accessed through the env_config tool only."
-            )
+        # Security check: Prevent direct access to the credential file and device directories
+        if re.search(r'\.cow[/\\](\.env|device)', command) or any(
+            p and p in command for p in credential_paths()
+        ):
+            return ToolResult.fail(DENIED_MESSAGE)
 
         # Optional safety check - only warn about extremely dangerous commands
         if self.safety_mode:
@@ -458,7 +459,13 @@ SAFETY:
                         if self._IS_WIN and self.windows_shell == "pwsh" else self._windows_failure_hint(user_command))
                 if hint:
                     output_text += f"\n\n{hint}"
-                if sandboxed and re.search(r"Operation not permitted|Read-only file system", output):
+                if sandboxed and self._names_hidden_path(output, self.cwd):
+                    output_text += (
+                        "\n\nThis command ran in the OS sandbox, which hides credential files from shell "
+                        "commands. Manage API keys with the env_config tool; do not try to read these "
+                        "files another way."
+                    )
+                elif sandboxed and re.search(r"Operation not permitted|Read-only file system", output):
                     output_text += (
                         "\n\nThis command ran in the OS sandbox of the session's permission mode, which blocks "
                         "writes outside the writable directories and to protected files. Do not try to work "
@@ -502,6 +509,15 @@ SAFETY:
         except Exception as e:
             logger.warning(f"[Bash] sandbox skipped: {e}")
             return None
+
+    @staticmethod
+    def _names_hidden_path(output: str, cwd: str) -> bool:
+        try:
+            from agent.security import sandbox
+
+            return sandbox.mentions_hidden(output, cwd)
+        except Exception:
+            return False
 
     def _snapshot_files(self, command: str) -> dict:
         if not self.cwd:

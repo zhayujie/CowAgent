@@ -11,6 +11,7 @@ import type {
 
 export interface Option {
   value: string;
+  label?: string;
   hint?: string;
 }
 
@@ -30,7 +31,16 @@ export function chatModelReady(state: ModelsState): boolean {
   return !!state.providers.find(p => p.id === chat.current_provider)?.configured;
 }
 
-export const toOption = (o: ModelOption): Option => (typeof o === 'string' ? {value: o} : o);
+export const toOption = (o: ModelOption): Option => {
+  if (typeof o === 'string') {
+    return {value: o};
+  }
+  // An empty value is the vendor's own default (DeepSeek speech, LinkAI ASR): there is no id to show.
+  return o.value ? o : {value: '', label: o.hint || tr('settings_model_default')};
+};
+
+/** A model may be left empty only where the vendor lists its default as a choice. */
+export const allowsEmptyModel = (models: Option[]) => models.some(m => m.value === '');
 
 export const toOptions = (list?: ModelOption[]): Option[] => (list ?? []).map(toOption);
 
@@ -92,7 +102,10 @@ export const CAPABILITY_META: Record<CapabilityKey, CapabilityMeta> = {
     {label: 'settings_auto', desc: 'settings_cap_asr_auto_desc'},
     true,
   ),
-  tts: capabilityMeta('settings_cap_tts', 'settings_cap_tts_blurb'),
+  tts: capabilityMeta('settings_cap_tts', 'settings_cap_tts_blurb', {
+    label: 'settings_auto',
+    desc: 'settings_cap_auto_desc',
+  }),
   embedding: capabilityMeta('settings_cap_embedding', 'settings_cap_embedding_blurb', {
     label: 'settings_cap_embedding_off',
     desc: 'settings_cap_embedding_off_desc',
@@ -221,6 +234,7 @@ const SEARCH_CONSOLES: Record<string, string> = {
   olostep: 'olostep.com',
   searchapi: 'searchapi.io',
   serpapi: 'serpapi.com',
+  tinyfish: 'agent.tinyfish.ai',
 };
 
 export const searchHelp = (id: string): string => {

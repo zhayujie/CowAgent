@@ -66,9 +66,11 @@
     <link rel="stylesheet" href="/assets/css/agents.css">
     <link rel="stylesheet" href="/assets/css/artifacts.css">
     <link rel="stylesheet" href="/assets/css/shares.css">
+    <link rel="stylesheet" href="/assets/css/integrations.css">
     <link rel="stylesheet" href="/assets/css/menu.css">
     <link rel="stylesheet" href="/assets/css/themes.css">
     <link rel="stylesheet" href="/assets/css/devices.css">
+    <link rel="stylesheet" href="/assets/css/assets.css">
     <link rel="stylesheet" href="/assets/css/tasks.css">
     <!-- Apply theme/lang before first paint to avoid flash of unstyled content.
          This runs synchronously in <head> so the correct class is on <html>
@@ -186,10 +188,13 @@
 <!--#include templates/modals/mcp-editor.html-->
 
 <!--#include templates/modals/bash-settings.html-->
+<!--#include templates/modals/browser-settings.html-->
 
 <!--#include templates/modals/skill-add.html-->
 
 <!--#include templates/modals/theme-add.html-->
+
+<!--#include templates/modals/integration-dialogs.html-->
 
 <!--#include templates/modals/confirm-dialog.html-->
 
@@ -212,6 +217,7 @@
 <!--#include templates/modals/share-dialogs.html-->
 
 <!--#include templates/modals/instance-dialogs.html-->
+<!--#include templates/modals/assets-dialogs.html-->
 
     <!-- Split out of a single console.js. These are classic scripts, not
          modules: they share one global scope and `defer` runs them in this
@@ -220,6 +226,7 @@
 
     <!-- doc-editor first: views/doc-viewers.js builds its editors at load time. -->
     <script defer src="/assets/js/doc-editor.js"></script>
+    <script defer src="/assets/js/md-editor.js"></script>
 
     <script defer src="/assets/js/core/version.js"></script>
     <script defer src="/assets/js/core/i18n.js"></script>
@@ -254,18 +261,23 @@
     <script defer src="/assets/js/chat/workspace-selector.js"></script>
     <script defer src="/assets/js/chat/session-settings.js"></script>
     <script defer src="/assets/js/chat/composer-input.js"></script>
+    <script defer src="/assets/js/chat/quote-selection.js"></script>
     <script defer src="/assets/js/chat/message-actions.js"></script>
     <script defer src="/assets/js/chat/send.js"></script>
+    <script defer src="/assets/js/chat/send-queue.js"></script>
     <script defer src="/assets/js/chat/scheduler-notify.js"></script>
+    <script defer src="/assets/js/chat/schedule-card.js"></script>
     <script defer src="/assets/js/chat/render.js"></script>
     <script defer src="/assets/js/chat/timeline.js"></script>
     <script defer src="/assets/js/chat/new-chat.js"></script>
+    <script defer src="/assets/js/chat/model-setup.js"></script>
     <script defer src="/assets/js/chat/session-status.js"></script>
 
     <script defer src="/assets/js/views/sessions.js"></script>
     <script defer src="/assets/js/views/config.js"></script>
     <script defer src="/assets/js/views/models.js"></script>
     <script defer src="/assets/js/views/models-custom-provider.js"></script>
+    <script defer src="/assets/js/views/models-cowagent-signin.js"></script>
     <script defer src="/assets/js/views/channels.js"></script>
     <script defer src="/assets/js/views/channels-weixin.js"></script>
     <script defer src="/assets/js/views/channels-wecom.js"></script>
@@ -285,6 +297,7 @@
     <script defer src="/assets/js/views/menu-editor.js"></script>
     <script defer src="/assets/js/views/shares.js"></script>
     <script defer src="/assets/js/views/devices.js"></script>
+    <script defer src="/assets/js/views/assets.js"></script>
 
     <!-- Last of the core layer rather than first, which is where it sat in
          console.js. It installs a window.fetch wrapper for 401 handling, and

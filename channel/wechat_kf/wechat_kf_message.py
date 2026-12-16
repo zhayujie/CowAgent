@@ -5,6 +5,7 @@ into a CoW `ChatMessage` object.
 """
 import os
 import re
+import uuid
 
 from wechatpy.enterprise import WeChatClient
 
@@ -123,6 +124,9 @@ class WechatKfMessage(ChatMessage):
                         _extract_filename(response.headers.get("Content-Disposition", ""))
                     ) or media_id
                     save_path = os.path.join(_get_tmp_dir(), filename)
+                    stem, ext = os.path.splitext(save_path)
+                    while os.path.exists(save_path):
+                        save_path = f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
                     try:
                         save_response(response, save_path, MAX_FILE_BYTES)
                     except Exception as e:

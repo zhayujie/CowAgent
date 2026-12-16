@@ -4,6 +4,7 @@ Environment Configuration Tool - Manage API keys and environment variables
 
 import os
 import re
+import threading
 from typing import Dict, Any
 from pathlib import Path
 
@@ -24,10 +25,17 @@ API_KEY_REGISTRY = {
     "BOCHA_API_KEY": "博查 AI 搜索 API 密钥 ",
 }
 
+# Every writer of ~/.cow/.env reads the whole file, changes a few keys and writes
+# it back, so two of them overlapping would drop each other's changes. Agents
+# start up concurrently, so the startup sync is one of those writers.
+ENV_FILE_LOCK = threading.Lock()
+
+
 class EnvConfig(BaseTool):
     """Tool for managing environment variables (API keys, etc.)"""
     
     name: str = "env_config"
+    secret_params: tuple = ("value",)
     description: str = (
         "Manage API keys and skill configurations securely. "
         "Use this tool when user wants to configure API keys (like BOCHA_API_KEY, OPENAI_API_KEY), "
@@ -185,14 +193,10 @@ class EnvConfig(BaseTool):
                             f"Error: '{name}' cannot contain {limit}; .env holds one entry per line."
                         )
 
-                # Read current env vars
-                env_vars = self._read_env_file()
-                
-                # Update the key
-                env_vars[key] = value
-                
-                # Write back to file
-                self._write_env_file(env_vars)
+                with ENV_FILE_LOCK:
+                    env_vars = self._read_env_file()
+                    env_vars[key] = value
+                    self._write_env_file(env_vars)
                 
                 # Update current process env
                 os.environ[key] = value
@@ -272,20 +276,15 @@ class EnvConfig(BaseTool):
                 if not key:
                     return ToolResult.fail("Error: 'key' is required for 'delete' action.")
                 
-                # Read current env vars
-                env_vars = self._read_env_file()
-                
-                if key not in env_vars:
-                    return ToolResult.success({
-                        "message": f"Environment variable '{key}' was not set",
-                        "key": key
-                    })
-                
-                # Remove the key
-                del env_vars[key]
-                
-                # Write back to file
-                self._write_env_file(env_vars)
+                with ENV_FILE_LOCK:
+                    env_vars = self._read_env_file()
+                    if key not in env_vars:
+                        return ToolResult.success({
+                            "message": f"Environment variable '{key}' was not set",
+                            "key": key
+                        })
+                    del env_vars[key]
+                    self._write_env_file(env_vars)
                 
                 # Remove from current process env
                 if key in os.environ:

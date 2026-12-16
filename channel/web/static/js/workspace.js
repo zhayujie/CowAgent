@@ -200,13 +200,19 @@ function wsBindResizer(resizer, panel, opts) {
     let startWidth = 0;
 
     function onMove(e) {
-        const delta = startX - e.clientX;
+        // A panel docked on the right grows when its handle moves leftward.
+        // A panel docked on the left (such as the session list) grows with
+        // the handle instead, so opts.invert flips the sign.
+        const delta = opts.invert ? e.clientX - startX : startX - e.clientX;
         const next = Math.max(opts.min, Math.min(opts.max(), startWidth + delta));
         panel.style.width = `${next}px`;
     }
 
     function onUp() {
         resizer.classList.remove('dragging');
+        // Lets a panel suspend its width transition while the drag is live;
+        // panels without a matching rule ignore the class.
+        panel.classList.remove('resizing');
         document.body.style.userSelect = '';
         opts.content?.style.removeProperty('pointer-events');
         document.removeEventListener('mousemove', onMove);
@@ -220,6 +226,7 @@ function wsBindResizer(resizer, panel, opts) {
         startX = e.clientX;
         startWidth = panel.offsetWidth;
         resizer.classList.add('dragging');
+        panel.classList.add('resizing');
         document.body.style.userSelect = 'none';
         opts.content?.style.setProperty('pointer-events', 'none');
         document.addEventListener('mousemove', onMove);
@@ -470,6 +477,8 @@ function wsDiscardEditState() {
  *   proceed immediately; false once the confirmation has been put on screen.
  */
 function wsGuardUnsaved(next) {
+    // The fullscreen Markdown editor covers the conversation it was opened from.
+    if (!mdEditorGuard(next)) return false;
     if (!wsEditorDirty()) return true;
     showConfirmDialog({
         title: t('ws_edit_discard_title'),
@@ -498,6 +507,10 @@ function wsUneditableReason(data) {
 async function startPreviewEdit() {
     if (wsEditing || !wsIsEditable(wsCurrentFile)) return;
     const target = wsCurrentFile;
+    if ((target.kind || wsKindOf(target.file_name || target.name || target.path)) === 'markdown') {
+        wsOpenMarkdownEditor(target);
+        return;
+    }
     const body = document.getElementById('ws-preview-content');
     if (!body) return;
     body.innerHTML = `<div class="workspace-empty"><i class="fas fa-spinner fa-spin"></i></div>`;
@@ -526,6 +539,54 @@ async function startPreviewEdit() {
     wsEditBaseline = wsMountEditor(body, data.content).value;
     wsRenderPreviewTitle();
     wsUpdateHeaderActions();
+}
+
+/**
+ * Edit a Markdown file in the fullscreen editor beside its live preview.
+ *
+ * @param {object} target - file meta, as the panel and the artifacts view hold it.
+ * @param {object} [opts]
+ * @param {{session: string, agent: string}} [opts.scope] - the session and
+ *   Agent the file belongs to; defaults to the current conversation's.
+ * @param {string} [opts.name] - title to show instead of the file name.
+ * @param {function(object): void} [opts.onSaved] - redraw after a save; by
+ *   default the panel's preview is redrawn if it still shows the file.
+ */
+function wsOpenMarkdownEditor(target, opts) {
+    const { scope, name, onSaved } = opts || {};
+    const path = wsEditTargetPath(target);
+    const session = scope ? (scope.session || '') : ((typeof sessionId !== 'undefined') ? sessionId : '');
+    const agent = scope ? (scope.agent || '') : ((typeof activeAgentId !== 'undefined') ? activeAgentId : '');
+    const query = new URLSearchParams({ path: path });
+    if (session) query.set('session', session);
+    if (agent) query.set('agent', agent);
+    mdEditorOpen({
+        name: name || target.file_name || target.name || path.split('/').pop(),
+        path: target.rel_path || target.path || path,
+        read: async () => {
+            const data = await (await fetch(`/api/workspace/read?${query}`)).json();
+            if (data.status !== 'success') throw new Error(data.message || 'Request failed');
+            return data;
+        },
+        write: async (content, mtime) => (await fetch('/api/workspace/write', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                path: path,
+                content: content,
+                session: session,
+                agent: agent,
+                expected_mtime: mtime,
+            }),
+        })).json(),
+        onClose: (result) => {
+            if (!result.saved) return;
+            target.size = result.size;
+            target.mtime = result.mtime;
+            if (onSaved) onSaved(target);
+            else if (wsCurrentFile === target) wsRenderPreview(target);
+        },
+    });
 }
 
 /** @returns {HTMLTextAreaElement} the text area now holding the file. */
@@ -683,6 +744,7 @@ function renderFileCard(meta) {
             ${sub ? `<div class="file-card-sub">${escapeHtml(sub)}</div>` : ''}
         </div>
         <div class="file-card-actions">
+            ${btn('copy-path', 'ws_copy_path', 'fa-copy')}
             ${canPreview ? btn('preview', 'ws_preview', 'fa-eye') : ''}
             ${btn('download', 'ws_download', 'fa-download')}
             ${btn('artifacts', 'artifacts_view_in', 'fa-layer-group')}
@@ -723,7 +785,7 @@ function resetTurnArtifacts() {
 function maybeAutoOpenArtifact() {
     const items = wsTurnArtifacts.filter(a => a.previewable);
     wsTurnArtifacts = [];
-    if (wsAutoOpenSuppressed || wsEditing || items.length !== 1) return;
+    if (wsAutoOpenSuppressed || wsEditing || mdEditorIsOpen() || items.length !== 1) return;
     openInPreview(items[0]);
 }
 
@@ -805,6 +867,26 @@ document.addEventListener('click', async (e) => {
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (action === 'artifacts') {
         openArtifactsFor(meta);
+        return;
+    }
+    if (action === 'copy-path') {
+        let absPath = meta.abs_path;
+        if (!absPath) {
+            try {
+                const full = await wsResolveMeta(meta);
+                absPath = full && full.abs_path;
+            } catch (_) {}
+        }
+        if (!absPath) {
+            _wsToast(t('ws_copy_path_failed'));
+            return;
+        }
+        try {
+            await copyToClipboard(absPath);
+            _wsToast(t('ws_path_copied'));
+        } catch (_) {
+            _wsToast(t('ws_copy_path_failed'));
+        }
         return;
     }
     if (action === 'download') {

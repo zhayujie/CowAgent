@@ -1,11 +1,34 @@
 ---
 title: 記憶とナレッジベース
-description: "記憶とナレッジベースのコマンド。memory dream で直近の日次記憶を MEMORY.md と夢日記に手動で蒸留し、knowledge でパーソナルナレッジベースを確認・管理します。"
+description: "記憶とナレッジベースのコマンド。memory dream で直近の日次記憶を MEMORY.md と夢日記に手動で蒸留し、knowledge でローカルナレッジベースを確認・管理します。"
 ---
 
 ## memory
 
 Agent の長期記憶システムを管理します。
+
+### memory status
+
+現在の記憶インデックスの状態を表示します。インデックス DB パス、ファイル数・チャンク数（合計およびベクトル化済み）、有効な embedding provider / model / 次元数に加え、ベクトル未生成・次元不一致・旧チャンカーによる構築などの警告を確認できます。
+
+```text
+/memory status
+```
+
+- エイリアス：`/memory info`
+- Agent の初期化が必要（未起動の場合は先に通常メッセージを送信してください）
+
+### memory rebuild-index
+
+現在の `config.json` の embedding 設定を使って、すべての記憶・ナレッジファイルのベクトルインデックスをクリアして再構築します。embedding provider やモデルを切り替えた後に必須です。
+
+```text
+/memory rebuild-index
+```
+
+- エイリアス：`/memory rebuild_index`、`/memory rebuild`
+- ローカルチャネルではバックグラウンドで非同期に実行され、完了するとチャットで通知されます
+- Agent の初期化と、`config.json` への有効な embedding provider 設定が必要
 
 ### memory dream
 
@@ -35,7 +58,7 @@ Web コンソールでは、完了通知にクリック可能なリンクが含�
 
 ## knowledge
 
-パーソナルナレッジベースの表示と管理。デフォルトで統計情報を表示します。
+ローカルナレッジベースの表示と管理。デフォルトで統計情報を表示します。
 
 ```text
 /knowledge

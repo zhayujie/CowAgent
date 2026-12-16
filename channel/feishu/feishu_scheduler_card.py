@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Set
 
+from agent.tools.scheduler.summary import next_run_text, schedule_text
+from common import i18n
+
 
 _MAX_TASKS = 20
 
@@ -26,7 +29,7 @@ def build_scheduler_card(tasks: Iterable[dict]) -> Dict[str, Any]:
     elements: List[Dict[str, Any]] = []
 
     if not task_list:
-        elements.append({"tag": "markdown", "content": "No scheduled tasks in this chat."})
+        elements.append({"tag": "markdown", "content": i18n.t("当前会话暂无定时任务。", "No scheduled tasks in this chat.")})
     else:
         for index, task in enumerate(task_list[:_MAX_TASKS]):
             if index:
@@ -34,22 +37,21 @@ def build_scheduler_card(tasks: Iterable[dict]) -> Dict[str, Any]:
             task_id = str(task.get("id") or "")
             receiver = str((task.get("action") or {}).get("receiver") or "")
             enabled = task.get("enabled", True)
-            status = "Enabled" if enabled else "Disabled"
-            next_run = str(task.get("next_run_at") or "Unknown").replace("T", " ")
+            status = i18n.t("已启用", "Enabled") if enabled else i18n.t("已暂停", "Paused")
             elements.append(
                 {
                     "tag": "markdown",
-                    "content": "**{}** · {}\n`{}` · {}\nNext: {}".format(
-                        task.get("name") or "Unnamed task",
+                    "content": "**{}** · {}\n`{}` · {}\n{}".format(
+                        task.get("name") or i18n.t("未命名任务", "Unnamed task"),
                         status,
                         task_id,
-                        _format_schedule(task.get("schedule") or {}),
-                        next_run,
+                        schedule_text(task.get("schedule")),
+                        i18n.t("下次执行：{}", "Next: {}").format(next_run_text(task)),
                     ),
                 }
             )
             toggle_action = "disable" if enabled else "enable"
-            toggle_text = "Disable" if enabled else "Enable"
+            toggle_text = i18n.t("暂停", "Pause") if enabled else i18n.t("启用", "Enable")
             toggle_type = "default" if enabled else "primary"
             elements.append(
                 {
@@ -69,7 +71,7 @@ def build_scheduler_card(tasks: Iterable[dict]) -> Dict[str, Any]:
                         },
                         {
                             "tag": "column",
-                            "elements": [_button("Delete", "danger", "delete", task_id, receiver)],
+                            "elements": [_button(i18n.t("删除", "Delete"), "danger", "delete", task_id, receiver)],
                         },
                     ],
                 }
@@ -82,7 +84,7 @@ def build_scheduler_card(tasks: Iterable[dict]) -> Dict[str, Any]:
                     {"tag": "hr"},
                     {
                         "tag": "markdown",
-                        "content": "{} more tasks are hidden.".format(hidden),
+                        "content": i18n.t("另有 {} 个任务未显示。", "{} more tasks are hidden.").format(hidden),
                         "text_size": "notation",
                     },
                 ]
@@ -93,7 +95,7 @@ def build_scheduler_card(tasks: Iterable[dict]) -> Dict[str, Any]:
         "config": {"update_multi": True, "enable_forward_interaction": False},
         "header": {
             "template": "blue",
-            "title": {"tag": "plain_text", "content": "Scheduled tasks"},
+            "title": {"tag": "plain_text", "content": i18n.t("定时任务", "Scheduled tasks")},
         },
         "body": {"elements": elements},
     }
@@ -109,13 +111,13 @@ def handle_scheduler_action(
     task_id = str(value.get("task_id") or "")
     action = value.get("action")
     if not task_id or action not in {"enable", "disable", "delete"}:
-        return _toast("error", "Invalid scheduler action")
+        return _toast("error", i18n.t("无效的操作", "Invalid scheduler action"))
 
     task = task_store.get_task(task_id)
     if not task:
         return _response(
             "info",
-            "Task no longer exists",
+            i18n.t("任务已不存在", "Task no longer exists"),
             build_scheduler_card(tasks_for_receivers(task_store.list_tasks(), allowed_receivers)),
         )
 
@@ -127,18 +129,18 @@ def handle_scheduler_action(
         or task_receiver not in allowed_receivers
         or (value_receiver and value_receiver != task_receiver)
     ):
-        return _toast("error", "Task is not available in this chat")
+        return _toast("error", i18n.t("该任务不属于当前会话", "Task is not available in this chat"))
 
     try:
         if action == "delete":
             task_store.delete_task(task_id)
-            message = "Task deleted"
+            message = i18n.t("任务已删除", "Task deleted")
         else:
             enabled = action == "enable"
             task_store.enable_task(task_id, enabled)
-            message = "Task enabled" if enabled else "Task disabled"
+            message = i18n.t("任务已启用", "Task enabled") if enabled else i18n.t("任务已暂停", "Task paused")
     except (OSError, ValueError) as exc:
-        return _toast("error", "Task update failed: {}".format(exc))
+        return _toast("error", i18n.t("操作失败：{}", "Task update failed: {}").format(exc))
 
     visible = tasks_for_receivers(task_store.list_tasks(), allowed_receivers)
     return _response("success", message, build_scheduler_card(visible))
@@ -173,13 +175,3 @@ def _button(
         },
     }
 
-
-def _format_schedule(schedule: Dict[str, Any]) -> str:
-    schedule_type = schedule.get("type")
-    if schedule_type == "cron":
-        return "cron {}".format(schedule.get("expression") or "?")
-    if schedule_type == "interval":
-        return "every {}s".format(schedule.get("seconds") or "?")
-    if schedule_type == "once":
-        return "once at {}".format(schedule.get("run_at") or "?")
-    return str(schedule_type or "unknown schedule")

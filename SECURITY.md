@@ -13,7 +13,7 @@ A useful report includes:
 - steps to reproduce, ideally a minimal proof of concept;
 - the impact you expect an attacker to achieve.
 
-We will acknowledge the report, keep you updated while we investigate, and credit you in the advisory and release notes unless you prefer to stay anonymous. Please give us a reasonable amount of time to release a fix before disclosing the issue publicly.
+We will acknowledge the report, keep you updated while we investigate, and thank you in the release notes of the version that ships the fix unless you prefer to stay anonymous. Please give us a reasonable amount of time to release a fix before disclosing the issue publicly.
 
 ## Supported versions
 

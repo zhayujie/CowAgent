@@ -1,7 +1,7 @@
 """Feishu approval cards: an approval with buttons, and its button callbacks.
 
-The card carries what the task asks, an optional note box and two buttons:
-approve and reject. A click is honoured only from the chat or person the
+The card carries what the task asks, an optional note box and its buttons:
+approve, or one per option when the approval offers some, and reject. A click is honoured only from the chat or person the
 approval was sent to; once settled, the card is replaced by a read-only one
 showing the outcome. The buttons need the app's card callback; the card says
 how to answer by text in case it is not set up.
@@ -16,7 +16,7 @@ from common import i18n
 
 _TAG = "approval"
 # Button names carry the action as well, for callbacks that drop the value.
-_NAME_RE = re.compile(r"^cow_approval_(approve|reject)_(\d+)$")
+_NAME_RE = re.compile(r"^cow_approval_(approve|reject)_(\d+)(?:_(\d+))?$")
 _DETAILS_LIMIT = 2500
 
 
@@ -27,13 +27,18 @@ def _text(content: str, size: str = "") -> Dict[str, Any]:
     return element
 
 
-def _button(label: str, kind: str, action: str, approval_id: int, receiver: str) -> Dict[str, Any]:
+def _button(label: str, kind: str, action: str, approval_id: int, receiver: str,
+            choice: Optional[int] = None) -> Dict[str, Any]:
     value = {"cowagent": _TAG, "action": action, "approval_id": approval_id, "receiver": receiver}
+    name = f"cow_approval_{action}_{approval_id}"
+    if choice is not None:
+        value["choice"] = choice
+        name += f"_{choice}"
     return {
         "tag": "button",
         "text": {"tag": "plain_text", "content": label},
         "type": kind,
-        "name": f"cow_approval_{action}_{approval_id}",
+        "name": name,
         "form_action_type": "submit",
         "behaviors": [{"type": "callback", "value": value}],
     }
@@ -50,7 +55,9 @@ def _facts(approval: dict, task: Optional[dict]) -> list:
         elements.append(_text(i18n.t(f"任务 #{task['id']}  {task.get('title') or ''}",
                                      f"Task #{task['id']}  {task.get('title') or ''}"), size="notation"))
     if approval.get("summary"):
-        elements.append({"tag": "markdown", "content": _clip(approval["summary"], _DETAILS_LIMIT)})
+        from agent.task.notify import chat_details
+
+        elements.append({"tag": "markdown", "content": _clip(chat_details(approval["summary"]), _DETAILS_LIMIT)})
     return elements
 
 
@@ -63,8 +70,14 @@ def _reply_hint(aid: int) -> Dict[str, Any]:
 def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> Dict[str, Any]:
     aid = int(approval["id"])
     label = approval.get("label") or ""
-    buttons = [(i18n.t("通过", "Approve"), "primary", "approve"),
-               (i18n.t("驳回", "Reject"), "danger", "reject")]
+    options = approval.get("options") or []
+    if options:
+        buttons = [(o, "primary" if i == 0 else "default", "approve", i) for i, o in enumerate(options)]
+    else:
+        buttons = [(i18n.t("通过", "Approve"), "primary", "approve", None)]
+    buttons.append((i18n.t("驳回", "Reject"), "danger", "reject", None))
+    hint = approval.get("note_hint") or i18n.t("意见（可选，驳回时告诉它怎么改）",
+                                               "Note (optional; when rejecting, say what to do instead)")
     form = {
         "tag": "form",
         "name": f"cow_approval_form_{aid}",
@@ -73,9 +86,7 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> D
                 "tag": "input",
                 "name": "note",
                 "max_length": 200,
-                "placeholder": {"tag": "plain_text",
-                                "content": i18n.t("意见（可选，驳回时告诉它怎么改）",
-                                                  "Note (optional; when rejecting, say what to do instead)")},
+                "placeholder": {"tag": "plain_text", "content": hint},
             },
             {
                 "tag": "column_set",
@@ -83,8 +94,8 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> D
                 "horizontal_spacing": "small",
                 "columns": [
                     {"tag": "column", "width": "auto",
-                     "elements": [_button(text, kind, action, aid, receiver)]}
-                    for text, kind, action in buttons
+                     "elements": [_button(text, kind, action, aid, receiver, choice)]}
+                    for text, kind, action, choice in buttons
                 ],
             },
         ],
@@ -111,6 +122,8 @@ def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
     else:
         template, head = "grey", i18n.t(f"已失效 #{aid} · {label}", f"Closed #{aid} · {label}")
     elements = _facts(approval, task)
+    if approval.get("choice"):
+        elements.append(_text(i18n.t(f"选择：{approval['choice']}", f"Chose: {approval['choice']}")))
     if approval.get("decision_note"):
         elements.append(_text(i18n.t(f"意见：{approval['decision_note']}", f"Note: {approval['decision_note']}")))
     return {
@@ -121,32 +134,35 @@ def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
     }
 
 
-def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str]]:
-    """``(action, approval_id, note)`` for a click on an approval card."""
+def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str, Optional[int]]]:
+    """``(action, approval_id, note, option index or None)`` for a click on an
+    approval card."""
     value = action.get("value") or {}
     if value.get("cowagent") == _TAG:
-        name, aid = str(value.get("action") or ""), value.get("approval_id")
+        name, aid, choice = str(value.get("action") or ""), value.get("approval_id"), value.get("choice")
     else:
         m = _NAME_RE.match(str(action.get("name") or ""))
         if not m:
             return None
-        name, aid = m.group(1), m.group(2)
+        name, aid, choice = m.group(1), m.group(2), m.group(3)
     try:
         aid = int(aid)
+        choice = None if choice is None else int(choice)
     except (TypeError, ValueError):
         return None
     if name not in ("approve", "reject"):
         return None
     note = str((action.get("form_value") or {}).get("note") or "").strip()
-    return name, aid, note
+    return name, aid, note, choice
 
 
-def handle_action(parsed: Tuple[str, int, str], callers: Set[str], instance_id: str) -> Dict[str, Any]:
+def handle_action(parsed: Tuple, callers: Set[str], instance_id: str) -> Dict[str, Any]:
     """Settle the approval a click names and answer with the card's new look."""
     from agent.task import store as st
     from agent.task.approval import DecisionError, decide
 
-    action, aid, note = parsed
+    action, aid, note = parsed[:3]
+    choice = parsed[3] if len(parsed) > 3 else None
     store = st.get_task_store()
     approval = store.get_approval(aid)
     origin = (approval or {}).get("origin") or {}
@@ -159,7 +175,7 @@ def handle_action(parsed: Tuple[str, int, str], callers: Set[str], instance_id: 
         return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
                         build_settled_card(approval, task))
     try:
-        outcome = decide(aid, action, note=note, via="feishu")
+        outcome = decide(aid, action, note=note, via="feishu", choice=choice)
     except DecisionError as e:
         fresh = store.get_approval(aid) or approval
         return _respond("info", str(e), build_settled_card(fresh, task))

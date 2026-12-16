@@ -125,6 +125,24 @@ def console_template_cache_not_poisoned():
     template._cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def task_runner_stopped_after_each_test():
+    """Keep the global task runner from outliving the test that started it.
+
+    Building an ``AgentBridge`` starts the runner, whose thread polls
+    ``get_task_store()`` every few seconds for the rest of the session. A later
+    test that patches in its own store would then race that thread for its
+    tasks, and fail whenever a poll lands mid-test. ``ensure_runner`` starts it
+    again for whoever needs it next.
+    """
+    yield
+    runner_mod = sys.modules.get("agent.task.runner")
+    runner = getattr(runner_mod, "_runner", None)
+    if runner is not None and runner.running:
+        runner.stop()
+        runner._thread.join(timeout=5)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def no_real_browser_launch():
     """Refuse to start a real browser unless the native suite is opted into.

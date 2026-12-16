@@ -4,12 +4,16 @@ import os
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agent.protocol.agent_stream import AgentStreamExecutor
+from agent.protocol.step_writer import StepWriter
+from agent.memory.conversation_store import ConversationStore
 
 
-def _make_executor(chunks, events, thinking_enabled=True):
+def _make_executor(chunks, events, thinking_enabled=True, **options):
     class _Model:
         model = "test-model"
 
@@ -41,7 +45,52 @@ def _make_executor(chunks, events, thinking_enabled=True):
         max_turns=2,
         messages=[],
         on_event=events.append,
+        **options,
     )
+
+
+@pytest.mark.parametrize(("finish_reason", "show_notice", "expect_notice"), [
+    ("length", True, True),
+    ("max_tokens", True, True),
+    ("stop", True, False),
+    ("length", False, False),
+])
+def test_output_limit_notice_is_visible_only_in_chat(
+    monkeypatch, tmp_path, finish_reason, show_notice, expect_notice,
+):
+    monkeypatch.setattr("agent.protocol.agent_stream._t", lambda zh, en: en)
+    text = "The first two items are"
+    notice = "\n\n[The reply reached the model's output limit and is incomplete.]"
+    events = []
+    store = ConversationStore(tmp_path / "history.db")
+    writer = StepWriter(lambda messages: store.append_messages("session", messages))
+
+    def on_event(event):
+        if event["type"] == "turn_end":
+            writer.step()
+        events.append(event)
+
+    executor = _make_executor([
+        {"choices": [{"delta": {"content": text}}]},
+        {"choices": [{"delta": {}, "finish_reason": finish_reason}]},
+    ], events, show_output_limit_notice=show_notice)
+    executor.on_event = on_event
+    writer.bind(executor)
+
+    expected = text + notice if expect_notice else text
+    assert executor.run_stream("List the items.") == expected
+    assert "".join(
+        event["data"]["delta"] for event in events if event["type"] == "message_update"
+    ) == expected
+    assert events[-1]["type"] == "agent_end"
+    assert events[-1]["data"]["final_response"] == expected
+    truncated = finish_reason in ("length", "max_tokens")
+    assert events[-1]["data"]["output_truncated"] is truncated
+    assert "extras" not in executor.messages[-1]
+    assert executor.messages[-1]["content"] == [{"type": "text", "text": text}]
+    reply = store.load_history_page("session")["messages"][-1]
+    assert reply["content"] == text
+    assert reply.get("extras", {}).get("output_truncated", False) is truncated
 
 
 def _reasoning_updates(events):

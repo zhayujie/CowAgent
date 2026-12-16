@@ -4,6 +4,7 @@ import {create} from 'zustand';
 import {tr, trf} from '../i18n';
 import {cancelRecording, startRecording, stopRecording} from '../media/recorder';
 import type {Recording} from '../media/types';
+import {useSpeechStore} from '../store/speechStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {formatClock} from '../utils/format';
@@ -31,17 +32,22 @@ const IDLE: VoiceState = {phase: 'idle', elapsed: 0, levels: QUIET, cancelArmed:
 const useVoiceStore = create<VoiceState>(() => IDLE);
 
 let starting: Promise<boolean> | null = null;
+/** The recorder's start and stop, one after another: a press can come before the last stop is done. */
+let recorder: Promise<unknown> = Promise.resolve();
+let press = 0;
 let holding = false;
 let armed = false;
 
 function begin(onRecorded: (rec: Recording) => void) {
-  if (useVoiceStore.getState().phase !== 'idle') {
+  if (holding) {
     return;
   }
+  const id = ++press;
   holding = true;
   armed = false;
+  useSpeechStore.getState().stop();
   useVoiceStore.setState({...IDLE, phase: 'recording'});
-  starting = startRecording((elapsed, level) => {
+  const onTick = (elapsed: number, level: number | null) => {
     // Without metering, keep the bars breathing so the overlay never looks frozen.
     const next = level ?? 0.18 + Math.random() * 0.3;
     useVoiceStore.setState(s =>
@@ -50,15 +56,19 @@ function begin(onRecorded: (rec: Recording) => void) {
     if (elapsed >= MAX_MS && holding) {
       finish(onRecorded);
     }
-  }).then(
+  };
+  starting = recorder.then(() => startRecording(onTick)).then(
     () => true,
     e => {
-      holding = false;
-      useVoiceStore.setState(IDLE);
+      if (id === press && holding) {
+        holding = false;
+        useVoiceStore.setState(IDLE);
+      }
       showToast(e instanceof Error ? e.message : tr('voice_start_failed'));
       return false;
     },
   );
+  recorder = starting;
 }
 
 function move(dy: number) {
@@ -74,23 +84,28 @@ async function finish(onRecorded: (rec: Recording) => void, forceCancel = false)
     return;
   }
   holding = false;
-  const ok = await starting;
+  const cancel = armed || forceCancel;
+  const started = starting;
   starting = null;
-  if (!ok) {
-    return;
-  }
-  if (armed || forceCancel) {
-    await cancelRecording();
-    useVoiceStore.setState(IDLE);
-    return;
-  }
-  const rec = await stopRecording();
+  // The pad is free again at once; the next press waits in line for this stop.
   useVoiceStore.setState(IDLE);
-  if (!rec || rec.durationMs < MIN_MS) {
-    showToast(tr('voice_too_short'));
-    return;
-  }
-  onRecorded(rec);
+  const done = (async () => {
+    if (!(await started)) {
+      return;
+    }
+    if (cancel) {
+      await cancelRecording();
+      return;
+    }
+    const rec = await stopRecording();
+    if (!rec || rec.durationMs < MIN_MS) {
+      showToast(tr('voice_too_short'));
+      return;
+    }
+    onRecorded(rec);
+  })();
+  recorder = done.catch(() => undefined);
+  await done;
 }
 
 /** "按住 说话" pad that replaces the text field in voice mode. */

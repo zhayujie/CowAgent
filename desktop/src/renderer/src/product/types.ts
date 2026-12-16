@@ -122,8 +122,8 @@ export interface ProductSkills {
   Market?: React.FC<ProductSkillMarketProps>
   // Name of that tab; defaults to the generic market label.
   marketLabel?: string
-  // Set true to open the page on skills, with built-in tools and MCP servers
-  // moved to a second tab. Defaults to one page with every section.
+  // No longer read: the page always opens on skills, with MCP servers and
+  // built-in tools on their own tabs. Kept so existing products still compile.
   skillsFirst?: boolean
   // Display name and description of built-in skills, by skill name, in place
   // of the ones in their SKILL.md. The agent still reads SKILL.md.

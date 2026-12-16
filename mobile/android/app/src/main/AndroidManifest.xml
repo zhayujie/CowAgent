@@ -36,8 +36,11 @@
         <package android:name="com.google.android.apps.healthdata" />
     </queries>
 
+    <!-- A folding screen resizes this window in place. Opt in explicitly, so that a vendor that
+         gates its foldable layout on the flag does not pin the app to the size it launched with. -->
     <application
       android:name=".MainApplication"
+      android:resizeableActivity="true"
       android:label="@string/app_name"
       android:icon="@mipmap/ic_launcher"
       android:allowBackup="false"

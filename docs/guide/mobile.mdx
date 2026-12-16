@@ -36,9 +36,9 @@ The easiest way is the [download page](https://cowagent.ai/download/#mobile): op
     3. The app shows an update prompt when a new version is available; you can also check manually under "Settings → Updates".
   </Tab>
   <Tab title="HarmonyOS">
-    Supports phones and tablets on HarmonyOS 5.0 or later.
+    Supports phones and tablets on HarmonyOS 5.0 or later. On HarmonyOS below 5.0, install the Android app by following the Android steps.
 
-    1. Open the [invitation test link](https://appgallery.huawei.com/apptest/6REnis2iUT1) on your phone and join the test in Huawei AppGallery.
+    1. Open the [public test link](https://appgallery.huawei.com/apptest/6REnis2iUT1) on your phone and join the test in Huawei AppGallery. If asked to install AppTest first, open the link again once it's installed.
     2. Tap "Install", then open the app once it is installed.
     3. Update the app in AppGallery when a new version is available.
   </Tab>
@@ -56,7 +56,7 @@ In this mode, conversations, memory, the knowledge base, and other data are stor
 
 ### Phone Capabilities
 
-When running on the phone, the Agent can use the following phone capabilities. It asks before each action, and you can also choose "Always allow, don't ask again":
+When running on the phone, the Agent can use the following phone capabilities. It asks before acting, and you can also choose "Always allow, don't ask again":
 
 | Capability | Description |
 | --- | --- |
@@ -67,9 +67,24 @@ When running on the phone, the Agent can use the following phone capabilities. I
 | Pick photos | You pick photos from your library for the Agent; only the selected photos are shared |
 | Share files | Open the system share sheet to send files to other apps |
 | Device status | Check battery, network, storage, power saving mode, and other status |
+| Health data | Read steps, sleep, heart rate, blood oxygen and workouts, read-only. Android needs Health Connect support; iOS uses HealthKit |
+| Use other apps | Tap, type and swipe in other apps, Android only; see below |
 | Run Python | Computation, data processing, and file conversion (CSV / Excel / PDF, etc.), and scripts in skills |
 
-The first time a capability is used, the system asks for the corresponding permission. You can check each permission under "Settings → App permissions". For an action set to always allow, tap "Ask every time" below that step in the conversation to bring the prompt back.
+The first time a capability is used, the system asks for the corresponding permission. You can check each permission under "Settings → App permissions". For an action set to always allow, tap "Ask every time" below that step in the conversation, or below that capability on the "Capabilities" page, to bring the prompt back.
+
+### Android App Control
+
+On Android, the Agent can open other apps, read what is on screen, and tap, type and swipe to get a task done step by step.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/phone-app-control.jpg" alt="Android app control" width="250" />
+</Frame>
+
+- **Turn it on**: the first time, you are taken to the system Accessibility settings. Turn it on for CowAgent, then ask the Agent to try again. On Android 13 and later, if the switch is greyed out, open CowAgent's App info page in the system settings, tap the menu in the top-right corner and choose "Allow restricted settings" first.
+- **Permission**: it asks before using each app, and you can set "Always allow, don't ask again" per app; that only applies to that app.
+- **Visible steps**: while it works, each step shows at the top of the screen, you can take over at any time, and it returns to the chat when done.
+- **Safety limits**: it never reads or fills in passwords. For payments, purchases, sending messages, deleting things or changing account settings, it stops at the last step for you to finish.
 
 ### Notifications and Scheduled Tasks
 
@@ -85,7 +100,7 @@ Once connected, the phone uses the Agent on the other device, and conversations 
 
 - The CowAgent you connect to is version 2.3.0 or later.
 - The phone can reach it: usually both are on the same Wi-Fi, or it has a publicly reachable address. When exposing a server port publicly, set an access password and configure the security group.
-- It is not listening on this machine only (`127.0.0.1`). You can change this under "Config → Integrations → Access URL".
+- It is not listening on this machine only (`127.0.0.1`). You can change this under "Integrations → Settings → Addresses".
 
 **Steps**:
 

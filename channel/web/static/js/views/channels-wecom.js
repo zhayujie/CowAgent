@@ -99,7 +99,7 @@ function switchWecomBotMode(iid, mode) {
             <div class="flex flex-col items-center py-4">
                 <p class="text-sm text-slate-600 dark:text-slate-300 mb-2 text-center">${desc}</p>
                 <button onclick="startWecomBotAuth('${scanStatusId}')"
-                    class="mt-3 px-6 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium
+                    class="mt-3 px-6 py-2.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium
                            cursor-pointer transition-colors duration-150">
                     <i class="fas fa-qrcode mr-2"></i>${t('wecom_scan_btn')}
                 </button>
@@ -111,8 +111,8 @@ function switchWecomBotMode(iid, mode) {
         // An active instance card keys its fields by the instance id (so the
         // card's data-ch query and the save target line up); the Add panel keys
         // by the bare type since no instance exists yet.
-        const ch = (isActive && iid !== 'wecom_bot')
-            ? channelInstancesView.find(c => c.instance_id === iid)
+        const ch = !isActive ? channelTypeForAdd('wecom_bot')
+            : iid !== 'wecom_bot' ? channelInstancesView.find(c => c.instance_id === iid)
             : channelsData.find(c => c.name === 'wecom_bot');
         const fieldsHtml = buildChannelFieldsHtml(iid, ch ? ch.fields || [] : []);
         if (isActive) {
@@ -179,25 +179,10 @@ function connectWecomBotAfterAuth(botId, secret) {
     })
     .then(r => r.json())
     .then(data => {
-        if (data.status === 'success') {
-            // Multi-Agent mode created a new wecom_bot instance server-side;
-            // reload so its card appears. Legacy mode patches local state.
-            if (isMultiInstanceType('wecom_bot') || data.instance_id) {
-                setTimeout(() => loadChannelsView(), 1500);
-                return;
-            }
-            const ch = channelsData.find(c => c.name === 'wecom_bot');
-            if (ch) {
-                ch.active = true;
-                (ch.fields || []).forEach(f => {
-                    if (f.key === 'wecom_bot_id') f.value = botId;
-                    if (f.key === 'wecom_bot_secret') f.value = ChannelsHandler_maskSecret(secret);
-                });
-            }
-            setTimeout(() => renderActiveChannels(), 1500);
-        }
+        if (data.status !== 'success') throw new Error(data.message || t('channels_connect_error'));
+        onChannelConnected('wecom_bot', 1500);
     })
-    .catch(() => {});
+    .catch(e => _wsToast(e.message || t('channels_connect_error')));
 }
 
 // Initialize wecom bot panel with correct default mode when inserted into DOM

@@ -10,6 +10,7 @@ replayed.
 import json
 import os
 import stat
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -123,9 +124,11 @@ def test_a_source_deployment_keeps_device_state_out_of_the_project(tmp_path, mon
 
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows resolves "~" through USERPROFILE
     path = config.get_device_dir()
-    assert os.path.dirname(path) == os.path.join(str(tmp_path), ".cow", "device")
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
+    assert os.path.normpath(os.path.dirname(path)) == os.path.normpath(os.path.join(str(tmp_path), ".cow", "device"))
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o700
     assert not path.startswith(config.get_root())
     assert cli_utils.get_device_dir() == path
 
@@ -137,6 +140,7 @@ def test_an_unwritable_home_keeps_the_console_working(env, tmp_path, monkeypatch
     home.write_text("")
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows resolves "~" through USERPROFILE
     monkeypatch.setattr(local_control, "_key", "")
     local_control.publish("127.0.0.1", 9899, "http")
     local_control.withdraw()
@@ -157,10 +161,35 @@ def test_the_agent_cannot_reach_another_instances_device_directory(tmp_path, mon
 
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows resolves "~" through USERPROFILE
     other = tmp_path / ".cow" / "device"
     other.mkdir(parents=True)
     (other / "auth_secret").write_text("x")
     assert Read().execute({"path": str(other / "auth_secret")}).status == "error"
+
+
+def test_bash_refuses_the_device_directory(tmp_path, monkeypatch):
+    from agent.tools.bash.bash import Bash
+
+    monkeypatch.setenv("COW_DATA_DIR", str(tmp_path / "data"))
+    custom = tmp_path / "data" / "device"
+    for command in ("cat ~/.cow/device/session.key", f"cat {custom}/auth_secret"):
+        result = Bash().execute({"command": command})
+        assert result.status == "error" and "Access denied" in str(result.result), command
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_linked_context_file_does_not_bring_device_data_into_the_prompt(tmp_path, monkeypatch):
+    from agent.prompt.workspace import load_context_files
+
+    monkeypatch.setenv("COW_DATA_DIR", str(tmp_path / "data"))
+    secret = tmp_path / "data" / "device" / "session.key"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("device-secret")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    os.symlink(secret, workspace / "USER.md")
+    assert all("device-secret" not in f.content for f in load_context_files(str(workspace)))
 
 
 def test_the_agent_file_tools_refuse_the_device_directory(env):
@@ -392,6 +421,7 @@ def test_wrong_codes_lock_the_client_out(env):
     assert body["reason"] == "locked" and body["retry_after"] > 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="file modes are not POSIX permissions on Windows")
 def test_store_keeps_hashes_only_and_is_private(env):
     app = _app()
     _, paired = _pair(app, _owner_token(app))
@@ -616,3 +646,41 @@ def test_last_use_is_written_sparingly(env, monkeypatch):
     for _ in range(5):
         assert devices.verify(token)
     assert writes == [] and os.stat(path).st_mtime_ns == before
+
+
+def _sync_pair(app, owner):
+    _, created = _call(app, "/api/pairing", "POST", {}, token=owner)
+    _, paired = _call(app, "/auth/pair", "POST", {
+        "code": created["code"], "scope": "sync", "device": {"name": "Laptop", "platform": "desktop"}})
+    return paired
+
+
+def test_a_sync_pairing_gets_a_token_that_only_syncs(env, monkeypatch):
+    pytest.importorskip("dulwich")
+    from agent.assets import service as assets_service
+
+    hosted = []
+
+    class _Service:
+        def prepare_hub(self):
+            hosted.append(True)
+
+    monkeypatch.setattr(assets_service, "get_service", lambda: _Service())
+    app = _app()
+    owner = _owner_token(app)
+    paired = _sync_pair(app, owner)
+    assert paired["status"] == "success" and paired["device"]["scope"] == "sync"
+    assert hosted == [True]
+    res, _ = _call(app, "/api/sessions", token=paired["token"])
+    assert res.status.startswith("401")
+    _, listed = _call(app, "/api/devices", token=owner)
+    assert [d["scope"] for d in listed["devices"] if d["name"] == "Laptop"] == ["sync"]
+
+
+def test_a_sync_pairing_is_refused_where_history_is_off(env, monkeypatch):
+    from agent.assets import service as assets_service
+
+    monkeypatch.setattr(assets_service, "get_service", lambda: None)
+    app = _app()
+    paired = _sync_pair(app, _owner_token(app))
+    assert paired["status"] == "error" and paired["reason"] == "sync_unavailable"

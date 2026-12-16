@@ -170,7 +170,8 @@ class TextChunker:
     # v2: keep text before the first heading; end a heading's body at the next
     # heading of any level (skipped levels used to be indexed twice).
     # v3: hard-split pieces of one over-long line carry a part ordinal in their id.
-    CHUNKER_VERSION = 3
+    # v4: a heading section longer than the chunk_text budget is split further.
+    CHUNKER_VERSION = 4
 
     def chunk_markdown(self, text: str) -> List[TextChunk]:
         """Chunk a markdown file while respecting its heading structure.
@@ -182,6 +183,8 @@ class TextChunker:
               * candidate segment = every heading node's OWN direct body only
                 (heading line up to its first direct child heading); parent
                 headings do NOT swallow child bodies;
+              * a segment longer than the chunk_text budget is split by
+                chunk_text, which keeps each piece within its budget;
               * cross-heading greedy merge: walk segments in order, a segment
                 joins the current block iff the total stays <= MD_CHUNK_TARGET,
                 else it starts a new block;
@@ -214,6 +217,7 @@ class TextChunker:
         segments = self._md_leaf_segments(text, lines, markdown_it)
         if not segments:
             return [TextChunk(text=text, start_line=1, end_line=len(lines))]
+        segments = self._split_long_segments(segments)
 
         # Greedy cross-heading merge.
         blocks: List[List[dict]] = [[segments[0]]]
@@ -239,7 +243,29 @@ class TextChunker:
             content = '\n\n'.join(s['text'] for s in blk)
             start_line = blk[0]['start_line']           # already 1-based
             end_line = blk[-1]['end_line']               # already 1-based
-            result.append(TextChunk(text=content, start_line=start_line, end_line=end_line))
+            result.append(TextChunk(text=content, start_line=start_line, end_line=end_line,
+                                    part=blk[0].get('part', 0)))
+        return result
+
+    def _split_long_segments(self, segments: List[dict]) -> List[dict]:
+        """Split a segment longer than the chunk_text budget with chunk_text.
+
+        A heading's body (or a file with no headings) has no size limit, so a
+        long section would become one chunk far beyond what embedding APIs
+        accept per input. One rejected input fails the whole batched embed in
+        sync(), so no changed file gets indexed until the section is shortened.
+        """
+        max_chars = self.max_tokens * self.chars_per_token
+        result = []
+        for seg in segments:
+            if len(seg['text']) <= max_chars:
+                result.append(seg)
+                continue
+            offset = seg['start_line'] - 1
+            for piece in self.chunk_text(seg['text']):
+                result.append({'start_line': piece.start_line + offset,
+                               'end_line': piece.end_line + offset,
+                               'text': piece.text, 'part': piece.part})
         return result
 
     def _md_leaf_segments(self, text: str, lines: List[str], markdown_it) -> List[dict]:

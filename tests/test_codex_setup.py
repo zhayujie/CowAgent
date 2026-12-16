@@ -69,8 +69,8 @@ def test_web_setup_installs_signs_in_and_syncs(monkeypatch, tmp_path, cancel):
         installed = True
 
     class Server:
-        def __init__(self, timeout):
-            assert timeout > 120
+        def __init__(self, timeout, home=None):
+            assert timeout > 120 and home is None
 
         def __enter__(self):
             return self
@@ -118,3 +118,39 @@ def test_web_setup_installs_signs_in_and_syncs(monkeypatch, tmp_path, cancel):
         ["install", "account/login/start", "account/login/cancel", "close"] if cancel
         else ["install", "account/login/start", "clear", "close", "refresh"]
     )
+
+
+def test_engine_setup_signs_another_home_in_without_touching_cowagents(monkeypatch, tmp_path):
+    own, engine = tmp_path / "own", tmp_path / "engine"
+    own.mkdir()
+    calls = []
+
+    class Server:
+        def __init__(self, timeout, home=None):
+            assert home == str(engine)
+
+        def __enter__(self):
+            engine.mkdir()
+            return self
+
+        def __exit__(self, *_exc):
+            pass
+
+        def request(self, method, params, **kwargs):
+            return {"loginId": "id", "verificationUrl": "https://auth.openai.com/codex/device", "userCode": "CODE"}
+
+        def receive(self, wait):
+            (engine / "auth.json").touch()
+            return {"method": "account/login/completed", "params": {"loginId": "id", "success": True}}
+
+    monkeypatch.setattr(web_login, "codex_home", lambda: own)
+    monkeypatch.setattr(web_login, "find_codex", lambda home: "codex" if home == own else None)
+    monkeypatch.setattr(web_login, "AppServer", Server)
+    monkeypatch.setattr(web_login, "clear_model_cache", lambda: calls.append("clear"))
+    monkeypatch.setattr(web_login, "refresh_models", lambda: calls.append("refresh"))
+
+    setup = web_login.CodexSetup(home=str(engine))
+    assert setup.dispatch("logout") == {"phase": "idle", "signed_in": False}
+    setup.dispatch("login")
+    assert _wait_for(setup, "idle") == {"phase": "idle", "signed_in": True}
+    assert calls == []

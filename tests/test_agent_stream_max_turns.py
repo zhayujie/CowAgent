@@ -139,6 +139,17 @@ class MaxTurnsStepLimitTest(unittest.TestCase):
         self.assertEqual(response, SUMMARY)
         self.assertEqual(executor.calls, 2)
 
+    def test_only_an_exhausted_run_marks_its_context(self):
+        exhausted = _CountingExecutor(script=[("working", ["one"]), (SUMMARY, [])], max_turns=1)
+        exhausted.agent._current_context = {}
+        exhausted.run_stream("do the thing")
+        self.assertEqual(exhausted.agent._current_context, {"step_limit_reached": 1})
+
+        finished = _CountingExecutor(script=[(ANSWER, [])], max_turns=1)
+        finished.agent._current_context = {}
+        finished.run_stream("do the thing")
+        self.assertEqual(finished.agent._current_context, {})
+
     def test_the_step_limit_prompt_does_not_stay_in_the_history(self):
         """The genuine-exhaustion path is already clean; keep it that way.
 

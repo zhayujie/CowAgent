@@ -7,7 +7,7 @@ import AgentAvatar from '../../components/AgentAvatar'
 import { markdownToHtml } from '../../components/Markdown'
 import { iconFor, colorFor } from '../../lib/fileKind'
 import { findAgent } from '../../store/agentStore'
-import { artName, type ArtifactShown } from '../../store/artifactStore'
+import { artName, useArtifactStore, type ArtifactShown } from '../../store/artifactStore'
 import { cardTime, extOf } from './format'
 
 const TEXT_KINDS = new Set(['markdown', 'code', 'text', 'csv'])
@@ -157,6 +157,7 @@ interface ArtifactCardProps {
 const ArtifactCard: React.FC<ArtifactCardProps> = ({ item, selected, showOwner, onSelect, onPin, onJump }) => {
   const name = artName(item)
   const KindIcon = iconFor(item.kind)
+  const fileSeq = useArtifactStore((s) => s.fileSeq[item.abs_path] || 0)
   const agent = showOwner ? findAgent(item.agent_id) : undefined
   const tool = (label: string, onClick: () => void, children: React.ReactNode, extra = '') => (
     <Tooltip label={label} placement="bottom">
@@ -188,7 +189,7 @@ const ArtifactCard: React.FC<ArtifactCardProps> = ({ item, selected, showOwner, 
     >
       <div className="relative">
         {/* Keyed on the write time, so a file written again repaints its thumbnail. */}
-        <Thumb key={item.updated_at} item={item} />
+        <Thumb key={`${item.updated_at}:${fileSeq}`} item={item} />
         <div className="art-tools">
           {tool(
             t(item.pinned_at ? 'artifacts_unpin' : 'artifacts_pin'),

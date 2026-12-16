@@ -15,9 +15,9 @@ const VIEW_META = {
     memory:   { group: 'nav_manage',  page: 'menu_memory' },
     knowledge:{ group: 'nav_manage',  page: 'menu_knowledge' },
     channels: { group: 'nav_manage',  page: 'menu_channels' },
-    tasks:    { group: 'nav_manage',  page: 'menu_tasks' },
+    tasks:    { group: 'nav_chat',    page: 'menu_tasks_all' },
     // One background task, opened from the board.
-    task:     { group: 'nav_manage',  page: 'task_page_crumb', nav: 'tasks' },
+    task:     { group: 'nav_chat',    page: 'task_page_crumb', nav: 'tasks' },
     logs:     { group: 'nav_monitor', page: 'menu_logs' },
     // An artifact or link the user put in the menu; menu.js names it in the breadcrumb.
     custom:   { group: 'nav_chat',    page: 'menu_chat' },
@@ -199,6 +199,7 @@ function navigateTo(viewId, tab) {
     // An open document editor is about to be replaced by another view, which
     // would drop the edit with nothing on screen to say so.
     if (!docGuardUnsaved(() => navigateTo(viewId, tab))) return false;
+    if (!mdEditorGuard(() => navigateTo(viewId, tab))) return false;
 
     // Stop log stream when leaving logs view
     if (currentView === 'logs' && viewId !== 'logs') stopLogStream();
@@ -210,7 +211,7 @@ function navigateTo(viewId, tab) {
 
     // Lazy-load view data
     if (viewId === 'config') { loadConfigView(); switchConfigTab(tab || 'basic'); }
-    else if (viewId === 'skills') { resetSkillViewer(); loadSkillsView(); }
+    else if (viewId === 'skills') { resetSkillViewer(); loadSkillsView(); switchSkillsTab(tab || 'skills'); }
     else if (viewId === 'memory') {
         memoryEditor.forget();
         document.getElementById('memory-panel-viewer').classList.add('hidden');
@@ -229,13 +230,14 @@ function navigateTo(viewId, tab) {
     // above there is no default to pass -- only a route-named tab to override
     // it with.
     else if (viewId === 'knowledge') { loadKnowledgeView(); if (tab) switchKnowledgeTab(tab); }
-    else if (viewId === 'channels') loadChannelsView();
+    else if (viewId === 'channels') { loadChannelsView(); setChannelsTab(tab || 'channels'); }
     else if (viewId === 'tasks') {
-        // With background tasks on, the board is where the menu lands.
-        switchTasksTab(tab || routeDefaultTab('tasks'));
+        // The tab picked last; failing that, the board while background tasks are on.
+        switchTasksTab(tab || rememberedTasksTab() || routeDefaultTab('tasks'));
         loadTasksView();
     }
     else if (viewId === 'logs') startLogStream();
+    else if (viewId === 'chat') refreshModelSetup();
     else if (viewId === 'artifacts') loadArtifactsView();
     else if (viewId === 'custom') menuShowPage(tab);
     else if (viewId === 'task') showTaskPage(parseInt(tab, 10));

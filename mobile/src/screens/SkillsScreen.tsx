@@ -1,11 +1,7 @@
 import {
-  faArrowUpRightFromSquare,
   faChevronRight,
-  faCodeBranch,
-  faCompass,
   faFileArrowUp,
   faFileLines,
-  faPaw,
   faPenToSquare,
   faPlus,
   faStore,
@@ -22,7 +18,6 @@ import {
   discardSkillPreview,
   getSkills,
   getTools,
-  previewSkill,
   setSkillEnabled,
   uploadSkill,
 } from '../api/cowApi';
@@ -30,25 +25,24 @@ import {Icon} from '../components/Icon';
 import {
   ChoiceSheet,
   ConfirmSheet,
-  FieldSheet,
   MONO,
   Notice,
   StatusTag,
   Toggle,
   type Choice,
 } from '../components/settings';
+import {PhoneToolTrust} from '../components/PhoneTrust';
 import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {McpIcon, SkillIcon, ToolIcon} from '../components/SkillIcon';
 import {SkillInstallSheet} from '../components/SkillInstallSheet';
 import {showToast, ToastHost} from '../components/Toast';
 import {SwipeTabs} from '../components/SwipeTabs';
-import {EmptyState, GroupLabel, IconButton, PageHeader, Segmented} from '../components/ui';
+import {EmptyState, GroupLabel, PageHeader, Segmented} from '../components/ui';
 import {tr, trf, type MessageKey} from '../i18n';
 import {pickDocuments} from '../media/picker';
-import {openWebPage} from '../navigation/openWeb';
 import type {RootStackParamList} from '../navigation/types';
 import {PHONE_TOOLS} from '../phone/catalog';
-import type {Skill, SkillMarketSource, SkillPreview, ToolInfo} from '../protocol/resources';
+import type {Skill, SkillPreview, ToolInfo} from '../protocol/resources';
 import {MCP_STATUS, MCP_TRANSPORT_LABEL, mcpTarget, mcpTransport, useMcpStore} from '../store/mcpStore';
 import {describeConnectError, useLocalServer} from '../store/serverStore';
 import {radius} from '../theme/palette';
@@ -82,42 +76,18 @@ function toolGroups(tools: ToolInfo[]) {
 
 type SheetState =
   | {kind: 'add'}
-  | {kind: 'market'; source: SkillMarketSource}
   | {kind: 'skill'; skill: Skill}
   | {kind: 'delete'; skill: Skill};
-type AddKey = 'create' | SkillMarketSource | 'upload' | 'browse';
+type AddKey = 'market' | 'upload' | 'create';
 
-export const SKILL_HUB_URL = 'https://skills.cowagent.ai/';
 const MCP_POLL_MS = 1500;
 const MCP_POLL_MAX_MS = 120_000;
 const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
-const market = (source: SkillMarketSource): {title: string; placeholder: string; hint: string} =>
-  ({
-    hub: {
-      title: tr('skill_market_hub_title'),
-      placeholder: tr('skill_market_hub_ph'),
-      hint: tr('skill_market_hub_hint'),
-    },
-    github: {
-      title: tr('skill_market_github_title'),
-      placeholder: 'https://github.com/owner/repo',
-      hint: tr('skill_market_github_hint'),
-    },
-    clawhub: {
-      title: tr('skill_market_clawhub_title'),
-      placeholder: tr('skill_market_clawhub_ph'),
-      hint: tr('skill_market_clawhub_hint'),
-    },
-  })[source];
-
 const addOptions = (): Choice<AddKey>[] => [
-  {key: 'create', label: tr('skill_create'), desc: tr('skill_create_desc'), icon: faPenToSquare},
-  {key: 'hub', label: 'Cow Skill Hub', desc: tr('skill_hub_desc'), icon: faStore},
-  {key: 'github', label: 'GitHub', desc: tr('skill_github_desc'), icon: faCodeBranch},
-  {key: 'clawhub', label: 'ClawHub', desc: tr('skill_clawhub_desc'), icon: faPaw},
-  {key: 'upload', label: tr('skill_upload'), desc: tr('skill_upload_desc'), icon: faFileArrowUp},
-  {key: 'browse', label: tr('skill_browse_hub'), desc: tr('skill_browse_hub_desc'), icon: faCompass},
+  {key: 'market', label: tr('skill_add_market'), desc: 'Cow Skill Hub · GitHub · ClawHub', icon: faStore},
+  {key: 'upload', label: tr('skill_add_upload'), desc: tr('skill_upload_desc'), icon: faFileArrowUp},
+  {key: 'create', label: tr('skill_add_create'), icon: faPenToSquare},
 ];
 
 export function skillErrorText(e: unknown): string {
@@ -226,16 +196,6 @@ export function SkillsScreen({navigation}: Props) {
     }
   };
 
-  const fetchPreview = async (source: SkillMarketSource, value: string) => {
-    let res: SkillPreview;
-    try {
-      res = await previewSkill(source, value);
-    } catch (e) {
-      throw new Error(skillErrorText(e));
-    }
-    setTimeout(() => setPreview(res), SHEET_DISMISS_MS);
-  };
-
   const runUpload = async () => {
     setSheet(null);
     let files;
@@ -297,17 +257,12 @@ export function SkillsScreen({navigation}: Props) {
   };
 
   const onAdd = (key: AddKey) => {
-    if (key === 'create') {
-      setSheet(null);
-      navigation.navigate('SkillCreate');
-    } else if (key === 'upload') {
+    if (key === 'upload') {
       runUpload();
-    } else if (key === 'browse') {
-      setSheet(null);
-      openWebPage(SKILL_HUB_URL);
-    } else {
-      next({kind: 'market', source: key});
+      return;
     }
+    setSheet(null);
+    navigation.navigate(key === 'market' ? 'SkillMarket' : 'SkillCreate');
   };
 
   const openSkill = (skill: Skill) => navigation.navigate('SkillDetail', {name: skill.name});
@@ -365,14 +320,15 @@ export function SkillsScreen({navigation}: Props) {
         onBack={navigation.goBack}
         right={
           tab === 'tools' ? undefined : (
-            <IconButton
-              icon={faPlus}
-              label={tab === 'skills' ? tr('skill_add') : tr('mcp_add')}
-              filled
-              size={13}
-              color={t.t1}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tab === 'skills' ? tr('skill_add') : tr('mcp_add')}
+              hitSlop={6}
               onPress={() => (tab === 'skills' ? setSheet({kind: 'add'}) : navigation.navigate('McpEdit'))}
-            />
+              style={({pressed}) => [styles.addButton, pressed && styles.cardPressed]}>
+              <Icon icon={faPlus} size={11} color={t.onAccent} />
+              <Text style={styles.addText}>{tr('common_add')}</Text>
+            </Pressable>
           )
         }
       />
@@ -395,21 +351,18 @@ export function SkillsScreen({navigation}: Props) {
             contentContainerStyle={[styles.list, {paddingBottom: insets.bottom + 24}]}
             ListHeaderComponent={
               sorted.length ? (
-                <>
-                  {local && <Notice style={styles.localNote}>{tr('skill_local_note')}</Notice>}
-                  <Text style={styles.summary}>{trf('skill_summary', {enabled: enabledCount, total: sorted.length})}</Text>
-                </>
+                <Text style={styles.summary}>{trf('skill_summary', {enabled: enabledCount, total: sorted.length})}</Text>
               ) : null
             }
             ListFooterComponent={
               sorted.length ? (
                 <Pressable
                   accessibilityRole="link"
-                  onPress={() => openWebPage(SKILL_HUB_URL)}
+                  onPress={() => navigation.navigate('SkillMarket')}
                   style={({pressed}) => [styles.hubLink, pressed && styles.cardPressed]}>
-                  <Icon icon={faCompass} size={12} color={t.t3} />
+                  <Icon icon={faStore} size={12} color={t.t3} />
                   <Text style={styles.hubText}>{tr('skill_hub_link')}</Text>
-                  <Icon icon={faArrowUpRightFromSquare} size={10} color={t.t4} />
+                  <Icon icon={faChevronRight} size={9} color={t.t4} />
                 </Pressable>
               ) : null
             }
@@ -458,6 +411,7 @@ export function SkillsScreen({navigation}: Props) {
                                 {trf('phone_platforms', {platforms: tool.platforms.map(platformName).join(' · ')})}
                               </Text>
                             )}
+                            {phone && <PhoneToolTrust tool={tool.name} />}
                           </View>
                         </Pressable>
                       );
@@ -526,17 +480,6 @@ export function SkillsScreen({navigation}: Props) {
         onSelect={onAdd}
         onClose={() => setSheet(null)}
       />
-      <FieldSheet
-        visible={sheet?.kind === 'market'}
-        title={sheet?.kind === 'market' ? market(sheet.source).title : ''}
-        placeholder={sheet?.kind === 'market' ? market(sheet.source).placeholder : ''}
-        hint={sheet?.kind === 'market' ? market(sheet.source).hint : undefined}
-        mono
-        allowEmpty={false}
-        submitLabel={tr('skill_fetch')}
-        onSubmit={v => (sheet?.kind === 'market' ? fetchPreview(sheet.source, v) : undefined)}
-        onClose={() => setSheet(null)}
-      />
       <ChoiceSheet
         visible={sheet?.kind === 'skill'}
         title={skillSheet ? skillName(skillSheet) : tr('skill_title')}
@@ -575,6 +518,16 @@ export function SkillsScreen({navigation}: Props) {
 const useStyles = makeStyles(t => ({
   root: {flex: 1, backgroundColor: t.bg0},
   localNote: {marginTop: 4, marginBottom: 8},
+  addButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: t.accent,
+  },
+  addText: {fontSize: 13, fontWeight: '600', color: t.onAccent},
   list: {paddingTop: 4, flexGrow: 1},
   summary: {fontSize: 12, color: t.t4, paddingHorizontal: 18, paddingTop: 4, paddingBottom: 10, fontVariant: ['tabular-nums']},
   card: {

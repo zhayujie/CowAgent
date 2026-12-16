@@ -28,6 +28,7 @@ def _invoke(tmp_path, source, workspace):
     )
     # Do not inherit operator COW_* settings, HOME, credentials or state roots.
     env = {
+        **{key: value for key, value in os.environ.items() if key.upper() in ('SYSTEMROOT','SYSTEMDRIVE','WINDIR','TEMP','TMP','COMSPEC','PATHEXT')},
         "PATH": os.environ.get("PATH", ""),
         "HOME": str(home),
         "USERPROFILE": str(home),

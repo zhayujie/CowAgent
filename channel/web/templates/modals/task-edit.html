@@ -157,16 +157,31 @@
                         </div>
                     </div>
 
-                    <!-- 执行的 Agent（仅控制台时显示：没有通道可以推出 Agent） -->
-                    <div id="task-edit-agent-wrap" class="hidden">
-                        <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_agent">执行的 Agent</label>
-                        <div id="task-edit-agent" class="cfg-dropdown cfg-dropdown-avatar" tabindex="0">
-                            <div class="cfg-dropdown-selected">
-                                <span class="cfg-dropdown-face"></span>
-                                <span class="cfg-dropdown-text">--</span>
-                                <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                    <!-- The executing Agent (console-only) and the model (agent tasks), side by side -->
+                    <div id="task-edit-run-row" class="grid grid-cols-2 gap-4 hidden">
+                        <div id="task-edit-agent-wrap" class="hidden">
+                            <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_agent">执行的 Agent</label>
+                            <div id="task-edit-agent" class="cfg-dropdown cfg-dropdown-avatar" tabindex="0">
+                                <div class="cfg-dropdown-selected">
+                                    <span class="cfg-dropdown-face"></span>
+                                    <span class="cfg-dropdown-text">--</span>
+                                    <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                </div>
+                                <div class="cfg-dropdown-menu"></div>
                             </div>
-                            <div class="cfg-dropdown-menu"></div>
+                        </div>
+                        <div id="task-edit-model-wrap" class="hidden">
+                            <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                <span data-i18n="board_field_model">模型</span>
+                                <span class="cfg-tip" data-tip-key="board_model_tip" data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                            </label>
+                            <div id="task-edit-model" class="cfg-dropdown" tabindex="0">
+                                <div class="cfg-dropdown-selected">
+                                    <span class="cfg-dropdown-text">--</span>
+                                    <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                </div>
+                                <div class="cfg-dropdown-menu"></div>
+                            </div>
                         </div>
                     </div>
 

@@ -105,7 +105,7 @@ def test_both_consoles_render_what_the_backend_sends():
 
     # The readable form is rendered as markdown rather than dumped as text.
     assert "renderMarkdown(String(item.display))" in web
-    assert "<Markdown content={step.display} />" in desktop_steps
+    assert "<Markdown content={display} />" in desktop_steps
 
     # A sub agent's own tool calls are filed under its card on both.
     assert "item.type === 'subagent_step'" in web

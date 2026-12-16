@@ -13,6 +13,7 @@ import type {CapabilityPick, ModelsState, VoiceReplyMode} from '../protocol/reso
 import {describeConnectError} from '../store/serverStore';
 import {makeStyles} from '../theme/theme';
 import {
+  allowsEmptyModel,
   CAPABILITY_META,
   capabilityProviders,
   needsTypedModel,
@@ -21,7 +22,7 @@ import {
   resolveModels,
   resolveVoices,
 } from '../utils/capabilities';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'Capability'>;
 
@@ -52,6 +53,7 @@ function initialDraft(data: ModelsState, pick: CapabilityPick, freeModel: boolea
 export function CapabilityScreen({navigation, route}: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const {key} = route.params;
   const meta = CAPABILITY_META[key];
   const [data, setData] = useState<ModelsState | null>(null);
@@ -100,6 +102,8 @@ export function CapabilityScreen({navigation, route}: Props) {
   const typedOnly = needsTypedModel(vendor, draft.provider);
   const models = resolveModels(data, pick, draft.provider);
   const finalModel = draft.typing ? draft.typed.trim() : draft.model;
+  const modelMissing = !!draft.provider && !finalModel && (draft.typing || !allowsEmptyModel(models));
+  const modelLabel = draft.typing ? undefined : models.find(m => m.value === draft.model)?.label;
   const voices = key === 'tts' ? resolveVoices(pick, draft.provider, finalModel) : [];
   const locked = pick.editable === false;
   const dirty =
@@ -156,10 +160,12 @@ export function CapabilityScreen({navigation, route}: Props) {
     }
   };
 
+  // Auto speech goes to the first vendor with a key; auto ASR starts from the chat vendor, so it names none.
+  const autoProvider = pick.fallback_provider || (key === 'tts' ? pick.suggested_provider : undefined);
   const autoHint =
-    !draft.provider && pick.fallback_provider
+    !draft.provider && autoProvider
       ? trf('settings_currently_using', {
-          name: [providerLabel(data, pick.fallback_provider), pick.fallback_model].filter(Boolean).join(' · '),
+          name: [providerLabel(data, autoProvider), pick.fallback_model].filter(Boolean).join(' · '),
         })
       : meta.emptyDesc;
 
@@ -183,7 +189,7 @@ export function CapabilityScreen({navigation, route}: Props) {
         <InfoRow
           first
           title={tr('settings_model')}
-          value={draft.model || tr('settings_please_select')}
+          value={modelLabel ?? (draft.model || tr('settings_please_select'))}
           mono
           onPress={() => setSheet('model')}
         />
@@ -192,7 +198,7 @@ export function CapabilityScreen({navigation, route}: Props) {
           <OptionRow
             key={m.value}
             first={i === 0}
-            title={m.value}
+            title={m.label ?? m.value}
             hint={m.hint}
             mono
             selected={!draft.typing && draft.model === m.value}
@@ -227,7 +233,7 @@ export function CapabilityScreen({navigation, route}: Props) {
     <View style={styles.root}>
       <PageHeader title={meta.title} subtitle={meta.blurb} onBack={navigation.goBack} />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}} keyboardShouldPersistTaps="handled">
+        <ScrollView {...reveal} contentContainerStyle={{paddingBottom: insets.bottom + 32}} keyboardShouldPersistTaps="handled">
           {locked && <Notice style={styles.notice}>{pick.note || tr('settings_cap_locked')}</Notice>}
 
           {key === 'tts' && (
@@ -272,7 +278,7 @@ export function CapabilityScreen({navigation, route}: Props) {
                 label={tr('common_save')}
                 tone="primary"
                 loading={saving}
-                disabled={!dirty || (!!draft.provider && !finalModel)}
+                disabled={!dirty || modelMissing}
                 onPress={save}
                 style={styles.save}
               />

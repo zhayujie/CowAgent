@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react'
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { History, FolderTree, Layers } from 'lucide-react'
 import NavRail from './layout/NavRail'
 import SessionList from './layout/SessionList'
@@ -10,6 +10,8 @@ import { useBackend } from './hooks/useBackend'
 import { usePlatform } from './hooks/usePlatform'
 import { usePushPoll } from './hooks/usePushPoll'
 import { useSchedulerNotifyPoll } from './hooks/useSchedulerNotifyPoll'
+import { useTaskSummaryPoll } from './hooks/useTaskSummaryPoll'
+import InboxButton from './components/inbox/InboxButton'
 import { useUIStore } from './store/uiStore'
 import { useSessionStore } from './store/sessionStore'
 import { useWorkspaceStore } from './store/workspaceStore'
@@ -17,10 +19,13 @@ import { guardDocEditors } from './store/docEditorStore'
 import WorkspacePanel from './components/WorkspacePanel'
 import Lightbox from './components/Lightbox'
 import ConfirmDialog from './components/ConfirmDialog'
+import MarkdownEditor from './components/MarkdownEditor'
 import { initUpdateListener } from './store/updateStore'
-import { useOnboardingStore } from './store/onboardingStore'
+import { isChatConfigured, useOnboardingStore } from './store/onboardingStore'
 import OnboardingWizard from './components/OnboardingWizard'
 import AddInstanceDialog from './components/instances/AddInstanceDialog'
+import AssetsHistoryDialog from './components/assets/AssetsHistoryDialog'
+import AssetsConflictDialog from './components/assets/AssetsConflictDialog'
 import RemoteProblem, { type RemoteProblemReason } from './components/instances/RemoteProblem'
 import { checkRemote, useInstanceStore } from './store/instanceStore'
 import apiClient from './api/client'
@@ -31,8 +36,9 @@ import SettingsPage from './pages/SettingsPage'
 import KnowledgePage from './pages/KnowledgePage'
 import SkillsPage from './pages/SkillsPage'
 import MemoryPage from './pages/MemoryPage'
-import ChannelsPage from './pages/ChannelsPage'
+import IntegrationsPage from './pages/IntegrationsPage'
 import TasksPage from './pages/TasksPage'
+import TaskDetailPage from './pages/tasks/TaskDetailPage'
 import LogsPage from './pages/LogsPage'
 import AgentsPage from './pages/AgentsPage'
 import ArtifactsPage from './pages/ArtifactsPage'
@@ -50,6 +56,17 @@ const App: React.FC = () => {
   const { sessionsCollapsed, toggleSessions, navCollapsed } = useUIStore()
   const toggleWorkspace = useWorkspaceStore((s) => s.togglePanel)
   const workspaceOpen = useWorkspaceStore((s) => s.open)
+  // A task page has no workspace of its own; the panel shows there only for a
+  // file previewed from that page, not for whatever the chat left open.
+  const isTaskDetail = location.pathname.startsWith('/task/')
+  const [taskPreview, setTaskPreview] = useState(false)
+  useEffect(() => {
+    setTaskPreview(false)
+    if (!isTaskDetail) return
+    return useWorkspaceStore.subscribe((s, prev) => {
+      if (s.current && s.current !== prev.current) setTaskPreview(true)
+    })
+  }, [isTaskDetail, location.pathname])
   const onboardingOpen = useOnboardingStore((s) => s.open)
   const maybeOpenOnboarding = useOnboardingStore((s) => s.maybeOpen)
   const [, forceUpdate] = useState(0)
@@ -190,21 +207,10 @@ const App: React.FC = () => {
       .getModels()
       .then((data) => {
         if (cancelled) return
-        const chat = data.capabilities?.chat
-        // "Configured" needs a chat provider+model AND that provider's API key
-        // set. A default config can ship a model name with no key, which
-        // shouldn't count as ready — otherwise we'd skip onboarding for users
-        // who still need to enter a key.
-        const providerId = chat?.current_provider
-        const provider = data.providers?.find((p) => p.id === providerId)
-        const keyReady = !!provider && (provider.configured || (provider.is_custom && !!provider.custom_name))
-        const configured = !!providerId && !!chat?.current_model && keyReady
-        maybeOpenOnboarding(configured)
+        maybeOpenOnboarding(isChatConfigured(data))
       })
-      .catch(() => {
-        // If models can't be loaded, fall back to the flag-only decision.
-        if (!cancelled) maybeOpenOnboarding(false)
-      })
+      // Unknown state: a working setup must never be covered by the guide.
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -231,12 +237,22 @@ const App: React.FC = () => {
   // Independently watch the global runs ledger so a scheduled task firing into a
   // non-active session still notifies (usePushPoll only sees the open session).
   useSchedulerNotifyPoll(ready && authState === 'ok')
+  // Background tasks: approvals waiting and results not yet read, for the inbox.
+  useTaskSummaryPoll(ready && authState === 'ok')
 
   // A clicked OS notification asks us to open its session.
   useEffect(() => {
     const off = window.electronAPI?.onOpenSession?.((sessionId) => {
       useSessionStore.getState().setActive(sessionId)
       navigate('/')
+    })
+    return off
+  }, [navigate])
+
+  useEffect(() => {
+    const off = window.electronAPI?.onOpenRoute?.(async (route) => {
+      if (!route.startsWith('/') || !(await guardDocEditors())) return
+      navigate(route)
     })
     return off
   }, [navigate])
@@ -312,7 +328,9 @@ const App: React.FC = () => {
 
   const isChat = location.pathname === '/'
   const isArtifacts = location.pathname === '/artifacts'
-  const showSessions = isChat && !sessionsCollapsed && !showProductGate
+  // The first-run guide takes the chat page's place; the nav rail stays usable.
+  const showOnboarding = onboardingOpen && isChat && !showProductGate
+  const showSessions = isChat && !sessionsCollapsed && !showProductGate && !showOnboarding
   const titlebarButton = (active: boolean) =>
     `titlebar-no-drag inline-flex items-center justify-center w-7 h-7 rounded-btn cursor-pointer transition-colors ${
       active ? 'text-accent bg-accent-soft' : 'text-content-tertiary hover:text-content hover:bg-surface-2'
@@ -324,10 +342,11 @@ const App: React.FC = () => {
 
   return (
     <div className="flex h-screen overflow-hidden bg-base text-content">
-      {onboardingOpen && <OnboardingWizard onDone={handleLangChange} />}
       <Lightbox />
       <ConfirmDialog />
       <AddInstanceDialog />
+      <AssetsHistoryDialog />
+      <AssetsConflictDialog />
       <MenuEditor />
       <NavRail onLangChange={handleLangChange} />
 
@@ -336,7 +355,7 @@ const App: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 h-screen">
         {/* Top titlebar strip — drag region + Windows controls */}
         <header className="h-[44px] flex items-center gap-1 px-2 flex-shrink-0 titlebar-drag bg-base border-b border-default">
-          {isChat && sessionsCollapsed && (
+          {isChat && sessionsCollapsed && !showOnboarding && (
             <button
               onClick={toggleSessions}
               title={t('session_history')}
@@ -354,12 +373,13 @@ const App: React.FC = () => {
               <CustomPageActions />
             </div>
           )}
-          {(isChat || isArtifacts) && !showProductGate && (
+          {!showProductGate && <InboxButton buttonClass={titlebarButton} />}
+          {(isChat || isArtifacts) && !showProductGate && !showOnboarding && (
             <button onClick={toggleArtifacts} title={t('menu_artifacts')} className={titlebarButton(isArtifacts)}>
               <Layers size={16} />
             </button>
           )}
-          {isChat && !showProductGate && (
+          {isChat && !showProductGate && !showOnboarding && (
             <button onClick={toggleWorkspace} title={t('ws_toggle')} className={titlebarButton(workspaceOpen)}>
               <FolderTree size={16} />
             </button>
@@ -377,6 +397,8 @@ const App: React.FC = () => {
           <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {showProductGate && ProductGate ? (
             <ProductGate onAuthenticated={() => setProductAuthed(true)} />
+          ) : showOnboarding ? (
+            <OnboardingWizard onDone={handleLangChange} />
           ) : (
           <Routes>
             <Route path="/" element={<ChatPage baseUrl={baseUrl} />} />
@@ -384,9 +406,11 @@ const App: React.FC = () => {
             <Route path="/knowledge" element={<KnowledgePage baseUrl={baseUrl} />} />
             <Route path="/memory" element={<MemoryPage baseUrl={baseUrl} />} />
             <Route path="/skills" element={<SkillsPage baseUrl={baseUrl} />} />
-            <Route path="/channels" element={<ChannelsPage baseUrl={baseUrl} />} />
+            <Route path="/integrations" element={<IntegrationsPage baseUrl={baseUrl} />} />
+            <Route path="/channels" element={<Navigate to="/integrations" replace />} />
             <Route path="/agents" element={<AgentsPage baseUrl={baseUrl} />} />
             <Route path="/tasks" element={<TasksPage baseUrl={baseUrl} />} />
+            <Route path="/task/:id" element={<TaskDetailPage baseUrl={baseUrl} />} />
             <Route path="/settings" element={<SettingsPage baseUrl={baseUrl} onLangChange={handleLangChange} />} />
             {/* Legacy /models route now lives as a tab inside settings */}
             <Route path="/models" element={<SettingsPage baseUrl={baseUrl} onLangChange={handleLangChange} />} />
@@ -398,9 +422,13 @@ const App: React.FC = () => {
           </Routes>
           )}
           </div>
-          {isChat && !showProductGate && <WorkspacePanel />}
+          {(isChat || (isTaskDetail && taskPreview)) && !showProductGate && !showOnboarding && <WorkspacePanel />}
         </div>
       </div>
+      {/* Last: Electron applies -webkit-app-region in document order, ignoring
+          z-index, so the drag strips of the headers underneath would otherwise
+          swallow clicks on the editor's own header buttons. */}
+      <MarkdownEditor />
     </div>
   )
 }

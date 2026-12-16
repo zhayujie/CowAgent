@@ -59,6 +59,9 @@ class _StubService:
     def snapshot(self, selector=None):
         return "Page: page  (http://page/)\nInteractive elements: 0\n---\ncontent"
 
+    def take_notices(self):
+        return []
+
 
 class TestBrowserNavigateSSRF(unittest.TestCase):
     """Browser navigate blocks link-local/metadata but keeps local dev reachable."""

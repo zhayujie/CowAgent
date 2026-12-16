@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Dict, Optional, Iterable
 from urllib.parse import quote, unquote
 
-from common.atomic_write import write_text_atomic
+from common.atomic_write import create_text_exclusive, write_text_atomic
 from common.log import logger
 from config import conf
 from agent.memory.config import MemoryConfig
@@ -312,20 +312,13 @@ class KnowledgeService:
         if not root.is_dir():
             return False
 
-        def collect(dir_path: Path) -> list:
-            # Return sorted (rel_path, title) tuples for *.md under dir_path,
-            # excluding protected files at the knowledge root and dot files.
-            entries = []
-            for md in sorted(dir_path.rglob("*.[mM][dD]")):
-                rel = md.relative_to(root).as_posix()
-                if any(part.startswith(".") for part in md.relative_to(root).parts):
-                    continue
-                if rel in self.PROTECTED_FILES:
-                    continue
-                entries.append((rel, self._extract_title(md, md.stem)))
-            return entries
-
-        all_entries = collect(root)
+        all_entries = []
+        for rel, full_path, _st in self._iter_markdown_files(self.knowledge_dir):
+            if rel in self.PROTECTED_FILES:
+                continue
+            md = Path(full_path)
+            all_entries.append((rel, self._extract_title(md, md.stem)))
+        all_entries.sort(key=lambda item: item[0].split("/"))
         summaries = self._read_index_summaries()
         for old_rel, new_rel in (renamed or {}).items():
             if old_rel in summaries:
@@ -430,44 +423,56 @@ class KnowledgeService:
             raise ValueError("document content is required")
         return bytes(content).decode("utf-8-sig", errors="replace")
 
-    def _resolve_import_destination(self, target_category: str, filename: str,
-                                    conflict_strategy: str) -> tuple:
+    def _import_document(self, target_category: str, filename: str, content,
+                         conflict_strategy: str) -> tuple:
         target_rel, target_full = self._resolve_path(target_category, kind="category")
         if not target_full.is_dir():
             raise FileNotFoundError(f"category not found: {target_rel}")
 
         safe_name = self._sanitize_document_name(filename)
-        destination = target_full / safe_name
-        rel_path = f"{target_rel}/{safe_name}"
-        _, destination = self._resolve_path(rel_path, kind="document")
+        stem, suffix = os.path.splitext(safe_name)
+        for index in range(1000):
+            name = safe_name if index == 0 else f"{stem}-{index}{suffix}"
+            occupied = os.path.lexists(target_full / name)
+            # An occupied suffix is never a candidate for publication.
+            if index and occupied:
+                continue
+            rel_path, destination = self._resolve_path(f"{target_rel}/{name}", kind="document")
+            if conflict_strategy == "overwrite":
+                existed = destination.exists()
+                write_text_atomic(destination, self._decode_document_content(content), newline="")
+                return rel_path, "overwritten" if existed else "created"
 
-        if destination.exists():
+            if not occupied:
+                try:
+                    # Preserve uploaded CRLF verbatim, including on Windows.
+                    create_text_exclusive(destination, self._decode_document_content(content), newline="")
+                    return rel_path, "created"
+                except FileExistsError:
+                    # Another publisher took this name after the existence check.
+                    pass
             if conflict_strategy == "skip":
-                return rel_path, destination, "skip"
-            if conflict_strategy == "rename":
-                stem = destination.stem
-                suffix = destination.suffix
-                for index in range(1, 1000):
-                    candidate = target_full / f"{stem}-{index}{suffix}"
-                    if not candidate.exists():
-                        candidate_rel = f"{target_rel}/{candidate.name}"
-                        _, candidate = self._resolve_path(candidate_rel, kind="document")
-                        return candidate_rel, candidate, "write"
-                raise FileExistsError(f"target already exists: {rel_path}")
-            if conflict_strategy != "overwrite":
+                return rel_path, "skipped"
+            if conflict_strategy != "rename":
                 raise ValueError("invalid conflict strategy")
-        return rel_path, destination, "write"
+        raise FileExistsError(f"target already exists: {target_rel}/{safe_name}")
 
     def create_document(self, path: str, content: str = "", overwrite: bool = False) -> dict:
         rel_path, full_path = self._resolve_path(path, kind="document")
         self._ensure_not_protected(rel_path)
         if len((content or "").encode("utf-8")) > self.MAX_IMPORT_FILE_SIZE:
             raise ValueError("file too large")
-        if full_path.exists() and not overwrite:
+        if not overwrite and os.path.lexists(full_path):
             raise FileExistsError(f"target already exists: {rel_path}")
-        old_paths = [rel_path] if full_path.exists() else []
+        old_paths = [rel_path] if overwrite and full_path.exists() else []
         full_path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomic(full_path, content or "")
+        if overwrite:
+            write_text_atomic(full_path, content or "")
+        else:
+            try:
+                create_text_exclusive(full_path, content or "")
+            except FileExistsError as exc:
+                raise FileExistsError(f"target already exists: {rel_path}") from exc
         # Keep index.md in sync before reindexing so it is indexed too.
         self.rebuild_index_md()
         self._reindex(old_paths, force=True)
@@ -527,26 +532,20 @@ class KnowledgeService:
                     raise ValueError("import batch too large")
                 if size > self.MAX_IMPORT_FILE_SIZE:
                     raise ValueError("file too large")
-                rel_path, destination, mode = self._resolve_import_destination(
-                    target_category, filename, conflict_strategy
+                rel_path, mode = self._import_document(
+                    target_category, filename, content_bytes, conflict_strategy
                 )
-                if mode == "skip":
+                if mode == "skipped":
                     skipped += 1
                     results.append({"filename": filename, "path": rel_path, "status": "skipped",
                                     "reason": "target_exists"})
                     continue
 
-                old_exists = destination.exists()
-                content = self._decode_document_content(content_bytes)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                # newline="" saves the file's line breaks as uploaded; on
-                # Windows, text mode turns each CRLF into CR CR LF.
-                write_text_atomic(destination, content, newline="")
-                if old_exists:
+                if mode == "overwritten":
                     old_paths.append(rel_path)
                 imported += 1
                 results.append({"filename": filename, "path": rel_path, "status": "imported",
-                                "overwritten": old_exists})
+                                "overwritten": mode == "overwritten"})
             except Exception as exc:
                 failed += 1
                 results.append({"filename": filename or "", "status": "failed", "reason": str(exc)})
@@ -775,6 +774,36 @@ class KnowledgeService:
             files.append({"name": name, "title": title, "size": st.st_size})
         return files, children
 
+    def _iter_markdown_files(self, dir_path: str, prefix: str = ""):
+        """Yield ``(rel_posix, full_path, stat_result)`` for regular ``.md`` files.
+
+        Applies the same boundary as ``_scan_dir``: skips hidden dot-entries,
+        symlinks, Windows junctions, and non-file entries inside ``knowledge_dir``
+        while still traversing a symlinked ``knowledge_dir`` root itself.
+        """
+        try:
+            with os.scandir(dir_path) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            return
+        for entry in entries:
+            name = entry.name
+            if name.startswith("."):
+                continue
+            try:
+                if entry.is_symlink() or _is_junction(entry.path):
+                    continue
+                rel = f"{prefix}/{name}" if prefix else name
+                if entry.is_dir(follow_symlinks=False):
+                    yield from self._iter_markdown_files(entry.path, rel)
+                    continue
+                if not name.lower().endswith(".md") or not entry.is_file(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            yield rel, entry.path, st
+
     # ------------------------------------------------------------------
     # read — single file content
     # ------------------------------------------------------------------
@@ -797,17 +826,18 @@ class KnowledgeService:
         # utf-8-sig: the same BOM that would hide the H1 in _extract_title
         # would otherwise stay in the editor body and break heading render.
         with open(full_path, "r", encoding="utf-8-sig") as f:
+            # The editor's save baseline must describe the same revision it displays.
+            snapshot = os.fstat(f.fileno())
             content = f.read()
-        stat = full_path.stat()
         return {
             "content": content,
             "path": rel_path,
-            "mtime": stat.st_mtime,
+            "mtime": snapshot.st_mtime,
             # index.md is regenerated from the tree and log.md is the Agent's
             # own journal, so neither is offered for editing. The size bound is
             # the one update_document would enforce on the way back in.
             "editable": (rel_path not in self.PROTECTED_FILES
-                         and stat.st_size <= MAX_TEXT_BYTES),
+                         and snapshot.st_size <= MAX_TEXT_BYTES),
         }
 
     # ------------------------------------------------------------------
@@ -836,18 +866,14 @@ class KnowledgeService:
 
         nodes = {}
         hrefs = {}
-        for md_file in knowledge_path.rglob("*.[mM][dD]"):
-            # as_posix() rather than str(): on Windows str() keeps the
-            # backslashes, and the console consumes these paths with "/"
-            # separators (category split, data-path match against the tree).
-            rel = md_file.relative_to(knowledge_path).as_posix()
-            if rel in ("index.md", "log.md"):
+        for rel, full_path, st in self._iter_markdown_files(self.knowledge_dir):
+            if rel in self.PROTECTED_FILES:
                 continue
             parts = rel.split("/")
             category = parts[0] if len(parts) > 1 else "root"
-            title = md_file.stem.replace("-", " ").title()
+            title = Path(full_path).stem.replace("-", " ").title()
             try:
-                h1, hrefs[rel] = _page_meta(str(md_file), md_file.stat(), with_links=True)
+                h1, hrefs[rel] = _page_meta(full_path, st, with_links=True)
                 title = h1 or title
             except OSError:
                 pass

@@ -586,6 +586,18 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
 
     monkeypatch.setattr("agent.protocol.agent.Agent", _Stuck)
 
+    # On a busy machine the timeout can cancel the task before a worker picks
+    # it up; then no worker ran and there is nothing to wait for.
+    import agent.subagent.runner as runner_module
+    entered = threading.Event()
+    run_one = runner_module._run_one
+
+    def _tracked_run_one(*args, **kwargs):
+        entered.set()
+        return run_one(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "_run_one", _tracked_run_one)
+
     started = time.time()
     results = run_tasks(
         parent,
@@ -598,7 +610,7 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
     release.set()
     # run_tasks must return without joining, but the test must not leak its
     # abandoned worker into the next test after monkeypatch restores Agent.
-    assert worker_finished.wait(timeout=5)
+    assert worker_finished.wait(timeout=5) or not entered.is_set()
 
     assert results[0]["status"] == "timeout"
     assert elapsed < 5, f"run_tasks blocked for {elapsed:.1f}s waiting on the abandoned worker"
@@ -1030,3 +1042,53 @@ def test_reporting_trouble_does_not_take_the_run_down(spawn_tool, enabled, monke
 
     assert result.status == "success"
     assert len(json.loads(result.result)["results"]) == 2
+
+
+def test_a_forward_clock_jump_does_not_time_out_a_finished_subagent(parent, workspace, monkeypatch):
+    """The sub agent budget is a duration, so it must not follow the wall clock.
+
+    ``run_tasks`` computes ``deadline`` and ``remaining`` from ``time.time()``, so an
+    NTP correction (or a resume from sleep) between two polls makes ``remaining``
+    negative and cancels a sub agent whose work is already done; a correction the
+    other way lifts the budget for the rest of the run. The same clock drove the
+    reported ``duration_seconds``.
+    """
+    settings = SubagentSettings(enabled=True, max_depth=1, max_concurrent=2, timeout_seconds=30)
+
+    class _Quick:
+        def __init__(self, **kwargs):
+            self.extra_system_suffix = None
+
+        def run_stream(self, goal, clear_history=False, cancel_event=None, on_event=None, steer_inbox=None):
+            return "done"
+
+    monkeypatch.setattr("agent.protocol.agent.Agent", _Quick)
+
+    class _JumpedForwardClock:
+        """Wall clock jumping an hour forward per read; monotonic advancing a millisecond per read."""
+
+        def __init__(self):
+            self._wall = 1_000.0
+            self._monotonic = 0.0
+
+        def time(self):
+            self._wall += 3_600.0
+            return self._wall
+
+        def monotonic(self):
+            self._monotonic += 0.001
+            return self._monotonic
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+    monkeypatch.setattr("agent.subagent.runner.time", _JumpedForwardClock())
+
+    results = run_tasks(
+        parent,
+        [SubagentTask(goal="quick")],
+        load_templates(str(workspace)),
+        settings,
+    )
+
+    assert results[0]["status"] == "completed", results[0]

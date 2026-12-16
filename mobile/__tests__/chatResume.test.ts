@@ -27,7 +27,7 @@ beforeEach(async () => {
   jest.useRealTimers();
 });
 
-it('reopens the chat left open, draft and all, when back soon after', async () => {
+it('reopens the chat left open, draft and all', async () => {
   await leaveWith(chat);
   const resume = load();
   await resume.loadChatResume();
@@ -35,14 +35,22 @@ it('reopens the chat left open, draft and all, when back soon after', async () =
   expect(resume.chatToResume('other')).toBeNull();
 });
 
-it('starts a new chat when back after a long while', async () => {
+it('reopens the chat after a long while', async () => {
   await leaveWith(chat);
-  const later = Date.now() + 31 * 60 * 1000;
+  const later = Date.now() + 24 * 60 * 60 * 1000;
   jest.spyOn(Date, 'now').mockReturnValue(later);
   const resume = load();
   await resume.loadChatResume();
-  expect(resume.chatToResume('local')).toBeNull();
+  expect(resume.chatToResume('local')).toMatchObject(chat);
   jest.restoreAllMocks();
+});
+
+it('reopens the chat it was on even when it never went to the background', async () => {
+  load().trackOpenChat({...chat, draft: ''});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const resume = load();
+  await resume.loadChatResume();
+  expect(resume.chatToResume('local')).toMatchObject({sessionId: 's1'});
 });
 
 it('offers the chat only until a chat screen has opened', async () => {

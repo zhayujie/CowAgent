@@ -35,6 +35,20 @@ def test_follow_ups_claim_before_new_tasks(store):
     assert [t["id"] for t in store.claim_next(1)] == [fresh["id"]]
 
 
+def test_excluded_follow_up_does_not_use_a_slot(store):
+    running = store.create_task("running", "p")
+    store.claim_next(1)
+    first = store.create_task("first", "p")
+    second = store.create_task("second", "p")
+    fresh = store.create_task("new", "p")
+    store.update_task(first["id"], run_count=1)
+
+    claimed = store.claim_next(1, exclude_ids={first["id"], running["id"]})
+    assert [task["id"] for task in claimed] == [second["id"]]
+    assert store.get_task(first["id"])["run_count"] == 1
+    assert [task["id"] for task in store.claim_next(2)] == [first["id"], fresh["id"]]
+
+
 def test_restart_requeues_with_a_recovery_note(store):
     from agent.task import runner as runner_mod
 
@@ -101,7 +115,7 @@ def test_rejecting_a_quoted_approval_card_carries_the_note(store):
     quoted = f"【待审批 #{appr['id']}】请你确认：推送前确认"
     with _on(), patch("agent.task.approval.decide") as decide:
         assert try_handle(f"[引用: {quoted}]\n驳回 先跑测试", "feishu", "u1", quoted=quoted)
-        decide.assert_called_once_with(appr["id"], "reject", note="先跑测试", via="feishu")
+        decide.assert_called_once_with(appr["id"], "reject", note="先跑测试", via="feishu", choice=None)
         # Under a quoted card, an everyday word is a decision too.
         assert try_handle(f"[引用: {quoted}]\n同意", "feishu", "u1", quoted=quoted)
 
@@ -191,3 +205,129 @@ def test_web_results_link_the_task_heading():
 
     assert "(#task-3)" in done_heading(3, "t", link=True)
     assert "#task-" not in done_heading(3, "t")
+
+
+@pytest.mark.parametrize("step_limit", [0, 5])
+def test_reply_as_the_result_is_prepared_runs_another_round(store, monkeypatch, step_limit):
+    from agent.protocol.steer import SteerResult, SteerStatus
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    task, = store.claim_next(1)
+    bridge = SimpleNamespace(steer_session=lambda *args: SteerResult(SteerStatus.INACTIVE))
+    monkeypatch.setattr(runner, "_bridge_ref", bridge)
+    original = runner._reply_text
+
+    def reply_arrives(reply):
+        assert runner.reply_to_task(task_id, "include totals") == "queued"
+        return original(reply)
+
+    monkeypatch.setattr(runner, "_reply_text", reply_arrives)
+    with patch.object(runner, "deliver_result") as deliver:
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "first draft"), step_limit=step_limit)
+    assert [task["id"] for task in store.claim_next(1)] == [task_id]
+    assert store.take_pending_input(task_id) == ("include totals", "include totals")
+    assert store.take_pending_input(task_id) == ("", "")
+    deliver.assert_not_called()
+
+
+def test_task_finishing_during_steering_reopens_for_follow_up(store, monkeypatch):
+    from agent.protocol.steer import SteerResult, SteerStatus
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    task, = store.claim_next(1)
+
+    def finish_before_append(*args):
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "first draft"))
+        return SteerResult(SteerStatus.INACTIVE)
+
+    monkeypatch.setattr(runner, "_bridge_ref", SimpleNamespace(steer_session=finish_before_append))
+    with patch.object(runner, "deliver_result"), patch.object(runner, "wake_runner"):
+        assert runner.reply_to_task(task_id, "include totals") == "reopened"
+    assert [task["id"] for task in store.claim_next(1)] == [task_id]
+    assert store.take_pending_input(task_id) == ("include totals", "include totals")
+
+
+def test_queued_follow_up_survives_a_failed_round(store):
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    task, = store.claim_next(1)
+    approval = store.create_approval(task_id, "old question", session_id=st.task_session_id(task_id))
+    store.append_pending_input(task_id, "include totals")
+    runner.TaskRunner()._finish(task, Reply(ReplyType.ERROR, "provider unavailable"))
+    assert store.get_approval(approval["id"])["status"] == st.EXPIRED
+    assert [task["id"] for task in store.claim_next(1)] == [task_id]
+    assert store.take_pending_input(task_id) == ("include totals", "include totals")
+
+
+def test_a_step_limit_cut_keeps_its_reply_as_the_result(store):
+    """Master keeps where a cut-off run stopped as its result (see _fail)."""
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    task, = store.claim_next(1)
+    with patch.object(runner, "deliver_result") as deliver:
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "half done"), step_limit=5)
+    task = store.get_task(task_id)
+    assert task["status"] == st.FAILED and task["error_kind"] == st.ERROR_STEP_LIMIT
+    assert "half done" not in task["error"]
+    assert task["result"] == "half done"
+    deliver.assert_not_called()
+
+
+def test_a_reopened_task_drops_the_step_limit_mark(store):
+    """Carrying a cut-off task on clears the mark that pointed at the setting."""
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    task_id = store.create_task("report", "write it")["id"]
+    task, = store.claim_next(1)
+    with patch.object(runner, "deliver_result"):
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "half done"), step_limit=5)
+    assert store.get_task(task_id)["error_kind"] == st.ERROR_STEP_LIMIT
+    assert runner.reply_to_task(task_id, "carry on") == "reopened"
+    task = store.get_task(task_id)
+    assert task["status"] == st.QUEUED
+    assert task["error"] == "" and task["error_kind"] == ""
+
+
+def test_a_crashed_round_leaves_the_earlier_result_alone(store):
+    """A round that said nothing (result=None) does not wipe the last result."""
+    from agent.task import runner
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    store.update_task(task_id, status=st.QUEUED, run_count=1, result="first draft")
+    store.claim_next(1)
+    runner.TaskRunner()._fail(task_id, "provider unavailable")
+    task = store.get_task(task_id)
+    assert task["status"] == st.FAILED and task["error"] == "provider unavailable"
+    assert task["result"] == "first draft" and task["error_kind"] == ""
+
+
+def test_a_follow_up_carries_its_attachments(store, tmp_path):
+    """Files sent with a follow-up reach the task as the chat's reference lines."""
+    from channel.web.api import tasks as api
+
+    task_id = store.create_task("report", "write it")["id"]
+    (tmp_path / "notes").mkdir()
+    body = {"message": "use these", "attachments": [
+        {"file_type": "image", "file_path": "/up/shot.png"},
+        {"file_type": "workspace_ref", "file_path": "notes"},
+        {"file_type": "file", "file_path": ""},
+    ]}
+    with patch.object(api, "_require_auth"), patch.object(api.web, "header"), \
+            patch.object(api.web, "data", return_value=json.dumps(body).encode()), \
+            patch.object(api, "_get_workspace_root", return_value=str(tmp_path)), \
+            patch("agent.task.runner.reply_to_task", return_value="queued") as reply:
+        assert json.loads(api.TaskActionHandler().POST(str(task_id), "reply"))["mode"] == "queued"
+    message = reply.call_args.args[1]
+    assert message.splitlines()[0] == "use these"
+    assert message.splitlines()[1].endswith(": /up/shot.png]")
+    assert message.splitlines()[2].endswith(": notes]") and len(message.splitlines()) == 3

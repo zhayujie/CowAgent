@@ -7,12 +7,16 @@ same provider instead of silently degrading to keyword-only search.
 
 Two paths:
   A. Default (no `embedding_provider` in config.json):
-     Auto-init OpenAI -> LinkAI fallback.
+     Auto-init OpenAI -> CowAgent -> LinkAI fallback, then the chat model's
+     custom provider when it serves embeddings.
   B. Explicit (`embedding_provider` is set):
      Initialize the requested vendor with unified dim (default per vendor).
 """
 
+import hashlib
 import os
+import threading
+import time
 
 from common.log import logger
 
@@ -36,7 +40,7 @@ def create_default_embedding_provider():
 
 
 def _init_legacy_provider():
-    """Legacy auto-init path: OpenAI -> CowAgent -> LinkAI."""
+    """Legacy auto-init path: OpenAI -> CowAgent -> LinkAI -> custom chat provider."""
     from agent.memory.embedding.provider import create_embedding_provider
     from config import conf
 
@@ -91,10 +95,74 @@ def _init_legacy_provider():
             except Exception as e:
                 logger.warning(f"[EmbeddingFactory] LinkAI embedding failed: {e}")
 
+    if embedding_provider is None:
+        embedding_provider = _init_custom_chat_provider()
+        if embedding_provider is not None:
+            embedding_model = f"custom/{embedding_provider.model}"
+
     if embedding_provider is not None and embedding_model:
         _log_provider_once(f"{embedding_model} (dim={embedding_provider.dimensions})")
 
     return embedding_provider
+
+
+_CUSTOM_PROBE_RETRY_SECONDS = 600
+# (api_base, key digest, model) -> (usable, checked_at)
+_custom_probe_results: dict = {}
+_custom_probe_lock = threading.Lock()
+
+
+def _init_custom_chat_provider():
+    """Reuse the chat model's custom provider for embeddings, if it serves them.
+
+    Many OpenAI-compatible chat endpoints have no /embeddings route. A sync
+    whose embedding call fails leaves the index untouched, so enabling an
+    unusable endpoint would stop new memories from being indexed at all,
+    even for keyword search. The endpoint is therefore probed once first.
+    """
+    from agent.memory.embedding.provider import create_embedding_provider
+    from config import conf
+    from models.custom_provider import (
+        parse_custom_bot_type, resolve_custom_credentials, resolve_custom_headers,
+    )
+
+    bot_type = conf().get("bot_type", "")
+    if not parse_custom_bot_type(bot_type)[0]:
+        return None
+    api_key, api_base, _ = resolve_custom_credentials(bot_type)
+    if not api_key or not api_base or api_key in ["YOUR API KEY", "YOUR_API_KEY"]:
+        return None
+
+    model = "text-embedding-3-small"
+    try:
+        provider = create_embedding_provider(
+            provider="openai",
+            model=model,
+            api_key=api_key,
+            api_base=api_base.rstrip("/"),
+            extra_headers=resolve_custom_headers(bot_type) or None,
+        )
+    except Exception as e:
+        logger.warning(f"[EmbeddingFactory] Custom provider embedding failed: {e}")
+        return None
+
+    key = (provider.api_base, hashlib.sha256(api_key.encode()).hexdigest()[:16], model)
+    with _custom_probe_lock:
+        cached = _custom_probe_results.get(key)
+        if cached and (cached[0] or time.time() - cached[1] < _CUSTOM_PROBE_RETRY_SECONDS):
+            return provider if cached[0] else None
+        try:
+            provider.probe()
+            usable = True
+        except Exception as e:
+            usable = False
+            logger.warning(
+                f"[EmbeddingFactory] The custom model provider does not serve "
+                f"{model} embeddings ({e}); memory uses keyword-only search. "
+                f"Set embedding_provider to enable vector search."
+            )
+        _custom_probe_results[key] = (usable, time.time())
+    return provider if usable else None
 
 
 def _init_explicit_provider(provider_key: str):
@@ -119,7 +187,8 @@ def _init_explicit_provider(provider_key: str):
     api_key = _resolve_api_key(provider_key)
     api_base = _resolve_api_base(provider_key, meta["default_base_url"])
 
-    if not api_key:
+    # Custom endpoints may need no auth (e.g. Ollama, LM Studio).
+    if not api_key and not provider_key.startswith("custom:"):
         logger.error(
             f"[EmbeddingFactory] embedding_provider='{provider_key}' is set but its "
             f"API key is missing. Memory will run in keyword-only mode."
@@ -194,6 +263,7 @@ def _resolve_api_key(provider_key: str) -> str:
         "dashscope": "dashscope_api_key",
         "doubao":    "ark_api_key",
         "zhipu":     "zhipu_ai_api_key",
+        "gemini":    "gemini_api_key",
     }
     field = key_map.get(provider_key)
     if not field:

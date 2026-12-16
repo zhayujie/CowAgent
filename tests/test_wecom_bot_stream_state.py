@@ -146,6 +146,22 @@ def test_a_text_reply_without_a_stream_falls_back_to_the_reply_content():
     assert len(finishes[0]["body"]["stream"]["id"]) == 16, "a fresh stream id is minted"
 
 
+@pytest.mark.parametrize("reply", [Reply(ReplyType.TEXT, STREAMED), Reply(ReplyType.IMAGE, "media")])
+def test_stream_close_keeps_deltas_after_message_end(reply):
+    channel = _channel()
+    sent = _collect(channel)
+    _stub_media_senders(channel)
+    event = channel._make_stream_callback(REQ_ID)
+    notice = "\n\n[The reply was cut short.]"
+    event({"type": "message_update", "data": {"delta": STREAMED}})
+    event({"type": "message_end", "data": {}})
+    event({"type": "message_update", "data": {"delta": notice}})
+
+    channel.send(reply, _context())
+
+    assert [p["body"]["stream"]["content"] for p in _finishes(sent)] == [STREAMED + notice]
+
+
 def test_a_file_reply_with_a_caption_closes_the_stream_only_once():
     channel = _channel()
     _streamed(channel)

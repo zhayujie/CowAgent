@@ -2,6 +2,7 @@ import asyncio
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -373,6 +374,34 @@ def test_read_file_reports_editability_for_the_console_editor(tmp_path):
     assert page["editable"] is True
     assert page["mtime"] == (tmp_path / "knowledge/a.md").stat().st_mtime
     assert svc.dispatch("read", {"path": "index.md"})["payload"]["editable"] is False
+
+
+def test_knowledge_editor_rejects_a_save_after_replacement_during_read(tmp_path):
+    svc, manager = service(tmp_path)
+    page = tmp_path / "knowledge/a.md"
+    page.write_text("first revision", encoding="utf-8")
+    original_mtime = page.stat().st_mtime
+    replacement = tmp_path / "replacement.md"
+    replacement.write_text("second revision", encoding="utf-8")
+    os.utime(replacement, (original_mtime + 60, original_mtime + 60))
+
+    @contextmanager
+    def replace_after_read(*args, **kwargs):
+        with open(*args, **kwargs) as stream:
+            yield stream
+        os.replace(replacement, page)
+
+    with patch("agent.knowledge.service.open", replace_after_read):
+        loaded = svc.read_file("a.md")
+    assert loaded["content"] == "first revision"
+    result = svc.dispatch("update_document", {
+        "path": "a.md", "content": "editor changes", "expected_mtime": loaded["mtime"],
+    })
+    assert result["code"] == 409
+    assert result["payload"] == {"conflict": True}
+    assert loaded["mtime"] == original_mtime
+    assert page.read_text(encoding="utf-8") == "second revision"
+    assert manager.synced == 0
 
 
 def test_import_documents_supports_md_txt_and_rename_conflicts(tmp_path):

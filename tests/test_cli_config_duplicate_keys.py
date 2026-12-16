@@ -85,7 +85,8 @@ def test_standalone_cli_reader_needs_no_app_modules(tmp_path, body, expected):
     data = isolated / "data"
     data.mkdir()
     (data / "config.json").write_text(body)
-    env = {"PATH": os.environ["PATH"], "HOME": str(isolated), "USERPROFILE": str(isolated),
+    env = {**{key: value for key, value in os.environ.items() if key.upper() in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT")},
+           "PATH": os.environ["PATH"], "HOME": str(isolated), "USERPROFILE": str(isolated),
            "COW_DATA_DIR": str(data), "PYTHONPATH": str(isolated), "PYTHONDONTWRITEBYTECODE": "1"}
     code = ('import json,sys;from cli.utils import load_config_json;'
             'print(json.dumps({"value":load_config_json(),"app":"config" in sys.modules,'

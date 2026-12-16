@@ -56,6 +56,7 @@ You can also edit `config.json` directly: define multiple providers in the `cust
 | `id` | Unique identifier (8-char hex); auto-generated when adding via the Web console, or any unique string when editing manually |
 | `name` | Display label, can be renamed freely |
 | `model` | Model used by this provider, takes effect when activated |
+| `send_sampling_params` | Optional, defaults to `true`. Set it to `false` to leave `temperature`, `top_p` and the two penalties out of the request, for a model that accepts only its own fixed sampling values (some Kimi and thinking models reject anything else with HTTP 400) |
 
 <Note>
   The legacy single-provider configuration (`bot_type` set to `"custom"` with `custom_api_key` / `custom_api_base`) remains fully compatible and keeps working without any changes.

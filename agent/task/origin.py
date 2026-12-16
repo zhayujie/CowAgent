@@ -55,6 +55,8 @@ def origin_from_scheduled_action(action: dict, agent_id: str = "") -> Dict[str, 
         origin["dingtalk_sender_staff_id"] = action["dingtalk_sender_staff_id"]
     if action.get("silent"):
         origin["silent"] = True
+    if "by_admin" in action:
+        origin["by_admin"] = bool(action["by_admin"])
     return origin
 
 
@@ -78,6 +80,8 @@ def delivery_context(origin: dict, content: str = "") -> Context:
         context["instance_id"] = origin["instance_id"]
     if channel_type == "web":
         context["request_id"] = f"task_push_{uuid.uuid4().hex[:12]}"
+        if origin.get("schedule_task_id"):
+            context["schedule_task_id"] = origin["schedule_task_id"]
     elif channel_type == "feishu":
         context["receive_id_type"] = "chat_id" if is_group else "open_id"
         context["msg"] = None

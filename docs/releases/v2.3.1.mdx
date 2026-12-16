@@ -1,0 +1,174 @@
+---
+title: v2.3.1
+description: "CowAgent 2.3.1: background tasks with approvals, computer and phone automation, data version history and cross-device sync, external agents, and channel guest management, plus improvements to tools, models and security"
+---
+
+🌐 [English](https://docs.cowagent.ai/releases/v2.3.1) | [中文](https://docs.cowagent.ai/zh/releases/v2.3.1)
+
+## 📋 Background Tasks & Approvals
+
+Hand a task to an agent to run on its own in the background without blocking the current conversation. You get a notification when it finishes or needs your approval.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/task-board.png" alt="Task board" width="800" />
+</Frame>
+
+- **Background runs**: create tasks from the board, in a conversation or from a schedule, and they carry on after a restart. A task can split into one sub-task per item without creating duplicates, and a follow-up can still be stopped at any time (Thanks @ZedingZhang #4392).
+
+- **Week view for scheduled tasks**: scheduled tasks are laid out by week, and a missed run can be made up with one click.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/task-calendar.png" alt="Week view for scheduled tasks" width="800" />
+</Frame>
+
+- **Approval points**: write in one sentence which step needs your sign-off. The agent pauses there with options and continues once you confirm.
+- **Board and inbox**: tasks are shown in columns by status. Pending approvals and new results collect in the inbox, and can also be sent to Slack, Telegram and other chats to answer right there.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/task-inbox.png" alt="Inbox and approvals" width="800" />
+</Frame>
+
+- **Everywhere**: available in the Web Console, the desktop client and the mobile app (Thanks @zkjqd #4205, #4225, #4309, @ZedingZhang #4204, #4287).
+
+Related docs: [Background Tasks & Approvals](https://docs.cowagent.ai/tools/task)
+
+## 💻 Computer Use
+
+Running on macOS or Windows (from source or in the desktop client), the agent can open apps on your computer, read their windows, and click, type, press keys and scroll to get a task done step by step.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/computer-use.png" alt="Computer use" width="800" />
+</Frame>
+
+- **Reading the screen**: it reads the controls in a window through the system accessibility interface and acts on them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
+- **Permission and visibility**: macOS needs the Accessibility permission, plus Screen & System Audio Recording for screenshots. In the desktop client, while it works, the window being operated is highlighted and the current step shows at the bottom; click Stop or press Esc to end it, and it returns to the chat when done.
+- **Safety limits**: only available in the admin's chats and tasks. It never answers system permission or password prompts and never fills in passwords. Before sending messages, deleting, paying or anything else hard to undo, it asks first unless you asked for exactly that.
+
+> Upcoming versions will bring lower-latency real-time voice and video stream interaction.
+
+Related docs: [computer - Computer Use](https://docs.cowagent.ai/tools/computer)
+
+## 📱 Phone Automation
+
+When running on an Android phone, the agent can open other apps, read what is on screen, and tap, type and swipe to get a task done step by step.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/phone-app-control.jpg" alt="Phone automation" width="250" />
+</Frame>
+
+- **Permission and visibility**: turn it on in the system Accessibility settings. It asks before using each app, and you can always allow an app. Each step shows at the top of the screen, you can take over at any time, and it returns to the chat when done.
+- **Safety limits**: it never reads or fills in passwords. For payments, purchases, sending messages, deleting things or changing account settings, it stops at the last step for you to finish.
+
+Related docs: [Mobile App](https://docs.cowagent.ai/guide/mobile)
+
+## 🔄 Data Version History & Cross-Device Sync
+
+Every change to data assets such as memory, knowledge, skills and agent settings is recorded as a version, so you can view diffs, undo and restore, and sync them across devices.
+
+- **Version history**: view the diff of any change, undo it or restore a file. Open the change history from the Devices, Memory or Knowledge page.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/sync-history.png" alt="Version history" width="800" />
+</Frame>
+
+- **Cross-device sync**: connect another device running CowAgent, or a private Git repository, to sync. Changes on both sides merge automatically, and on a conflict you choose which version to keep (Thanks @xqnode #4380).
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/sync-devices.png" alt="Cross-device sync" width="600" />
+</Frame>
+
+- **Everywhere**: available in the Web Console, the desktop client and the mobile app, and recording versions of large files no longer slows the phone down (Thanks @zkjqd #4297, #4361, @ZedingZhang #4311).
+
+Related docs: [Version History](https://docs.cowagent.ai/memory/history), [Device Sync](https://docs.cowagent.ai/memory/sync)
+
+## 🤝 External Agents
+
+Claude Code, Codex, Gemini CLI, OpenCode or any program that speaks ACP can join the team and work alongside CowAgent's own agents.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/external-agent-chat.png" alt="External agents" width="800" />
+</Frame>
+
+- **Quick setup**: pick an external agent engine when creating an agent. The console checks the environment and installs it in one click, and it can reuse the models already configured in CowAgent.
+- **Teamwork**: chat with it directly, @ it or delegate to it, and watch its progress live in the conversation. It shares memory, the knowledge base and persona with the other members.
+- **Permission control**: its requests are approved under the session's permission mode, and you can switch it back to the CowAgent engine at any time.
+
+Related docs: [External Agents](https://docs.cowagent.ai/multi-agent/external)
+
+## 🔌 Channel Guest Management
+
+The former Channels menu is now **Integrations**, managing chat apps, guest pages and the Chat API in one place.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/integrations-access.png" alt="Integrations page" width="800" />
+</Frame>
+
+- **Access**: each channel can be open to everyone, admins only, or guests with limits. Guests with limits cannot access your memory or files. Admins are added with a `/claim` code or picked from contacts.
+- **Users**: contacts from every channel and guest page are listed together, with custom names and avatars.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/integrations-users.png" alt="Users" width="800" />
+</Frame>
+
+- **Guest pages**: each guest gets their own folder and memory, with configurable concurrency and rate limits (Thanks @nurlanmnn #4118, #4123).
+- **Everywhere**: supported in the desktop client and the mobile app too (Thanks @zkjqd #4290).
+
+Related docs: [Integrations Overview](https://docs.cowagent.ai/channels/index)
+
+## 💬 Chat & Clients
+
+- **Message queue**: messages sent while a reply is in progress are queued and sent in order once it finishes, and can be edited or deleted at any time (Thanks @zkjqd #4293).
+- **Quote to ask**: select text in a reply to quote it in a follow-up (Thanks @PaperMisty #4271); clearing the context now asks for confirmation (Thanks @Shinemind-ops #4306).
+- **First-run guide**: on first use, a guide walks you through setting up a model and, optionally, the assistant's name, how it addresses you and its style. It can be skipped at any time. Available in the Web Console, the desktop client and the mobile app.
+- **Split Markdown editor**: edit Markdown files full screen with the source on the left and a live preview on the right, and drag the divider to resize.
+- **Mobile**: replies can be read aloud, playing automatically when voice replies are on; a new skill market; health data can be read (steps, sleep, heart rate and more, via Android Health Connect and iOS HealthKit, read-only); agents can be deleted and their avatars changed; `/steer` adjusts a reply in progress; the layout follows the window when a foldable is opened or closed; and speech settings can pick a provider automatically (Thanks @zkjqd #4181, #4316, #4362, #4397, @ZedingZhang #4199, @fly0sheep-1734 #4194, @a1094174619 #4328).
+- **Other**: a notice when a reply is cut off by the output length limit, a resizable session list, a button on file cards to copy the full path, messages added during a run are no longer lost, and file previews in the desktop client refresh automatically (Thanks @Podwarden #4176, @Shinemind-ops #4324, #4382, @JennyMa11 #4189, @shaojunying #4094, #4096, @zkjqd #4085, @code-code567 #4281, #4282).
+
+## 🧩 Agents & Tools
+
+- **Plugin system**: one plugin can provide tools, commands, skills, MCP servers, channels and models, requests permissions by declaration, is disabled automatically on errors, and is installed and managed with `/plugin`. The existing plugin mechanism keeps working (Thanks @nurlanmnn #4143, #4179, @c020627 #4154, #4253, #4254, #4255, #4257).
+- **Browser**: each session uses its own tab; new actions such as file upload and clicking by coordinates; elements inside Shadow DOM and iframes are recognized (Thanks @6vision #4170, #4171, #4173, @Luckyou-d #4167, @c020627 #4087).
+- **Memory**: more accurate retrieval ranking, and `memory_search` can search by date range; a new Gemini embedding preset, automatic backoff and retry when the embedding API is rate limited, and the existing index is kept if a rebuild fails (Thanks @kowkowhuang #4077, #4327, @c020627 #4226, @pcbeingused33 #4082, #4288, #4315, @quant-1729 #4356, @ZedingZhang #4203, #4234, @eric7h #4078, #4102, #4120).
+- **Knowledge base**: large knowledge bases load on demand, concurrent writes no longer overwrite documents, and symlinks and hidden files are skipped when building the graph and index (Thanks @CrescentRuby #4037, #4076, @ZedingZhang #4207, #4209, @chuenchen309 #4101, @eric7h #4119, @xqnode #4354).
+- **Web search**: new SerpApi and TinyFish search and page reading; Keenable search can carry a search objective for more relevant results (Thanks @adarshdigievo #4069, @nurlanmnn #4239, @KeithZhai #4357, @wshuai190 #4394).
+- **Scheduled tasks**: choose the agent and model to run on, and every run starts from a clean context; the agent can schedule follow-ups on its own, and scheduled tasks show as cards in chat that can be paused or edited directly; undelivered scheduled messages on Feishu, Telegram, DingTalk, WeChat Customer Service and WeCom Bot are no longer counted as sent; scheduled tasks on DingTalk and QQ can send images and files; and editing a task on mobile no longer changes its recipient or time zone, and a firing no longer runs twice (Thanks @kowkowhuang #3001, @JennyMa11 #4190, @ZedingZhang #4211, #4224, #4338, #4341, #4343, #4345, #4390, @nanami7777777 #4340, @pcbeingused33 #4347, #4349, #4358, #4367, #4368, @Manoj7ar #4325, @quant-1729 #4303, @SanderYaz #4321, @c020627 #4088, #4148, #4152, #4157).
+
+## 🤖 Model Capabilities
+
+- **New models**: `gpt-6.3-astra`, OpenAI's top flagship model, and `MiniMax-M4`, both for chat and image understanding (Thanks @octo-patch #4213).
+- **OpenAI speech**: speech synthesis moves to `gpt-realtime-2.1-mini` and speech recognition defaults to `gpt-transcribe`, falling back automatically on relay services that don't support them (Thanks @EslamOsama00 #4092, @pcbeingused33 #4317).
+- **Cache stats**: OpenAI, Gemini, Zhipu and Qwen report cached tokens (Thanks @chuenchen309 #4103, #4104, @pcbeingused33 #4099, #4183, @FFXFF1 #4182).
+- **Stability**: model errors show a readable reason (such as an exhausted balance); custom providers can leave the API key empty and turn off sampling parameters for models that only accept fixed values; an empty streamed reply switches to the fallback model; fixed the address and authentication of image requests for Azure and custom providers; and fixed compatibility issues with GPT-5, Claude, Gemini, DeepSeek, Kimi and several speech services (Thanks @wl199501 #4302, @joelp22-maker #4283, @pcbeingused33 #4197, #4214, #4235, #4263, #4272, #4280, #4304, #4318, #4350, @mac146 #4212, @chuenchen309 #4080, #4100, @AaronZ345 #4084, @c020627 #4086, #4091, #4107, #4111, #4128, #4151, #4230, @xqnode #4331, #4352, #4379, @Manoj7ar #4326).
+
+## 🛡 Security Hardening
+
+- **Default permission**: new installs default to `workspace-write`; existing deployments are not affected.
+- **External content protection**: optional. Content returned by web pages, search and MCP is marked as data rather than instructions, and sending data out afterwards needs your confirmation.
+- **Command sandbox**: optional. Commands and their child processes cannot cross the write boundary, and credential files are invisible to commands in the sandbox (Thanks @jasonyuzhenyang #3923, @shaojunying #4218).
+- **Credential protection**: API keys in tool results are masked before they reach the model.
+- **Vulnerability fixes**: fixed several bypasses of command permission checks; SSRF protection covers DNS rebinding; MCP OAuth verifies the authorization server's identity; file search, the command line and context files can no longer read credentials or device data; remote teammates follow the current session's permission mode; fixed script injection through code block language labels; skill removal and install can no longer act on the whole skills directory; and Docker images no longer contain build credentials (Thanks @nurlanmnn #4074, #4175, @Sinfinal #4268, @xqnode #4330).
+
+Thanks to the following security researchers for reporting issues: @Doria77486, @unravel11, @goranai, @tanishqbaweja, @fizzbeom, @Android-Login-Analysis, @zohuyhieuzo03, @Totara-thib, @daridor9, @adityasunny06help-coder.
+
+## 🛠 Other
+
+- **Channels**: the Feishu channel no longer blocks console startup; WeChat, QQ and WeCom report send failures truthfully and no longer send twice; Slack and Discord keep every file in a message with several; fixed Slack escape characters and same-name file overwrites in WeChat Customer Service (Thanks @SanderYaz #4329, @zkjqd #4296, @c020627 #4090, #4127, #4129, #4130, #4131, #4164, #4165, @chuenchen309 #4081, @6vision #4105, @nurlanmnn #4220, #4262, @luxiaoyu070 #4355).
+- **Time zone**: set a time zone with `timezone`, and daily memory, dates in prompts, the time tool and scheduled tasks all follow it; without it, the server's local time is used as before (Thanks @CR7-2359 #4294, @Li-yulai1 #4291).
+- **Chat API**: a default response mode can be set, and callers are told when tools they pass are ignored (Thanks @592774447 #4160, @c020627 #4227, #4229).
+- **Backup and compatibility**: backups take a consistent snapshot of running databases, and files about to be overwritten are backed up before a restore; fixed memory limits, output encoding and skill installs on Windows (Thanks @ZedingZhang #4222, #4313, @Luckyou-d #4275, #4276, #4300).
+- **Stability**: timeouts use a monotonic clock, idle sessions are reclaimed automatically, hand edits to `mcp.json` take effect immediately, and fixes for MCP, the Web Console, skill installs and web page reading (Thanks @GRANDMocher #4307, @Android-Login-Analysis #4135, @fly0sheep-1734 #4236, @CleverDonaldDuck #4346, @Luckyou-d #4161, #4166, #4168, #4169, @ZedingZhang #4232, #4246, #4247, #4285, #4308, @nanami7777777 #4237, #4360, @c020627 #4108, #4109, #4110, #4112, #4113, #4114, #4115, #4116, #4132, #4158, #4172, #4250, #4251, #4256, #4258, @chuenchen309 #4089, #4097, @AaronZ345 #4083, @nurlanmnn #4073, @Lotuses-robot #4187).
+- **Tests and docs**: Windows test compatibility and better tool docs (Thanks @Luckyou-d #4273, #4274, #4277, #4299, #4301, #4319, #4322, #4332, #4333, #4334, #4348, #4351, @kevinWangSheng #4215, #4217, #4278, #4279, @Lulahei #4388).
+
+## 📦 How to Upgrade
+
+- **Source deployment**: run `cow update` for a one-click upgrade, update from the version menu in the Web Console sidebar, or pull the latest code and restart. See the [upgrade guide](https://docs.cowagent.ai/guide/upgrade).
+- **Desktop client**: check for updates and update with one click inside the client, or get the latest version from the [download page](https://cowagent.ai/download/).
+- **Mobile app**: on Android, check for updates inside the app; on iOS, update in TestFlight; on HarmonyOS, update in AppTest. You can also get the latest version from the [download page](https://cowagent.ai/download/#mobile).
+
+Before upgrading, note:
+
+- Version history relies on the new `dulwich` package, which `cow update` installs automatically. If you pull the code by hand, run `pip3 install -r requirements.txt`; without it the feature turns itself off.
+- Telegram bots newly connected from the console answer admins only by default. Change this under Integrations.
+- OpenAI's older speech models are being retired. If your config names models such as `tts-1` or `whisper-1`, switch to the new defaults or clear the setting.
+
+**Release date**: 2026.12.16 | [Full Changelog](https://github.com/zhayujie/CowAgent/compare/2.3.0...2.3.1)

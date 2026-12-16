@@ -8,6 +8,10 @@ import Markdown from './Markdown'
 import MentionText from './MentionText'
 import MessageSteps, { ReplyStatus, ThinkingStep } from './MessageSteps'
 import FileCard from './FileCard'
+import ScheduleCard from './ScheduleCard'
+import { scheduleLinksOf } from '../lib/scheduleLink'
+import TaskLinkCard from './TaskLinkCard'
+import { taskLinksOf } from '../lib/taskLink'
 import { useLightboxStore } from './Lightbox'
 import AgentAvatar from './AgentAvatar'
 import Tooltip from './Tooltip'
@@ -196,6 +200,8 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isLocalFile = (att: Attachment) => att.file_type === 'file' && !!att.abs_path
   const sentFiles = (message.attachments || []).filter((a) => isLocalFile(a) && !carded.has(a.abs_path!))
   const sentMedia = (message.attachments || []).filter((a) => !isLocalFile(a))
+  const schedules = scheduleLinksOf(message.steps, message.scheduleTaskId)
+  const tasks = taskLinksOf(message.steps)
 
   return (
     <div className="group flex gap-3 px-4 sm:px-6 py-2">
@@ -246,6 +252,14 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
 
           {/* Final answer */}
           {message.content && <Markdown content={message.content} />}
+          {message.errorDetail && (
+            <details className="mt-2 text-xs text-content-tertiary">
+              <summary className="cursor-pointer select-none hover:text-content-secondary">{t('chat_error_detail')}</summary>
+              <pre className="mt-1.5 p-2 rounded-md bg-surface-2 text-content-secondary whitespace-pre-wrap break-all font-mono">
+                {message.errorDetail}
+              </pre>
+            </details>
+          )}
 
           {/* Files the agent wrote this turn — click to open the preview panel. */}
           {message.artifacts && message.artifacts.length > 0 && (
@@ -267,6 +281,24 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
                   turnSeq={turnSeq}
                   openLocallyIfDenied
                 />
+              ))}
+            </div>
+          )}
+
+          {/* Scheduled tasks this turn created or changed, and the one that sent this message. */}
+          {schedules.length > 0 && (
+            <div className="flex flex-col items-start">
+              {schedules.map((s) => (
+                <ScheduleCard key={s.id} taskId={s.id} name={s.name} sent={s.sent} />
+              ))}
+            </div>
+          )}
+
+          {/* Background tasks this turn started. */}
+          {tasks.length > 0 && (
+            <div className="flex flex-col items-start">
+              {tasks.map((task) => (
+                <TaskLinkCard key={task.id} taskId={task.id} name={task.name} />
               ))}
             </div>
           )}

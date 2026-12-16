@@ -21,8 +21,11 @@ No extra dependencies, available by default.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `command` | string | Yes | Command to execute |
-| `timeout` | integer | No | Timeout in seconds |
+| `command` | string | Yes, unless `bash_id` is given | Command to execute |
+| `timeout` | integer | No | Timeout in seconds, default `120`, max `600` |
+| `run_in_background` | boolean | No | Start the command and return a `bash_id` right away instead of waiting; meant for long-lived processes such as servers or watchers |
+| `bash_id` | string | No | Read the output a background command has printed since the last read; pass instead of `command` |
+| `kill` | boolean | No | With `bash_id`, stop that background command |
 
 ## Use Cases
 

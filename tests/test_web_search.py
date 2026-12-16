@@ -88,7 +88,7 @@ class TestProviderOrder(unittest.TestCase):
         self.assertEqual(
             web_search_module.PROVIDER_ORDER,
             ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context",
-             "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi"),
+             "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "tinyfish"),
         )
 
     def test_web_console_provider_list_stays_in_sync(self):
@@ -174,7 +174,7 @@ class TestProviderOrder(unittest.TestCase):
 _ALL_SEARCH_ENV = (
     "BOCHA_API_KEY", "ZHIPUAI_API_KEY", "QIANFAN_API_KEY", "LINKAI_API_KEY",
     "DEEPSEEK_API_KEY",
-    "ANYSEARCH_API_KEY", "SERPLY_API_KEY", "SEARCHAPI_API_KEY", "KEENABLE_API_KEY", "SERPAPI_API_KEY",
+    "ANYSEARCH_API_KEY", "SERPLY_API_KEY", "SEARCHAPI_API_KEY", "KEENABLE_API_KEY", "SERPAPI_API_KEY", "TINYFISH_API_KEY",
 )
 
 

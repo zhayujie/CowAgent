@@ -55,32 +55,7 @@ function createUserMessageEl(content, timestamp, attachments) {
         }
     }
 
-    let attachHtml = '';
-    if (attachments && attachments.length > 0) {
-        const items = attachments.map(a => {
-            if (a.file_type === 'image') {
-                // History replay recovers attachments from prompt markers, which
-                // carry only the local file_path — route it through /api/file.
-                const src = (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
-                return `<img src="${src}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
-            }
-            const icon = a.file_type === 'video'
-                ? 'fa-film'
-                : (a.file_type === 'directory' ? 'fa-folder-tree'
-                : (a.is_dir ? 'fa-folder' : 'fa-file-alt'));
-            const suffix = a.file_type === 'directory' && a.file_count
-                ? ` (${a.file_count})`
-                : '';
-            // Workspace references stay openable in the preview panel.
-            const openable = a.file_type === 'workspace_ref'
-                ? ` data-ws-open="${escapeHtml(a.file_path)}" title="${escapeHtml(a.file_path)}"`
-                : '';
-            return `<div class="user-msg-file${openable ? ' is-openable' : ''}"${openable}>` +
-                `<i class="fas ${icon}"></i> ${escapeHtml(a.file_name)}${suffix}</div>`;
-        }).join('');
-        attachHtml = `<div class="user-msg-attachments">${items}</div>`;
-    }
-
+    const attachHtml = userAttachmentsHtml(attachments);
     const textHtml = content ? renderMarkdown(content) : '';
     el.innerHTML = `
         <div class="max-w-[75%] sm:max-w-[60%]">
@@ -102,6 +77,32 @@ function createUserMessageEl(content, timestamp, attachments) {
     el.dataset.rawContent = content || '';
     highlightMentions(el.querySelector('.msg-content'));
     return el;
+}
+
+function userAttachmentsHtml(attachments) {
+    if (!attachments || !attachments.length) return '';
+    const items = attachments.map(a => {
+        if (a.file_type === 'image') {
+            // History replay recovers attachments from prompt markers, which
+            // carry only the local file_path — route it through /api/file.
+            const src = (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
+            return `<img src="${src}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
+        }
+        const icon = a.file_type === 'video'
+            ? 'fa-film'
+            : (a.file_type === 'directory' ? 'fa-folder-tree'
+            : (a.is_dir ? 'fa-folder' : 'fa-file-alt'));
+        const suffix = a.file_type === 'directory' && a.file_count
+            ? ` (${a.file_count})`
+            : '';
+        // Workspace references stay openable in the preview panel.
+        const openable = a.file_type === 'workspace_ref'
+            ? ` data-ws-open="${escapeHtml(a.file_path)}" title="${escapeHtml(a.file_path)}"`
+            : '';
+        return `<div class="user-msg-file${openable ? ' is-openable' : ''}"${openable}>` +
+            `<i class="fas ${icon}"></i> ${escapeHtml(a.file_name)}${suffix}</div>`;
+    }).join('');
+    return `<div class="user-msg-attachments">${items}</div>`;
 }
 
 // Folded step bodies of replayed history are built on first expand. A page of
@@ -317,10 +318,14 @@ function renderStepsHtml(steps, keepContent, carded) {
                 ? t('handoff_to').replace('{name}', handoff.agent_name || handoff.agent_id || '')
                 : (step.name || '');
             // Same rule as the live stream: a tool that wrote its outcome for
-            // a person shows that, not the form the model was handed.
+            // a person shows that, not the form the model was handed. A
+            // scheduler or started-task link becomes a card instead.
+            const asCard = (step.name === 'scheduler' && scheduleCardLink(step.display))
+                || (step.name === 'task' && !step.is_error && taskCardHtml(step.display));
+            const display = asCard ? null : step.display;
             const body = lazyStepBodyAttr(() => {
-                const outputHtml = step.display
-                    ? `<div class="tool-display-output has-content">${renderMarkdown(String(step.display))}</div>`
+                const outputHtml = display
+                    ? `<div class="tool-display-output has-content">${renderMarkdown(String(display))}</div>`
                     : (step.result
                         ? `<pre class="tool-detail-content${isErr ? ' tool-error-text' : ''}">${escapeHtml(String(step.result))}</pre>`
                         : '');
@@ -391,12 +396,28 @@ function isCancelMarker(text) {
     return /^\s*_\(Cancelled(?: by user)?\)_\s*$/.test(text || '');
 }
 
-// Status line closing a reply's steps: stopped by the user, cut off before
-// its answer, or still running elsewhere.
+// Status line for stopped, interrupted, running or output-limited replies.
 function replyStatusHtml(kind) {
-    const icon = { cancelled: 'fa-circle-stop', interrupted: 'fa-circle-exclamation', running: 'fa-hourglass-half' }[kind];
-    const label = t({ cancelled: 'reply_cancelled', interrupted: 'reply_interrupted', running: 'reply_running' }[kind]);
-    return `<div class="agent-step agent-status-step"><i class="fas ${icon}"></i><span>${escapeHtml(label)}</span></div>`;
+    const icon = { cancelled: 'fa-circle-stop', interrupted: 'fa-circle-exclamation', running: 'fa-hourglass-half', truncated: 'fa-circle-exclamation' }[kind];
+    const label = t(`reply_${kind}`);
+    return `<div class="agent-step agent-status-step" data-reply-status="${escapeHtml(kind)}"><i class="fas ${icon}"></i><span>${escapeHtml(label)}</span></div>`;
+}
+
+function showOutputTruncation(el) {
+    if (!el.querySelector('[data-reply-status="truncated"]')) {
+        el.querySelector('.answer-content').insertAdjacentHTML('afterend', replyStatusHtml('truncated'));
+    }
+}
+
+// The provider's own reply for a failed model call, folded under the readable message.
+function showErrorDetail(el, detail) {
+    const answer = el.querySelector('.answer-content');
+    if (!detail || !answer || el.querySelector('.error-detail')) return;
+    answer.insertAdjacentHTML('afterend', `
+        <details class="error-detail mt-2 text-xs text-slate-400">
+            <summary class="cursor-pointer select-none hover:text-slate-600 dark:hover:text-slate-300">${escapeHtml(t('chat_error_detail'))}</summary>
+            <pre class="mt-1.5 p-2 rounded-md bg-slate-100 dark:bg-white/5 text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-all font-mono">${escapeHtml(detail)}</pre>
+        </details>`);
 }
 
 // Cosmetic translator for cancel markers persisted in history.
@@ -621,7 +642,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
                 ${taskLinkHtml}
                 ${stepsHtml ? `<div class="agent-steps">${stepsHtml}</div>` : ''}
                 <div class="answer-content">${renderMarkdown(displayContent)}</div>
-                <div class="media-content">${artifactsHtml}${stepTaskCardsHtml(msg && msg.steps)}</div>
+                <div class="media-content">${artifactsHtml}${stepTaskCardsHtml(msg && msg.steps)}${stepScheduleCardsHtml(msg && msg.steps)}${scheduleCardHtml(msg && msg.schedule_task_id, '', true)}</div>
                 <div class="bot-audio-slot"></div>
             </div>
             <div class="bot-message-meta flex items-center gap-2 mt-1.5 flex-wrap">
@@ -640,6 +661,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
         </div>
     `;
     el.querySelector('.answer-content').dataset.rawMd = displayContent;
+    if (msg?.extras?.output_truncated) showOutputTruncation(el);
     // Existing TTS attachment (history replay): mount the player up-front.
     const existingAudio = msg && msg.extras && msg.extras.audio && msg.extras.audio.url;
     if (existingAudio) {
@@ -647,6 +669,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     }
     renderBotSpeakerButton(el, displayContent);
     applyHighlighting(el);
+    hydrateScheduleCards(el);
     return el;
 }
 
@@ -852,8 +875,8 @@ function addUserMessage(content, timestamp, attachments) {
     scrollChatToBottom(true);
 }
 
-function addBotMessage(content, timestamp, requestId) {
-    const el = createBotMessageEl(content, timestamp, requestId);
+function addBotMessage(content, timestamp, requestId, msg) {
+    const el = createBotMessageEl(content, timestamp, requestId, msg);
     messagesDiv.appendChild(el);
     refreshChatScrollControls();
     _updateScrollToBottomBtn();

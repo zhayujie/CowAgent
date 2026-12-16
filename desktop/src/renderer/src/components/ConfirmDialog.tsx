@@ -28,14 +28,12 @@ const ConfirmDialog: React.FC = () => {
 
   if (!pending) return null
 
-  const message = Object.entries(pending.vars || {}).reduce(
-    (text, [key, value]) => text.split(`{${key}}`).join(value),
-    t(pending.msgKey),
-  )
+  const fill = (key: string) =>
+    Object.entries(pending.vars || {}).reduce((text, [name, value]) => text.split(`{${name}}`).join(value), t(key))
 
   return (
-    <Modal open elevated title={t(pending.titleKey)} onClose={() => answer(false)}>
-      <p className="text-sm text-content-secondary leading-relaxed">{message}</p>
+    <Modal open elevated title={fill(pending.titleKey)} onClose={() => answer(false)}>
+      <p className="text-sm text-content-secondary leading-relaxed">{fill(pending.msgKey)}</p>
       <div className="flex items-center justify-end gap-2 pt-1">
         <Btn onClick={() => answer(false)}>{t('config_cancel')}</Btn>
         <Btn variant={pending.tone ?? 'danger'} onClick={() => answer(true)} autoFocus>

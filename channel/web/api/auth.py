@@ -45,7 +45,7 @@ class McpOAuthCallbackHandler:
 
     def GET(self):
         web.header('Content-Type', 'text/html; charset=utf-8')
-        params = web.input(code="", state="", error="", error_description="")
+        params = web.input(code="", state="", iss=None, error="", error_description="")
 
         def _page(title: str, message: str) -> str:
             # This page is reachable without a session by design (the OAuth
@@ -85,7 +85,7 @@ class McpOAuthCallbackHandler:
             return _page("会话已过期", "授权请求不存在或已过期，请重新触发授权。")
 
         try:
-            ok = handler.finish_authorization(params.code)
+            ok = handler.finish_authorization(params.code, iss=params.iss)
         except Exception as e:
             logger.warning(f"[MCP-OAuth] token exchange crashed: {e}")
             ok = False

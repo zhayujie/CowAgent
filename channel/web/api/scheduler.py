@@ -23,9 +23,9 @@ from config import conf
 # permission check, so neither route may produce them.
 _ALLOWED_ACTION_TYPES = ("send_message", "agent_task")
 
-# Recorded when an Agent creates the task and bound what its runs may do, so an
-# edit must not rewrite them.
-_PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode")
+# Origin, permissions and channel-specific delivery IDs are server-managed.
+_PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode", "dingtalk_sender_staff_id",
+                            "by_admin")
 
 
 def _resolve_instance_agent_id(instance_id: str) -> str:
@@ -54,6 +54,18 @@ def _console_task_agent_id(requested) -> str:
     return registry.default_agent_id
 
 
+def _set_task_model(action: dict, model, provider) -> None:
+    """Keep the model an agent task runs on in its action; an empty model (or a
+    plain message) runs on the Agent's own and stores none."""
+    model = str(model or "").strip()[:100]
+    if action.get("type") != "agent_task" or not model:
+        action.pop("model", None)
+        action.pop("provider", None)
+        return
+    action["model"] = model
+    action["provider"] = str(provider or "").strip()[:100]
+
+
 def _global_task_store():
     """The one global task store the console reads and writes.
 
@@ -69,16 +81,22 @@ class SchedulerHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
-            params = web.input(agent_id='')
+            params = web.input(agent_id='', task_id='')
             requested = _request_agent_id(params)
+            task_id = (getattr(params, 'task_id', '') or '').strip()
 
             store = _global_task_store()
             if store is None:
                 return json.dumps({"status": "success", "tasks": []}, ensure_ascii=False)
 
-            # An explicit agent_id scopes the list to that Agent; without it the
-            # console shows the whole team's schedule.
-            tasks = store.list_tasks(agent_id=requested or None)
+            if task_id:
+                # One task, for a chat card; an empty list says it is gone.
+                task = store.get_task(task_id)
+                tasks = [task] if task else []
+            else:
+                # An explicit agent_id scopes the list to that Agent; without it
+                # the console shows the whole team's schedule.
+                tasks = store.list_tasks(agent_id=requested or None)
             # Stamp each task with its *effective* owner so the card/owner-chip
             # always matches what actually runs. For an IM task that is the
             # delivery instance's current binding (a channel re-bind moves the
@@ -140,8 +158,9 @@ class SchedulerRunsHandler:
                 offset = 0
             # ``since`` (epoch seconds) powers the client's cross-session
             # scheduler poll: return only executions started after the last one
-            # it saw, so a background window/tab can surface a notification for a
-            # task that fired in a session the user isn't currently viewing.
+            # it saw, or ended since (see list_runs), so a background window/tab
+            # can surface a notification for a task that fired in a session the
+            # user isn't currently viewing.
             since_raw = (getattr(params, 'since', '') or '').strip()
             try:
                 since = int(since_raw) if since_raw else None
@@ -256,15 +275,13 @@ class SchedulerUpcomingHandler:
 
 def _mark_board_tasks(runs):
     """Set ``background_task_exists`` on each run: its background task is still
-    on the board and the board is on, so the client can open it there."""
+    on the board, so the client can open it there."""
     ids = {r.get("background_task_id") for r in runs if r.get("background_task_id")}
     alive = set()
     if ids:
         try:
-            from agent.task.settings import is_enabled
-            if is_enabled():
-                from agent.task import store as st
-                alive = st.get_task_store().existing_ids(ids)
+            from agent.task import store as st
+            alive = st.get_task_store().existing_ids(ids)
         except Exception as e:
             logger.debug(f"[WebChannel] Board lookup for runs failed: {e}")
     for run in runs:
@@ -306,10 +323,8 @@ class SchedulerCalendarHandler:
 
             board = []
             try:
-                from agent.task.settings import is_enabled
-                if is_enabled():
-                    from agent.task import store as st
-                    board = st.get_task_store().list_schedule_runs(start, end)
+                from agent.task import store as st
+                board = st.get_task_store().list_schedule_runs(start, end)
             except Exception as e:
                 logger.debug(f"[WebChannel] Calendar without board tasks: {e}")
 
@@ -541,6 +556,7 @@ class SchedulerUpdateHandler:
                     action.pop("silent", None)
                 elif action_type == "agent_task":
                     action.pop("content", None)
+                _set_task_model(action, action.get("model"), action.get("provider"))
 
                 from agent.tools.scheduler.integration import is_console_only
 
@@ -609,6 +625,9 @@ class SchedulerUpdateHandler:
                     action["is_group"] = bool(
                         source.get("is_group", action.get("is_group", False))
                     )
+                    if repointed or action["is_group"]:
+                        # A staff ID saved by a chat-created task belongs to its original DM.
+                        action.pop("dingtalk_sender_staff_id", None)
                     action["notify_session_id"] = (
                         source.get("session_id")
                         or source.get("notify_session_id")
@@ -881,8 +900,11 @@ class SchedulerCreateHandler:
                 action["content"] = content
             else:
                 action["task_description"] = content
+                # Set up in the console, which only its owner reaches.
+                action["by_admin"] = True
                 if action_in.get("silent"):
                     action["silent"] = True
+                _set_task_model(action, action_in.get("model"), action_in.get("provider"))
 
             task_data = {
                 "id": str(uuid.uuid4())[:8],

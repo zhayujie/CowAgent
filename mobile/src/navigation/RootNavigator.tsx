@@ -5,14 +5,24 @@ import {newSessionId} from '../api/cowApi';
 import {Logo} from '../components/Logo';
 import {Sidebar} from '../components/Sidebar';
 import {useLangStore} from '../i18n';
-import {AccessScreen} from '../screens/AccessScreen';
 import {AgentCreateScreen} from '../screens/AgentCreateScreen';
 import {AgentDetailScreen} from '../screens/AgentDetailScreen';
+import {AgentEngineScreen} from '../screens/AgentEngineScreen';
 import {AgentFileScreen} from '../screens/AgentFileScreen';
 import {AgentSkillsScreen} from '../screens/AgentSkillsScreen';
 import {AgentsScreen} from '../screens/AgentsScreen';
+import {ApprovalScreen} from '../screens/ApprovalScreen';
 import {ArtifactsScreen} from '../screens/ArtifactsScreen';
+import {AssetsConflictScreen} from '../screens/AssetsConflictScreen';
+import {AssetsFileScreen} from '../screens/AssetsFileScreen';
+import {AssetsHistoryScreen} from '../screens/AssetsHistoryScreen';
+import {AssetsVersionScreen} from '../screens/AssetsVersionScreen';
+import {BoardHistoryScreen} from '../screens/BoardHistoryScreen';
+import {BoardTaskCreateScreen} from '../screens/BoardTaskCreateScreen';
+import {BoardTaskInfoScreen} from '../screens/BoardTaskInfoScreen';
+import {BoardTaskScreen} from '../screens/BoardTaskScreen';
 import {CapabilityScreen} from '../screens/CapabilityScreen';
+import {ChannelAccessScreen} from '../screens/ChannelAccessScreen';
 import {ChannelScreen} from '../screens/ChannelScreen';
 import {ChannelsScreen} from '../screens/ChannelsScreen';
 import {ChatScreen} from '../screens/ChatScreen';
@@ -20,7 +30,10 @@ import {DevicesScreen} from '../screens/DevicesScreen';
 import {ExternalApiScreen} from '../screens/ExternalApiScreen';
 import {FilePreviewScreen} from '../screens/FilePreviewScreen';
 import {GuestShareEditScreen} from '../screens/GuestShareEditScreen';
+import {GuestShareEmbedScreen} from '../screens/GuestShareEmbedScreen';
+import {GuestShareLogScreen, GuestShareLogsScreen} from '../screens/GuestShareLogsScreen';
 import {GuestSharesScreen} from '../screens/GuestSharesScreen';
+import {InboxScreen} from '../screens/InboxScreen';
 import {KnowledgeDocScreen} from '../screens/KnowledgeDocScreen';
 import {KnowledgeScreen} from '../screens/KnowledgeScreen';
 import {LoginScreen} from '../screens/LoginScreen';
@@ -36,6 +49,7 @@ import {RuntimeScreen} from '../screens/RuntimeScreen';
 import {SessionsScreen} from '../screens/SessionsScreen';
 import {SettingsScreen} from '../screens/SettingsScreen';
 import {SkillCreateScreen} from '../screens/SkillCreateScreen';
+import {SkillMarketScreen} from '../screens/SkillMarketScreen';
 import {SkillDetailScreen} from '../screens/SkillDetailScreen';
 import {SkillFileScreen} from '../screens/SkillFileScreen';
 import {SkillsScreen} from '../screens/SkillsScreen';
@@ -92,7 +106,7 @@ export function RootNavigator() {
   const langHydrated = useLangStore(s => s.hydrated);
   const authed = useServerStore(s => s.authed);
   const activeId = useServerStore(s => s.activeId);
-  // A fresh chat for every sign-in or server switch, short of reopening the one iOS just closed;
+  // A fresh chat for every sign-in or server switch, short of reopening the one the app was closed on;
   // the last one's session lives on the server left.
   const initialChat = useMemo(() => {
     const resumed = authed ? chatToResume(activeId) : null;
@@ -155,6 +169,7 @@ export function RootNavigator() {
                 <Stack.Screen name="SkillDetail" component={SkillDetailScreen} />
                 <Stack.Screen name="SkillFile" component={SkillFileScreen} />
                 <Stack.Screen name="SkillCreate" component={SkillCreateScreen} />
+                <Stack.Screen name="SkillMarket" component={SkillMarketScreen} />
                 <Stack.Screen name="Memory" component={MemoryScreen} />
                 <Stack.Screen name="MemoryDoc" component={MemoryDocScreen} />
                 <Stack.Screen name="WorkspaceFile" component={WorkspaceFileScreen} />
@@ -167,13 +182,21 @@ export function RootNavigator() {
                 <Stack.Screen name="TaskEdit" component={TaskEditScreen} />
                 <Stack.Screen name="TaskRuns" component={TaskRunsScreen} />
                 <Stack.Screen name="TaskRun" component={TaskRunScreen} />
-                <Stack.Screen name="Channels" component={ChannelsScreen} />
+                <Stack.Screen name="BoardTask" component={BoardTaskScreen} />
+                <Stack.Screen name="BoardTaskInfo" component={BoardTaskInfoScreen} />
+                <Stack.Screen name="BoardTaskCreate" component={BoardTaskCreateScreen} />
+                <Stack.Screen name="BoardHistory" component={BoardHistoryScreen} />
+                <Stack.Screen name="Inbox" component={InboxScreen} />
+                <Stack.Screen name="Approval" component={ApprovalScreen} />
+                <Stack.Screen name="Integrations" component={ChannelsScreen} />
                 <Stack.Screen name="Channel" component={ChannelScreen} />
+                <Stack.Screen name="ChannelAccess" component={ChannelAccessScreen} />
                 <Stack.Screen name="Settings" component={SettingsScreen} />
                 <Stack.Screen name="Agents" component={AgentsScreen} />
                 <Stack.Screen name="AgentCreate" component={AgentCreateScreen} />
                 <Stack.Screen name="AgentDetail" component={AgentDetailScreen} />
                 <Stack.Screen name="AgentSkills" component={AgentSkillsScreen} />
+                <Stack.Screen name="AgentEngine" component={AgentEngineScreen} />
                 <Stack.Screen name="AgentFile" component={AgentFileScreen} />
                 <Stack.Screen name="Models" component={ModelsScreen} />
                 <Stack.Screen name="Capability" component={CapabilityScreen} />
@@ -181,10 +204,16 @@ export function RootNavigator() {
                 <Stack.Screen name="Runtime" component={RuntimeScreen} />
                 <Stack.Screen name="Permissions" component={PermissionsScreen} />
                 <Stack.Screen name="ExternalApi" component={ExternalApiScreen} />
-                <Stack.Screen name="Access" component={AccessScreen} />
                 <Stack.Screen name="Devices" component={DevicesScreen} />
+                <Stack.Screen name="AssetsHistory" component={AssetsHistoryScreen} />
+                <Stack.Screen name="AssetsVersion" component={AssetsVersionScreen} />
+                <Stack.Screen name="AssetsFile" component={AssetsFileScreen} />
+                <Stack.Screen name="AssetsConflict" component={AssetsConflictScreen} />
                 <Stack.Screen name="GuestShares" component={GuestSharesScreen} />
                 <Stack.Screen name="GuestShareEdit" component={GuestShareEditScreen} />
+                <Stack.Screen name="GuestShareEmbed" component={GuestShareEmbedScreen} />
+                <Stack.Screen name="GuestShareLogs" component={GuestShareLogsScreen} />
+                <Stack.Screen name="GuestShareLog" component={GuestShareLogScreen} />
                 <Stack.Screen name="McpDetail" component={McpDetailScreen} />
                 <Stack.Screen name="McpEdit" component={McpEditScreen} />
                 <Stack.Screen name="Logs" component={LogsScreen} />

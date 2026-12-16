@@ -156,3 +156,68 @@ def test_a_group_readable_file_is_narrowed_on_its_next_use(tool):
     tool.execute({"action": "list"})
 
     assert stat.S_IMODE(os.stat(tool.env_path).st_mode) == 0o600
+
+
+# ---------------------------------------------------------------------------
+# The startup sync, the file's other writer. Agents start up concurrently and
+# every bash call reads the file, so a sync that truncated before writing let
+# a reader see it empty -- and a sync that read it then wrote back only the
+# config's keys, dropping every key set with env_config.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def home_env():
+    path = os.path.expanduser("~/.cow/.env")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    yield path
+    if os.path.exists(path):
+        os.remove(path)
+
+
+def _sync():
+    from bridge.agent_initializer import AgentInitializer
+
+    AgentInitializer.__new__(AgentInitializer)._migrate_config_to_env("")
+
+
+def test_startup_sync_keeps_keys_it_does_not_manage(home_env, monkeypatch):
+    from config import conf
+
+    with open(home_env, "w", encoding="utf-8") as handle:
+        handle.write("SUPPORT_TOKEN=keep-me\nOPENAI_API_KEY=sk-old\n")
+    monkeypatch.setitem(conf(), "open_ai_api_key", "sk-new")
+
+    _sync()
+
+    with open(home_env, encoding="utf-8") as handle:
+        text = handle.read()
+    assert "SUPPORT_TOKEN=keep-me\n" in text
+    assert "OPENAI_API_KEY=sk-new\n" in text
+    assert sorted(e.name for e in os.scandir(os.path.dirname(home_env)) if e.name.startswith(".env")) == [".env"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_startup_sync_leaves_the_file_readable_by_its_owner_only(home_env, monkeypatch):
+    from config import conf
+
+    with open(home_env, "w", encoding="utf-8") as handle:
+        handle.write("OPENAI_API_KEY=sk-old\n")
+    os.chmod(home_env, 0o644)
+    monkeypatch.setitem(conf(), "open_ai_api_key", "sk-new")
+
+    _sync()
+
+    assert stat.S_IMODE(os.stat(home_env).st_mode) == 0o600
+
+
+def test_startup_sync_and_env_config_take_the_same_lock(monkeypatch):
+    from agent.tools.env_config.env_config import ENV_FILE_LOCK
+    from bridge.agent_initializer import AgentInitializer
+
+    seen = []
+    monkeypatch.setattr(AgentInitializer, "_sync_config_keys_to_env", lambda self: seen.append(ENV_FILE_LOCK.locked()))
+
+    _sync()
+
+    assert seen == [True]
+    assert not ENV_FILE_LOCK.locked()

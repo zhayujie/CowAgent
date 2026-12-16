@@ -27,25 +27,78 @@ function renderApprovalBlock(appr, opts) {
     const summary = appr.summary
         ? `<div class="approval-block-details msg-content${opts.compact ? ' is-compact' : ''}">${renderMarkdown(appr.summary)}</div>`
         : '';
+    const toggle = appr.summary
+        ? `<button type="button" class="approval-block-more hidden" title="${escapeHtml(t('approval_more'))}" aria-label="${escapeHtml(t('approval_more'))}"><i class="fas fa-chevron-down"></i></button>`
+        : '';
+    // Options the Agent offers stand in for the plain approve; reject stays.
+    const options = Array.isArray(appr.options) ? appr.options : [];
+    const approveButtons = options.length
+        ? options.map((label, i) => `<button class="board-btn ${i === 0 ? 'board-btn-primary' : 'board-btn-ghost'}" data-act="approve" data-choice="${i}">${i === 0 ? '<i class="fas fa-check"></i>' : ''}${escapeHtml(label)}</button>`).join('')
+        : `<button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>`;
+    // A sync conflict is decided from its diff, which the card has no room for.
+    const viewDiff = appr.kind === 'asset_conflict' && typeof openAssetsConflict === 'function'
+        ? `<button class="board-btn board-btn-ghost" data-view="diff"><i class="fas fa-code-compare"></i>${escapeHtml(t('assets_conflict_view'))}</button>`
+        : '';
+    const hint = appr.note_hint || t('approval_note_placeholder');
     el.innerHTML = `
         <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
         ${summary}
-        <div class="approval-actions">
-            <button class="board-btn board-btn-primary" data-act="approve"><i class="fas fa-check"></i>${escapeHtml(t('approval_approve'))}</button>
-            <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
+        <textarea class="approval-note" rows="1" placeholder="${escapeHtml(hint)}"></textarea>
+        <div class="approval-block-foot">
+            <div class="approval-actions">
+                ${viewDiff}${approveButtons}
+                <button class="board-btn board-btn-ghost" data-act="reject">${escapeHtml(t('approval_reject'))}</button>
+            </div>
+            ${toggle}
         </div>`;
+    const noteBox = el.querySelector('.approval-note');
+    noteBox.addEventListener('click', (e) => e.stopPropagation());
+    noteBox.addEventListener('input', () => {
+        noteBox.style.height = 'auto';
+        noteBox.style.height = `${Math.min(noteBox.scrollHeight, 160)}px`;
+    });
     el.querySelectorAll('[data-act]').forEach(btn => btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (btn.dataset.act === 'reject') openApprovalDecide(appr, el);
-        else quickApprove(appr, el);
+        const note = noteBox.value.trim();
+        if (btn.dataset.act === 'approve') decideInline(appr, el, 'approve', note, btn.dataset.choice);
+        else if (note) decideInline(appr, el, 'reject', note);
+        else openApprovalDecide(appr, el);
     }));
+    const view = el.querySelector('[data-view="diff"]');
+    if (view) view.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeApprovalInbox();
+        openAssetsConflict(appr);
+    });
+    const details = el.querySelector('.approval-block-details');
+    const more = el.querySelector('.approval-block-more');
+    if (details && more) {
+        more.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const open = details.classList.toggle('is-open');
+            more.classList.toggle('is-open', open);
+            const tip = t(open ? 'approval_less' : 'approval_more');
+            more.title = tip;
+            more.setAttribute('aria-label', tip);
+        });
+        // Measurable only once the block is on the page and showing (the
+        // inbox may build it while closed), so check whenever its size settles.
+        const fit = () => {
+            if (details.classList.contains('is-open')) return;
+            more.classList.toggle('hidden', details.scrollHeight <= details.clientHeight + 4);
+        };
+        if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(details);
+        else requestAnimationFrame(fit);
+    }
     return el;
 }
 
-function settleApprovalBlocks(approvalId, status) {
+function settleApprovalBlocks(approvalId, status, choice) {
     document.querySelectorAll(`.approval-block[data-approval-id="${approvalId}"]`).forEach(el => {
         if (el.dataset.pending !== '1') return;
         el.dataset.pending = '0';
+        const noteBox = el.querySelector('.approval-note');
+        if (noteBox) noteBox.remove();
         const actions = el.querySelector('.approval-actions');
         if (!actions) return;
         const map = {
@@ -55,7 +108,8 @@ function settleApprovalBlocks(approvalId, status) {
             handled:  ['is-expired', 'fa-circle-check', 'approval_state_handled'],
         };
         const [cls, icon, key] = map[status] || map.handled;
-        actions.innerHTML = `<span class="approval-state ${cls}"><i class="fas ${icon}"></i>${escapeHtml(t(key))}</span>`;
+        const picked = choice ? ` · ${choice}` : '';
+        actions.innerHTML = `<span class="approval-state ${cls}"><i class="fas ${icon}"></i>${escapeHtml(t(key) + picked)}</span>`;
     });
 }
 
@@ -79,7 +133,7 @@ function postApprovalDecision(appr, payload) {
         body: JSON.stringify(payload),
     }).then(r => r.json()).then(data => {
         if (!data || data.status !== 'success') throw new Error((data && data.message) || t('board_action_failed'));
-        settleApprovalBlocks(appr.id, data.approval && data.approval.status);
+        settleApprovalBlocks(appr.id, data.approval && data.approval.status, data.approval && data.approval.choice);
         refreshApprovals();
         if (typeof currentView !== 'undefined' && currentView === 'tasks' && tasksActiveTab === 'board') loadTaskBoard();
         if (typeof boardDetailShowing === 'function' && boardDetailShowing(appr.task_id)) refreshBoardDetail(appr.task_id);
@@ -88,9 +142,16 @@ function postApprovalDecision(appr, payload) {
 }
 
 function quickApprove(appr, el) {
+    decideInline(appr, el, 'approve', '');
+}
+
+// Approve, or reject with a note already written in the card.
+function decideInline(appr, el, decision, note, choice) {
     const buttons = el ? el.querySelectorAll('.approval-actions button') : [];
     buttons.forEach(b => { b.disabled = true; });
-    postApprovalDecision(appr, { decision: 'approve' })
+    const payload = note ? { decision, note } : { decision };
+    if (choice !== undefined && choice !== '') payload.choice = Number(choice);
+    postApprovalDecision(appr, payload)
         .catch(err => {
             buttons.forEach(b => { b.disabled = false; });
             setApprovalBlockError(el, err.message);
@@ -151,15 +212,8 @@ function renderApprovalInbox(list) {
     approvalPending.forEach(appr => {
         const item = document.createElement('div');
         item.className = 'inbox-item';
+        if (appr.task_id) item.appendChild(inboxTaskHead(appr));
         item.appendChild(renderApprovalBlock(appr, { compact: true }));
-        if (appr.task_id) {
-            const originEl = document.createElement('div');
-            originEl.className = 'inbox-item-origin';
-            const origin = `${t('inbox_from_task')} #${appr.task_id}${appr.task_title ? ' · ' + appr.task_title : ''}`;
-            originEl.innerHTML = `<i class="fas fa-arrow-up-right-from-square text-[9px] mr-1"></i>${escapeHtml(origin)} · ${escapeHtml(boardRelTime(appr.created_at))}`;
-            originEl.addEventListener('click', () => openApprovalSession(appr));
-            item.appendChild(originEl);
-        }
         listEl.appendChild(item);
     });
     if (inboxResults.length) {
@@ -173,6 +227,20 @@ function renderApprovalInbox(list) {
         listEl.appendChild(head);
         inboxResults.forEach(res => listEl.appendChild(inboxResultEl(res)));
     }
+}
+
+// The task an approval belongs to, heading its card; opens the task.
+function inboxTaskHead(appr) {
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'inbox-task-head';
+    head.innerHTML = `
+        <i class="fas fa-list-check inbox-task-icon"></i>
+        <span class="inbox-task-title">#${appr.task_id} ${escapeHtml(appr.task_title || t('inbox_from_task'))}</span>
+        <span class="inbox-task-time">${escapeHtml(boardRelTime(appr.created_at))}</span>
+        <span class="inbox-task-open">${escapeHtml(t('inbox_open_task'))}<i class="fas fa-chevron-right"></i></span>`;
+    head.addEventListener('click', () => openApprovalSession(appr));
+    return head;
 }
 
 function inboxSectionHead(key) {

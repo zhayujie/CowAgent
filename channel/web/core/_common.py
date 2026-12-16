@@ -34,6 +34,7 @@ import web
 from bridge.context import ContextType
 from channel.chat_message import ChatMessage
 from common.channel_registry import get_channel_manager
+from common.deployment import is_app_bundled
 from common.log import logger
 from common.utils import constant_time_equals
 from config import conf, get_data_root, get_device_dir, read_config_template
@@ -102,7 +103,7 @@ class SSEStreamState:
     events: deque = field(default_factory=deque)
     next_seq: int = 1
     total_bytes: int = 0
-    last_active: float = field(default_factory=time.time)
+    last_active: float = field(default_factory=time.monotonic)
     main_done: bool = False
     main_done_at: Optional[float] = None
     stream_complete: bool = False
@@ -126,7 +127,11 @@ def _read_config_file_for_write() -> dict:
     if os.path.exists(config_path):
         with open(config_path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
-    return read_config_template()
+    seed = read_config_template()
+    if seed and not is_app_bundled():
+        # Same as load_config: a deployment that ran without config.json keeps full-access.
+        seed["agent_permission_mode"] = "full-access"
+    return seed
 
 
 @contextlib.contextmanager
@@ -440,7 +445,9 @@ def _verify_device_token(token: str) -> bool:
 
     if not token or not token.startswith(devices.TOKEN_PREFIX):
         return False
-    return devices.verify(token, ip=_client_ip()) is not None
+    device = devices.verify(token, ip=_client_ip())
+    # A sync token only syncs; it never signs in to the console.
+    return device is not None and not device.get("scope")
 
 
 def _qr_data_uri(data: str) -> str:
@@ -552,6 +559,40 @@ def _get_workspace_root(session_id: str = None, agent_id: str = None) -> str:
     from agent.registry import get_agent_registry
 
     return get_agent_registry().get(agent_id).workspace
+
+
+def _attachment_refs(attachments, root: str) -> List[str]:
+    """One ``[Kind: path]`` line per attachment (paths from /upload, or
+    ``workspace_ref`` paths relative to ``root``) for the agent to open."""
+    from common import i18n
+
+    refs = []
+    for att in attachments or []:
+        if not isinstance(att, dict):
+            continue
+        ftype = att.get("file_type", "file")
+        fpath = att.get("file_path", "")
+        if not fpath:
+            continue
+        if ftype == "workspace_ref":
+            # Already lives in the workspace (dragged from the file panel or
+            # picked with @); reference it in place so the agent opens the
+            # original instead of an uploaded copy. Naming the kind tells the
+            # agent whether to `read` it or `ls` into it.
+            label = (
+                i18n.t('工作空间目录', 'Workspace directory') if os.path.isdir(os.path.join(root, fpath))
+                else i18n.t('工作空间文件', 'Workspace file')
+            )
+        elif ftype == "image":
+            label = i18n.t('图片', 'Image')
+        elif ftype == "video":
+            label = i18n.t('视频', 'Video')
+        elif ftype == "directory":
+            label = i18n.t('目录', 'Directory')
+        else:
+            label = i18n.t('文件', 'File')
+        refs.append(f"[{label}: {fpath}]")
+    return refs
 
 
 _SECRETS = {}

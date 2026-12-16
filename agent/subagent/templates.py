@@ -170,12 +170,16 @@ def parse_template(content: str, fallback_name: str, source: str) -> Optional[Su
 
 
 def load_templates(workspace_dir: Optional[str] = None) -> Dict[str, SubagentTemplate]:
-    """Built-in types plus any the user defined, keyed by name.
+    """Built-in types, those plugins provide, and any the user defined, keyed by name.
 
-    A user file reusing a built-in name replaces it, which is how a built-in
-    gets customized rather than worked around.
+    A user file reusing a built-in or plugin name replaces it, which is how a
+    type gets customized rather than worked around.
     """
+    from agent import plugin
+
     templates: Dict[str, SubagentTemplate] = {t.name: t for t in BUILTIN_TEMPLATES}
+    for name, template in plugin.subagent_templates().items():
+        templates.setdefault(name, template)
 
     from common.state_dir import subagents_dir
 

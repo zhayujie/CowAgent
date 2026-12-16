@@ -1,5 +1,6 @@
 {
   "cow_lang": "auto",
+  "timezone": "",
   "channel_type": "web",
   "model": "deepseek-flash",
   "deepseek_api_key": "",
@@ -42,7 +43,7 @@
   "agent_max_context_tokens": 200000,
   "agent_max_context_turns": 30,
   "agent_max_steps": 100,
-  "agent_permission_mode": "full-access",
+  "agent_permission_mode": "workspace-write",
   "subagent": {
     "enabled": true,
     "max_concurrent": 3

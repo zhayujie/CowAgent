@@ -41,9 +41,9 @@ def codex_home():
     return Path(get_device_dir(create=False)) / "codex"
 
 
-def _launch_settings():
-    home = codex_home()
-    executable = find_codex(home)
+def _launch_settings(home=None):
+    executable = find_codex(codex_home())
+    home = Path(home) if home else codex_home()
     if not executable:
         raise CodexError("Codex CLI is not installed. Sign in from the Models console or run 'cow codex install'.", 503)
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -144,18 +144,20 @@ class AppServer:
 
     ``timeout`` bounds the whole session, or with ``idle=True`` the silence
     between two messages, so a long streamed answer is not cut off.
+    ``home`` points it at another Codex home than CowAgent's own.
     """
 
-    def __init__(self, timeout=120, idle=False):
+    def __init__(self, timeout=120, idle=False, home=None):
         self.timeout = timeout
         self.idle = idle
+        self.home = home
         self._next_id = 0
         self._messages = Queue()
         self._turn_events = deque()
         self._stderr = deque(maxlen=20)
 
     def __enter__(self):
-        executable, home, env = _launch_settings()
+        executable, home, env = _launch_settings(self.home)
         self._process = subprocess.Popen(
             [executable, *_AUTH_OPTIONS, "app-server", "--listen", "stdio://",
              "--disable", "shell_tool", "--disable", "apps", "--disable", "plugins",

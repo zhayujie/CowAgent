@@ -867,8 +867,9 @@ class WecomBotChannel(ChatChannel):
         if not stream_id:
             stream_id = context.get("wecom_stream_id")
         if not stream_id:
-            logger.warning("[WecomBot] callback send without stream_id, dropping reply")
-            return
+            # A scheduled push has no inbound stream to answer, and the scheduler
+            # reads a silent return as "delivered".
+            raise RuntimeError("[WecomBot] callback send without stream_id, cannot send")
 
         if reply.type == ReplyType.TEXT:
             self._callback_finalize_text(stream_id, reply.content)
@@ -1165,14 +1166,14 @@ class WecomBotChannel(ChatChannel):
         # The state exists from the moment the message arrives; finishing a
         # stream that never pushed anything would post an empty bubble.
         if state and (state["committed"] or state["last_push_len"]):
-            self._finish_stream(req_id, state["stream_id"], state["committed"] or state["current"])
+            self._finish_stream(req_id, state["stream_id"], state["committed"] + state["current"])
 
     def _send_text(self, content: str, receiver: str, is_group: bool, req_id: str = None):
         """Send text/markdown reply. Reuses stream state if available (streaming mode)."""
         if req_id:
             state = self._stream_states.pop(req_id, None)
             if state:
-                final_content = state["committed"] if state["committed"] else content
+                final_content = state["committed"] + state["current"] if state["committed"] else content
                 stream_id = state["stream_id"]
             else:
                 final_content = content

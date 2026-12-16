@@ -56,4 +56,10 @@ overwrites matching files but does not delete unrelated files already present
 at the destination. When current CowAgent data exists, the command first
 creates a `cow-pre-restore-*.zip` rollback archive beside the selected backup.
 
+With an explicit `--workspace`, restore can also print a workspace-only rollback
+archive for each destination where existing files will be overwritten. Each
+contains the previous versions of those files. To recover them, pass that
+archive to `cow restore` with the `--workspace` path printed beside it. The
+instance rollback archive holds the previous instance configuration.
+
 For unattended scripts, pass `--yes` to acknowledge overwrites.

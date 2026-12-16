@@ -28,8 +28,8 @@ The Web Console is CowAgent's default channel. It runs automatically once starte
 | `web_password` | Access password. Leave empty to disable password protection; recommended when listening on `0.0.0.0` | `""` |
 | `web_allowed_origins` | Other websites allowed to send write requests to the console, such as `["https://my.dashboard.com"]`. Cross-site write requests are rejected by default | `[]` |
 | `web_allowed_hosts` | Domains allowed when no password is set. Once set, the console only responds to `localhost`, IP addresses, the display address's domain, and the domains listed here, protecting against DNS rebinding | `[]` |
-| `external_api_enabled` | Turn on the [Chat API](/extensions/chat-api) | `false` |
-| `external_api_token` | API key of the [Chat API](/extensions/chat-api), kept while the API is off | `""` |
+| `external_api_enabled` | Turn on the [Chat API](/channels/chat-api) | `false` |
+| `external_api_token` | API key of the [Chat API](/channels/chat-api), kept while the API is off | `""` |
 | `web_session_expire_days` | Login session validity in days | `30` |
 | `web_file_serve_root` | Additional root directory the web console can directly read/send files from (defaults to the user home directory). Configured Agent workspaces, including disabled Agents, and opened project directories are also allowed; set to `/` to allow the whole filesystem | `"~"` |
 | `enable_thinking` | Whether to enable deep thinking mode | `false` |
@@ -47,7 +47,7 @@ After starting the project, visit:
   Ensure the server firewall and security group allow the corresponding port.
 </Note>
 
-Under **Config → Integrations → Addresses** in the console you can change:
+Under **Integrations → Settings → Addresses** in the console you can change:
 
 - **Display address**: the address used in API URLs, share links and embed code. Enter your domain if you have one; leave empty to detect it.
 - **Listen address**: the IP and port the service listens on. `127.0.0.1` is reachable from this machine only; `0.0.0.0` lets other devices on the local network or the internet connect and requires an access password first. After saving, the service switches to the new address without a restart, and goes back to the old one if the new one cannot be used. While other devices can connect, this machine's local network addresses are shown below.
@@ -112,7 +112,7 @@ A missing or unreadable certificate stops startup with an error instead of falli
 
 ## Chat API
 
-The Web Console's port also serves an OpenAI-compatible chat API, `/v1/chat/completions`. It is off by default; turn it on and get an API key from the Chat API card on the settings page. See [Chat API](/extensions/chat-api).
+The Web Console's port also serves an OpenAI-compatible chat API, `/v1/chat/completions`. It is off by default; in **Integrations**, click **Add** and choose **Chat API** to turn it on and get an API key. See [Chat API](/channels/chat-api).
 
 ## Features
 
@@ -175,9 +175,9 @@ View and manage Agent memory online:
 
 <img width="850" src="https://cdn.link-ai.tech/doc/20260227173349.png" />
 
-### Channel Management
+### Integrations
 
-Manage connected channels online with real-time connect/disconnect operations:
+Manage chat app channels, guest pages and the Chat API in one place, along with users, access and addresses:
 
 <img width="850" src="https://cdn.link-ai.tech/doc/20260227173331.png" />
 

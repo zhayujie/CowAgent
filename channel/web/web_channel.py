@@ -17,6 +17,10 @@ from channel.web.api.artifacts import (  # noqa: F401
     ArtifactAddHandler, ArtifactDeleteHandler, ArtifactPinHandler,
     ArtifactRenameHandler, ArtifactsHandler,
 )
+from channel.web.api.assets import (  # noqa: F401
+    AssetsCompareHandler, AssetsGitHandler, AssetsLeaveHandler, AssetsLogHandler, AssetsPeersHandler,
+    AssetsRestoreHandler, AssetsStatusHandler, AssetsSyncHandler, AssetsVersionHandler,
+)
 from channel.web.api.auth import (  # noqa: F401
     AuthCheckHandler, AuthLoginHandler, AuthLogoutHandler,
     McpOAuthCallbackHandler,
@@ -25,10 +29,11 @@ from channel.web.api.channels import (  # noqa: F401
     ChannelsHandler, FeishuRegisterHandler, WeixinQrHandler,
 )
 from channel.web.api.chat import (  # noqa: F401
-    CancelHandler, MessageHandler, PollHandler, StreamHandler,
+    CancelHandler, MessageHandler, PollHandler, StreamHandler, ToolConfirmHandler,
 )
 from channel.web.api.config import ConfigHandler, ExternalApiHandler  # noqa: F401
 from channel.web.api.bash_settings import BashSettingsHandler  # noqa: F401
+from channel.web.api.browser_settings import BrowserSettingsHandler  # noqa: F401
 from channel.web.api.devices import (  # noqa: F401
     AuthPairHandler, DeviceHandler, DeviceSelfHandler, DevicesHandler, DevicesRevokeOthersHandler,
     PairingHandler, PairingStatusHandler, WellKnownHandler,
@@ -64,6 +69,7 @@ from channel.web.api.pages import (  # noqa: F401
     AssetsHandler, ChatHandler, HealthHandler, InstanceWorkerHandler, RootHandler,
 )
 from channel.web.api.phone import PHONE_URLS, PhoneAnswerHandler, PhonePollHandler  # noqa: F401
+from channel.web.api.computer import COMPUTER_URLS, ComputerActivityHandler, ComputerStopHandler  # noqa: F401
 from channel.web.api.scheduler import (  # noqa: F401
     SchedulerCalendarHandler, SchedulerCreateHandler, SchedulerDeleteHandler, SchedulerHandler,
     SchedulerInstancesHandler, SchedulerRecipientsHandler,
@@ -84,7 +90,8 @@ from channel.web.api.skills import (  # noqa: F401
 )
 from channel.web.api.tasks import (  # noqa: F401
     ApprovalDecideHandler, ApprovalsHandler, TaskActionHandler, TaskDetailHandler, TaskInboxHandler,
-    TaskPageHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler, TasksHandler,
+    TaskModelsHandler, TaskSettingsHandler, TaskSummaryHandler, TaskTargetsHandler,
+    TasksHandler,
 )
 from channel.web.api.themes import (  # noqa: F401
     ThemeAssetHandler, ThemeImportHandler, ThemesHandler,
@@ -115,6 +122,7 @@ URLS = (
     *GUEST_URLS,
     '/api/integrations', 'IntegrationsHandler',
     '/api/tools/bash/settings', 'BashSettingsHandler',
+    '/api/tools/browser/settings', 'BrowserSettingsHandler',
     '/auth/login', 'AuthLoginHandler',
     '/auth/check', 'AuthCheckHandler',
     '/auth/logout', 'AuthLogoutHandler',
@@ -126,6 +134,15 @@ URLS = (
     '/api/device', 'DeviceSelfHandler',
     '/api/devices/revoke_others', 'DevicesRevokeOthersHandler',
     '/api/devices/(d_[0-9a-f]+)', 'DeviceHandler',
+    '/api/assets/status', 'AssetsStatusHandler',
+    '/api/assets/sync', 'AssetsSyncHandler',
+    '/api/assets/log', 'AssetsLogHandler',
+    '/api/assets/versions/([0-9a-f]{40})', 'AssetsVersionHandler',
+    '/api/assets/restore', 'AssetsRestoreHandler',
+    '/api/assets/compare', 'AssetsCompareHandler',
+    '/api/assets/leave', 'AssetsLeaveHandler',
+    '/api/assets/peers', 'AssetsPeersHandler',
+    '/api/assets/git(/.*)?', 'AssetsGitHandler',
     '/instance-sw.js', 'InstanceWorkerHandler',
     '/message', 'MessageHandler',
     '/upload', 'UploadHandler',
@@ -159,6 +176,7 @@ URLS = (
     '/poll', 'PollHandler',
     '/stream', 'StreamHandler',
     '/cancel', 'CancelHandler',
+    '/api/tool_confirm', 'ToolConfirmHandler',
     '/v1/chat/completions', 'OpenAIChatCompletionsHandler',
     '/v1/models', 'OpenAIModelsHandler',
     '/config', 'ConfigHandler',
@@ -169,6 +187,7 @@ URLS = (
     '/api/feishu/register', 'FeishuRegisterHandler',
     '/api/tools', 'ToolsHandler',
     *PHONE_URLS,
+    *COMPUTER_URLS,
     '/api/mcp/servers', 'McpServersHandler',
     '/api/mcp/servers/test', 'McpServerTestHandler',
     '/api/skills', 'SkillsHandler',
@@ -201,6 +220,7 @@ URLS = (
     '/api/tasks/summary', 'TaskSummaryHandler',
     '/api/tasks/inbox', 'TaskInboxHandler',
     '/api/tasks/targets', 'TaskTargetsHandler',
+    '/api/tasks/models', 'TaskModelsHandler',
     '/api/tasks/(\\d+)', 'TaskDetailHandler',
     '/api/tasks/(\\d+)/(cancel|retry|delete|reply|update|read)', 'TaskActionHandler',
     '/api/approvals', 'ApprovalsHandler',
@@ -234,12 +254,12 @@ URLS = (
     # can ever shadow an API route above -- which is also why the
     # settings view is /settings and not /config, a path the config
     # API already owns.
-    '/(?:agents|artifacts|settings|skills|memory|knowledge|channels|scheduler|logs)'
+    '/(?:agents|artifacts|settings|skills|memory|knowledge|integrations|channels|scheduler|logs)'
     '(?:/[a-z]+)?/?', 'ChatHandler',
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',
     # One background task: /task/<task id>.
-    '/task/[0-9]{1,12}/?', 'TaskPageHandler',
+    '/task/[0-9]{1,12}/?', 'ChatHandler',
 )
 
 

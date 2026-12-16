@@ -27,6 +27,7 @@ export type StreamEventType =
   | 'cancelled'
   | 'stream_end'
   | 'resync_required'
+  | 'voice_attach'
   | 'error';
 
 export interface StreamEvent {
@@ -34,6 +35,8 @@ export interface StreamEvent {
   /** Per-request sequence number; resume with `/stream?after_seq=`. */
   seq?: number;
   content?: string;
+  /** `done` for a failed model call: the provider's own reply. */
+  error_detail?: string;
   tool?: string;
   tool_call_id?: string;
   arguments?: Record<string, unknown>;
@@ -65,6 +68,8 @@ export interface StreamEvent {
   step_id?: string;
   phase?: 'start' | 'end' | (string & {});
   error?: string;
+  /** `voice_attach`: the server-relative URL of the reply read aloud. */
+  url?: string;
 }
 
 export type Role = 'user' | 'assistant';
@@ -147,15 +152,22 @@ export interface FilePayload {
 export interface HistoryMessage {
   role: Role;
   content: string;
+  /** A user turn's text as the user wrote it, when `content` is what the Agent was given. */
+  display?: string;
   created_at: number;
   reasoning?: string;
   steps?: HistoryStep[];
   usage?: Usage;
   artifacts?: FilePayload[];
-  /** `agent_id` names the Agent that answered, which matters in a shared conversation. */
-  extras?: {agent_id?: string};
+  /**
+   * `agent_id` names the Agent that answered, which matters in a shared conversation.
+   * `audio` is the reply read aloud, once speech was made for it.
+   */
+  extras?: {agent_id?: string; audio?: {url?: string; kind?: string}};
   /** Set on an assistant turn without a final answer: still running, or failed / cut off. */
   run_state?: RunState;
+  /** The scheduled task that sent this assistant message. */
+  schedule_task_id?: string;
   _seq?: number;
 }
 

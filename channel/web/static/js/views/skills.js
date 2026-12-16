@@ -6,8 +6,7 @@
 // Capabilities View
 // =====================================================================
 let toolsLoaded = false;
-let toolsExpanded = false;
-const TOOLS_COLLAPSED_COUNT = 4;
+let skillsTab = 'skills';
 
 const TOOL_ICONS = {
     bash: 'fa-terminal',
@@ -36,14 +35,24 @@ function loadSkillsView() {
     loadSkillsSection();
 }
 
+function switchSkillsTab(tab) {
+    if (!['skills', 'mcp', 'tools'].includes(tab)) tab = 'skills';
+    skillsTab = tab;
+    ['skills', 'mcp', 'tools'].forEach(name => {
+        document.getElementById(`skills-tab-${name}`)?.classList.toggle('active', name === tab);
+        document.getElementById(`skills-pane-${name}`)?.classList.toggle('hidden', name !== tab);
+    });
+    document.getElementById('skill-add-btn')?.classList.toggle('hidden', tab !== 'skills');
+    document.getElementById('mcp-add-btn')?.classList.toggle('hidden', tab !== 'mcp');
+    routeNoteTab('skills', tab);
+}
+
 let skillsConfigUiBound = false;
 
 function bindSkillsConfigUi() {
     if (skillsConfigUiBound) return;
     skillsConfigUiBound = true;
     const on = (id, evt, fn) => document.getElementById(id)?.addEventListener(evt, fn);
-
-    on('tools-toggle-btn', 'click', () => { toolsExpanded = !toolsExpanded; applyToolsCollapse(); });
 
     on('mcp-add-btn', 'click', () => openMcpEditor());
     on('mcp-editor-cancel', 'click', closeMcpEditor);
@@ -87,26 +96,6 @@ async function postJson(url, body, method) {
 // Built-in tools
 // ---------------------------------------------------------------------
 
-function applyToolsCollapse() {
-    const listEl = document.getElementById('tools-list');
-    const btn = document.getElementById('tools-toggle-btn');
-    if (!listEl || !btn) return;
-    const cards = Array.from(listEl.children);
-    cards.forEach((card, i) => {
-        card.classList.toggle('hidden', !toolsExpanded && i >= TOOLS_COLLAPSED_COUNT);
-    });
-    const collapsible = cards.length > TOOLS_COLLAPSED_COUNT;
-    btn.classList.toggle('hidden', !collapsible);
-    const label = document.getElementById('tools-toggle-label');
-    if (label) {
-        const key = toolsExpanded ? 'tools_collapse' : 'tools_show_all';
-        label.dataset.i18n = key;
-        label.textContent = t(key);
-    }
-    const icon = document.getElementById('tools-toggle-icon');
-    if (icon) icon.style.transform = toolsExpanded ? 'rotate(180deg)' : '';
-}
-
 function loadToolsSection() {
     if (toolsLoaded) return;
     const emptyEl = document.getElementById('tools-empty');
@@ -133,20 +122,29 @@ function loadToolsSection() {
                     <i class="fas ${getToolIcon(tool.name)} text-blue-500 dark:text-blue-400 text-sm"></i>
                 </div>
                 <div class="flex-1 min-w-0">
-                    <span class="block font-medium text-sm text-slate-700 dark:text-slate-200 font-mono truncate">${escapeHtml(tool.name)}</span>
+                    <div class="flex items-center gap-2">
+                        <span class="flex-1 min-w-0 font-medium text-sm text-slate-700 dark:text-slate-200 font-mono truncate">${escapeHtml(tool.name)}</span>
+                    </div>
                     <p class="text-xs text-slate-400 dark:text-slate-500 mt-1 line-clamp-2">${escapeHtml(tool.description || '--')}</p>
                 </div>`;
-            if (tool.name === 'bash') {
-                const footer = document.createElement('div');
-                footer.className = 'flex items-center justify-between mt-3 text-xs text-slate-500';
-                footer.innerHTML = `<span id="bash-environment-label"></span><button type="button" class="text-blue-500" id="bash-open-settings">${escapeHtml(t('bash_settings_title'))}</button>`;
-                card.querySelector('.flex-1').appendChild(footer);
-                footer.querySelector('button').addEventListener('click', openBashSettings);
+            const openSettings = { bash: openBashSettings, browser: openBrowserSettings }[tool.name];
+            if (openSettings) {
+                const title = t(`${tool.name}_settings_title`);
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.id = `${tool.name}-open-settings`;
+                button.title = title;
+                button.setAttribute('aria-label', title);
+                button.className = 'flex-shrink-0 p-1 -my-1 rounded text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-300 transition-colors';
+                button.innerHTML = '<i class="fas fa-gear text-xs"></i>';
+                // Only Windows has a shell to choose; shown once the platform is known.
+                button.hidden = tool.name === 'bash';
+                button.addEventListener('click', openSettings);
+                card.querySelector('.flex-1 > .flex').appendChild(button);
             }
             listEl.appendChild(card);
         });
         listEl.classList.remove('hidden');
-        applyToolsCollapse();
         toolsLoaded = true;
         loadBashEnvironment().catch(() => {});
     }).catch(() => showEmpty('tools_load_failed'));
@@ -158,22 +156,13 @@ let bashSettingsBusy = false;
 let bashSettingsFocus = null;
 
 async function loadBashEnvironment() {
-    const label = document.getElementById('bash-environment-label');
-    try {
-        const response = await fetch('/api/tools/bash/settings');
-        const data = await response.json();
-        if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
-        bashSettingsState = data;
-        const footer = label && label.closest('.flex.items-center.justify-between');
-        if (footer) footer.hidden = data.platform !== 'windows';
-        if (label && data.platform === 'windows') label.textContent = `${t('bash_settings_environment')}: ${data.effective_shell}`;
-        const button = document.getElementById('bash-open-settings');
-        if (button) button.hidden = data.platform !== 'windows';
-        return data;
-    } catch (error) {
-        if (label) label.textContent = t('tools_load_failed');
-        throw error;
-    }
+    const button = document.getElementById('bash-open-settings');
+    const response = await fetch('/api/tools/bash/settings');
+    const data = await response.json();
+    if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+    bashSettingsState = data;
+    if (button) button.hidden = data.platform !== 'windows';
+    return data;
 }
 
 function updateBashSaveState() {
@@ -240,6 +229,111 @@ async function saveBashSettings() {
         await loadBashEnvironment();
     } catch (error) { errorEl.textContent = error.message; }
     finally { bashSettingsBusy = false; updateBashSaveState(); }
+}
+
+// Browser tab limit and idle timeout. A value equal to the deployment default,
+// or an empty field, is saved as "use the default".
+let browserSettingsState = null;
+let browserSettingsBusy = false;
+let browserSettingsFocus = null;
+
+async function loadBrowserSettings() {
+    const response = await fetch('/api/tools/browser/settings');
+    const data = await response.json();
+    if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+    browserSettingsState = data;
+    return data;
+}
+
+function readBrowserSettingsForm() {
+    const state = browserSettingsState;
+    const tabsRaw = document.getElementById('browser-settings-max-tabs').value.trim();
+    const idleRaw = document.getElementById('browser-settings-idle').value.trim();
+    const maxTabs = tabsRaw === '' ? null : Number(tabsRaw);
+    const idleMinutes = idleRaw === '' ? null : Number(idleRaw);
+    const valid = state
+        && (maxTabs === null || (Number.isInteger(maxTabs) && maxTabs >= 1 && maxTabs <= state.limits.max_tabs))
+        && (idleMinutes === null || (Number.isFinite(idleMinutes) && idleMinutes >= 0 && idleMinutes * 60 <= state.limits.idle_timeout));
+    const idleSeconds = idleMinutes === null ? null : Math.round(idleMinutes * 60);
+    return {
+        valid,
+        maxTabs: state && maxTabs === state.defaults.max_tabs ? null : maxTabs,
+        idleSeconds: state && idleSeconds === state.defaults.idle_timeout ? null : idleSeconds,
+    };
+}
+
+function updateBrowserSaveState() {
+    const state = browserSettingsState;
+    const form = readBrowserSettingsForm();
+    const errorEl = document.getElementById('browser-settings-error');
+    if (state && !form.valid) {
+        errorEl.textContent = t('browser_settings_invalid').replace('{tabs}', state.limits.max_tabs).replace('{idle}', state.limits.idle_timeout / 60);
+    } else if (state && state.runtime === 'container' && (form.maxTabs || state.defaults.max_tabs) > 1) {
+        errorEl.textContent = t('browser_settings_container_warn');
+    } else {
+        errorEl.textContent = '';
+    }
+    document.getElementById('browser-settings-save').disabled = browserSettingsBusy || !state || !form.valid;
+}
+
+function closeBrowserSettings() {
+    if (browserSettingsBusy) return;
+    document.getElementById('browser-settings-overlay').classList.add('hidden');
+    if (browserSettingsFocus) browserSettingsFocus.focus();
+}
+
+async function openBrowserSettings() {
+    browserSettingsFocus = document.activeElement;
+    const overlay = document.getElementById('browser-settings-overlay');
+    overlay.classList.remove('hidden');
+    const errorEl = document.getElementById('browser-settings-error');
+    errorEl.textContent = '';
+    browserSettingsState = null;
+    const tabsInput = document.getElementById('browser-settings-max-tabs');
+    const idleInput = document.getElementById('browser-settings-idle');
+    updateBrowserSaveState();
+    document.getElementById('browser-settings-close').onclick = closeBrowserSettings;
+    document.getElementById('browser-settings-cancel').onclick = closeBrowserSettings;
+    document.getElementById('browser-settings-save').onclick = saveBrowserSettings;
+    overlay.onclick = event => { if (event.target === overlay) closeBrowserSettings(); };
+    overlay.onkeydown = event => {
+        if (event.key === 'Escape') closeBrowserSettings();
+        if (event.key === 'Tab') {
+            const nodes = [...overlay.querySelectorAll('button:not(:disabled), input:not(:disabled)')];
+            const first = nodes[0], last = nodes[nodes.length - 1];
+            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        }
+    };
+    tabsInput.oninput = updateBrowserSaveState;
+    idleInput.oninput = updateBrowserSaveState;
+    document.getElementById('browser-settings-close').focus();
+    try {
+        const data = await loadBrowserSettings();
+        tabsInput.max = data.limits.max_tabs;
+        idleInput.max = data.limits.idle_timeout / 60;
+        tabsInput.placeholder = data.defaults.max_tabs;
+        idleInput.placeholder = +(data.defaults.idle_timeout / 60).toFixed(1);
+        tabsInput.value = data.max_tabs;
+        idleInput.value = +(data.idle_timeout / 60).toFixed(1);
+        updateBrowserSaveState();
+    } catch (error) { errorEl.textContent = error.message; }
+}
+
+async function saveBrowserSettings() {
+    const form = readBrowserSettingsForm();
+    if (!form.valid || browserSettingsBusy) return;
+    browserSettingsBusy = true;
+    updateBrowserSaveState();
+    const errorEl = document.getElementById('browser-settings-error');
+    try {
+        const response = await fetch('/api/tools/browser/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({max_tabs: form.maxTabs, idle_timeout: form.idleSeconds}) });
+        const data = await response.json();
+        if (!response.ok || data.status !== 'success') throw new Error(data.message || t('tools_load_failed'));
+        browserSettingsBusy = false;
+        closeBrowserSettings();
+    } catch (error) { errorEl.textContent = error.message; }
+    finally { browserSettingsBusy = false; updateBrowserSaveState(); }
 }
 
 // ---------------------------------------------------------------------
@@ -818,6 +912,8 @@ const skillAdd = {
     busy: false,
     // Bumped when a fetch or upload is abandoned, so its late reply is ignored.
     req: 0,
+    // Skill Hub browsing: the loaded rows, and installs still running by name.
+    hub: { q: '', page: 1, items: [], hasMore: false, loading: false, error: false, req: 0, installing: new Set(), errors: {}, timer: null },
 };
 
 function bindSkillAddUi() {
@@ -835,6 +931,16 @@ function bindSkillAddUi() {
         btn.addEventListener('click', () => setSkillSource(btn.dataset.source));
     });
     on('skill-value-input', 'input', () => { hideSkillInputError(); syncSkillAddFooter(); });
+    on('skill-hub-search', 'input', (e) => {
+        const hub = skillAdd.hub;
+        clearTimeout(hub.timer);
+        hub.timer = setTimeout(() => { hub.q = e.target.value.trim(); loadSkillHub(true); }, 300);
+    });
+    on('skill-hub-list', 'click', (e) => {
+        const install = e.target.closest('[data-hub-install]');
+        if (install) installHubSkill(install.dataset.hubInstall);
+        else if (e.target.closest('[data-hub-more]')) { skillAdd.hub.page++; loadSkillHub(false); }
+    });
     ['skill-create-name', 'skill-create-desc'].forEach(id => on(id, 'input', hideSkillInputError));
     on('skill-value-input', 'keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); fetchSkillPreview(); }
@@ -883,13 +989,15 @@ function openSkillAdd() {
     skillAdd.selected = new Set();
     skillAdd.busy = false;
     document.getElementById('skill-value-input').value = '';
+    document.getElementById('skill-hub-search').value = '';
+    Object.assign(skillAdd.hub, { q: '', page: 1, items: [], hasMore: false, error: false, errors: {} });
     resetSkillCreateForm();
     initSkillAttachMenu();
     switchSkillTab('market');
     setSkillSource('hub');
     showSkillStep('input');
     document.getElementById('skill-add-overlay').classList.remove('hidden');
-    setTimeout(() => document.getElementById('skill-value-input')?.focus(), 30);
+    setTimeout(() => document.getElementById(skillAdd.source === 'hub' ? 'skill-hub-search' : 'skill-value-input')?.focus(), 30);
 }
 
 function closeSkillAdd() {
@@ -933,6 +1041,16 @@ function setSkillSource(source) {
     document.querySelectorAll('.skill-source-opt').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.source === source);
     });
+    const browse = source === 'hub';
+    document.getElementById('skill-hub-browser').classList.toggle('hidden', !browse);
+    document.getElementById('skill-value-wrap').classList.toggle('hidden', browse);
+    hideSkillInputError();
+    syncSkillAddFooter();
+    if (browse) {
+        if (!skillAdd.hub.items.length && !skillAdd.hub.loading) loadSkillHub(true);
+        document.getElementById('skill-hub-search').focus();
+        return;
+    }
     const label = document.getElementById('skill-value-label');
     label.dataset.i18n = meta.labelKey;
     label.textContent = t(meta.labelKey);
@@ -992,6 +1110,10 @@ function syncSkillAddFooter() {
     back.classList.toggle('hidden', skillAdd.step !== 'preview');
     back.disabled = skillAdd.busy;
     cancel.classList.toggle('hidden', skillAdd.step === 'done');
+    // Hub rows install on their own, so leaving the dialog is finishing, not cancelling.
+    const cancelKey = skillAdd.step === 'input' && skillAdd.tab === 'market' && skillAdd.source === 'hub' ? 'skill_done' : 'mcp_cancel';
+    cancel.dataset.i18n = cancelKey;
+    cancel.textContent = t(cancelKey);
     cancel.disabled = skillAdd.busy && (skillAdd.step !== 'input' || skillAdd.tab === 'create');
 
     let text = '';
@@ -1003,6 +1125,9 @@ function syncSkillAddFooter() {
             text = t('skill_uploading');
         } else if (skillAdd.tab === 'create') {
             text = t('skill_new_submit');
+        } else if (skillAdd.source === 'hub') {
+            // Each row installs on its own.
+            show = false;
         } else {
             text = t(skillAdd.busy ? 'skill_fetching' : 'skill_fetch');
             enabled = enabled && !!document.getElementById('skill-value-input').value.trim();
@@ -1026,8 +1151,95 @@ function onSkillAddPrimary() {
     else finishSkillAdd();
 }
 
+async function loadSkillHub(reset) {
+    const hub = skillAdd.hub;
+    if (reset) { hub.page = 1; hub.items = []; hub.hasMore = false; }
+    const req = ++hub.req;
+    hub.loading = true;
+    hub.error = false;
+    renderSkillHub();
+    try {
+        const data = await postJson('/api/skills', { action: 'hub_list', q: hub.q, page: hub.page, lang: currentLang });
+        if (req !== hub.req) return;
+        if (data.status !== 'success') throw new Error(data.message || '');
+        hub.items = hub.page === 1 ? (data.skills || []) : hub.items.concat(data.skills || []);
+        hub.hasMore = !!data.has_more;
+    } catch (e) {
+        if (req === hub.req) hub.error = true;
+    } finally {
+        if (req === hub.req) {
+            hub.loading = false;
+            renderSkillHub();
+        }
+    }
+}
+
+function renderSkillHub() {
+    const hub = skillAdd.hub;
+    const list = document.getElementById('skill-hub-list');
+    const status = document.getElementById('skill-hub-note');
+    if (!list || !status) return;
+    let note = '';
+    if (!hub.items.length) {
+        if (hub.loading) note = `<i class="fas fa-spinner fa-spin mr-1.5"></i>${escapeHtml(t('skill_hub_loading'))}`;
+        else if (hub.error) note = escapeHtml(t('skill_hub_error'));
+        else note = escapeHtml(t('skill_hub_empty'));
+    }
+    status.innerHTML = note;
+    status.classList.toggle('hidden', !note);
+    list.classList.toggle('hidden', !hub.items.length);
+    const rows = hub.items.map(sk => {
+        const busy = hub.installing.has(sk.name);
+        const action = sk.installed
+            ? `<span class="inline-flex items-center gap-1 text-xs text-slate-400 dark:text-slate-500"><i class="fas fa-check text-primary-500 text-[10px]"></i>${escapeHtml(t('skill_hub_installed'))}</span>`
+            : `<button type="button" data-hub-install="${escapeHtml(sk.name)}" ${busy ? 'disabled' : ''}
+                       class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border border-primary-200 dark:border-primary-500/30
+                              text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-500/10 cursor-pointer transition-colors
+                              disabled:opacity-60 disabled:cursor-default">${busy ? '<i class="fas fa-spinner fa-spin text-[10px]"></i>' : ''}${escapeHtml(t(busy ? 'skill_hub_installing' : 'skill_hub_install'))}</button>`;
+        const err = hub.errors[sk.name];
+        return `<div class="flex items-center gap-3 px-4 py-3">
+            <div class="flex-1 min-w-0">
+                <div class="flex items-baseline gap-2 min-w-0">
+                    <span class="text-sm font-medium text-slate-700 dark:text-slate-200 truncate">${escapeHtml(sk.display_name || sk.name)}</span>
+                    <span class="text-xs text-slate-400 dark:text-slate-500 font-mono truncate">${escapeHtml(sk.name)}</span>
+                </div>
+                <p class="text-xs text-slate-400 dark:text-slate-500 mt-0.5 line-clamp-1">${escapeHtml(sk.description || '')}</p>
+                ${err ? `<p class="text-xs text-red-500 mt-1">${escapeHtml(err)}</p>` : ''}
+            </div>
+            <div class="flex-shrink-0">${action}</div>
+        </div>`;
+    });
+    if (hub.items.length && (hub.hasMore || hub.loading)) {
+        rows.push(hub.loading
+            ? `<p class="py-2.5 text-center text-xs text-slate-400"><i class="fas fa-spinner fa-spin mr-1.5"></i>${escapeHtml(t('skill_hub_loading'))}</p>`
+            : `<button type="button" data-hub-more class="w-full py-2.5 text-xs text-slate-500 dark:text-slate-400 hover:text-primary-600 dark:hover:text-primary-400 cursor-pointer">${escapeHtml(t('skill_hub_more'))}</button>`);
+    }
+    list.innerHTML = rows.join('');
+}
+
+async function installHubSkill(name) {
+    const hub = skillAdd.hub;
+    const item = hub.items.find(s => s.name === name);
+    if (!item || item.installed || hub.installing.has(name)) return;
+    hub.installing.add(name);
+    delete hub.errors[name];
+    renderSkillHub();
+    try {
+        const meta = { display_name: item.display_name, display_description: item.description, version: item.version };
+        const data = await postJson('/api/skills', { action: 'install', name, meta });
+        if (data.status !== 'success') throw new Error(data.message || t('skill_install_error'));
+        item.installed = true;
+        loadSkillsSection(data.installed || [name]);
+    } catch (err) {
+        hub.errors[name] = err.message || t('skill_install_error');
+    } finally {
+        hub.installing.delete(name);
+        renderSkillHub();
+    }
+}
+
 async function fetchSkillPreview() {
-    if (skillAdd.busy || skillAdd.tab !== 'market') return;
+    if (skillAdd.busy || skillAdd.tab !== 'market' || skillAdd.source === 'hub') return;
     const value = document.getElementById('skill-value-input').value.trim();
     if (!value) return;
     await stageSkillPreview(() => postJson('/api/skills', { action: 'preview', source: skillAdd.source, value }));

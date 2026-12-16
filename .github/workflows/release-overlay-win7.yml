@@ -180,8 +180,9 @@ jobs:
           mkdir -p desktop/resources/bin
           url="https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-x86_64-pc-windows-msvc.zip"
           curl -fL "$url" -o rg.zip
-          # -j flatten, -o overwrite; grab just the rg.exe from the archive.
-          unzip -j -o rg.zip '*/rg.exe' -d desktop/resources/bin
+          # Git Bash on the Windows runner has no unzip.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath rg.zip -DestinationPath rg -Force"
+          cp "$(find rg -type f -name rg.exe | head -n1)" desktop/resources/bin/
           ls -l desktop/resources/bin
 
       - name: Stamp version
@@ -209,7 +210,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/signtool"
           curl -fsSL "$SIGNTOOL_CLI_URL" -o "$RUNNER_TEMP/signtool/cli.zip"
-          unzip -o "$RUNNER_TEMP/signtool/cli.zip" -d "$RUNNER_TEMP/signtool" >/dev/null
+          # Git Bash on the Windows runner has no unzip; find signtool regardless of nesting.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$RUNNER_TEMP/signtool/cli.zip' -DestinationPath '$RUNNER_TEMP/signtool' -Force"
           exe="$(find "$RUNNER_TEMP/signtool" -type f -iname 'signtool*.exe' | head -n1)"
           if [ -z "$exe" ]; then
             echo "signtool.exe not found in downloaded archive" >&2

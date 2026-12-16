@@ -1,0 +1,50 @@
+---
+title: computer - Computer Use
+description: "The computer tool operates apps on macOS and Windows: it reads window controls, clicks, types, presses keys and scrolls, and falls back to screenshots and clicking by position when a control cannot be read."
+---
+
+Operate apps on your computer, on macOS and Windows. The agent reads the controls in a window through the system accessibility interface and clicks, types into and scrolls them by number; when a control cannot be read, it takes a screenshot of the window and clicks by position.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/computer-use.png" alt="Computer use" width="800" />
+</Frame>
+
+## Requirements
+
+| Item | Details |
+| --- | --- |
+| Environment | CowAgent running on the macOS or Windows machine itself, as the desktop client or from source |
+| Who can use it | The admin's chats, and tasks and scheduled tasks the admin created |
+| macOS permissions | Accessibility (required); Screen & System Audio Recording (Screen Recording on older macOS) for screenshots |
+| Windows permissions | None; apps running as administrator cannot be operated; an app put away in the tray is brought back through its Start menu shortcut, or else has to be opened from its tray icon |
+
+On first use, macOS asks for permission; turn it on under System Settings > Privacy & Security, for CowAgent with the desktop client, or for the terminal app it was started from when run from source. After turning on Screen & System Audio Recording, reopen that app. If Accessibility is already on but access is still denied, quit and reopen it as well.
+
+## Workflow
+
+1. **`open`** — open an app by name and bring it to the front; returns the window's controls
+2. **`click` / `type` / `key` / `scroll`** — act on controls by number; each step returns the updated window
+3. **`screenshot`** — when the target is not in the control list, capture the window and `click` by image position
+
+## Actions
+
+| Action | Description | Key parameters |
+| --- | --- | --- |
+| `open` | Open an app by name, or bring it to the front if it is running | `app` |
+| `screen` | Read the controls of the app in front | - |
+| `click` | Click a control, or a position in the screenshot | `element`; or `x`, `y`; `double` (double-click) |
+| `type` | Enter text; into a given control it replaces what the control holds, otherwise it goes to the focused control | `text`, `element` (optional) |
+| `key` | Press a key or shortcut such as `enter`, `tab` or `cmd+a`; on Windows `cmd` means `ctrl` | `keys` |
+| `scroll` | Scroll the window or a given control | `direction` (up/down), `element` (optional) |
+| `screenshot` | Capture the current window for a main model that reads images, or for the vision tool | - |
+
+## Watch and Stop
+
+In the desktop client, while it works, the window being operated is outlined, each click is marked, and the app and current step show at the bottom. Click Stop or press Esc to end it at once; it returns to the chat when done. The overlay stays out of screenshots. On Windows it needs Windows 10 2004 or later; on earlier versions, stop from the chat. Run from source, there is no overlay: the steps show in the chat, and you stop from there.
+
+## Safety Limits
+
+- It never answers system permission or password prompts; you complete them yourself
+- It never fills in password fields
+- In the desktop client it never sends Esc, which is kept for stopping it
+- Before sending messages, deleting, paying or anything else hard to undo, it asks first unless you asked for exactly that

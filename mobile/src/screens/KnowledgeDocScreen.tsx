@@ -1,4 +1,4 @@
-import {faArrowRightArrowLeft, faTrashCan} from '@fortawesome/free-solid-svg-icons';
+import {faArrowRightArrowLeft, faClockRotateLeft, faTrashCan} from '@fortawesome/free-solid-svg-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useMemo, useState} from 'react';
 import {getKnowledgeDoc, getKnowledgeTree, knowledgeAction} from '../api/cowApi';
@@ -16,7 +16,7 @@ type Props = StackScreenProps<RootStackParamList, 'KnowledgeDoc'>;
 type Sheet = 'more' | 'move' | 'delete' | null;
 
 export function KnowledgeDocScreen({route, navigation}: Props) {
-  const {path, title, agentId, edit} = route.params;
+  const {path, title, agentId, edit, historyDir} = route.params;
   const [sheet, setSheet] = useState<Sheet>(null);
   const [categories, setCategories] = useState<string[]>([]);
   const category = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
@@ -54,7 +54,12 @@ export function KnowledgeDocScreen({route, navigation}: Props) {
           const hit = await getKnowledgeDoc(candidate, agentId).catch(() => null);
           if (hit) {
             const label = hit.content.match(/^\s*#\s+(.+)/)?.[1]?.trim();
-            navigation.push('KnowledgeDoc', {path: hit.path, title: label || candidate.split('/').pop() || candidate, agentId});
+            navigation.push('KnowledgeDoc', {
+              path: hit.path,
+              title: label || candidate.split('/').pop() || candidate,
+              agentId,
+              historyDir,
+            });
             return;
           }
         }
@@ -62,7 +67,7 @@ export function KnowledgeDocScreen({route, navigation}: Props) {
       })();
       return true;
     },
-    [path, agentId, navigation],
+    [path, agentId, historyDir, navigation],
   );
 
   const next = (s: Sheet) => {
@@ -138,10 +143,20 @@ export function KnowledgeDocScreen({route, navigation}: Props) {
         visible={sheet === 'more'}
         title={tr('knowledge_doc')}
         options={[
+          ...(historyDir ? [{key: 'history', label: tr('assets_history'), icon: faClockRotateLeft}] : []),
           {key: 'move', label: tr('knowledge_move_to_other'), icon: faArrowRightArrowLeft},
           {key: 'delete', label: tr('common_delete'), icon: faTrashCan},
         ]}
-        onSelect={key => (key === 'move' ? pickMove() : next('delete'))}
+        onSelect={key => {
+          if (key === 'history') {
+            setSheet(null);
+            navigation.navigate('AssetsHistory', {path: `${historyDir}/${path}`});
+          } else if (key === 'move') {
+            pickMove();
+          } else {
+            next('delete');
+          }
+        }}
         onClose={() => setSheet(null)}
       />
       <ChoiceSheet

@@ -151,6 +151,13 @@ def _lower_thinking(params: dict) -> Optional[dict]:
     return dict(params, output_config=dict(output_config, effort=lower))
 
 
+def _close_response(response) -> None:
+    """Release an HTTP response's underlying connection if it supports close()."""
+    close = getattr(response, "close", None)
+    if callable(close):
+        close()
+
+
 def _abort_response(response) -> None:
     """Unblock a reader stuck in recv() on this response's socket."""
     raw = getattr(response, "raw", None)
@@ -874,14 +881,18 @@ class ClaudeAPIBot(Bot, OpenAIImage):
         while True:
             visible = False
             stalled_chunk = None
-            for chunk in self._stream_once(request_params):
-                if chunk.get("error") and chunk.get("stalled") and not visible:
-                    stalled_chunk = chunk
-                    break
-                delta = ((chunk.get("choices") or [{}])[0] or {}).get("delta") or {}
-                if delta.get("content") or delta.get("tool_calls"):
-                    visible = True
-                yield chunk
+            stream = self._stream_once(request_params)
+            try:
+                for chunk in stream:
+                    if chunk.get("error") and chunk.get("stalled") and not visible:
+                        stalled_chunk = chunk
+                        break
+                    delta = ((chunk.get("choices") or [{}])[0] or {}).get("delta") or {}
+                    if delta.get("content") or delta.get("tool_calls"):
+                        visible = True
+                    yield chunk
+            finally:
+                stream.close()
             if stalled_chunk is None:
                 return
             lowered = _lower_thinking(request_params)
@@ -919,6 +930,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
         usage_cache_write = 0
         usage_cache_read = 0
         watchdog = None
+        response = None
 
         def text_chunk(content):
             return {
@@ -944,6 +956,8 @@ class ClaudeAPIBot(Bot, OpenAIImage):
             if response.status_code == 400 and EAGER_INPUT_STREAMING in response.text:
                 # Some Anthropic-compatible gateways reject the field; drop it and resend.
                 logger.warning("[Claude] Endpoint rejected eager_input_streaming, retrying without it")
+                _close_response(response)
+                response = None
                 request_params["tools"] = [
                     {k: v for k, v in t.items() if k != EAGER_INPUT_STREAMING} if isinstance(t, dict) else t
                     for t in request_params.get("tools") or []
@@ -1102,6 +1116,18 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                                                 "finish_reason": stop_reason
                                             }]
                                         }
+                                elif stop_reason:
+                                    yield {
+                                        "id": event.get("id", ""),
+                                        "object": "chat.completion.chunk",
+                                        "created": int(time.time()),
+                                        "model": request_params["model"],
+                                        "choices": [{
+                                            "index": 0,
+                                            "delta": {},
+                                            "finish_reason": stop_reason
+                                        }]
+                                    }
                             
                             elif event_type == "error":
                                 # Anthropic can fail a stream after the 200
@@ -1166,3 +1192,4 @@ class ClaudeAPIBot(Bot, OpenAIImage):
         finally:
             if watchdog is not None:
                 watchdog.stop()
+            _close_response(response)

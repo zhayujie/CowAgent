@@ -31,6 +31,8 @@ Tell the Agent what key you need to configure, and it will automatically invoke 
 
 Configured keys are automatically injected into the `bash` tool's execution environment.
 
+In `workspace-write` mode the tool still stores API keys and other secrets, but it cannot change variables that reach the whole process: security settings (`WEB_SECURITY_*`, the permission mode), program and library search paths (`PATH`, `LD_*`, `PYTHONPATH`), proxies and certificate settings.
+
 <Frame>
   <img src="https://cdn.link-ai.tech/doc/20260202234939.png" width="800" />
 </Frame>

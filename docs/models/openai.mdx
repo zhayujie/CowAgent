@@ -22,7 +22,7 @@ OpenAI offers the most complete coverage and can simultaneously serve text chat,
 
 | Parameter | Description |
 | --- | --- |
-| `model` | Same as OpenAI's [model parameter](https://platform.openai.com/docs/models); supports `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6-astra`, `gpt-5.6-luna`, `gpt-5.6-terra`, `gpt-5.6-sol`, `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, the `gpt-5` series, `gpt-4.1`, etc. Agent mode defaults to `gpt-6.2-sol`; `gpt-6.2-astra` is the top flagship (most intelligent, higher cost); `gpt-6.1-terra` is fast and efficient, strong at visual reasoning; tool calling for the `gpt-6` series (including `gpt-6.1` / `gpt-6.2`) goes through the Responses API; use `gpt-5.4` for better cost-efficiency |
+| `model` | Same as OpenAI's [model parameter](https://platform.openai.com/docs/models); supports `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6-astra`, `gpt-5.6-luna`, `gpt-5.6-terra`, `gpt-5.6-sol`, `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, the `gpt-5` series, `gpt-4.1`, etc. Agent mode defaults to `gpt-6.2-sol`; `gpt-6.3-astra` is the top flagship (most intelligent, higher cost); `gpt-6.1-terra` is fast and efficient, strong at visual reasoning; tool calling for the `gpt-6` series (including `gpt-6.1` / `gpt-6.2` / `gpt-6.3`) goes through the Responses API; use `gpt-5.4` for better cost-efficiency |
 | `open_ai_api_key` | Create one on the [OpenAI Platform](https://platform.openai.com/api-keys) |
 | `open_ai_api_base` | Optional; change it to access a third-party proxy |
 | `open_ai_api_type` | Optional API protocol, defaults to `auto` (only the `gpt-6` series, including `gpt-6.1` / `gpt-6.2`, uses the Responses API, others use Chat Completions). If your endpoint no longer serves `/chat/completions`, set it to `responses` to send all requests to `/responses`; `chat` always uses `/chat/completions`. For Docker deployments, set it via the `OPEN_AI_API_TYPE` environment variable |
@@ -109,14 +109,14 @@ Supported image generation models: `gpt-image-2.5-flare` (recommended default), 
 ```json
 {
   "voice_to_text": "openai",
-  "voice_to_text_model": "gpt-4o-mini-transcribe"
+  "voice_to_text_model": "gpt-transcribe"
 }
 ```
 
 | Parameter | Description |
 | --- | --- |
 | `voice_to_text` | Set to `openai` to enable OpenAI speech-to-text |
-| `voice_to_text_model` | Optional, defaults to `gpt-4o-mini-transcribe`; can also be `gpt-4o-transcribe`, `whisper-1` |
+| `voice_to_text_model` | Optional, defaults to `gpt-transcribe`; `gpt-4o-mini-transcribe`, `gpt-4o-transcribe` and `whisper-1` shut down on 2027-02-26 |
 
 Credentials are automatically reused from `open_ai_api_key`.
 
@@ -125,15 +125,17 @@ Credentials are automatically reused from `open_ai_api_key`.
 ```json
 {
   "text_to_voice": "openai",
-  "text_to_voice_model": "tts-1",
-  "tts_voice_id": "alloy"
+  "text_to_voice_model": "gpt-realtime-2.1-mini",
+  "tts_voice_id": "marin"
 }
 ```
 
 | Parameter | Description |
 | --- | --- |
-| `text_to_voice_model` | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts` |
-| `tts_voice_id` | Voices: `alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`, `ash`, `ballad`, `coral`, `sage`, `verse` |
+| `text_to_voice_model` | Optional, defaults to `gpt-realtime-2.1-mini` (Realtime API). `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` still work until they shut down on 2027-01-06 |
+| `tts_voice_id` | Voices: `marin`, `cedar`, `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`; `fable`, `onyx` and `nova` are only available on the `tts-*` models |
+
+With the default model, if the API base does not support the Realtime API, CowAgent falls back to `tts-1`.
 
 ## Embedding
 

@@ -642,9 +642,15 @@ class QQChannel(ChatChannel):
         receiver = context.get("receiver", "")
 
         if not msg:
-            # Active send (e.g. scheduled tasks), no original message to reply to
-            self._active_send_text(reply.content if reply.type == ReplyType.TEXT else str(reply.content),
-                                   receiver, is_group)
+            # Active send (e.g. scheduled tasks), no original message to reply to.
+            # Image, file and video replies have to be uploaded; the text API
+            # would deliver the path itself.
+            if reply.type in (ReplyType.IMAGE_URL, ReplyType.IMAGE, ReplyType.FILE,
+                              ReplyType.VIDEO, ReplyType.VIDEO_URL):
+                self._active_send_media(reply, receiver, is_group)
+            else:
+                self._active_send_text(reply.content if reply.type == ReplyType.TEXT else str(reply.content),
+                                       receiver, is_group)
             return
 
         event_type = getattr(msg, "event_type", "")
@@ -732,7 +738,12 @@ class QQChannel(ChatChannel):
     # ------------------------------------------------------------------
 
     def _active_send_text(self, content: str, receiver: str, is_group: bool):
-        """Send text without an original message (active push). QQ limits active messages to 4/month per user."""
+        """Send text without an original message (active push). QQ limits active messages to 4/month per user.
+
+        Raises when the platform refuses the push: the scheduler decides
+        delivery by catching an exception from ``send()``, so returning
+        silently here would mark a one-shot task as delivered and delete it.
+        """
         if not receiver:
             logger.warning("[QQ] No receiver for active send")
             return
@@ -745,7 +756,73 @@ class QQChannel(ChatChannel):
             "msg_type": 0,
         }
         event_label = "GROUP_ACTIVE" if is_group else "C2C_ACTIVE"
-        self._post_message(url, body, event_label)
+        if not self._post_message(url, body, event_label):
+            raise RuntimeError(
+                f"[QQ] Active {event_label} push refused for receiver={receiver}"
+            )
+
+    def _active_send_media(self, reply: Reply, receiver: str, is_group: bool):
+        """Upload and send an image, file or video with no message to reply to.
+
+        A scheduled reply keeps its written answer in ``text_content``; the
+        rich-media body has no text field, so that text goes out first. A
+        failed upload or a refused push raises, like ``_active_send_text``:
+        returning normally would mark the task delivered.
+        """
+        if not receiver:
+            logger.warning("[QQ] No receiver for active send")
+            return
+
+        text = getattr(reply, "text_content", None)
+        if text:
+            self._active_send_text(text, receiver, is_group)
+            time.sleep(0.3)
+
+        raw = reply.content if isinstance(reply.content, str) else str(reply.content or "")
+        if raw.startswith("file://"):
+            raw = raw[7:]
+
+        if reply.type in (ReplyType.IMAGE_URL, ReplyType.IMAGE):
+            file_type = QQ_FILE_TYPE_IMAGE
+            label = "image"
+        elif reply.type in (ReplyType.VIDEO, ReplyType.VIDEO_URL):
+            file_type = QQ_FILE_TYPE_VIDEO
+            label = "video"
+        else:
+            file_type = QQ_FILE_TYPE_FILE
+            label = "file"
+
+        kind = "groups" if is_group else "users"
+        upload_base = f"{QQ_API_BASE}/v2/{kind}/{receiver}"
+        file_name = getattr(reply, "file_name", "") or ""
+
+        if raw.startswith(("http://", "https://")):
+            file_info = self._upload_rich_media(
+                raw, file_type, None, "", file_name=file_name, upload_base=upload_base)
+        elif os.path.exists(raw):
+            try:
+                size = os.path.getsize(raw)
+            except OSError as e:
+                raise RuntimeError(f"[QQ] Active {label} unreadable: {e}") from e
+            if size > QQ_HARD_LIMIT_BYTES:
+                limit_mb = QQ_HARD_LIMIT_BYTES // (1024 * 1024)
+                raise RuntimeError(
+                    f"[QQ] Active {label} of {size / 1048576:.1f}MB exceeds the {limit_mb}MB limit"
+                )
+            file_info = self._upload_local_file(
+                raw, file_type, None, "", file_name=file_name, upload_base=upload_base)
+        else:
+            raise RuntimeError(f"[QQ] Active {label} not found: {raw}")
+
+        if not file_info:
+            raise RuntimeError(f"[QQ] Active {label} upload failed for receiver={receiver}")
+
+        body = {"msg_type": 7, "media": {"file_info": file_info}}
+        event_label = "GROUP_ACTIVE" if is_group else "C2C_ACTIVE"
+        if not self._post_message(f"{upload_base}/messages", body, event_label):
+            raise RuntimeError(
+                f"[QQ] Active {event_label} media push refused for receiver={receiver}"
+            )
 
     # ------------------------------------------------------------------
     # Send text
@@ -792,13 +869,17 @@ class QQChannel(ChatChannel):
             return ""
 
     def _upload_rich_media(self, file_url: str, file_type: int, msg: QQMessage,
-                           event_type: str, file_name: str = "") -> str:
+                           event_type: str, file_name: str = "", upload_base: str = "") -> str:
         """
         Upload media via QQ rich media API and return file_info.
         For group: POST /v2/groups/{group_openid}/files
         For c2c:   POST /v2/users/{openid}/files
+
+        ``upload_base`` is that prefix. Replies resolve it from the event;
+        an active send (no incoming message) passes it in.
         """
-        upload_base = self._resolve_upload_base(msg, event_type)
+        if not upload_base:
+            upload_base = self._resolve_upload_base(msg, event_type)
         if not upload_base:
             logger.warning(f"[QQ] Rich media upload not supported for event_type: {event_type}")
             return ""
@@ -837,9 +918,10 @@ class QQChannel(ChatChannel):
             return ""
 
     def _upload_rich_media_base64(self, file_path: str, file_type: int, msg: QQMessage,
-                                  event_type: str, file_name: str = "") -> str:
+                                  event_type: str, file_name: str = "", upload_base: str = "") -> str:
         """Upload local file via base64 file_data field."""
-        upload_base = self._resolve_upload_base(msg, event_type)
+        if not upload_base:
+            upload_base = self._resolve_upload_base(msg, event_type)
         if not upload_base:
             logger.warning(f"[QQ] Rich media upload not supported for event_type: {event_type}")
             return ""
@@ -921,9 +1003,10 @@ class QQChannel(ChatChannel):
         return md5.hexdigest(), sha1.hexdigest(), md5_10m.hexdigest()
 
     def _upload_rich_media_chunked(self, file_path: str, file_type: int, msg: QQMessage,
-                                   event_type: str, file_name: str = "") -> str:
+                                   event_type: str, file_name: str = "", upload_base: str = "") -> str:
         """Upload a local file via QQ's four-step chunked upload and return file_info."""
-        upload_base = self._resolve_upload_base(msg, event_type)
+        if not upload_base:
+            upload_base = self._resolve_upload_base(msg, event_type)
         if not upload_base:
             logger.warning(f"[QQ] Chunked upload not supported for event_type: {event_type}")
             return ""
@@ -1077,7 +1160,7 @@ class QQChannel(ChatChannel):
         return True
 
     def _upload_local_file(self, file_path: str, file_type: int, msg: QQMessage,
-                           event_type: str, file_name: str = "") -> str:
+                           event_type: str, file_name: str = "", upload_base: str = "") -> str:
         """Upload a local file: base64 up to the gateway cap, chunked beyond it."""
         try:
             size = os.path.getsize(file_path)
@@ -1086,11 +1169,13 @@ class QQChannel(ChatChannel):
             return ""
 
         if size <= QQ_BINARY_UPLOAD_LIMIT:
-            return self._upload_rich_media_base64(file_path, file_type, msg, event_type, file_name)
+            return self._upload_rich_media_base64(
+                file_path, file_type, msg, event_type, file_name, upload_base)
 
         logger.info(f"[QQ] File {size / 1048576:.1f}MB > "
                     f"{QQ_BINARY_UPLOAD_LIMIT // 1048576}MB gateway limit, using chunked upload")
-        return self._upload_rich_media_chunked(file_path, file_type, msg, event_type, file_name)
+        return self._upload_rich_media_chunked(
+            file_path, file_type, msg, event_type, file_name, upload_base)
 
     def _send_media_msg(self, file_info: str, msg: QQMessage, event_type: str, msg_id: str):
         """Send a message with msg_type=7 (rich media) using file_info."""

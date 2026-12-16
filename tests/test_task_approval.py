@@ -98,14 +98,17 @@ def test_decision_settles_once(store):
 # --- chat replies --------------------------------------------------------------
 
 @pytest.mark.parametrize("text,expected", [
-    ("通过 5", ("approve", 5, "")),
-    ("通过#5", ("approve", 5, "")),
-    ("approve 12", ("approve", 12, "")),
-    ("通过", ("approve", None, "")),
-    ("同意 5", ("approve", 5, "")),
-    ("驳回 5 改成明天发", ("reject", 5, "改成明天发")),
-    ("reject 3", ("reject", 3, "")),
-    ("驳回", ("reject", None, "")),
+    ("通过 5", ("approve", 5, "", None)),
+    ("通过#5", ("approve", 5, "", None)),
+    ("approve 12", ("approve", 12, "", None)),
+    ("通过", ("approve", None, "", None)),
+    ("同意 5", ("approve", 5, "", None)),
+    ("驳回 5 改成明天发", ("reject", 5, "改成明天发", None)),
+    ("reject 3", ("reject", 3, "", None)),
+    ("驳回", ("reject", None, "", None)),
+    ("通过 5 选 2", ("approve", 5, "", 1)),
+    ("通过 选1", ("approve", None, "", 0)),
+    ("approve 3 option 2", ("approve", 3, "", 1)),
 ])
 def test_parse_decisions(text, expected):
     assert parse(text) == expected
@@ -127,8 +130,6 @@ def test_reply_only_reaches_own_approvals(store):
         assert try_handle("通过 %d" % mine["id"], "feishu", "u1")
         decide.assert_called_once()
         assert try_handle("通过 %d" % mine["id"], "feishu", "u1") is not None
-    with patch("config.conf", return_value=_conf(enabled=False)):
-        assert try_handle("通过 %d" % mine["id"], "feishu", "u1") is None
 
 
 # --- decisions -------------------------------------------------------------------
@@ -163,6 +164,57 @@ def test_approve_requeues_with_the_note(store):
     assert "squash them" in task["pending_input"] and "squash them" in task["pending_display"]
 
 
+def test_picking_an_option_tells_the_task_which(store):
+    from agent.task.approval import DecisionError, decide
+
+    task = store.create_task("t", "p")
+    store.update_task(task["id"], status=st.WAITING)
+    appr = store.create_approval(task["id"], "PR #7?", session_id=task["session_id"],
+                                 options=["Merge", "Comment"], note_hint="Wording?")
+    assert appr["options"] == ["Merge", "Comment"] and appr["note_hint"] == "Wording?"
+    with pytest.raises(DecisionError):
+        decide(appr["id"], "approve", choice=2, background=False)
+    with patch("agent.task.runner.wake_runner"):
+        outcome = decide(appr["id"], "approve", note="be kind", choice=1, background=False)
+    assert outcome["approval"]["choice"] == "Comment"
+    task = store.get_task(task["id"])
+    assert "Comment" in task["pending_input"] and "be kind" in task["pending_input"]
+    assert "Comment" in task["pending_display"]
+
+
+def test_plain_approve_picks_the_first_option_and_reject_picks_none(store):
+    from agent.task.approval import decide
+
+    first = store.create_approval(0, "A?", session_id="s", options=["Merge", "Comment"])
+    second = store.create_approval(0, "B?", session_id="s", options=["Merge", "Comment"])
+    with patch("agent.task.approval._resume"):
+        assert decide(first["id"], "approve", background=False)["approval"]["choice"] == "Merge"
+        assert decide(second["id"], "reject", background=False)["approval"]["choice"] == ""
+
+
+def test_chat_reply_picks_an_option_and_the_card_lists_them(store):
+    from agent.task.commands import try_handle
+    from agent.task.notify import approval_card
+
+    appr = store.create_approval(0, "PR #7?", session_id="s", options=["Merge", "Comment"],
+                                 origin={"channel_type": "feishu", "receiver": "u1"})
+    text = approval_card(appr)
+    assert "1. Merge" in text and "2. Comment" in text
+    with patch("config.conf", return_value=_conf()), patch("agent.task.approval._resume"):
+        reply = try_handle("通过 %d 选 2" % appr["id"], "feishu", "u1")
+    assert "Comment" in reply
+    assert store.get_approval(appr["id"])["choice"] == "Comment"
+
+
+def test_chat_cards_point_local_screenshots_to_the_console():
+    from agent.task.notify import chat_details
+
+    text = "## Merge\n![PR 390x844](/Users/u/shots/a.png) ![](https://x.io/b.png)"
+    out = chat_details(text)
+    assert "/Users/u/shots" not in out and "PR 390x844" in out
+    assert "https://x.io/b.png" in out
+
+
 def test_changing_the_target_moves_open_approvals(store):
     from agent.task import runner
 
@@ -183,12 +235,10 @@ def test_changing_the_target_moves_open_approvals(store):
 
 # --- tool and api ------------------------------------------------------------------
 
-def test_task_tool_follows_the_master_switch():
+def test_task_tool_needs_no_switch():
     from agent.tools.task.task import TaskTool
 
-    with patch("config.conf", return_value=_conf(enabled=False)):
-        assert not TaskTool().is_available()
-    with patch("config.conf", return_value=_conf(enabled=True)):
+    with patch("config.conf", return_value={}):
         assert TaskTool().is_available()
 
 
@@ -215,6 +265,32 @@ def test_scheduled_runs_skip_the_concurrency_limit(store):
     assert launched == [st.SOURCE_SCHEDULE]
 
 
+def test_a_run_cut_off_by_the_step_limit_fails_unless_it_is_waiting(store):
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    def reply(prompt, context=None, on_event=None):
+        context["step_limit_reached"] = 100
+        return Reply(ReplyType.TEXT, "half done")
+
+    cut = store.create_task("cut", "p")
+    asked = store.create_task("asked", "p")
+    store.claim_next(2)
+    store.create_approval(asked["id"], "Merge?", session_id=asked["session_id"])
+    with patch("agent.task.origin.serving_web_channel", return_value=None), \
+            patch.object(runner, "_bridge_ref", SimpleNamespace(agent_reply=reply)), \
+            patch("agent.task.notify.notify_task_failed") as notified:
+        for task in (cut, asked):
+            runner.TaskRunner()._run(store.get_task(task["id"]), "", "tok")
+    cut, asked = store.get_task(cut["id"]), store.get_task(asked["id"])
+    assert cut["status"] == st.FAILED and "100" in cut["error"]
+    # The reason stays short; where it stopped is the run's reply, kept as the result.
+    assert "half done" not in cut["error"] and cut["result"] == "half done"
+    assert cut["error_kind"] == st.ERROR_STEP_LIMIT
+    assert notified.call_count == 1
+    assert asked["status"] == st.WAITING
+
+
 def test_a_firing_is_skipped_while_the_last_one_is_active(store):
     from agent.task import runner
 
@@ -229,25 +305,121 @@ def test_a_firing_is_skipped_while_the_last_one_is_active(store):
     assert store.count_tasks(schedule_id="job1") == 2
 
 
-def test_scheduled_result_is_delivered_as_the_original_reply(store):
+def test_each_firing_runs_in_a_session_of_its_own(store):
+    from agent.task import runner
+
+    with patch("config.conf", return_value=_conf(enabled=True)), \
+            patch("agent.task.runner.wake_runner"):
+        runner.handoff_scheduled_task(_SCHEDULE, "a1", "scheduled")
+        first = store.list_tasks(limit=1)[0]
+        store.update_task(first["id"], status=st.DONE)
+        runner.handoff_scheduled_task(_SCHEDULE, "a1", "scheduled")
+    sessions = [t["session_id"] for t in store.list_tasks(limit=10)]
+    assert sorted(sessions) == sorted(st.task_session_id(t["id"]) for t in store.list_tasks(limit=10))
+    assert len(set(sessions)) == 2
+
+
+def test_scheduled_board_prompt_explains_the_silence_marker():
+    from agent.task.runner import _build_prompt
+    from common.const import SILENT_REPLY_MARKER
+
+    prompt = _build_prompt({"source": st.SOURCE_SCHEDULE, "prompt": "Notify me only if the price drops"})
+    assert SILENT_REPLY_MARKER in prompt
+
+
+@pytest.mark.parametrize("content,should_send", [
+    ("[NO_REPLY]", False),
+    ('"\u200b[no_reply]"', False),
+    ("```text\n[NO_REPLY]\n```", False),
+    ("Price dropped to 42", True),
+    ("The alert mentions [NO_REPLY]", True),
+])
+def test_scheduled_text_delivery_after_handoff(store, tmp_path, content, should_send):
+    from agent.memory.conversation_store import ConversationStore
+    from agent.task import runner
+    from agent.tools.scheduler import integration
+    from bridge.reply import Reply, ReplyType
+
+    with patch.object(runner, "wake_runner"):
+        assert runner.handoff_scheduled_task(_SCHEDULE, "a1")
+    task, = store.claim_next(1, scheduled=True)
+    reply = Reply(ReplyType.TEXT, content)
+    history = ConversationStore(tmp_path / "history.db", "a1")
+    with patch.object(integration, "_resolve_delivery_channel") as resolve, \
+            patch.object(runner, "_schedule_of", return_value=_SCHEDULE), \
+            patch("agent.memory.get_conversation_store", return_value=history), \
+            patch.object(runner, "_run_agent", return_value=reply), \
+            patch.object(runner, "_get_bridge"), \
+            patch.object(integration, "_remember_delivered_output") as remember:
+        runner.TaskRunner()._run(task, "a1", "token")
+
+    finished = store.get_task(task["id"])
+    assert finished["status"] == st.DONE
+    unread = store.list_unread_results()
+    run, = history.list_runs(task_source="scheduler")
+    assert run["status"] == "done"
+    if should_send:
+        assert finished["result"] == content
+        assert [t["id"] for t in unread] == [task["id"]]
+        resolve.return_value.send.assert_called_once()
+        assert resolve.return_value.send.call_args.args[0] is reply
+        assert run["extras"]["output_preview"] == content
+        remember.assert_called_once()
+    else:
+        assert finished["result"] == ""
+        assert finished["read_at"] == finished["finished_at"]
+        assert unread == []
+        resolve.return_value.send.assert_not_called()
+        assert "output_preview" not in run["extras"]
+        remember.assert_not_called()
+
+
+@pytest.mark.parametrize("source,origin,step_limit", [
+    (st.SOURCE_MANUAL, {}, 0),
+    (st.SOURCE_SCHEDULE, {"follow_up": True}, 0),
+    (st.SOURCE_SCHEDULE, {}, 5),
+])
+def test_silence_marker_keeps_other_results_unread(store, source, origin, step_limit):
+    from agent.task import runner
+    from bridge.reply import Reply, ReplyType
+
+    store.create_task("report", "check the price", source=source, origin=origin)
+    task, = store.claim_next(1)
+    with patch.object(runner, "deliver_result"), patch.object(runner.TaskRunner, "_notify_failure"):
+        runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "[NO_REPLY]"), step_limit=step_limit)
+
+    unread, = store.list_unread_results()
+    assert unread["id"] == task["id"]
+    if step_limit:
+        assert unread["status"] == st.FAILED
+        assert unread["error_kind"] == st.ERROR_STEP_LIMIT
+    else:
+        assert unread["result"] == "[NO_REPLY]"
+
+
+@pytest.mark.parametrize("reply_type,ref", [
+    ("IMAGE", "/tmp/chart.png"), ("FILE", "file:///tmp/report.csv"), ("FILE", "[NO_REPLY]"),
+])
+def test_scheduled_result_is_delivered_as_the_original_reply(store, reply_type, ref):
     from agent.task import runner
     from bridge.reply import Reply, ReplyType
 
     task = store.create_task("daily", "report", source=st.SOURCE_SCHEDULE, schedule_id="job1",
                              origin={"channel_type": "feishu", "receiver": "u1", "session_id": "u1"})
-    store.update_task(task["id"], status=st.DONE, result="/tmp/chart.png")
-    image = Reply(ReplyType.IMAGE, "/tmp/chart.png")
+    store.claim_next(1)
+    attachment = Reply(ReplyType[reply_type], ref)
     with patch("agent.task.origin.send_to_origin", return_value=True) as send, \
             patch("agent.task.origin.send_text_to_origin") as send_text, \
             patch.object(runner, "_record_schedule_run", return_value="r1") as record, \
             patch.object(runner, "_schedule_of", return_value=_SCHEDULE), \
             patch.object(runner, "_get_bridge"), \
             patch("agent.tools.scheduler.integration._remember_delivered_output") as remember:
-        runner.deliver_result(store.get_task(task["id"]), reply=image)
-    assert send.call_args.args[1] is image
+        runner.TaskRunner()._finish(task, attachment)
+    assert send.call_args.args[1] is attachment
+    assert [t["id"] for t in store.list_unread_results()] == [task["id"]]
     send_text.assert_not_called()
     assert record.call_args.kwargs["status"] == "done"
-    assert remember.call_args.args[3] == "/tmp/chart.png"
+    assert remember.call_args.args[3] == ref
 
 
 def _call(handler, method, body=None, params=None):

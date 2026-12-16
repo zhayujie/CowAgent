@@ -1,0 +1,25 @@
+// Points every Maven Central repository, including the ones React Native's
+// Gradle plugin declares in node_modules, at Google's mirror of it. Central
+// rate-limits shared CI addresses and then answers 429 / 403, which Gradle
+// does not fall through to the next repository on.
+def central = ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def redirect = { RepositoryHandler repos ->
+  repos.withType(MavenArtifactRepository).configureEach { repo ->
+    if (central.any { repo.url.toString().startsWith(it) }) {
+      repo.url = mirror
+    }
+  }
+}
+
+beforeSettings { settings ->
+  redirect(settings.pluginManagement.repositories)
+  redirect(settings.buildscript.repositories)
+  redirect(settings.dependencyResolutionManagement.repositories)
+}
+
+allprojects {
+  redirect(buildscript.repositories)
+  redirect(repositories)
+}

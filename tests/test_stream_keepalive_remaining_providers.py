@@ -83,7 +83,9 @@ def _patch(mod, class_name, attrs, lines, monkeypatch, tick_seconds, timeout):
     ticks = iter(range(0, tick_seconds * (len(lines) + 2), tick_seconds))
     monkeypatch.setattr(
         mod, "time",
-        SimpleNamespace(time=lambda: next(ticks), sleep=lambda *_: None),
+        SimpleNamespace(
+            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda *_: None
+        ),
     )
     if timeout is not None:
         monkeypatch.setattr(mod, "STREAM_KEEPALIVE_MAX_SECONDS", timeout, raising=False)

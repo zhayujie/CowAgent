@@ -58,7 +58,8 @@ function startWeixinActiveStatusPoll(iid) {
                 delete _weixinShownQr[iid];
                 channelsData = data.channels;
                 channelInstancesView = data.instances || [];
-                renderActiveChannels();
+                renderIntegrations();
+                refreshChannelDetail(iid);
             } else {
                 const local = isWeixinInstanceCard(iid)
                     ? channelInstancesView.find(i => i.instance_id === iid)
@@ -71,14 +72,6 @@ function startWeixinActiveStatusPoll(iid) {
     }, 3000);
 }
 
-const WEIXIN_WAITING_DOT = 'bg-amber-400 animate-pulse';
-
-function weixinWaitingStatusHtml(loginStatus) {
-    return loginStatus === 'scanned'
-        ? `<span class="text-xs text-primary-500">${t('weixin_scan_scanned')}</span>`
-        : `<span class="text-xs text-amber-500">${t('weixin_scan_waiting')}</span>`;
-}
-
 function weixinScanPromptHtml(iid) {
     return `<div id="weixin-active-qr-${escapeHtml(iid)}" class="flex flex-col items-center py-2">
                 <button onclick="showWeixinActiveQr('${escapeHtml(iid)}')"
@@ -89,10 +82,10 @@ function weixinScanPromptHtml(iid) {
             </div>`;
 }
 
-// Logged-in cards are watched as well: the server can drop a login at any
+// Logged-in rows are watched as well: the server can drop a login at any
 // time (e.g. the same WeChat account was scanned into another channel), and
-// the card must switch to the scan prompt without a reload of the view.
-// "unknown" is left alone: it is what a card reads while its channel restarts.
+// the row must switch to the scan prompt without a reload of the view.
+// "unknown" is left alone: it is what a row reads while its channel restarts.
 let _weixinLoginWatchTimer = null;
 const WEIXIN_LOGIN_WATCH_MS = 8000;
 const WEIXIN_LOGGED_OUT_STATES = ['waiting_scan', 'scanned', 'idle'];
@@ -115,7 +108,7 @@ function startWeixinLoginWatch(iids) {
             if (data.status !== 'success') { startWeixinLoginWatch(iids); return; }
             const still = [];
             iids.forEach(iid => {
-                if (!document.getElementById(`channel-card-${iid}`)) return;
+                if (!document.getElementById(`intg-row-${iid}`)) return;
                 const wx = findWeixinEntry(data, iid);
                 if (wx && WEIXIN_LOGGED_OUT_STATES.indexOf(wx.login_status) !== -1) {
                     markWeixinCardLoggedOut(iid, wx.login_status);
@@ -128,28 +121,15 @@ function startWeixinLoginWatch(iids) {
     }, WEIXIN_LOGIN_WATCH_MS);
 }
 
-// Patch just this card into its "scan to log in" state. Re-rendering the whole
-// list would discard unsaved input and open QR panels on the other cards.
+// The list holds no input, so it simply re-renders (which also starts this
+// row's status poll); an open dialog only swaps its connection pane.
 function markWeixinCardLoggedOut(iid, loginStatus) {
-    const card = document.getElementById(`channel-card-${iid}`);
-    if (!card) return;
     const local = isWeixinInstanceCard(iid)
         ? channelInstancesView.find(i => i.instance_id === iid)
         : channelsData.find(c => c.name === 'weixin');
     if (local) local.login_status = loginStatus;
-
-    const dot = document.getElementById(`ch-login-dot-${iid}`);
-    if (dot) dot.className = `w-2 h-2 rounded-full ${WEIXIN_WAITING_DOT}`;
-    const text = document.getElementById(`ch-login-text-${iid}`);
-    if (text) text.innerHTML = weixinWaitingStatusHtml(loginStatus);
-
-    if (!document.getElementById(`weixin-active-qr-${iid}`)) {
-        const header = card.firstElementChild;
-        if (header) header.classList.add('mb-5');
-        const anchor = card.querySelector('.channel-agent-bind') || header;
-        if (anchor) anchor.insertAdjacentHTML('afterend', weixinScanPromptHtml(iid));
-    }
-    startWeixinActiveStatusPoll(iid);
+    renderIntegrations();
+    refreshChannelDetail(iid);
 }
 
 function syncWeixinInstanceQr(iid, loginStatus) {
@@ -315,21 +295,9 @@ function connectWeixinAfterQr() {
     })
     .then(r => r.json())
     .then(data => {
-        if (data.status === 'success') {
-            // Multi-Agent: the new Weixin instance only lives in the server's
-            // channel_instances yet, and its card is rendered from that list —
-            // so reload the channels view to make it appear. Re-rendering from
-            // the stale local state would drop the freshly scanned card until a
-            // manual refresh. Legacy single-instance patches local state.
-            if (isMultiInstanceType('weixin') || data.instance_id) {
-                setTimeout(() => loadChannelsView(), 1500);
-                return;
-            }
-            const ch = channelsData.find(c => c.name === 'weixin');
-            if (ch) ch.active = true;
-            setTimeout(() => renderActiveChannels(), 1500);
-        }
+        if (data.status !== 'success') throw new Error(data.message || t('channels_connect_error'));
+        onChannelConnected('weixin', 1500);
     })
-    .catch(() => {});
+    .catch(e => _wsToast(e.message || t('channels_connect_error')));
 }
 

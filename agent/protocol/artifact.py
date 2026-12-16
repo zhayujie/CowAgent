@@ -213,10 +213,8 @@ def safe_build_artifact(path: str, workspace_root: Optional[str] = None) -> Opti
 # Source, logs and data files are left out: commands rewrite those constantly
 # while building or debugging, and none of that is a deliverable.
 _COMMAND_KINDS = ("html", "markdown", "image", "video", "audio", "pdf", "csv", "office")
-_COMMAND_EXTS = sorted(
-    {ext[1:] for kind in _COMMAND_KINDS for ext in _EXT_KINDS[kind]},
-    key=len, reverse=True,
-)
+_DELIVERABLE_EXTS = frozenset(ext for kind in _COMMAND_KINDS for ext in _EXT_KINDS[kind])
+_COMMAND_EXTS = sorted((ext[1:] for ext in _DELIVERABLE_EXTS), key=len, reverse=True)
 _COMMAND_PATH_STOP = r"""\s'"`<>|;&()=,{}\[\]（）【】「」《》“”‘’，、：；"""
 _COMMAND_PATH_RE = re.compile(
     r"[^%s]*[^%s/\\]\.(?:%s)(?![\w.])"
@@ -305,6 +303,89 @@ def command_files_from_result(raw: Any) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
+# Files changed under a directory
+# ---------------------------------------------------------------------------
+
+# Dependency caches: walking them costs more than the turn, and nothing in
+# them is a deliverable.
+_SCAN_SKIPPED_DIRS = frozenset({"node_modules", "__pycache__", "venv", "site-packages"})
+_SCAN_MAX_ENTRIES = 20000
+
+
+def snapshot_dir_files(root: str) -> Optional[Dict[str, tuple]]:
+    """State of the user-facing files under ``root``, for a run whose writes
+    can't be traced one by one (an external engine's turn).
+
+    Returns None when ``root`` is missing or holds more entries than can be
+    compared cheaply; a partial snapshot would credit every unseen file.
+    """
+    if not root or not os.path.isdir(root):
+        return None
+    files: Dict[str, tuple] = {}
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        top = dirpath == root
+        dirnames[:] = [
+            d for d in dirnames
+            if not d.startswith(".") and d not in _SCAN_SKIPPED_DIRS
+            and not (top and d in INTERNAL_DIRS)
+        ]
+        seen += len(dirnames) + len(filenames)
+        if seen > _SCAN_MAX_ENTRIES:
+            return None
+        for name in filenames:
+            if name.startswith(".") or os.path.splitext(name)[1].lower() not in _DELIVERABLE_EXTS:
+                continue
+            path = os.path.join(dirpath, name)
+            sig = _file_signature(path)
+            if sig is not None:
+                files[path] = sig
+    return files
+
+
+def files_changed_in_dir(root: str, before: Optional[Dict[str, tuple]]) -> List[str]:
+    """User-facing files under ``root`` created or modified since ``before``
+    (see snapshot_dir_files), newest first."""
+    if before is None:
+        return []
+    after = snapshot_dir_files(root)
+    if after is None:
+        return []
+    changed = sorted(
+        (path for path, sig in after.items() if before.get(path) != sig),
+        key=lambda path: after[path][0], reverse=True,
+    )
+    found: List[str] = []
+    for path in changed:
+        real = os.path.realpath(path)
+        if real not in found and safe_build_artifact(real, root):
+            found.append(real)
+            if len(found) >= _COMMAND_FILES_MAX:
+                break
+    return found
+
+
+def reported_files(extras: Any) -> List[str]:
+    """Paths a stored message's ``extras`` reports under ``files_written``.
+
+    The turn that wrote them already judged them against its own working
+    directory (see files_changed_in_dir), which need not be the session's
+    root, so they are built like sent files rather than filtered again.
+    """
+    files = extras.get(_COMMAND_FILES_KEY) if isinstance(extras, dict) else None
+    if not isinstance(files, list):
+        return []
+    return [str(p) for p in files if isinstance(p, str) and p]
+
+
+def peer_artifacts(paths: List[str], session_id: str, agent_id: str) -> List[Dict]:
+    """Artifact cards for the files a teammate's turn reported, the way a
+    local run announces what its file tools wrote."""
+    root = artifact_root_for(session_id, agent_id)
+    return [a for a in (build_sent_artifact(p, root) for p in paths) if a]
+
+
+# ---------------------------------------------------------------------------
 # Artifact index: what a stored stretch of conversation produced
 # ---------------------------------------------------------------------------
 
@@ -349,9 +430,10 @@ def _tool_results(messages: List[Dict]) -> Dict[str, Dict]:
 def collect_message_artifacts(messages: List[Dict], workspace_root: str) -> List[Dict]:
     """User-facing files produced by a list of stored (LLM-format) messages.
 
-    Covers files written by `write`/`edit`, those a `bash` command or a
-    `subagent` reports, files delivered with `send`, and media embedded in the
-    reply text. Every entry is
+    Covers files written by `write`/`edit`, those a `bash` command, a
+    `subagent` or an `agent_delegate` call reports, those an external engine's
+    turn reports in its message ``extras``, files delivered with `send`, and
+    media embedded in the reply text. Every entry is
     an existing file: ``{"path", "kind", "size", "source"}``, deduplicated.
     """
     if not messages or not workspace_root:
@@ -373,6 +455,8 @@ def collect_message_artifacts(messages: List[Dict], workspace_root: str) -> List
     for msg in messages:
         if not isinstance(msg, dict) or msg.get("role") != "assistant":
             continue
+        for path in reported_files(msg.get("extras")):
+            add(build_sent_artifact(path, root), "external")
         content = msg.get("content")
         blocks = content if isinstance(content, list) else [{"type": "text", "text": content or ""}]
         for block in blocks:
@@ -406,6 +490,9 @@ def collect_message_artifacts(messages: List[Dict], workspace_root: str) -> List
                 elif name == "bash" and result:
                     for path in command_files_from_result(result["content"]):
                         add(safe_build_artifact(path, root), "bash")
+                elif name == "agent_delegate" and result:
+                    for path in command_files_from_result(result["content"]):
+                        add(build_sent_artifact(path, root), "agent_delegate")
                 elif name == "subagent" and result:
                     data = _result_json(result["content"])
                     items = data.get("results") if isinstance(data, dict) else None

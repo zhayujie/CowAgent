@@ -19,9 +19,10 @@ import {GroupLabel, PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
 import {
   BUILTIN_VIEWS,
-  isPinnedAnchor,
+  isLocalOnlyHidden,
   isPinnedMenuItem,
   menuItemIcon,
+  pinnedAnchorId,
   pinnedGroupId,
   pinnedGroupLabel,
 } from '../navigation/menuViews';
@@ -38,7 +39,7 @@ import {
   newMenuItemId,
   useMenuStore,
 } from '../store/menuStore';
-import {describeConnectError} from '../store/serverStore';
+import {describeConnectError, useLocalServer} from '../store/serverStore';
 import {makeStyles, useTheme} from '../theme/theme';
 
 type Props = StackScreenProps<RootStackParamList, 'MenuEditor'>;
@@ -51,6 +52,7 @@ export function MenuEditorScreen({navigation}: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const doc = useMenuStore(s => s.doc);
+  const local = useLocalServer();
   const customised = useMenuStore(s => s.customised);
   const load = useMenuStore(s => s.load);
   const setHidden = useMenuStore(s => s.setHidden);
@@ -151,8 +153,9 @@ export function MenuEditorScreen({navigation}: Props) {
       <PageHeader title={tr('settings_menu')} onBack={navigation.goBack} />
       <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}}>
         {doc.groups.map(g => {
-          const items = g.items.filter(editable);
+          const items = g.items.filter(i => editable(i) && !(local && isLocalOnlyHidden(i)));
           const pinnedHere = g.id === pinnedHome;
+          const anchorId = pinnedHere ? pinnedAnchorId(items) : null;
           // Holds only pages this app doesn't list, such as Logs.
           if (!items.length && !pinnedHere && groupKeepsPages(g)) {
             return null;
@@ -172,11 +175,11 @@ export function MenuEditorScreen({navigation}: Props) {
                 }>
                 {menuGroupLabel(g)}
               </GroupLabel>
-              {pinnedHere && !items.some(isPinnedAnchor) && artifactsRow(false)}
+              {pinnedHere && anchorId === null && artifactsRow(false)}
               {items.map(item => (
                 <React.Fragment key={item.id}>
                   {itemRow(item)}
-                  {pinnedHere && isPinnedAnchor(item) && artifactsRow(false)}
+                  {pinnedHere && item.id === anchorId && artifactsRow(false)}
                 </React.Fragment>
               ))}
               <SettingRow

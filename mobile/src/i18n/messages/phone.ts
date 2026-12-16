@@ -17,6 +17,9 @@ const zh = {
   phone_tool_health: '健康数据',
   phone_tool_health_desc:
     '读取手环、手表等同步到手机健康中心的步数、睡眠、心率、血氧和运动记录；安卓需系统提供健康数据共享（Health Connect），只读不写',
+  phone_tool_ui: '操作其他应用',
+  phone_tool_ui_desc:
+    '经你同意后，在其他应用里替你点击、输入和滚动；需在系统无障碍设置里单独开启，屏幕顶部全程显示每一步，可随时接管',
   phone_platforms: '支持 {platforms}',
   phone_platform_android: 'Android',
   phone_platform_ios: 'iOS',
@@ -33,6 +36,7 @@ const zh = {
   phone_ask_calendar_create: '添加日程',
   phone_ask_contacts: '查找联系人',
   phone_ask_health: '读取你的健康数据',
+  phone_ask_ui: '操作这个应用',
   phone_health_steps: '步数',
   phone_health_sleep: '睡眠',
   phone_health_heart_rate: '心率',
@@ -44,6 +48,7 @@ const zh = {
   phone_deny: '拒绝',
   phone_always: '始终允许，不再询问',
   phone_trusted_note: '这项操作已设为始终允许',
+  phone_trusted_some: '部分操作已设为始终允许',
   phone_trusted_revoke: '改为每次询问',
   phone_trusted_revoked: '以后每次都会先询问你',
   phone_blocked_title: '{permission}权限已关闭',
@@ -73,6 +78,9 @@ const en: Record<keyof typeof zh, string> = {
   phone_tool_health: 'Health data',
   phone_tool_health_desc:
     'Read steps, sleep, heart rate, blood oxygen and workouts synced into the phone health store; Android needs Health Connect; read-only',
+  phone_tool_ui: 'Operate other apps',
+  phone_tool_ui_desc:
+    'With your OK, taps, types and scrolls in another app for you; turned on separately in Accessibility settings, every step shown at the top, take over any time',
   phone_platforms: 'On {platforms}',
   phone_platform_android: 'Android',
   phone_platform_ios: 'iOS',
@@ -89,6 +97,7 @@ const en: Record<keyof typeof zh, string> = {
   phone_ask_calendar_create: 'add an event',
   phone_ask_contacts: 'look up a contact',
   phone_ask_health: 'read your health data',
+  phone_ask_ui: 'operate this app',
   phone_health_steps: 'Steps',
   phone_health_sleep: 'Sleep',
   phone_health_heart_rate: 'Heart rate',
@@ -100,6 +109,7 @@ const en: Record<keyof typeof zh, string> = {
   phone_deny: 'Deny',
   phone_always: "Always allow, don't ask again",
   phone_trusted_note: 'This is always allowed',
+  phone_trusted_some: 'Some of this is always allowed',
   phone_trusted_revoke: 'Ask every time',
   phone_trusted_revoked: "You'll be asked first from now on",
   phone_blocked_title: '{permission} access is off',

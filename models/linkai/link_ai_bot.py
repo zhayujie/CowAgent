@@ -131,8 +131,8 @@ class LinkAIBot(Bot, OpenAICompatibleBot):
     def get_api_config(self):
         """Get API configuration for OpenAI-compatible base class"""
         return {
-            'api_key': conf().get("open_ai_api_key"),  # LinkAI uses OpenAI-compatible key
-            'api_base': conf().get("open_ai_api_base", "https://api.link-ai.tech/v1"),
+            'api_key': conf().get("linkai_api_key"),
+            'api_base': f"{_linkai_base_url()}/v1",
             'model': conf().get("model", "gpt-3.5-turbo"),
             'default_temperature': conf().get("temperature", 0.9),
             'default_top_p': conf().get("top_p", 1.0),
@@ -809,7 +809,7 @@ def _handle_linkai_sync_response(self, base_url, headers, body):
 def _handle_linkai_stream_response(self, base_url, headers, body):
     """Handle streaming LinkAI API response"""
     try:
-        last_data_at = time.time()
+        last_data_at = time.monotonic()
         res = requests.post(
             url=base_url + "/v1/chat/completions",
             json=body,
@@ -839,7 +839,7 @@ def _handle_linkai_stream_response(self, base_url, headers, body):
             if line:
                 line = line.decode('utf-8')
                 if line.startswith(":"):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[LinkAI] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -853,7 +853,7 @@ def _handle_linkai_stream_response(self, base_url, headers, body):
                     # Empty chunk lets the caller check for cancel while the server is queueing
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
                 if line.startswith('data: '):
                     line = line[6:]  # Remove 'data: ' prefix
                     if line == '[DONE]':

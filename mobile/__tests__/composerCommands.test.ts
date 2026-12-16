@@ -1,4 +1,4 @@
-import {matchMention, matchSlash} from '../src/utils/composerCommands';
+import {canSteerDraft, matchMention, matchSlash} from '../src/utils/composerCommands';
 
 describe('matchSlash', () => {
   it('lists every command for a bare slash', () => {
@@ -17,6 +17,17 @@ describe('matchSlash', () => {
   it('ignores prose and multi-line text', () => {
     expect(matchSlash('hello /help')).toEqual([]);
     expect(matchSlash('/he\nllo')).toEqual([]);
+  });
+});
+
+describe('canSteerDraft', () => {
+  it.each(['use the smaller file', '/steer use the smaller file', '  /STEER\nkeep the table  '])(
+    'allows guidance during a run: %s',
+    text => expect(canSteerDraft(text)).toBe(true),
+  );
+
+  it.each([' ', '/steer ', '/steering', '/cancel'])('keeps other input out of the steer action: %s', text => {
+    expect(canSteerDraft(text)).toBe(false);
   });
 });
 

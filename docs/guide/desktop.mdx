@@ -5,7 +5,7 @@ description: "Download and install the CowAgent desktop app for macOS (Apple Sil
 
 CowAgent ships a ready-to-use desktop client with the Agent runtime bundled in — **no need to install Python or dependencies manually**. Just download, install, and run your local super AI assistant.
 
-<Frame caption="It drives your browser, terminal, and file system directly, with long-term memory, a personal knowledge base, and self-evolution — all running locally.">
+<Frame caption="It drives your browser, terminal, and file system directly, with long-term memory, a local knowledge base, and self-evolution — all running locally.">
   <video controls preload="metadata" playsInline className="w-full rounded-xl" src="https://cdn.cowagent.ai/desktop/video/cow-demo-en-v1.mp4" />
 </Frame>
 
@@ -34,6 +34,20 @@ CowAgent ships a ready-to-use desktop client with the Agent runtime bundled in �
 
 The desktop client has built-in auto-update. When a new version is available it is detected automatically; you can also manually "Check for updates" from the menu in the bottom-left corner and upgrade with one click.
 
+## Operate Apps on Your Computer
+
+In the client, the agent can open other apps on your computer, read their windows, and click, type, press keys and scroll, for tasks across apps such as adding calendar events or filling in forms.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/computer-use.png" alt="Operate apps on your computer" width="800" />
+</Frame>
+
+- **Permissions**: on macOS, turn on CowAgent in System Settings > Privacy & Security > Accessibility the first time. For screenshots, also turn on Screen & System Audio Recording (Screen Recording on older macOS) and reopen CowAgent. Windows needs no extra permission.
+- **Watch and stop**: while it works, the window being operated is highlighted and the current step shows at the bottom. Click Stop or press Esc to end it at once; it returns to the chat when done.
+- **Who can use it**: only the admin's chats and tasks the admin created.
+
+See [computer - Computer Use](/tools/computer) for the supported actions and safety limits.
+
 ## Desktop vs. Command-line Deployment
 
 - **Desktop client**: best for personal use on your own computer — works out of the box, GUI-based, auto-updating.
@@ -45,7 +59,7 @@ Once the desktop client is running, it listens on port `9876` locally, and its b
 
 If that port is unavailable (for example reserved by Hyper-V/WSL2 on Windows), the client automatically falls back to another one and still starts normally. The actual port is shown on the `Local access` line in `run.log`, and you can pin one by setting `web_port` in `config.json`.
 
-By default only this machine can connect. To open it from other devices on the same network, change the listen address to `0.0.0.0` or this machine's local IP under **Config → Integrations** (an access password is required first); the addresses other devices can open are shown below it.
+By default only this machine can connect. To open it from other devices on the same network, change the listen address to `0.0.0.0` or this machine's local IP under **Integrations → Settings → Addresses** (an access password is required first); the addresses other devices can open are shown below it.
 
 ## Connect Your Phone and Other Devices
 

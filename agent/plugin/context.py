@@ -18,12 +18,16 @@ from agent.plugin.manifest import Manifest
 # Lifecycle events a hook can attach to.
 MESSAGE_IN = "message.in"      # a user message reaches the kernel; may rewrite or answer it
 PROMPT_BUILD = "prompt.build"  # the system prompt is assembled; may add a short section
+TOOL_BEFORE = "tool.before"    # a tool is about to run; may refuse it, never allow more
 TOOL_AFTER = "tool.after"      # a tool returned; may rewrite the result the model reads
 REPLY_RENDER = "reply.render"  # a reply is about to go out on a channel; may rewrite it
 TURN_END = "turn.end"          # an agent run finished; observe only
+IDENTITY_RESOLVE = "identity.resolve"  # a channel sender's role is decided; may rewrite it
 
-EVENTS = frozenset({MESSAGE_IN, PROMPT_BUILD, TOOL_AFTER, REPLY_RENDER, TURN_END})
-MODIFY_EVENTS = frozenset({MESSAGE_IN, TOOL_AFTER, REPLY_RENDER})
+EVENTS = frozenset({MESSAGE_IN, PROMPT_BUILD, TOOL_BEFORE, TOOL_AFTER, REPLY_RENDER, TURN_END, IDENTITY_RESOLVE})
+MODIFY_EVENTS = frozenset({MESSAGE_IN, TOOL_BEFORE, TOOL_AFTER, REPLY_RENDER, IDENTITY_RESOLVE})
+# The permission a modify hook on each event needs; "hook.modify" for the rest.
+MODIFY_PERMISSION = {IDENTITY_RESOLVE: "identity"}
 
 
 class PluginError(Exception):
@@ -48,6 +52,21 @@ class Command:
 
 
 @dataclass
+class Device:
+    plugin_id: str
+    name: str
+    tools: tuple
+    available: Optional[Callable] = None
+    description: str = ""
+
+
+# Keys a plugin engine may set, out of those the built-in presets use. The
+# ones mapping CowAgent's own credentials into the program stay built-in.
+ENGINE_KEYS = frozenset({"name", "description", "command", "fallback", "install", "writable",
+                         "modes", "env", "login", "env_keys"})
+
+
+@dataclass
 class Scope:
     """Everything one plugin registered."""
 
@@ -58,6 +77,9 @@ class Scope:
     mcp_servers: List[dict] = field(default_factory=list)
     channels: Dict[str, Callable] = field(default_factory=dict)
     providers: Dict[str, Callable] = field(default_factory=dict)
+    subagents: Dict[str, Any] = field(default_factory=dict)
+    engines: Dict[str, dict] = field(default_factory=dict)
+    devices: Dict[str, Device] = field(default_factory=dict)
     unload: List[Callable] = field(default_factory=list)
 
 
@@ -126,15 +148,16 @@ class PluginContext:
 
         Observe hooks run in the background and cannot change anything.
         Modify hooks run in line with a timeout and need ``hook.modify`` in
-        the manifest. ``channel`` limits ``message.in`` and ``reply.render``
-        to one channel type.
+        the manifest (``identity`` for ``identity.resolve``). ``channel``
+        limits ``message.in`` and ``reply.render`` to one channel type.
         """
         if event not in EVENTS:
             raise PluginError(f"unknown event {event!r}; known: {sorted(EVENTS)}")
         if modify and event not in MODIFY_EVENTS:
             raise PluginError(f"{event} cannot be modified")
-        if modify and "hook.modify" not in self.manifest.permissions:
-            raise PluginError(f"modify hook on {event} needs 'hook.modify' in permissions")
+        needed = MODIFY_PERMISSION.get(event, "hook.modify")
+        if modify and needed not in self.manifest.permissions:
+            raise PluginError(f"modify hook on {event} needs '{needed}' in permissions")
 
         def register(f):
             self.scope.hooks.append(Hook(self.id, event, f, modify, channel))
@@ -173,6 +196,62 @@ class PluginContext:
         if not name or not callable(factory):
             raise PluginError("ctx.provider() takes a name and a bot class")
         self.scope.providers[name] = factory
+
+    def agent(self, name: str, description: str, prompt: str = "", tools: Optional[List[str]] = None,
+              command: Optional[List[str]] = None, **engine):
+        """Provide an Agent: a sub agent type, or an engine team Agents run on.
+
+        With ``prompt``, a type the main Agent can spawn, in the same shape as
+        a template under ``<workspace>/subagents``; ``tools`` limits it to
+        those tool names. With ``command``, a program speaking ACP over
+        stdio, selected in the roster as ``{"protocol": "acp", "preset":
+        name}``; ``engine`` takes the built-in presets' keys such as ``env``,
+        ``writable`` and ``modes``.
+        """
+        from agent.external.spec import _ID_RE
+
+        name = (name or "").strip()
+        description = (description or "").strip()
+        if not _ID_RE.match(name) or not description:
+            raise PluginError("ctx.agent() takes a valid name and a description")
+        if bool(prompt) == bool(command):
+            raise PluginError("ctx.agent() takes either prompt (a sub agent) or command (an engine)")
+        if prompt:
+            from agent.subagent.templates import SubagentTemplate, _parse_tools
+
+            if engine:
+                raise PluginError(f"engine settings {sorted(engine)} need command, not prompt")
+            self.scope.subagents[name] = SubagentTemplate(
+                name=name, description=description, prompt=prompt.strip(),
+                tools=_parse_tools(tools), source=f"plugin:{self.id}",
+            )
+            return
+        unknown = set(engine) - ENGINE_KEYS
+        if unknown:
+            raise PluginError(f"unknown engine settings {sorted(unknown)}")
+        if isinstance(command, str) or not command or not all(isinstance(c, str) and c for c in command):
+            raise PluginError("ctx.agent() command must be a list of strings")
+        self.scope.engines[name] = {"name": name, **engine, "description": description,
+                                    "command": list(command)}
+
+    def device(self, name: str, tools: List[Any], available: Optional[Callable] = None,
+               description: str = ""):
+        """Provide a device's capabilities: tools that act on it.
+
+        ``tools`` takes what ``ctx.tool()`` takes. They are offered only while
+        ``available()`` returns true, e.g. while the device is connected; one
+        that raises counts as not there.
+        """
+        name = (name or "").strip()
+        if not name or not tools:
+            raise PluginError("ctx.device() takes a name and its tools")
+        if available is not None and not callable(available):
+            raise PluginError("ctx.device() available must be callable")
+        before = set(self.scope.tools)
+        for tool in tools:
+            self.tool(tool)
+        names = tuple(n for n in self.scope.tools if n not in before)
+        self.scope.devices[name] = Device(self.id, name, names, available, description)
 
     def on_unload(self, fn: Callable):
         """Run ``fn`` when the plugin is disabled, e.g. to stop its threads."""

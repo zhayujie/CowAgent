@@ -337,7 +337,7 @@ class MimoBot(Bot, OpenAICompatibleBot):
             current_tool_calls = {}
             finish_reason = None
             stream_usage = None  # Provider-reported token usage (include_usage)
-            last_data_at = time.time()
+            last_data_at = time.monotonic()
 
             for line in response.iter_lines():
                 if not line:
@@ -345,7 +345,7 @@ class MimoBot(Bot, OpenAICompatibleBot):
 
                 line = line.decode("utf-8")
                 if line.startswith(":"):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[MIMO] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -359,7 +359,7 @@ class MimoBot(Bot, OpenAICompatibleBot):
                     # Empty chunk lets the caller check for cancel while the server is queueing
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
 
                 if line.startswith("data: "):
                     data_str = line[6:]

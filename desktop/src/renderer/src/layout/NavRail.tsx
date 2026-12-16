@@ -35,13 +35,14 @@ import Tooltip from '../components/Tooltip'
 import InstanceSwitcher from '../components/instances/InstanceSwitcher'
 import { useInstanceStore } from '../store/instanceStore'
 import { useMenuStore } from '../store/menuStore'
+import { useTaskStore } from '../store/taskStore'
 import { groupLabel, itemIcon, itemLabel, itemRoute, itemShows } from '../lib/menu'
 import { product } from '@product'
 
 // Fallback shown when app.getVersion() is unavailable (dev/web preview). Keep
 // in sync with desktop/package.json "version"; the packaged app overrides this
 // with the real value via IPC, so it only matters outside a packaged build.
-const FALLBACK_VERSION = '2.3.0'
+const FALLBACK_VERSION = '2.3.1'
 
 // External links opened in the user's default browser. The window-open handler
 // in the main process routes window.open() through shell.openExternal.
@@ -87,6 +88,8 @@ const NavRail: React.FC<NavRailProps> = ({ onLangChange }) => {
   }
 
   const menu = useMenuStore((s) => s.doc)
+  // The Tasks entry's label and icon follow whether background tasks exist.
+  useTaskStore((s) => s.enabled)
   const openMenuEditor = useMenuStore((s) => s.openEditor)
   // Always draw by group — the built-in menu is "Chat" / "Manage" until the
   // user saves their own. Empty groups (e.g. footer-only Monitor) drop out.
@@ -239,7 +242,10 @@ const NavRail: React.FC<NavRailProps> = ({ onLangChange }) => {
               {items.map((item) => {
                 const Icon = itemIcon(item)
                 const label = itemLabel(item)
-                const isActive = location.pathname === itemRoute(item)
+                const route = itemRoute(item)
+                // A task's page belongs to the Tasks entry.
+                const isActive =
+                  location.pathname === route || (route === '/tasks' && location.pathname.startsWith('/task/'))
                 return (
                   <button
                     key={item.id}

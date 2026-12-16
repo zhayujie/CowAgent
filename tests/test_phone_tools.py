@@ -392,3 +392,203 @@ def test_phone_routes_answer_the_app_alone(monkeypatch, mobile, loopback, authed
     else:
         with pytest.raises(Refused, match=expected):
             api._guard()
+
+
+class _Control:
+    """Stands in for the Android app's AppControl."""
+
+    def __init__(self, ready=True, answers=None, active=False):
+        self._ready = ready
+        self._active = active
+        self.calls = []
+        self.answers = answers or {}
+        self.summaries = []
+
+    def ready(self):
+        return self._ready
+
+    def active(self):
+        return self._active
+
+    def done(self, summary):
+        self.summaries.append(summary)
+
+    def call(self, action, args):
+        import json
+        self.calls.append((action, json.loads(args)))
+        return json.dumps(self.answers.get(action, {"ok": True}))
+
+
+def _ui(monkeypatch, control):
+    from agent.tools.phone import phone_ui
+    monkeypatch.setattr(phone_ui, "_control", lambda: control)
+    return _tool(phone_ui.PhoneUi)
+
+
+def test_ui_starts_through_the_app_then_steps_go_to_the_controller(phone, monkeypatch):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {"app": "Settings"}})
+    control = _Control(answers={"screen": {"app": "Settings", "elements": [{"n": 1, "text": "Storage"}]}})
+    tool = _ui(monkeypatch, control)
+
+    started = tool.execute({"action": "start", "app": "Settings"})
+    assert started.status == "success" and started.result == {"app": "Settings"}
+    assert seen[0]["tool"] == "phone_ui" and seen[0]["args"] == {"app": "Settings"}
+
+    assert tool.execute({"action": "screen"}).result == 'App: Settings\n[1] text "Storage"'
+    assert tool.execute({"action": "tap", "element": "1"}).status == "success"
+    assert tool.execute({"action": "scroll", "direction": "UP"}).status == "success"
+    assert control.calls == [("screen", {}), ("tap", {"element": 1}), ("scroll", {"direction": "up"})]
+
+
+def test_ui_lists_the_screen_one_line_per_element(phone, monkeypatch):
+    screen = {
+        "app": "Shop", "scrollable": True, "next": "Element 9 is no longer on the screen. This is the screen now.",
+        "elements": [
+            {"n": 1, "role": "input", "text": "milk tea", "hint": "Search", "focused": True},
+            {"n": 2, "role": "button", "id": "cart_btn", "at": "bottom-right"},
+            {"n": 3, "role": "button", "text": "Large\n¥18", "selected": True},
+            {"n": 4, "role": "checkbox", "text": "Less ice", "checked": False},
+            {"n": 5, "role": "input", "password": True},
+            {"n": 6, "role": "button", "text": "Pay", "disabled": True},
+        ],
+    }
+    shown = _ui(monkeypatch, _Control(answers={"screen": screen})).execute({"action": "screen"}).result
+    assert shown.splitlines() == [
+        "Element 9 is no longer on the screen. This is the screen now.",
+        "App: Shop",
+        '[1] input "milk tea" hint="Search" (focused)',
+        "[2] button id=cart_btn at bottom-right",
+        '[3] button "Large\\n¥18" (selected)',
+        '[4] checkbox "Less ice" off',
+        "[5] input (password)",
+        '[6] button "Pay" (disabled)',
+        "The screen scrolls.",
+    ]
+
+    empty = _ui(monkeypatch, _Control(answers={"screen": {"app": "Shop", "elements": []}})).execute({"action": "screen"})
+    assert empty.result == "App: Shop\nNothing on the screen can be read yet."
+    finished = _ui(monkeypatch, _Control(answers={"finish": {"ok": True, "steps": 3}})).execute({"action": "finish"})
+    assert finished.result == {"ok": True, "steps": 3}
+
+
+def test_ui_types_into_the_field_in_focus_unless_one_is_named(phone, monkeypatch):
+    control = _Control()
+    tool = _ui(monkeypatch, control)
+    assert tool.execute({"action": "type", "text": "milk tea"}).status == "success"
+    assert tool.execute({"action": "type", "element": "2", "text": "hi"}).status == "success"
+    assert tool.execute({"action": "type", "element": "x", "text": "hi"}).status == "error"
+    assert control.calls == [("type", {"text": "milk tea"}), ("type", {"element": 2, "text": "hi"})]
+
+
+def test_ui_asks_once_per_conversation_until_the_user_takes_over(phone, monkeypatch):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {"app": "Settings"}})
+    control = _Control(answers={"start": {"app": "Maps"}})
+    tool = _ui(monkeypatch, control)
+    tool.model.session_id = "s-once"
+
+    assert tool.execute({"action": "start", "app": "Settings"}).status == "success"
+    # Asked already: the controller opens the next app itself, with the chat out of sight.
+    again = tool.execute({"action": "start", "app": "Maps"})
+    assert again.status == "success" and again.result == {"app": "Maps"}
+    assert len(seen) == 1 and control.calls == [("start", {"app": "Maps"})]
+
+    other = _ui(monkeypatch, control)
+    other.model.session_id = "s-other"
+    _app(phone, lambda r: seen.append(r) or {"ok": True, "result": {"app": "Maps"}})
+    assert other.execute({"action": "start", "app": "Maps"}).status == "success"
+    assert len(seen) == 2
+
+    control.answers["start"] = {"error": "taken_over"}
+    _app(phone, lambda r: seen.append(r) or {"ok": False, "error": "declined"})
+    taken = tool.execute({"action": "start", "app": "Maps"})
+    assert taken.status == "error" and "declined" in taken.result and len(seen) == 3
+
+
+def test_ui_submit_presses_enter_in_the_last_field_or_the_one_named(phone, monkeypatch):
+    control = _Control()
+    tool = _ui(monkeypatch, control)
+    assert tool.execute({"action": "submit"}).status == "success"
+    assert tool.execute({"action": "submit", "element": "3"}).status == "success"
+    assert tool.execute({"action": "submit", "element": "x"}).status == "error"
+    assert control.calls == [("submit", {}), ("submit", {"element": 3})]
+
+
+def test_ui_start_with_control_off_lets_the_app_send_the_user_to_settings(phone, monkeypatch):
+    seen = []
+    _app(phone, lambda r: seen.append(r) or {"ok": False, "error": "control_off", "message": "control_off"})
+    started = _ui(monkeypatch, _Control(ready=False)).execute({"action": "start", "app": "Amap"})
+    assert seen and seen[0]["tool"] == "phone_ui"
+    assert started.status == "error" and "Accessibility" in started.result
+
+    _app(phone, lambda r: {"ok": False, "error": "declined"})
+    declined = _ui(monkeypatch, _Control(ready=False)).execute({"action": "start", "app": "Amap"})
+    assert declined.status == "error" and "declined" in declined.result
+
+    _app(phone, lambda r: {"ok": False, "error": "no_app", "message": "no_app"})
+    missing = _ui(monkeypatch, _Control()).execute({"action": "start", "app": "Nope"})
+    assert missing.status == "error" and "No app with that name" in missing.result
+
+
+def test_ui_reports_why_a_step_did_not_run(phone, monkeypatch):
+    off = _ui(monkeypatch, _Control(ready=False)).execute({"action": "screen"})
+    assert off.status == "error" and "Call start again" in off.result
+
+    tool = _ui(monkeypatch, _Control(answers={"tap": {"error": "taken_over"}}))
+    taken = tool.execute({"action": "tap", "element": 2})
+    assert taken.status == "error" and "took over" in taken.result
+    assert tool.execute({"action": "tap"}).status == "error"
+    assert tool.execute({"action": "swipe"}).status == "error"
+
+    assert _ui(monkeypatch, None).execute({"action": "screen"}).status == "error"
+
+
+def test_ui_waits_while_the_user_looks_in_on_the_chat(phone, monkeypatch):
+    from agent.tools.phone import phone_ui
+    monkeypatch.setattr(phone_ui, "PAUSE_POLL_S", 0.01)
+    control = _Control(answers={"tap": {"error": "in_chat"}})
+    tool = _ui(monkeypatch, control)
+    original = control.call
+
+    def back_after_three(action, args):
+        if len(control.calls) == 3:
+            control.answers["tap"] = {"app": "Maps", "elements": []}
+        return original(action, args)
+
+    control.call = back_after_three
+    done = tool.execute({"action": "tap", "element": 1})
+    assert done.status == "success" and len(control.calls) == 4
+
+    monkeypatch.setattr(phone_ui, "PAUSE_WAIT_S", 0.05)
+    control.answers["tap"] = {"error": "in_chat"}
+    still = tool.execute({"action": "tap", "element": 1})
+    assert still.status == "error" and "still in the chat" in still.result
+
+    import threading
+    tool.cancel_event = threading.Event()
+    tool.cancel_event.set()
+    assert "Stopped" in tool.execute({"action": "tap", "element": 1}).result
+
+
+def test_ui_hands_back_with_the_reply_once_the_turn_ends(phone, monkeypatch):
+    control = _Control(active=True)
+    tool = _ui(monkeypatch, control)
+    tool.run_end("\n## **Storage**: 41 GB of [128 GB](https://x) used\nDetails follow.", False)
+    assert control.summaries == ["Storage: 41 GB of 128 GB used"]
+
+    tool.run_end("x" * 100, False)
+    assert len(control.summaries[-1]) == 60 and control.summaries[-1].endswith("…")
+
+    idle = _Control(active=False)
+    _ui(monkeypatch, idle).run_end("Done.", False)
+    assert idle.summaries == []
+    _ui(monkeypatch, None).run_end("Done.", False)
+
+
+def test_ui_only_reads_in_read_only_mode():
+    from agent.permission.policy import READ_ONLY, check_tool_call
+
+    assert check_tool_call(READ_ONLY, "phone_ui", {"action": "screen"}).allowed
+    assert not check_tool_call(READ_ONLY, "phone_ui", {"action": "tap", "element": 1}).allowed
+    assert not check_tool_call(READ_ONLY, "phone_ui", {"action": "submit"}).allowed

@@ -13,6 +13,7 @@ Build from the repo root:
     pyinstaller desktop/build/cowagent-backend.spec --noconfirm
 """
 import os
+import sys
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 # Resolve the repo root from the spec's own location (desktop/build/ -> root),
@@ -132,6 +133,11 @@ hiddenimports += collect_submodules('openpyxl')
 # Playwright imports its transport/driver lazily, so list submodules explicitly.
 hiddenimports += ['playwright', 'playwright.sync_api', 'playwright._impl']
 hiddenimports += collect_submodules('playwright')
+
+# The computer tool reads other apps on Windows through UI Automation. comtypes
+# writes the UIAutomationClient wrapper on first use, with its code generator.
+if sys.platform == 'win32':
+    hiddenimports += collect_submodules('comtypes')
 
 # --- Data files -----------------------------------------------------------
 # Runtime-read files/dirs that must travel with the executable. Paths are

@@ -191,6 +191,7 @@ def _make_peer_transport(send):
                 agent_id=str(body.get("agent_id") or ""),
                 agent_name=str(body.get("agent_name") or ""),
                 duration_seconds=duration,
+                output_truncated=body.get("output_truncated") is True,
             ))
             return True
 
@@ -1568,7 +1569,8 @@ class CloudClient(LinkAIClient):
 
             svc.run(query=query, session_id=session_id, channel_type=channel_type,
                     send_chunk_fn=self._aliasing_sender(send_chunk_fn), agent_id=agent_id,
-                    speaker_agent_id=speaker_agent_id, members=members)
+                    speaker_agent_id=speaker_agent_id, members=members,
+                    show_output_limit_notice=True)
 
     #: Chunks that name a speaker, so the caller can attribute what follows.
     _SPEAKER_CHUNKS = ("speaker", "peer_start", "peer_end")

@@ -41,6 +41,8 @@ Once created, the Agent appears in the team list. Click any member, and on the r
 There is always a default Agent in the team. It is the fallback for new sessions and elsewhere, follows the global model configuration, and cannot be deleted.
 </Note>
 
+If you add a second Agent and the log says the conversation database still uses single-Agent keys, restart CowAgent. Startup upgrades the database so the new Agent can save its history.
+
 ### Knowledge Base: Shared or Independent
 
 Every non-default Agent can choose a knowledge base mode:
@@ -75,7 +77,7 @@ Group chats do not use the session-level model selection; each Agent uses its ow
 
 A channel of the same type can run multiple instances, and each instance can be bound to a different single Agent or Agent team, appearing as its own separate assistant.
 
-On the "Channels" page, set the bound Agent for a connected instance:
+In **Integrations**, open a connected instance and set its bound Agent on the **Agent** tab:
 
 - The first one selected is the owner, responsible for receiving all tasks from this channel.
 - You can add more members, and the owner assigns suitable tasks to them based on their responsibilities.

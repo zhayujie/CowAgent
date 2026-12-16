@@ -12,6 +12,7 @@ import {
   faRotateRight,
   faShare,
   faStop,
+  faVolumeHigh,
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
 import React, {memo, useEffect, useState} from 'react';
@@ -27,6 +28,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import {tr, trf, type MessageKey} from '../i18n';
 import {useAgentStore} from '../store/agentStore';
+import {useSpeechStore} from '../store/speechStore';
 import type {
   AttachmentKind,
   ChatMessage,
@@ -44,6 +46,8 @@ import {serverFileUrl} from '../api/cowApi';
 import {type ChatFile, sameFile} from '../files/chatFile';
 import {openFileRef, useImageViewer} from '../files/openFile';
 import {markdownText} from '../utils/markdownText';
+import {scheduleLinkOf, scheduleLinksOf} from '../utils/scheduleLink';
+import {taskLinkOf, taskLinksOf} from '../utils/taskLink';
 import {AgentAvatar} from './AgentAvatar';
 import {KindTile} from './ArtifactStrip';
 import {Dots} from './Dots';
@@ -52,6 +56,8 @@ import {Icon} from './Icon';
 import {RowToggleContext, useAnchoredRow, useRowToggle} from './listAnchor';
 import {Markdown} from './Markdown';
 import {PhoneTrust} from './PhoneTrust';
+import {ScheduleCard} from './ScheduleCard';
+import {TaskLinkCard} from './TaskLinkCard';
 import {copyMessage, openMessageMenu, useMessageMenu, type MessageMenuItems} from './MessageMenu';
 const MONO = Platform.select({ios: 'Menlo', default: 'monospace'});
 const ROW_PADDING = 14;
@@ -68,14 +74,23 @@ const DETAIL_MAX_CHARS = 20000;
 
 function MessageItemImpl({
   message,
+  sessionId,
   labelled,
   newest,
   onOpenContext,
   onRetry,
   onEdit,
+  meta,
+  badge,
 }: {
   message: ChatMessage;
+  /** The chat it belongs to, where speech made for a reply is kept. */
+  sessionId?: string;
   labelled?: boolean;
+  /** After the speaker's name, e.g. a task's round and time; implies `labelled`. */
+  meta?: string;
+  /** A marked word after the meta, e.g. that this reply is the task's result. */
+  badge?: string;
   /** The bottom row of the conversation. */
   newest?: boolean;
   /** Opens the conversation's context usage, from a reply's token count. */
@@ -91,7 +106,10 @@ function MessageItemImpl({
   return (
     <AssistantTurn
       message={message}
-      labelled={!!labelled || !!message.peer}
+      sessionId={sessionId}
+      labelled={!!labelled || !!message.peer || !!meta}
+      meta={meta}
+      badge={badge}
       newest={!!newest}
       onOpenContext={onOpenContext}
       onRetry={onRetry}
@@ -100,7 +118,19 @@ function MessageItemImpl({
 }
 
 /** A small icon action under a bubble, like the web console's message buttons. */
-function ActionButton({icon, label, onPress}: {icon: IconDefinition; label: string; onPress: () => void}) {
+function ActionButton({
+  icon,
+  label,
+  onPress,
+  color,
+  children,
+}: {
+  icon?: IconDefinition;
+  label: string;
+  onPress: () => void;
+  color?: string;
+  children?: React.ReactNode;
+}) {
   const t = useTheme();
   const styles = useStyles();
   return (
@@ -110,13 +140,37 @@ function ActionButton({icon, label, onPress}: {icon: IconDefinition; label: stri
       hitSlop={10}
       onPress={onPress}
       style={({pressed}) => [styles.copy, pressed && styles.pressed]}>
-      <Icon icon={icon} size={11} color={t.t4} />
+      {children ?? (icon && <Icon icon={icon} size={11} color={color ?? t.t4} />)}
     </Pressable>
   );
 }
 
 function CopyButton({text}: {text: string}) {
   return <ActionButton icon={faCopy} label={tr('common_copy')} onPress={() => copyMessage(text)} />;
+}
+
+/**
+ * Reads the reply aloud; pressed again while its speech is made or played, it
+ * stops. While the server makes the speech itself the press waits for it.
+ */
+function SpeakButton({message, sessionId}: {message: ChatMessage; sessionId?: string}) {
+  const t = useTheme();
+  const loading = useSpeechStore(s => s.loadingId === message.id);
+  const playing = useSpeechStore(s => s.playingId === message.id);
+  const voicing = !!message.voicing && !playing;
+  return (
+    <ActionButton
+      icon={playing ? faStop : faVolumeHigh}
+      color={playing ? t.accent : undefined}
+      label={tr(voicing ? 'chat_speak_making' : loading || playing ? 'chat_speak_stop' : 'chat_speak')}
+      onPress={() => {
+        if (!voicing) {
+          useSpeechStore.getState().toggle(sessionId ?? null, message);
+        }
+      }}>
+      {loading || voicing ? <Spinning icon={faCircleNotch} size={11} color={t.t4} /> : undefined}
+    </ActionButton>
+  );
 }
 
 export const MessageItem = memo(MessageItemImpl);
@@ -262,13 +316,19 @@ function useSpeaker(speaker?: Speaker) {
 
 function AssistantTurn({
   message,
+  sessionId,
   labelled,
+  meta,
+  badge,
   newest,
   onOpenContext,
   onRetry,
 }: {
   message: ChatMessage;
+  sessionId?: string;
   labelled: boolean;
+  meta?: string;
+  badge?: string;
   newest: boolean;
   onOpenContext?: () => void;
   onRetry?: (message: ChatMessage) => void;
@@ -295,6 +355,8 @@ function AssistantTurn({
   const calls = steps.filter(s => s.kind === 'tool').length;
   const hiddenCalls = steps.slice(0, -FOLD_KEEP).filter(s => s.kind === 'tool').length;
   const files = message.files ?? [];
+  const schedules = scheduleLinksOf(message.steps, message.scheduleTaskId);
+  const tasks = taskLinksOf(message.steps);
   // Folding hides how the reply got there, never what it delivered.
   const foldedFiles = folded
     ? steps
@@ -328,6 +390,8 @@ function AssistantTurn({
           {labelled && (
             <Text style={styles.speakerName} numberOfLines={1}>
               {speaker.name}
+              {!!meta && <Text style={styles.speakerMeta}>{`  ${meta}`}</Text>}
+              {!!badge && <Text style={styles.speakerBadge}>{`  ${badge}`}</Text>}
             </Text>
           )}
           <View style={styles.bubble}>
@@ -393,6 +457,26 @@ function AssistantTurn({
               </View>
             )}
 
+            {schedules.length > 0 && (
+              <View style={[styles.files, (!!message.content || !!files.length) && styles.filesAfterText]}>
+                {schedules.map(s => (
+                  <ScheduleCard key={s.id} taskId={s.id} name={s.name} sent={s.sent} />
+                ))}
+              </View>
+            )}
+
+            {tasks.length > 0 && (
+              <View
+                style={[
+                  styles.files,
+                  (!!message.content || !!files.length || !!schedules.length) && styles.filesAfterText,
+                ]}>
+                {tasks.map(task => (
+                  <TaskLinkCard key={task.id} taskId={task.id} name={task.name} />
+                ))}
+              </View>
+            )}
+
             {dotsRoom && (
               <View style={styles.working}>
                 {working ? <Dots size={WORKING_DOT} /> : <View style={styles.workingIdle} />}
@@ -428,7 +512,7 @@ function AssistantTurn({
             )}
           </View>
           {!message.streaming && (
-            <MetaLine message={message} onOpenContext={onOpenContext} onRetry={onRetry} />
+            <MetaLine message={message} sessionId={sessionId} onOpenContext={onOpenContext} onRetry={onRetry} />
           )}
         </View>
       </View>
@@ -735,8 +819,11 @@ function ToolDetail({step}: {step: ToolStep}) {
   const styles = useStyles();
   const failed = step.status === 'error';
   const output = step.result ?? step.progress;
+  // A scheduled or background task shows as a card under the reply instead.
+  const display =
+    scheduleLinkOf(step.name, step.display) || taskLinkOf(step.name, step.display) ? undefined : step.display;
   // A settled tool with nothing to show drops the section, as the web console does.
-  const showOutput = !!step.display || !!output || step.status === 'running';
+  const showOutput = !!display || !!output || step.status === 'running';
   return (
     <View style={styles.toolDetail}>
       <View style={styles.section}>
@@ -758,10 +845,10 @@ function ToolDetail({step}: {step: ToolStep}) {
       {showOutput && (
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>{failed ? 'ERROR' : 'OUTPUT'}</Text>
-          {step.display ? (
+          {display ? (
             <ScrollView style={styles.display} nestedScrollEnabled>
-              <HoldToCopy text={step.display} plain={markdownText(step.display)}>
-                <Markdown value={step.display} compact inset={BUBBLE_INSET + 40} selectable={false} />
+              <HoldToCopy text={display} plain={markdownText(display)}>
+                <Markdown value={display} compact inset={BUBBLE_INSET + 40} selectable={false} />
               </HoldToCopy>
             </ScrollView>
           ) : output ? (
@@ -793,10 +880,12 @@ function SubStepRow({sub}: {sub: SubStep}) {
 
 function MetaLine({
   message,
+  sessionId,
   onOpenContext,
   onRetry,
 }: {
   message: ChatMessage;
+  sessionId?: string;
   onOpenContext?: () => void;
   onRetry?: (message: ChatMessage) => void;
 }) {
@@ -835,6 +924,7 @@ function MetaLine({
         label
       )}
       {!!message.content && <CopyButton text={message.content} />}
+      {(!!message.content.trim() || !!message.audioUrl) && <SpeakButton message={message} sessionId={sessionId} />}
       {canRetry && (
         <ActionButton icon={faRotateRight} label={tr('chat_retry')} onPress={() => onRetry(message)} />
       )}
@@ -906,6 +996,8 @@ const useStyles = makeStyles(t => {
       fontWeight: '500',
       color: t.t3,
     },
+    speakerMeta: {fontWeight: '400', color: t.t4, fontVariant: ['tabular-nums']},
+    speakerBadge: {fontWeight: '600', color: t.accent},
     bubble: {
       paddingHorizontal: BUBBLE_PADDING,
       paddingVertical: 11,

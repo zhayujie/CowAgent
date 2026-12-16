@@ -133,6 +133,8 @@ def _build_child(parent, template, task: SubagentTask):
     # must not become a way around the session's permissions.
     child.project_dir = parent.project_dir
     child.permission_mode = parent.permission_mode
+    if not template.allows_all_tools():
+        child.tool_allowlist = frozenset(template.tools)
     return child
 
 
@@ -253,7 +255,7 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
              on_state=None, on_event=None, steer_inbox=None, run_record=None) -> Dict[str, Any]:
     if cancel_event.is_set():
         return _unfinished(index, template, "cancelled", _PARENT_CANCELLED, on_state)
-    started = time.time()
+    started = time.monotonic()
     run_id = uuid.uuid4().hex[:12]
     # Before identity_scope below, so the parent's run id is still ambient.
     run_store = _open_run(parent, run_id, template)
@@ -295,7 +297,7 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
         result["status"] = "failed"
         result["error"] = str(e)
 
-    result["duration_seconds"] = round(time.time() - started, 2)
+    result["duration_seconds"] = round(time.monotonic() - started, 2)
     run_record.finish(result)
     _notify(on_state, index, result)
     return result
@@ -361,7 +363,9 @@ def run_tasks(
                 )
             )
 
-        deadline = time.time() + settings.timeout_seconds
+        # Durations, so they come from a clock the host cannot step: a wall-clock
+        # correction must not cancel a sub agent early or lift its budget.
+        deadline = time.monotonic() + settings.timeout_seconds
         wrap_up_at = deadline - min(_WRAP_UP_MAX_SECONDS,
                                     settings.timeout_seconds * _WRAP_UP_FRACTION)
         wrapped_up = False
@@ -373,12 +377,12 @@ def run_tasks(
             if not pending:
                 break
             stopped = cancel_event is not None and cancel_event.is_set()
-            if not wrapped_up and not stopped and time.time() >= wrap_up_at:
+            if not wrapped_up and not stopped and time.monotonic() >= wrap_up_at:
                 wrapped_up = True
                 for index in pending:
                     steer_inboxes[index].submit(_WRAP_UP_INSTRUCTION)
                 logger.info(f"[SubAgent] Asked {len(pending)} task(s) to wrap up before the time budget runs out")
-            remaining = deadline - time.time()
+            remaining = deadline - time.monotonic()
             if stopped or remaining <= 0:
                 timeout_error = (
                     f"Exceeded the {settings.timeout_seconds:g}s sub agent budget. "

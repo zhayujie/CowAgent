@@ -10,6 +10,8 @@ import { useSessionSettingsStore } from '../../store/sessionSettingsStore'
 import { Card, Field, Dropdown, Toggle, TextInput, SaveRow, MASK_RE } from './primitives'
 import { PERMISSION_META, PERMISSION_MODE_ORDER, asPermissionMode } from '../../lib/permission'
 import { passwordStrength, type PasswordStrength } from '../../lib/passwordStrength'
+import { CONFIG_FIELD_MAX_STEPS, CONFIG_FIELD_MAX_TOKENS, FOCUS_FIELD_KEY } from '../../lib/configFocus'
+import { COWAGENT_PROVIDER_ID } from '../../components/CowAgentSignIn'
 
 const PW_STRENGTH_COLOR: Record<PasswordStrength, string> = {
   short: 'text-danger',
@@ -23,6 +25,12 @@ const hideProviderSelect = product.models?.hideProviderSelect === true
 const showManagedApiKey = product.models?.showManagedApiKey === true
 const ModelFieldLink = product.models?.ModelFieldLink
 const ApiKeyFieldLink = product.models?.ApiKeyFieldLink
+
+// A key on record, or a custom provider (which always carries one).
+const hasKey = (data: ConfigData, id: string): boolean => {
+  const f = (data.providers?.[id] as ProviderMeta | undefined)?.api_key_field
+  return f ? !!data.api_keys?.[f] : id.startsWith('custom:')
+}
 
 // Numeric settings are kept as raw text while editing so an emptied field stays
 // empty instead of snapping back to a digit the user then cannot delete. Only
@@ -39,6 +47,8 @@ interface BasicSettingsProps {
   baseUrl: string
   onLangChange?: () => void
   onOpenModels?: () => void
+  // Opens the models tab with the add-vendor dialog.
+  onAddVendor?: () => void
   // Scroll to and focus the password field once the page has loaded.
   focusPassword?: boolean
   onPasswordFocused?: () => void
@@ -50,27 +60,31 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   baseUrl,
   onLangChange,
   onOpenModels,
+  onAddVendor,
   focusPassword,
   onPasswordFocused,
 }) => {
   const [config, setConfig] = useState<ConfigData | null>(null)
   const [loading, setLoading] = useState(true)
-  // When arriving from the context pie's "Config" action, scroll to and briefly
-  // highlight the max-context-tokens field (signal set in sessionStorage).
-  // Fields only exist once the config has loaded, so wait for that.
-  const [highlightBudget, setHighlightBudget] = useState(false)
+  // When arriving from a "Config" action elsewhere (the context pie, a task
+  // that hit its step limit), scroll to and briefly highlight the field it
+  // names (see focusConfigField). Fields only exist once the config has
+  // loaded, so wait for that.
+  const [highlightField, setHighlightField] = useState('')
   useEffect(() => {
-    if (loading || sessionStorage.getItem('cow_focus_max_tokens') !== '1') return
-    sessionStorage.removeItem('cow_focus_max_tokens')
-    const el = document.getElementById('cfg-max-tokens')
+    const id = sessionStorage.getItem(FOCUS_FIELD_KEY)
+    if (loading || !id) return
+    sessionStorage.removeItem(FOCUS_FIELD_KEY)
+    const el = document.getElementById(id)
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' })
       ;(el as HTMLInputElement).focus?.({ preventScroll: true })
     }
-    setHighlightBudget(true)
-    const timer = setTimeout(() => setHighlightBudget(false), 2000)
+    setHighlightField(id)
+    const timer = setTimeout(() => setHighlightField(''), 2000)
     return () => clearTimeout(timer)
   }, [loading])
+  const highlightRing = (id: string) => (highlightField === id ? 'ring-2 ring-accent/50 border-accent' : '')
 
   useEffect(() => {
     if (loading || !focusPassword) return
@@ -135,6 +149,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   // Remembers the custom model typed per provider so switching vendors and
   // back doesn't lose it. Keyed by provider id.
   const customModelByProvider = useRef<Record<string, string>>({})
+  // Providers that sign in instead of taking a key, keyed by id: whether they are signed in.
+  const [signedIn, setSignedIn] = useState<Record<string, boolean>>({})
 
   // managed API key (shown only when the standalone models tab is hidden)
   const [apiKey, setApiKey] = useState('')
@@ -157,9 +173,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const [password, setPassword] = useState('')
   const [pwDirty, setPwDirty] = useState(false)
   const [pwVisible, setPwVisible] = useState(false)
-  const [pwStatus, setPwStatus] = useState('')
+  const [securityStatus, setSecurityStatus] = useState('')
   const [permissionMode, setPermissionMode] = useState('full-access')
-  const [permStatus, setPermStatus] = useState('')
+  const [savedPermissionMode, setSavedPermissionMode] = useState('full-access')
 
   useEffect(() => {
     apiClient.setBaseUrl(baseUrl)
@@ -202,7 +218,16 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const loadConfig = async () => {
     try {
       setLoading(true)
+      const models = apiClient.getModels().catch(() => null)
       const data = await apiClient.getConfig()
+      const state = await models
+      setSignedIn(
+        Object.fromEntries(
+          (state?.providers || [])
+            .filter((p) => !p.is_custom && data.providers?.[p.id] && !(data.providers[p.id] as ProviderMeta).api_key_field)
+            .map((p) => [p.id, !!p.configured])
+        )
+      )
       setConfig(data)
       setModel(data.model || '')
       setMaxTokens(String(data.agent_max_context_tokens ?? 200000))
@@ -213,13 +238,22 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
       setSubagent(data.subagent_enabled !== false)
       setEvolution(!!data.self_evolution_enabled)
       setPermissionMode(asPermissionMode(data.agent_permission_mode))
+      setSavedPermissionMode(asPermissionMode(data.agent_permission_mode))
       // Prefer the real password (desktop only) so it can be edited in place;
       // fall back to the masked value for browser access.
       setPassword(data.web_password ?? data.web_password_masked ?? '')
       setPwDirty(false)
 
       const ids = data.providers ? Object.keys(data.providers) : []
-      const current = showManagedApiKey ? 'linkai' : data.use_linkai ? 'linkai' : data.bot_type || ids[0] || ''
+      // With nothing saved yet, start on a provider that has a key, CowAgent first.
+      const firstKeyed = [...ids]
+        .sort((a, b) => Number(b === COWAGENT_PROVIDER_ID) - Number(a === COWAGENT_PROVIDER_ID))
+        .find((id) => hasKey(data, id))
+      const current = showManagedApiKey
+        ? 'linkai'
+        : data.use_linkai
+          ? 'linkai'
+          : data.bot_type || firstKeyed || ids[0] || ''
       setProvider(current)
       const meta = data.providers?.[current] as ProviderMeta | undefined
       // Managed key: show the masked value for the current provider's key field.
@@ -234,6 +268,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
       } else if (data.model && presets.length && !presets.includes(data.model)) {
         setShowCustom(true)
         setCustomModel(data.model)
+      } else if (!data.model && presets.length) {
+        setModel(presets[0])
       }
     } catch (err) {
       console.error('Failed to load config:', err)
@@ -401,35 +437,41 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const hasRealPassword = config?.web_password !== undefined
   const pwStrength = pwDirty && password ? passwordStrength(password) : null
 
-  const savePassword = async () => {
-    if (!pwDirty) return
-    if (!hasRealPassword && MASK_RE.test(password)) return
-    if (pwStrength === 'short') {
-      setPwStatus(t('config_password_short'))
-      setTimeout(() => setPwStatus(''), 3000)
+  // Saves the default permission and the access password, whichever changed.
+  const saveSecurity = async () => {
+    const updates: Record<string, string> = {}
+    const permChanged = permissionMode !== savedPermissionMode
+    if (permChanged) updates.agent_permission_mode = permissionMode
+    const pwChanged = pwDirty && (hasRealPassword || !MASK_RE.test(password))
+    if (pwChanged) {
+      if (pwStrength === 'short') {
+        setSecurityStatus(t('config_password_short'))
+        setTimeout(() => setSecurityStatus(''), 3000)
+        return
+      }
+      updates.web_password = password
+    }
+    if (!Object.keys(updates).length) {
+      setSecurityStatus(t('config_saved'))
+      setTimeout(() => setSecurityStatus(''), 2000)
       return
     }
     try {
-      await apiClient.updateConfig({ web_password: password })
-      setPwStatus(password ? t('config_password_saved') : t('config_password_cleared'))
-      setPwDirty(false)
+      await apiClient.updateConfig(updates)
+      if (permChanged) {
+        setSavedPermissionMode(permissionMode)
+        // Sessions that never pinned their own follow the default.
+        const sid = useSessionStore.getState().activeId
+        if (sid) useSessionSettingsStore.getState().refresh(sid)
+      }
+      if (pwChanged) setPwDirty(false)
+      setSecurityStatus(
+        !pwChanged ? t('config_saved') : password ? t('config_password_saved') : t('config_password_cleared')
+      )
     } catch {
-      setPwStatus(t('config_save_error'))
+      setSecurityStatus(t('config_save_error'))
     }
-    setTimeout(() => setPwStatus(''), 3000)
-  }
-
-  const savePermission = async (mode: string) => {
-    setPermissionMode(mode)
-    try {
-      await apiClient.updateConfig({ agent_permission_mode: mode })
-      setPermStatus(t('config_saved'))
-      const sid = useSessionStore.getState().activeId
-      if (sid) useSessionSettingsStore.getState().refresh(sid)
-    } catch {
-      setPermStatus(t('config_save_error'))
-    }
-    setTimeout(() => setPermStatus(''), 2000)
+    setTimeout(() => setSecurityStatus(''), 3000)
   }
 
   const changeLanguage = async (lang: Lang) => {
@@ -456,7 +498,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const isConfigured = (id: string): boolean => {
     const meta = providerMeta(id)
     const f = meta?.api_key_field
-    if (!f) return true
+    if (!f) return isCustomProviderId(id) || !!signedIn[id]
     return !!config?.api_keys?.[f]
   }
 
@@ -466,6 +508,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   const providerIds = config?.providers ? Object.keys(config.providers) : []
   const providerOptions = providerIds
     .filter((id) => isConfigured(id) || id === provider)
+    .sort((a, b) => Number(b === COWAGENT_PROVIDER_ID) - Number(a === COWAGENT_PROVIDER_ID))
     .map((id) => ({
       value: id,
       label: localizedLabel(providerMeta(id)?.label) || id,
@@ -485,6 +528,15 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   // Effort only shapes a thinking pass, so the field follows the toggle.
   const showReasoningEffort = thinking && !!reasoning?.supported && reasoningOptions.length > 0
   const currentUnconfigured = !!provider && !isConfigured(provider)
+  // Nothing to pick from yet: offer setup instead of an empty selector.
+  const modelEmpty =
+    !!onAddVendor &&
+    !CustomModelPicker &&
+    !hideProviderSelect &&
+    !showManagedApiKey &&
+    !config?.use_linkai &&
+    (!config?.bot_type || (providerIds.includes(config.bot_type) && !['codex', 'custom'].includes(config.bot_type))) &&
+    !providerIds.some((id) => !!config && hasKey(config, id))
   const modelOptions = [
     ...(currentMeta?.models || []).map((m) => ({ value: m, label: m })),
     { value: '__custom__', label: t('config_custom_option') },
@@ -494,7 +546,18 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
     <div className="grid gap-5">
       {/* Model — provider/model selection only; credentials live in Models tab */}
       <Card icon={<Cpu size={16} />} title={t('config_model')}>
-        <div className="space-y-4">
+        {modelEmpty && (
+          <div className="py-4 text-center">
+            <p className="text-sm text-content-secondary">{t('config_model_empty_title')}</p>
+            <button
+              onClick={onAddVendor}
+              className="mt-4 px-4 py-2 rounded-btn bg-accent hover:bg-accent-hover text-white text-sm font-medium cursor-pointer transition-colors"
+            >
+              {t('config_goto_models')}
+            </button>
+          </div>
+        )}
+        <div className={`space-y-4 ${modelEmpty ? 'hidden' : ''}`}>
           {!hideProviderSelect && (
             <Field label={t('config_provider')}>
               <Dropdown value={provider} options={providerOptions} onChange={handleProviderChange} />
@@ -603,11 +666,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
         <div className="space-y-4">
           <Field label={t('config_max_tokens')} hint={t('config_max_tokens_hint')}>
             <TextInput
-              id="cfg-max-tokens"
+              id={CONFIG_FIELD_MAX_TOKENS}
               type="number"
-              className={`font-mono transition-shadow ${
-                highlightBudget ? 'ring-2 ring-accent/50 border-accent' : ''
-              }`}
+              className={`font-mono transition-shadow ${highlightRing(CONFIG_FIELD_MAX_TOKENS)}`}
               value={maxTokens}
               onChange={(e) => setMaxTokens(digitsOnly(e.target.value))}
             />
@@ -622,8 +683,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
           </Field>
           <Field label={t('config_max_steps')} hint={t('config_max_steps_hint')}>
             <TextInput
+              id={CONFIG_FIELD_MAX_STEPS}
               type="number"
-              className="font-mono"
+              className={`font-mono transition-shadow ${highlightRing(CONFIG_FIELD_MAX_STEPS)}`}
               value={maxSteps}
               onChange={(e) => setMaxSteps(digitsOnly(e.target.value))}
             />
@@ -675,9 +737,8 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
                 label: t(PERMISSION_META[m].key),
                 hint: t(PERMISSION_META[m].descKey),
               }))}
-              onChange={savePermission}
+              onChange={setPermissionMode}
             />
-            {permStatus && <p className="text-xs text-accent mt-1">{permStatus}</p>}
           </Field>
           <Field label={t('config_password')} hint={pwStrength ? undefined : t('config_password_hint')}>
             <div className="relative">
@@ -714,7 +775,7 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
               </p>
             )}
           </Field>
-          <SaveRow status={pwStatus} onSave={savePassword} />
+          <SaveRow status={securityStatus} onSave={saveSecurity} />
         </div>
       </Card>
 

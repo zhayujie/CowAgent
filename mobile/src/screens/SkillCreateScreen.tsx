@@ -11,7 +11,7 @@ import type {RootStackParamList} from '../navigation/types';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {skillErrorText} from './SkillsScreen';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'SkillCreate'>;
 
@@ -19,6 +19,7 @@ export function SkillCreateScreen({navigation}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [body, setBody] = useState('');
@@ -93,7 +94,10 @@ export function SkillCreateScreen({navigation}: Props) {
     <View style={styles.root}>
       <PageHeader title={tr('skill_create')} onBack={navigation.goBack} />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          {...reveal}
+          contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
+          keyboardShouldPersistTaps="handled">
           <Text style={styles.label}>{tr('common_name')}</Text>
           {field(name, setName, {placeholder: tr('skill_create_name_ph')})}
           <Text style={styles.hint}>{tr('skill_create_name_hint')}</Text>

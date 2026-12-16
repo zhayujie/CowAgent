@@ -238,8 +238,10 @@ def _discover_models(provider_id: str, api_key: str, api_base: str) -> List[Dict
             "x-api-key": api_key,
             "anthropic-version": "2023-06-01",
         }
+        # Both list APIs paginate (20 rows here, 50 on Gemini by default).
+        params = {"limit": 1000}
     elif provider_id == "gemini":
-        params = {"key": api_key}
+        params = {"key": api_key, "pageSize": 1000}
     elif api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
@@ -338,7 +340,12 @@ class ModelsHandler:
         "deepseek": [
             {"value": "", "hint": "默认"},
         ],
-        "openai":    ["tts-1", "tts-1-hd", "gpt-4o-mini-tts"],
+        "openai": [
+            {"value": "gpt-realtime-2.1-mini", "hint": "默认 · Realtime API"},
+            {"value": "tts-1",           "hint": "2027-01-06 下线"},
+            {"value": "tts-1-hd",        "hint": "2027-01-06 下线"},
+            {"value": "gpt-4o-mini-tts", "hint": "2027-01-06 下线"},
+        ],
         "minimax": [
             {"value": "speech-2.8-hd",    "hint": "情绪渲染融合语气词,自然听感"},
             {"value": "speech-2.8-turbo", "hint": "极致生成速度,更自然逼真"},
@@ -375,9 +382,10 @@ class ModelsHandler:
             {"value": "", "hint": "默认"},
         ],
         "openai": [
-            {"value": "gpt-4o-mini-transcribe", "hint": "默认 · 速度快"},
-            {"value": "gpt-4o-transcribe",      "hint": "更高准确率"},
-            {"value": "whisper-1",              "hint": "经典 Whisper"},
+            {"value": "gpt-transcribe",         "hint": "默认"},
+            {"value": "gpt-4o-mini-transcribe", "hint": "2027-02-26 下线"},
+            {"value": "gpt-4o-transcribe",      "hint": "2027-02-26 下线"},
+            {"value": "whisper-1",              "hint": "2027-02-26 下线"},
         ],
         "dashscope": [
             {"value": "qwen3-asr-flash", "hint": "覆盖普通话、方言与主流外语"},
@@ -415,8 +423,10 @@ class ModelsHandler:
             {"value": "tide",   "hint": "暗潮 · 男声"},
         ],
         "openai":    [
-            "alloy", "echo", "fable", "onyx", "nova", "shimmer",
-            "ash", "ballad", "coral", "sage", "verse",
+            "marin", "cedar", "alloy", "ash", "ballad", "coral",
+            "echo", "sage", "shimmer", "verse",
+            # /audio/speech (tts-*) only.
+            "fable", "onyx", "nova",
         ],
         "minimax": [
             # Mandarin Chinese (full catalog)
@@ -645,7 +655,7 @@ class ModelsHandler:
             ],
         },
     }
-    _EMBEDDING_PROVIDERS = ["openai", "dashscope", "doubao", "zhipu", "cowagent", "linkai", "custom"]
+    _EMBEDDING_PROVIDERS = ["openai", "dashscope", "doubao", "zhipu", "gemini", "cowagent", "linkai", "custom"]
 
     # Embedding model catalog per provider. Mirrors the default_model in
     # agent/memory/embedding/provider.py::EMBEDDING_VENDORS.
@@ -656,6 +666,7 @@ class ModelsHandler:
         "dashscope": ["text-embedding-v4"],
         "doubao":    ["doubao-embedding-vision-251215"],
         "zhipu":     ["embedding-3"],
+        "gemini":    ["gemini-embedding-2", "gemini-embedding-001"],
         "cowagent":  ["text-embedding-3-small"],
         "linkai":    ["text-embedding-3-small"],
         "custom":    [],
@@ -703,7 +714,7 @@ class ModelsHandler:
         "zhipu":     [const.GLM_5_3_FLASH, const.GLM_5V_TURBO],
         # MiniMax-M3 natively accepts text, image, and video input. The M2.x
         # chat family remains text-only and is not offered for vision.
-        "minimax":   [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M3],
+        "minimax":   [const.MINIMAX_M3_1_FLASH, const.MINIMAX_M4, const.MINIMAX_M3],
         # MiMo 原生全模态模型：v2.6-pro / v2.6-flash 支持图像/音频/视频输入
         "mimo":      [const.MIMO_V2_6_PRO, const.MIMO_V2_6_FLASH],
         # Multimodal models of the CowAgent API; the first is the auto pick.
@@ -711,6 +722,7 @@ class ModelsHandler:
             "deepseek-v4.1-flash",
             "MiniMax-M3.1-Flash",
             "gpt-6.2-sol",
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.1-terra",
             "gpt-6.1-sol",
@@ -1379,7 +1391,7 @@ class ModelsHandler:
 
     @classmethod
     def _embedding_capability(cls, local_config: dict) -> dict:
-        # Embedding is "pick or empty" — runtime's legacy openai/linkai
+        # Embedding is "pick or empty" — runtime's legacy auto-init
         # fallback is a safety net, not a UX-visible auto mode.
         # `suggested_provider` is a UI-only hint (NOT persisted) that
         # preselects the dropdown to whichever configured vendor we'd
@@ -1533,104 +1545,17 @@ class ModelsHandler:
             "runtime_active": True,
         }
 
-    # Canonical search provider order. Mirrors PROVIDER_ORDER in
-    # agent/tools/web_search/web_search.py — keep them in sync.
-    _SEARCH_PROVIDERS = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi")
-
-    _SEARCH_PROVIDER_LABELS = {
-        "bocha":   {"zh": "博查", "en": "Bocha"},
-        "zhipu":   {"zh": "智谱", "en": "GLM"},
-        "qianfan": {"zh": "百度", "en": "ERNIE"},
-        "cowagent": {"zh": "CowAgent", "en": "CowAgent"},
-        "linkai":  {"zh": "LinkAI", "en": "LinkAI"},
-        "deepseek": {"zh": "DeepSeek", "en": "DeepSeek"},
-        "anysearch": {"zh": "AnySearch", "en": "AnySearch"},
-        "serply":  {"zh": "Serply", "en": "Serply"},
-        "tavily":  {"zh": "Tavily", "en": "Tavily"},
-        "outcrawl": {"zh": "Outcrawl", "en": "Outcrawl"},
-        "firecrawl": {"zh": "Firecrawl", "en": "Firecrawl"},
-        "context": {"zh": "Context.dev", "en": "Context.dev"},
-        "specstream": {"zh": "SpecStream", "en": "SpecStream"},
-        "olostep": {"zh": "Olostep", "en": "Olostep"},
-        "searchapi": {"zh": "SearchApi", "en": "SearchApi"},
-        "searxng": {"zh": "SearXNG", "en": "SearXNG"},
-        "keenable": {"zh": "Keenable", "en": "Keenable"},
-        "serpapi": {"zh": "SerpApi", "en": "SerpApi"},
-    }
+    # Canonical search provider order and labels, from the search tool's registry.
+    from agent.tools.web_search.providers import PROVIDERS as _SEARCH_BACKENDS
+    _SEARCH_PROVIDERS = tuple(p.name for p in _SEARCH_BACKENDS)
+    _SEARCH_PROVIDER_LABELS = {p.name: {"zh": p.label_zh or p.label, "en": p.label} for p in _SEARCH_BACKENDS}
 
     @classmethod
     def _search_provider_key(cls, provider: str, local_config: dict) -> str:
         """Resolve the (raw) key for a given search provider."""
-        if provider == "serpapi":
-            from agent.tools.utils.serpapi import api_key
-            return api_key(local_config)
-        if provider == "bocha":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("bocha_api_key") if isinstance(block, dict) else "") or os.environ.get("BOCHA_API_KEY", "")
-        if provider == "zhipu":
-            return local_config.get("zhipu_ai_api_key") or os.environ.get("ZHIPUAI_API_KEY", "")
-        if provider == "qianfan":
-            return local_config.get("qianfan_api_key") or os.environ.get("QIANFAN_API_KEY", "")
-        if provider == "cowagent":
-            return local_config.get("cowagent_api_key") or os.environ.get("COWAGENT_API_KEY", "")
-        if provider == "linkai":
-            return local_config.get("linkai_api_key") or os.environ.get("LINKAI_API_KEY", "")
-        if provider == "deepseek":
-            return local_config.get("deepseek_api_key") or os.environ.get("DEEPSEEK_API_KEY", "")
-        if provider == "anysearch":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("anysearch_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "ANYSEARCH_API_KEY", "")
-        if provider == "serply":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("serply_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "SERPLY_API_KEY", "")
-        if provider == "tavily":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("tavily_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "TAVILY_API_KEY", "")
-        if provider == "outcrawl":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("outcrawl_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "OUTCRAWL_API_KEY", "")
-        if provider == "firecrawl":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("firecrawl_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "FIRECRAWL_API_KEY", "")
-        if provider == "context":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            value = block.get("context_api_key") if isinstance(block, dict) else ""
-            key = value.strip() if isinstance(value, str) else ""
-            return key or os.environ.get("CONTEXT_DEV_API_KEY", "").strip()
-        if provider == "specstream":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("specstream_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "SPECSTREAM_API_KEY", "")
-        if provider == "olostep":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("olostep_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "OLOSTEP_API_KEY", "")
-        if provider == "searchapi":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("searchapi_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "SEARCHAPI_API_KEY", "")
-        if provider == "keenable":
-            tools_cfg = local_config.get("tools") or {}
-            block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
-            return (block.get("keenable_api_key") if isinstance(block, dict) else "") or os.environ.get(
-                "KEENABLE_API_KEY", "")
-        # searxng uses an instance URL, not an API key — handled in _search_capability
-        return ""
+        from agent.tools.web_search.providers import get_provider
+        backend = get_provider(provider)
+        return backend.api_key(local_config) if backend else ""
 
     @classmethod
     def _search_capability(cls, local_config: dict) -> dict:
@@ -1643,27 +1568,17 @@ class ModelsHandler:
         if not isinstance(ws_cfg, dict):
             ws_cfg = {}
 
-        from agent.tools.web_search.web_search import anonymous_opt_in, parse_provider_list
+        from agent.tools.web_search.web_search import parse_provider_list
 
         disabled = set(parse_provider_list(ws_cfg.get("disabled_providers")))
-        anonymous_on = anonymous_opt_in(ws_cfg.get("anysearch_anonymous"))
-        keenable_anonymous_on = anonymous_opt_in(ws_cfg.get("keenable_anonymous"))
-        searxng_url = (ws_cfg.get("searxng_url") or "").strip() if isinstance(ws_cfg, dict) else ""
         providers = []
         configured_ids = []
-        for pid in cls._SEARCH_PROVIDERS:
-            raw_key = cls._search_provider_key(pid, local_config)
-            if pid == "anysearch":
-                # AnySearch: real key, or an explicit anonymous opt-in.
-                ok = is_real_key(raw_key) or anonymous_on
-            elif pid == "keenable":
-                # Keenable: real key, or an explicit anonymous opt-in.
-                ok = is_real_key(raw_key) or keenable_anonymous_on
-            elif pid == "searxng":
-                # SearXNG: self-hosted, no auth — available when instance URL is set.
-                ok = bool(searxng_url)
-            else:
-                ok = is_real_key(raw_key)
+        for backend in cls._SEARCH_BACKENDS:
+            pid = backend.name
+            raw_key = backend.api_key(local_config)
+            # A real key, an explicit anonymous opt-in, or (SearXNG) an instance URL.
+            instance_url = backend.url(local_config)
+            ok = is_real_key(raw_key) or backend.anonymous_enabled(local_config) or bool(instance_url)
             is_disabled = ok and pid in disabled
             providers.append({
                 "id": pid,
@@ -1677,12 +1592,12 @@ class ModelsHandler:
                 # Frontend uses this hint to decide which credential editor
                 # to surface.
                 # Lets the frontend badge "匿名/anonymous" only in anonymous mode.
-                "anonymous": pid in ("anysearch", "keenable") and ok and not raw_key,
-                "needs_dedicated_key": pid in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "keenable", "serpapi"),
-                "needs_url": pid == "searxng",
+                "anonymous": bool(backend.anonymous_field) and ok and not raw_key,
+                "needs_dedicated_key": backend.dedicated_key,
+                "needs_url": bool(backend.url_field),
                 # SearXNG stores an instance URL (not a secret), so echo it back
                 # verbatim to prefill/edit; other providers mask their key.
-                "url_masked": searxng_url if pid == "searxng" else "",
+                "url_masked": instance_url,
                 # DeepSeek is edited as base + key in the search card; the
                 # base is a plain URL, echoed back to prefill the field.
                 "api_base": (
@@ -1793,6 +1708,7 @@ class ModelsHandler:
         "ernie-4.5-turbo-128k": {"context_window": 128000, "max_output_tokens": 16000},
         "ernie-4.5-turbo-32k": {"context_window": 32000, "max_output_tokens": 16000},
         "ernie-4.5-turbo-vl": {"capabilities": ["text", "vision"], "context_window": 128000, "max_output_tokens": 16000},
+        "MiniMax-M4": {"capabilities": ["text", "vision"], "context_window": 1000000, "max_output_tokens": 262144},
         "MiniMax-M3.1-Flash": {
             "capabilities": ["text", "vision"], "context_window": 1000000, "max_output_tokens": 524288,
         },
@@ -1803,6 +1719,7 @@ class ModelsHandler:
         "mimo-v2.6-pro": {"context_window": 1000000, "max_output_tokens": 131072},
         "mimo-v2.6-flash": {"context_window": 1000000, "max_output_tokens": 131072},
         "gpt-6.2-sol": {"context_window": 1050000, "max_output_tokens": 128000},
+        "gpt-6.3-astra": {"capabilities": ["text", "vision"], "context_window": 1050000, "max_output_tokens": 128000},
         "gpt-6.2-astra": {"context_window": 1050000, "max_output_tokens": 128000},
         "gpt-6.1-terra": {"capabilities": ["text", "vision"], "context_window": 1050000, "max_output_tokens": 128000},
         "gpt-6.1-sol": {"context_window": 1000000, "max_output_tokens": 128000},
@@ -1947,6 +1864,8 @@ class ModelsHandler:
             action = data.get("action") or ""
             if action in ("codex_status", "codex_login", "codex_cancel", "codex_refresh", "codex_logout"):
                 return self._handle_codex_setup(action[len("codex_"):])
+            if action in ("cowagent_login_status", "cowagent_login_start", "cowagent_login_cancel"):
+                return self._handle_cowagent_login(action[len("cowagent_login_"):], data)
             if action == "discover_models":
                 # Read-only: this probes the provider's /models endpoint with a
                 # 10s timeout and never writes config.json. Holding the save
@@ -1978,6 +1897,42 @@ class ModelsHandler:
         if not _is_password_enabled() and not _is_loopback_request():
             return json.dumps({"status": "error", "message_key": "models_codex_requires_password"})
         return json.dumps({"status": "success", **codex_setup.dispatch(action)})
+
+    def _handle_cowagent_login(self, action: str, data: dict) -> str:
+        from models.cowagent_login import cowagent_login
+
+        web.header("Cache-Control", "no-store")
+        content_type = (web.ctx.env.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            return json.dumps({"status": "error", "message": "Expected application/json."})
+        if not _is_password_enabled() and not _is_loopback_request():
+            return json.dumps({"status": "error", "message_key": "models_codex_requires_password"})
+
+        api_key, configured_base = resolve_cowagent_credentials()
+        if action != "start":
+            state = cowagent_login.dispatch(action, {"ack": bool(data.get("ack"))})
+            return json.dumps({"status": "success", "configured": is_real_key(api_key), **state})
+
+        api_base = (data.get("api_base") or "").strip().rstrip("/") or configured_base
+        if not api_base.startswith(("https://", "http://")):
+            return json.dumps({"status": "error", "message": "invalid api_base"})
+        use_for_chat = bool(data.get("use_for_chat"))
+
+        def apply(new_key: str, new_base: str) -> None:
+            with _config_write_guard():
+                self._handle_set_provider({"provider_id": const.COWAGENT, "api_key": new_key, "api_base": new_base})
+                if use_for_chat:
+                    self._set_chat(const.COWAGENT, PROVIDER_MODELS[const.COWAGENT]["models"][0])
+
+        params = {
+            "api_base": api_base,
+            "name": data.get("name"),
+            "platform": data.get("platform"),
+            "app_version": data.get("app_version"),
+            "previous_key": api_key if is_real_key(api_key) else "",
+        }
+        state = cowagent_login.dispatch("start", params, apply)
+        return json.dumps({"status": "success", "configured": is_real_key(api_key), **state})
 
     def _dispatch_write_action(self, action: str, data: dict) -> str:
         """The POST actions that persist config (all run under the save lock)."""
@@ -2920,7 +2875,7 @@ class ModelsHandler:
         instead.
         """
         provider = (data.get("provider") or "bocha").strip().lower()
-        if provider not in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi"):
+        if provider not in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "tinyfish"):
             return json.dumps({"status": "error", "message": f"unsupported search provider: {provider!r}"})
 
         if provider in ("anysearch", "keenable"):

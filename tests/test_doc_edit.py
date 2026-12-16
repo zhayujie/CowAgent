@@ -717,7 +717,7 @@ def test_desktop_memory_editing_stays_in_the_state_root():
     client = _desktop("api/client.ts")
 
     factory = re.search(r"createDocEditorStore<MemoryRef.*?\n\}\)", page, re.S).group(0)
-    assert "workspaceRead(doc.relPath)" in factory
+    assert "workspaceRead(doc.relPath, undefined," in factory
     assert "path: doc.relPath" in factory
     assert "session" not in factory
 

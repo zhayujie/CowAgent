@@ -1,15 +1,12 @@
 import {
   faCertificate,
-  faCheck,
   faChevronLeft,
   faCircleCheck,
   faDesktop,
   faKeyboard,
-  faMobileScreen,
   faQrcode,
   faTrashCan,
 } from '@fortawesome/free-solid-svg-icons';
-import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
@@ -34,11 +31,11 @@ import {QrScanner, qrScannerAvailable, qrScannerShowsBusy} from '../components/Q
 import {ChoiceSheet, ConfirmSheet} from '../components/settings';
 import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {tr, trf, useLangStore, type Lang} from '../i18n';
-import {isLocalKernelAvailable, LOCAL_SERVER_ID, localDeviceName} from '../kernel/localKernel';
+import {isLocalKernelAvailable, LOCAL_SERVER_ID} from '../kernel/localKernel';
 import {activeServer, describeConnectError, useServerStore} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 
 type Step = 'welcome' | 'manual';
 type Where = 'local' | 'remote';
@@ -58,20 +55,11 @@ export function LoginScreen() {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const returnTo = useServerStore(s => s.returnTo);
-  const returnHost = useServerStore(s => s.servers.find(p => p.id === s.returnTo)?.baseUrl);
-  const returnLabel =
-    returnTo === LOCAL_SERVER_ID ? localDeviceName() : returnHost?.replace(/^https?:\/\//, '');
+  const reveal = useRevealFocused();
   const lang = useLangStore(s => s.lang);
   const local = isLocalKernelAvailable();
 
-  const [step, setStep] = useState<Step>(() => (useServerStore.getState().loginForm ? 'manual' : 'welcome'));
-  // Opened straight on the form from the device switcher: back returns to the device in use, not to onboarding.
-  const [formOnly] = useState(() => {
-    const s = useServerStore.getState();
-    return s.loginForm && !!s.returnTo;
-  });
-  const [where, setWhere] = useState<Where>(local ? 'local' : 'remote');
+  const [step, setStep] = useState<Step>('welcome');
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   // Signed out of a server, or its session ran out: start from its address.
@@ -83,8 +71,8 @@ export function LoginScreen() {
   const [focus, setFocus] = useState<'address' | 'secret' | null>(null);
   const [certs, setCerts] = useState<CaCert[]>([]);
   const [removingCert, setRemovingCert] = useState<string | null>(null);
-  // Sign-ins that need no form input: the built-in agent, or going back to the server left.
-  const [pending, setPending] = useState<'local' | 'back' | null>(null);
+  // Starting the built-in agent, which needs no form input.
+  const [pending, setPending] = useState(false);
   // A server that stepped aside (e.g. another machine now at its address) says why, once.
   const [formError, setFormError] = useState<string | null>(() => useServerStore.getState().problem);
 
@@ -132,7 +120,7 @@ export function LoginScreen() {
     }
   }, []);
   const pairing = usePairAction();
-  const busy = pairing.busy || !!pending;
+  const busy = pairing.busy || pending;
   const error = formError || pairing.error;
 
   const clearErrors = () => {
@@ -165,18 +153,15 @@ export function LoginScreen() {
     setTimeout(() => setStep('manual'), scanning ? SHEET_DISMISS_MS : 0);
   };
 
-  const switchTo = async (kind: 'local' | 'back', id: string) => {
-    if (busy) {
-      return;
-    }
-    setPending(kind);
+  const startLocal = async () => {
+    setPending(true);
     clearErrors();
     try {
-      await useServerStore.getState().switchTo(id);
+      await useServerStore.getState().switchTo(LOCAL_SERVER_ID);
     } catch (e) {
       setFormError(describeConnectError(e));
     } finally {
-      setPending(null);
+      setPending(false);
     }
   };
 
@@ -184,9 +169,8 @@ export function LoginScreen() {
     if (busy) {
       return;
     }
-    setWhere(target);
     if (target === 'local') {
-      switchTo('local', LOCAL_SERVER_ID);
+      startLocal();
       return;
     }
     clearErrors();
@@ -209,14 +193,6 @@ export function LoginScreen() {
       return true;
     }
     clearErrors();
-    if (step === 'manual' && !formOnly) {
-      setStep('welcome');
-      return true;
-    }
-    if (returnTo) {
-      switchTo('back', returnTo);
-      return true;
-    }
     if (step === 'manual') {
       setStep('welcome');
       return true;
@@ -244,8 +220,7 @@ export function LoginScreen() {
     await pairing.run({code: secret.trim(), urls: addressCandidates(address)});
   };
 
-  // First run only; adding another connection later keeps the language already chosen.
-  const langSwitch = !returnTo && (
+  const langSwitch = (
     <View style={styles.langs}>
       {LANGS.map(l => {
         const active = lang === l.key;
@@ -265,17 +240,10 @@ export function LoginScreen() {
 
   const errorBox = !!error && <Text style={styles.error}>{error}</Text>;
 
-  const backLink = !!returnTo && !!returnLabel && (
-    <Pressable accessibilityRole="button" hitSlop={8} disabled={busy} onPress={() => switchTo('back', returnTo)}>
-      <Text style={styles.back}>
-        {pending === 'back' ? tr('login_going_back') : trf('login_back_to', {name: returnLabel})}
-      </Text>
-    </Pressable>
-  );
-
   return (
     <AvoidKeyboard style={styles.root}>
       <ScrollView
+        {...reveal}
         contentContainerStyle={[styles.body, {paddingTop: insets.top + 12, paddingBottom: insets.bottom + 32}]}
         keyboardShouldPersistTaps="handled">
         <View style={styles.topBar}>
@@ -304,40 +272,35 @@ export function LoginScreen() {
 
             {errorBox}
 
-            {local && (
-              <Choice
-                icon={faMobileScreen}
-                title={tr('connect_local_title')}
-                desc={tr('connect_local_desc')}
-                selected={where === 'local'}
-                busy={pending === 'local'}
-                disabled={busy}
-                onPress={() => go('local')}
-              />
-            )}
-            <Choice
-              icon={faDesktop}
-              title={tr('connect_pc_title')}
-              desc={tr('connect_pc_desc')}
-              selected={where === 'remote'}
-              busy={pairing.busy}
-              disabled={busy}
-              onPress={() => go('remote')}
-            />
-
             <View style={styles.spacer} />
             <Pressable
               accessibilityRole="button"
               disabled={busy}
-              onPress={() => go(where)}
+              onPress={() => go(local ? 'local' : 'remote')}
               style={({pressed}) => [styles.button, styles.nextButton, pressed && styles.buttonPressed]}>
-              {pending === 'local' || pairing.busy ? (
+              {pending || (!local && pairing.busy) ? (
                 <ActivityIndicator color={t.onAccent} />
               ) : (
-                <Text style={styles.buttonText}>{tr('connect_next')}</Text>
+                <Text style={styles.buttonText}>{local ? tr('connect_start') : tr('connect_pc_title')}</Text>
               )}
             </Pressable>
-            {backLink}
+            {local && (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                disabled={busy}
+                onPress={() => go('remote')}
+                style={styles.remoteLink}>
+                {pairing.busy ? (
+                  <ActivityIndicator color={t.t3} />
+                ) : (
+                  <>
+                    <Icon icon={faDesktop} size={13} color={t.t2} />
+                    <Text style={styles.remoteLinkText}>{tr('connect_remote_link')}</Text>
+                  </>
+                )}
+              </Pressable>
+            )}
           </>
         ) : (
           <>
@@ -431,7 +394,6 @@ export function LoginScreen() {
                 ))}
               </View>
             )}
-            {backLink}
           </>
         )}
       </ScrollView>
@@ -467,51 +429,6 @@ export function LoginScreen() {
   );
 }
 
-/** One of the places the Agent can run; tapping it also moves on, like Next. */
-function Choice({
-  icon,
-  title,
-  desc,
-  selected,
-  busy,
-  disabled,
-  onPress,
-}: {
-  icon: IconDefinition;
-  title: string;
-  desc: string;
-  selected: boolean;
-  busy?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const t = useTheme();
-  const styles = useStyles();
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{selected, busy, disabled}}
-      disabled={disabled}
-      onPress={onPress}
-      style={({pressed}) => [styles.choice, selected && styles.choiceSelected, pressed && styles.choicePressed]}>
-      <View style={[styles.choiceIcon, selected && styles.choiceIconSelected]}>
-        <Icon icon={icon} size={18} color={selected ? t.onAccent : t.t2} />
-      </View>
-      <View style={styles.choiceText}>
-        <Text style={styles.choiceTitle}>{title}</Text>
-        <Text style={styles.choiceDesc}>{desc}</Text>
-      </View>
-      {busy ? (
-        <ActivityIndicator color={t.t3} />
-      ) : (
-        <View style={[styles.radio, selected && styles.radioOn]}>
-          {selected && <Icon icon={faCheck} size={10} color={t.onAccent} />}
-        </View>
-      )}
-    </Pressable>
-  );
-}
-
 const useStyles = makeStyles(t => ({
   root: {flex: 1, backgroundColor: t.bg0},
   body: {flexGrow: 1, paddingHorizontal: 24},
@@ -527,44 +444,17 @@ const useStyles = makeStyles(t => ({
   title: {fontSize: 26, lineHeight: 34, fontWeight: '600', letterSpacing: -0.7, color: t.t1},
   titleManual: {marginTop: 4},
   lead: {fontSize: 14, lineHeight: 22, color: t.t2, marginTop: 8, marginBottom: 28},
-  choice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 20,
-    marginBottom: 14,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: t.line2,
-    backgroundColor: t.bg1,
-  },
-  choiceSelected: {borderColor: t.accentLine, backgroundColor: t.accentSoft},
-  choicePressed: {opacity: 0.75},
-  choiceIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: t.bg3,
-  },
-  choiceIconSelected: {backgroundColor: t.green},
-  choiceText: {flex: 1},
-  choiceTitle: {fontSize: 16, fontWeight: '600', color: t.t1, letterSpacing: -0.2},
-  choiceDesc: {fontSize: 13, lineHeight: 19, color: t.t3, marginTop: 3},
-  radio: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: t.line2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioOn: {borderColor: t.green, backgroundColor: t.green},
   spacer: {flexGrow: 1, minHeight: 24},
   nextButton: {marginTop: 0},
+  remoteLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    minHeight: 44,
+    marginTop: 12,
+  },
+  remoteLinkText: {fontSize: 14, color: t.t2, fontWeight: '500'},
   label: {fontSize: 12, color: t.t3, marginBottom: 8, marginTop: 4, letterSpacing: 0.2},
   input: {
     height: 48,
@@ -622,5 +512,4 @@ const useStyles = makeStyles(t => ({
   },
   caItemText: {flex: 1, fontSize: 13, color: t.t1, fontWeight: '600'},
   caItemDate: {fontSize: 11, color: t.t4},
-  back: {fontSize: 14, color: t.accent, marginTop: 28, textAlign: 'center'},
 }));

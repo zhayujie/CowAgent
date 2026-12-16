@@ -1,4 +1,5 @@
 @import './highlight.css';
+@import './assets.css';
 
 @tailwind base;
 @tailwind components;
@@ -226,6 +227,17 @@ body[data-wallpaper='on'] .session-list.bg-surface {
   background-color: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+/* While a column edge is dragged, an iframe under the pointer would take the
+   mousemove stream, and text would get selected along the way. */
+body.is-col-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+body.is-col-resizing iframe,
+body.is-col-resizing webview {
+  pointer-events: none;
 }
 
 /* ---- New-chat home page under a wallpaper ------------------------

@@ -290,6 +290,26 @@
     box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
 }
 .cfg-dropdown.open .cfg-dropdown-menu { display: block; }
+/* Fixed box so a large SVG viewBox cannot stretch or collapse the row. */
+.cfg-dropdown-icon-wrap {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; flex: 0 0 18px; margin-right: 8px; overflow: hidden;
+}
+.cfg-dropdown-icon {
+    display: block; width: 16px; height: 16px; max-width: 16px; max-height: 16px;
+    object-fit: contain;
+}
+.cfg-dropdown-glyph {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; border-radius: 9999px; font-size: 9px;
+    color: #fff; background: rgb(var(--cw-primary-500));
+}
+.cfg-dropdown-glyph.is-group { background: #6366F1; }
+.cfg-dropdown-icon.is-round { width: 18px; height: 18px; max-width: 18px; max-height: 18px; border-radius: 9999px; object-fit: cover; }
+.cfg-dropdown-text {
+    display: inline-flex; align-items: center; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+}
 /* A dropdown inside a scrolling modal body (e.g. the "add vendor" provider
    picker) would otherwise be clipped by the body's overflow-y-auto. While one
    is open, let the body overflow so the menu can extend past it; the menu's own
@@ -599,6 +619,12 @@
 }
 .dark .cap-count { background: rgba(255,255,255,0.1); color: rgb(var(--cw-slate-400)); }
 .cap-count.hidden { display: none; }
+.cap-tab-count {
+    margin-left: 0.375rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.6;
+}
+.cap-tab-count.hidden { display: none; }
 .cap-action-btn {
     display: inline-flex;
     align-items: center;

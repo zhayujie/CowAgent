@@ -13,6 +13,8 @@ from channel.web.api import workspace
 
 @pytest.fixture
 def replaced_read(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("replacing a file that is still open is not possible on Windows")
     target = tmp_path / "notes.md"
     target.write_bytes(b"original notes\n")
     old_time = 1_900_000_000.0

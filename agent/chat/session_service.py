@@ -448,6 +448,12 @@ class SessionService:
         store = self._get_store(agent_id)
         new_seq = store.clear_context(session_id)
         self._remove_agent(session_id, agent_id)
+        try:
+            from agent import external
+
+            external.end_session(self._resolve_agent_id(agent_id), session_id)
+        except Exception as e:
+            logger.debug(f"[SessionService] external session reset skipped: {e}")
         if fanout:
             for member_id in self._teammates(session_id, agent_id):
                 self._clear_teammate(session_id, member_id)

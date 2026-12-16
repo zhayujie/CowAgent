@@ -53,7 +53,7 @@ tools: web_search, web_fetch, read, write
 工作区首次启动时会在 `subagents/` 下生成 `README.md` 和 `example.md.template`，把后者复制为 `.md` 文件即可启用。模板每轮对话重新读取，新增文件在下一条消息生效，无需重启。
 
 <Tip>
-  工具名按精确匹配，`tools` 白名单不包含 MCP 工具。需要使用 MCP 工具时请省略该字段。
+  工具名按精确匹配。MCP 工具和插件工具只有在白名单中写明名称时才可用；需要全部 MCP 工具时请省略该字段。
 </Tip>
 
 ## 禁用的工具

@@ -17,15 +17,15 @@ const MENU_BUILTINS = {
     skills:    { icon: 'fa-bolt',             label: 'menu_skills' },
     memory:    { icon: 'fa-brain',            label: 'menu_memory' },
     knowledge: { icon: 'fa-book',             label: 'menu_knowledge' },
-    channels:  { icon: 'fa-tower-broadcast',  label: 'menu_channels' },
-    tasks:     { icon: 'fa-clock',            label: 'menu_tasks' },
+    channels:  { icon: 'fa-plug',             label: 'menu_channels' },
+    tasks:     { icon: 'fa-list-check',       label: 'menu_tasks_all' },
     logs:      { icon: 'fa-terminal',         label: 'menu_logs' },
 };
 
 // The built-in menu, as sidebar.html draws it before any script runs.
 const MENU_DEFAULT = [
-    { id: 'chat',    views: ['chat', 'artifacts'] },
-    { id: 'manage',  views: ['agents', 'config', 'skills', 'memory', 'knowledge', 'channels', 'tasks'] },
+    { id: 'chat',    views: ['chat', 'tasks', 'artifacts'] },
+    { id: 'manage',  views: ['agents', 'config', 'skills', 'memory', 'knowledge', 'channels'] },
     { id: 'monitor', views: ['logs'] },
 ];
 // Built-in pages that start hidden, so only the menu editor offers them.

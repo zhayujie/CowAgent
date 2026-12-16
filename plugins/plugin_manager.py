@@ -73,6 +73,7 @@ class PluginManager:
                 raise RuntimeError("Plugin path not set")
             self.plugins[name.upper()] = plugincls
             logger.debug("Plugin %s_v%s registered, path=%s" % (name, plugincls.version, plugincls.path))
+            return plugincls
 
         return wrapper
 

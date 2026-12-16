@@ -22,6 +22,8 @@ from typing import Iterable, Optional
 from urllib.parse import urlparse
 
 import requests
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
 # Set by strict_url_guard() for the code running inside it: SSRF protection is
 # forced on there, and hosts may be further limited to an allowlist.
@@ -115,7 +117,7 @@ def _ip_literal(hostname: str):
         return None
 
 
-def validate_url_safe(url: str) -> None:
+def validate_url_safe(url: str) -> Optional[tuple]:
     """Reject URLs that target private/loopback/link-local addresses (SSRF guard).
 
     No-op when SSRF protection is disabled (the default). When enabled:
@@ -128,11 +130,14 @@ def validate_url_safe(url: str) -> None:
 
     Also rejects URLs with no host or a non-HTTP(S) scheme.
 
+    Returns the addresses the host resolved to, or None when DNS was not
+    consulted (protection off, a literal IP, or a host trusted by name).
+
     Raises:
         ValueError: if the URL targets a disallowed address.
     """
     if not _ssrf_protection_enabled():
-        return
+        return None
 
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -152,12 +157,12 @@ def validate_url_safe(url: str) -> None:
             )
         if guard and guard["domains"] and not host_allowed(hostname, guard["domains"]):
             raise ValueError(f"Host {hostname} is not in the allowed domain list")
-        return
+        return None
 
     if guard and guard["domains"]:
         if not host_allowed(hostname, guard["domains"]):
             raise ValueError(f"Host {hostname} is not in the allowed domain list")
-        return
+        return None
 
     try:
         addr_infos = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
@@ -166,6 +171,72 @@ def validate_url_safe(url: str) -> None:
 
     for family, _, _, _, sockaddr in addr_infos:
         assert_public_ip(sockaddr[0])
+    return tuple(dict.fromkeys(info[4][0] for info in addr_infos)) or None
+
+
+def _pinned_pool(base, addresses: tuple):
+    """``base`` whose connections dial ``addresses``, in order, instead of
+    resolving the host again. TLS still verifies, and sends SNI for, the URL's
+    hostname."""
+
+    class Connection(base.ConnectionCls):
+        def _new_conn(self):
+            # Only the socket dials the address: urllib3 also reads _dns_host
+            # back as the Host header, SNI and certificate name.
+            host = self._dns_host
+            try:
+                for i, address in enumerate(addresses):
+                    self._dns_host = address
+                    try:
+                        return super()._new_conn()
+                    except (NewConnectionError, ConnectTimeoutError):
+                        if i == len(addresses) - 1:
+                            raise
+            finally:
+                self._dns_host = host
+
+    class Pool(base):
+        ConnectionCls = Connection
+
+    return Pool
+
+
+class _PinnedAdapter(requests.adapters.HTTPAdapter):
+    """Connects to one vetted address, so a second DNS answer (rebinding)
+    cannot move the request onto a private network."""
+
+    def __init__(self, addresses: tuple):
+        self._addresses = addresses
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {
+            "http": _pinned_pool(HTTPConnectionPool, self._addresses),
+            "https": _pinned_pool(HTTPSConnectionPool, self._addresses),
+        }
+
+
+def _vet(url: str, kwargs: dict) -> Optional[tuple]:
+    """Validate ``url`` and return the addresses to connect it to, or None to
+    let requests resolve it. Through a proxy the proxy resolves the host, so
+    there is nothing to pin."""
+    addresses = validate_url_safe(url)
+    if not isinstance(addresses, tuple) or not addresses:
+        return None
+    if kwargs.get("proxies") or requests.utils.get_environ_proxies(url):
+        return None
+    return addresses
+
+
+def _get(url: str, addresses: Optional[tuple], **kwargs) -> "requests.Response":
+    if addresses is None:
+        return requests.get(url, **kwargs)
+    with requests.Session() as session:
+        adapter = _PinnedAdapter(addresses)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        return session.get(url, **kwargs)
 
 
 # Cap on how many redirects we follow; every hop's target is re-validated
@@ -186,14 +257,19 @@ def safe_get(url: str, timeout: float = 30, headers: dict = None,
     Any tool that fetches a model-supplied URL must go through this helper:
     validating only the original URL leaves the redirect hop unguarded.
 
+    With protection on, each hop connects to the address it was validated
+    against rather than resolving the host a second time.
+
     Raises:
         ValueError: if any hop resolves to a non-public address.
     """
     kwargs.pop("allow_redirects", None)
     current = url
+    addresses = _vet(current, kwargs)
     for _ in range(max_redirects + 1):
-        response = requests.get(
+        response = _get(
             current,
+            addresses,
             headers=headers,
             timeout=timeout,
             allow_redirects=False,
@@ -210,7 +286,7 @@ def safe_get(url: str, timeout: float = 30, headers: dict = None,
         # re-validate it before following.
         try:
             current = requests.compat.urljoin(current, location)
-            validate_url_safe(current)
+            addresses = _vet(current, kwargs)
         finally:
             # A rejected redirect is never returned to the caller, so it must
             # release its connection here even when resolution/validation fails.

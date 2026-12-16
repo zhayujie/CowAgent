@@ -19,6 +19,7 @@ interface CowNativeModule extends TurboModule {
   share(source: string, fileName: string, mime: string): Promise<boolean>;
   /** What another app shared here, or null when nothing is waiting. */
   takeShared(): Promise<{files: PickedFile[]; text?: string} | null>;
+  copyText(text: string): Promise<boolean>;
 }
 
 /**

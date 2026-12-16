@@ -51,9 +51,10 @@ Docker 部署时，官方 `docker-compose.yml` 已经把宿主机 `./cow` 挂载
 | `env` | 否 | 子进程的环境变量，常用于 API Key |
 | `url` | SSE / Streamable HTTP | 远程端点 URL（与 `command` 二选一） |
 | `type` | 远程 | 远程传输类型，可选 `sse` 或 `streamable-http`，默认 `sse` |
-| `headers` | 否 | 远程请求附加 HTTP 头（如 `Authorization`），仅 Streamable HTTP 使用 |
+| `headers` | 否 | 远程请求附加 HTTP 头（如 `Authorization`），SSE 和 Streamable HTTP 均支持 |
 | `scope` | 否 | OAuth 授权范围，仅需要 OAuth 授权的远程 server 使用（可选） |
 | `disabled` | 否 | `true` 时跳过该 server，便于临时关闭 |
+| `timeout` | 否 | 单个 server 的请求超时时间（正整数，单位秒，默认 `120`） |
 
 ### 完整示例
 

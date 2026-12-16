@@ -34,113 +34,121 @@ interface ComposerState {
 }
 
 let seq = 0;
-/** Picks are kept so a failed upload can be retried without picking again. */
-const sources = new Map<string, PickedFile>();
 
 const kindOf = (file: PickedFile): AttachmentKind =>
   isImageType(file.type) ? 'image' : file.type.startsWith('video/') ? 'video' : 'file';
 
-export const useComposerStore = create<ComposerState>((set, get) => {
-  const patch = (id: string, fn: (a: PendingAttachment) => PendingAttachment) =>
-    set(s => ({items: s.items.map(a => (a.id === id ? fn(a) : a))}));
+const createComposerStore = () =>
+  create<ComposerState>((set, get) => {
+    /** Picks are kept so a failed upload can be retried without picking again. */
+    const sources = new Map<string, PickedFile>();
 
-  const upload = (id: string, sessionId: string, agentId: string | null) => {
-    const file = sources.get(id);
-    if (!file) {
-      return;
-    }
-    patch(id, a => ({...a, status: 'uploading', error: undefined}));
-    uploadAttachment(file, sessionId, agentParam(agentId))
-      .then(res => {
-        patch(id, a => ({
-          ...a,
-          status: 'done',
-          path: res.file_path,
-          name: res.file_name || a.name,
-          kind: res.file_type === 'image' ? 'image' : res.file_type === 'video' ? 'video' : a.kind,
-        }));
-      })
-      .catch(e => {
-        patch(id, a => ({...a, status: 'error', error: e instanceof Error ? e.message : String(e)}));
-      });
-  };
+    const patch = (id: string, fn: (a: PendingAttachment) => PendingAttachment) =>
+      set(s => ({items: s.items.map(a => (a.id === id ? fn(a) : a))}));
 
-  return {
-    items: [],
-
-    add: (files, sessionId, agentId) => {
-      const room = Math.max(0, MAX_ATTACHMENTS - get().items.length);
-      const accepted = files.slice(0, room);
-      const added = accepted.map(file => {
-        const id = `att-${Date.now()}-${++seq}`;
-        sources.set(id, file);
-        return {
-          id,
-          name: file.name,
-          kind: kindOf(file),
-          localUri: file.uri,
-          status: 'uploading' as const,
-        };
-      });
-      set(s => ({items: [...s.items, ...added]}));
-      added.forEach(a => upload(a.id, sessionId, agentId));
-      return files.length - accepted.length;
-    },
-
-    addRef: (path, name) => {
-      const {items} = get();
-      if (items.length >= MAX_ATTACHMENTS || items.some(a => a.kind === 'workspace_ref' && a.path === path)) {
+    const upload = (id: string, sessionId: string, agentId: string | null) => {
+      const file = sources.get(id);
+      if (!file) {
         return;
       }
-      const ref: PendingAttachment = {
-        id: `att-${Date.now()}-${++seq}`,
-        name,
-        kind: 'workspace_ref',
-        localUri: '',
-        status: 'done',
-        path,
-      };
-      set(s => ({items: [...s.items, ref]}));
-    },
+      patch(id, a => ({...a, status: 'uploading', error: undefined}));
+      uploadAttachment(file, sessionId, agentParam(agentId))
+        .then(res => {
+          patch(id, a => ({
+            ...a,
+            status: 'done',
+            path: res.file_path,
+            name: res.file_name || a.name,
+            kind: res.file_type === 'image' ? 'image' : res.file_type === 'video' ? 'video' : a.kind,
+          }));
+        })
+        .catch(e => {
+          patch(id, a => ({...a, status: 'error', error: e instanceof Error ? e.message : String(e)}));
+        });
+    };
 
-    restore: files => {
-      const room = Math.max(0, MAX_ATTACHMENTS - get().items.length);
-      const restored = files.slice(0, room).map(file => ({
-        id: `att-${Date.now()}-${++seq}`,
-        name: file.name,
-        kind: file.kind,
-        localUri: file.previewUri || '',
-        status: 'done' as const,
-        path: file.path,
-      }));
-      set(s => ({items: [...s.items, ...restored]}));
-    },
+    return {
+      items: [],
 
-    remove: id => {
-      sources.delete(id);
-      set(s => ({items: s.items.filter(a => a.id !== id)}));
-    },
+      add: (files, sessionId, agentId) => {
+        const room = Math.max(0, MAX_ATTACHMENTS - get().items.length);
+        const accepted = files.slice(0, room);
+        const added = accepted.map(file => {
+          const id = `att-${Date.now()}-${++seq}`;
+          sources.set(id, file);
+          return {
+            id,
+            name: file.name,
+            kind: kindOf(file),
+            localUri: file.uri,
+            status: 'uploading' as const,
+          };
+        });
+        set(s => ({items: [...s.items, ...added]}));
+        added.forEach(a => upload(a.id, sessionId, agentId));
+        return files.length - accepted.length;
+      },
 
-    retry: (id, sessionId, agentId) => upload(id, sessionId, agentId),
+      addRef: (path, name) => {
+        const {items} = get();
+        if (items.length >= MAX_ATTACHMENTS || items.some(a => a.kind === 'workspace_ref' && a.path === path)) {
+          return;
+        }
+        const ref: PendingAttachment = {
+          id: `att-${Date.now()}-${++seq}`,
+          name,
+          kind: 'workspace_ref',
+          localUri: '',
+          status: 'done',
+          path,
+        };
+        set(s => ({items: [...s.items, ref]}));
+      },
 
-    clear: () => {
-      sources.clear();
-      set({items: []});
-    },
-
-    take: () => {
-      const ready = get()
-        .items.filter(a => a.status === 'done' && a.path)
-        .map(a => ({
-          name: a.name,
-          path: a.path as string,
-          kind: a.kind,
-          previewUri: a.kind === 'image' ? a.localUri : undefined,
+      restore: files => {
+        const room = Math.max(0, MAX_ATTACHMENTS - get().items.length);
+        const restored = files.slice(0, room).map(file => ({
+          id: `att-${Date.now()}-${++seq}`,
+          name: file.name,
+          kind: file.kind,
+          localUri: file.previewUri || '',
+          status: 'done' as const,
+          path: file.path,
         }));
-      get().clear();
-      return ready;
-    },
-  };
-});
+        set(s => ({items: [...s.items, ...restored]}));
+      },
+
+      remove: id => {
+        sources.delete(id);
+        set(s => ({items: s.items.filter(a => a.id !== id)}));
+      },
+
+      retry: (id, sessionId, agentId) => upload(id, sessionId, agentId),
+
+      clear: () => {
+        sources.clear();
+        set({items: []});
+      },
+
+      take: () => {
+        const ready = get()
+          .items.filter(a => a.status === 'done' && a.path)
+          .map(a => ({
+            name: a.name,
+            path: a.path as string,
+            kind: a.kind,
+            previewUri: a.kind === 'image' ? a.localUri : undefined,
+          }));
+        get().clear();
+        return ready;
+      },
+    };
+  });
+
+/** The chat's composer. */
+export const useComposerStore = createComposerStore();
+/** A task's follow-up box, so its files never land in a chat draft. */
+export const useTaskComposerStore = createComposerStore();
 
 resetOnSignOut(useComposerStore, state => state.clear());
+resetOnSignOut(useTaskComposerStore, state => state.clear());

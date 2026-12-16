@@ -16,7 +16,12 @@ from common import const
 from common.i18n import t as _t
 from models.bot import Bot
 from models.openai_compatible_bot import OpenAICompatibleBot
-from models.custom_provider import resolve_custom_credentials, resolve_custom_headers, parse_custom_bot_type
+from models.custom_provider import (
+    resolve_custom_credentials,
+    resolve_custom_headers,
+    resolve_custom_send_sampling_params,
+    parse_custom_bot_type,
+)
 from models.cowagent_provider import resolve_cowagent_credentials
 from models.chatgpt.chat_gpt_session import ChatGPTSession
 from models.openai.open_ai_image import OpenAIImage
@@ -85,6 +90,10 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                 self.args.pop(key, None)  # 如果键不存在，使用 None 来避免抛出错、
             if conf_model in [const.O1, const.O1_MINI]:  # o1系列模型不支持系统提示词，使用文心模型的session
                 self.sessions = SessionManager(BaiduWenxinSession, model=conf().get("model") or const.O1_MINI)
+        # Some compatible endpoints (e.g. Gemini's) reject penalty fields; 0 is the default anyway.
+        for key in ("frequency_penalty", "presence_penalty"):
+            if not self.args.get(key):
+                self.args.pop(key, None)
 
     def get_api_config(self):
         """Get API configuration for OpenAI-compatible base class"""
@@ -101,7 +110,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             api_key = conf().get("open_ai_api_key")
             api_base = conf().get("open_ai_api_base")
             model = conf().get("model", "gpt-3.5-turbo")
-        return {
+        config = {
             'api_key': api_key,
             'api_base': api_base,
             'model': model,
@@ -110,7 +119,14 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             'default_frequency_penalty': conf().get("frequency_penalty", 0.0),
             'default_presence_penalty': conf().get("presence_penalty", 0.0),
             'api_type': self._openai_api_type(),
+            # Per-provider: a custom entry may set "send_sampling_params": false
+            # for a model that accepts only fixed sampling values. True for
+            # every other bot type, which keeps today's request unchanged.
+            'send_sampling_params': resolve_custom_send_sampling_params(self._bot_type),
         }
+        if is_custom:
+            config['require_api_base'] = True
+        return config
 
     def _openai_api_type(self) -> str:
         """``open_ai_api_type`` applies to the OpenAI endpoint only; custom
@@ -263,6 +279,9 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             
             logger.info(f"[CHATGPT] Calling vision API with model: {model}")
             
+            # Reasoning models reject max_tokens on /v1/chat/completions
+            token_key = "max_completion_tokens" if self._is_gpt5_reasoning_model(model) else "max_tokens"
+
             # Call OpenAI-compatible API via HTTP
             if self._use_responses_for_plain_calls():
                 response = self._responses_as_chat_completion(
@@ -278,7 +297,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                     api_base=api_base or None,
                     model=model,
                     messages=messages,
-                    max_tokens=1000,
+                    **{token_key: 1000},
                 )
 
             content = response["choices"][0]["message"]["content"]

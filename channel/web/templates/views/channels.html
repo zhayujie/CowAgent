@@ -1,23 +1,102 @@
                 <!-- ====================================================== -->
-                <!-- VIEW: Channels                                          -->
+                <!-- VIEW: Integrations (channels, guest pages, Chat API)    -->
                 <!-- ====================================================== -->
                 <div id="view-channels" class="view">
                     <div class="flex-1 overflow-y-auto p-6">
                         <div class="max-w-4xl mx-auto">
-                            <div class="flex items-center justify-between mb-6">
-                                <div>
-                                    <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="channels_title">通道管理</h2>
-                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="channels_desc">管理已接入的消息通道</p>
+                            <div class="flex items-center justify-between gap-4 mb-6">
+                                <div class="min-w-0">
+                                    <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="channels_title">集成</h2>
+                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="channels_desc">通过聊天软件、网页和 API 使用 Agent</p>
                                 </div>
-                                <button id="add-channel-btn" onclick="openAddChannelPanel()"
-                                        class="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600
+                                <button id="add-channel-btn" onclick="openAddIntegration()"
+                                        class="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 flex-shrink-0
                                                text-white text-sm font-medium cursor-pointer transition-colors duration-150">
                                     <i class="fas fa-plus text-xs"></i>
-                                    <span data-i18n="channels_add">接入通道</span>
+                                    <span data-i18n="channels_add">接入</span>
                                 </button>
                             </div>
-                            <div id="channels-content" class="grid gap-4"></div>
-                            <div id="channels-add-panel" class="hidden mt-4"></div>
+                            <div id="channels-tabs" class="board-seg intg-seg mb-5">
+                                <button id="channels-tab-channels" class="board-seg-btn is-active" data-tab="channels" onclick="setChannelsTab('channels')" data-i18n="channels_tab_channels">通道</button>
+                                <button id="channels-tab-users" class="board-seg-btn" data-tab="users" onclick="setChannelsTab('users')" data-i18n="channels_tab_contacts">用户</button>
+                                <button id="channels-tab-settings" class="board-seg-btn" data-tab="settings" onclick="setChannelsTab('settings')" data-i18n="channels_tab_settings">设置</button>
+                            </div>
+
+                            <div id="channels-pane">
+                                <div id="channels-content"></div>
+                            </div>
+
+                            <div id="contacts-pane" class="hidden">
+                                <div class="flex items-center gap-3 mb-3">
+                                    <div id="contacts-source" class="cfg-dropdown cfg-dropdown-sm" tabindex="0" style="width: 180px;">
+                                        <div class="cfg-dropdown-selected">
+                                            <span class="cfg-dropdown-text"></span>
+                                            <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                        </div>
+                                        <div class="cfg-dropdown-menu"></div>
+                                    </div>
+                                    <input id="contacts-query" type="text" data-i18n-placeholder="contacts_search" placeholder="搜索名称或 ID"
+                                           class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600
+                                                  bg-slate-50 dark:bg-[#1A1A1A] text-sm text-slate-800 dark:text-slate-100
+                                                  focus:outline-none focus:border-primary-500 transition-colors">
+                                </div>
+                                <div id="contacts-list" class="bg-panel rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5"></div>
+                            </div>
+
+                            <div id="settings-pane" class="hidden grid gap-6">
+                                <!-- Public address: the origin links, examples and embed code are shown with -->
+                                <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-6">
+                                    <h3 class="font-semibold text-slate-800 dark:text-slate-100 mb-5" data-i18n="config_public_url">访问地址</h3>
+                                    <div>
+                                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                            <span data-i18n="config_public_url_label">外部访问地址</span>
+                                            <span class="cfg-tip" data-tip-key="config_public_url_hint" data-tip-float><i class="fas fa-circle-question"></i></span>
+                                        </label>
+                                        <div class="flex gap-2">
+                                            <input id="cfg-public-url" type="text" spellcheck="false" autocomplete="off"
+                                                   class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100 font-mono
+                                                          focus:outline-none focus:border-primary-500 transition-colors">
+                                            <button id="cfg-public-url-save"
+                                                    class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium flex-shrink-0
+                                                           cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    onclick="savePublicUrl()" data-i18n="config_save">保存</button>
+                                        </div>
+                                        <p id="cfg-public-url-status" class="text-xs mt-1.5 min-h-[1rem] text-slate-400 dark:text-slate-500"></p>
+                                    </div>
+                                    <div id="cfg-listen-row" class="hidden pt-4 border-t border-slate-100 dark:border-white/5">
+                                        <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                                            <span data-i18n="config_listen_host">监听地址</span>
+                                            <span class="cfg-tip" data-tip-key="config_listen_host_tip" data-tip-float><i class="fas fa-circle-question"></i></span>
+                                        </label>
+                                        <div class="flex gap-2">
+                                            <div id="cfg-listen-choice" class="cfg-dropdown flex-1 min-w-0" tabindex="0">
+                                                <div class="cfg-dropdown-selected">
+                                                    <span class="cfg-dropdown-text">--</span>
+                                                    <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                                                </div>
+                                                <div class="cfg-dropdown-menu"></div>
+                                            </div>
+                                            <input id="cfg-listen-host" type="text" spellcheck="false" autocomplete="off"
+                                                   class="hidden flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100 font-mono
+                                                          focus:outline-none focus:border-primary-500 transition-colors"
+                                                   data-i18n-placeholder="config_listen_custom_placeholder">
+                                            <span class="self-center text-slate-400 dark:text-slate-500">:</span>
+                                            <input id="cfg-listen-port" type="text" inputmode="numeric" spellcheck="false" autocomplete="off"
+                                                   class="w-24 flex-shrink-0 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
+                                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100 font-mono
+                                                          focus:outline-none focus:border-primary-500 transition-colors"
+                                                   data-i18n-placeholder="config_listen_port">
+                                            <button id="cfg-listen-save"
+                                                    class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium flex-shrink-0
+                                                           cursor-pointer transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    onclick="saveListenHost()" data-i18n="config_listen_apply">保存并生效</button>
+                                        </div>
+                                        <p id="cfg-listen" class="text-xs mt-1.5 text-slate-400 dark:text-slate-500"></p>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

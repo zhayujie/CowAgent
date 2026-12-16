@@ -21,8 +21,9 @@ _CUSTOM_PROVIDER_ENV_BY_SKILL = {
 def has_custom_provider(skill_name: str) -> bool:
     """Whether the skill has a usable custom provider configured via env.
 
-    The provider payload is injected as JSON and is considered usable only
-    when it carries both an api_key and api_base.
+    The provider payload is injected as JSON. ``api_base`` is required.
+    ``api_key`` is optional (local endpoints such as Ollama need no auth);
+    when present it must be a string.
     """
     env_name = _CUSTOM_PROVIDER_ENV_BY_SKILL.get(skill_name)
     if not env_name:
@@ -36,10 +37,13 @@ def has_custom_provider(skill_name: str) -> bool:
         return False
     if not isinstance(payload, dict):
         return False
-    return all(
-        isinstance(payload.get(field), str) and bool(payload[field].strip())
-        for field in ("api_key", "api_base")
-    )
+    api_key = payload.get("api_key", "")
+    if api_key is None:
+        api_key = ""
+    if not isinstance(api_key, str):
+        return False
+    api_base = payload.get("api_base")
+    return isinstance(api_base, str) and bool(api_base.strip())
 
 
 def resolve_runtime_platform() -> str:

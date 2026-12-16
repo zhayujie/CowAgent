@@ -31,6 +31,8 @@ description: "env_config 工具管理工作空间 .env 中的 API Key 等秘钥�
 
 配置的秘钥会自动注入到 `bash` 工具的执行环境中。
 
+在工作空间可写（`workspace-write`）模式下，仍可配置 API Key 等秘钥，但不能修改影响整个进程的变量：安全设置（`WEB_SECURITY_*`、权限模式）、程序与库的查找路径（`PATH`、`LD_*`、`PYTHONPATH`）、代理和证书相关变量。
+
 <Frame>
   <img src="https://cdn.link-ai.tech/doc/20260202234939.png" width="800" />
 </Frame>

@@ -564,6 +564,33 @@ const health: Handler = {
   },
 };
 
+interface NativeControl {
+  available?: boolean;
+  isEnabled(): Promise<boolean>;
+  openSettings(): Promise<void>;
+  start(app: string): Promise<string>;
+}
+
+// Only APKs built with app control can operate other apps; the steps after start go straight to it.
+const controlModule = Platform.OS === 'android' ? (NativeModules.CowControl as NativeControl | undefined) : undefined;
+export const control = controlModule?.available ? controlModule : undefined;
+
+const ui: Handler = {
+  ask: args => ({action: 'ui', target: str(args.app)}),
+  // Trusted per app: always allowing one doesn't open up the others.
+  scope: args => `phone_ui:${str(args.app).slice(0, 60).toLowerCase()}`,
+  run: async args => {
+    if (!(await control!.isEnabled())) {
+      await control!.openSettings();
+      throw new PhoneError('control_off');
+    }
+    const opened = await control!.start(str(args.app)).catch(e => {
+      throw nativeFailure(e, ['control_off', 'no_app', 'self_app']);
+    });
+    return JSON.parse(opened);
+  },
+};
+
 /** What this phone can do for the agent. */
 export const HANDLERS: Record<string, Handler> =
   Platform.OS === 'android' || Platform.OS === 'ios' || harmony
@@ -578,6 +605,7 @@ export const HANDLERS: Record<string, Handler> =
           phone_device: device,
         }),
         ...(healthNative && {phone_health: health}),
+        ...(control && {phone_ui: ui}),
       }
     : {};
 

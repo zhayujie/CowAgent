@@ -9,9 +9,18 @@ const EXTENSIONS = ['.web.tsx', '.web.ts', '.web.js', '.tsx', '.ts', '.mjs', '.j
 // Reanimated and worklets read process.env, which only Metro provides.
 const DEFINE = {__DEV__: 'true', global: 'globalThis', 'process.env': '{"NODE_ENV":"development"}'};
 
+// The app's sources sit outside the root, so Vite only watches the files already
+// loaded; without this a file added under src/ fails to resolve until a restart.
+const watchSources = {
+  name: 'watch-sources',
+  configureServer(server: {watcher: {add: (paths: string) => void}}) {
+    server.watcher.add(path.resolve(__dirname, '../src'));
+  },
+};
+
 export default defineConfig({
   root: __dirname,
-  plugins: [react()],
+  plugins: [react(), watchSources],
   define: DEFINE,
   resolve: {
     alias: [

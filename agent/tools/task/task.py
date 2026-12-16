@@ -2,13 +2,12 @@
 
 from typing import Any, Dict
 
+from agent.task.runner import MAX_SPLIT_CHILDREN
 from agent.tools.base_tool import BaseTool, ToolResult
 from common import i18n
 from common.log import logger
 
 ACTIONS = ("list", "get", "create", "follow", "cancel", "delete")
-# The first few tasks a conversation creates say how to undo it.
-CREATE_HINT_LIMIT = 3
 
 _INTRO = (
     "Manage this conversation's background tasks: work that runs on its own, apart "
@@ -21,15 +20,30 @@ _INTRO = (
     "steps while running, and its result or error once finished.\n"
 )
 _CREATE = (
-    "- create (title, prompt): start a new task. ONLY when the user explicitly asks "
-    "for background work, e.g. \"do it in the background\", \"let me know when it's "
-    "done\", \"后台做\", \"做完通知我\". Never on your own initiative, and never for "
-    "work you can finish right now in this reply. For a set time or a repeat, use the "
+    "- create (title, prompt): start a task for long-running work, or for waiting on "
+    "something you don't control before acting on it, so this chat is not blocked; also "
+    "whenever the user asks for background work. Not for work you can finish right now in "
+    "this reply; waiting does not count as that. For a set time or a repeat, use the "
     "scheduler instead; for background work, use this, not a one-off scheduled job, and "
     "put any check-ins the user wants in `checkpoints` rather than in the brief. The task "
     "cannot see this chat, so `prompt` must be a complete, "
     "self-contained brief: goal, inputs (paths, links, names), constraints and the "
     "expected output.\n"
+)
+_SPLIT = (
+    "- create inside a background task (title, prompt, key): split the work into separate "
+    "tasks, one per item it is about (an issue, a pull request, an email), so each runs and "
+    "reports on its own. `key` names the item, e.g. \"github:owner/repo#123\": an item whose "
+    "key already has a task is not created again and its existing task is returned, so going "
+    "over the same list again is safe. Add a version to the key (\"github:owner/repo#123@<head "
+    "sha>\") when an item that changed should be handled again. Each `prompt` must stand on "
+    "its own. A task can split off at most {limit} tasks, and those cannot split further."
+)
+_SPLIT_ONLY = " This is the only action available inside a background task.\n"
+_IN_TASK = "Actions available inside this background task:\n"
+_END_SCHEDULE = (
+    "- end_schedule: in a run of a schedule, stop the schedule from running again. Only "
+    "when its brief says to stop once something happens and that has now happened.\n"
 )
 _MANAGE = (
     "- follow (task_id, message): pass the user's new instruction to an existing task, "
@@ -64,6 +78,13 @@ _CREATE_PARAMS = {
             "Only those the user asked for."
         ),
     },
+    "key": {
+        "type": "string",
+        "description": (
+            "For create inside a background task (required there): a stable name for the item "
+            "the new task handles, e.g. \"github:owner/repo#123\"."
+        ),
+    },
     "notify_to": {
         "type": "string",
         "description": (
@@ -71,11 +92,11 @@ _CREATE_PARAMS = {
             "e.g. \"飞书\", \"产品群\", \"Feishu Alice\". Leave empty to report back here."
         ),
     },
+    "model": {
+        "type": "string",
+        "description": "For create: only when the user names a model to run the task on. Leave empty for the Agent's own.",
+    },
 }
-
-
-CREATE_HINT_ZH = "不需要放后台的话，回复「直接做」就会停掉它、在这里接着做。"
-CREATE_HINT_EN = "Don't need it in the background? Reply \"do it now\" and it stops and gets done here."
 
 
 def _follow_text(mode, tid: int):
@@ -92,6 +113,19 @@ def _follow_text(mode, tid: int):
     return None
 
 
+def _model_note(model: str) -> str:
+    """Tells the caller when the model it named cannot be used here."""
+    if not model:
+        return ""
+    from agent.task.model import available_models, resolve
+
+    if resolve(model):
+        return ""
+    names = ", ".join(n for g in available_models() for n in g.get("models") or [])[:300]
+    return (f"\nModel \"{model}\" is not available here, so the task runs on the Agent's own model."
+            + (f" Available: {names}." if names else ""))
+
+
 def created_display(task: Dict[str, Any]) -> str:
     """What the chat shows for a started task; the web UI turns it into a card."""
     from agent.task.notify import task_link
@@ -102,54 +136,93 @@ def created_display(task: Dict[str, Any]) -> str:
     )
 
 
-def _shows_create_hint() -> bool:
-    from agent.task import store as st
+def _is_background(context) -> bool:
+    return context is not None and bool(context.get("is_task") or context.get("is_scheduled_task"))
 
-    try:
-        made = st.get_task_store().list_tasks(source=st.SOURCE_CHAT, limit=CREATE_HINT_LIMIT + 1)
-    except Exception:
-        return False
-    return len(made) <= CREATE_HINT_LIMIT
+
+def _is_schedule_run(context) -> bool:
+    """A run the task runner started for a schedule's firing."""
+    return bool(context and context.get("is_scheduled_task") and context.get("task_id"))
 
 
 class TaskTool(BaseTool):
+    """With chat creation off a conversation still reads and acts on existing
+    tasks; ``create`` just drops out of what the model is shown there."""
+
     name: str = "task"
-    description: str = _INTRO + _CREATE + _MANAGE.format(after="create or follow")
-    params: dict = {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": list(ACTIONS)},
-            "task_id": {
-                "type": "integer",
-                "description": "The task number, e.g. 3 for #3. For get, follow, cancel and delete.",
-            },
-            **_CREATE_PARAMS,
-            "message": {
-                "type": "string",
-                "description": "For follow: the user's instruction for the task, in full.",
-            },
-        },
-        "required": ["action"],
-    }
 
     def __init__(self, config: dict = None):
         self.config = config or {}
 
-    def is_available(self) -> bool:
-        from agent.task.settings import is_enabled
+    def _offers_create(self) -> bool:
+        agent = getattr(self, "context", None)
+        if _is_background(getattr(agent, "_current_context", None)):
+            return True
+        from agent.task.settings import chat_create_enabled
 
-        return is_enabled()
+        return chat_create_enabled()
+
+    def _run_context(self):
+        return getattr(getattr(self, "context", None), "_current_context", None)
+
+    @property
+    def description(self) -> str:
+        context = self._run_context()
+        split = _SPLIT.format(limit=MAX_SPLIT_CHILDREN)
+        if _is_background(context):
+            return _IN_TASK + split + "\n" + (_END_SCHEDULE if _is_schedule_run(context) else "")
+        if self._offers_create():
+            return _INTRO + _CREATE + split + _SPLIT_ONLY + _MANAGE.format(after="create or follow")
+        return _INTRO + _MANAGE.format(after="follow")
+
+    @property
+    def params(self) -> dict:
+        context = self._run_context()
+        if _is_background(context):
+            actions = ["create"] + (["end_schedule"] if _is_schedule_run(context) else [])
+            return {
+                "type": "object",
+                "properties": {"action": {"type": "string", "enum": actions}, **_CREATE_PARAMS},
+                "required": ["action"],
+            }
+        can_create = self._offers_create()
+        actions = [a for a in ACTIONS if can_create or a != "create"]
+        return {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": actions},
+                "task_id": {
+                    "type": "integer",
+                    "description": "The task number, e.g. 3 for #3. For get, follow, cancel and delete.",
+                },
+                **(_CREATE_PARAMS if can_create else {}),
+                "message": {
+                    "type": "string",
+                    "description": "For follow: the user's instruction for the task, in full.",
+                },
+            },
+            "required": ["action"],
+        }
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         context = getattr(self.context, "_current_context", None)
-        if context is not None and (context.get("is_task") or context.get("is_scheduled_task")):
-            return ToolResult.fail("Error: a background run cannot manage background tasks")
         action = str(args.get("action") or "").strip()
+        if _is_background(context):
+            if action == "create" and context.get("task_id"):
+                return self._split(args, context)
+            if action == "end_schedule" and _is_schedule_run(context):
+                return self._end_schedule(context)
+            return ToolResult.fail("Error: a background run can only split off tasks (create with a key)")
         if action not in ACTIONS:
             return ToolResult.fail(f"Error: action must be one of {', '.join(ACTIONS)}")
         if action == "list":
             return self._list(context)
         if action == "create":
+            if not self._offers_create():
+                return ToolResult.fail(i18n.t(
+                    "对话中创建后台任务已关闭，请直接在这次回复里完成。",
+                    "Creating background tasks from a conversation is turned off; do the work in this reply.",
+                ))
             return self._create(args, context)
         task = self._own_task(args.get("task_id"), context)
         if isinstance(task, ToolResult):
@@ -173,7 +246,7 @@ class TaskTool(BaseTool):
                 "这个对话目前没有后台任务（6 小时内也没有已结束的）。",
                 "This conversation has no background tasks (none finished in the last 6 hours either).",
             ))
-        return ToolResult.success("\n".join(overview.task_line(t) for t in tasks))
+        return ToolResult.success("\n".join(overview.task_lines(tasks)))
 
     def _own_task(self, raw_id, context):
         """The task the call names, if this conversation may act on it. The
@@ -199,6 +272,7 @@ class TaskTool(BaseTool):
         from agent.task import store as st
         from agent.task.checkpoints import normalize_checkpoints
         from agent.task import targets
+        from agent.guest.contacts import is_admin_turn
         from agent.task.origin import origin_from_context
         from agent.task.runner import create_task, origin_context_summary
 
@@ -208,6 +282,7 @@ class TaskTool(BaseTool):
             return ToolResult.fail("Error: prompt is required for create")
         agent = self.context
         origin = origin_from_context(context)
+        origin["by_admin"] = is_admin_turn(context)
         # The task runs in its own session, which has no prefs: without this it
         # would get the global mode, possibly more than this conversation has.
         if getattr(agent, "permission_mode", None):
@@ -226,6 +301,7 @@ class TaskTool(BaseTool):
         checkpoints = normalize_checkpoints(args.get("checkpoints"))
 
         agent_id = str(getattr(agent, "_current_agent_id", "") or origin.get("agent_id") or "")
+        model = str(args.get("model") or "").strip()
         task = create_task(
             title=title[:60],
             prompt=prompt,
@@ -233,6 +309,7 @@ class TaskTool(BaseTool):
             source=st.SOURCE_CHAT,
             origin=origin,
             checkpoints=checkpoints,
+            model=model,
         )
         if target is not None:
             where = targets.describe(task.get("origin"))["label"]
@@ -253,6 +330,7 @@ class TaskTool(BaseTool):
             labels = i18n.t("；", "; ").join(checkpoints)
             text += i18n.t(f"\n这些地方会先请用户确认：{labels}。可以顺带告诉用户。",
                            f"\nIt will check with the user at: {labels}. You may mention this.")
+        text += _model_note(model)
         if notify_to and target is None:
             known = "、".join(targets.describe(targets.apply_target({}, t))["label"]
                              for t in targets.list_targets()[:8])
@@ -266,13 +344,74 @@ class TaskTool(BaseTool):
                    "and that they need to message the bot in that channel first; ")
                 + "they can also change \"Notify\" in the task's details.",
             )
-        if _shows_create_hint():
-            text += i18n.t(
-                f"\n用户还不熟悉这个功能：在那句话之后另起一行，原样附上「{CREATE_HINT_ZH}」",
-                f"\nThe user is new to this: on a new line after that sentence, add exactly "
-                f"\"{CREATE_HINT_EN}\"",
-            )
         return ToolResult.success(text, display=created_display(task))
+
+    def _split(self, args: Dict[str, Any], context) -> ToolResult:
+        from agent.task import store as st
+        from agent.task.checkpoints import normalize_checkpoints
+        from agent.task.runner import SplitRefused, split_task
+
+        prompt = str(args.get("prompt") or "").strip()
+        if not prompt:
+            return ToolResult.fail("Error: prompt is required for create")
+        try:
+            parent = st.get_task_store().get_task(int(context.get("task_id")))
+        except (TypeError, ValueError):
+            parent = None
+        if parent is None:
+            return ToolResult.fail("Error: the task this run belongs to is gone")
+        model = str(args.get("model") or "").strip()
+        try:
+            task = split_task(
+                parent, title=str(args.get("title") or "").strip()[:60], prompt=prompt,
+                dedupe_key=str(args.get("key") or ""),
+                checkpoints=normalize_checkpoints(args.get("checkpoints")),
+                model=model,
+            )
+        except SplitRefused as e:
+            return ToolResult.fail(f"Error: {e}")
+        if task.get("deduped"):
+            from agent.task.overview import task_line
+
+            return ToolResult.success(
+                f"Not created: this key already has task {task_line(task)}. Move on to the next item.",
+                display=created_display(task),
+            )
+        return ToolResult.success(
+            f"Created task #{task['id']} \"{task['title']}\"; it runs and reports on its own. "
+            "Do not do its work in this run." + _model_note(model),
+            display=created_display(task),
+        )
+
+    def _end_schedule(self, context) -> ToolResult:
+        """Turn off the schedule this run fired from. The schedule comes from the
+        run's own record, never from the model, and is only disabled: it stays
+        listed and the user can turn it back on."""
+        from agent.task import store as st
+        from agent.tools.scheduler.integration import get_task_store
+
+        try:
+            run = st.get_task_store().get_task(int(context.get("task_id")))
+        except (TypeError, ValueError):
+            run = None
+        schedule_id = (run or {}).get("schedule_id") or ""
+        if not run or run.get("source") != st.SOURCE_SCHEDULE or not schedule_id:
+            return ToolResult.fail("Error: this run does not belong to a schedule")
+        sched_store = get_task_store()
+        schedule = sched_store.get_task(schedule_id) if sched_store else None
+        if not schedule:
+            return ToolResult.fail("Error: the schedule this run belongs to no longer exists")
+        name = schedule.get("name") or schedule_id
+        if (schedule.get("schedule") or {}).get("type") == "once":
+            return ToolResult.success(f"Schedule \"{name}\" runs only once; there is nothing to end.")
+        if not schedule.get("enabled", True):
+            return ToolResult.success(f"Schedule \"{name}\" is already turned off.")
+        sched_store.enable_task(schedule_id, False)
+        logger.info(f"[task] Run #{run['id']} ended schedule {schedule_id}")
+        return ToolResult.success(
+            f"Schedule \"{name}\" is turned off and will not run again; the user can turn it "
+            "back on. Say in your result that it has ended."
+        )
 
     def _follow(self, task: dict, message: str) -> ToolResult:
         from agent.task import store as st
@@ -310,6 +449,12 @@ class TaskTool(BaseTool):
             ))
         if not cancel_task(task["id"]):
             return ToolResult.fail(i18n.t(f"没能停止任务 #{task['id']}。", f"Could not stop task #{task['id']}."))
+        current = st.get_task_store().get_task(task["id"])
+        if current and current["status"] == st.STOPPING:
+            return ToolResult.success(i18n.t(
+                f"任务 #{task['id']} 正在停止，当前这一步结束后会完全停止。",
+                f"Task #{task['id']} is stopping; it stops fully once its current step ends.",
+            ))
         return ToolResult.success(i18n.t(f"已停止任务 #{task['id']}。", f"Task #{task['id']} is stopped."))
 
     def _delete(self, task: dict) -> ToolResult:

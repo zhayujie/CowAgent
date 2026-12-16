@@ -1,5 +1,6 @@
 package ai.cowagent.app
 
+import ai.cowagent.app.control.CowControlPackage
 import ai.cowagent.app.files.CowCertPackage
 import ai.cowagent.app.files.CowDownloadsPackage
 import ai.cowagent.app.files.CowTls
@@ -27,6 +28,7 @@ class MainApplication : Application(), ReactApplication {
           add(CowSystemBarsPackage())
           add(CowDevicePackage())
           add(CowHealthPackage())
+          add(CowControlPackage())
         },
     )
   }

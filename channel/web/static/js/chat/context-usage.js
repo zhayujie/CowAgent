@@ -313,33 +313,34 @@ function _ctxTurnActive() {
     return typeof sendBtnMode !== 'undefined' && sendBtnMode === 'cancel' && !!activeRequestId;
 }
 
+function _ctxClearBlocked() {
+    if (_ctxCompacting) return true;
+    if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return true; }
+    return false;
+}
+
 function _ctxDoClear() {
-    if (_ctxCompacting) return;
-    if (_ctxTurnActive()) { _wsToast(t('ctx_busy_turn')); return; }
-    clearContext();
-    _ctxHideCard && _ctxHideCard();
-    // clear_context drops the agent instance; reflect the empty state.
-    _ctxLastUsage = null;
-    _ctxRenderMiniPie(null);
+    if (_ctxClearBlocked()) return;
+    showConfirmDialog({
+        title: t('tip_clear_context'),
+        message: t('ctx_clear_confirm'),
+        okText: t('ctx_act_clear'),
+        tone: 'danger',
+        onConfirm: () => {
+            // A reply may have started while the dialog was open.
+            if (_ctxClearBlocked()) return;
+            clearContext();
+            _ctxHideCard && _ctxHideCard();
+            // clear_context drops the agent instance; reflect the empty state.
+            _ctxLastUsage = null;
+            _ctxRenderMiniPie(null);
+        },
+    });
 }
 
 function _ctxDoAdjust() {
     _ctxHideCard && _ctxHideCard();
-    // Jump to the Agent config: scroll the whole Agent card into view (so its
-    // heading is visible, not just the field), then highlight + focus the
-    // budget input.
-    if (typeof navigateTo === 'function') navigateTo('config');
-    setTimeout(() => {
-        const card = document.getElementById('config-agent-card');
-        const el = document.getElementById('cfg-max-tokens');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        else if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (el) {
-            el.focus({ preventScroll: true });
-            el.classList.add('cfg-field-highlight');
-            setTimeout(() => el.classList.remove('cfg-field-highlight'), 2000);
-        }
-    }, 250);
+    openConfigField('config-agent-card', 'cfg-max-tokens');
 }
 
 // Synchronous compaction: lock the composer + show a spinner on the card, then

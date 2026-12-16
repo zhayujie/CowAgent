@@ -10,6 +10,7 @@ import { setupUnreadBadgeIPC } from './badge'
 import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery } from './updater'
 import { setupThemeIPC, loadAppConfig } from './themes'
 import { setupHttpRelayIPC } from './http-relay'
+import { startComputerOverlay } from './computer-overlay'
 import {
   setupAppIconIPC,
   applyCachedAppIcon,
@@ -826,8 +827,15 @@ function setupIPC() {
 
   // Show a native OS notification (e.g. a scheduler reminder or a finished
   // task). Clicking it brings the window forward and asks the renderer to open
-  // the given session.
-  ipcMain.handle('notify', (_event, payload: { title?: string; body?: string; sessionId?: string; silent?: boolean; force?: boolean }) => {
+  // the given session or app route.
+  ipcMain.handle('notify', (_event, payload: {
+    title?: string
+    body?: string
+    sessionId?: string
+    route?: string
+    silent?: boolean
+    force?: boolean
+  }) => {
     if (!Notification.isSupported() || !payload?.body) return false
     // Skip when the window is focused: the user is already watching, so a
     // notification (and sound) would just be noise, especially for short tasks.
@@ -852,6 +860,8 @@ function setupIPC() {
       }
       if (payload.sessionId) {
         mainWindow?.webContents.send('open-session', payload.sessionId)
+      } else if (payload.route) {
+        mainWindow?.webContents.send('open-route', payload.route)
       }
     })
     n.show()
@@ -943,6 +953,26 @@ app.whenReady().then(async () => {
     console.warn('[app-icon] shortcut repair failed:', (e as Error).message)
   }
   await startBackend()
+  startComputerOverlay({
+    isReady: () => pythonBackend?.getStatus() === 'ready',
+    getPort: () => pythonBackend?.getPort() ?? 0,
+    getToken: () => pythonBackend?.getDesktopToken() ?? '',
+    showChat: () => {
+      if (!mainWindow) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      if (process.platform === 'win32') {
+        // Windows only flashes the taskbar for an app that asks for the foreground while
+        // another one is in front; a moment on top raises the window all the same.
+        mainWindow.setAlwaysOnTop(true)
+        mainWindow.show()
+        mainWindow.focus()
+        mainWindow.setAlwaysOnTop(false)
+        return
+      }
+      mainWindow.show()
+      app.focus({ steal: true })
+    },
+  })
 
   // Wire auto-update: a first silent check a few seconds after launch (so it
   // doesn't compete with backend startup), then poll every 4 hours so a

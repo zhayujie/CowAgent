@@ -153,7 +153,11 @@ def build_calendar(schedules: List[dict], executions: List[dict],
         sid = str(schedule.get("id") or "")
         enabled = schedule.get("enabled", True) is not False
         created = _created_ts(schedule)
-        mine = by_schedule.get(sid, [])
+        # Interval slots are projections from the next run. Earlier executions
+        # keep their actual timestamps, even inside a future slot's early window.
+        mine = (
+            [] if _spec(schedule).get("type") == "interval" else by_schedule.get(sid, [])
+        )
         on_board = [ex for ex in mine if ex["board_task_id"] is not None]
         slots = _slots(schedule, start, end, now)
         first = 0

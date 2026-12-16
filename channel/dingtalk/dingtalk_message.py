@@ -189,6 +189,7 @@ class DingTalkMessage(ChatMessage):
         else:
             self.from_user_id = event.sender_id
             self.actual_user_id = event.sender_id
+        self.sender_nickname = getattr(event, "sender_nick", None) or ""
         self.to_user_id = event.chatbot_user_id
         self.other_user_nickname = event.conversation_title
 

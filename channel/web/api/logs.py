@@ -48,8 +48,8 @@ class LogsHandler:
                         yield f"data: {payload}\n\n".encode('utf-8')
                         return
 
-                    deadline = time.time() + 600  # 10 min max
-                    while time.time() < deadline:
+                    deadline = time.monotonic() + 600  # 10 min max
+                    while time.monotonic() < deadline:
                         if os.fstat(f.fileno()).st_size < f.tell():
                             f.seek(0)
                         line = f.readline()
@@ -70,6 +70,21 @@ class LogsHandler:
         return generate()
 
 
+_DOWNLOAD_CHUNK_BYTES = 64 * 1024
+
+
+def _stream_file(handle, chunk_size=_DOWNLOAD_CHUNK_BYTES):
+    """Yield a file in chunks and always close it."""
+    try:
+        while True:
+            block = handle.read(chunk_size)
+            if not block:
+                return
+            yield block
+    finally:
+        handle.close()
+
+
 class LogsDownloadHandler:
     """Serve the full run.log as a file download for offline troubleshooting.
 
@@ -84,8 +99,8 @@ class LogsDownloadHandler:
             raise web.notfound()
 
         try:
-            with open(log_path, 'rb') as f:
-                data = f.read()
+            # Open before streaming so a missing file fails before the response starts.
+            handle = open(log_path, 'rb')
         except Exception as e:
             logger.error(f"[WebChannel] Log download error: {e}")
             raise web.internalerror()
@@ -94,6 +109,6 @@ class LogsDownloadHandler:
         fname = f"cowagent-{time.strftime('%Y%m%d-%H%M%S')}.log"
         web.header('Content-Type', 'text/plain; charset=utf-8')
         web.header('Content-Disposition', f'attachment; filename="{fname}"')
-        web.header('Content-Length', str(len(data)))
         web.header('Cache-Control', 'no-store')
-        return data
+        # No Content-Length: the app keeps appending to run.log while it streams.
+        return _stream_file(handle)

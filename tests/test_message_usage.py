@@ -7,6 +7,7 @@ provider usage is persisted with the reply, survives a history reload, and is
 exposed to the web console.
 """
 
+import contextlib
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,15 @@ from types import SimpleNamespace
 from agent.memory.conversation_store import ConversationStore
 from agent.protocol.agent_stream import AgentStreamExecutor
 from agent.protocol.step_writer import StepWriter
+
+
+@contextlib.contextmanager
+def _closing(store):
+    """Close the store's connection before the temporary directory is removed on Windows."""
+    try:
+        yield store
+    finally:
+        store.close_thread_connection()
 
 
 def _user(text):
@@ -34,8 +44,7 @@ def test_history_turn_exposes_persisted_assistant_usage():
         "total_tokens": 1440,
         "prompt_cache_hit_tokens": 800,
     }
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         store.append_messages("s", [_user("question"), _assistant("answer", usage)])
 
         page = store.load_history_page("s")
@@ -51,8 +60,7 @@ def test_latest_pair_seqs_returns_latest_assistant_usage_for_live_done():
         "total_tokens": 25,
         "prompt_cache_hit_tokens": 12,
     }
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         store.append_messages("s", [_user("question"), _assistant("answer", usage)])
 
         latest = store.get_latest_pair_seqs("s")

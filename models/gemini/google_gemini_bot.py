@@ -113,6 +113,13 @@ def _request_timeout(model_name: str):
     return 60
 
 
+def _close_response(response) -> None:
+    """Release an HTTP response's underlying connection if it supports close()."""
+    close = getattr(response, "close", None)
+    if callable(close):
+        close()
+
+
 # OpenAI对话模型API (可用)
 class GoogleGeminiBot(Bot):
 
@@ -659,13 +666,17 @@ class GoogleGeminiBot(Bot):
             
             # Check HTTP status for stream mode (for non-stream, it's checked in handler)
             if stream and response.status_code != 200:
-                error_text = response.text
-                logger.error(f"[Gemini] API error ({response.status_code}): {error_text}")
+                status_code = response.status_code
+                try:
+                    error_text = response.text
+                finally:
+                    _close_response(response)
+                logger.error(f"[Gemini] API error ({status_code}): {error_text}")
                 def error_generator():
                     yield {
                         "error": True,
                         "message": f"Gemini API error: {error_text}",
-                        "status_code": response.status_code
+                        "status_code": status_code
                     }
                 return error_generator()
             
@@ -719,11 +730,13 @@ class GoogleGeminiBot(Bot):
                 logger.warning(f"[Gemini] Skipping tool without name: {tool}")
                 continue
             
-            function_declarations.append({
-                "name": name,
-                "description": description,
-                "parameters": parameters
-            })
+            declaration = {"name": name, "description": description}
+            # `parameters` only takes Google's OpenAPI subset and rejects
+            # standard JSON Schema keys MCP servers emit (additionalProperties,
+            # $schema, $ref ...); `parametersJsonSchema` accepts full JSON Schema.
+            if parameters:
+                declaration["parametersJsonSchema"] = parameters
+            function_declarations.append(declaration)
         
         # All functionDeclarations must be in a single tools object (per Gemini REST API spec)
         return [{
@@ -836,7 +849,7 @@ class GoogleGeminiBot(Bot):
             raw_chunks = []  # Buffer raw chunks for diagnostics on empty response
             non_text_part_keys = []  # Track non-text/functionCall part keys (e.g. thoughtSignature)
             last_usage_meta = None  # Gemini reports usageMetadata (cumulative) per chunk
-            last_data_at = time.time()
+            last_data_at = time.monotonic()
             
             for line in response.iter_lines():
                 if not line:
@@ -850,7 +863,7 @@ class GoogleGeminiBot(Bot):
                 # probe runs, and fail once only comments have arrived for
                 # STREAM_KEEPALIVE_MAX_SECONDS.
                 if line.startswith(':'):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[Gemini] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -863,7 +876,7 @@ class GoogleGeminiBot(Bot):
                         return
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
 
                 # Skip SSE prefixes
                 if line.startswith('data: '):
@@ -1030,6 +1043,8 @@ class GoogleGeminiBot(Bot):
                 "message": error_msg,
                 "status_code": 500
             }
+        finally:
+            _close_response(response)
     
     def _convert_tools_to_gemini_format(self, openai_tools):
         """Convert OpenAI tool format to Gemini function declarations"""

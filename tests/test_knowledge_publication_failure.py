@@ -2,6 +2,7 @@
 import builtins
 import errno
 import io
+import os
 from pathlib import Path
 
 import pytest
@@ -126,6 +127,55 @@ def test_skip_import_and_protected_overwrite_preserve_existing_bytes(knowledge):
     assert service.dispatch("create_document", {"path": "index.md", "content": "not allowed", "overwrite": True})["code"] == 403
     assert (document.read_bytes(), index.read_bytes()) == previous
     assert not indexed
+
+
+def publish_competing_document(monkeypatch, target):
+    """Publish after the request has staged its text and before it claims the name."""
+    real_fsync = os.fsync
+
+    def publish(fd):
+        real_fsync(fd)
+        monkeypatch.setattr(os, "fsync", real_fsync)
+        with target.open("xb") as competing:
+            competing.write(b"another writer")
+
+    monkeypatch.setattr(os, "fsync", publish)
+
+
+def test_create_reports_a_concurrent_name_conflict(knowledge, monkeypatch):
+    service, existing, _, indexed = knowledge
+    target = existing.with_name("new.md")
+    publish_competing_document(monkeypatch, target)
+    result = service.dispatch("create_document", {"path": "notes/new.md", "content": "mine"})
+    assert result["code"] == 409
+    assert target.read_bytes() == b"another writer"
+    assert not indexed
+
+
+def test_skip_import_preserves_a_concurrent_document(knowledge, monkeypatch):
+    service, existing, _, indexed = knowledge
+    target = existing.with_name("new.md")
+    publish_competing_document(monkeypatch, target)
+    result = service.import_documents("notes", [{"filename": "new.txt", "content": "mine"}], "skip")
+    assert result["skipped"] == 1 and result["imported"] == result["failed"] == 0
+    assert result["results"][0]["reason"] == "target_exists"
+    assert target.read_bytes() == b"another writer"
+    assert not indexed
+
+
+def test_rename_import_retries_a_concurrently_claimed_suffix(knowledge, monkeypatch):
+    service, existing, _, indexed = knowledge
+    original = existing.read_bytes()
+    competing = existing.with_name("a-1.md")
+    publish_competing_document(monkeypatch, competing)
+    result = service.import_documents("notes", [{"filename": "a.txt", "content": "mine\r\n"}], "rename")
+    assert result["imported"] == 1 and result["skipped"] == result["failed"] == 0
+    assert result["results"][0]["path"] == "notes/a-2.md"
+    assert result["results"][0]["overwritten"] is False
+    assert existing.read_bytes() == original
+    assert competing.read_bytes() == b"another writer"
+    assert existing.with_name("a-2.md").read_bytes() == b"mine\r\n"
+    assert indexed
 
 
 @pytest.mark.parametrize("operation", ["create_document", "import_documents"])

@@ -153,7 +153,9 @@ select_menu() {
     #   -icanon  : disable line buffering
     #   min 1 time 0 : read returns as soon as 1 byte is available
     local _restore="tput cnorm 2>/dev/null; stty echo icanon <${TTY_DEV} 2>/dev/null"
-    trap "$_restore" EXIT INT TERM
+    trap "$_restore" EXIT
+    trap "$_restore; echo; exit 130" INT
+    trap "$_restore; exit 143" TERM
     tput civis 2>/dev/null || true
     stty -echo -icanon min 1 time 0 <&3 2>/dev/null || true
 
@@ -580,16 +582,30 @@ install_dependencies() {
     set -e
 }
 
-# Select model
+# Select how to set up the model: the CowAgent model service, an API key of
+# the user's own, or later in the web console.
 select_model() {
     echo ""
-    local title sel
-    title="$(t "选择 AI 模型" "Select AI Model")"
-    # The 12th option is "skip" -> configure later in the web console.
-    select_menu sel "$title" \
+    local sel
+    select_menu sel "$(t "配置 AI 模型" "Set up an AI model")" \
+        "$(t "CowAgent 模型服务（快速使用全部模型，无需填写 API Key）" "CowAgent model service (quick access to all models, no API key needed)")" \
+        "$(t "使用自己的 API Key" "Use your own API key")" \
+        "$(t "⏭  跳过（稍后在 Web 控制台配置）" "⏭  Skip (configure later in the web console)")"
+    case "$sel" in
+        1) model_choice="cowagent" ;;
+        2) model_choice="own" ;;
+        *) model_choice="skip" ;;
+    esac
+}
+
+# Select the vendor whose API key the user has; the last option goes back.
+select_vendor() {
+    echo ""
+    local sel
+    select_menu sel "$(t "选择模型厂商" "Select a model vendor")" \
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)" \
         "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)" \
-        "OpenAI (gpt-6.2-sol, gpt-6.2-astra, etc.)" \
+        "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)" \
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)" \
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)" \
         "GLM (glm-5.3-flash, glm-5.3, etc.)" \
@@ -597,9 +613,10 @@ select_model() {
         "Kimi (kimi-k3.1-pro, kimi-k3, etc.)" \
         "Doubao (doubao-seed-2.1, etc.)" \
         "MiMo (mimo-v2.6-pro, etc.)" \
+        "CowAgent ($(t "填写 CowAgent API Key" "enter a CowAgent API key"))" \
         "LinkAI ($(t "一个 Key 接入所有模型" "access all models via one API"))" \
-        "$(t "⏭  跳过（稍后在 Web 控制台配置）" "⏭  Skip (configure later in the web console)")"
-    model_choice="$sel"
+        "$(t "← 返回" "← Back")"
+    vendor_choice="$sel"
 }
 
 # Read model config: provider, default_model, key_variable_name
@@ -615,33 +632,85 @@ read_model_config() {
     printf -v "${key_var}" '%s' "$_api_key"
 }
 
-# Configure model. The "skip" choice leaves the model empty so the user can
-# finish configuration in the web console after first start.
+# Run `cli login` with extra arguments. The result waits in a private temp file
+# until create_config_file merges it into config.json.
+cowagent_login() {
+    COWAGENT_LOGIN_FILE="$(mktemp "${TMPDIR:-/tmp}/cow-login.XXXXXX")"
+    if (cd "${BASE_DIR}" && $PYTHON_CMD -m cli.cli login --lang "$UI_LANG" --output "$COWAGENT_LOGIN_FILE" "$@"); then
+        MODEL_NAME=""
+        return 0
+    fi
+    rm -f "$COWAGENT_LOGIN_FILE"
+    COWAGENT_LOGIN_FILE=""
+    return 1
+}
+
+# A CowAgent API key from the console. The two sites are separate accounts,
+# so Chinese installs pick the site the key came from.
+cowagent_key() {
+    local site="global" sel _api_key
+    if [ "$UI_LANG" = "zh" ]; then
+        select_menu sel "选择 Key 所属站点" "国内站（cowagent.cn）" "全球站（cowagent.ai）"
+        [ "$sel" = "1" ] && site="cn"
+    fi
+    local console="https://cloud.cowagent.ai/keys"
+    [ "$site" = "cn" ] && console="https://cloud.cowagent.cn/keys"
+    echo -e "${CYAN}$(t "获取 CowAgent API Key" "Get your CowAgent API key"): ${console}${NC}"
+    tty_read _api_key "$(t "请输入" "Enter") CowAgent API Key ($(t "回车跳过，稍后在 Web 控制台填写" "press Enter to skip, set later in web console")): "
+    if [ -z "$_api_key" ]; then
+        MODEL_SKIPPED="true"
+        return 0
+    fi
+    # A here-string, not a pipe: a piped function runs in a subshell and loses COWAGENT_LOGIN_FILE.
+    cowagent_login --site "$site" --key-stdin <<< "$_api_key"
+}
+
+model_retry_hint() {
+    echo -e "${YELLOW}$(t "可以重新选择，或改用其他方式配置模型" "Pick again, or set up the model another way")${NC}"
+}
+
+# Configure model. "skip" leaves the model empty so the web console's guide
+# picks it up after first start. Returns non-zero to show the first menu again:
+# going back from the vendor list, or a CowAgent sign-in or key that failed.
 configure_model() {
+    COWAGENT_LOGIN_FILE=""
+    MODEL_SKIPPED=""
+    USE_LINKAI=""
     case "$model_choice" in
-        1) read_model_config "DeepSeek" "deepseek-flash" "DEEPSEEK_KEY" ;;
-        2) read_model_config "Claude" "claude-opus-5-5" "CLAUDE_KEY" ;;
-        3) read_model_config "OpenAI" "gpt-6.2-sol" "OPENAI_KEY" ;;
-        4) read_model_config "Gemini" "gemini-4-neon" "GEMINI_KEY" ;;
-        5) read_model_config "MiniMax" "MiniMax-M3.1-Flash" "MINIMAX_KEY" ;;
-        6) read_model_config "GLM" "glm-5.3-flash" "ZHIPU_KEY" ;;
-        7) read_model_config "Qwen (DashScope)" "qwen3.8-flash" "DASHSCOPE_KEY" ;;
-        8) read_model_config "Kimi (Moonshot)" "kimi-k3.1-pro" "MOONSHOT_KEY" ;;
-        9) read_model_config "Doubao (Volcengine Ark)" "doubao-seed-2-1-pro-260628" "ARK_KEY" ;;
-        10) read_model_config "MiMo" "mimo-v2.6-pro" "MIMO_KEY" ;;
-        11)
-            # Show where to obtain a LinkAI key (zh users -> console page).
-            echo -e "${CYAN}$(t "获取 LinkAI Key" "Get your LinkAI Key"): https://link-ai.tech/console/interface${NC}"
-            read_model_config "LinkAI" "deepseek-flash" "LINKAI_KEY"
-            USE_LINKAI="true"
+        cowagent)
+            cowagent_login || { model_retry_hint; return 1; }
             ;;
-        12)
-            # Skip: leave model unset, will be configured in web console
+        own)
+            select_vendor
+            case "$vendor_choice" in
+                1) read_model_config "DeepSeek" "deepseek-flash" "DEEPSEEK_KEY" ;;
+                2) read_model_config "Claude" "claude-opus-5-5" "CLAUDE_KEY" ;;
+                3) read_model_config "OpenAI" "gpt-6.2-sol" "OPENAI_KEY" ;;
+                4) read_model_config "Gemini" "gemini-4-neon" "GEMINI_KEY" ;;
+                5) read_model_config "MiniMax" "MiniMax-M3.1-Flash" "MINIMAX_KEY" ;;
+                6) read_model_config "GLM" "glm-5.3-flash" "ZHIPU_KEY" ;;
+                7) read_model_config "Qwen (DashScope)" "qwen3.8-flash" "DASHSCOPE_KEY" ;;
+                8) read_model_config "Kimi (Moonshot)" "kimi-k3.1-pro" "MOONSHOT_KEY" ;;
+                9) read_model_config "Doubao (Volcengine Ark)" "doubao-seed-2-1-pro-260628" "ARK_KEY" ;;
+                10) read_model_config "MiMo" "mimo-v2.6-pro" "MIMO_KEY" ;;
+                11) cowagent_key || { model_retry_hint; return 1; } ;;
+                12)
+                    # Show where to obtain a LinkAI key (zh users -> console page).
+                    echo -e "${CYAN}$(t "获取 LinkAI Key" "Get your LinkAI Key"): https://link-ai.tech/console/interface${NC}"
+                    read_model_config "LinkAI" "deepseek-flash" "LINKAI_KEY"
+                    USE_LINKAI="true"
+                    ;;
+                *) return 1 ;;
+            esac
+            ;;
+        *)
             MODEL_SKIPPED="true"
-            MODEL_NAME=""
-            echo -e "${YELLOW}$(t "已跳过模型配置，稍后可在 Web 控制台填写" "Model configuration skipped, you can set it later in the web console")${NC}"
             ;;
     esac
+    if [ "$MODEL_SKIPPED" = "true" ]; then
+        MODEL_NAME=""
+        echo -e "${YELLOW}$(t "已跳过模型配置，稍后可在 Web 控制台填写" "Model configuration skipped, you can set it later in the web console")${NC}"
+    fi
 }
 
 # Channel label by stable key (independent of menu order).
@@ -838,6 +907,7 @@ create_config_file() {
     SLACK_BOT_TOKEN="${SLACK_BOT_TOKEN:-}" \
     SLACK_APP_TOKEN="${SLACK_APP_TOKEN:-}" \
     DISCORD_TOKEN="${DISCORD_TOKEN:-}" \
+    COWAGENT_LOGIN_FILE="${COWAGENT_LOGIN_FILE:-}" \
     COW_LANG="${INSTALL_LANG:-auto}" \
     $PYTHON_CMD -c "
 import json, os
@@ -874,6 +944,9 @@ base = {
     'agent_max_context_tokens': 200000,
     'agent_max_context_turns': 30,
     'agent_max_steps': 100,
+    # New installs write only inside the workspace; existing users (no key)
+    # keep the code default (full-access).
+    'agent_permission_mode': 'workspace-write',
     # New installs opt into self-evolution; existing users (no key) keep the
     # code default (off) so an upgrade never silently changes their behavior.
     'self_evolution_enabled': True,
@@ -902,9 +975,14 @@ for key, spec in channel_map.get(ch, {}).items():
         base[key] = _to_int(e(env_name), 9899 if key == 'web_port' else 9898) if conv is int else conv(e(env_name))
     else:
         base[key] = e(spec, '')
+login_file = e('COWAGENT_LOGIN_FILE')
+if login_file and os.path.isfile(login_file) and os.path.getsize(login_file):
+    with open(login_file) as f:
+        base.update(json.load(f))
 with open('config.json', 'w') as f:
     json.dump(base, f, indent=2, ensure_ascii=False)
 "
+    [ -n "${COWAGENT_LOGIN_FILE:-}" ] && rm -f "$COWAGENT_LOGIN_FILE"
 
     echo -e "${GREEN}✅ $(t "配置文件创建成功" "Configuration file created successfully").${NC}"
 }
@@ -955,6 +1033,9 @@ start_project() {
         echo ""
         echo -e "${YELLOW}${EMOJI_WARN} $(t "尚未配置模型，请在 Web 控制台完成配置" "Model not configured yet, please finish setup in the web console"):${NC}"
         echo -e "${CYAN}   http://localhost:${_port}/${NC}"
+        local _login="cow login"
+        $USE_COW || _login="$PYTHON_CMD -m cli.cli login"
+        echo -e "${YELLOW}$(t "也可以运行 ${_login} 登录 CowAgent 模型服务" "Or run '${_login}' to sign in to the CowAgent model service")${NC}"
     fi
     echo ""
     echo -e "${CYAN}${BOLD}$(t "管理命令" "Management Commands"):${NC}"
@@ -1170,8 +1251,7 @@ cmd_config() {
     
     check_python_version
     install_dependencies
-    select_model
-    configure_model
+    until select_model && configure_model; do :; done
     select_channel
     configure_channel
     menu_session_end
@@ -1277,8 +1357,7 @@ install_mode() {
     
     # Install dependencies and configure
     install_dependencies
-    select_model
-    configure_model
+    until select_model && configure_model; do :; done
     select_channel
     configure_channel
     menu_session_end

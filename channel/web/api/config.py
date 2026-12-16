@@ -71,7 +71,6 @@ class ConfigHandler:
         try:
             from agent.subagent import SubagentSettings
             from agent.evolution.config import get_evolution_config
-            from agent.task.settings import is_enabled as tasks_enabled
 
             local_config = conf()
             use_agent = local_config.get("agent", True)
@@ -167,6 +166,8 @@ class ConfigHandler:
                 # applies to an absent setting is the one shown here.
                 "self_evolution_enabled": get_evolution_config().enabled,
                 "subagent_enabled": SubagentSettings.from_config().enabled,
+                # Tells the console this instance has the task board.
+                "task_enabled": True,
                 # Default permission mode for sessions that have not pinned one.
                 "agent_permission_mode": permission_global_mode(),
                 "permission_modes": list(permission_modes()),
@@ -184,9 +185,6 @@ class ConfigHandler:
             # Browser access only ever sees the masked value.
             if is_desktop():
                 result["web_password"] = raw_pwd
-            # Absent while off, which is how the console knows to leave tasks out.
-            if tasks_enabled():
-                result["task_enabled"] = True
             return json.dumps(result, ensure_ascii=False)
         except Exception as e:
             logger.error(f"Error getting config: {e}")

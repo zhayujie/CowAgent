@@ -420,23 +420,24 @@ def test_frontend_contract_exposes_mcp_and_skill_install_surfaces():
     py = _read("channel/web/web_channel.py") + _read("channel/web/api/skills.py")
     desktop_page = "".join(
         _read(f"desktop/src/renderer/src/pages/{name}")
-        for name in ("SkillsPage.tsx", "skills/McpEditorModal.tsx", "skills/SkillAddModal.tsx")
+        for name in ("SkillsPage.tsx", "skills/McpEditorModal.tsx", "skills/SkillAddModal.tsx", "skills/SkillHubBrowser.tsx")
     )
     desktop_api = _read("desktop/src/renderer/src/api/client.ts")
 
     assert "'/api/mcp/servers', 'McpServersHandler'" in py
     assert "'/api/mcp/servers/test', 'McpServerTestHandler'" in py
     assert "'/api/skills/upload', 'SkillUploadHandler'" in py
-    for action in ("preview", "confirm", "discard", "delete"):
+    for action in ("preview", "confirm", "discard", "delete", "hub_list"):
         assert f"action == \"{action}\"" in py
 
     for token in (
-        'id="mcp-section"',
+        'id="skills-pane-mcp"',
         'id="mcp-list"',
         'id="mcp-editor-overlay"',
         'id="mcp-pane-json"',
         'id="skill-add-btn"',
         'id="skill-add-overlay"',
+        'id="skill-hub-list"',
     ):
         assert token in html
 
@@ -449,7 +450,8 @@ def test_frontend_contract_exposes_mcp_and_skill_install_surfaces():
         "action: 'preview'",
         "action: 'confirm'",
         "action: 'delete'",
-        "mcp_section_title:",
+        "action: 'hub_list'",
+        "skills_tab_mcp:",
         "skill_add:",
     ):
         assert token in js
@@ -462,11 +464,12 @@ def test_frontend_contract_exposes_mcp_and_skill_install_surfaces():
         "uploadSkill",
         "confirmSkill",
         "deleteSkill",
+        "listSkillHub",
     ):
         assert token in desktop_api
 
     for token in (
-        "mcp_section_title",
+        "skills_tab_mcp",
         "getMcpServers",
         "testMcpServer",
         "previewSkill",

@@ -34,11 +34,24 @@ export function loadTrusted(): Promise<void> {
 
 export const isTrusted = (scope: string) => usePhonePrompts.getState().trusted.includes(scope);
 
-export function setTrusted(scope: string, on: boolean): void {
-  const rest = usePhonePrompts.getState().trusted.filter(t => t !== scope);
-  const trusted = on ? [...rest, scope] : rest;
+function saveTrusted(trusted: string[]): void {
   usePhonePrompts.setState({trusted});
   writeJSON(TRUSTED_KEY, trusted).catch(() => undefined);
+}
+
+export function setTrusted(scope: string, on: boolean): void {
+  const rest = usePhonePrompts.getState().trusted.filter(t => t !== scope);
+  saveTrusted(on ? [...rest, scope] : rest);
+}
+
+const ofTool = (scope: string, tool: string) => scope === tool || scope.startsWith(`${tool}:`);
+
+/** Whether anything ``tool`` does is always allowed. */
+export const trustsTool = (trusted: string[], tool: string) => trusted.some(s => ofTool(s, tool));
+
+/** Back to being asked for everything ``tool`` does. */
+export function untrustTool(tool: string): void {
+  saveTrusted(usePhonePrompts.getState().trusted.filter(s => !ofTool(s, tool)));
 }
 
 const remove = (id: string) => usePhonePrompts.setState(s => ({prompts: s.prompts.filter(p => p.id !== id)}));

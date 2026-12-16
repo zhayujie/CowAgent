@@ -3,7 +3,7 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { camera, cameraPicker } from '@kit.CameraKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
@@ -225,6 +225,13 @@ export class CowNativeModule extends TurboModule {
       previewMode: systemShare.SharePreviewMode.DETAIL,
       selectionMode: systemShare.SelectionMode.SINGLE,
     });
+    return true;
+  }
+
+  /** RNOH ships no Clipboard module. Writing needs no permission; only reading does. */
+  async copyText(text: string): Promise<boolean> {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    await pasteboard.getSystemPasteboard().setData(data);
     return true;
   }
 

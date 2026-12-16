@@ -3,8 +3,9 @@
 import pytest
 
 
-def _serve(payload, local_mode="full-access"):
-    """Run one inbound hand-off and return the context agent_reply received."""
+def _serve(payload, local_mode="full-access", monkeypatch=None):
+    """Run one inbound hand-off and return the context agent_reply received,
+    or for a speaking turn the keyword arguments ChatService.run received."""
     from agent.registry import AgentProfile, AgentRegistry
     from bridge.reply import Reply, ReplyType
     from agent.multiagent.inbound import serve_invoke
@@ -25,6 +26,11 @@ def _serve(payload, local_mode="full-access"):
         def agent_reply(self, query, context=None, on_event=None):
             seen["context"] = context
             return Reply(ReplyType.TEXT, "ok")
+
+    if monkeypatch is not None:
+        from agent.chat.service import ChatService
+
+        monkeypatch.setattr(ChatService, "run", lambda self, **kw: seen.setdefault("context", kw))
 
     chunks = []
     original = config_module.conf
@@ -78,3 +84,13 @@ def test_a_remote_mode_only_narrows(remote, local, expected):
 @pytest.mark.parametrize("blank", ["", "   ", None])
 def test_a_blank_mode_is_not_carried(blank):
     assert "delegated_permission_mode" not in _serve(_payload(permission_mode=blank))
+
+
+@pytest.mark.parametrize("remote, local, expected", [
+    ("read-only", "full-access", "read-only"),
+    ("full-access", "read-only", "read-only"),
+    ("", "workspace-write", None),
+])
+def test_a_speaking_turn_runs_under_the_narrowed_mode(remote, local, expected, monkeypatch):
+    kwargs = _serve(_payload(mode="speak", permission_mode=remote), local_mode=local, monkeypatch=monkeypatch)
+    assert kwargs["permission_mode"] == expected

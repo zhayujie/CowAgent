@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import threading
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -141,10 +142,12 @@ class MemoryStorage:
         self,
         db_path: Path,
         vector_backend: Optional[VectorBackend] = None,
+        snippet_max_chars: int = 500,
     ):
         self.db_path = db_path
         self.conn: Optional[sqlite3.Connection] = None
         self.vector_backend = vector_backend
+        self.snippet_max_chars = snippet_max_chars
         self.fts5_available = False  # Track FTS5 availability
         # RLock protects concurrent writes from the same process.
         # SQLite WAL mode handles read/write concurrency at the file level,
@@ -770,6 +773,11 @@ class MemoryStorage:
 
         See save_chunk for why UPSERT is used instead of INSERT OR REPLACE.
         """
+        with self._lock, self.conn:
+            self._upsert_chunks(self.conn, self.vector_backend, chunks)
+
+    @classmethod
+    def _upsert_chunks(cls, conn, vector_backend, chunks: List[MemoryChunk]):
         if _HAS_UPSERT:
             _SQL = """
                 INSERT INTO chunks
@@ -806,17 +814,35 @@ class MemoryStorage:
             )
             for c in chunks
         ]
-        with self._lock:
-            try:
-                self.conn.executemany(_SQL, params_list)
-                self.vector_backend.upsert([
-                    self._to_vector_record(chunk) for chunk in chunks
-                ])
-                self.conn.commit()
-            except Exception:
-                self.conn.rollback()
-                raise
-    
+        conn.executemany(_SQL, params_list)
+        vector_backend.upsert([cls._to_vector_record(chunk) for chunk in chunks])
+
+    def replace_index(self, chunks, files, chunker_version: int) -> int:
+        """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
+        # A separate SQLite writer lets readers see the previous rows until commit.
+        # An injected backend can be tied to the storage's original connection.
+        builtin = type(self.vector_backend) is SQLiteVectorBackend
+        writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
+        with self._lock, writer as conn, conn:
+            backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
+            conn.execute("BEGIN IMMEDIATE")
+            removed = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            if self.fts5_available:
+                self._drop_fts5_objects(conn)
+            conn.execute("DELETE FROM chunks")
+            conn.execute("DELETE FROM files")
+            if self.fts5_available:
+                self._create_fts5_objects(conn)
+            self._upsert_chunks(conn, backend, chunks)
+            conn.executemany(
+                "INSERT INTO files (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)", files
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO _meta(key, value) VALUES('chunker_version', ?)",
+                (str(chunker_version),),
+            )
+        return removed
+
     def get_chunk(self, chunk_id: str) -> Optional[MemoryChunk]:
         """Get a chunk by ID"""
         row = self.conn.execute("""
@@ -915,7 +941,7 @@ class MemoryStorage:
                 start_line=match.metadata["start_line"],
                 end_line=match.metadata["end_line"],
                 score=match.score,
-                snippet=self._truncate_text(match.metadata["text"], 500),
+                snippet=self._truncate_text(match.metadata["text"], self.snippet_max_chars),
                 source=match.metadata["source"],
                 user_id=match.metadata.get("user_id"),
                 chunk_id=match.id,
@@ -1025,7 +1051,7 @@ class MemoryStorage:
                     start_line=row['start_line'],
                     end_line=row['end_line'],
                     score=self._bm25_rank_to_score(row['rank']),
-                    snippet=self._truncate_text(row['text'], 500),
+                    snippet=self._truncate_text(row['text'], self.snippet_max_chars),
                     source=row['source'],
                     user_id=row['user_id'],
                     chunk_id=row['id'],
@@ -1132,7 +1158,7 @@ class MemoryStorage:
                     start_line=row['start_line'],
                     end_line=row['end_line'],
                     score=score,
-                    snippet=self._truncate_text(row['text'], 500),
+                    snippet=self._truncate_text(row['text'], self.snippet_max_chars),
                     source=row['source'],
                     user_id=row['user_id'],
                     chunk_id=row['id'],
@@ -1372,7 +1398,7 @@ class MemoryStorage:
                     start_line=row['start_line'],
                     end_line=row['end_line'],
                     score=self._bm25_rank_to_score(row['rank']),
-                    snippet=self._truncate_text(row['text'], 500),
+                    snippet=self._truncate_text(row['text'], self.snippet_max_chars),
                     source=row['source'],
                     user_id=row['user_id'],
                     chunk_id=row['id'],

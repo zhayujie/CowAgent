@@ -61,6 +61,11 @@ LIMIT_SPECS: Dict[str, Tuple[int, int, int]] = {
     "session_ttl_hours": (1, 720, 72),
     # Questions one visitor may ask per day, across all their conversations.
     "daily_messages": (0, 100_000, 100),
+    # Replies the page works on at once; more visitors are asked to retry.
+    "max_concurrent": (1, 200, 4),
+    # Messages per minute from one client IP; joining and new conversations
+    # get half of it, uploads and voice input a third.
+    "ip_rpm": (10, 6000, 60),
 }
 UNLIMITED_WHEN_ZERO = frozenset({"daily_tokens", "daily_messages"})
 
@@ -399,8 +404,8 @@ config.json fields: name, language (zh, zh-Hant or en; empty follows the
 visitor's browser), welcome, suggested_questions, tools, skills,
 references [{path, note}], network {enabled, allow_domains}, limits {rpm, max_turns,
 daily_tokens, run_timeout_seconds, max_upload_mb, max_work_mb,
-session_ttl_hours, daily_messages}, expires_at, access {password_required,
-allowed_origins}, provider, model,
+session_ttl_hours, daily_messages, max_concurrent, ip_rpm}, expires_at,
+access {password_required, allowed_origins}, provider, model,
 branding {color, footer_text, footer_url}. An empty footer_text hides the
 footer line.
 

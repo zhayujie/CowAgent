@@ -9,12 +9,14 @@ Handles memory persistence when conversation context is trimmed or overflows:
 - Deep Dream: periodically distills daily memories → refined MEMORY.md + dream diary
 """
 
+import re
 import threading
 from typing import Optional, Callable, Any, List, Dict
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 from common.atomic_write import write_text_atomic
 from common.log import logger
+from common.timezone import now_in_timezone
 
 
 SUMMARIZE_SYSTEM_PROMPT_ZH = """你是一个对话记录助手。请将对话内容归纳为当天的日常记录。
@@ -75,7 +77,7 @@ MEMORY.md 会注入每次对话的系统提示词中，因此必须保持精炼�
 - **删除冗余**：已被更精炼表述涵盖的旧条目应删除，避免信息重复
 - 每条一行，用 "- " 开头，不带日期前缀
 - 可用 "## 标题" 对相关条目分组，使结构更清晰
-- 目标：控制在 50 条以内，每条尽量一句话概括
+- 每条尽量一句话概括；长期有效的规则、偏好、决策和人物信息要保留，一次性的进度和细节可以删
 
 ### Part 2: 梦境日记（[DREAM]）
 
@@ -119,7 +121,7 @@ Organize and distill on top of the existing memory, and output the complete upda
 - **Drop redundancy**: delete old items already covered by a more concise statement
 - One item per line, starting with "- ", without a date prefix
 - You may group related items under "## headings" for clarity
-- Goal: keep under 50 items, each ideally a single sentence
+- Keep each item to about one sentence; keep lasting rules, preferences, decisions and facts about people, and drop one-off progress and details
 
 ### Part 2: Dream diary ([DREAM])
 
@@ -183,12 +185,36 @@ def _dream_user_prompt() -> str:
     return DREAM_USER_PROMPT_EN if _is_en() else DREAM_USER_PROMPT_ZH
 
 
+def _with_lines_added_since(read: str, current: str, rewritten: str) -> str:
+    """``rewritten`` plus the lines that reached MEMORY.md after it was read."""
+    if current == read:
+        return rewritten
+    before = set(read.splitlines())
+    known = set(rewritten.splitlines())
+    added = [line for line in current.splitlines()
+             if line.strip() and line not in before and line not in known]
+    if not added:
+        return rewritten
+    logger.info(f"[DeepDream] Keeping {len(added)} line(s) added to MEMORY.md while dreaming")
+    return rewritten.rstrip("\n") + "\n" + "\n".join(added)
+
+
 def _is_empty_sentinel(text: str) -> bool:
     """Match the "no record value" sentinel in both zh ("无") and en ("None")."""
     if not text:
         return True
     s = text.strip()
     return s == "" or s == "无" or s.lower() == "none"
+
+
+def _strip_leading_think(text: str) -> str:
+    """Drop the ``<think>`` blocks a reasoning model puts before its answer.
+
+    Only leading blocks: tags quoted inside the answer are part of it. An
+    unclosed leading block means the answer was cut off, so nothing is left.
+    """
+    text = re.sub(r"\A(?:\s*<think>[\s\S]*?</think>)+", "", text or "")
+    return "" if text.lstrip().startswith("<think>") else text
 
 
 class MemoryFlushManager:
@@ -225,7 +251,7 @@ class MemoryFlushManager:
     
     def get_today_memory_file(self, user_id: Optional[str] = None, ensure_exists: bool = False) -> Path:
         """Get today's memory file path: memory/YYYY-MM-DD.md"""
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = now_in_timezone().strftime("%Y-%m-%d")
         
         if user_id:
             user_dir = self.memory_dir / "users" / user_id
@@ -237,7 +263,7 @@ class MemoryFlushManager:
         
         if ensure_exists and not today_file.exists():
             today_file.parent.mkdir(parents=True, exist_ok=True)
-            today_file.write_text(f"# Daily Memory: {today}\n\n")
+            today_file.write_text(f"# Daily Memory: {today}\n\n", encoding="utf-8")
         
         return today_file
     
@@ -391,7 +417,7 @@ class MemoryFlushManager:
                 except Exception as e:
                     logger.warning(f"[MemoryFlush] Context summary callback failed: {e}")
 
-            self.last_flush_timestamp = datetime.now()
+            self.last_flush_timestamp = now_in_timezone()
 
         except Exception as e:
             logger.warning(f"[MemoryFlush] Async flush failed (reason={reason}): {e}")
@@ -419,17 +445,21 @@ class MemoryFlushManager:
         if not summary:
             return False
         try:
-            daily_file = ensure_daily_memory_file(self.workspace_dir, user_id)
+            now = now_in_timezone()
+            daily_file = ensure_daily_memory_file(
+                self.workspace_dir, user_id, today=now.strftime("%Y-%m-%d")
+            )
+            time_str = now.strftime("%H:%M")
             headers = {
-                "overflow": f"## Context Overflow Recovery ({datetime.now().strftime('%H:%M')})",
-                "trim": f"## Trimmed Context ({datetime.now().strftime('%H:%M')})",
-                "daily_summary": f"## Daily Summary ({datetime.now().strftime('%H:%M')})",
+                "overflow": f"## Context Overflow Recovery ({time_str})",
+                "trim": f"## Trimmed Context ({time_str})",
+                "daily_summary": f"## Daily Summary ({time_str})",
             }
-            header = headers.get(reason, f"## Session Notes ({datetime.now().strftime('%H:%M')})")
+            header = headers.get(reason, f"## Session Notes ({time_str})")
             with open(daily_file, "a", encoding="utf-8") as f:
                 f.write(f"\n{header}\n\n{summary}\n")
             logger.info(f"[MemoryFlush] Wrote daily memory to {daily_file.name} (reason={reason}, chars={len(summary)})")
-            self.last_flush_timestamp = datetime.now()
+            self.last_flush_timestamp = now
             return True
         except Exception as e:
             logger.warning(f"[MemoryFlush] Failed to write daily summary (reason={reason}): {e}")
@@ -526,6 +556,12 @@ class MemoryFlushManager:
                     return False
             except Exception:
                 pass
+            # Dreaming rewrites MEMORY.md wholesale; among devices syncing
+            # assets only one does it, the others' notes reach it by sync.
+            from agent.assets.service import may_consolidate
+            if not may_consolidate():
+                logger.info("[DeepDream] Another synced device consolidates memory, skipping")
+                return False
 
         if not self.llm_model:
             logger.warning("[DeepDream] No LLM model available, skipping")
@@ -533,9 +569,16 @@ class MemoryFlushManager:
 
         logger.info(f"[DeepDream] Starting memory distillation (lookback={lookback_days} days)")
 
+        # Anchor the entire distillation run to a single calendar day so a run
+        # crossing local midnight keeps daily reads, dedup key, and diary date aligned.
+        now = now_in_timezone()
+        today_str = now.strftime("%Y-%m-%d")
+
         # Collect materials
         memory_content = self._read_main_memory(user_id)
-        daily_content, has_content = self._read_recent_dailies(user_id, lookback_days)
+        daily_content, has_content = self._read_recent_dailies(
+            user_id, lookback_days, today=now.date()
+        )
 
         if not has_content:
             logger.info("[DeepDream] No recent daily records, skipping to preserve existing MEMORY.md")
@@ -547,7 +590,6 @@ class MemoryFlushManager:
         # invalidate the hash on every subsequent call within the same window.
         import hashlib
         daily_hash = hashlib.md5(daily_content.encode("utf-8")).hexdigest()
-        today_str = datetime.now().strftime("%Y-%m-%d")
         dedup_key = f"{today_str}:{daily_hash}"
         if not force and dedup_key == self._last_dream_input_hash:
             logger.info("[DeepDream] Already dreamed today with same daily content, skipping")
@@ -580,16 +622,17 @@ class MemoryFlushManager:
                     daily_content=daily_content or "(no recent daily records)",
                 )
                 from agent.protocol.models import LLMRequest
-                # No output cap: the prompt already keeps MEMORY.md concise (~50
-                # items), so a hard max_tokens would only risk truncating a
-                # large rewrite. Let the model use its default output budget.
+                # No output cap: MEMORY.md is rewritten in full, so a hard
+                # max_tokens would only risk truncating a large rewrite. Let
+                # the model use its default output budget.
                 request = LLMRequest(
                     messages=[{"role": "user", "content": user_msg}],
                     temperature=0.3,
                     stream=False,
                     system=_dream_system_prompt(),
                 )
-                raw = self._extract_response_text(self.llm_model.call(request)) or ""
+                raw = _strip_leading_think(
+                    self._extract_response_text(self.llm_model.call(request)))
                 elapsed = _time.monotonic() - t0
                 if raw.strip():
                     logger.info(
@@ -621,25 +664,34 @@ class MemoryFlushManager:
             logger.warning("[DeepDream] No [MEMORY] section in LLM output, skipping overwrite")
             return False
 
-        # Overwrite MEMORY.md
+        from agent.assets import service as assets
+        recording = assets.hold()
         try:
-            main_file = self.get_main_memory_file(user_id)
-            old_size = len(memory_content)
-            write_text_atomic(main_file, new_memory + "\n")
-            logger.info(
-                f"[DeepDream] Updated MEMORY.md "
-                f"({old_size} → {len(new_memory)} chars)"
-            )
-        except Exception as e:
-            logger.warning(f"[DeepDream] Failed to write MEMORY.md: {e}")
-            return False
-
-        # Write dream diary
-        if dream_diary:
+            # Overwrite MEMORY.md, keeping lines added while the model ran
+            # (by the Agent, or by sync from another device).
             try:
-                self._write_dream_diary(dream_diary, user_id)
+                main_file = self.get_main_memory_file(user_id)
+                old_size = len(memory_content)
+                new_memory = _with_lines_added_since(
+                    memory_content, self._read_main_memory(user_id), new_memory)
+                write_text_atomic(main_file, new_memory + "\n")
+                logger.info(
+                    f"[DeepDream] Updated MEMORY.md "
+                    f"({old_size} → {len(new_memory)} chars)"
+                )
             except Exception as e:
-                logger.warning(f"[DeepDream] Failed to write dream diary: {e}")
+                logger.warning(f"[DeepDream] Failed to write MEMORY.md: {e}")
+                return False
+
+            # Write dream diary
+            if dream_diary:
+                try:
+                    self._write_dream_diary(dream_diary, user_id, today=today_str)
+                except Exception as e:
+                    logger.warning(f"[DeepDream] Failed to write dream diary: {e}")
+        finally:
+            if recording:
+                assets.release("dream")
 
         logger.info("[DeepDream] ✅ Deep Dream completed successfully")
         # Mark as dreamed only after a fully successful run, so a failed
@@ -655,7 +707,10 @@ class MemoryFlushManager:
         return ""
 
     def _read_recent_dailies(
-        self, user_id: Optional[str] = None, lookback_days: int = 1
+        self,
+        user_id: Optional[str] = None,
+        lookback_days: int = 1,
+        today: Optional[date] = None,
     ) -> tuple:
         """
         Read recent daily memory files.
@@ -667,7 +722,7 @@ class MemoryFlushManager:
 
         parts = []
         has_content = False
-        today = datetime.now().date()
+        today = today or now_in_timezone().date()
 
         for offset in range(lookback_days):
             day = today - timedelta(days=offset)
@@ -705,14 +760,19 @@ class MemoryFlushManager:
 
         return new_memory, dream_diary
 
-    def _write_dream_diary(self, content: str, user_id: Optional[str] = None):
+    def _write_dream_diary(
+        self,
+        content: str,
+        user_id: Optional[str] = None,
+        today: Optional[str] = None,
+    ):
         """Write dream diary to memory/dreams/YYYY-MM-DD.md."""
         dreams_dir = self.memory_dir / "dreams"
         if user_id:
             dreams_dir = self.memory_dir / "users" / user_id / "dreams"
         dreams_dir.mkdir(parents=True, exist_ok=True)
 
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = today or now_in_timezone().strftime("%Y-%m-%d")
         diary_file = dreams_dir / f"{today}.md"
         write_text_atomic(diary_file, f"# Dream Diary: {today}\n\n{content}\n")
         logger.info(f"[DeepDream] Wrote dream diary to {diary_file}")
@@ -828,7 +888,7 @@ class MemoryFlushManager:
         )
         
         response = self.llm_model.call(request)
-        return self._extract_response_text(response)
+        return _strip_leading_think(self._extract_response_text(response))
 
     @staticmethod
     def _extract_first_meaningful_line(text: str, max_len: int = 120) -> str:
@@ -956,7 +1016,11 @@ def create_memory_files_if_needed(workspace_dir: Path, user_id: Optional[str] = 
         main_memory.write_text("")
 
 
-def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None) -> Path:
+def ensure_daily_memory_file(
+    workspace_dir: Path,
+    user_id: Optional[str] = None,
+    today: Optional[str] = None,
+) -> Path:
     """
     Ensure today's daily memory file exists, creating it only when actually needed.
     Called lazily before first write to daily memory.
@@ -964,6 +1028,7 @@ def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None)
     Args:
         workspace_dir: Workspace directory
         user_id: Optional user ID for user-specific files
+        today: Optional YYYY-MM-DD date string (defaults to current date in configured timezone)
         
     Returns:
         Path to today's memory file
@@ -971,7 +1036,7 @@ def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None)
     memory_dir = workspace_dir / "memory"
     memory_dir.mkdir(parents=True, exist_ok=True)
     
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = today or now_in_timezone().strftime("%Y-%m-%d")
     if user_id:
         user_dir = memory_dir / "users" / user_id
         user_dir.mkdir(parents=True, exist_ok=True)
@@ -981,7 +1046,8 @@ def ensure_daily_memory_file(workspace_dir: Path, user_id: Optional[str] = None)
     
     if not today_memory.exists():
         today_memory.write_text(
-            f"# Daily Memory: {today}\n\n"
+            f"# Daily Memory: {today}\n\n",
+            encoding="utf-8",
         )
     
     return today_memory

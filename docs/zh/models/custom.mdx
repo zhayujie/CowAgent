@@ -56,6 +56,7 @@ description: "在 CowAgent 中添加自定义模型厂商，接入任何 OpenAI 
 | `id` | 厂商唯一标识（8 位十六进制），在 Web 端添加时自动生成，手动配置时填写任意不重复的标识即可 |
 | `name` | 展示名称，可随意修改 |
 | `model` | 该厂商使用的模型，激活时生效 |
+| `send_sampling_params` | 可选，默认 `true`。设为 `false` 后请求中不再携带 `temperature`、`top_p` 与两个 penalty 参数，适用于只接受自身固定采样值的模型（部分 Kimi 与思考模型对其他取值会直接返回 HTTP 400） |
 
 <Note>
   历史的单厂商配置（`bot_type` 为 `"custom"`，配合 `custom_api_key` / `custom_api_base`）仍然兼容，无需改动即可继续使用。

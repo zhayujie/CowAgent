@@ -99,7 +99,7 @@ function _applyInputTooltips() {
     // of the plain text tooltip, so it must not carry a data-tooltip here —
     // otherwise both would pop at once.
     set('attach-btn', 'tip_attach');
-    set('steer-btn', 'steer_active');
+    if (typeof renderMessageQueue === 'function') renderMessageQueue();
     set('session-toggle-btn', 'session_history', 'bottom');
     set('artifacts-toggle-btn', 'artifacts_title', 'bottom');
     set('workspace-toggle-btn', 'ws_toggle', 'bottom');
@@ -109,8 +109,9 @@ function _applyInputTooltips() {
     // tooltip follows the current locale.
     set('optimize-btn', 'optimize_idle_title');
     set('mic-btn', 'mic_idle_title');
-    // Send button only carries a tooltip while it acts as the cancel button.
-    _setBtnTooltip(sendBtn, sendBtnMode === 'cancel' ? t('tip_cancel') : '');
+    // Send button only carries a tooltip while a reply runs (stop or queue).
+    if (sendBtnMode === 'cancel') renderRunningSendBtn();
+    else _setBtnTooltip(sendBtn, '');
     // The permission / model chips carry translated labels and tooltips, so they
     // are repainted here too (this runs on every language switch).
     _renderPermissionChip();
@@ -581,7 +582,48 @@ function _onSessionListScroll() {
     }
 })();
 
-// Returning to a session whose reply is still streaming in the background.
+// Session panel width: remembered under cow_session_panel_width and dragged
+// by the handle on the panel's right edge. Unlike the workspace panel (which
+// is docked right and grows leftward) this one is docked left, so opts.invert
+// flips the sign and the panel grows as the pointer moves right.
+(function _initSessionResizer() {
+    const PANEL_MIN_WIDTH = 220;
+    const PANEL_MAX_WIDTH = 600;
+    const PANEL_WIDTH_KEY = 'cow_session_panel_width';
+
+    function bind() {
+        const panel = document.getElementById('session-panel');
+        const resizer = document.getElementById('session-panel-resizer');
+        if (!panel || !resizer || typeof wsBindResizer !== 'function') return;
+
+        // Restore the saved width before binding so offsetWidth reads true.
+        const saved = parseInt(localStorage.getItem(PANEL_WIDTH_KEY), 10);
+        if (saved && !_isMobileView()) {
+            panel.style.width = `${Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, saved))}px`;
+        }
+
+        wsBindResizer(resizer, panel, {
+            key: PANEL_WIDTH_KEY,
+            min: PANEL_MIN_WIDTH,
+            // Keep the chat area usable: never let the panel eat so much that
+            // the main column gets squeezed below ~430px.
+            max: () => Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, window.innerWidth - 430)),
+            invert: true,
+        });
+    }
+
+    // sessions.js is loaded before workspace.js, so wsBindResizer does not
+    // exist yet at parse time. Waiting for the load event guarantees every
+    // deferred script has run.
+    if (typeof wsBindResizer === 'function') {
+        bind();
+    } else if (document.readyState === 'complete') {
+        bind();
+    } else {
+        window.addEventListener('load', bind);
+    }
+})();
+
 // Close the background EventSource, rebuild the bubble from the buffered
 // events (snapshot), then resume live streaming via a fresh connection that
 // reads the remaining tail from the backend replay log. Returns true if a stream
@@ -607,6 +649,8 @@ function _reattachStream(sid) {
         delete sessionActiveRequest[key];
         refreshSessionStatus();
         resetSendBtnSendMode();
+        // Ended out of sight: its waiting messages hold until the user resumes.
+        if (typeof onTurnSettled === 'function') onTurnSettled(key, 'background');
         return false;
     }
 
@@ -655,6 +699,7 @@ function switchSession(newSessionId, agentId) {
     // Switching back re-attaches and resumes live streaming.
 
     sessionId = newSessionId;
+    if (typeof clearComposerQuote === 'function') clearComposerQuote();
     swapComposerDraft();
     updateEditButtonsState();
     localStorage.setItem(activeSessionStorageKey(), sessionId);
@@ -796,6 +841,7 @@ function deleteSession(sid, agentId) {
                 // After the switch, which files the composer under the
                 // deleted session on its way out.
                 dropSessionDraft(sid, owner);
+                if (typeof dropMessageQueue === 'function') dropMessageQueue(sid, owner);
                 clearSessionUnread(sid, owner);
             })
             .catch(() => {});

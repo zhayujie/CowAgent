@@ -51,12 +51,38 @@ class _RecordingPage:
     def select_option(self, selector, value, timeout=None):
         self.select_timeouts.append(timeout)
 
+    def locator(self, selector):
+        return _RecordingLocator(self)
+
     def title(self):
         return ""
 
     @property
     def url(self):
         return "https://example.com/"
+
+
+class _RecordingLocator:
+    """page.locator(...).first, recording into the page's lists."""
+
+    def __init__(self, page):
+        self._page = page
+
+    @property
+    def first(self):
+        return self
+
+    def wait_for(self, state=None, timeout=None):
+        pass
+
+    def evaluate(self, expression, arg=None, timeout=None):
+        return {"tag": "input", "type": "text", "disabled": False, "readonly": False, "editable": True}
+
+    def click(self, timeout=None):
+        self._page.click_timeouts.append(timeout)
+
+    def fill(self, text, timeout=None):
+        self._page.fill_timeouts.append(timeout)
 
 
 def _a_service_with(page):
@@ -102,7 +128,9 @@ def test_fill_clamps_a_model_timeout_to_the_submit_budget():
 
     _a_service_with(page).fill("hello", selector="#name", timeout=600_000)
 
-    assert page.fill_timeouts == [CEILING]
+    # Checking the field comes out of the same budget, so the fill gets what is left.
+    assert len(page.fill_timeouts) == 1
+    assert CEILING - 1000 < page.fill_timeouts[0] <= CEILING
 
 
 def test_select_clamps_a_model_timeout_to_the_submit_budget():
@@ -155,7 +183,7 @@ def test_none_or_junk_falls_back_to_the_default():
 
     assert page.goto_timeouts == [30_000]
     assert page.click_timeouts == [5_000]
-    assert page.fill_timeouts == [2_000]
+    assert len(page.fill_timeouts) == 1 and 1_000 < page.fill_timeouts[0] <= 2_000
 
 
 def test_the_ceiling_stays_below_the_submit_budget():

@@ -84,7 +84,7 @@ def test_create_without_channel_makes_a_console_task(tmp_path):
     saved = store.get_task(res["task"]["id"])
     assert saved["agent_id"] == "helper"
     assert saved["action"] == {"type": "agent_task", "channel_type": "web", "receiver": "",
-                               "task_description": "summarise the week"}
+                               "task_description": "summarise the week", "by_admin": True}
 
 
 def test_create_still_refuses_a_web_session_as_recipient(tmp_path):
@@ -162,6 +162,7 @@ def test_a_console_agent_task_runs_in_its_own_session_and_keeps_the_result():
     resolve.assert_not_called()
     context = bridge.agent_reply.call_args.kwargs["context"]
     assert context["session_id"] == "scheduler_console_job1"
+    assert bridge.agent_reply.call_args.kwargs["clear_history"] is True
     assert context["agent_id"] == "helper"
     assert sink["preview"] == "the report"
 

@@ -21,7 +21,8 @@ function formatTime(date) {
 function escapeHtml(str) {
     const div = document.createElement('div');
     div.appendChild(document.createTextNode(str));
-    return div.innerHTML;
+    // Quotes too: the result is also used inside attribute values.
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function ChannelsHandler_maskSecret(val) {
@@ -157,6 +158,9 @@ function scrollChatToBottom(force) {
     if (force) {
         cancelQueuedChatScroll();
         _autoScrollEnabled = true;
+        // A wheel that never moved the list leaves its intent behind; read by
+        // this scroll's event, it would turn following off again at once.
+        _userScrollIntent = null;
         _applyChatBottomScroll();
         return;
     }

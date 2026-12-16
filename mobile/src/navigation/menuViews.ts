@@ -15,7 +15,6 @@ import {
   faImage,
   faLightbulb,
   faNewspaper,
-  faPaperPlane,
   faStar,
 } from '@fortawesome/free-regular-svg-icons';
 import {
@@ -30,9 +29,11 @@ import {
   faGlobe,
   faLayerGroup,
   faLink,
+  faListCheck,
   faMagnifyingGlass,
   faMusic,
   faPen,
+  faPlug,
   faRobot,
   faRocket,
   faSliders,
@@ -53,7 +54,7 @@ export type MenuRoute =
   | 'Skills'
   | 'Memory'
   | 'Knowledge'
-  | 'Channels'
+  | 'Integrations'
   | 'Tasks'
   | 'Logs';
 
@@ -81,8 +82,8 @@ export const BUILTIN_VIEWS: Record<string, BuiltinView> = {
   skills: builtin('menu_skills', faLightbulb, 'Skills'),
   memory: builtin('menu_memory', faBookmark, 'Memory'),
   knowledge: builtin('menu_knowledge', faNewspaper, 'Knowledge'),
-  channels: builtin('menu_channels', faPaperPlane, 'Channels'),
-  tasks: builtin('menu_tasks', faClock, 'Tasks'),
+  channels: builtin('menu_channels', faPlug, 'Integrations'),
+  tasks: builtin('menu_tasks', faListCheck, 'Tasks'),
 };
 
 /** Same names as MENU_ICONS in the web console's core/menu.js. */
@@ -146,6 +147,9 @@ export function menuItemIcon(item: MenuItem): IconDefinition {
 /** Pages the kernel embedded in this app cannot back: it runs no IM channels. */
 const LOCAL_UNAVAILABLE_VIEWS = new Set(['channels']);
 
+/** A built-in page the embedded kernel can't back, so this device shouldn't list or offer it. */
+export const isLocalOnlyHidden = (item: MenuItem) => item.type === 'builtin' && LOCAL_UNAVAILABLE_VIEWS.has(item.view);
+
 function entryOf(item: MenuItem, local: boolean): MenuEntry | null {
   const icon = menuItemIcon(item);
   if (item.type === 'builtin') {
@@ -184,18 +188,25 @@ export function linkAsPage(label: string, url: string): ChatFile {
 
 /**
  * The web console keeps Artifacts hidden in its chat group; this app lists it
- * right below the chat page, wherever and however the shared menu has it,
+ * right below the chat page (or Tasks next to it), wherever and however the shared menu has it,
  * behind a switch kept on the device.
  */
 const PINNED_VIEW = 'artifacts';
 const PINNED_GROUP = 'chat';
 
-/** The entry Artifacts follows. */
-export const isPinnedAnchor = (item: MenuItem) => item.type === 'builtin' && item.view === 'chat';
+const isView = (view: string) => (item: MenuItem) => item.type === 'builtin' && item.view === view;
+const isChatPage = isView('chat');
+const isTasksPage = isView('tasks');
+
+/** The id of the entry Artifacts follows in a group: Tasks when it shares the chat page's group, else the chat page. */
+export function pinnedAnchorId(items: MenuItem[]): string | null {
+  const chat = items.find(isChatPage);
+  return chat ? (items.find(isTasksPage) ?? chat).id : null;
+}
 
 /** Where Artifacts is listed: the chat page's group, else the first one; null opens a Chat section. */
 export function pinnedGroupId(doc: MenuDoc): string | null {
-  const home = doc.groups.find(g => g.items.some(isPinnedAnchor)) ?? doc.groups[0];
+  const home = doc.groups.find(g => g.items.some(isChatPage)) ?? doc.groups[0];
   return home?.id ?? null;
 }
 
@@ -213,13 +224,14 @@ export function menuSections(doc: MenuDoc, local = false, showPinned = true): Me
   const sections: MenuSection[] = doc.groups.map(g => {
     const items = g.items.filter(i => !isPinnedMenuItem(i));
     const home = pinned && g.id === homeId ? pinned : null;
-    const entries: MenuEntry[] = home && !items.some(isPinnedAnchor) ? [home] : [];
+    const anchorId = home ? pinnedAnchorId(items) : null;
+    const entries: MenuEntry[] = home && anchorId === null ? [home] : [];
     items.forEach(i => {
       const entry = entryOf(i, local);
       if (entry) {
         entries.push(entry);
       }
-      if (home && isPinnedAnchor(i)) {
+      if (home && i.id === anchorId) {
         entries.push(home);
       }
     });

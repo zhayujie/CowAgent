@@ -15,6 +15,7 @@ from agent.skills.formatter import format_skill_entries_for_prompt
 
 SKILLS_CONFIG_FILE = "skills_config.json"
 SKILLS_CONFIG_TMP_PREFIX = f".{SKILLS_CONFIG_FILE}."
+_SKIP_DIRS = {"node_modules", "__pycache__", "venv", ".git"}
 
 # Optional presentation fields an entry may carry, set by whoever installed or
 # created the skill rather than read from SKILL.md, so a rescan keeps them.
@@ -223,13 +224,36 @@ class SkillManager:
             if strict:
                 raise
 
+    def _saved_skill_still_present(self, name: str) -> bool:
+        """Whether a persisted skill still has a readable SKILL.md on disk.
+
+        A scan can miss a skill whose SKILL.md is briefly empty or unreadable
+        while an editor rewrites it. The saved entry must survive that scan or
+        its ``enabled: false`` disappears from the config.
+        """
+        if not name or name in (".", "..") or os.path.basename(name) != name:
+            return False
+
+        for base_dir in (self.custom_dir, self.builtin_dir):
+            for root, dirs, files in os.walk(base_dir):
+                dirs[:] = [
+                    d for d in dirs if not d.startswith(".") and d not in _SKIP_DIRS
+                ]
+                if os.path.basename(root) == name and "SKILL.md" in files:
+                    return True
+            if os.path.isfile(os.path.join(base_dir, f"{name}.md")):
+                return True
+
+        return False
+
     def _sync_skills_config(self):
         """
         Merge directory-scanned skills with the persisted config file.
 
         - New skills: use metadata.default_enabled as initial enabled state.
         - Existing skills: preserve their persisted enabled state.
-        - Skills that no longer exist on disk are removed.
+        - Skills that no longer exist on disk are removed; a skill missing from
+          this scan while its SKILL.md is still on disk keeps its saved entry.
         - name/description are always refreshed from the latest scan.
         - source, category and SKILL_DISPLAY_FIELDS are kept from the file.
         - installed_at (epoch seconds) is stamped when a skill first appears and
@@ -270,6 +294,15 @@ class SkillManager:
             elif isinstance(prev.get("installed_at"), int):
                 entry_dict["installed_at"] = prev["installed_at"]
             merged[name] = entry_dict
+
+        # A skill missing from this scan may only be mid-write. Keep its saved
+        # entry while its file is still there so a stale scan cannot re-enable
+        # a skill the user disabled.
+        for name, prev in saved.items():
+            if name in merged or not isinstance(prev, dict):
+                continue
+            if self._saved_skill_still_present(name):
+                merged[name] = dict(prev)
 
         self.skills_config = merged
         # Rewritten only when something changed: this runs before every run,

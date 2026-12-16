@@ -6,6 +6,7 @@ running a whole sub agent, which needs a live model.
 
 import os
 import sys
+import contextlib
 import tempfile
 import threading
 import unittest
@@ -15,9 +16,18 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from agent.memory.conversation_store import ConversationStore
+from agent.memory.conversation_store import ConversationStore, clear_conversation_store_cache
 from agent.subagent import runner
 from common.runtime_identity import identity_scope
+
+
+@contextlib.contextmanager
+def _closing(store):
+    """Close the store's connection before the temporary directory is removed on Windows."""
+    try:
+        yield store
+    finally:
+        store.close_thread_connection()
 
 
 def _template(name="general-purpose"):
@@ -35,6 +45,8 @@ class SubagentRunRecordTest(unittest.TestCase):
         )
 
     def tearDown(self):
+        self.store.close_thread_connection()
+        clear_conversation_store_cache()
         self._tmp.cleanup()
 
     def _parent(self, **kwargs):

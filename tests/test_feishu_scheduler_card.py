@@ -1,10 +1,17 @@
 from copy import deepcopy
 
+import pytest
+
 from channel.feishu.feishu_scheduler_card import (
     build_scheduler_card,
     handle_scheduler_action,
     tasks_for_receivers,
 )
+
+
+@pytest.fixture(autouse=True)
+def english(monkeypatch):
+    monkeypatch.setattr("common.i18n.t", lambda zh, en: en)
 
 
 class FakeTaskStore:
@@ -85,7 +92,7 @@ def test_disable_action_is_idempotent_and_returns_refreshed_card():
     second = handle_scheduler_action(value, store, {"chat-1"})
 
     assert store.enable_calls == [("task-1", False), ("task-1", False)]
-    assert first["toast"] == {"type": "success", "content": "Task disabled"}
+    assert first["toast"] == {"type": "success", "content": "Task paused"}
     assert second["card"]["type"] == "raw"
     refreshed_columns = next(
         element
@@ -138,3 +145,14 @@ def test_delete_action_removes_owned_task():
     assert store.delete_calls == ["task-1"]
     assert response["toast"] == {"type": "success", "content": "Task deleted"}
     assert "No scheduled tasks" in response["card"]["data"]["body"]["elements"][0]["content"]
+
+
+def test_card_follows_the_ui_language(monkeypatch):
+    monkeypatch.setattr("common.i18n.t", lambda zh, en: zh)
+    card = build_scheduler_card([_task("task-1", "chat-1", enabled=False)])
+
+    assert card["header"]["title"]["content"] == "定时任务"
+    body = card["body"]["elements"][0]["content"]
+    assert body.startswith("**Daily report** · 已暂停\n`task-1` · cron 0 9 * * *\n下次执行：2026-07-18 09:00")
+    buttons = [c["elements"][0]["text"]["content"] for c in card["body"]["elements"][1]["columns"]]
+    assert buttons == ["启用", "删除"]

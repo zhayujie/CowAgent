@@ -87,6 +87,9 @@ class TestSharedDbRecovery(unittest.TestCase):
             store.append_messages(
                 f"s{i}", [{"role": "user", "content": "x" * 400}], channel_type="web"
             )
+        # Like the MemoryStorage below, the store keeps a connection open; the
+        # file can only be switched out of WAL and damaged once nothing holds it.
+        store.close_thread_connection()
         MemoryStorage(self.db).close()
         self._wait_for_scan()
         sqlite3.connect(self.db).execute("PRAGMA journal_mode=DELETE")

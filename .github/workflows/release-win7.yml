@@ -125,7 +125,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/signtool"
           curl -fsSL "$SIGNTOOL_CLI_URL" -o "$RUNNER_TEMP/signtool/cli.zip"
-          unzip -o "$RUNNER_TEMP/signtool/cli.zip" -d "$RUNNER_TEMP/signtool" >/dev/null
+          # Git Bash on the Windows runner has no unzip; find signtool regardless of nesting.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$RUNNER_TEMP/signtool/cli.zip' -DestinationPath '$RUNNER_TEMP/signtool' -Force"
           exe="$(find "$RUNNER_TEMP/signtool" -type f -iname 'signtool*.exe' | head -n1)"
           if [ -z "$exe" ]; then
             echo "signtool.exe not found in downloaded archive" >&2

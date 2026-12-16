@@ -19,7 +19,7 @@ const INSTANCE_RELOAD_FLAG = 'cow_instance_reload';
 // What the console remembers about the data of the device it talks to.
 // Each device keeps its own copy, so switching back lands where it was.
 const INSTANCE_SCOPED_KEYS = ['cow_active_agent', 'cow_default_agent', 'cow_memory_agent', 'cow_knowledge_agent',
-    'cow_menu_cache', 'cow_collapsed_projects', 'cow_notified_run_ids', 'cow_manual_run_origin'];
+    'cow_menu_cache', 'cow_collapsed_projects', 'cow_notified_run_ids', 'cow_manual_run_origin', 'cow_message_queues'];
 const INSTANCE_SCOPED_PREFIXES = ['cow_session_id'];
 
 const instanceStatus = {};   // id -> 'checking' | 'online' | 'offline' | 'other'
@@ -79,6 +79,14 @@ function instanceLocalName() {
         if (saved.name) return saved.name;
     } catch (_) {}
     return location.host;
+}
+
+function _instanceLocalId() {
+    try {
+        return JSON.parse(localStorage.getItem(INSTANCE_LOCAL_KEY) || '{}').id || '';
+    } catch (_) {
+        return '';
+    }
 }
 
 /** /config's `device` for the device the console drives: the name every client shows. */
@@ -594,7 +602,7 @@ function _instanceCandidates(typed) {
 function openInstanceAdd(opts) {
     closeInstanceMenu();
     opts = opts || {};
-    instanceAddState = { phase: 'form', error: '', replaceId: opts.replaceId || '', problem: opts.problem || '' };
+    instanceAddState = { phase: 'form', error: '', replaceId: opts.replaceId || '', problem: opts.problem || '', onClose: opts.onClose };
     document.getElementById('instance-add-url').value = opts.url || '';
     document.getElementById('instance-add-code').value = '';
     document.getElementById('instance-add-insecure').classList.toggle('hidden', instanceSupported());
@@ -613,6 +621,7 @@ function closeInstanceAdd() {
         if (s.phase === 'done') location.reload();
         else showInstanceProblem({ reason: s.problem });
     }
+    if (s && s.onClose) s.onClose();
 }
 
 function onInstanceAddInput(e) {
@@ -684,6 +693,8 @@ async function submitInstanceAdd(e) {
         }
     }
     if (!url) return _instanceAddFail(instanceErrorText(failure));
+    // The same device under another address: localhost, a LAN IP, a domain.
+    if (found.id && found.id === _instanceLocalId()) return _instanceAddFail(t('devices_err_self'));
 
     let data;
     try {

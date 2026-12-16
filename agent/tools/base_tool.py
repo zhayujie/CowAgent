@@ -16,18 +16,21 @@ class ToolResult:
     exit codes, whatever parses cleanly. ``display`` is the same outcome
     written for a person, and clients render it instead when it is set. A tool
     whose result is already readable leaves it None and the two stay one thing.
+    ``image`` is a local image file the model should look at: a model that sees
+    images gets it with its next request, any other is pointed to the vision tool.
     """
 
     def __init__(self, status: str = None, result: Any = None, ext_data: Any = None,
-                 display: Optional[str] = None):
+                 display: Optional[str] = None, image: Optional[str] = None):
         self.status = status
         self.result = result
         self.ext_data = ext_data
         self.display = display
+        self.image = image
 
     @staticmethod
-    def success(result, ext_data: Any = None, display: Optional[str] = None):
-        return ToolResult(status="success", result=result, ext_data=ext_data, display=display)
+    def success(result, ext_data: Any = None, display: Optional[str] = None, image: Optional[str] = None):
+        return ToolResult(status="success", result=result, ext_data=ext_data, display=display, image=image)
 
     @staticmethod
     def fail(result, ext_data: Any = None, display: Optional[str] = None):
@@ -111,6 +114,9 @@ class BaseTool:
     # results can be marked as data before the model reads them; see
     # agent.security.external_content.
     external_content: bool = False
+    # Arguments whose values are credentials. The agent loop leaves them out of
+    # the line it logs for each call.
+    secret_params: tuple = ()
 
     def renders_own_cards(self, arguments: dict) -> bool:
         """Whether this call reports itself, so the caller should stay quiet.
@@ -244,6 +250,15 @@ class BaseTool:
         """
         # Only tools in post-process stage will be automatically executed
         return self.stage == ToolStage.POST_PROCESS
+
+    def run_end(self, final_response: str, cancelled: bool) -> None:
+        """
+        Called once the agent's turn is over, whether or not this tool was used,
+        so a tool can wind down what it left running for the user to see.
+
+        By default, this method does nothing.
+        """
+        pass
 
     def close(self):
         """

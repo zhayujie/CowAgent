@@ -5,6 +5,7 @@ The agent and the stored transcript keep the full message; the history page
 exposes the display text next to it and the session title is taken from it.
 """
 
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -15,6 +16,15 @@ from bridge.context import Context, ContextType
 
 FULL = "You are a writing assistant. Follow the house rules...\nTopic: spring sale"
 DISPLAY = "Campaign copy\nTopic: spring sale"
+
+
+@contextlib.contextmanager
+def _closing(store):
+    """Close the store's connection before the temporary directory is removed on Windows."""
+    try:
+        yield store
+    finally:
+        store.close_thread_connection()
 
 
 def _user(text, extras=None):
@@ -29,8 +39,7 @@ def _assistant(text):
 
 
 def test_history_turn_exposes_display_next_to_full_content():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         store.append_messages("s", [_user(FULL, {"display": DISPLAY}), _assistant("done")])
 
         user = [m for m in store.load_history_page("s")["messages"] if m["role"] == "user"][0]
@@ -42,8 +51,7 @@ def test_history_turn_exposes_display_next_to_full_content():
 
 
 def test_plain_turn_has_no_display():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         store.append_messages("s", [_user("hello"), _assistant("hi")])
 
         user = [m for m in store.load_history_page("s")["messages"] if m["role"] == "user"][0]
@@ -55,8 +63,7 @@ def test_steering_note_shows_what_the_user_sent():
     from agent.protocol.agent_stream import AgentStreamExecutor
 
     note = AgentStreamExecutor._steering_text(["check memory too"])
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         store.append_messages("s", [_user("inspect the server"), _user(note), _assistant("done")])
 
         users = [m for m in store.load_history_page("s")["messages"] if m["role"] == "user"]
@@ -67,8 +74,7 @@ def test_steering_note_shows_what_the_user_sent():
 
 
 def test_pre_persisted_user_turn_keeps_display_from_context():
-    with tempfile.TemporaryDirectory() as tmp:
-        store = ConversationStore(Path(tmp) / "index.db")
+    with tempfile.TemporaryDirectory() as tmp, _closing(ConversationStore(Path(tmp) / "index.db")) as store:
         bridge = AgentBridge.__new__(AgentBridge)
         bridge.get_conversation_store = lambda agent_id=None: store
         context = Context(ContextType.TEXT, FULL)

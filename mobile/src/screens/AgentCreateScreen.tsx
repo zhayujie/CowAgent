@@ -1,28 +1,33 @@
-import {faCamera, faChevronDown} from '@fortawesome/free-solid-svg-icons';
+import {faCamera, faFile} from '@fortawesome/free-solid-svg-icons';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useEffect, useRef, useState} from 'react';
-import {Image, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {createAgent, uploadAgentAvatar} from '../api/cowApi';
+import {AgentAvatar} from '../components/AgentAvatar';
+import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
 import {Icon} from '../components/Icon';
-import {ActionButton, ChoiceSheet, ConfirmSheet} from '../components/settings';
+import {
+  ActionButton,
+  CardLabel,
+  ChoiceSheet,
+  ConfirmSheet,
+  SettingCard,
+  SettingRow,
+} from '../components/settings';
 import {showToast, ToastHost} from '../components/Toast';
 import {PageHeader} from '../components/ui';
 import {tr, trf} from '../i18n';
-import {pickAvatar} from '../media/picker';
 import type {PickedFile} from '../media/types';
 import type {RootStackParamList} from '../navigation/types';
 import {useAgentStore} from '../store/agentStore';
 import {describeConnectError} from '../store/serverStore';
-import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
+import {pickAgentAvatar} from '../utils/agentAvatar';
 import {newAgentId} from '../utils/agentId';
-import {AvoidKeyboard} from '../components/AvoidKeyboard';
 
 type Props = StackScreenProps<RootStackParamList, 'AgentCreate'>;
 
-const AVATAR_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 /** Agent ids are slugs, so a leading colon can never collide with one. */
 const NO_CLONE = ':none';
 
@@ -30,17 +35,22 @@ export function AgentCreateScreen({navigation}: Props) {
   const t = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const reveal = useRevealFocused();
   const roster = useAgentStore(s => s.roster);
+  const defaultId = useAgentStore(s => s.defaultId);
   const load = useAgentStore(s => s.load);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [cloneFrom, setCloneFrom] = useState('');
   const [clonePicker, setClonePicker] = useState(false);
   const [avatar, setAvatar] = useState<PickedFile | null>(null);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
-  const cloneSource = roster.find(a => a.id === cloneFrom);
+  // Only CowAgent-run Agents carry memory and skills worth cloning.
+  const cloneable = roster.filter(a => !a.engine);
+  const cloneSource = cloneable.find(a => a.id === cloneFrom);
   const dirty = !!(name.trim() || description.trim() || cloneFrom || avatar);
   const guard = useRef(dirty);
   guard.current = dirty && !busy;
@@ -58,22 +68,17 @@ export function AgentCreateScreen({navigation}: Props) {
   );
 
   const chooseAvatar = async () => {
-    let file: PickedFile | null;
+    // Android copies and scales the photo after the picker closes, which takes a moment.
+    setPicking(true);
     try {
-      file = await pickAvatar();
+      const file = await pickAgentAvatar();
+      if (file) {
+        setAvatar(file);
+      }
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e));
-      return;
-    }
-    if (!file) {
-      return;
-    }
-    if (!AVATAR_EXTS.includes(file.name.split('.').pop()?.toLowerCase() ?? '')) {
-      showToast(tr('agent_avatar_unsupported'));
-    } else if ((file.size ?? 0) > AVATAR_MAX_BYTES) {
-      showToast(tr('agent_avatar_too_large'));
-    } else {
-      setAvatar(file);
+    } finally {
+      setPicking(false);
     }
   };
 
@@ -110,73 +115,104 @@ export function AgentCreateScreen({navigation}: Props) {
     navigation.replace('AgentDetail', {agentId: id});
   };
 
-  const field = (value: string, onChange: (v: string) => void, placeholder: string, lines?: number) => (
-    <TextInput
-      value={value}
-      onChangeText={v => {
-        onChange(v);
-        setError(null);
-      }}
-      placeholder={placeholder}
-      placeholderTextColor={t.t4}
-      selectionColor={t.accent}
-      cursorColor={t.accent}
-      autoCorrect={false}
-      multiline={!!lines}
-      style={[styles.field, !!lines && [styles.multi, {minHeight: 22 + lines * 21}]]}
-    />
-  );
+  const edit = (onChange: (v: string) => void) => (v: string) => {
+    onChange(v);
+    setError(null);
+  };
 
   return (
     <View style={styles.root}>
-      <PageHeader title={tr('agent_create')} onBack={navigation.goBack} />
+      <PageHeader title={tr('agent_create')} onBack={navigation.goBack} background={t.grouped} />
       <AvoidKeyboard style={styles.flex}>
-        <ScrollView contentContainerStyle={{paddingBottom: insets.bottom + 32}} keyboardShouldPersistTaps="handled">
-          <View style={styles.body}>
-            <View style={styles.avatarRow}>
+        <ScrollView
+          {...reveal}
+          contentContainerStyle={[styles.body, {paddingBottom: insets.bottom + 32}]}
+          keyboardShouldPersistTaps="handled">
+          <SettingCard>
+            <View style={styles.hero}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={tr('agent_create_avatar')}
+                accessibilityState={{busy: picking}}
+                disabled={picking}
                 onPress={chooseAvatar}
-                style={({pressed}) => [styles.avatar, !avatar && styles.avatarEmpty, pressed && styles.pressed]}>
+                style={({pressed}) => [styles.avatar, pressed && styles.pressed]}>
+                {/* Android may not draw an image mounted while its clipping parent restyles,
+                    so the frame stays fixed and the image rounds itself. */}
                 {avatar ? (
-                  <Image source={{uri: avatar.uri}} style={styles.avatarImage} />
+                  <Image
+                    key={avatar.uri}
+                    source={{uri: avatar.uri}}
+                    style={styles.avatarImage}
+                    resizeMethod="resize"
+                    fadeDuration={0}
+                  />
                 ) : (
-                  <Icon icon={faCamera} size={18} color={t.t3} />
+                  <View style={styles.avatarEmpty}>
+                    {!picking && <Icon icon={faCamera} size={18} color={t.t3} />}
+                  </View>
+                )}
+                {picking && (
+                  <View style={[styles.avatarCenter, !!avatar && styles.avatarBusy]}>
+                    <ActivityIndicator size="small" color={avatar ? t.onAccent : t.t3} />
+                  </View>
+                )}
+                {!!avatar && !picking && (
+                  <View style={styles.avatarBadge}>
+                    <Icon icon={faCamera} size={10} color={t.onAccent} />
+                  </View>
                 )}
               </Pressable>
-              <View style={styles.flex}>
-                <Text style={styles.avatarTitle}>{tr('agent_create_avatar')}</Text>
-                <Text style={styles.hint}>{tr('agent_create_avatar_hint')}</Text>
-              </View>
+              <TextInput
+                value={name}
+                onChangeText={edit(setName)}
+                placeholder={tr('agent_name_placeholder')}
+                placeholderTextColor={t.t4}
+                selectionColor={t.accent}
+                cursorColor={t.accent}
+                autoCorrect={false}
+                accessibilityLabel={tr('common_name')}
+                style={styles.name}
+              />
             </View>
+            <TextInput
+              value={description}
+              onChangeText={edit(setDescription)}
+              placeholder={tr('agent_duty_placeholder')}
+              placeholderTextColor={t.t4}
+              selectionColor={t.accent}
+              cursorColor={t.accent}
+              autoCorrect={false}
+              multiline
+              accessibilityLabel={tr('agent_duty')}
+              style={styles.duty}
+            />
+          </SettingCard>
 
-            <Text style={styles.label}>{tr('common_name')}</Text>
-            {field(name, setName, tr('agent_name_placeholder'))}
-
-            <Text style={styles.label}>{tr('agent_duty')}</Text>
-            {field(description, setDescription, tr('agent_duty_placeholder'), 3)}
-            <Text style={styles.hint}>{tr('agent_duty_hint')}</Text>
-
-            {roster.length > 0 && (
-              <>
-                <Text style={styles.label}>{tr('agent_clone_from')}</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={tr('agent_clone_from')}
+          {cloneable.length > 0 && (
+            <>
+              <CardLabel>{tr('agent_clone_from')}</CardLabel>
+              <SettingCard>
+                <SettingRow
+                  icon={cloneSource ? undefined : faFile}
+                  leading={
+                    cloneSource && (
+                      <AgentAvatar agent={cloneSource} isDefault={cloneSource.id === defaultId} size={30} />
+                    )
+                  }
+                  title={cloneSource ? cloneSource.name || cloneSource.id : tr('agent_clone_none')}
+                  detail={cloneSource ? cloneSource.description || undefined : tr('agent_clone_none_hint')}
                   onPress={() => setClonePicker(true)}
-                  style={({pressed}) => [styles.field, styles.select, pressed && styles.pressed]}>
-                  <Text style={styles.selectValue} numberOfLines={1}>
-                    {cloneSource ? cloneSource.name || cloneSource.id : tr('agent_clone_none')}
-                  </Text>
-                  <Icon icon={faChevronDown} size={11} color={t.t4} />
-                </Pressable>
-                <Text style={styles.hint}>{tr('agent_clone_hint')}</Text>
-              </>
-            )}
+                  chevron
+                  last
+                />
+              </SettingCard>
+            </>
+          )}
 
-            {!!error && <Text style={styles.error}>{error}</Text>}
-            <ActionButton label={tr('agent_create_submit')} tone="primary" loading={busy} onPress={submit} style={styles.submit} />
+          {!!error && <Text style={styles.error}>{error}</Text>}
+          <View style={styles.primary}>
+            <ActionButton label={tr('agent_create_submit')} tone="primary" loading={busy} onPress={submit} />
           </View>
         </ScrollView>
       </AvoidKeyboard>
@@ -184,8 +220,13 @@ export function AgentCreateScreen({navigation}: Props) {
         visible={clonePicker}
         title={tr('agent_clone_from')}
         options={[
-          {key: NO_CLONE, label: tr('agent_clone_none'), desc: tr('agent_clone_none_hint')},
-          ...roster.map(a => ({key: a.id, label: a.name || a.id, desc: a.description || undefined})),
+          {key: NO_CLONE, label: tr('agent_clone_none'), desc: tr('agent_clone_none_hint'), icon: faFile},
+          ...cloneable.map(a => ({
+            key: a.id,
+            label: a.name || a.id,
+            desc: a.description || undefined,
+            leading: <AgentAvatar agent={a} isDefault={a.id === defaultId} size={34} />,
+          })),
         ]}
         selected={cloneFrom || NO_CLONE}
         onSelect={key => {
@@ -213,43 +254,67 @@ export function AgentCreateScreen({navigation}: Props) {
   );
 }
 
-const AVATAR_SIZE = 64;
+// Same frame as the Agent page's avatar, so the new Agent looks the way it will once created.
+const AVATAR_SIZE = 52;
+const AVATAR_RADIUS = Math.round(AVATAR_SIZE * 0.3);
 
 const useStyles = makeStyles(t => ({
-  root: {flex: 1, backgroundColor: t.bg0},
+  root: {flex: 1, backgroundColor: t.grouped},
   flex: {flex: 1},
-  body: {paddingHorizontal: 18},
-  avatarRow: {flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 12},
-  avatar: {
+  body: {paddingTop: 8},
+  hero: {flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 14},
+  pressed: {opacity: 0.7},
+  avatar: {width: AVATAR_SIZE, height: AVATAR_SIZE},
+  avatarEmpty: {
     width: AVATAR_SIZE,
     height: AVATAR_SIZE,
-    borderRadius: AVATAR_SIZE / 2,
-    overflow: 'hidden',
+    borderRadius: AVATAR_RADIUS,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: t.bg1,
+    backgroundColor: t.isDark ? t.bg3 : t.bg2,
   },
-  avatarEmpty: {borderWidth: 1, borderStyle: 'dashed', borderColor: t.line2},
-  avatarImage: {width: AVATAR_SIZE, height: AVATAR_SIZE},
-  avatarTitle: {fontSize: 14, fontWeight: '500', color: t.t2},
-  pressed: {opacity: 0.7},
-  label: {fontSize: 12, color: t.t3, marginTop: 18, marginBottom: 7},
-  field: {
-    minHeight: 46,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: radius.sm,
-    backgroundColor: t.bg1,
-    borderWidth: 1,
-    borderColor: t.line1,
-    fontSize: 15,
-    lineHeight: 21,
+  avatarImage: {width: AVATAR_SIZE, height: AVATAR_SIZE, borderRadius: AVATAR_RADIUS, backgroundColor: t.bg2},
+  avatarCenter: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: AVATAR_RADIUS,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarBusy: {backgroundColor: 'rgba(0,0,0,0.45)'},
+  avatarBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: t.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.accent,
+  },
+  name: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 6,
+    fontSize: 17,
+    fontWeight: '600',
+    letterSpacing: -0.3,
     color: t.t1,
   },
-  multi: {textAlignVertical: 'top'},
-  select: {flexDirection: 'row', alignItems: 'center', gap: 10},
-  selectValue: {flex: 1, fontSize: 15, lineHeight: 21, color: t.t1},
-  hint: {fontSize: 12, lineHeight: 18, color: t.t4, marginTop: 6},
-  error: {fontSize: 13, lineHeight: 20, color: t.danger, marginTop: 16},
-  submit: {marginTop: 22},
+  duty: {
+    minHeight: 21 * 3 + 24,
+    marginHorizontal: 14,
+    paddingHorizontal: 0,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: t.line1,
+    fontSize: 14,
+    lineHeight: 21,
+    color: t.t2,
+    textAlignVertical: 'top',
+  },
+  error: {fontSize: 13, lineHeight: 20, color: t.danger, paddingHorizontal: 18, paddingTop: 16},
+  primary: {paddingHorizontal: 16, paddingTop: 24},
 }));

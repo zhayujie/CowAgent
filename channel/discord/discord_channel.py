@@ -197,8 +197,10 @@ class DiscordChannel(ChatChannel):
                 logger.debug("[Discord] guild message not triggered (need @mention or reply), skip")
                 return
 
-            # Parse message type + download attachments if needed.
-            ctype, content, caption = await self._parse_message(message)
+            # Parse message type + download attachments if needed, one entry per attachment.
+            parsed = [await self._parse_message(message, i) for i in range(len(message.attachments or [None]))]
+            parsed = [item for item in parsed if item[0] is not None]
+            ctype, content, caption = parsed[0] if parsed else (None, None, "")
             if ctype is None:
                 logger.debug(f"[Discord] unsupported message type, skip. msg_id={message.id}")
                 return
@@ -225,21 +227,18 @@ class DiscordChannel(ChatChannel):
 
             # Media + caption together: treat as a complete query and bypass the cache
             if ctype in (ContextType.IMAGE, ContextType.FILE) and caption:
-                tag = "image" if ctype == ContextType.IMAGE else "file"
-                merged_text = f"{caption}\n[{tag}: {content}]"
+                refs = [f"[{'image' if t == ContextType.IMAGE else 'file'}: {path}]" for t, path, _ in parsed]
+                merged_text = "\n".join([caption] + refs)
                 dc_msg.ctype = ContextType.TEXT
                 dc_msg.content = merged_text
                 ctype = ContextType.TEXT
                 logger.info(f"[Discord] Media+caption merged for session {session_id}")
                 # fallthrough to the TEXT branch below
 
-            elif ctype == ContextType.IMAGE:
-                file_cache.add(session_id, content, file_type="image")
-                logger.info(f"[Discord] Image cached for session {session_id}, waiting for query...")
-                return
-            elif ctype == ContextType.FILE:
-                file_cache.add(session_id, content, file_type="file")
-                logger.info(f"[Discord] File cached for session {session_id}: {content}")
+            elif ctype in (ContextType.IMAGE, ContextType.FILE):
+                for t, path, _ in parsed:
+                    file_cache.add(session_id, path, file_type="image" if t == ContextType.IMAGE else "file")
+                logger.info(f"[Discord] {len(parsed)} file(s) cached for session {session_id}, waiting for query...")
                 return
 
             if ctype == ContextType.TEXT:
@@ -299,8 +298,10 @@ class DiscordChannel(ChatChannel):
         except Exception as e:
             logger.error(f"[Discord] /cancel error: {e}", exc_info=True)
 
-    async def _parse_message(self, message):
+    async def _parse_message(self, message, index: int = 0):
         """Parse a discord message and return (ctype, content, caption).
+
+        ``index`` selects which of the attachments to parse.
 
         - content is text for ContextType.TEXT, otherwise the local file path
         - caption is the optional text accompanying an attachment; empty for plain text
@@ -309,8 +310,8 @@ class DiscordChannel(ChatChannel):
         attachments = message.attachments or []
 
         if attachments:
-            # Handle the first attachment; caption is the accompanying message text
-            att = attachments[0]
+            # One attachment per call; caption is the accompanying message text
+            att = attachments[index]
             content_type = (att.content_type or "").lower()
             name = att.filename or str(att.id)
             is_image = content_type.startswith("image/") or name.lower().endswith(

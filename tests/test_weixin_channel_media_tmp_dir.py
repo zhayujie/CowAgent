@@ -51,7 +51,7 @@ def test_a_sent_video_is_uploaded_from_the_agent_tmp_dir(agent_workspace):
     uploaded = []
     ch = CHANNEL_CLS.__new__(CHANNEL_CLS)
     ch.api = Mock()
-    ch._check_send_response = lambda resp, receiver: None
+    ch._check_send_response = lambda resp, receiver: True
     ch._send_text = lambda text, receiver, token: None
     with patch.object(wxc.requests, "get", return_value=_fake_response(content_type="video/mp4")), \
             patch.object(wxc, "upload_media_to_cdn",

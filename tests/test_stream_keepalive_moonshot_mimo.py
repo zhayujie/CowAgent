@@ -73,7 +73,9 @@ def _run(mod, class_name, base_attr, lines, monkeypatch, tick_seconds):
     response = FakeResponse(lines)
     monkeypatch.setattr(mod.requests, "post", lambda *a, **kw: response)
     ticks = iter(range(0, tick_seconds * (len(lines) + 2), tick_seconds))
-    monkeypatch.setattr(mod, "time", SimpleNamespace(time=lambda: next(ticks)))
+    monkeypatch.setattr(
+        mod, "time", SimpleNamespace(time=lambda: next(ticks), monotonic=lambda: next(ticks))
+    )
     bot = _make_bot(mod, class_name, base_attr, monkeypatch)
     return list(bot._handle_stream_response({"model": "m", "messages": []}))
 

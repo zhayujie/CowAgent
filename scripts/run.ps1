@@ -526,8 +526,8 @@ function Add-ScriptsDirToPath {
 }
 
 # ── model selection ──────────────────────────────────────────────
-# Order mirrors run.sh: DeepSeek, Claude, Gemini, OpenAI, MiniMax, Zhipu,
-# Qwen, Doubao, Kimi, LinkAI, then Skip (11th option).
+# Vendors for "use your own API key", in menu order: DeepSeek, Claude, Gemini,
+# OpenAI, MiniMax, Zhipu, Qwen, Doubao, Kimi, MiMo, CowAgent, LinkAI, then Back.
 # Each entry: Provider / default model name / config key field / optional base.
 $ModelChoices = @{
     1  = @{ Provider = "DeepSeek";                Default = "deepseek-flash";                      Field = "deepseek_api_key" }
@@ -540,31 +540,92 @@ $ModelChoices = @{
     8  = @{ Provider = "Doubao (Volcengine Ark)"; Default = "doubao-seed-2-1-pro-260628"; Field = "ark_api_key" }
     9  = @{ Provider = "Kimi (Moonshot)";         Default = "kimi-k3.1-pro";                       Field = "moonshot_api_key" }
     10 = @{ Provider = "MiMo";                    Default = "mimo-v2.6-pro";                       Field = "mimo_api_key" }
-    11 = @{ Provider = "LinkAI";                  Default = "deepseek-flash";                      Field = "linkai_api_key";    Linkai = $true }
+    11 = @{ Provider = "CowAgent";                CowAgent = $true }
+    12 = @{ Provider = "LinkAI";                  Default = "deepseek-flash";                      Field = "linkai_api_key";    Linkai = $true }
 }
 
+# How to set up the model: the CowAgent model service, an API key of the
+# user's own, or later in the web console.
 function Select-Model {
     Write-Host ""
-    $title = T "选择 AI 模型" "Select AI Model"
+    $options = @(
+        (T "CowAgent 模型服务（快速使用全部模型，无需填写 API Key）" "CowAgent model service (quick access to all models, no API key needed)"),
+        (T "使用自己的 API Key" "Use your own API key"),
+        (T "⏭  跳过（稍后在 Web 控制台配置）" "⏭  Skip (configure later in the web console)")
+    )
+    $script:ModelChoice = Select-Menu -Title (T "配置 AI 模型" "Set up an AI model") -Options $options -Default 1
+}
+
+# The vendor whose API key the user has; the last option goes back.
+function Select-Vendor {
+    Write-Host ""
     $options = @(
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)",
         "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)",
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)",
-        "OpenAI (gpt-6.2-sol, gpt-6.2-astra, etc.)",
+        "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)",
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)",
         "GLM (glm-5.3-flash, glm-5.3, etc.)",
         "Qwen (qwen3.8-flash, qwen3.8-max, etc.)",
         "Doubao (doubao-seed-2.1, etc.)",
         "Kimi (kimi-k3.1-pro, kimi-k3, etc.)",
         "MiMo (mimo-v2.6-pro, etc.)",
+        ("CowAgent (" + (T "填写 CowAgent API Key" "enter a CowAgent API key") + ")"),
         ("LinkAI (" + (T "一个 Key 接入所有模型" "access all models via one API") + ")"),
-        (T "⏭  跳过（稍后在 Web 控制台配置）" "⏭  Skip (configure later in the web console)")
+        (T "← 返回" "← Back")
     )
-    $script:ModelChoice = Select-Menu -Title $title -Options $options -Default 1
+    return (Select-Menu -Title (T "选择模型厂商" "Select a model vendor") -Options $options -Default 1)
+}
+
+# Run `cli login` with extra arguments; `$Key` goes in on stdin, never on the
+# command line. The result waits in a private temp file until New-ConfigFile
+# merges it into config.json.
+function Invoke-CowAgentLogin {
+    param([string[]]$Extra = @(), [string]$Key = "")
+    $file = [System.IO.Path]::GetTempFileName()
+    $prevEAP = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    # -u: the output goes through a pipe (kept out of the function's return value) and must not wait in a buffer.
+    Push-Location $BaseDir
+    if ($Key) {
+        $Key | & $PythonCmd -u -m cli.cli login --lang $script:UiLang --output $file @Extra | Out-Host
+    } else {
+        & $PythonCmd -u -m cli.cli login --lang $script:UiLang --output $file @Extra | Out-Host
+    }
+    $code = $LASTEXITCODE
+    Pop-Location
+    $ErrorActionPreference = $prevEAP
+    if ($code -eq 0) {
+        $script:CowAgentLoginFile = $file
+        return $true
+    }
+    Remove-Item $file -ErrorAction SilentlyContinue
+    Write-Warn (T "可以重新选择，或改用其他方式配置模型" "Pick again, or set up the model another way")
+    return $false
+}
+
+# A CowAgent API key from the console. The two sites are separate accounts,
+# so Chinese installs pick the site the key came from.
+function Read-CowAgentKey {
+    $site = "global"
+    if ($script:UiLang -eq "zh") {
+        $idx = Select-Menu -Title "选择 Key 所属站点" -Options @("国内站（cowagent.cn）", "全球站（cowagent.ai）") -Default 1
+        if ($idx -eq 1) { $site = "cn" }
+    }
+    $console = if ($site -eq "cn") { "https://cloud.cowagent.cn/keys" } else { "https://cloud.cowagent.ai/keys" }
+    Write-Info ((T "获取 CowAgent API Key" "Get your CowAgent API key") + ": $console")
+    $hint = T "回车跳过，稍后在 Web 控制台填写" "press Enter to skip, set later in web console"
+    $key = Read-Host ((T "请输入" "Enter") + " CowAgent API Key ($hint)")
+    if (-not $key) {
+        Write-Warn (T "已跳过模型配置，稍后可在 Web 控制台填写" "Model configuration skipped, you can set it later in the web console")
+        return $true
+    }
+    return (Invoke-CowAgentLogin -Extra @("--site", $site, "--key-stdin") -Key $key)
 }
 
 # Configure model. Only ask for the API key; model name and base default to
-# sensible values and can be changed later in the web console.
+# sensible values and can be changed later in the web console. Returns $false
+# to show the first menu again: going back from the vendor list, or a CowAgent
+# sign-in or key that failed.
 function Configure-Model {
     # Reset model-related state
     $script:ModelName    = ""
@@ -573,14 +634,22 @@ function Configure-Model {
     $script:ApiBase      = ""
     $script:ApiBaseField = ""
     $script:UseLinkai    = $false
+    $script:CowAgentLoginFile = ""
 
-    if ($script:ModelChoice -eq 12) {
+    if ($script:ModelChoice -eq 1) {
+        return (Invoke-CowAgentLogin)
+    }
+    if ($script:ModelChoice -ne 2) {
         # Skip: leave model unset, will be configured in the web console.
         Write-Warn (T "已跳过模型配置，稍后可在 Web 控制台填写" "Model configuration skipped, you can set it later in the web console")
-        return
+        return $true
     }
 
-    $m = $ModelChoices[$script:ModelChoice]
+    $m = $ModelChoices[(Select-Vendor)]
+    if (-not $m) { return $false }
+    if ($m.CowAgent) {
+        return (Read-CowAgentKey)
+    }
     Write-Cow ((T "正在配置" "Configuring") + " $($m.Provider)...")
     # Show where to obtain a LinkAI key.
     if ($m.Linkai) {
@@ -592,6 +661,7 @@ function Configure-Model {
     $script:ModelField = $m.Field
     if ($m.BaseField) { $script:ApiBaseField = $m.BaseField }
     if ($m.Linkai)    { $script:UseLinkai = $true }
+    return $true
 }
 
 # ── channel selection ────────────────────────────────────────────
@@ -749,6 +819,8 @@ function New-ConfigFile {
         agent_max_context_tokens  = 200000
         agent_max_context_turns   = 30
         agent_max_steps           = 100
+        # New installs write only inside the workspace (matches run.sh).
+        agent_permission_mode     = "workspace-write"
         # New installs opt into self-evolution (matches run.sh).
         self_evolution_enabled    = $true
     }
@@ -766,6 +838,14 @@ function New-ConfigFile {
     foreach ($k in $script:ChannelExtra.Keys) {
         $config[$k] = $script:ChannelExtra[$k]
     }
+
+    # Merge the CowAgent sign-in result
+    $loginFile = $script:CowAgentLoginFile
+    if ($loginFile -and (Test-Path $loginFile) -and (Get-Item $loginFile).Length -gt 0) {
+        $login = Get-Content -Raw -Encoding UTF8 $loginFile | ConvertFrom-Json
+        foreach ($p in $login.PSObject.Properties) { $config[$p.Name] = $p.Value }
+    }
+    if ($loginFile) { Remove-Item $loginFile -ErrorAction SilentlyContinue }
 
     $jsonText = $config | ConvertTo-Json -Depth 5
     [System.IO.File]::WriteAllText("$BaseDir\config.json", $jsonText, (New-Object System.Text.UTF8Encoding $false))
@@ -872,8 +952,7 @@ function Install-Mode {
     }
 
     Install-Dependencies
-    Select-Model
-    Configure-Model
+    do { Select-Model } until (Configure-Model)
     Select-Channel
     Configure-Channel
     New-ConfigFile
@@ -937,8 +1016,7 @@ switch ($Command.ToLower()) {
     "config"  {
         Assert-Python
         Install-Dependencies
-        Select-Model
-        Configure-Model
+        do { Select-Model } until (Configure-Model)
         Select-Channel
         Configure-Channel
         New-ConfigFile

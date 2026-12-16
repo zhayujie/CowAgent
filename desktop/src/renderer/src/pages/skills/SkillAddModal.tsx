@@ -20,6 +20,7 @@ import type { SkillInfo, SkillMarketSource, SkillPreviewItem, SkillPreviewResult
 import Markdown from '../../components/Markdown'
 import { Btn, Field, Modal, TextInput } from '../settings/primitives'
 import { SegTabs } from './SegTabs'
+import SkillHubBrowser from './SkillHubBrowser'
 import SkillCreateForm, { SKILL_CREATE_FORM_ID } from './SkillCreateForm'
 import { parseSkillFrontmatter } from './frontmatter'
 import { product } from '@product'
@@ -282,15 +283,17 @@ const SkillAddModal: React.FC<SkillAddModalProps> = ({ open, onClose, installed:
 
   const meta = SOURCES[source]
   const multi = skills.length > 1
+  // Hub rows install on their own, so there is nothing to fetch and leaving is finishing.
+  const browsing = tab === 'market' && (!!ProductMarket || source === 'hub')
 
   let footer: React.ReactNode
   if (step === 'input') {
     footer = (
       <>
         <Btn onClick={close} disabled={busy && tab === 'create'}>
-          {t(tab === 'market' && ProductMarket ? 'skill_done' : 'mcp_cancel')}
+          {t(browsing ? 'skill_done' : 'mcp_cancel')}
         </Btn>
-        {tab === 'market' && !ProductMarket && (
+        {tab === 'market' && !browsing && (
           <Btn variant="primary" onClick={fetchPreview} disabled={busy || !value.trim()} className="inline-flex items-center gap-1.5">
             {busy && <Loader2 size={13} className="animate-spin" />}
             {t(busy ? 'skill_fetching' : 'skill_fetch')}
@@ -394,36 +397,40 @@ const SkillAddModal: React.FC<SkillAddModalProps> = ({ open, onClose, installed:
                   })}
                 </div>
               </Field>
-              <Field label={t(meta.valueKey)}>
-                <TextInput
-                  autoFocus
-                  value={value}
-                  spellCheck={false}
-                  placeholder={meta.placeholder}
-                  className="font-mono"
-                  onChange={(e) => {
-                    setValue(e.target.value)
-                    setError('')
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      fetchPreview()
-                    }
-                  }}
-                />
-                <p className="text-xs text-content-tertiary mt-1.5">
-                  {t(meta.hintKey)}
-                  {meta.link && (
-                    <>
-                      {' '}
-                      <a href={meta.link} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
-                        {meta.link.replace(/^https:\/\/|\/$/g, '')}
-                      </a>
-                    </>
-                  )}
-                </p>
-              </Field>
+              {source === 'hub' ? (
+                <SkillHubBrowser installed={installedSkills} onInstalled={onInstalled} />
+              ) : (
+                <Field label={t(meta.valueKey)}>
+                  <TextInput
+                    autoFocus
+                    value={value}
+                    spellCheck={false}
+                    placeholder={meta.placeholder}
+                    className="font-mono"
+                    onChange={(e) => {
+                      setValue(e.target.value)
+                      setError('')
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        fetchPreview()
+                      }
+                    }}
+                  />
+                  <p className="text-xs text-content-tertiary mt-1.5">
+                    {t(meta.hintKey)}
+                    {meta.link && (
+                      <>
+                        {' '}
+                        <a href={meta.link} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+                          {meta.link.replace(/^https:\/\/|\/$/g, '')}
+                        </a>
+                      </>
+                    )}
+                  </p>
+                </Field>
+              )}
             </>
           ) : (
             <div

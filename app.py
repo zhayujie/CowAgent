@@ -583,8 +583,11 @@ def _preload_heavy_imports():
     web_channel -> web -> http.client -> email, and the graphs meet. Desktop
     mode warms up on a background thread, so its modules must already be in
     sys.modules before that thread exists - afterwards it only builds objects.
+    agent.tools is one too: it loads the browser tool, which the web channel's
+    browser settings page imports from inside, the other way round.
     """
     try:
+        import agent.tools  # noqa: F401
         from bridge.bridge import Bridge  # noqa: F401
     except Exception as e:
         logger.warning(f"[App] Import preload failed (non-fatal): {e}")
@@ -849,6 +852,12 @@ def run():
         # channel types and model providers.
         from agent.plugin import load_plugins
         load_plugins()
+
+        try:
+            from agent.external import install as install_external_agents
+            install_external_agents()
+        except Exception as e:
+            logger.warning(f"[App] external agents unavailable: {e}")
 
         # Kick off MCP server loading in the background so first-message
         # latency isn't dominated by npx package downloads. Skipped in the app

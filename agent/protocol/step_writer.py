@@ -100,17 +100,26 @@ class StepWriter:
     def _commit(self, messages: List[Dict]) -> None:
         if not messages:
             return
-        self._write(self._with_run_usage(list(messages)))
+        self._write(self._with_reply_extras(list(messages)))
         self._started = True
         for message in messages:
             self._mark(message)
 
-    def _with_run_usage(self, messages: List[Dict]) -> List[Dict]:
-        """Stamp the run's usage on a closing answer, on a copy of it."""
-        usage = getattr(self._executor, "run_usage", None)
+    def _with_reply_extras(self, messages: List[Dict]) -> List[Dict]:
+        """Attach final-reply metadata to the stored copy."""
         last = messages[-1]
-        if usage and last.get("role") == "assistant" and not _has_tool_use(last):
-            messages[-1] = {**last, "extras": {**(last.get("extras") or {}), "usage": dict(usage)}}
+        if last.get("role") != "assistant" or _has_tool_use(last):
+            return messages
+        usage = getattr(self._executor, "run_usage", None)
+        output_truncated = getattr(self._executor, "output_truncated", False)
+        if not usage and not output_truncated:
+            return messages
+        extras = dict(last.get("extras") or {})
+        if usage:
+            extras["usage"] = dict(usage)
+        if output_truncated:
+            extras["output_truncated"] = True
+        messages[-1] = {**last, "extras": extras}
         return messages
 
     def _mark(self, message: Dict) -> None:

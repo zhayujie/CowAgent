@@ -1,5 +1,7 @@
 """Run Codex setup and device authorization outside HTTP request threads."""
 
+import os
+from pathlib import Path
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 
@@ -10,7 +12,11 @@ from models.codex.install import VERSION, InstallError, find_codex, install_code
 
 
 class CodexSetup:
-    def __init__(self):
+    """Signs CowAgent's own Codex home in, or with ``home`` another one; that
+    one gets the sign-in only, since its models are not CowAgent's."""
+
+    def __init__(self, home=None):
+        self._home = home
         self._lock = Lock()
         self._cancel = Event()
         self._state = {"phase": "idle"}
@@ -21,13 +27,18 @@ class CodexSetup:
             if action == "cancel" and phase == "waiting":
                 self._cancel.set()
                 self._state = {"phase": "canceling"}
-            elif action in ("login", "refresh", "logout") and phase in ("idle", "error"):
+            elif action in self._actions() and phase in ("idle", "error"):
                 self._cancel.clear()
                 self._state = {"phase": "starting"}
                 Thread(target=self._run, args=(action,), daemon=True).start()
             return self._snapshot()
 
+    def _actions(self):
+        return ("login",) if self._home else ("login", "refresh", "logout")
+
     def _snapshot(self):
+        if self._home:
+            return {**self._state, "signed_in": (Path(self._home) / "auth.json").is_file()}
         home = codex_home()
         models = cached_models()
         return {
@@ -53,7 +64,7 @@ class CodexSetup:
                     self._update("installing", downloaded=0, total=0)
                     install_codex(codex_home(), progress=self._install_progress)
                 self._update("starting")
-                if self._login():
+                if self._login() and not self._home:
                     self._update("refreshing")
                     refresh_models()
             elif action == "refresh":
@@ -72,7 +83,7 @@ class CodexSetup:
             self._update("idle")
 
     def _login(self):
-        with AppServer(timeout=15 * 60) as server:
+        with AppServer(timeout=15 * 60, home=self._home) as server:
             result = server.request(
                 "account/login/start", {"type": "chatgptDeviceCode"}, preserve_events=True,
             )
@@ -96,10 +107,13 @@ class CodexSetup:
                     continue
                 if not params.get("success"):
                     raise CodexError(params.get("error") or "ChatGPT authorization failed.")
-                clear_model_cache()
+                if not self._home:
+                    clear_model_cache()
                 return True
             server.request("account/login/cancel", {"loginId": login_id})
             return False
 
 
 codex_setup = CodexSetup()
+# The Codex external engine reads its own home, as the codex CLI does.
+engine_codex_setup = CodexSetup(home=os.environ.get("CODEX_HOME") or str(Path.home() / ".codex"))

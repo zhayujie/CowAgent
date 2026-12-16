@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Loader2, ArrowLeft, Brain, Sprout, FileText, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Loader2, ArrowLeft, Brain, Sprout, FileText, ChevronLeft, ChevronRight, History } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { t } from '../i18n'
 import apiClient from '../api/client'
@@ -10,6 +10,7 @@ import { DocActions, DocEditor, DocNotice, DocView } from '../components/DocEdit
 import { createDocEditorStore } from '../store/docEditorStore'
 import AgentScopeSelect from '../components/AgentScopeSelect'
 import { useAgentStore, selectMultiAgent } from '../store/agentStore'
+import { useAssetsStore } from '../store/assetsStore'
 
 interface MemoryPageProps {
   baseUrl: string
@@ -27,6 +28,8 @@ interface MemoryRef {
    * and category, so the backend resolves this for us when the file is opened.
    */
   relPath: string
+  /** The Agent whose state root `relPath` is under; empty for the default one. */
+  agentId: string
 }
 
 /**
@@ -38,10 +41,10 @@ interface MemoryRef {
  * session has open - editing or creating the wrong file.
  */
 const memoryEditor = createDocEditorStore<MemoryRef, WorkspaceReadResult & ApiResult>({
-  keyOf: (doc) => `${doc.category}:${doc.filename}`,
-  read: (doc) => apiClient.workspaceRead(doc.relPath),
+  keyOf: (doc) => `${doc.agentId}:${doc.category}:${doc.filename}`,
+  read: (doc) => apiClient.workspaceRead(doc.relPath, undefined, doc.agentId || undefined),
   write: (doc, content, expectedMtime) =>
-    apiClient.workspaceWrite({ path: doc.relPath, content, expectedMtime }),
+    apiClient.workspaceWrite({ path: doc.relPath, content, agent: doc.agentId, expectedMtime }),
 })
 
 const formatSize = (bytes: number): string => {
@@ -97,6 +100,9 @@ const MemoryPage: React.FC<MemoryPageProps> = ({ baseUrl }) => {
 
   const category: MemoryCategory = tab === 'evolution' ? 'evolution' : 'memory'
 
+  // Older backends and ones with history turned off have no versions to show.
+  const historyOn = useAssetsStore((s) => !!s.sync?.enabled)
+
   const loadList = useCallback(
     async (cat: MemoryCategory, p: number, agentId: string) => {
       try {
@@ -122,6 +128,10 @@ const MemoryPage: React.FC<MemoryPageProps> = ({ baseUrl }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseUrl, tab, viewingAgentId])
 
+  useEffect(() => {
+    if (!useAssetsStore.getState().sync) void useAssetsStore.getState().load()
+  }, [baseUrl])
+
   const openFile = async (item: MemoryItem) => {
     // In the evolution tab a file lives in its own dir (dream vs evolution).
     const fileCategory: MemoryCategory =
@@ -142,7 +152,12 @@ const MemoryPage: React.FC<MemoryPageProps> = ({ baseUrl }) => {
       return
     }
     setListError(null)
-    void memoryEditor.getState().open({ filename: item.filename, category: fileCategory, relPath })
+    void memoryEditor.getState().open({
+      filename: item.filename,
+      category: fileCategory,
+      relPath,
+      agentId: viewingAgentId,
+    })
   }
 
   const switchTab = async (next: Tab) => {
@@ -174,6 +189,16 @@ const MemoryPage: React.FC<MemoryPageProps> = ({ baseUrl }) => {
                 onClick={() => void switchTab('evolution')}
               />
             </div>
+            {/* Every version of memory, knowledge, rules and skills. */}
+            {historyOn && (
+              <button
+                onClick={() => useAssetsStore.getState().openHistory()}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-btn bg-inset-2 text-xs font-medium text-content-secondary hover:text-content transition-colors cursor-pointer"
+              >
+                <History size={13} />
+                {t('assets_history')}
+              </button>
+            )}
           </div>
         )}
       </div>

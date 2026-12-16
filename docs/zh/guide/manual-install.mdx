@@ -157,7 +157,8 @@ sudo docker logs -f chatgpt-on-wechat
       "agent_max_context_tokens": 200000,
       "agent_max_context_turns": 30,
       "agent_max_steps": 100,
-      "cow_lang": "auto"
+      "cow_lang": "auto",
+      "timezone": ""
     }
     ```
   </Tab>
@@ -173,6 +174,7 @@ sudo docker logs -f chatgpt-on-wechat
       AGENT_MAX_CONTEXT_TURNS: 30
       AGENT_MAX_STEPS: 100
       COW_LANG: 'auto'
+      TIMEZONE: '' # 可选 IANA 时区，如 Asia/Shanghai；Docker 也可直接设置 TZ
     ```
   </Tab>
 </Tabs>
@@ -187,6 +189,7 @@ sudo docker logs -f chatgpt-on-wechat
 | `agent_max_context_turns` | `AGENT_MAX_CONTEXT_TURNS` | 最大上下文记忆轮次 | `30` |
 | `agent_max_steps` | `AGENT_MAX_STEPS` | 单次任务最大决策步数 | `100` |
 | `cow_lang` | `COW_LANG` | 界面、命令文案、系统提示词等的语言，`auto` 自动检测，可设为 `zh` / `en` | `auto` |
+| `timezone` | `TIMEZONE` | IANA 时区名称（如 `Asia/Shanghai`、`America/Los_Angeles`），用于每日记忆、提示词日期、`time` 工具、夜间归档与定时任务默认时区；留空则沿用服务器本地时区，Docker 用户也可直接设置 `TZ` | `""` |
 
 <Tip>
   全部配置项可在项目 [`config.py`](https://github.com/zhayujie/CowAgent/blob/master/config.py) 文件中查看。Docker 部署时，配置项名称需转为大写环境变量格式。

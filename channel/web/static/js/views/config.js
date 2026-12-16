@@ -6,13 +6,15 @@
 // Config View
 // =====================================================================
 let configProviders = {};
-let configApiBases = {};
 let configApiKeys = {};
+// Providers that sign in instead of taking a key, keyed by id: whether they are signed in.
+let configSignedIn = {};
 let configCurrentModel = '';
 let cfgProviderValue = '';
 let cfgModelValue = '';
 let cfgReasoningEffortValue = 'high';
 let configReasoningByModel = {};
+let cfgSavedPermission = '';
 // Remembers the custom model name the user typed per provider, so switching
 // away from a provider (which rebuilds its model dropdown) and back does not
 // lose an unsaved custom model. Keyed by provider id.
@@ -24,6 +26,24 @@ let configCustomModelByProvider = {};
 let capabilityCustomModelMemory = {};
 // Keyed by capabilityId -> provider id active before the current switch.
 let capabilityLastProviderId = {};
+
+// Open the settings page at one field: its whole card scrolled into view (so
+// the heading shows, not just the field), then the field focused and
+// briefly highlighted.
+function openConfigField(cardId, fieldId) {
+    if (typeof navigateTo === 'function') navigateTo('config');
+    setTimeout(() => {
+        const card = document.getElementById(cardId);
+        const el = document.getElementById(fieldId);
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (el) {
+            el.focus({ preventScroll: true });
+            el.classList.add('cfg-field-highlight');
+            setTimeout(() => el.classList.remove('cfg-field-highlight'), 2000);
+        }
+    }, 250);
+}
 
 // --- Custom dropdown helper ---
 function initDropdown(el, options, selectedValue, onChange, opts) {
@@ -45,6 +65,43 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
     function paintFace(opt) {
         if (!faceEl) return;
         faceEl.innerHTML = (opt && opt.agent) ? agentAvatarHTML(opt.agent, 20) : '';
+    }
+
+    // Optional small logo before the label: opt.icon is an image URL
+    // (opt.iconRound for an avatar), opt.glyph a Font Awesome icon drawn as a
+    // round avatar (opt.glyphTone adds a colour class). With both, the glyph
+    // stands in when the image fails to load.
+    const hasIcon = opt => !!(opt && (opt.icon || opt.glyph));
+    function glyphEl(opt) {
+        const face = document.createElement('span');
+        face.className = 'cfg-dropdown-glyph' + (opt.glyphTone ? ` ${opt.glyphTone}` : '');
+        const i = document.createElement('i');
+        i.className = `fas ${opt.glyph}`;
+        face.appendChild(i);
+        return face;
+    }
+    function iconEl(opt) {
+        const wrap = document.createElement('span');
+        wrap.className = 'cfg-dropdown-icon-wrap';
+        if (!opt.icon) {
+            wrap.appendChild(glyphEl(opt));
+            return wrap;
+        }
+        const img = document.createElement('img');
+        img.className = 'cfg-dropdown-icon' + (opt.iconRound ? ' is-round' : '')
+            + (opt.iconInvert ? ' provider-logo-invert-dark' : '');
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        if (opt.glyph) img.addEventListener('error', () => img.replaceWith(glyphEl(opt)), { once: true });
+        img.src = opt.icon;
+        wrap.appendChild(img);
+        return wrap;
+    }
+
+    function paintText(opt, fallback) {
+        textEl.textContent = '';
+        if (hasIcon(opt)) textEl.appendChild(iconEl(opt));
+        textEl.appendChild(document.createTextNode(opt ? opt.label : (fallback || '')));
     }
 
     function render() {
@@ -74,22 +131,25 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
                     badgeEl.textContent = opt.badge;
                     item.appendChild(badgeEl);
                 }
-            } else if (opt.hint) {
+            } else if (opt.hint || hasIcon(opt)) {
+                if (hasIcon(opt)) item.appendChild(iconEl(opt));
                 const labelEl = document.createElement('span');
                 labelEl.className = 'cfg-dropdown-label';
                 labelEl.textContent = opt.label;
-                const hintEl = document.createElement('span');
-                hintEl.className = 'cfg-dropdown-hint';
-                hintEl.textContent = opt.hint;
                 item.appendChild(labelEl);
-                item.appendChild(hintEl);
+                if (opt.hint) {
+                    const hintEl = document.createElement('span');
+                    hintEl.className = 'cfg-dropdown-hint';
+                    hintEl.textContent = opt.hint;
+                    item.appendChild(hintEl);
+                }
             } else {
                 item.textContent = opt.label;
             }
             item.addEventListener('click', (e) => {
                 e.stopPropagation();
                 el._ddValue = opt.value;
-                textEl.textContent = opt.label;
+                paintText(opt);
                 // Now that a real option is picked, drop the muted placeholder
                 // style — otherwise the chosen label stays grey (visible on
                 // dropdowns that start in a placeholder state, e.g. the chat
@@ -105,7 +165,7 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
         });
         const sel = options.find(o => o.value === el._ddValue);
         if (sel) {
-            textEl.textContent = sel.label;
+            paintText(sel);
             paintFace(sel);
             textEl.classList.remove('text-slate-400', 'dark:text-slate-500');
         } else if (opts.placeholder && !el._ddValue) {
@@ -116,7 +176,7 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
             paintFace(null);
             textEl.classList.add('text-slate-400', 'dark:text-slate-500');
         } else {
-            textEl.textContent = options[0] ? options[0].label : '--';
+            paintText(options[0], '--');
             paintFace(options[0]);
             textEl.classList.remove('text-slate-400', 'dark:text-slate-500');
             if (options[0]) el._ddValue = options[0].value;
@@ -133,11 +193,14 @@ function initDropdown(el, options, selectedValue, onChange, opts) {
             if (willOpen) {
                 // Flip the menu above the control when it would otherwise be
                 // clipped against the viewport bottom (e.g. the last channel's
-                // config dropdown sitting near the window edge).
+                // config dropdown sitting near the window edge), or against
+                // the scrolling body of the modal it sits in.
                 const rect = el.getBoundingClientRect();
-                const below = window.innerHeight - rect.bottom;
+                const box = el.closest('.agent-modal-body')?.getBoundingClientRect();
+                const below = Math.min(window.innerHeight, box ? box.bottom : Infinity) - rect.bottom;
+                const above = rect.top - Math.max(0, box ? box.top : 0);
                 const menuH = Math.min(menuEl.scrollHeight || 240, 280) + 8;
-                el.classList.toggle('drop-up', below < menuH && rect.top > below);
+                el.classList.toggle('drop-up', below < menuH && above > below);
             }
             el.classList.toggle('open');
         });
@@ -154,25 +217,35 @@ function getDropdownValue(el) { return el._ddValue || ''; }
 // --- Config init ---
 function initConfigView(data) {
     configProviders = data.providers || {};
-    configApiBases = data.api_bases || {};
     configApiKeys = data.api_keys || {};
     configCurrentModel = data.model || '';
     configReasoningByModel = data.reasoning_effort_by_model || {};
     cfgReasoningEffortValue = data.reasoning_effort || 'high';
 
     const providerEl = document.getElementById('cfg-provider');
-    const providerOpts = Object.entries(configProviders).map(([pid, p]) => ({ value: pid, label: localizedLabel(p.label) }));
-
     // if use_linkai is enabled, always select linkai as the provider
     // Otherwise prefer bot_type from config, fall back to model-based detection
     const detected = data.use_linkai ? 'linkai'
-        : (data.bot_type && configProviders[data.bot_type] ? data.bot_type : detectProvider(configCurrentModel));
-    cfgProviderValue = detected || (providerOpts[0] ? providerOpts[0].value : '');
+        : (data.bot_type && configProviders[data.bot_type] ? data.bot_type
+            : (configCurrentModel ? detectProvider(configCurrentModel) : ''));
+    // Only providers with credentials are offered, CowAgent first; the saved one stays even without.
+    // With nothing saved yet, the first of them is preselected.
+    const providerIds = Object.keys(configProviders)
+        .filter(pid => cfgProviderConfigured(pid) || pid === detected)
+        .sort((a, b) => (b === COWAGENT_PROVIDER_ID) - (a === COWAGENT_PROVIDER_ID));
+    const providerOpts = providerIds.map(pid => ({ value: pid, label: localizedLabel(configProviders[pid].label) }));
+    cfgProviderValue = detected || providerIds.find(cfgProviderHasKey) || (providerOpts[0] ? providerOpts[0].value : '');
+
+    // An older or keyless bot type (codex, custom, one the list doesn't know) is never shown as empty.
+    const knownKeyedBot = !data.bot_type || (!!configProviders[data.bot_type] && !['codex', 'custom'].includes(data.bot_type));
+    const empty = knownKeyedBot && !data.use_linkai && !Object.keys(configProviders).some(cfgProviderHasKey);
+    document.getElementById('cfg-model-empty').classList.toggle('hidden', !empty);
+    document.getElementById('cfg-model-fields').classList.toggle('hidden', empty);
 
     initDropdown(providerEl, providerOpts, cfgProviderValue, onProviderChange);
 
     onProviderChange(cfgProviderValue);
-    syncModelSelection(configCurrentModel);
+    if (configCurrentModel) syncModelSelection(configCurrentModel);
 
     document.getElementById('cfg-max-tokens').value = data.agent_max_context_tokens ?? 200000;
     document.getElementById('cfg-max-turns').value = data.agent_max_context_turns || 30;
@@ -217,10 +290,7 @@ function initConfigView(data) {
         );
     }
 
-    // Default permission mode for new conversations. Applied on pick, like the
-    // language selector: the card's save button belongs to the password field,
-    // and a security default that silently waited for a save would be worse than
-    // one that takes effect immediately.
+    // Default permission mode for new conversations, saved with the card's button.
     const permEl = document.getElementById('cfg-permission');
     if (permEl) {
         const offered = data.permission_modes && data.permission_modes.length
@@ -229,7 +299,8 @@ function initConfigView(data) {
         const permOpts = Object.keys(PERMISSION_META)
             .filter(mode => offered.includes(mode))
             .map(mode => ({ value: mode, label: t(PERMISSION_META[mode].key) }));
-        initDropdown(permEl, permOpts, data.agent_permission_mode || 'full-access', saveGlobalPermission);
+        cfgSavedPermission = data.agent_permission_mode || 'full-access';
+        initDropdown(permEl, permOpts, cfgSavedPermission, null);
     }
 
     const pwdInput = document.getElementById('cfg-password');
@@ -283,6 +354,32 @@ function detectProvider(model) {
     return Object.keys(configProviders)[0] || '';
 }
 
+function cfgProviderConfigured(pid) {
+    const p = configProviders[pid];
+    if (!p) return false;
+    return cfgProviderHasKey(pid) || !!configSignedIn[pid];
+}
+
+// A key on record, or a custom provider (which always carries one).
+function cfgProviderHasKey(pid) {
+    const p = configProviders[pid];
+    return p.api_key_field ? !!configApiKeys[p.api_key_field] : pid.startsWith('custom:');
+}
+
+// Over to the providers tab with its dialog open: a provider's own, or the add picker for ''.
+async function openCfgVendor(pid) {
+    switchConfigTab('models');
+    try {
+        const state = await fetch('/api/models').then(r => r.json());
+        if (state.status !== 'success') return;
+        modelsState.providers = state.providers || [];
+        modelsState.capabilities = state.capabilities || {};
+    } catch (e) {
+        return;
+    }
+    openVendorModal(pid);
+}
+
 function onProviderChange(pid) {
     cfgProviderValue = pid || getDropdownValue(document.getElementById('cfg-provider'));
     const p = configProviders[cfgProviderValue];
@@ -307,77 +404,7 @@ function onProviderChange(pid) {
 
     initDropdown(modelEl, modelOpts, initialModelValue, onModelSelectChange);
 
-    // API Key
-    const keyField = p.api_key_field;
-    const keyWrap = document.getElementById('cfg-api-key-wrap');
-    const keyInput = document.getElementById('cfg-api-key');
-
-    // Aggregators get a link to the console that issues their key; other
-    // providers manage keys on their own sites. Providers with base presets
-    // link to the console of the preset matching the API Base (see
-    // syncCfgManageKey).
-    const cfgManageKey = document.getElementById('cfg-manage-key');
-    if (cfgManageKey) {
-        if (!cfgManageKey.dataset.defaultHref) cfgManageKey.dataset.defaultHref = cfgManageKey.href;
-        cfgManageKey.href = cfgManageKey.dataset.defaultHref;
-        cfgManageKey.classList.toggle('hidden', cfgProviderValue !== 'linkai');
-    }
-    if (keyField) {
-        keyWrap.classList.remove('hidden');
-        keyInput.classList.add('cfg-key-masked');
-        const maskedVal = configApiKeys[keyField] || '';
-        keyInput.value = maskedVal;
-        keyInput.dataset.field = keyField;
-        keyInput.dataset.masked = maskedVal ? '1' : '';
-        keyInput.dataset.maskedVal = maskedVal;
-        const toggleIcon = document.querySelector('#cfg-api-key-toggle i');
-        if (toggleIcon) toggleIcon.className = 'fas fa-eye text-xs';
-
-        if (!keyInput._cfgBound) {
-            keyInput.addEventListener('focus', function() {
-                if (this.dataset.masked === '1') {
-                    this.value = '';
-                    this.dataset.masked = '';
-                    this.classList.remove('cfg-key-masked');
-                }
-            });
-            keyInput.addEventListener('blur', function() {
-                if (!this.value.trim() && this.dataset.maskedVal) {
-                    this.value = this.dataset.maskedVal;
-                    this.dataset.masked = '1';
-                    this.classList.add('cfg-key-masked');
-                }
-            });
-            keyInput.addEventListener('input', function() {
-                this.dataset.masked = '';
-            });
-            keyInput._cfgBound = true;
-        }
-    } else {
-        keyWrap.classList.add('hidden');
-        keyInput.value = '';
-        keyInput.dataset.field = '';
-    }
-
-    // API Base
-    const apiBaseInput = document.getElementById('cfg-api-base');
-    if (p.api_base_key) {
-        document.getElementById('cfg-api-base-wrap').classList.remove('hidden');
-        const presets = p.api_base_presets || [];
-        // Unset bases follow the UI language: the China site for zh, otherwise the global one.
-        const presetBase = presets.length ? presets[currentLang === 'zh' ? 0 : presets.length - 1].value : '';
-        apiBaseInput.value = configApiBases[p.api_base_key] || presetBase || p.api_base_default || '';
-        // Hint the version-path tail (e.g. /v1) so users are reminded to
-        // include it themselves. We don't auto-rewrite anything server-side.
-        apiBaseInput.placeholder = p.api_base_placeholder || 'https://...';
-        apiBaseInput.oninput = presets.length ? () => syncCfgManageKey(presets) : null;
-        if (presets.length) syncCfgManageKey(presets);
-    } else {
-        apiBaseInput.oninput = null;
-        document.getElementById('cfg-api-base-wrap').classList.add('hidden');
-        apiBaseInput.value = '';
-        apiBaseInput.placeholder = 'https://...';
-    }
+    document.getElementById('cfg-provider-hint').classList.toggle('hidden', cfgProviderConfigured(cfgProviderValue));
 
     onModelSelectChange(initialModelValue, { restoredCustom: rememberedCustom });
     syncReasoningEffortOptions();
@@ -476,26 +503,6 @@ function getSelectedModel() {
     return cfgModelValue;
 }
 
-function syncCfgManageKey(presets) {
-    const link = document.getElementById('cfg-manage-key');
-    if (!link) return;
-    const active = matchBasePreset(presets, document.getElementById('cfg-api-base').value);
-    link.classList.toggle('hidden', !(active && active.keys_url));
-    if (active && active.keys_url) link.href = active.keys_url;
-}
-
-function toggleApiKeyVisibility() {
-    const input = document.getElementById('cfg-api-key');
-    const icon = document.querySelector('#cfg-api-key-toggle i');
-    if (input.classList.contains('cfg-key-masked')) {
-        input.classList.remove('cfg-key-masked');
-        icon.className = 'fas fa-eye-slash text-xs';
-    } else {
-        input.classList.add('cfg-key-masked');
-        icon.className = 'fas fa-eye text-xs';
-    }
-}
-
 function showStatus(elId, msgKey, isError) {
     const el = document.getElementById(elId);
     el.textContent = t(msgKey);
@@ -517,23 +524,11 @@ function saveModelConfig() {
     if (effortWrap && !effortWrap.classList.contains('hidden')) {
         updates.reasoning_effort_by_model = { [`${cfgProviderValue}:${model.trim().toLowerCase()}`]: cfgReasoningEffortValue };
     }
-    const p = configProviders[cfgProviderValue];
     updates.use_linkai = (cfgProviderValue === 'linkai');
     if (cfgProviderValue === 'linkai') {
         updates.bot_type = '';
     } else {
         updates.bot_type = cfgProviderValue;
-    }
-    if (p && p.api_base_key) {
-        const base = document.getElementById('cfg-api-base').value.trim();
-        if (base) updates[p.api_base_key] = base;
-    }
-    if (p && p.api_key_field) {
-        const keyInput = document.getElementById('cfg-api-key');
-        const rawVal = keyInput.value.trim();
-        if (rawVal && keyInput.dataset.masked !== '1') {
-            updates[p.api_key_field] = rawVal;
-        }
     }
 
     const btn = document.getElementById('cfg-model-save');
@@ -548,28 +543,6 @@ function saveModelConfig() {
         if (data.status === 'success') {
             configCurrentModel = model;
             if (updates.reasoning_effort_by_model) Object.assign(configReasoningByModel, updates.reasoning_effort_by_model);
-            if (data.applied) {
-                const keyInput = document.getElementById('cfg-api-key');
-                Object.entries(data.applied).forEach(([k, v]) => {
-                    if (k === 'model') return;
-                    if (k.includes('api_key')) {
-                        const masked = v.length > 8
-                            ? v.substring(0, 4) + '*'.repeat(v.length - 8) + v.substring(v.length - 4)
-                            : v;
-                        configApiKeys[k] = masked;
-                        if (keyInput.dataset.field === k) {
-                            keyInput.value = masked;
-                            keyInput.dataset.masked = '1';
-                            keyInput.dataset.maskedVal = masked;
-                            keyInput.classList.add('cfg-key-masked');
-                            const toggleIcon = document.querySelector('#cfg-api-key-toggle i');
-                            if (toggleIcon) toggleIcon.className = 'fas fa-eye text-xs';
-                        }
-                    } else {
-                        configApiBases[k] = v;
-                    }
-                });
-            }
             showStatus('cfg-model-status', 'config_saved', false);
         } else {
             showStatus('cfg-model-status', 'config_save_error', true);
@@ -599,9 +572,6 @@ function saveAgentConfig() {
     .then(r => r.json())
     .then(data => {
         if (data.status === 'success') {
-            // Reflect the merged map so a later model switch shows/uses the
-            // just-saved value instead of a stale in-memory one.
-            configReasoningByModel = mergedEffortByModel;
             showStatus('cfg-agent-status', 'config_saved', false);
         } else {
             showStatus('cfg-agent-status', 'config_save_error', true);
@@ -609,26 +579,6 @@ function saveAgentConfig() {
     })
     .catch(() => showStatus('cfg-agent-status', 'config_save_error', true))
     .finally(() => { btn.disabled = false; });
-}
-
-// Persist the instance-wide default permission mode. Sessions that never pinned
-// their own follow it, so the composer chip is refreshed afterwards.
-function saveGlobalPermission(mode) {
-    fetch('/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { agent_permission_mode: mode } })
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.status === 'success') {
-            showStatus('cfg-password-status', 'config_saved', false);
-            refreshSessionSettings();
-        } else {
-            showStatus('cfg-password-status', 'config_save_error', true);
-        }
-    })
-    .catch(() => showStatus('cfg-password-status', 'config_save_error', true));
 }
 
 const PASSWORD_MIN_LENGTH = 6;
@@ -666,73 +616,94 @@ function updatePasswordStrength(pwd) {
     el.textContent = t(`config_password_${level}`);
 }
 
-function savePasswordConfig() {
+// Saves the default permission and the access password, whichever changed.
+function saveSecurityConfig() {
+    const updates = {};
+    const permEl = document.getElementById('cfg-permission');
+    const mode = permEl ? getDropdownValue(permEl) : '';
+    if (mode && mode !== cfgSavedPermission) updates.agent_permission_mode = mode;
+
     const input = document.getElementById('cfg-password');
-    if (input.dataset.masked === '1') {
-        showStatus('cfg-password-status', 'config_saved', false);
-        return;
-    }
+    const pwdShown = !document.getElementById('cfg-password-row').classList.contains('hidden');
     const newPwd = input.value.trim();
-    if (newPwd && passwordStrength(newPwd) === 'short') {
-        showStatus('cfg-password-status', 'config_password_short', true);
+    // Edited: a new password typed, or the one set before cleared.
+    const pwdChanged = pwdShown && input.dataset.masked !== '1' && !!(newPwd || input.dataset.maskedVal);
+    if (pwdChanged) {
+        if (newPwd && passwordStrength(newPwd) === 'short') {
+            showStatus('cfg-security-status', 'config_password_short', true);
+            return;
+        }
+        updates.web_password = newPwd;
+    }
+    if (!Object.keys(updates).length) {
+        showStatus('cfg-security-status', 'config_saved', false);
         return;
     }
-    const btn = document.getElementById('cfg-password-save');
+    const btn = document.getElementById('cfg-security-save');
     btn.disabled = true;
     fetch('/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { web_password: newPwd } })
+        body: JSON.stringify({ updates })
     })
     .then(r => r.json())
     .then(data => {
-        console.log('[Password Config] Response:', data); // Debug
-        if (data.status === 'success') {
-            updatePasswordStrength('');
-            if (newPwd) {
-                showStatus('cfg-password-status', 'config_password_changed', false);
-                // Mark as masked so user needs to re-enter to change again
-                input.dataset.masked = '1';
-                input.dataset.maskedVal = newPwd;
-                input.value = '••••••••';
-                input.classList.add('cfg-key-masked');
-                
-                // Show logout button since password is now enabled
-                const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.remove('hidden');
-            } else {
-                input.dataset.masked = '';
-                input.dataset.maskedVal = '';
-                input.classList.remove('cfg-key-masked');
-                
-                // Show security warning if password was cleared with public host
-                if (data.warning === 'password_cleared_with_public_host') {
-                    showStatus('cfg-password-status', 'config_password_security_warning', true);
-                } else {
-                    showStatus('cfg-password-status', 'config_password_cleared', false);
-                }
-                
-                const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.add('hidden');
-            }
+        if (data.status !== 'success') {
+            showStatus('cfg-security-status', 'config_save_error', true);
+            return;
+        }
+        if (updates.agent_permission_mode) {
+            cfgSavedPermission = mode;
+            // Sessions that never pinned their own follow the default.
+            refreshSessionSettings();
+        }
+        if (!pwdChanged) {
+            showStatus('cfg-security-status', 'config_saved', false);
+            return;
+        }
+        updatePasswordStrength('');
+        const logoutBtn = document.getElementById('logout-btn-header');
+        if (newPwd) {
+            showStatus('cfg-security-status', 'config_password_changed', false);
+            // Mark as masked so user needs to re-enter to change again
+            input.dataset.masked = '1';
+            input.dataset.maskedVal = newPwd;
+            input.value = '••••••••';
+            input.classList.add('cfg-key-masked');
+            if (logoutBtn) logoutBtn.classList.remove('hidden');
         } else {
-            showStatus('cfg-password-status', 'config_save_error', true);
+            input.dataset.masked = '';
+            input.dataset.maskedVal = '';
+            input.classList.remove('cfg-key-masked');
+            // Show security warning if password was cleared with public host
+            if (data.warning === 'password_cleared_with_public_host') {
+                showStatus('cfg-security-status', 'config_password_security_warning', true);
+            } else {
+                showStatus('cfg-security-status', 'config_password_cleared', false);
+            }
+            if (logoutBtn) logoutBtn.classList.add('hidden');
         }
     })
-    .catch(() => showStatus('cfg-password-status', 'config_save_error', true))
+    .catch(() => showStatus('cfg-security-status', 'config_save_error', true))
     .finally(() => { btn.disabled = false; });
 }
 
 function loadConfigView() {
-    fetch('/config').then(r => r.json()).then(data => {
+    const models = fetch('/api/models').then(r => r.json()).catch(() => null);
+    fetch('/config').then(r => r.json()).then(async data => {
         if (data.status !== 'success') return;
+        const state = await models;
+        configSignedIn = {};
+        ((state && state.providers) || []).forEach(p => {
+            const meta = (data.providers || {})[p.id];
+            if (meta && !meta.api_key_field && !p.is_custom) configSignedIn[p.id] = !!p.configured;
+        });
         appConfig = data;
         initConfigView(data);
     }).catch(() => {});
-    loadExternalApi();
 }
 
-// ---- Chat API card: the OpenAI-compatible /v1 endpoint ----------------------
+// ---- Chat API: the OpenAI-compatible /v1 endpoint, an entry in Integrations --
 
 let externalApiState = { enabled: false, api_key: '' };
 let externalApiLang = 'curl';
@@ -778,11 +749,10 @@ function externalApiExample(lang, reveal) {
 
 function renderExternalApi() {
     const s = externalApiState;
+    renderIntegrations();
     const docs = document.getElementById('cfg-api-docs');
-    if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/extensions/chat-api';
-    document.getElementById('cfg-api-enabled').checked = !!s.enabled;
-    document.getElementById('cfg-api-detail').classList.toggle('hidden', !s.enabled);
-    if (!s.enabled) return;
+    if (docs) docs.href = (currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai') + '/channels/chat-api';
+    if (!s.enabled || !document.getElementById('cfg-api-token')) return;
     document.getElementById('cfg-api-base-url').value = `${integrationBaseUrl()}/v1`;
     document.getElementById('cfg-api-token').value = s.api_key || '';
     document.querySelectorAll('.cfg-api-lang').forEach(btn => {
@@ -792,7 +762,7 @@ function renderExternalApi() {
 }
 
 function loadExternalApi() {
-    fetch('/api/external_api').then(r => r.json()).then(data => {
+    return fetch('/api/external_api').then(r => r.json()).then(data => {
         if (data.status !== 'success') return;
         externalApiState = data;
         renderExternalApi();
@@ -813,16 +783,38 @@ function _postExternalApi(action) {
     .finally(renderExternalApi);
 }
 
-function onExternalApiToggle(input) {
-    // The switch keeps its state until the user confirms either way.
-    const enable = input.checked;
-    input.checked = !enable;
+function openExternalApi() {
+    const overlay = document.getElementById('intg-api-overlay');
+    if (!overlay._bound) {
+        overlay._bound = true;
+        overlay.addEventListener('click', e => { if (e.target === overlay) closeExternalApi(); });
+    }
+    renderExternalApi();
+    overlay.classList.remove('hidden');
+}
+
+function closeExternalApi() {
+    document.getElementById('intg-api-overlay').classList.add('hidden');
+}
+
+/** Turn it on from the add dialog, then show the key and examples. */
+function pickAddChatApi() {
+    closeAddIntegration();
     showConfirmDialog({
-        title: t(enable ? 'config_api_enable' : 'config_api_disable'),
-        message: t(enable ? 'config_api_enable_confirm' : 'config_api_disable_confirm'),
-        okText: t(enable ? 'config_api_enable_ok' : 'config_api_disable_ok'),
-        tone: enable ? 'primary' : 'danger',
-        onConfirm: () => _postExternalApi(enable ? 'enable' : 'disable'),
+        title: t('config_api_enable'),
+        message: t('config_api_enable_confirm'),
+        okText: t('config_api_enable_ok'),
+        onConfirm: () => _postExternalApi('enable').then(() => { if (externalApiState.enabled) openExternalApi(); }),
+    });
+}
+
+function disableExternalApi() {
+    showConfirmDialog({
+        title: t('config_api_disable'),
+        message: t('config_api_disable_confirm'),
+        okText: t('config_api_disable_ok'),
+        tone: 'danger',
+        onConfirm: () => _postExternalApi('disable').then(closeExternalApi),
     });
 }
 
@@ -860,12 +852,11 @@ function copyExternalApiField(id, btn) {
 }
 
 function switchConfigTab(tab) {
-    ['basic', 'models', 'integrations', 'devices'].forEach(name => {
+    ['basic', 'models', 'devices'].forEach(name => {
         document.getElementById(`config-tab-${name}`)?.classList.toggle('active', name === tab);
         document.getElementById(`config-panel-${name}`)?.classList.toggle('hidden', name !== tab);
     });
     if (tab === 'models') loadModelsView();
-    if (tab === 'integrations') loadIntegrationsView();
     if (tab === 'devices') loadDevicesView();
     else stopDevicesView();
     // Re-pull /config when returning to Basic: a provider added on the Models

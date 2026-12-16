@@ -86,11 +86,12 @@ def _path_sent_by_step(step: dict) -> str:
     return "" if path.lower().startswith(("http://", "https://")) else path
 
 
-def _artifacts_from_steps(steps, session_id: str = None, agent_id: str = None) -> list:
+def _artifacts_from_steps(steps, session_id: str = None, agent_id: str = None, extras=None) -> list:
     """
     Rebuild the artifact cards of a persisted assistant message.
 
-    History replay has no SSE events, so the tool calls are the only record.
+    History replay has no SSE events, so the tool calls are the only record,
+    along with the files an external engine's turn listed in ``extras``.
     Doing this server-side keeps one implementation of the workspace-internal
     filter — and lets absolute paths inside the workspace be recognised, which
     a client mirroring the rules can't do.
@@ -98,25 +99,40 @@ def _artifacts_from_steps(steps, session_id: str = None, agent_id: str = None) -
     ``session_id`` anchors detection to the session's working dir (the project
     dir when one is open), matching the live SSE path; otherwise state_root.
     """
-    from agent.protocol.artifact import build_sent_artifact, get_workspace_root, safe_build_artifact
+    from agent.protocol.artifact import (
+        build_sent_artifact,
+        command_files_from_result,
+        get_workspace_root,
+        reported_files,
+        safe_build_artifact,
+    )
 
-    out = []
-    seen = set()
-    root = None
+    candidates = []
     for step in steps or []:
         if not isinstance(step, dict) or step.get("type") != "tool" or step.get("is_error"):
             continue
         sent = _path_sent_by_step(step)
-        for path in [sent] if sent else _paths_written_by_step(step):
-            if root is None:
-                root = _get_workspace_root(session_id, agent_id) if session_id else get_workspace_root()
-            info = build_sent_artifact(path, root) if sent else safe_build_artifact(path, root)
-            if not info or info["path"] in seen:
-                continue
-            seen.add(info["path"])
-            payload = _build_artifact_payload(info)
-            if payload:
-                out.append(payload)
+        if sent:
+            candidates.append((sent, build_sent_artifact))
+        elif step.get("name") == "agent_delegate":
+            candidates += [(p, build_sent_artifact) for p in command_files_from_result(step.get("result"))]
+        else:
+            candidates += [(p, safe_build_artifact) for p in _paths_written_by_step(step)]
+    candidates += [(p, build_sent_artifact) for p in reported_files(extras)]
+
+    out = []
+    seen = set()
+    root = None
+    for path, build in candidates:
+        if root is None:
+            root = _get_workspace_root(session_id, agent_id) if session_id else get_workspace_root()
+        info = build(path, root)
+        if not info or info["path"] in seen:
+            continue
+        seen.add(info["path"])
+        payload = _build_artifact_payload(info)
+        if payload:
+            out.append(payload)
     return out
 
 
@@ -740,6 +756,7 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
     an unknown, unavailable row, and the agent behind it must not be offered
     again as somebody left to invite.
     """
+    from agent.multiagent import peer as peer_of
     from agent.registry import get_agent_registry
 
     registry = get_agent_registry()
@@ -751,7 +768,13 @@ def _session_team_state(prefs: dict, agent_id: Optional[str]) -> dict:
         try:
             profile = registry.get_addressed(member_id, require_enabled=False)
         except Exception:
-            members.append({"id": member_id, "name": member_id, "available": False})
+            found = peer_of(member_id)
+            if found is not None and found.id not in seen:
+                seen.add(found.id)
+                members.append({"id": found.id, "name": found.name, "avatar": "",
+                                "available": True})
+            elif found is None:
+                members.append({"id": member_id, "name": member_id, "available": False})
             continue
         # Keyed on the resolved id: an alias and the id it resolves to are one
         # teammate, so the panel lists the row once like the roster does.
@@ -1062,22 +1085,27 @@ class SessionCompactContextHandler:
 
 
 def _link_board_tasks(messages, store) -> None:
-    """Give a scheduled run's reply the background task it ran as
-    (``task_id``), while background tasks are on and that task still exists,
-    so the chat can open it."""
+    """Give a scheduled run's reply the schedule that sent it
+    (``schedule_task_id``), and the background task it ran as (``task_id``)
+    while that task still exists, so the chat can open them."""
     run_ids = {m.get("run_id") for m in messages if m.get("role") == "assistant" and m.get("run_id")}
     if not run_ids:
         return
     try:
-        from agent.task.settings import is_enabled
-
-        if not is_enabled():
-            return
         links = {}
+        schedules = {}
         for run_id, run in store.get_runs(run_ids).items():
+            if run.get("task_source") != "scheduler":
+                continue
+            if run.get("task_id"):
+                schedules[run_id] = str(run["task_id"])
             task_id = (run.get("extras") or {}).get("background_task_id")
-            if run.get("task_source") == "scheduler" and task_id:
+            if task_id:
                 links[run_id] = int(task_id)
+        for msg in messages:
+            schedule_id = schedules.get(msg.get("run_id"))
+            if schedule_id and msg.get("role") == "assistant":
+                msg["schedule_task_id"] = schedule_id
         if not links:
             return
         from agent.task.store import get_task_store
@@ -1100,7 +1128,7 @@ def _add_task_displays(messages) -> None:
 
     Same story as `_add_subagent_displays`; the link is what the chat turns
     into the task card at the end of the reply. Only for tasks that still
-    exist while background tasks are on, so the card never opens nothing.
+    exist, so the card never opens nothing.
     """
     created = []
     for msg in messages:
@@ -1117,10 +1145,6 @@ def _add_task_displays(messages) -> None:
     if not created:
         return
     try:
-        from agent.task.settings import is_enabled
-
-        if not is_enabled():
-            return
         from agent.task.store import get_task_store
         from agent.tools.task.task import created_display
 
@@ -1133,6 +1157,47 @@ def _add_task_displays(messages) -> None:
                 step["display"] = created_display(found[task_id])
     except Exception as e:
         logger.debug(f"[WebChannel] history task displays skipped: {e}")
+
+
+_CREATED_SCHEDULE_ID = re.compile(r"任务ID: ([0-9A-Za-z]+)")
+
+
+def _add_schedule_displays(messages) -> None:
+    """Give persisted `scheduler` create and update steps the link they had
+    live, which the chat turns into the task's card. A task deleted since keeps
+    its card, which then says so."""
+    from agent.tools.scheduler.scheduler_tool import schedule_display
+
+    store = None
+    for msg in messages:
+        for step in msg.get("steps") or []:
+            if (not isinstance(step, dict) or step.get("name") != "scheduler"
+                    or step.get("is_error") or step.get("display")):
+                continue
+            args = step.get("arguments")
+            result = str(step.get("result") or "")
+            if not isinstance(args, dict) or not result.startswith("✅"):
+                continue
+            action = args.get("action")
+            if action == "create":
+                m = _CREATED_SCHEDULE_ID.search(result)
+                task_id = m.group(1) if m else ""
+            elif action == "update":
+                task_id = str(args.get("task_id") or "")
+            else:
+                continue
+            if not task_id:
+                continue
+            name = args.get("name") or ""
+            if not name:
+                try:
+                    if store is None:
+                        from agent.tools.scheduler.integration import get_task_store
+                        store = get_task_store()
+                    name = ((store.get_task(task_id) if store else None) or {}).get("name") or ""
+                except Exception:
+                    name = ""
+            step["display"] = schedule_display(task_id, name, updated=action == "update")
 
 
 class HistoryHandler:
@@ -1151,7 +1216,8 @@ class HistoryHandler:
                 _get_workspace_root(agent_id=agent_id)
             )
             until_seq = params.until_seq.strip()
-            page = int(params.page)
+            from agent.memory.conversation_store import page_window
+            page, page_size = page_window(params.page, params.page_size, 20)
             # A reply still streaming is shown as of its last stored point and
             # followed live from there, so nothing appears twice or goes missing.
             live = None
@@ -1163,7 +1229,7 @@ class HistoryHandler:
             result = store.load_history_page(
                 session_id=session_id,
                 page=page,
-                page_size=int(params.page_size),
+                page_size=page_size,
                 until_seq=int(until_seq) if until_seq.lstrip('-').isdigit() else None,
                 max_seq=live["stored_seq"] if live else None,
             )
@@ -1197,11 +1263,12 @@ class HistoryHandler:
                         logger.debug(f"[WebChannel] history media rewrite skipped: {e}")
                 _add_subagent_displays(msg.get("steps"))
                 _add_delegate_displays(msg.get("steps"))
-                artifacts = _artifacts_from_steps(msg.get("steps"), session_id, agent_id)
+                artifacts = _artifacts_from_steps(msg.get("steps"), session_id, agent_id, msg.get("extras"))
                 if artifacts:
                     msg["artifacts"] = artifacts
             _link_board_tasks(result.get("messages") or [], store)
             _add_task_displays(result.get("messages") or [])
+            _add_schedule_displays(result.get("messages") or [])
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] History API error: {e}")

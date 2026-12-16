@@ -18,8 +18,10 @@ from agent.multiagent.transport import (
     InvokeResult,
     PeerAgent,
     PeerTransport,
+    add_transport,
     get_transport,
     peer,
+    remove_transport,
     resolve_teammate,
     set_transport,
 )
@@ -32,8 +34,10 @@ __all__ = [
     "InvokeResult",
     "PeerAgent",
     "PeerTransport",
+    "add_transport",
     "get_transport",
     "peer",
+    "remove_transport",
     "resolve_teammate",
     "set_transport",
 ]

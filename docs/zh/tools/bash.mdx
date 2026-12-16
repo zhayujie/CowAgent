@@ -21,8 +21,11 @@ PowerShell 7 使用无配置文件的非交互模式和 UTF-8 输出，环境变
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `command` | string | 是 | 要执行的命令 |
-| `timeout` | integer | 否 | 超时时间（秒） |
+| `command` | string | 是（传 `bash_id` 时不需要） | 要执行的命令 |
+| `timeout` | integer | 否 | 超时时间（秒），默认 `120`，最大 `600` |
+| `run_in_background` | boolean | 否 | 启动命令后立即返回 `bash_id`，不等待结束；用于服务、监听等需要长期运行的进程 |
+| `bash_id` | string | 否 | 读取后台命令自上次读取以来的新输出；代替 `command` 传入 |
+| `kill` | boolean | 否 | 与 `bash_id` 一起使用，停止该后台命令 |
 
 ## 使用场景
 

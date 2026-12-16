@@ -3,16 +3,12 @@ import {
   faBars,
   faChevronRight,
   faCircleHalfStroke,
-  faCode,
   faCommentDots,
   faGaugeHigh,
-  faGlobe,
-  faKey,
   faLanguage,
   faMicrochip,
   faMobileScreen,
   faServer,
-  faShareNodes,
   faShieldHalved,
   faTerminal,
   faUserShield,
@@ -26,24 +22,17 @@ import {Icon} from '../components/Icon';
 import {hostOf, useLinkColor} from '../components/ServerPicker';
 import {tr, trf, useLangStore, type Lang, type MessageKey} from '../i18n';
 import {useLocalDeviceName} from '../kernel/localKernel';
-import {CardLabel, ChoiceSheet, FieldSheet, SettingCard, SettingRow} from '../components/settings';
+import {CardLabel, ChoiceSheet, SettingCard, SettingRow} from '../components/settings';
 import {showToast, ToastHost} from '../components/Toast';
 import {PageHeader} from '../components/ui';
 import {openWebPage} from '../navigation/openWeb';
 import type {RootStackParamList} from '../navigation/types';
 import type {PermissionMode} from '../protocol/resources';
 import {useConfigStore} from '../store/configStore';
-import {
-  activeServer,
-  changingPassword,
-  describeConnectError,
-  useLocalServer,
-  useServerStore,
-} from '../store/serverStore';
+import {activeServer, describeConnectError, useLocalServer} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, usePrefsStore, useTheme, type ThemeMode} from '../theme/theme';
 import {useAgentVersion} from '../update/useAgentVersion';
-import {PASSWORD_MIN_LENGTH, PASSWORD_STRENGTH_TEXT, passwordStrength} from '../utils/passwordStrength';
 
 type Props = StackScreenProps<RootStackParamList, 'Settings'>;
 
@@ -71,15 +60,13 @@ export function SettingsScreen({navigation}: Props) {
   const setMode = usePrefsStore(s => s.setMode);
   const lang = useLangStore(s => s.lang);
   const setLang = useLangStore(s => s.setLang);
-  const relogin = useServerStore(s => s.relogin);
   const version = useAgentVersion();
   const config = useConfigStore(s => s.config);
-  const externalApi = useConfigStore(s => s.externalApi);
   const loadConfig = useConfigStore(s => s.load);
   const updateConfig = useConfigStore(s => s.update);
   const server = activeServer();
   const local = useLocalServer();
-  const [sheet, setSheet] = useState<'permission' | 'password' | 'theme' | 'lang' | null>(null);
+  const [sheet, setSheet] = useState<'permission' | 'theme' | 'lang' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const localName = useLocalDeviceName();
   const linkColor = useLinkColor();
@@ -106,19 +93,6 @@ export function SettingsScreen({navigation}: Props) {
     } catch (e) {
       showToast(trf('common_save_failed_detail', {error: describeConnectError(e)}));
     }
-  };
-
-  const changePassword = async (value: string) => {
-    if (passwordStrength(value) === 'short') {
-      throw new Error(trf('settings_pwd_min', {min: PASSWORD_MIN_LENGTH}));
-    }
-    await changingPassword(
-      (async () => {
-        const res = await updateConfig({web_password: value});
-        await relogin(value, res.auth_token);
-      })(),
-    );
-    showToast(tr('settings_pwd_updated'));
   };
 
   const changeLanguage = (next: Lang) => {
@@ -192,34 +166,6 @@ export function SettingsScreen({navigation}: Props) {
           />
         </SettingCard>
 
-        {/* The built-in agent listens on loopback only and keeps its own password, so none of this applies. */}
-        {!local && (
-          <>
-            <CardLabel>{tr('settings_group_access')}</CardLabel>
-            <SettingCard>
-              <SettingRow icon={faGlobe} title={tr('settings_access_url')} onPress={() => navigation.navigate('Access')} />
-              <SettingRow
-                icon={faShareNodes}
-                title={tr('settings_guest_pages')}
-                onPress={() => navigation.navigate('GuestShares')}
-              />
-              <SettingRow
-                icon={faCode}
-                title={tr('settings_external_api')}
-                value={externalApi ? (externalApi.enabled ? tr('common_enabled') : tr('common_disabled')) : '…'}
-                onPress={() => navigation.navigate('ExternalApi')}
-              />
-              <SettingRow
-                icon={faKey}
-                title={tr('settings_access_password')}
-                value={config ? (config.web_password_masked ? tr('common_configured') : tr('common_not_set')) : '…'}
-                onPress={config ? () => setSheet('password') : undefined}
-                last
-              />
-            </SettingCard>
-          </>
-        )}
-
         <CardLabel>{tr('settings_group_display')}</CardLabel>
         <SettingCard>
           <SettingRow
@@ -268,20 +214,6 @@ export function SettingsScreen({navigation}: Props) {
         selected={permission}
         note={tr('settings_permission_sheet_note')}
         onSelect={pickPermission}
-        onClose={() => setSheet(null)}
-      />
-      <FieldSheet
-        visible={sheet === 'password'}
-        title={tr('settings_change_password')}
-        placeholder={tr('settings_new_password_ph')}
-        secure
-        allowEmpty={false}
-        hint={trf('settings_password_hint', {min: PASSWORD_MIN_LENGTH})}
-        describe={v => {
-          const s = passwordStrength(v);
-          return {text: PASSWORD_STRENGTH_TEXT[s], tone: s === 'strong' ? 'ok' : s === 'medium' ? 'warn' : 'danger'};
-        }}
-        onSubmit={changePassword}
         onClose={() => setSheet(null)}
       />
       <ChoiceSheet

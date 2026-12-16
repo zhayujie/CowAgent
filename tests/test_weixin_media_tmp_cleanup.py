@@ -47,7 +47,7 @@ def channel(tmp_path, monkeypatch):
     ch = Channel.__new__(Channel)
     ch._sent_text = []
     ch._send_text = lambda text, receiver, token: ch._sent_text.append(text)
-    ch._check_send_response = lambda resp, receiver: None
+    ch._check_send_response = lambda resp, receiver: True
     ch.api = type("Api", (), {})()
     ch.api.send_image_item = ch.api.send_file_item = ch.api.send_video_item = _ok
     return ch

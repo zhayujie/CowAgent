@@ -93,6 +93,18 @@ class LoopGuardBlockedNotFailureTest(unittest.TestCase):
         self.assertTrue(all(s == "error" for s in statuses[5:]), statuses)
         self.assertEqual(executor.echo.executions, 5)
 
+    def test_same_call_with_new_results_is_not_a_loop(self):
+        # Reading a screen or scrolling a list: the same args, a new answer each time.
+        executor = _Executor()
+        executor.echo.execute_tool = lambda args: ToolResult.success(f"screen {executor.echo.executions}")
+
+        def run(i):
+            executor.echo.executions += 1
+            return executor._execute_tool({"id": f"c{i}", "name": "echo", "arguments": {"x": 1}})["status"]
+
+        self.assertEqual([run(i) for i in range(8)], ["success"] * 8)
+        self.assertEqual(executor._identical_calls("echo", executor._hash_args({"x": 1})), 1)
+
     def test_real_failures_still_escalate(self):
         # Failure-based blocks keep recording, so the critical abort stays
         # reachable for genuinely failing tools.

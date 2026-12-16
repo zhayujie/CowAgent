@@ -25,6 +25,9 @@ class _Clock:
     def time(self):
         return 1000.0
 
+    def monotonic(self):
+        return 1000.0
+
 
 class _FakeSSE:
     def __init__(self, payloads):

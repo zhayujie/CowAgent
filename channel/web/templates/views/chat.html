@@ -86,8 +86,14 @@
                     <!-- Chat Input -->
                     <div id="chat-composer" class="flex-shrink-0 border-t border-slate-200 dark:border-white/10 bg-panel px-4 py-3">
                         <div class="max-w-3xl mx-auto">
+                            <!-- Waiting list: floats above the composer; messages sent while a reply runs, posted one by one after it -->
+                            <div class="message-queue-anchor">
+                                <div id="message-queue" class="message-queue hidden" aria-live="polite"></div>
+                            </div>
                             <!-- Composer card: text on top, session controls along the bottom -->
                             <div id="composer-card" class="composer-card">
+                                <!-- Quoted excerpt preview: shown above attachments when replying to selected text -->
+                                <div id="quote-preview" class="quote-preview hidden" aria-live="polite"></div>
                                 <!-- Attachment preview: scrolls horizontally above the text -->
                                 <div id="attachment-preview" class="attachment-preview hidden"></div>
 
@@ -159,13 +165,6 @@
                                         <button id="mic-btn" type="button" class="composer-icon-btn text-slate-400"
                                                 data-tooltip="点击录音 / 再按一次结束">
                                             <i class="fas fa-microphone text-sm"></i>
-                                        </button>
-                                        <button id="steer-btn" type="button"
-                                                class="hidden composer-send-btn composer-steer-btn"
-                                                data-i18n-aria-label="steer_active"
-                                                aria-label="引导当前任务"
-                                                data-tooltip="引导当前任务">
-                                            <i class="fas fa-arrow-turn-up text-sm"></i>
                                         </button>
                                         <button id="send-btn" class="composer-send-btn" disabled>
                                             <i class="fas fa-paper-plane text-sm"></i>

@@ -5,7 +5,9 @@ accepted, and browser.evaluate rejected a script with a top-level return that
 the model then resent wrapped in an IIFE.
 """
 
-from types import SimpleNamespace
+import os
+
+import pytest
 
 from agent.tools.browser.browser_service import BrowserService
 from agent.tools.vision.vision import Vision
@@ -21,6 +23,7 @@ def test_vision_resolves_relative_paths_against_the_workspace(tmp_path):
     assert tool._resolve_path("tmp/shot.png") == str(image)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the vision path cleanup keeps POSIX absolute paths")
 def test_vision_leaves_absolute_paths_alone(tmp_path):
     assert Vision({"cwd": str(tmp_path)})._resolve_path("/a/b.png") == "/a/b.png"
 

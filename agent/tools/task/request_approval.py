@@ -8,6 +8,9 @@ from common.log import logger
 
 TITLE_LIMIT = 80
 DETAILS_LIMIT = 4000
+MAX_OPTIONS = 4
+OPTION_LIMIT = 30
+NOTE_HINT_LIMIT = 80
 
 
 class RequestApprovalTool(BaseTool):
@@ -37,17 +40,29 @@ class RequestApprovalTool(BaseTool):
                     "the options, and your recommendation. Self-contained and brief."
                 ),
             },
+            "options": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Optional. When there is more than one way to go on, 2-4 of them as short "
+                    "button labels (under 15 characters), recommended first, e.g. "
+                    "[\"Merge now\", \"Fix it, then merge\", \"Ask the author\"]. They replace the "
+                    "plain Approve button; the user can still reject with a note. Omit for a yes/no."
+                ),
+            },
+            "note_hint": {
+                "type": "string",
+                "description": (
+                    "Optional placeholder for the note box, saying what input would help, e.g. "
+                    "\"Anything to change in the comment?\""
+                ),
+            },
         },
         "required": ["title", "details"],
     }
 
     def __init__(self, config: dict = None):
         self.config = config or {}
-
-    def is_available(self) -> bool:
-        from agent.task.settings import is_enabled
-
-        return is_enabled()
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         from agent.task import store as st
@@ -66,6 +81,10 @@ class RequestApprovalTool(BaseTool):
         details = str(args.get("details") or "").strip()[:DETAILS_LIMIT]
         if not title or not details:
             return ToolResult.fail("Error: title and details are required")
+        options = _options(args.get("options"))
+        if len(options) == 1:
+            return ToolResult.fail("Error: give 2-4 options, or none for a plain approve/reject")
+        note_hint = " ".join(str(args.get("note_hint") or "").split())[:NOTE_HINT_LIMIT]
 
         earlier = store.recent_decision(session_id, title)
         if earlier is not None:
@@ -77,6 +96,8 @@ class RequestApprovalTool(BaseTool):
             agent_id=str(getattr(agent, "_current_agent_id", "") or "") or task.get("agent_id", ""),
             session_id=session_id,
             origin=task.get("origin") or {},
+            options=options,
+            note_hint=note_hint,
         )
         if approval.pop("is_new", False):
             from agent.task.notify import notify_approval_pending
@@ -95,3 +116,15 @@ class RequestApprovalTool(BaseTool):
             ),
             display=i18n.t(f"等待确认 #{approval['id']}：{title}", f"Waiting for approval #{approval['id']}: {title}"),
         )
+
+
+def _options(raw) -> list:
+    """The distinct, non-empty labels, at most ``MAX_OPTIONS``."""
+    if not isinstance(raw, list):
+        return []
+    seen = []
+    for item in raw:
+        label = " ".join(str(item or "").split())[:OPTION_LIMIT]
+        if label and label not in seen:
+            seen.append(label)
+    return seen[:MAX_OPTIONS]

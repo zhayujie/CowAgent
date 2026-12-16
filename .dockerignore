@@ -2,3 +2,5 @@
 mobile/
 desktop/
 **/node_modules/
+# Not needed at run time, and a CI checkout keeps its token in .git/config.
+.git

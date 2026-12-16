@@ -11,6 +11,7 @@ from this module.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from typing import Any, Dict, Optional
 
@@ -61,15 +62,36 @@ def _task_ref(task: Optional[dict]) -> str:
     return i18n.t(f"任务 #{task['id']}「{title}」", f"Task #{task['id']} \"{title}\"")
 
 
+_LOCAL_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((?!https?://)[^)\s]+\)")
+
+
+def chat_details(details: str) -> str:
+    """Approval details for a chat: images on this machine only show in the
+    console, so they become a pointer to it."""
+    return _LOCAL_IMAGE_RE.sub(
+        lambda m: i18n.t(f"（截图「{m.group(1)}」见控制台）" if m.group(1) else "（截图见控制台）",
+                         f"(screenshot \"{m.group(1)}\" in the console)" if m.group(1) else "(screenshot in the console)"),
+        details or "",
+    )
+
+
 def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     aid = approval["id"]
     label = approval.get("label") or ""
     ref = _task_ref(task)
-    reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
-                   f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
+    options = approval.get("options") or []
+    if options:
+        listed = "\n".join(f"{i}. {o}" for i, o in enumerate(options, 1))
+        reply = listed + "\n\n" + i18n.t(
+            f"回复「通过 {aid} 选 N」选第 N 项（只回「通过 {aid}」即选第 1 项），或「驳回 {aid} 原因」",
+            f"Reply \"approve {aid} option N\" to pick one (\"approve {aid}\" picks the first), "
+            f"or \"reject {aid} <reason>\"")
+    else:
+        reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
+                       f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
     head = i18n.t(f"【待审批 #{aid}】{ref}请你确认：{label}",
                   f"[Approval #{aid}] {ref} asks you: {label}")
-    details = str(approval.get("summary") or "").strip()
+    details = chat_details(str(approval.get("summary") or "")).strip()
     if len(details) > DETAILS_LIMIT:
         details = details[:DETAILS_LIMIT].rstrip() + "…"
     return "\n\n".join(p for p in (head, details, reply) if p)

@@ -206,6 +206,8 @@ html.device-remote #sidebar-nav { padding-top: 8px; }
 .dev-row:hover .dev-row-actions,
 .dev-row:focus-within .dev-row-actions { opacity: 1; }
 @media (hover: none) { .dev-row-actions { opacity: 1; } }
+.dev-group-row { cursor: pointer; }
+.dev-group-body { margin-left: 50px; }
 .dev-name-input {
     width: 100%;
     max-width: 260px;

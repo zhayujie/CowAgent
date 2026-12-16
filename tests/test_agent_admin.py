@@ -1,4 +1,5 @@
 import hashlib
+import os
 import json
 
 import pytest
@@ -415,6 +416,7 @@ def test_read_core_file_preserves_missing_file_success(admin):
     }
 
 
+@pytest.mark.skipif(os.name == "nt", reason="chmod does not deny the owner read access on Windows")
 def test_read_core_file_preserves_permission_errors(admin):
     service, root, _ = admin
     workspace = root / "research"
@@ -613,6 +615,7 @@ def test_switching_to_own_creates_a_real_knowledge_dir(admin):
     assert service.knowledge_mode("research") == "own"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need developer mode on Windows")
 def test_switching_back_to_shared_links_the_shared_base(admin):
     service, root, _ = admin
     service.create_agent("research", "Research", str(root / "research"))
@@ -626,6 +629,7 @@ def test_switching_back_to_shared_links_the_shared_base(admin):
     assert service.knowledge_mode("research") == "shared"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need developer mode on Windows")
 def test_shared_sets_aside_a_non_empty_own_base_and_own_restores_it(admin):
     service, root, _ = admin
     service.create_agent("research", "Research", str(root / "research"))

@@ -1,5 +1,7 @@
+import {ApiError} from '../api/http';
 import {getLang, tr, trf} from '../i18n';
 import type {GuestShare, GuestShareConfig, GuestShareStatus} from '../protocol/resources';
+import {describeConnectError} from './errors';
 
 export const SHARE_TOOLS = ['read', 'ls', 'search_files', 'write', 'edit', 'send', 'web_search', 'web_fetch', 'vision', 'time'];
 export const SHARE_DEFAULT_TOOLS = ['read', 'ls', 'search_files', 'web_fetch', 'vision', 'time'];
@@ -80,6 +82,39 @@ export const shareConfig = (share: GuestShare): GuestShareConfig => share.effect
 
 export const shareUrl = (share: GuestShare, base: string): string =>
   share.share_token ? `${base.replace(/\/+$/, '')}/share/${share.share_token}` : '';
+
+/** The console's embed snippet: embed.js puts the page behind a chat button. Empty until the page has a link. */
+export function shareEmbedCode(share: GuestShare, base: string): string {
+  const url = shareUrl(share, base);
+  if (!url) {
+    return '';
+  }
+  const title = (share.name || share.slug).replace(/"/g, '&quot;');
+  const color = shareConfig(share).branding?.color;
+  return [
+    `<script src="${base.replace(/\/+$/, '')}/assets/guest/embed.js"`,
+    `  data-share-url="${url}"`,
+    `  data-title="${title}"`,
+    ...(color ? [`  data-color="${color}"`] : []),
+    '  defer>',
+    '</script>',
+  ].join('\n');
+}
+
+const ORIGIN_RE = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/i;
+
+/** Sites typed one per line, as bare origins; throws on the first that is not one. */
+export function parseShareOrigins(text: string): string[] {
+  const origins = text
+    .split('\n')
+    .map(s => s.trim().replace(/\/+$/, '').toLowerCase())
+    .filter(Boolean);
+  const bad = origins.find(o => !ORIGIN_RE.test(o));
+  if (bad) {
+    throw new Error(trf('share_origin_invalid', {o: bad}));
+  }
+  return Array.from(new Set(origins));
+}
 
 export function shareChips(share: GuestShare): string[] {
   const cfg = shareConfig(share);
@@ -219,6 +254,14 @@ const FAILURES: Record<string, string> = {
 
 export const shareFailure = (reason: string | undefined, message: string) =>
   (reason && FAILURES[reason]) || FAILURES[message] || message;
+
+/** A share API failure in words: a known reason mapped to copy, else the connection error. */
+export function describeShareError(e: unknown): string {
+  if (e instanceof ApiError && (e.kind === 'http' || e.kind === 'server')) {
+    return shareFailure(typeof e.body?.reason === 'string' ? e.body.reason : undefined, e.message);
+  }
+  return describeConnectError(e);
+}
 
 export const toggleIn = (list: string[], item: string) =>
   list.includes(item) ? list.filter(x => x !== item) : [...list, item];

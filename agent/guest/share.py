@@ -37,17 +37,14 @@ STATUS_NEEDS_PASSWORD = "password_missing"
 
 
 def feature_status() -> Dict[str, Any]:
-    """Whether guest shares may be served at all on this instance."""
+    """Whether guest shares may be served at all on this instance. Each share
+    is switched on and off on its own; there is no instance-wide switch."""
     from config import conf
 
-    settings = conf().get("guest_share") or {}
-    enabled = isinstance(settings, dict) and settings.get("enabled") is True
     password_set = bool(str(conf().get("web_password", "") or ""))
     auth_proxy = is_managed()
     reason = ""
-    if not enabled:
-        reason = "disabled"
-    elif auth_proxy:
+    if auth_proxy:
         # The proxy signs owners in, so visitors only get in at the public
         # address, which the proxy opens to guest pages alone.
         if not str(conf().get("web_public_url", "") or "").strip():
@@ -57,7 +54,18 @@ def feature_status() -> Dict[str, Any]:
         # password every visitor could open the console and every management
         # API, so the guest pages stay off.
         reason = "web_password_required"
-    return {"enabled": enabled, "web_password_set": password_set, "serving": not reason, "reason": reason}
+    # "enabled" stays for clients that still show the old switch.
+    return {"enabled": True, "web_password_set": password_set, "serving": not reason, "reason": reason}
+
+
+def pause_all() -> None:
+    """Switch every share off, keeping each one's settings."""
+    from agent.guest.profile import list_slugs
+
+    for slug in list_slugs():
+        entry = store.get_entry(slug)
+        if entry and not entry.get("disabled"):
+            store.update_entry(slug, disabled=True)
 
 
 @dataclass

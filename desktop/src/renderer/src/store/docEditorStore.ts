@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { StoreApi, UseBoundStore } from 'zustand'
 import { t } from '../i18n'
 import { askConfirm } from './confirmStore'
+import { guardMdEditor } from './mdEditorStore'
 
 /**
  * Fields a `read` has to resolve with. Both the workspace read endpoint and the
@@ -316,6 +317,7 @@ export function createDocEditorStore<D, R extends DocReadResult>(
  * @returns false as soon as one refusal comes back, leaving the rest untouched.
  */
 export async function guardDocEditors(): Promise<boolean> {
+  if (!(await guardMdEditor())) return false
   for (const store of registry) {
     if (!(await store.getState().guard())) return false
   }

@@ -44,6 +44,23 @@ To manually specify a Vision model:
 }
 ```
 
+## Embeddings
+
+Memory vector search can run on Gemini embedding models through Google's OpenAI-compatible endpoint. The `gemini` embedding provider is a preset for the base URL and model name, so the API key is the only value that has to be supplied:
+
+```json
+{
+  "embedding_provider": "gemini",
+  "gemini_api_key": "YOUR_API_KEY"
+}
+```
+
+| Parameter | Description |
+| --- | --- |
+| `embedding_provider` | `gemini` |
+| `embedding_model` | Optional, defaults to `gemini-embedding-2`. `gemini-embedding-001` is also accepted |
+| `embedding_dimensions` | Optional, defaults to `1024`. The returned vector is sliced to this width and re-normalized on the client |
+
 ## Image Generation
 
 ```json

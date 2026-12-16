@@ -23,3 +23,7 @@ tzdata
 # are read without python-docx / python-pptx, which need lxml.
 pypdf>=4.0
 openpyxl>=3.1
+# Asset history and sync. Chaquopy ships an Android build; elsewhere its Rust
+# speedups are optional: iOS takes PyPI's py3-none-any wheel, and the HarmonyOS
+# build drops the Linux .so files.
+dulwich>=0.21.5

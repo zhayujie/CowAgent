@@ -148,8 +148,9 @@ class MoonshotBot(Bot):
             body = dict(args) if args else dict(self.args)
             body["messages"] = session.messages
             model_name = str(body.get("model", ""))
-            # K2.x / Coding Plan enforce fixed temperature/top_p; strip them.
-            if model_name.startswith("kimi-k2") or model_name == "kimi-for-coding":
+            # K2.x / K3 / Coding Plan enforce fixed temperature/top_p; strip them.
+            if (model_name.startswith("kimi-k2") or model_name == "kimi-for-coding"
+                    or self._is_kimi_k3_model(model_name)):
                 body.pop("temperature", None)
                 body.pop("top_p", None)
             res = requests.post(
@@ -349,7 +350,7 @@ class MoonshotBot(Bot):
             current_tool_calls = {}
             finish_reason = None
             stream_usage = None  # Provider-reported token usage (include_usage)
-            last_data_at = time.time()
+            last_data_at = time.monotonic()
 
             for line in response.iter_lines():
                 if not line:
@@ -357,7 +358,7 @@ class MoonshotBot(Bot):
 
                 line = line.decode("utf-8")
                 if line.startswith(":"):
-                    if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                    if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                         logger.error(
                             f"[MOONSHOT] Stream timeout: only keep-alive received for "
                             f"{STREAM_KEEPALIVE_MAX_SECONDS}s"
@@ -371,7 +372,7 @@ class MoonshotBot(Bot):
                     # Empty chunk lets the caller check for cancel while the server is queueing
                     yield {}
                     continue
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
 
                 # Handle both "data: {...}" and "data:{...}" (Kimi Coding Plan omits the space)
                 if line.startswith("data: "):

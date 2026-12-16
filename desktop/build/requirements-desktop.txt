@@ -34,6 +34,14 @@ tzdata; sys_platform == "win32"
 click>=8.0
 qrcode
 json-repair
+# Version history and device sync (agent/assets): without it both stay off.
+dulwich>=0.21.5
+# Structure-aware chunking of memory/knowledge markdown (agent/memory/chunker.py).
+markdown-it-py>=3.0.0
+# search_files: per-call search timeout, which stdlib re lacks.
+regex>=2019.3.12
+# computer tool on Windows: UI Automation.
+comtypes>=1.2; sys_platform == "win32"
 
 # ---- web framework (web channel) ----
 # web.py 0.62 (the last release supporting Python < 3.10) imports the stdlib cgi

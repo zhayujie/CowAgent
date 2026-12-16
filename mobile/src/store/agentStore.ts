@@ -1,7 +1,15 @@
 import {useCallback, useEffect, useState} from 'react';
 import {create} from 'zustand';
-import {getAgents, setAgentKnowledgeMode, updateAgent, type AgentPatch} from '../api/cowApi';
+import {
+  deleteAgent,
+  getAgents,
+  setAgentKnowledgeMode,
+  updateAgent,
+  uploadAgentAvatar,
+  type AgentPatch,
+} from '../api/cowApi';
 import {ApiError, http} from '../api/http';
+import type {PickedFile} from '../media/types';
 import type {AgentProfile} from '../protocol/resources';
 import {readJSON, writeJSON} from '../storage/kv';
 import {resetOnSignOut} from './reset';
@@ -15,10 +23,16 @@ interface AgentState {
   /** The Agent new chats go to; follows whichever session was opened last. */
   currentId: string | null;
   revision?: string;
+  /** Whether the connected server can run Agents on external engines (a computer can, the phone's kernel can't). */
+  engines: boolean;
   load: () => Promise<void>;
   select: (agentId: string) => void;
   /** Applies a roster edit; on a stale revision reloads once and retries. */
   update: (agentId: string, patch: AgentPatch) => Promise<void>;
+  /** Deletes a non-default Agent; new chats fall back to the default one if it was current. */
+  remove: (agentId: string) => Promise<void>;
+  /** Replaces the Agent's picture with an uploaded image. */
+  setAvatar: (agentId: string, file: PickedFile) => Promise<void>;
   /** Shared vs own knowledge directory for a non-default Agent. */
   setKnowledgeMode: (agentId: string, mode: 'shared' | 'own') => Promise<void>;
 }
@@ -30,6 +44,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   roster: [],
   defaultId: null,
   currentId: null,
+  engines: false,
 
   load: async () => {
     const server = http.getBaseUrl();
@@ -44,7 +59,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const agents = res.agents.filter(a => a.enabled !== false);
     const currentId =
       saved && agents.some(a => a.id === saved) ? saved : res.default_agent_id;
-    set({agents, roster: res.agents, defaultId: res.default_agent_id, currentId, revision: res.revision});
+    set({
+      agents,
+      roster: res.agents,
+      defaultId: res.default_agent_id,
+      currentId,
+      revision: res.revision,
+      // Servers from before the flag omit it; the phone's own kernel always sends false.
+      engines: res.engines !== false,
+    });
   },
 
   select: agentId => {
@@ -65,6 +88,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       await get().load();
       await updateAgent(agentId, patch, get().revision);
     }
+    await get().load();
+  },
+
+  remove: async agentId => {
+    try {
+      await deleteAgent(agentId, get().revision);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) {
+        throw e;
+      }
+      await get().load();
+      await deleteAgent(agentId, get().revision);
+    }
+    const before = get().currentId;
+    await get().load();
+    const after = get().currentId;
+    if (after !== before) {
+      writeJSON(CURRENT_KEY, after).catch(() => undefined);
+    }
+  },
+
+  setAvatar: async (agentId, file) => {
+    await uploadAgentAvatar(agentId, file);
     await get().load();
   },
 

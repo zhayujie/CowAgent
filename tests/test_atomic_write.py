@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import stat
@@ -6,6 +7,28 @@ import pytest
 
 from common import atomic_write
 from common.atomic_write import write_json_atomic, write_text_atomic
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows publishes with an exclusive rename")
+def test_exclusive_creation_on_a_filesystem_without_hard_links(tmp_path, monkeypatch):
+    def no_links(src, dst):
+        raise OSError(errno.ENOTSUP, "hard links unsupported")
+
+    monkeypatch.setattr(os, "link", no_links)
+    path = tmp_path / "doc.md"
+    atomic_write.create_text_exclusive(path, "first\r\n", newline="")
+    with pytest.raises(FileExistsError):
+        atomic_write.create_text_exclusive(path, "second")
+    assert path.read_bytes() == b"first\r\n"
+
+    def disk_full(source, dest):
+        dest.write(b"partial")
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(atomic_write.shutil, "copyfileobj", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        atomic_write.create_text_exclusive(tmp_path / "other.md", "new content")
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_text_write_replaces_the_file(tmp_path):

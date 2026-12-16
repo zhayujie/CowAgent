@@ -758,6 +758,7 @@ function _artRenderPreviewChrome(item) {
     // or never picked up) can be put back from here.
     document.getElementById('art-btn-add').classList.toggle('hidden',
         !(item.id == null && item.exists && item.origin && item.origin.session_id));
+    document.getElementById('art-btn-edit').classList.toggle('hidden', !item.exists || item.kind !== 'markdown');
     document.getElementById('art-btn-menu').classList.toggle('hidden', !item.exists || !MENU_KINDS.includes(item.kind));
     document.getElementById('art-btn-external').classList.toggle('hidden', !item.exists);
     document.getElementById('art-btn-reveal').classList.toggle('hidden', !item.exists || !wsCanReveal());
@@ -804,6 +805,37 @@ function _artRenderPreviewBody(item) {
             stage.innerHTML = `<div class="workspace-empty"><i class="fas fa-triangle-exclamation"></i><span>${escapeHtml(t('ws_preview_failed'))}</span></div>`;
         }
     });
+}
+
+/** Edit the selected Markdown file in the fullscreen editor, in its own session's workspace. */
+function artEditSelected() {
+    const item = artSelected;
+    if (!item || !item.exists || item.kind !== 'markdown') return;
+    const origin = item.origin || {};
+    wsOpenMarkdownEditor(item, {
+        name: _artName(item),
+        scope: {
+            session: item.session_id || origin.session_id || '',
+            agent: item.agent_id || origin.agent_id || '',
+        },
+        onSaved: () => {
+            _artRefreshThumb(item);
+            if (artSelected !== item) return;
+            _artRenderPreviewChrome(item);
+            _artRenderPreviewBody(item);
+        },
+    });
+}
+
+/** Repaint a card's thumbnail after its file changed. */
+function _artRefreshThumb(item) {
+    if (item.id == null) return;
+    const card = document.querySelector(`#art-list .art-card[data-art-id="${CSS.escape(String(item.id))}"]`);
+    const thumb = card && card.querySelector('.art-thumb');
+    if (!thumb) return;
+    thumb.querySelectorAll('.art-paper').forEach(n => n.remove());
+    thumb.classList.remove('is-loaded');
+    _artMountThumb(card);
 }
 
 function artOpenSelectedExternally() {
@@ -1025,7 +1057,7 @@ function _artToast(text) {
 }
 
 function _artOnKey(e) {
-    if (currentView !== 'artifacts' || !artSelected) return;
+    if (currentView !== 'artifacts' || !artSelected || mdEditorIsOpen()) return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
     const confirmOverlay = document.getElementById('confirm-dialog-overlay');

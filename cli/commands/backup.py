@@ -5,12 +5,14 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import tempfile
 import zipfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Iterable, Optional, Set
+from typing import Callable, Iterable, Optional, Set
 
 import click
 
@@ -41,6 +43,35 @@ _SUPPORTED_BACKUP_VERSIONS = {_SINGLE_WORKSPACE_VERSION, BACKUP_VERSION}
 _AGENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _SKIP_DIRS = {".git", "__pycache__", "tmp"}
 _SKIP_FILES = {".DS_Store"}
+
+# SQLite files owned by CowAgent, relative to each Agent's workspace.
+_DATABASES = {Path("memory/long-term/index.db"), Path("system/tasks.db"), Path("guests/data/guest.db")}
+_JOURNALS = ("-wal", "-shm", "-journal")
+
+
+def _sidecars(path: Path):
+    return [path.with_name(path.name + suffix) for suffix in _JOURNALS]
+
+
+def _is_sqlite(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(16) == b"SQLite format 3\x00"
+
+
+def _archive_database(archive, path: Path, member: str, staging: Path):
+    """Archive one SQLite read snapshot, including any committed WAL frames."""
+    if any(p.is_symlink() for p in _sidecars(path)):
+        raise ValueError(f"cannot snapshot a database with a symlinked journal: {path}")
+    with tempfile.TemporaryDirectory(dir=staging) as directory:
+        snapshot = Path(directory) / "snapshot.db"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(sqlite3.connect(str(snapshot))) as target:
+                # A stepped copy restarts whenever another connection writes
+                # between steps, so it may never finish while CowAgent runs.
+                source.backup(target)
+                target.execute("PRAGMA journal_mode=DELETE")
+        shutil.copymode(path, snapshot)
+        archive.write(str(snapshot), member)
 
 
 def _data_root() -> Path:
@@ -121,30 +152,32 @@ def create_backup_archive(
     data_root: Path,
     workspace: Path,
     excluded_paths: Optional[Iterable[Path]] = None,
+    *,
+    workspace_files: Optional[Iterable[Path]] = None,
 ) -> dict:
-    """Create a portable archive containing config and every agent workspace."""
+    """Archive the instance, or only the selected workspace files for a rollback."""
     output = Path(output).expanduser().resolve()
-    data_root = Path(data_root).expanduser().resolve()
     workspace = Path(workspace).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     excluded = {Path(path).expanduser().resolve() for path in (excluded_paths or [])}
     excluded.add(output)
 
-    config_path = data_root / "config.json"
-    config = _read_config(data_root)
-    if config:
-        # The roster lives beside the workspaces, so read it from the tree
-        # being archived rather than from wherever config.json happens to point.
-        config = _team().resolve({**config, "agent_workspace": str(workspace)})
-    legacy_path = _legacy_user_data_path(data_root, config)
+    config = {}
+    config_path = legacy_path = None
+    if workspace_files is None:
+        data_root = Path(data_root).expanduser().resolve()
+        config_path = data_root / "config.json"
+        config = _read_config(data_root)
+        if config:
+            # Read the roster beside the workspaces being archived.
+            config = _team().resolve({**config, "agent_workspace": str(workspace)})
+        legacy_path = _legacy_user_data_path(data_root, config)
     profiles, explicit_registry, default_agent_id = _configured_workspaces(config, workspace)
     sources = {
         profile.id: Path(profile.workspace).expanduser().resolve()
         for profile in profiles
     }
     workspace_entries = []
-    total_files = 0
-    total_bytes = 0
     for profile in profiles:
         source = sources[profile.id]
         # The registry only rejects workspaces that are exactly equal, and the
@@ -157,42 +190,27 @@ def create_backup_archive(
             for other_id, other in sources.items()
             if other_id != profile.id and other != source and _is_within(other, source)
         }
-        files = list(_iter_workspace_files(source, excluded, nested))
-        size = sum(path.stat().st_size for path in files)
+        if workspace_files is None:
+            files = list(_iter_workspace_files(source, excluded, nested))
+        else:
+            files = [path for path in workspace_files if path.resolve() not in excluded]
+        databases = {p for p in files if p.relative_to(source) in _DATABASES and _is_sqlite(p)}
+        sidecars = {path for db in databases for path in _sidecars(db)}
+        files = [p for p in files if p not in sidecars]
         archive_root = (
             f"agents/{profile.id}/workspace"
             if explicit_registry
             else "workspace"
         )
-        workspace_entries.append((profile, source, archive_root, files, size))
-        total_files += len(files)
-        total_bytes += size
+        workspace_entries.append((profile, source, archive_root, files, databases))
 
     manifest = {
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION if explicit_registry else _SINGLE_WORKSPACE_VERSION,
         "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "layout": "agents" if explicit_registry else "workspace",
-        "workspace_source": str(
-            next(
-                source
-                for profile, source, _, _, _ in workspace_entries
-                if profile.id
-                == default_agent_id
-            )
-        ),
-        "agents": [
-            {
-                "id": profile.id,
-                "name": profile.name,
-                "enabled": profile.enabled,
-                "workspace_source": str(source),
-                "archive_root": archive_root,
-                "workspace_files": len(files),
-                "workspace_bytes": size,
-            }
-            for profile, source, archive_root, files, size in workspace_entries
-        ],
+        "workspace_source": str(sources[default_agent_id]),
+        "agents": [],
         # Reserved for the user dimension. User assets live under
         # `<shared root>/users/<user_id>/`, so today they travel inside the
         # default Agent's workspace and this list stays empty. Declaring the
@@ -200,11 +218,11 @@ def create_backup_archive(
         # change to the v2 manifest instead of a v3 format break.
         "users": [],
         "contents": {
-            "config": config_path.is_file(),
-            "legacy_user_data": legacy_path.is_file(),
+            "config": config_path is not None and config_path.is_file(),
+            "legacy_user_data": legacy_path is not None and legacy_path.is_file(),
             "agent_workspaces": len(workspace_entries),
-            "workspace_files": total_files,
-            "workspace_bytes": total_bytes,
+            "workspace_files": 0,
+            "workspace_bytes": 0,
         },
     }
 
@@ -215,11 +233,7 @@ def create_backup_archive(
         with zipfile.ZipFile(
             str(temp_archive), "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
         ) as archive:
-            archive.writestr(
-                "manifest.json",
-                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-            )
-            if config_path.is_file():
+            if manifest["contents"]["config"]:
                 # The archive keeps the roster inside config.json even though a
                 # live install stores it separately. An archive is a snapshot,
                 # not a layout, and folding it in here keeps one format that
@@ -233,12 +247,32 @@ def create_backup_archive(
                     # Unparseable, so there is nothing to fold in and no way to
                     # rewrite it without losing whatever it does hold.
                     archive.write(str(config_path), "data/config.json")
-            if legacy_path.is_file():
+            if manifest["contents"]["legacy_user_data"]:
                 archive.write(str(legacy_path), "data/user_datas.pkl")
-            for _, source, archive_root, files, _ in workspace_entries:
+            for profile, source, archive_root, files, databases in workspace_entries:
+                size = 0
                 for path in files:
-                    relative = path.relative_to(source).as_posix()
-                    archive.write(str(path), f"{archive_root}/{relative}")
+                    member = f"{archive_root}/{path.relative_to(source).as_posix()}"
+                    if path in databases:
+                        _archive_database(archive, path, member, temp_dir)
+                    else:
+                        archive.write(str(path), member)
+                    size += archive.getinfo(member).file_size
+                manifest["agents"].append({
+                    "id": profile.id,
+                    "name": profile.name,
+                    "enabled": profile.enabled,
+                    "workspace_source": str(source),
+                    "archive_root": archive_root,
+                    "workspace_files": len(files),
+                    "workspace_bytes": size,
+                })
+                manifest["contents"]["workspace_files"] += len(files)
+                manifest["contents"]["workspace_bytes"] += size
+            archive.writestr(
+                "manifest.json",
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            )
         try:
             os.replace(str(temp_archive), str(output))
         except OSError as exc:
@@ -366,6 +400,32 @@ def _atomic_copy(
             os.remove(temp_name)
 
 
+def _restore_workspace_file(source: Path, destination: Path, relative: Path, mode) -> None:
+    # An interrupted installation can leave a valid WAL beside the old main
+    # file even after the service stops. Let SQLite recover it before replacing
+    # the main file, or the old WAL can be replayed over the restored snapshot.
+    if relative in _DATABASES and not any(p.exists() for p in _sidecars(source)):
+        journals = _sidecars(destination)
+        if any(os.path.lexists(p) for p in journals) and _is_sqlite(source):
+            if destination.is_symlink() or any(p.is_symlink() for p in journals):
+                raise ValueError(f"cannot recover a symlinked database or journal: {destination}")
+            if destination.is_file():
+                with closing(sqlite3.connect(destination.as_uri() + "?mode=rw", uri=True)) as conn:
+                    conn.execute("PRAGMA journal_mode=DELETE").fetchone()
+            if any(p.exists() for p in journals):
+                raise ValueError(f"could not retire existing SQLite journals: {destination}")
+    _atomic_copy(source, destination, mode=mode)
+
+
+def _workspace_copies(source_root: Path, target: Path):
+    for source in _iter_workspace_files(source_root, set()):
+        relative = source.relative_to(source_root)
+        destination = target / relative
+        if not _is_within(destination, target):
+            raise ValueError(f"unsafe workspace destination: {relative}")
+        yield source, destination, relative
+
+
 def _multi_agent_destinations(
     manifest: dict,
     archived_config: dict,
@@ -428,8 +488,10 @@ def restore_backup_archive(
     archive_path: Path,
     data_root: Path,
     workspace: Optional[Path] = None,
+    *,
+    before_workspace_restore: Optional[Callable[[Optional[str], Path, Iterable[Path]], None]] = None,
 ) -> dict:
-    """Merge a validated backup into the selected data root and workspace."""
+    """Merge a validated backup, optionally protecting its destinations before the first copy."""
     archive_path = Path(archive_path).expanduser().resolve()
     data_root = Path(data_root).expanduser().resolve()
     current_config = _read_config(data_root)
@@ -506,35 +568,30 @@ def restore_backup_archive(
         restored_files = 0
         restored_agents = []
         if multi_agent:
-            manifest_agents = {item["id"]: item for item in manifest["agents"]}
-            for agent_id, target in destinations.items():
-                archive_root = manifest_agents[agent_id]["archive_root"]
-                source_root = temp_dir.joinpath(*PurePosixPath(archive_root).parts)
-                agent_files = 0
-                if source_root.is_dir():
-                    for source in _iter_workspace_files(source_root, set()):
-                        relative = source.relative_to(source_root)
-                        destination = target / relative
-                        if not _is_within(destination, target):
-                            raise ValueError(
-                                f"unsafe Agent workspace destination: {agent_id}/{relative}"
-                            )
-                        _atomic_copy(source, destination, mode=file_modes.get(source))
-                        restored_files += 1
-                        agent_files += 1
-                restored_agents.append(
-                    {"id": agent_id, "workspace": str(target), "files": agent_files}
-                )
+            roots = [(item["id"], destinations[item["id"]], temp_dir / item["archive_root"])
+                     for item in manifest["agents"]]
         else:
-            source_root = temp_dir / "workspace"
-            if source_root.is_dir():
-                for source in _iter_workspace_files(source_root, set()):
-                    relative = source.relative_to(source_root)
-                    destination = target_workspace / relative
-                    if not _is_within(destination, target_workspace):
-                        raise ValueError(f"unsafe workspace destination: {relative}")
-                    _atomic_copy(source, destination, mode=file_modes.get(source))
-                    restored_files += 1
+            roots = [(None, target_workspace, temp_dir / "workspace")]
+
+        if before_workspace_restore is not None:
+            for agent_id, target, source_root in roots:
+                if not target.is_dir():
+                    continue
+                paths = [destination for _, destination, _ in _workspace_copies(source_root, target)]
+                if multi_agent and agent_id == default_agent_id:
+                    # team.write() also publishes a roster when the incoming
+                    # archive carries it only inside config.json.
+                    paths.append(_team().team_file(restored_config))
+                before_workspace_restore(agent_id, target, paths)
+
+        for agent_id, target, source_root in roots:
+            count = 0
+            for source, destination, relative in _workspace_copies(source_root, target):
+                _restore_workspace_file(source, destination, relative, file_modes.get(source))
+                count += 1
+            restored_files += count
+            if multi_agent:
+                restored_agents.append({"id": agent_id, "workspace": str(target), "files": count})
 
         # Publish config only after every workspace file has been validated
         # and copied. A copy failure cannot leave config pointing at a partial
@@ -633,19 +690,38 @@ def restore_command(archive: Path, workspace: Optional[Path], yes: bool):
     data_root = _data_root()
     current_config = _read_config(data_root)
     current_workspace = _workspace_from_config(current_config)
+    archive = archive.resolve()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    rollback = archive.with_name(f"cow-pre-restore-{stamp}.zip")
+    covered_workspace = None
     has_current_data = (data_root / "config.json").is_file() or current_workspace.is_dir()
     if has_current_data:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        rollback = archive.resolve().parent / f"cow-pre-restore-{stamp}.zip"
-        create_backup_archive(
+        snapshot = create_backup_archive(
             rollback,
             data_root,
             current_workspace,
-            excluded_paths={archive.resolve()},
+            excluded_paths={archive},
         )
+        if snapshot["layout"] == "workspace":
+            covered_workspace = Path(snapshot["workspace_source"])
         click.echo(f"Rollback backup: {rollback}")
 
-    result = restore_backup_archive(archive, data_root, workspace)
+    def backup_target(agent_id, target, paths):
+        if target == covered_workspace:
+            return
+        existing = [path for path in dict.fromkeys(paths)
+                    if path.is_file() and not path.is_symlink() and _is_within(path, target)]
+        if existing:
+            suffix = f"-{agent_id}" if agent_id else ""
+            output = archive.with_name(f"cow-pre-restore-workspace-{stamp}{suffix}.zip")
+            create_backup_archive(output, data_root, target, workspace_files=existing)
+            click.echo(f"Workspace rollback backup: {output}")
+            click.echo(f"  Restore target (--workspace): {target}")
+
+    result = restore_backup_archive(
+        archive, data_root, workspace,
+        before_workspace_restore=backup_target if workspace is not None else None,
+    )
     click.echo(click.style("✓ Backup restored", fg="green"))
     click.echo(f"  Workspace: {result['workspace']}")
     if result["agents"]:

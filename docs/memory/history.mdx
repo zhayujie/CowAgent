@@ -1,0 +1,56 @@
+---
+title: Version History
+description: "CowAgent records a version for every change to data assets such as memory, knowledge, skills and agent settings, so you can view diffs, undo changes or restore files."
+---
+
+CowAgent automatically records every change to your agents' data. Whether a change comes from an agent, the console or a hand edit to a file, you can view the diff, undo it or restore an earlier version.
+
+<Frame>
+  <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/sync-history.png" alt="Change history" width="800" />
+</Frame>
+
+## What is recorded
+
+| Type | Contents |
+| --- | --- |
+| Agent settings | `AGENT.md`, `USER.md`, `RULE.md` |
+| Memory | `MEMORY.md` and the Markdown files under `memory/` |
+| Knowledge base | The `knowledge/` directory |
+| Skills | The `skills/` directory |
+
+These files are recorded for the default agent and every other agent on the team. The following are not recorded:
+
+- Conversations, task records, config files, credentials and `.env`
+- Data of guests and end users
+- Hidden files, temporary files and any single file over 5 MB
+
+## When versions are made
+
+CowAgent checks these files regularly and makes a version when something has changed, about every 5 minutes when sync is off. Opening the change history also checks right away. Batch changes such as Deep Dream and self-evolution are recorded as a version of their own, so they can be undone as a whole.
+
+Each version records the device, the time, the files involved and the kind of change (edit, sync merge, undo, restore, Deep Dream, self-evolution).
+
+## Viewing and restoring
+
+Click **Change history** at the top of the **Memory** or **Knowledge** page, or open it from the **Data sync** card under **Devices**. On the Knowledge page, the button in a document's title bar opens that document's history:
+
+- **View diffs**: pick a version and expand a file to see what changed. Binary and very large files show no diff.
+- **Undo this change**: reverts that version's changes. If the files involved were changed again later, the undo fails and you need to restore them file by file.
+- **Restore this version**: restores a single file to that version's content. A deleted file can be restored to the version before it was deleted.
+- **File history**: shows the changes to one file only.
+
+Undos and restores are recorded as new versions too, so they can be undone as well.
+
+## Configuration
+
+Version history is on by default and relies on the `dulwich` package, which `cow update` installs automatically. Without it the feature turns itself off and the console says so. To turn it off, set this in `config.json`:
+
+```json
+{
+  "assets_history": false
+}
+```
+
+Version data is kept in `system/assets/repo.git` in the workspace, while the files themselves are still read and written in place. The change history is available in the Web Console, the desktop client and the mobile app.
+
+To keep several devices in step, see [Device Sync](/memory/sync).

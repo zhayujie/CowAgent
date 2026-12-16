@@ -6,6 +6,7 @@ import {tr} from '../i18n';
 import {isLocalKernelAvailable, LOCAL_SERVER_ID, useLocalDeviceName} from '../kernel/localKernel';
 import {describeConnectError, useServerStore} from '../store/serverStore';
 import {makeStyles, useTheme} from '../theme/theme';
+import {ConnectSheet} from './ConnectSheet';
 import {usePairAction} from './PairFlow';
 import {QrScanner, qrScannerAvailable, qrScannerShowsBusy} from './QrScanner';
 import {SHEET_DISMISS_MS, Sheet} from './Sheet';
@@ -46,13 +47,15 @@ export function useServerPicker() {
   const localName = useLocalDeviceName();
   const [pending, setPending] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [manual, setManual] = useState(false);
   const pairing = usePairAction();
 
+  // The address sheet shows its own error; a toast would sit under it.
   useEffect(() => {
-    if (pairing.error) {
+    if (pairing.error && !manual) {
       showToast(pairing.error);
     }
-  }, [pairing.error]);
+  }, [pairing.error, manual]);
 
   const entries: ServerEntry[] = [
     ...(isLocalKernelAvailable()
@@ -82,7 +85,10 @@ export function useServerPicker() {
     setTimeout(() => setScanning(true), fromSheet ? SHEET_DISMISS_MS : 0);
   };
 
-  const addManually = () => useServerStore.getState().addServer(true);
+  const addManually = (fromSheet = false) => {
+    pairing.setError(null);
+    setTimeout(() => setManual(true), fromSheet ? SHEET_DISMISS_MS : 0);
+  };
 
   /** `closeSheet`: the picker sits in a sheet that has to get out of the way first. */
   const connectActions = (closeSheet?: () => void) => [
@@ -103,7 +109,7 @@ export function useServerPicker() {
       label: tr('connect_manual_short'),
       onPress: () => {
         closeSheet?.();
-        addManually();
+        addManually(!!closeSheet);
       },
     },
   ];
@@ -125,11 +131,22 @@ export function useServerPicker() {
         onScanned={onScanned}
         onManual={() => {
           setScanning(false);
-          setTimeout(addManually, SHEET_DISMISS_MS);
+          addManually(true);
         }}
         busy={pairing.busy}
       />
-      {pairing.busy && !qrScannerShowsBusy && (
+      <ConnectSheet
+        visible={manual}
+        busy={pairing.busy}
+        error={pairing.error}
+        onSubmit={async target => {
+          if (await pairing.run(target)) {
+            setManual(false);
+          }
+        }}
+        onClose={() => setManual(false)}
+      />
+      {pairing.busy && !qrScannerShowsBusy && !manual && (
         <Sheet visible onClose={() => undefined}>
           <View style={styles.busy}>
             <ActivityIndicator color={t.t3} />

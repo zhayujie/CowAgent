@@ -99,8 +99,9 @@ GPT_54 = "gpt-5.4"  # GPT-5.4 - Agent recommended model
 GPT_54_MINI = "gpt-5.4-mini"
 GPT_54_NANO = "gpt-5.4-nano"
 GPT_55 = "gpt-5.5"  # GPT-5.5 - top-tier (expensive), not default
+GPT_63_ASTRA = "gpt-6.3-astra"  # GPT-6.3 Astra - most intelligent flagship (Responses API, higher cost)
 GPT_62_SOL = "gpt-6.2-sol"      # GPT-6.2 Sol - default model for GPT (Responses API)
-GPT_62_ASTRA = "gpt-6.2-astra"  # GPT-6.2 Astra - most intelligent flagship (Responses API, higher cost)
+GPT_62_ASTRA = "gpt-6.2-astra"  # GPT-6.2 Astra - flagship (Responses API, higher cost)
 GPT_61_TERRA = "gpt-6.1-terra"  # GPT-6.1 Terra - fast and efficient (Responses API)
 GPT_61_SOL = "gpt-6.1-sol"      # GPT-6.1 Sol - flagship (Responses API)
 GPT_6_LUNA = "gpt-6-luna"       # GPT-6 Luna (Responses API)
@@ -148,7 +149,8 @@ QWEN38_FLASH = "qwen3.8-flash"  # Qwen3.8 Flash - Agent recommended model (defau
 QWQ_PLUS = "qwq-plus"
 
 # MiniMax
-MINIMAX_M3_1_FLASH = "MiniMax-M3.1-Flash"  # MiniMax M3.1 Flash - Latest (default), native multimodal, always thinking
+MINIMAX_M4 = "MiniMax-M4"
+MINIMAX_M3_1_FLASH = "MiniMax-M3.1-Flash"  # Default, native multimodal, always thinking
 MINIMAX_M3 = "MiniMax-M3"  # MiniMax M3, native multimodal (vision)
 MINIMAX_M2_7 = "MiniMax-M2.7"  # MiniMax M2.7
 MINIMAX_M2_7_HIGHSPEED = "MiniMax-M2.7-highspeed"  # MiniMax M2.7 highspeed
@@ -237,7 +239,7 @@ MODEL_LIST = [
               ERNIE_45_TURBO_VL, ERNIE_45_TURBO_VL_32K,
 
               # MiniMax
-              MiniMax, MINIMAX_M3_1_FLASH, MINIMAX_M3, MINIMAX_M2_7, MINIMAX_M2_7_HIGHSPEED, MINIMAX_ABAB6_5,
+              MiniMax, MINIMAX_M3_1_FLASH, MINIMAX_M4, MINIMAX_M3, MINIMAX_M2_7, MINIMAX_M2_7_HIGHSPEED, MINIMAX_ABAB6_5,
 
               # Xiaomi MiMo
               MIMO, MIMO_V2_6_PRO, MIMO_V2_6_FLASH, MIMO_V2_5_PRO, MIMO_V2_5, MIMO_V2_PRO, MIMO_V2_OMNI, MIMO_V2_FLASH,
@@ -257,7 +259,7 @@ MODEL_LIST = [
               GPT4_TURBO, GPT4_TURBO_PREVIEW, GPT4_TURBO_01_25, GPT4_TURBO_11_06, GPT4_TURBO_04_09,
               GPT_4o, GPT_4O_0806, GPT_4o_MINI,
               GPT_41, GPT_41_MINI, GPT_41_NANO,
-              GPT_62_SOL, GPT_62_ASTRA, GPT_61_TERRA, GPT_61_SOL, GPT_6_LUNA, GPT_6_SOL, GPT_6_ASTRA,
+              GPT_62_SOL, GPT_63_ASTRA, GPT_62_ASTRA, GPT_61_TERRA, GPT_61_SOL, GPT_6_LUNA, GPT_6_SOL, GPT_6_ASTRA,
               GPT_56_LUNA, GPT_56_TERRA, GPT_56_SOL,
               GPT_5, GPT_5_MINI, GPT_5_NANO,
               GPT_54, GPT_55, GPT_54_MINI, GPT_54_NANO,

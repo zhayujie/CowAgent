@@ -83,9 +83,10 @@ export function AttachSheet({
   onPick: (source: AttachSource) => void;
   canTakePhoto: boolean;
   remaining: number;
-  canOptimize: boolean;
-  optimizing: boolean;
-  onOptimize: () => void;
+  canOptimize?: boolean;
+  optimizing?: boolean;
+  /** Without it the sheet only picks files. */
+  onOptimize?: () => void;
 }) {
   const t = useTheme();
   const styles = useStyles();
@@ -117,24 +118,28 @@ export function AttachSheet({
         {full ? tr('composer_attach_full') : trf('composer_attach_remaining', {n: remaining})}
       </Text>
 
-      <View style={styles.divider} />
+      {onOptimize && (
+        <>
+          <View style={styles.divider} />
 
-      <Pressable
-        accessibilityRole="button"
-        disabled={!canOptimize || optimizing}
-        onPress={onOptimize}
-        style={({pressed}) => [styles.row, pressed && styles.rowPressed, !canOptimize && styles.dim]}>
-        <View style={styles.rowIcon}>
-          <Icon icon={faWandMagicSparkles} size={14} color={t.accent} />
-        </View>
-        <View style={styles.rowBody}>
-          <Text style={styles.rowName}>{tr('composer_optimize')}</Text>
-          <Text style={styles.rowDesc}>
-            {canOptimize ? tr('composer_optimize_desc') : tr('composer_optimize_empty')}
-          </Text>
-        </View>
-        {optimizing && <Dots />}
-      </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!canOptimize || optimizing}
+            onPress={onOptimize}
+            style={({pressed}) => [styles.row, pressed && styles.rowPressed, !canOptimize && styles.dim]}>
+            <View style={styles.rowIcon}>
+              <Icon icon={faWandMagicSparkles} size={14} color={t.accent} />
+            </View>
+            <View style={styles.rowBody}>
+              <Text style={styles.rowName}>{tr('composer_optimize')}</Text>
+              <Text style={styles.rowDesc}>
+                {canOptimize ? tr('composer_optimize_desc') : tr('composer_optimize_empty')}
+              </Text>
+            </View>
+            {optimizing && <Dots />}
+          </Pressable>
+        </>
+      )}
     </Sheet>
   );
 }
@@ -158,7 +163,7 @@ export function ModelSheet({
 }: {
   visible: boolean;
   onClose: () => void;
-  settings?: SessionSettings;
+  settings?: Pick<SessionSettings, 'model'>;
   onSelect: (pick: {provider: string; model: string} | null) => void;
 }) {
   const t = useTheme();

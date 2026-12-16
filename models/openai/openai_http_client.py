@@ -558,7 +558,7 @@ class OpenAIHTTPClient:
         arrived for longer than ``STREAM_KEEPALIVE_MAX_SECONDS``.
         """
         buf = b""
-        last_data_at = time.time()
+        last_data_at = time.monotonic()
         data_lines = []
         first_line = True
         skip_lf = False
@@ -577,10 +577,10 @@ class OpenAIHTTPClient:
                     data_lines.clear()
                     return event
             elif line.startswith(":"):
-                if time.time() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
+                if time.monotonic() - last_data_at > STREAM_KEEPALIVE_MAX_SECONDS:
                     raise _KeepAliveOnlyStream()
             else:
-                last_data_at = time.time()
+                last_data_at = time.monotonic()
                 field, _, value = line.partition(":")
                 if value.startswith(" "):
                     value = value[1:]

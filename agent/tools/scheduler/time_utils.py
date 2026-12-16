@@ -1,24 +1,23 @@
 """Time helpers for scheduler persistence and recurrence.
 
-Tasks that explicitly declare an IANA timezone use timezone-aware UTC
-timestamps, and their cron recurrences are evaluated with full DST rules.
-Tasks without a declared timezone intentionally keep the scheduler's legacy
-naive local-time behaviour so existing stored tasks are not reinterpreted.
+Tasks with a declared ``schedule.timezone`` (or a configured global ``timezone``)
+use timezone-aware UTC timestamps, and their cron recurrences are evaluated with
+full DST rules. A configured ``timezone`` also applies to stored tasks that
+declare none, so their naive timestamps are read in that zone. When neither is
+set, tasks keep the scheduler's legacy naive local-time behaviour.
 """
 from croniter import croniter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-# zoneinfo joined the standard library in Python 3.9. Without it, only named
-# IANA timezones are unavailable; legacy naive-local tasks keep working.
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:
-    try:
-        from backports.zoneinfo import ZoneInfo
-    except ImportError:
-        ZoneInfo = None
+from common.timezone import (
+    UTC,
+    ZoneInfo as ZoneInfo,
+    configured_timezone,
+    resolve_timezone,
+)
 
-UTC = timezone.utc
+# How late an occurrence may be and still run; see SchedulerService._is_task_due.
+CATCH_UP_WINDOW_SECONDS = 600
 
 # Fields whose persisted values are scheduling instants. Other metadata such
 # as created_at/updated_at is not needed by the comparison path and is left
@@ -36,34 +35,20 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def resolve_timezone(name=None):
-    """Resolve an optional IANA name, defaulting to the server-local zone.
-
-    Prefer :func:`task_timezone` for scheduler tasks.  Scheduler tasks use a
-    ``None`` return value as an explicit signal that they must stay on the
-    legacy naive-local code path.
-    """
-    if name is None:
-        return datetime.now().astimezone().tzinfo
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("timezone must be a non-empty IANA name")
-    if ZoneInfo is None:
-        raise ValueError(
-            "IANA timezones require Python 3.9+ or the backports.zoneinfo package"
-        )
-    return ZoneInfo(name.strip())
-
-
 def task_timezone(task: dict):
-    """Return the IANA zone declared by a task, or ``None`` for legacy mode.
+    """Return the IANA zone for a task, or ``None`` for legacy mode.
 
-    A stored schedule that is not a mapping (null, a string) declares no zone.
+    Uses ``schedule.timezone`` when declared; otherwise falls back to the
+    configured ``timezone`` setting (if set). A stored schedule that is not a
+    mapping (null, a string) declares no zone.
     """
     schedule = task.get("schedule")
     if not isinstance(schedule, dict):
         return None
     name = schedule.get("timezone")
-    return resolve_timezone(name) if name else None
+    if name:
+        return resolve_timezone(name)
+    return configured_timezone()
 
 
 def _parse_iso(value: str) -> datetime:
@@ -118,9 +103,10 @@ def format_utc(value: datetime) -> str:
 def normalize_task_timestamps(task: dict) -> dict:
     """Normalize scheduling fields in a task copy for scheduler reads.
 
-    Explicit-IANA-zone tasks use aware UTC strings.  Legacy tasks are returned
-    unchanged on upgrade: interpreting their naive timestamps with a fixed
-    local offset would change their meaning across DST transitions.
+    Tasks resolving to an IANA zone (via ``schedule.timezone`` or configured
+    ``timezone``) use aware UTC strings. Tasks with no resolved zone are
+    returned unchanged: interpreting their naive timestamps with a fixed local
+    offset would change their meaning across DST transitions.
     """
     zone = task_timezone(task)
     if zone is None:
@@ -174,7 +160,7 @@ def next_cron_occurrence(expression: str, after: datetime, zone=None) -> datetim
             after = after.astimezone().replace(tzinfo=None)
         return croniter(expression, after).get_next(datetime)
 
-    after_utc = after.astimezone(UTC) if after.tzinfo is not None else after
+    after_utc = after.astimezone(UTC)
     local_after = after_utc.astimezone(zone).replace(tzinfo=None)
     occurrences = croniter(expression, local_after)
     while True:

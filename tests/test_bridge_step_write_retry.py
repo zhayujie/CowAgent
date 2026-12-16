@@ -11,6 +11,19 @@ from test_incremental_persist import (
 bridge_run = _bridge_fixture
 
 
+def test_bridge_retries_user_message_when_eager_append_returns_false(bridge_run, monkeypatch):
+    store = bridge_run.store
+    append = store.append_messages
+
+    def refuse_eager_append(session_id, messages, **kwargs):
+        monkeypatch.setattr(store, "append_messages", append)
+        return False
+
+    monkeypatch.setattr(store, "append_messages", refuse_eager_append)
+    _, rows = bridge_run(_Script(_STEPS))
+    assert [_label(message) for message in rows] == ["new q", "tool_use:t1", "tool_result:t1", "answer"]
+
+
 def test_bridge_retries_failed_step_in_actual_store(bridge_run, monkeypatch):
     store = bridge_run.store
     append = store.append_messages

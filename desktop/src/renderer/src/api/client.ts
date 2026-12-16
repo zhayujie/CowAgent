@@ -7,11 +7,39 @@ import {
   type Instance,
 } from './instances'
 import type {
+  BoardApproval,
+  BoardTask,
+  BoardTaskDetail,
+  CalendarResponse,
+  InboxPage,
+  ReplyMode,
+  TaskCreateInput,
+  TaskListQuery,
+  TaskListResponse,
+  TaskModelGroup,
+  TaskSettings,
+  TaskSummary,
+  TaskTargetBot,
+  TaskTargetRef,
+} from '../taskTypes'
+import type {
+  AssetCompare,
+  AssetFileDiff,
+  AssetsResult,
+  AssetsSync,
+  AssetVersion,
+  AssetVersionDetail,
+  SyncAction,
+} from '../assetsTypes'
+import type {
   ConfigData,
   ChannelInfo,
+  ChannelAccessView,
+  Contact,
   ChannelAction,
   SkillInfo,
   SkillInstallMeta,
+  SkillHubList,
   SkillContent,
   SkillFileEntry,
   SkillCreateResult,
@@ -54,6 +82,7 @@ import type {
   RosterSnapshot,
   MenuDoc,
   ArtifactListItem,
+  BrowserSettings,
 } from '../types'
 import { getLang, t } from '../i18n'
 
@@ -100,6 +129,9 @@ export interface PairedDevice {
   via?: 'pairing' | 'password'
   /** The web page it calls from, for a browser console on another address. */
   origin?: string
+  /** `sync`: another CowAgent that joined this one's asset sync and may do nothing else. */
+  scope?: '' | 'sync'
+  instance_id?: string
   last_ip?: string
   online?: boolean
 }
@@ -565,6 +597,7 @@ class ApiClient {
     content?: string
     request_id?: string
     timestamp?: number
+    schedule_task_id?: string
   }> {
     return this.request('/poll', {
       method: 'POST',
@@ -572,10 +605,20 @@ class ApiClient {
     })
   }
 
-  async cancel(opts: { requestId?: string; sessionId?: string; lang?: string }): Promise<{ status: string; cancelled: number }> {
+  async cancel(opts: {
+    requestId?: string
+    sessionId?: string
+    agentId?: string
+    lang?: string
+  }): Promise<{ status: string; cancelled: number }> {
     return this.request('/cancel', {
       method: 'POST',
-      body: JSON.stringify({ request_id: opts.requestId, session_id: opts.sessionId, lang: opts.lang }),
+      body: JSON.stringify({
+        request_id: opts.requestId,
+        session_id: opts.sessionId,
+        agent_id: opts.agentId,
+        lang: opts.lang,
+      }),
     })
   }
 
@@ -588,8 +631,11 @@ class ApiClient {
     return `${url}${sep}token=${encodeURIComponent(token)}`
   }
 
-  createSSEStream(requestId: string): EventSource {
-    return new EventSource(this.withToken(`${this.baseUrl}/stream?request_id=${requestId}`))
+  // `afterSeq` resumes a stream that is already running (a task's live round),
+  // skipping the events the caller has already rendered from history.
+  createSSEStream(requestId: string, afterSeq?: number): EventSource {
+    const after = afterSeq != null ? `&after_seq=${afterSeq}` : ''
+    return new EventSource(this.withToken(`${this.baseUrl}/stream?request_id=${requestId}${after}`))
   }
 
   async deleteMessage(opts: {
@@ -743,8 +789,9 @@ class ApiClient {
    * Unlike the preview URL used for rendering, this reports the `mtime` to pass
    * back on save and whether the file is editable at all.
    */
-  async workspaceRead(path: string, session?: string): Promise<WorkspaceReadResult & ApiResult> {
-    return this.request(`/api/workspace/read?path=${encodeURIComponent(path)}${this.sessionQuery(session)}`)
+  async workspaceRead(path: string, session?: string, agent?: string): Promise<WorkspaceReadResult & ApiResult> {
+    const agentQuery = agent ? `&agent=${encodeURIComponent(agent)}` : ''
+    return this.request(`/api/workspace/read?path=${encodeURIComponent(path)}${this.sessionQuery(session)}${agentQuery}`)
   }
 
   /**
@@ -759,6 +806,8 @@ class ApiClient {
     path: string
     content: string
     session?: string
+    /** The Agent the session belongs to, when it may not be the default one. */
+    agent?: string
     expectedMtime?: number | null
   }): Promise<WorkspaceWriteResult & ApiResult> {
     return this.request('/api/workspace/write', {
@@ -767,6 +816,7 @@ class ApiClient {
         path: args.path,
         content: args.content,
         session: args.session || '',
+        agent: args.agent || '',
         expected_mtime: args.expectedMtime ?? null,
       }),
     })
@@ -1037,6 +1087,62 @@ class ApiClient {
     return this.request(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 
+  // ---------------------------------------------------------
+  // Asset sync and change history
+  // ---------------------------------------------------------
+
+  // Assets belong to the device, not an Agent: an explicit empty agent_id
+  // keeps the active Agent off these requests.
+
+  async getAssetsStatus(): Promise<AssetsResult & { sync?: AssetsSync }> {
+    return this.request('/api/assets/status?agent_id=')
+  }
+
+  async assetsSync(body: SyncAction): Promise<AssetsResult & { sync?: AssetsSync }> {
+    return this.request('/api/assets/sync', { method: 'POST', body: JSON.stringify({ agent_id: '', ...body }) })
+  }
+
+  /** Newest first; with `path`, only the versions that changed that file. */
+  async getAssetsLog(limit: number, offset = 0, path = ''): Promise<AssetsResult & { versions?: AssetVersion[]; more?: boolean }> {
+    const qs = new URLSearchParams({ agent_id: '', limit: String(limit), offset: String(offset) })
+    if (path) qs.set('path', path)
+    return this.request(`/api/assets/log?${qs.toString()}`)
+  }
+
+  /** A version and the files it changed, without their diffs: one file's diff is fetched when opened. */
+  async getAssetsVersion(id: string): Promise<AssetsResult & { version?: AssetVersionDetail }> {
+    return this.request(`/api/assets/versions/${encodeURIComponent(id)}?agent_id=&diffs=0`)
+  }
+
+  async getAssetsFileDiff(id: string, path: string): Promise<AssetFileDiff> {
+    const qs = new URLSearchParams({ agent_id: '', path })
+    const data: AssetsResult & { file?: AssetFileDiff; version?: AssetVersionDetail } = await this.request(
+      `/api/assets/versions/${encodeURIComponent(id)}?${qs.toString()}`,
+    )
+    if (data.status !== 'success') throw new Error(data.message || 'request failed')
+    // A server from before per-file diffs answers with the whole version.
+    const file = data.file ?? data.version?.files.find((f) => f.path === path)
+    if (!file || !Array.isArray(file.lines)) throw new Error('No diff for this file')
+    return file as AssetFileDiff
+  }
+
+  async revertAssetsVersion(id: string): Promise<AssetsResult & { version?: string }> {
+    return this.request(`/api/assets/versions/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: JSON.stringify({ agent_id: '', action: 'revert' }),
+    })
+  }
+
+  /** Puts `path` back as it was in `version`. */
+  async restoreAsset(path: string, version: string): Promise<AssetsResult & { version?: string }> {
+    return this.request('/api/assets/restore', { method: 'POST', body: JSON.stringify({ agent_id: '', path, version }) })
+  }
+
+  async compareAsset(path: string, blob: string): Promise<AssetsResult & { compare?: AssetCompare }> {
+    const qs = new URLSearchParams({ agent_id: '', path, blob })
+    return this.request(`/api/assets/compare?${qs.toString()}`)
+  }
+
   /** Guest pages belong to the instance, not an Agent, and their errors carry a reason code. */
   private async shareRequest<T>(path: string, method = 'GET', body?: unknown | FormData): Promise<T> {
     const isForm = body instanceof FormData
@@ -1064,10 +1170,6 @@ class ApiClient {
 
   listGuestShares(): Promise<GuestSharesOverview> {
     return this.shareRequest('')
-  }
-
-  setGuestSharesEnabled(enabled: boolean): Promise<{ feature: GuestFeature }> {
-    return this.shareRequest('', 'PUT', { enabled })
   }
 
   getGuestShare(slug: string): Promise<{ share: GuestShare }> {
@@ -1352,6 +1454,15 @@ class ApiClient {
     return data.tools
   }
 
+  async getBrowserSettings(): Promise<BrowserSettings> {
+    return this.request('/api/tools/browser/settings')
+  }
+
+  /** `null` clears a value back to the deployment default. */
+  async saveBrowserSettings(updates: { max_tabs: number | null; idle_timeout: number | null }): Promise<BrowserSettings> {
+    return this.request('/api/tools/browser/settings', { method: 'POST', body: JSON.stringify(updates) })
+  }
+
   // The global Skills page stays global (no agent scope), matching the web
   // console: it manages the shared skill library. Per-Agent skill *selection*
   // is a separate concern handled on the Agents page, which passes an explicit
@@ -1407,6 +1518,14 @@ class ApiClient {
     return this.request('/api/skills', {
       method: 'POST',
       body: JSON.stringify({ action: 'install', spec, ...(meta ? { meta } : {}) }),
+    })
+  }
+
+  /** A page of the skill hub catalogue, or matches for `q` when given. */
+  async listSkillHub(q: string, page: number, lang: string): Promise<SkillHubList> {
+    return this.request('/api/skills', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'hub_list', q, page, lang }),
     })
   }
 
@@ -1608,6 +1727,14 @@ class ApiClient {
     return data.tasks
   }
 
+  // One task by id, whichever Agent owns it; null once it no longer exists.
+  async getSchedulerTask(taskId: string): Promise<SchedulerTask | null> {
+    const data = await this.request<{ status: string; tasks?: SchedulerTask[] }>(
+      `/api/scheduler?agent_id=&task_id=${encodeURIComponent(taskId)}`
+    )
+    return data.tasks?.[0] || null
+  }
+
   // Execution history for scheduled tasks, newest first. In multi-Agent mode we
   // send an explicit empty agent_id so the backend returns the whole team's
   // history (mirroring the task list); single-Agent mode omits the param.
@@ -1694,11 +1821,13 @@ class ApiClient {
   // Create a cross-channel task for a trusted recipient. The backend derives the
   // owning Agent from the recipient's channel instance and rejects any receiver
   // not already in the trusted directory, so the client only names the target.
+  // A console-only task (no channel_type / receiver) names the Agent that runs it.
   async createTask(payload: {
     name: string
     enabled: boolean
     schedule: TaskSchedule
     action: TaskAction
+    agent_id?: string
   }): Promise<{ status: string; task?: SchedulerTask; message?: string }> {
     return this.request('/api/scheduler/create', {
       method: 'POST',
@@ -1725,6 +1854,144 @@ class ApiClient {
     return data.recipients || []
   }
 
+  // Every schedule's slots over the days split by `bounds` (the local midnights,
+  // epoch seconds, ascending, 2 to 15 of them) and what became of each slot.
+  async getSchedulerCalendar(bounds: number[]): Promise<CalendarResponse> {
+    const qs = bounds.map((b) => Math.floor(b)).join(',')
+    return this.taskRequest<CalendarResponse>(`/api/scheduler/calendar?agent_id=&bounds=${qs}`)
+  }
+
+  // ---------------------------------------------------------
+  // Background tasks, approvals and the inbox
+  // ---------------------------------------------------------
+
+  // Like request(), but these endpoints answer a refusal with
+  // {status: 'error', message} and HTTP 200, so surface that message as the error.
+  private async taskRequest<T>(path: string, options?: RequestInit): Promise<T> {
+    const data = await this.request<{ status?: string; message?: string } & T>(path, options)
+    if (!data || data.status !== 'success') throw new Error(data?.message || 'request failed')
+    return data
+  }
+
+  private taskPost<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
+    // An explicit agent_id keeps the active Agent from being stamped onto a
+    // task-level action; the task id alone names what to act on.
+    return this.taskRequest<T>(path, { method: 'POST', body: JSON.stringify({ agent_id: '', ...body }) })
+  }
+
+  // Every Agent's tasks (an explicit empty agent_id), newest first.
+  async listBoardTasks(query: TaskListQuery = {}): Promise<TaskListResponse> {
+    const qs = new URLSearchParams({ agent_id: '' })
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '' && value !== null) qs.set(key, String(value))
+    }
+    return this.taskRequest<TaskListResponse>(`/api/tasks?${qs.toString()}`)
+  }
+
+  async createBoardTask(input: TaskCreateInput): Promise<BoardTask> {
+    const data = await this.taskRequest<{ task: BoardTask }>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ agent_id: '', ...input }),
+    })
+    return data.task
+  }
+
+  async getBoardTask(id: number): Promise<{ task: BoardTaskDetail; approvals: BoardApproval[] }> {
+    return this.taskRequest(`/api/tasks/${id}?agent_id=`)
+  }
+
+  async cancelBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/cancel`)
+  }
+
+  async retryBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/retry`)
+  }
+
+  async deleteBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/delete`)
+  }
+
+  async readBoardTask(id: number): Promise<void> {
+    await this.taskPost(`/api/tasks/${id}/read`)
+  }
+
+  // A follow-up message: steers the running round, or queues / reopens the task.
+  async replyBoardTask(id: number, message: string, attachments: Attachment[] = []): Promise<ReplyMode> {
+    const files = attachments.map(({ file_path, file_name, file_type }) => ({ file_path, file_name, file_type }))
+    const data = await this.taskPost<{ mode: ReplyMode }>(`/api/tasks/${id}/reply`, { message, attachments: files })
+    return data.mode
+  }
+
+  // Change where a task reports (null target is the console) or its approval points.
+  async updateBoardTask(
+    id: number,
+    updates: { target?: TaskTargetRef | null; checkpoints?: string[] }
+  ): Promise<BoardTask> {
+    const data = await this.taskPost<{ task: BoardTask }>(`/api/tasks/${id}/update`, updates)
+    return data.task
+  }
+
+  async getTaskTargets(): Promise<TaskTargetBot[]> {
+    const data = await this.taskRequest<{ bots: TaskTargetBot[] }>('/api/tasks/targets?agent_id=')
+    return data.bots || []
+  }
+
+  async getTaskModels(): Promise<TaskModelGroup[]> {
+    const data = await this.taskRequest<{ providers: TaskModelGroup[] }>('/api/tasks/models?agent_id=')
+    return data.providers || []
+  }
+
+  async getTaskSettings(): Promise<TaskSettings> {
+    const data = await this.taskRequest<{ settings: TaskSettings }>('/api/tasks/settings?agent_id=')
+    return data.settings
+  }
+
+  async saveTaskSettings(settings: Partial<TaskSettings>): Promise<TaskSettings> {
+    const data = await this.taskPost<{ settings: TaskSettings }>('/api/tasks/settings', settings)
+    return data.settings
+  }
+
+  // Counts plus what happened since `since`. With `wait`, the server holds the
+  // request (at most ~25s) until something changes from `etag`.
+  async getTaskSummary(opts: { since?: number; wait?: number; etag?: string } = {}): Promise<TaskSummary> {
+    const qs = new URLSearchParams({ agent_id: '' })
+    if (opts.since) qs.set('since', String(opts.since))
+    if (opts.wait) qs.set('wait', String(opts.wait))
+    if (opts.etag) qs.set('etag', opts.etag)
+    return this.taskRequest<TaskSummary>(`/api/tasks/summary?${qs.toString()}`)
+  }
+
+  async getTaskInbox(limit = 20, before = ''): Promise<InboxPage> {
+    const qs = new URLSearchParams({ agent_id: '', limit: String(limit) })
+    if (before) qs.set('before', before)
+    return this.taskRequest<InboxPage>(`/api/tasks/inbox?${qs.toString()}`)
+  }
+
+  async markTaskInboxRead(): Promise<void> {
+    await this.taskPost('/api/tasks/inbox')
+  }
+
+  async listApprovals(status = 'pending', limit = 50, before = ''): Promise<{ approvals: BoardApproval[]; cursor: string | null }> {
+    const qs = new URLSearchParams({ agent_id: '', status, limit: String(limit) })
+    if (before) qs.set('before', before)
+    return this.taskRequest(`/api/approvals?${qs.toString()}`)
+  }
+
+  async decideApproval(
+    id: number,
+    decision: 'approve' | 'reject',
+    opts: { note?: string; choice?: number } = {}
+  ): Promise<BoardApproval> {
+    // `choice` is the index of the option picked; a plain yes or no sends none.
+    const data = await this.taskPost<{ approval: BoardApproval }>(`/api/approvals/${id}/decide`, {
+      decision,
+      note: opts.note || '',
+      ...(opts.choice != null ? { choice: opts.choice } : {}),
+    })
+    return data.approval
+  }
+
   async setChannelProject(channel: string, instanceId: string, projectDir: string): Promise<ApiResult> {
     return this.request('/api/channels', {
       method: 'POST',
@@ -1747,6 +2014,50 @@ class ApiClient {
     return this.request('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ action: 'rename', channel, instance_id: instanceId, name }),
+    })
+  }
+
+  // Who may talk to one channel's bot. Every access_* action answers with the
+  // channel's refreshed access view; access_claim / access_claim_status answer
+  // with the claim code or its state instead.
+  async channelAccess<T = ChannelAccessView>(
+    action: 'access_get' | 'access_set_admin' | 'access_set_others' | 'access_claim' | 'access_claim_status',
+    channel: string,
+    instanceId: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<T & { status: string; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ action, channel, instance_id: instanceId, ...extra }),
+    })
+  }
+
+  async listContacts(
+    source: string,
+    query: string
+  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'contacts_list', source, query }),
+    })
+  }
+
+  // An empty name or avatar clears that override.
+  async setContactAlias(
+    contact: Pick<Contact, 'instance_id' | 'id' | 'kind'>,
+    name: string,
+    avatar: string
+  ): Promise<{ status: string; contact?: Contact; message?: string }> {
+    return this.request('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'contacts_set_alias',
+        instance_id: contact.instance_id,
+        id: contact.id,
+        kind: contact.kind,
+        name,
+        avatar,
+      }),
     })
   }
 
