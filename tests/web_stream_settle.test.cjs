@@ -107,6 +107,42 @@ test('a stop asked for by "send now" frees the conversation at once', () => {
     assert.deepEqual(env.settled, [`${env.key}:stopped`]);
 });
 
+test('after "send now", the second "cancelled" leaves the next turn\'s stop button alone', () => {
+    const env = setup();
+    const node = () => ({
+        dataset: {},
+        classList: { add() {}, remove() {} },
+        querySelector: () => null,
+        insertAdjacentHTML() {},
+    });
+    const bubble = { ...node(), querySelector: () => node() };
+    Object.assign(env.context, {
+        takesOverAfterStop: key => key === env.key,
+        document: { createElement: () => bubble },
+        liveSpeakerAgent: () => null,
+        sharedConversation: () => false,
+        escapeHtml: s => s,
+        agentAvatarHTML: () => '',
+        formatTime: () => '',
+        currentLang: 'en',
+        refreshChatScrollControls() {},
+        replyStatusHtml: () => '',
+    });
+    env.context.messagesDiv.appendChild = () => {};
+    const es = env.start();
+
+    // The /cancel endpoint's own event hands the conversation over.
+    env.emit(es, { type: 'cancelled', seq: 1 });
+    assert.deepEqual(env.settled, [`${env.key}:stopped`]);
+
+    // The next message is streaming when the stopped run reports its own stop.
+    env.context.sessionActiveRequest[env.key] = 'r2';
+    const resets = env.calls.reset;
+    env.emit(es, { type: 'cancelled', seq: 2 });
+    assert.equal(env.calls.reset, resets);
+    assert.equal(env.context.sessionActiveRequest[env.key], 'r2');
+});
+
 test('a conversation in the background is freed on "done" too', () => {
     const env = setup();
     const es = env.start();

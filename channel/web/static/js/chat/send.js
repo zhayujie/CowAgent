@@ -851,7 +851,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                 if (!stepsEl.querySelector('.agent-status-step')) {
                     stepsEl.insertAdjacentHTML('beforeend', replyStatusHtml('cancelled'));
                 }
-                resetSendBtnSendMode();
+                resetComposer();
 
             } else if (item.type === 'done') {
                 // The answer is persisted, but async attachments may still
