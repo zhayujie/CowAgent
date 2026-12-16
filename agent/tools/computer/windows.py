@@ -162,19 +162,24 @@ def pick_app(wanted: str, apps: List[Tuple[str, AppRef]]) -> Optional[Tuple[AppR
     return (partial[0][2], partial[0][1]) if partial else None
 
 
-def start_app_ref(app_id: str, resolve_folder, exe_by_name: Dict[str, str], name: str) -> AppRef:
+def start_app_ref(app_id: str, resolve_folder, shortcuts: Dict[str, Tuple[str, str]], name: str) -> AppRef:
     """An entry of Get-StartApps as an AppRef: a packaged app's id carries its package family;
-    a path, or a known folder's GUID and a path, names its executable."""
+    a path, or a known folder's GUID and a path, names its executable. ``shortcuts`` maps a Start
+    menu name to its (.lnk path, executable)."""
     target = "shell:AppsFolder\\" + app_id
     if "!" in app_id:
         return AppRef(target, family=app_id.split("!", 1)[0])
+    # Started from its shortcut, a desktop app hands over to a copy already running; started from
+    # its bare executable, some open a second copy instead.
+    shortcut, shortcut_exe = shortcuts.get(name.lower(), ("", ""))
+    target = shortcut or target
     path = app_id
     if app_id.startswith("{") and "}" in app_id:
         folder = resolve_folder(app_id[:app_id.index("}") + 1])
         path = ntpath.join(folder, app_id[app_id.index("}") + 1:].lstrip("\\")) if folder else ""
     if path.lower().endswith(".exe"):
         return AppRef(target, exe=path)
-    return AppRef(target, exe=exe_by_name.get(name.lower(), ""))
+    return AppRef(target, exe=shortcut_exe)
 
 
 # ---------------------------------------------------------------------------
@@ -721,16 +726,16 @@ def _load_apps():
 def _read_apps() -> List[Tuple[str, AppRef]]:
     shortcuts = _start_menu_shortcuts()
     targets = _shortcut_targets([path for _, path in shortcuts])
-    exe_by_name: Dict[str, str] = {}
+    by_name: Dict[str, Tuple[str, str]] = {}
     apps: List[Tuple[str, AppRef]] = []
     for name, path in shortcuts:
         target = targets.get(path, "")
         exe = target if target.lower().endswith(".exe") else ""
         if exe:
-            exe_by_name.setdefault(name.lower(), exe)
+            by_name.setdefault(name.lower(), (path, exe))
         apps.append((name, AppRef(path, exe=exe)))
     # The All apps list has Store apps too, and the names Windows shows in the user's language.
-    started = [(name, start_app_ref(app_id, _known_folder, exe_by_name, name)) for name, app_id in _start_apps()]
+    started = [(name, start_app_ref(app_id, _known_folder, by_name, name)) for name, app_id in _start_apps()]
     return started + apps
 
 

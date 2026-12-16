@@ -40,13 +40,13 @@ def test_keys_take_windows_names_and_mac_shortcuts_mean_ctrl():
 
 def test_apps_are_found_by_name_then_executable_then_part_of_the_name():
     chrome = AppRef("chrome.lnk", exe=r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-    wechat = AppRef("shell:AppsFolder\\Tencent.WeChat", exe=r"C:\Program Files\Tencent\WeChat\WeChat.exe")
+    chatter = AppRef("shell:AppsFolder\\Example.Chatter", exe=r"C:\Program Files\Example\Chatter\Chatter.exe")
     notes = AppRef("shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
                    family="Microsoft.WindowsNotepad_8wekyb3d8bbwe")
-    apps = [("Google Chrome", chrome), ("微信", wechat), ("记事本", notes), ("Chrome Remote Desktop", AppRef("x"))]
-    assert windows.pick_app("微信", apps) == (wechat, "微信")
+    apps = [("Google Chrome", chrome), ("畅聊", chatter), ("记事本", notes), ("Chrome Remote Desktop", AppRef("x"))]
+    assert windows.pick_app("畅聊", apps) == (chatter, "畅聊")
     assert windows.pick_app("chrome", apps) == (chrome, "Google Chrome")
-    assert windows.pick_app("wechat.exe", apps) == (wechat, "微信")
+    assert windows.pick_app("chatter.exe", apps) == (chatter, "畅聊")
     assert windows.pick_app("Remote", apps)[1] == "Chrome Remote Desktop"
     assert windows.pick_app("nothing", apps) is None
     assert windows.pick_app("", apps) is None
@@ -59,8 +59,18 @@ def test_start_menu_entries_say_how_to_tell_their_process():
     assert packaged.target == "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
     in_folder = windows.start_app_ref("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe", folders.get, {}, "Notepad")
     assert in_folder.exe == r"C:\Windows\System32\notepad.exe"
-    by_id = windows.start_app_ref("Tencent.WeChat", folders.get, {"微信": r"C:\WeChat\WeChat.exe"}, "微信")
-    assert by_id.exe == r"C:\WeChat\WeChat.exe" and not by_id.family
+    lnk = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\畅聊\畅聊.lnk"
+    shortcuts = {"畅聊": (lnk, r"D:\Chatter\Chatter.exe")}
+    by_id = windows.start_app_ref("Example.Chatter", folders.get, shortcuts, "畅聊")
+    assert by_id.exe == r"D:\Chatter\Chatter.exe" and not by_id.family
+    # Started from its shortcut, not its bare executable, so a running copy is brought up.
+    assert by_id.target == lnk
+    by_path = windows.start_app_ref(r"D:\Chatter\Chatter.exe", folders.get, shortcuts, "畅聊")
+    assert by_path == AppRef(lnk, exe=r"D:\Chatter\Chatter.exe")
+    assert windows.start_app_ref(r"D:\Tools\tool.exe", folders.get, shortcuts, "Tool").target == \
+        "shell:AppsFolder\\D:\\Tools\\tool.exe"
+    assert windows.start_app_ref("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", folders.get,
+                                 {"calculator": (lnk, "x.exe")}, "Calculator").target.startswith("shell:")
 
 
 def test_a_process_belongs_to_an_app_by_its_executable_or_the_apps_own_folder():
@@ -106,26 +116,26 @@ def test_the_first_open_waits_for_the_apps_and_later_ones_do_not(monkeypatch):
 
 
 def test_an_app_is_in_the_tray_only_while_it_has_no_window_up(monkeypatch):
-    weixin = AppRef("Weixin.exe", exe="Weixin.exe", name="微信")
+    chatter = AppRef("Chatter.exe", exe="Chatter.exe", name="畅聊")
     monkeypatch.setattr(windows, "_tray_window", lambda ref: 2949690)
     monkeypatch.setattr(windows, "running_app", lambda ref: None)
-    assert windows.in_tray(weixin)
-    monkeypatch.setattr(windows, "running_app", lambda ref: 30712)
-    assert not windows.in_tray(weixin)
+    assert windows.in_tray(chatter)
+    monkeypatch.setattr(windows, "running_app", lambda ref: 5100)
+    assert not windows.in_tray(chatter)
     monkeypatch.setattr(windows, "running_app", lambda ref: None)
     monkeypatch.setattr(windows, "_tray_window", lambda ref: None)
-    assert not windows.in_tray(weixin)
+    assert not windows.in_tray(chatter)
 
 
 def test_only_a_hidden_window_titled_with_the_apps_name_is_taken_for_its_main_window(monkeypatch):
     import types
 
     windows_ = {  # hwnd: (title, visible, size, pid, cloaked)
-        1: ("WxTrayIconMessageWindow", False, (1280, 960), 30712, False),
-        2: ("微信", False, (1342, 902), 30712, True),
-        3: ("微信", False, (1342, 902), 4242, False),
-        4: ("微信", True, (900, 600), 30712, False),
-        5: ("微信", True, (800, 500), 30712, True),
+        1: ("TrayIconMessageWindow", False, (1280, 960), 5100, False),
+        2: ("畅聊", False, (1342, 902), 5100, True),
+        3: ("畅聊", False, (1342, 902), 4242, False),
+        4: ("畅聊", True, (900, 600), 5100, False),
+        5: ("畅聊", True, (800, 500), 5100, True),
     }
     monkeypatch.setattr(windows, "_WNDENUMPROC", lambda visit: visit, raising=False)
     monkeypatch.setattr(windows, "user32", types.SimpleNamespace(
@@ -137,12 +147,12 @@ def test_only_a_hidden_window_titled_with_the_apps_name_is_taken_for_its_main_wi
     monkeypatch.setattr(windows, "_frame", lambda hwnd: (0.0, 0.0) + tuple(float(v) for v in windows_[hwnd][2]))
     monkeypatch.setattr(windows, "_window_pid", lambda hwnd: windows_[hwnd][3])
     monkeypatch.setattr(windows, "_cloaked", lambda hwnd: windows_[hwnd][4])
-    monkeypatch.setattr(windows, "app_matches", lambda pid, ref: pid == 30712)
+    monkeypatch.setattr(windows, "app_matches", lambda pid, ref: pid == 5100)
 
-    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) == 2
-    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe")) is None
+    assert windows._tray_window(AppRef("Chatter.exe", exe="Chatter.exe", name="畅聊")) == 2
+    assert windows._tray_window(AppRef("Chatter.exe", exe="Chatter.exe")) is None
     del windows_[2]
     # Shown from outside but still cloaked: the app has not brought it back.
-    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) == 5
+    assert windows._tray_window(AppRef("Chatter.exe", exe="Chatter.exe", name="畅聊")) == 5
     del windows_[5]
-    assert windows._tray_window(AppRef("Weixin.exe", exe="Weixin.exe", name="微信")) is None
+    assert windows._tray_window(AppRef("Chatter.exe", exe="Chatter.exe", name="畅聊")) is None
