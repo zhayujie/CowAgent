@@ -7,6 +7,8 @@ Covers:
   - browser WebM recordings are repacked as Ogg Opus without ffmpeg/pydub,
     and Ogg Opus is uploaded as is
   - other formats are converted to WAV first, and the temp file is removed
+  - audio over the per-request limit is sent in pieces cut at a pause and
+    the texts are joined
   - HTTP errors / empty text become an ERROR reply
   - textToVoice posts text + voice_id and writes the streamed audio
   - an auto-picked DeepSeek ignores another vendor's tts_voice_id
@@ -208,6 +210,104 @@ class TestDeepSeekVoiceToText(unittest.TestCase):
         self.assertIn("network", offline.content)
         self.assertIn("ffmpeg", no_ffmpeg.content)
         post.assert_not_called()
+
+
+def _recording_post(texts):
+    """A requests.post stand-in that records each upload's mime and seconds."""
+    sent = []
+
+    def _post(url, headers, files, timeout):
+        name, f, mime = files["file"]
+        path = f.name
+        if mime == "audio/wav":
+            with wave.open(path, "rb") as w:
+                seconds = w.getnframes() / w.getframerate()
+        else:
+            seconds = deepseek_voice.webm_opus.ogg_opus_samples(path) / 48000
+        sent.append({"path": path, "mime": mime, "seconds": seconds})
+        return _response(body={"text": texts[len(sent) - 1], "duration_ms": int(seconds * 1000)})
+
+    return sent, _post
+
+
+class TestDeepSeekLongAudio(unittest.TestCase):
+    def test_long_webm_is_sent_in_pieces_cut_at_a_pause(self):
+        from tests.test_webm_opus import _webm
+
+        # 20 ms packets for 150 s, with a quiet stretch around 100 s.
+        packets = [b"\x08" + (b"q" if 4990 <= i < 5010 else b"s" * 60) for i in range(7500)]
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "a.webm")
+            Path(src).write_bytes(_webm(packets))
+            sent, post = _recording_post(["前半段，", "后半段。"])
+            with patch.object(deepseek_voice, "conf", _conf(deepseek_api_key="k")), \
+                    patch.object(deepseek_voice, "_convert_to_wav") as conv, \
+                    patch.object(deepseek_voice.requests, "post", side_effect=post):
+                reply = DeepSeekVoice().voiceToText(src)
+
+        conv.assert_not_called()
+        self.assertEqual((reply.type, reply.content), (ReplyType.TEXT, "前半段，后半段。"))
+        self.assertEqual([s["mime"] for s in sent], ["audio/ogg", "audio/ogg"])
+        self.assertAlmostEqual(sent[0]["seconds"], 100, delta=0.3)
+        self.assertAlmostEqual(sent[0]["seconds"] + sent[1]["seconds"], 150, delta=0.1)
+        self.assertFalse(any(os.path.exists(s["path"]) for s in sent))
+
+    def test_long_wav_is_sent_in_pieces_cut_at_a_pause(self):
+        rate = 16000
+        loud, quiet = b"\xe8\x03" * rate, b"\x00\x00" * rate
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = os.path.join(tmp, "a.wav")
+            with wave.open(audio, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes(loud * 95 + quiet + loud * 134)
+            sent, post = _recording_post(["Part one", "part two", "end"])
+            with patch.object(deepseek_voice, "conf", _conf(deepseek_api_key="k")), \
+                    patch.object(deepseek_voice.requests, "post", side_effect=post):
+                reply = DeepSeekVoice().voiceToText(audio)
+            self.assertTrue(os.path.exists(audio))
+
+        self.assertEqual(reply.content, "Part one part two end")
+        self.assertEqual(len(sent), 3)
+        self.assertTrue(95 <= sent[0]["seconds"] <= 96)
+        self.assertTrue(all(s["seconds"] <= deepseek_voice.ASR_CHUNK_SECONDS for s in sent))
+        self.assertAlmostEqual(sum(s["seconds"] for s in sent), 230, delta=0.01)
+        self.assertFalse(any(os.path.exists(s["path"]) for s in sent))
+
+    def test_long_ogg_is_converted_instead_of_sent_as_is(self):
+        from tests.test_webm_opus import _webm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src, audio = os.path.join(tmp, "a.webm"), os.path.join(tmp, "a.opus")
+            Path(src).write_bytes(_webm([b"\x08" + b"s" * 20] * 7000))
+            deepseek_voice.webm_opus.webm_to_ogg(src, audio)
+            with patch.object(deepseek_voice, "conf", _conf(deepseek_api_key="k")), \
+                    patch.object(deepseek_voice, "_convert_to_wav",
+                                 side_effect=lambda s, d: _write_wav(d)) as conv, \
+                    patch.object(deepseek_voice.requests, "post", return_value=_response(body={"text": "x"})):
+                DeepSeekVoice().voiceToText(audio)
+        conv.assert_called_once()
+
+    def test_a_failed_piece_fails_the_whole_recognition(self):
+        rate = 8000
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = os.path.join(tmp, "a.wav")
+            with wave.open(audio, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes(b"\x10\x00" * rate * 150)
+            responses = [_response(body={"text": "ok"}), _response(500, {"error": "x"})]
+            with patch.object(deepseek_voice, "conf", _conf(deepseek_api_key="k")), \
+                    patch.object(deepseek_voice.requests, "post", side_effect=responses):
+                reply = DeepSeekVoice().voiceToText(audio)
+        self.assertEqual(reply.type, ReplyType.ERROR)
+
+    def test_pieces_join_with_a_space_only_between_latin_text(self):
+        self.assertEqual(deepseek_voice._join_texts(["你好，", "世界"]), "你好，世界")
+        self.assertEqual(deepseek_voice._join_texts(["Hello,", "world"]), "Hello, world")
+        self.assertEqual(deepseek_voice._join_texts(["Hi.", "然后"]), "Hi.然后")
 
 
 class TestDeepSeekTextToVoice(unittest.TestCase):

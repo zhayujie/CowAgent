@@ -214,8 +214,25 @@ def _ogg_page(packets, granule: int, serial: int, seq: int, flags: int) -> bytes
     return bytes(page)
 
 
-def webm_to_ogg(src: str, dst: str) -> None:
-    """Rewrite the Opus track of a WebM file as an Ogg Opus file.
+def opus_samples(packet: bytes) -> int:
+    """Samples at 48 kHz carried by one Opus packet."""
+    return _opus_samples(packet)
+
+
+def ogg_opus_samples(path: str) -> int:
+    """Duration of an Ogg Opus file in 48 kHz samples, from its last page."""
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - 65536))
+        tail = f.read()
+    pos = tail.rfind(b"OggS")
+    if pos < 0 or pos + 14 > len(tail):
+        return 0
+    return max(0, struct.unpack_from("<q", tail, pos + 6)[0])
+
+
+def read_webm_opus(src: str):
+    """Return (track, packets) of the Opus track of a WebM file.
 
     Raises ValueError when the input holds no usable Opus track.
     """
@@ -231,7 +248,19 @@ def webm_to_ogg(src: str, dst: str) -> None:
     packets = [p for t, p in blocks if t == number and p]
     if not packets:
         raise ValueError("no Opus packets")
+    return track, packets
 
+
+def webm_to_ogg(src: str, dst: str) -> None:
+    """Rewrite the Opus track of a WebM file as an Ogg Opus file.
+
+    Raises ValueError when the input holds no usable Opus track.
+    """
+    write_ogg(*read_webm_opus(src), dst)
+
+
+def write_ogg(track, packets, dst: str) -> None:
+    """Write Opus packets of a track from read_webm_opus as an Ogg Opus file."""
     serial = random.getrandbits(32)
     pages = [
         _ogg_page([_opus_head(track)], 0, serial, 0, _OGG_BOS),

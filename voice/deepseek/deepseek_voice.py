@@ -16,10 +16,12 @@ Docs:
 - https://api-docs.deepseek.com/zh-cn/guides/asr
 - https://api-docs.deepseek.com/zh-cn/guides/tts
 """
+import array
 import datetime
 import os
 import random
 import struct
+import sys
 import tempfile
 import wave
 
@@ -39,6 +41,11 @@ DEFAULT_API_BASE = "https://api.deepseek.com/v1"
 DEFAULT_TTS_VOICE = "stella"
 REQUEST_TIMEOUT = (5, 120)
 MAX_ASR_BYTES = 8 * 1024 * 1024
+# The endpoint takes up to 120 s per request; longer audio is sent in pieces
+# of at most this length, each cut at the quietest spot of its last stretch.
+ASR_CHUNK_SECONDS = 110
+ASR_SPLIT_WINDOW_SECONDS = 20
+OPUS_RATE = 48000
 ASR_WAV_RATES = {8000, 16000, 22050, 24000, 32000, 44100, 48000}
 ASR_FAILED_MSG = "语音识别失败，请稍后再试"
 ASR_FAILED_MSG_EN = "Speech recognition failed, please try again later"
@@ -139,32 +146,139 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
-def _prepare_upload(voice_file: str):
-    """Return (path, mime, temp_path) of a file the ASR endpoint accepts.
+def _plan_cuts(blocks, max_len: int, window: int):
+    """Split ``blocks`` [(length, loudness)] into runs no longer than max_len.
 
-    temp_path is the file created here (None when the input is sent as is).
+    Each cut lands on the quietest spot within ``window`` of the run's end.
+    Returns the index where every run after the first starts.
+    """
+    cuts, start, n = [], 0, len(blocks)
+    while True:
+        length, end = 0, start
+        while end < n and length + blocks[end][0] <= max_len:
+            length += blocks[end][0]
+            end += 1
+        end = max(end, start + 1)
+        if end >= n:
+            return cuts
+        best, best_score, tail = end, None, 0
+        for j in range(end, start, -1):
+            if tail > window:
+                break
+            score = sum(b[1] for b in blocks[j - 1:j + 2])
+            if best_score is None or score < best_score:
+                best, best_score = j, score
+            tail += blocks[j - 1][0]
+        cuts.append(best)
+        start = best
+
+
+def _split_webm(voice_file: str, temps: list):
+    """Repack a browser recording as Ogg Opus pieces the endpoint accepts."""
+    track, packets = webm_opus.read_webm_opus(voice_file)
+    # ~100 ms blocks; Opus spends fewer bytes on silence, so size reads as loudness.
+    groups, blocks, current, samples, size = [], [], [], 0, 0
+    for p in packets:
+        current.append(p)
+        samples += webm_opus.opus_samples(p)
+        size += len(p)
+        if samples >= OPUS_RATE // 10:
+            groups.append(current)
+            blocks.append((samples, size))
+            current, samples, size = [], 0, 0
+    if current:
+        groups.append(current)
+        blocks.append((samples, size))
+    cuts = _plan_cuts(blocks, ASR_CHUNK_SECONDS * OPUS_RATE, ASR_SPLIT_WINDOW_SECONDS * OPUS_RATE)
+    parts = []
+    for begin, stop in zip([0] + cuts, cuts + [len(groups)]):
+        ogg = _temp_path(".ogg")
+        temps.append(ogg)
+        webm_opus.write_ogg(track, [p for g in groups[begin:stop] for p in g], ogg)
+        parts.append((ogg, "audio/ogg"))
+    return parts
+
+
+def _split_wav(path: str, temps: list):
+    """Cut a 16-bit PCM WAV into pieces the endpoint accepts."""
+    with wave.open(path, "rb") as w:
+        params = w.getparams()
+        rate = w.getframerate()
+        frames = w.readframes(w.getnframes())
+    frame_bytes = params.sampwidth * params.nchannels
+    if len(frames) // frame_bytes <= ASR_CHUNK_SECONDS * rate:
+        return [(path, "audio/wav")]
+    pcm = array.array("h", frames)
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    step = rate // 10 * params.nchannels
+    blocks = [
+        (rate // 10, sum(abs(s) for s in pcm[i:i + step:8]))
+        for i in range(0, len(pcm), step)
+    ]
+    cuts = _plan_cuts(blocks, ASR_CHUNK_SECONDS * rate, ASR_SPLIT_WINDOW_SECONDS * rate)
+    block_bytes = rate // 10 * frame_bytes
+    parts = []
+    for begin, stop in zip([0] + cuts, cuts + [len(blocks)]):
+        piece = _temp_path(".wav")
+        temps.append(piece)
+        with wave.open(piece, "wb") as out:
+            out.setparams(params)
+            out.writeframes(frames[begin * block_bytes:stop * block_bytes])
+        parts.append((piece, "audio/wav"))
+    return parts
+
+
+def _prepare_upload(voice_file: str, temps: list):
+    """Return [(path, mime)] of files the ASR endpoint accepts, in order.
+
+    Files created here are appended to ``temps``.
     """
     if _is_accepted_wav(voice_file):
-        return voice_file, "audio/wav", None
-    if webm_opus.is_ogg_opus(voice_file) and os.path.getsize(voice_file) <= MAX_ASR_BYTES:
-        return voice_file, "audio/ogg", None
+        return _split_wav(voice_file, temps)
+    if (
+        webm_opus.is_ogg_opus(voice_file)
+        and os.path.getsize(voice_file) <= MAX_ASR_BYTES
+        and webm_opus.ogg_opus_samples(voice_file) <= ASR_CHUNK_SECONDS * OPUS_RATE
+    ):
+        return [(voice_file, "audio/ogg")]
     if webm_opus.is_webm(voice_file):
         # Browser recordings: repack the Opus stream, which needs no ffmpeg.
-        ogg = _temp_path(".ogg")
         try:
-            webm_opus.webm_to_ogg(voice_file, ogg)
-            return ogg, "audio/ogg", ogg
+            return _split_webm(voice_file, temps)
         except Exception as e:
-            _remove_quietly(ogg)
             logger.warning(f"[DeepSeekVoice] webm remux failed, converting instead: {e}")
     # amr / silk / mp3 / m4a etc.: normalize to 16 kHz mono 16-bit PCM WAV.
     wav = _temp_path(".wav")
+    temps.append(wav)
     try:
         _convert_to_wav(voice_file, wav)
     except Exception as e:
-        _remove_quietly(wav)
         raise _ConvertError(str(e)) from e
-    return wav, "audio/wav", wav
+    return _split_wav(wav, temps)
+
+
+def _join_texts(texts) -> str:
+    joined = texts[0]
+    for text in texts[1:]:
+        # Space-separated scripts need a space at the seam; CJK does not.
+        sep = " " if joined[-1].isascii() and text[0].isascii() else ""
+        joined += sep + text
+    return joined
+
+
+def _recognize(path: str, mime: str, api_key: str):
+    """Return (status, body) of one ASR request."""
+    with open(path, "rb") as f:
+        response = requests.post(
+            f"{_api_base()}/tools/asr",
+            headers={"Authorization": f"Bearer {api_key}"},
+            files={"file": (os.path.basename(path), f, mime)},
+            timeout=REQUEST_TIMEOUT,
+        )
+    if response.status_code != 200:
+        return response.status_code, response.text
+    return 200, response.json()
 
 
 class DeepSeekVoice(Voice):
@@ -172,40 +286,31 @@ class DeepSeekVoice(Voice):
         pass
 
     def voiceToText(self, voice_file: str):
-        converted = None
+        temps = []
         try:
             api_key = conf().get("deepseek_api_key", "")
             if not api_key:
                 logger.error("[DeepSeekVoice] deepseek_api_key is not configured")
                 return Reply(ReplyType.ERROR, _missing_key())
 
-            upload, mime, converted = _prepare_upload(voice_file)
-
-            url = f"{_api_base()}/tools/asr"
-            with open(upload, "rb") as f:
-                response = requests.post(
-                    url,
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    files={"file": (os.path.basename(upload), f, mime)},
-                    timeout=REQUEST_TIMEOUT,
-                )
-            if response.status_code != 200:
-                logger.error(
-                    f"[DeepSeekVoice] voiceToText failed: status={response.status_code} "
-                    f"body={response.text[:500]}"
-                )
-                return Reply(ReplyType.ERROR, _failure(response.status_code, ASR_FAILED_MSG, ASR_FAILED_MSG_EN))
-
-            data = response.json()
-            text = data.get("text") if isinstance(data, dict) else None
-            if not isinstance(text, str) or not text.strip():
-                logger.warning(f"[DeepSeekVoice] voiceToText empty text: {data}")
+            texts, duration_ms = [], 0
+            for upload, mime in _prepare_upload(voice_file, temps):
+                status, data = _recognize(upload, mime, api_key)
+                if status != 200:
+                    logger.error(f"[DeepSeekVoice] voiceToText failed: status={status} body={data[:500]}")
+                    return Reply(ReplyType.ERROR, _failure(status, ASR_FAILED_MSG, ASR_FAILED_MSG_EN))
+                text = data.get("text") if isinstance(data, dict) else None
+                if isinstance(text, str) and text.strip():
+                    texts.append(text.strip())
+                else:
+                    logger.warning(f"[DeepSeekVoice] voiceToText empty text: {data}")
+                if isinstance(data, dict):
+                    duration_ms += data.get("duration_ms") or 0
+            if not texts:
                 return Reply(ReplyType.ERROR, _t("没有识别到说话内容，请再说一次", "No speech detected, please try again"))
 
-            text = text.strip()
-            logger.info(
-                f"[DeepSeekVoice] voiceToText text={text} duration_ms={data.get('duration_ms')}"
-            )
+            text = _join_texts(texts)
+            logger.info(f"[DeepSeekVoice] voiceToText text={text} duration_ms={duration_ms}")
             return Reply(ReplyType.TEXT, text)
         except _ConvertError as e:
             logger.error(f"[DeepSeekVoice] voiceToText can't convert {voice_file}: {e}")
@@ -223,8 +328,8 @@ class DeepSeekVoice(Voice):
             logger.exception(f"[DeepSeekVoice] voiceToText exception: {e}")
             return Reply(ReplyType.ERROR, _t(ASR_FAILED_MSG, ASR_FAILED_MSG_EN))
         finally:
-            if converted:
-                _remove_quietly(converted)
+            for path in temps:
+                _remove_quietly(path)
 
     def textToVoice(self, text: str):
         try:
