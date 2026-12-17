@@ -17,9 +17,9 @@
 [<a href="../../README.md">English</a>] | [<a href="README.md">中文</a>] | [繁體中文] | [<a href="../ja/README.md">日本語</a>]
 </p>
 
-**CowAgent** 是一個開源的超級 AI 助理，能夠主動思考和規劃任務、操作電腦和外部資源、創造和執行 Skills、構建知識庫與長期記憶、創建多智能體團隊，並透過自主進化與你一同成長，是 Agent Harness 工程的最佳實踐之一。
+**CowAgent** 是屬於你自己的開源 AI 助理：執行在電腦、手機與伺服器上，主動規劃並完成任務，呼叫工具、技能與 MCP，透過長期記憶、知識庫和自主進化持續累積，資料儲存在本地並支援多端同步，同時也是開放可擴充的 Agent Harness。
 
-CowAgent 輕量、易部署、可擴充，自由接入主流大模型，覆蓋微信、飛書、釘釘、企微、QQ、Telegram、Slack、網頁等多渠道，7×24 執行於個人電腦或伺服器中。
+CowAgent 支援多模型、多通道、多智能體，輕量且易於擴充，可透過網頁、桌面端、行動端以及微信、飛書、釘釘、企微、QQ、Telegram、Slack 等訊息通道使用，7×24 小時在線。
 
 <p align="center">
   <a href="https://cowagent.ai/zh/?utm_source=github">🌐 官網</a> &nbsp;·&nbsp;
@@ -47,18 +47,18 @@ CowAgent 輕量、易部署、可擴充，自由接入主流大模型，覆蓋�
 
 | 能力 | 說明 |
 | :--- | :--- |
-| [任務規劃](https://docs.cowagent.ai/zh/intro/architecture) | 理解複雜任務並自主分解執行，迴圈呼叫工具直到完成目標 |
-| [多智能體](https://docs.cowagent.ai/zh/multi-agent/team) | 創建多個 Agent 組成團隊，各自擁有獨立的職責、模型、技能與知識，在同一會話中分工協作 |
+| [任務執行](https://docs.cowagent.ai/zh/tools/task) | 理解複雜任務並自主分解執行，迴圈呼叫工具直到完成目標；支援背景任務、定時任務，關鍵環節可設定審批 |
+| [多智能體](https://docs.cowagent.ai/zh/multi-agent/team) | 創建多個 Agent 組成團隊，各自擁有獨立的職責、模型、技能與知識，在同一會話中分工協作；可接入 Claude Code、Codex 等外部 Agent |
 | [長期記憶](https://docs.cowagent.ai/zh/memory) | 三層記憶架構（上下文 → 天級 → 核心），夢境蒸餾自動整理，支援關鍵詞與向量混合檢索 |
 | [知識庫](https://docs.cowagent.ai/zh/memory/knowledge) | 自動整理結構化知識為 Markdown Wiki，構建持續增長的知識圖譜，視覺化瀏覽 |
 | [自主進化](https://docs.cowagent.ai/zh/memory/self-evolution) | 自動覆盤對話，最佳化技能、處理未完成事項、沉澱記憶與知識，在使用中持續成長 |
-| [技能](https://docs.cowagent.ai/zh/skills) | 從 [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub 等一鍵安裝；也可透過對話創造自定義技能 |
-| [工具](https://docs.cowagent.ai/zh/tools) | 內建檔案讀寫、終端、瀏覽器、定時任務、記憶檢索、聯網搜尋等 10+ 工具，支援 MCP 協議 |
+| [版本與同步](https://docs.cowagent.ai/zh/memory/sync) | 記憶、知識、技能、Agent 設定的每次修改都有版本記錄，支援查看差異與撤回，並在多台裝置之間同步 |
+| [技能與工具](https://docs.cowagent.ai/zh/skills) | 內建 10+ 工具並支援 MCP 協議；技能可從 [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub 等一鍵安裝，也可透過對話創建 |
+| [自動化操作](https://docs.cowagent.ai/zh/tools/computer) | 操作 macOS、Windows 與 Android 上的應用，讀取介面並點擊、輸入、捲動，逐步完成任務 |
 | [通道](https://docs.cowagent.ai/zh/channels) | 一個 Agent 同時接入 Web、微信、飛書、釘釘、企微、QQ、公眾號、Telegram、Slack 等多個渠道 |
 | 多模態 | 文字、圖片、語音、檔案全訊息型別支援，覆蓋識別、生成、收發 |
 | [模型](https://docs.cowagent.ai/zh/models) | DeepSeek、Claude、Gemini、GPT、GLM、Qwen、Kimi、MiniMax、Doubao 等主流廠商，設定一行切換 |
-| [部署](https://docs.cowagent.ai/zh/guide/quick-start) | 一鍵指令碼安裝，Web 控制台統一管理；本地、Docker、伺服器多種部署方式 |
-| [行動端](https://docs.cowagent.ai/zh/guide/mobile) | iOS / Android / 鴻蒙 App（公開測試），可在手機上執行 Agent，或掃碼連接電腦、伺服器上的 CowAgent |
+| [部署](https://docs.cowagent.ai/zh/guide) | 一鍵指令碼安裝、桌面客戶端（macOS / Windows）與行動端 App（iOS / Android / 鴻蒙，公開測試），Web 控制台統一管理 |
 
 <br/>
 
