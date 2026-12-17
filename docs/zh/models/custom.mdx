@@ -61,3 +61,22 @@ description: "在 CowAgent 中添加自定义模型厂商，接入任何 OpenAI 
 <Note>
   历史的单厂商配置（`bot_type` 为 `"custom"`，配合 `custom_api_key` / `custom_api_base`）仍然兼容，无需改动即可继续使用。
 </Note>
+
+## 示例：MartLLM
+
+[MartLLM](https://martllm.com) 是一个 API 市场，提供 OpenAI 兼容协议，因此可以作为自定义厂商接入。API Base 填写 `https://api.martllm.com/v1`，API Key 使用 MartLLM 的密钥。模型名称保留 `vendor/model` 前缀，例如 `deepseek/deepseek-v3.2` 或 `anthropic/claude-sonnet-4.6`：
+
+```json
+{
+  "bot_type": "custom:martllm",
+  "custom_providers": [
+    {
+      "id": "martllm",
+      "name": "MartLLM",
+      "api_key": "YOUR_MARTLLM_API_KEY",
+      "api_base": "https://api.martllm.com/v1",
+      "model": "deepseek/deepseek-v3.2"
+    }
+  ]
+}
+```
