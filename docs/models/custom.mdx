@@ -61,3 +61,22 @@ You can also edit `config.json` directly: define multiple providers in the `cust
 <Note>
   The legacy single-provider configuration (`bot_type` set to `"custom"` with `custom_api_key` / `custom_api_base`) remains fully compatible and keeps working without any changes.
 </Note>
+
+## Example: MartLLM
+
+[MartLLM](https://martllm.com) is an API marketplace that speaks the OpenAI-compatible protocol, so it works as a custom provider. Set the API Base to `https://api.martllm.com/v1` and use a MartLLM API key. Model names keep their `vendor/model` prefix, for example `deepseek/deepseek-v3.2` or `anthropic/claude-sonnet-4.6`:
+
+```json
+{
+  "bot_type": "custom:martllm",
+  "custom_providers": [
+    {
+      "id": "martllm",
+      "name": "MartLLM",
+      "api_key": "YOUR_MARTLLM_API_KEY",
+      "api_base": "https://api.martllm.com/v1",
+      "model": "deepseek/deepseek-v3.2"
+    }
+  ]
+}
+```
