@@ -623,6 +623,56 @@ def test_removing_an_agent_here_leaves_it_on_other_devices(tmp_path):
     assert not (a.root / "agents" / "dev").exists()
 
 
+@pytest.mark.parametrize("local_note", [False, True])
+def test_agent_created_after_join_keeps_skipped_notes(tmp_path, local_note):
+    a, b, remote = pair(tmp_path)
+    note = "agents/dev/memory/topic.md"
+    write(a.root, "USER.md", "shared\n")
+    write(a.root, note, "original\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    assert not (b.root / "agents/dev").exists()
+
+    write(a.root, note, "latest\n")
+    sync_round(a, remote)
+    sync_round(b, remote)
+    b = AssetRepo(b.root, b.git_dir, author=b.author)
+    write(b.root, "agents/dev/AGENT.md", "dev\n")
+    if local_note:
+        write(b.root, note, "written here\n")
+    b.snapshot()
+    changed = []
+    result = sync_round(b, remote, on_applied=lambda batch: changed.extend(batch.changed))
+    sync_round(a, remote)
+    if local_note:
+        assert read(b.root, note) == "written here\n"
+    else:
+        assert note in changed and note in result.changed
+        assert read(a.root, note) == read(b.root, note) == "latest\n"
+
+    # Once present locally, an intentional deletion should travel as usual.
+    (b.root / note).unlink()
+    sync_round(b, remote)
+    sync_round(a, remote)
+    assert not (a.root / note).exists()
+
+
+def test_agent_created_after_remote_deletion_does_not_restore_stale_note(tmp_path):
+    a, b, remote = pair(tmp_path)
+    note = "agents/dev/memory/topic.md"
+    write(a.root, "USER.md", "shared\n")
+    write(a.root, note, "original\n")
+    sync_round(a, remote)
+    sync_round(b, remote, joining=True)
+    (a.root / note).unlink()
+    sync_round(a, remote)
+    sync_round(b, remote)
+    write(b.root, "agents/dev/AGENT.md", "dev\n")
+    sync_round(b, remote)
+    assert not (b.root / note).exists()
+    assert note not in b.entries(b.head())
+
+
 def test_linked_knowledge_is_not_recorded_as_deleted(tmp_path):
     a, b, remote = pair(tmp_path)
     write(a.root, "knowledge/a.md", "shared base\n")
