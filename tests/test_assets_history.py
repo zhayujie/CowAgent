@@ -689,6 +689,32 @@ def test_linked_knowledge_is_not_recorded_as_deleted(tmp_path):
     assert read(b.root, "agents/dev/knowledge/own.md") == "own base\n"
 
 
+@pytest.mark.parametrize("folder", ["knowledge", "agents/dev/knowledge"])
+def test_a_linked_folder_made_real_later_keeps_skipped_files(tmp_path, folder):
+    a, b, remote = pair(tmp_path)
+    note = f"{folder}/a.md"
+    write(a.root, "USER.md", "shared\n")
+    write(a.root, "agents/dev/AGENT.md", "dev\n")
+    write(a.root, note, "from the laptop\n")
+    sync_round(a, remote)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (b.root / folder).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        (b.root / folder).symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
+    sync_round(b, remote, joining=True)
+    assert not (elsewhere / "a.md").exists()
+
+    (b.root / folder).unlink()
+    (b.root / folder).mkdir()
+    b = AssetRepo(b.root, b.git_dir, author=b.author)
+    sync_round(b, remote)
+    sync_round(a, remote)
+    assert read(a.root, note) == read(b.root, note) == "from the laptop\n"
+
+
 def test_unreadable_files_are_not_recorded_as_deleted(tmp_path, monkeypatch):
     repo = make(tmp_path, "a")
     write(repo.root, "MEMORY.md", "- a\n")

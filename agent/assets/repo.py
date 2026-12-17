@@ -303,11 +303,11 @@ class AssetRepo:
                     continue
                 if self._not_here(rel, cache):
                     new[rel] = entry
-                    if rel.startswith("agents/") and manifest.is_asset_path(rel):
-                        deferred.add(rel)
+                    deferred.add(rel)
                 elif rel in deferred:
-                    # An Agent has appeared since we accepted its history.
-                    # Bring down the current version without replacing local files.
+                    # A place this device skipped (a missing Agent, a linked
+                    # folder) is here now. Bring down the current version
+                    # without replacing local files.
                     new[rel] = entry
                     if restored is not None:
                         path = self._abs(rel)
@@ -347,8 +347,7 @@ class AssetRepo:
             # HEAD will include these files even though the workspace does
             # not. Record that distinction before advancing the ref.
             previous = self._deferred()
-            deferred = previous.union(p for p in refused if p in new and p.startswith("agents/")
-                                      and manifest.is_asset_path(p))
+            deferred = previous.union(p for p in refused if p in new)
             if deferred != previous:
                 self._save_deferred(deferred)
         from common.atomic_write import write_bytes_atomic
