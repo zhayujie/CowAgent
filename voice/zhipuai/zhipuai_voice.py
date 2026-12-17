@@ -140,7 +140,7 @@ class ZhipuAIVoice(Voice):
 
             file_name = (
                 TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-                + str(random.randint(0, 1000)) + "." + ext
+                + "%08x" % random.getrandbits(32) + "." + ext
             )
             with open(file_name, "wb") as f:
                 f.write(audio_bytes)

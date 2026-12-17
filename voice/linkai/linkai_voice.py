@@ -98,7 +98,7 @@ class LinkAIVoice(Voice):
                 logger.error(f"[LinkVoice] textToVoice error, status_code={res.status_code}, msg={msg}")
                 res.close()
                 return Reply(ReplyType.ERROR, "抱歉，语音合成失败")
-            tmp_file_name = TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + str(random.randint(0, 1000)) + ".mp3"
+            tmp_file_name = TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + "%08x" % random.getrandbits(32) + ".mp3"
             try:
                 save_response(res, tmp_file_name, MAX_FILE_BYTES)
             except MediaTooLargeError:
