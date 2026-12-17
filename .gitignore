@@ -80,3 +80,7 @@ desktop/resources/bin/
 
 # Persistent Agent Mail credentials and npm runtime created by the optional compose overlay.
 docker/agent-mail-data/
+
+# Evaluation datasets and outputs
+eval/.data/
+eval/output/

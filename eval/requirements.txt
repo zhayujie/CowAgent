@@ -1,0 +1,5 @@
+# On top of CowAgent's requirements.txt
+openai>=1.40
+tiktoken>=0.7
+requests
+time-machine>=2.14  # locomo/run.py --clock
