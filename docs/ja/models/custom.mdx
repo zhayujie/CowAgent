@@ -61,3 +61,22 @@ OpenAI 互換プロトコルで接続するモデルサービス向けの設定�
 <Note>
   従来の単一プロバイダー設定（`bot_type` を `"custom"` にし、`custom_api_key` / `custom_api_base` を使用）は引き続き互換性があり、変更なしでそのまま利用できます。
 </Note>
+
+## 例：MartLLM
+
+[MartLLM](https://martllm.com) は OpenAI 互換プロトコルを提供する API マーケットプレイスなので、カスタムプロバイダーとして利用できます。API Base には `https://api.martllm.com/v1` を指定し、API Key には MartLLM のキーを使います。モデル名は `vendor/model` のプレフィックスをそのまま使います（例：`deepseek/deepseek-v3.2`、`anthropic/claude-sonnet-4.6`）。
+
+```json
+{
+  "bot_type": "custom:martllm",
+  "custom_providers": [
+    {
+      "id": "martllm",
+      "name": "MartLLM",
+      "api_key": "YOUR_MARTLLM_API_KEY",
+      "api_base": "https://api.martllm.com/v1",
+      "model": "deepseek/deepseek-v3.2"
+    }
+  ]
+}
+```
