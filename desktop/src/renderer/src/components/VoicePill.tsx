@@ -3,7 +3,7 @@ import { Download, Play, Square } from 'lucide-react'
 import apiClient from '../api/client'
 import { t } from '../i18n'
 import Tooltip from './Tooltip'
-import { playSpeech, stopSpeech, useSpeechPlaying, useSpeechTime } from '../lib/speech'
+import { playSpeech, stopSpeech, useSpeechDuration, useSpeechPlaying, useSpeechTime } from '../lib/speech'
 
 function fmt(s: number): string {
   if (!isFinite(s) || s < 0) s = 0
@@ -18,7 +18,14 @@ function fmt(s: number): string {
 const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }> = ({ speechKey, url, onAccent }) => {
   const playing = useSpeechPlaying(speechKey)
   const time = useSpeechTime(speechKey)
+  const playingDuration = useSpeechDuration(speechKey)
   const [duration, setDuration] = useState(0)
+
+  // Speech still being synthesized has no duration until it completes, which
+  // the playing audio learns first.
+  useEffect(() => {
+    if (playingDuration > 0) setDuration(playingDuration)
+  }, [playingDuration])
 
   useEffect(() => {
     const probe = new Audio()
@@ -76,7 +83,7 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
       >
         <div className={`h-full ${onAccent ? 'bg-white' : 'bg-accent'}`} style={{ width: `${progress}%` }} />
       </div>
-      <span className="tabular-nums">{fmt(playing ? duration - time : duration)}</span>
+      <span className="tabular-nums">{fmt(playing ? (duration > 0 ? duration - time : time) : duration)}</span>
       <Tooltip label={t('msg_voice_download')}>
         <button
           type="button"

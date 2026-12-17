@@ -849,20 +849,27 @@ function renderVoicePill(audioUrl) {
         btn.setAttribute('aria-label', state === 'stop' ? 'stop' : 'play');
     };
 
+    // Speech still being synthesized streams in with no duration yet
+    // (Infinity): until it is known, the pill counts up the time played.
+    const known = () => audio.duration > 0 && isFinite(audio.duration);
     audio.addEventListener('loadedmetadata', () => {
-        if (audio.duration && isFinite(audio.duration)) timeEl.textContent = fmt(audio.duration);
+        if (known()) timeEl.textContent = fmt(audio.duration);
+    });
+    audio.addEventListener('durationchange', () => {
+        if (known() && audio.paused) timeEl.textContent = fmt(audio.duration);
     });
     audio.addEventListener('timeupdate', () => {
-        const dur = audio.duration || 0;
-        if (dur > 0) {
-            fill.style.width = `${Math.min(100, (audio.currentTime / dur) * 100)}%`;
-            timeEl.textContent = fmt(dur - audio.currentTime);
+        if (known()) {
+            fill.style.width = `${Math.min(100, (audio.currentTime / audio.duration) * 100)}%`;
+            timeEl.textContent = fmt(audio.duration - audio.currentTime);
+        } else if (!audio.paused) {
+            timeEl.textContent = fmt(audio.currentTime);
         }
     });
     audio.addEventListener('ended', () => {
         setIcon('play');
         fill.style.width = '0%';
-        timeEl.textContent = fmt(audio.duration || 0);
+        timeEl.textContent = fmt(known() ? audio.duration : 0);
     });
     audio.addEventListener('play', () => {
         setIcon('stop');
@@ -875,6 +882,7 @@ function renderVoicePill(audioUrl) {
     audio.addEventListener('pause', () => {
         setIcon('play');
         if (!audio.ended) audio.currentTime = 0;
+        if (!known()) timeEl.textContent = fmt(0);
     });
 
     btn.addEventListener('click', (e) => {

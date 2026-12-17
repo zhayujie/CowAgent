@@ -29,6 +29,7 @@ from channel.chat_channel import ChatChannel, check_prefix
 from channel.web.core import providers
 from channel.web.core._common import (
     _addressed_agent_id, _attachment_refs, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
+    _client_plays_growing_audio,
     _desktop_token_matches, _first_value, _get_upload_dir, _get_workspace_root,
     IMAGE_EXTENSIONS, _is_loopback_request, _is_password_enabled,
     _is_within_directory, _log_bind_failure, MAX_LOCAL_IMPORT_BYTES,
@@ -44,6 +45,11 @@ from config import conf
 from common.deployment import is_app_bundled, is_mobile
 
 
+def _post_done_tail(channel, state) -> float:
+    """How long a stream may run on after `done`: longer while speech is being made."""
+    return channel.SSE_TTS_TAIL_SECONDS if state.tts_pending else channel.SSE_POST_DONE_TAIL_SECONDS
+
+
 @singleton
 class WebChannel(ChatChannel):
     NOT_SUPPORT_REPLYTYPE = [ReplyType.VOICE]
@@ -51,6 +57,7 @@ class WebChannel(ChatChannel):
     SSE_REPLAY_MAX_EVENTS = 5000
     SSE_REPLAY_MAX_BYTES = 4 * 1024 * 1024
     SSE_POST_DONE_TAIL_SECONDS = 60
+    SSE_TTS_TAIL_SECONDS = 600
     SSE_COMPLETED_TTL_SECONDS = 60
     SSE_IDLE_TIMEOUT_SECONDS = 1800
     # Requests without an SSE log (``stream: false`` polling, scheduler pushes)
@@ -283,7 +290,13 @@ class WebChannel(ChatChannel):
                     tts_pending = self._maybe_dispatch_auto_tts(
                         request_id, session_id, content, context
                     )
-                if not tts_pending:
+                if tts_pending:
+                    with self._sse_streams_lock:
+                        state = self.sse_streams.get(request_id)
+                    if state is not None:
+                        with state.condition:
+                            state.tts_pending = True
+                else:
                     self._publish_sse_event(request_id, {"type": "stream_end"})
                 return
 
@@ -739,7 +752,8 @@ class WebChannel(ChatChannel):
                 return False
             threading.Thread(
                 target=self._synthesize_tts_async,
-                args=(request_id, session_id, text, context.get("agent_id")),
+                args=(request_id, session_id, text, context.get("agent_id"),
+                      bool(context.get("plays_growing_audio"))),
                 daemon=True,
             ).start()
             return True
@@ -753,19 +767,12 @@ class WebChannel(ChatChannel):
         session_id: str,
         text: str,
         agent_id: str = None,
+        growing: bool = False,
     ) -> None:
         try:
-            from bridge.bridge import Bridge
-            reply = Bridge().fetch_text_to_voice(text)
-            if reply is None or reply.type != ReplyType.VOICE or not reply.content:
-                logger.warning(
-                    f"[WebChannel] TTS produced no audio for request {request_id}: "
-                    f"reply={reply}"
-                )
-                return
-            url = self._publish_tts_audio(reply.content, agent_id)
+            url, error = self._speak_to_upload(text, agent_id, growing)
             if not url:
-                logger.warning(f"[WebChannel] TTS publish failed for request {request_id}")
+                logger.warning(f"[WebChannel] TTS produced no audio for request {request_id}: {error}")
                 return
             payload = {"audio": {"url": url, "kind": "tts"}}
             try:
@@ -797,25 +804,22 @@ class WebChannel(ChatChannel):
             self._publish_sse_event(request_id, {"type": "stream_end"})
 
     @staticmethod
-    def _publish_tts_audio(src_path: str, agent_id: str = None) -> str:
-        """Move a TTS file into uploads/ and return its public URL."""
-        try:
-            if not src_path or not os.path.isfile(src_path):
-                logger.warning(f"[WebChannel] publish_tts_audio missing source: {src_path!r}")
-                return ""
-            ext = os.path.splitext(src_path)[1].lower() or ".mp3"
-            upload_dir = _get_upload_dir(agent_id)
-            os.makedirs(upload_dir, exist_ok=True)
-            ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-            dst_name = f"voice_reply_{ts}_{random.randint(0, 9999)}{ext}"
-            dst_path = os.path.join(upload_dir, dst_name)
-            shutil.move(src_path, dst_path)
-            logger.debug(f"[WebChannel] publish_tts_audio moved {src_path} -> {dst_path}")
-            suffix = f"?agent_id={agent_id}" if agent_id else ""
-            return f"/uploads/{dst_name}{suffix}"
-        except Exception as e:
-            logger.warning(f"[WebChannel] publish_tts_audio failed: {e}")
-            return ""
+    def _speak_to_upload(text: str, agent_id: str = None, growing: bool = False):
+        """Synthesize text into uploads/ and return (url, error).
+
+        With `growing`, long speech is still being written when this returns and
+        the uploads route streams it as it grows; otherwise it returns complete.
+        """
+        from voice.long_tts import speak, wait_written
+        ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        dest = os.path.join(_get_upload_dir(agent_id), f"voice_reply_{ts}_{random.randint(0, 9999)}")
+        reply = speak(text, dest)
+        if reply is None or reply.type != ReplyType.VOICE or not reply.content:
+            return "", str(getattr(reply, "content", "") or "tts failed")
+        if not growing:
+            wait_written(reply.content)
+        suffix = f"?agent_id={agent_id}" if agent_id else ""
+        return f"/uploads/{os.path.basename(reply.content)}{suffix}", ""
 
     @staticmethod
     def _cleanup_stale_voice_recordings(max_age_seconds: int = 3600) -> None:
@@ -1195,6 +1199,7 @@ class WebChannel(ChatChannel):
                 # _maybe_dispatch_auto_tts; don't set desire_rtype here or
                 # chat_channel would synthesize a duplicate VOICE reply.
                 context["is_voice_input"] = True
+            context["plays_growing_audio"] = _client_plays_growing_audio()
             # What the client shows for this turn in place of the message, which
             # the agent still receives in full (e.g. a prompt filled in from a form).
             display = json_data.get("display")
@@ -1276,8 +1281,7 @@ class WebChannel(ChatChannel):
                     state.main_done
                     and not state.stream_complete
                     and state.main_done_at is not None
-                    and now - state.main_done_at
-                    >= self.SSE_POST_DONE_TAIL_SECONDS
+                    and now - state.main_done_at >= _post_done_tail(self, state)
                 ):
                     overdue.append(request_id)
         for request_id in overdue:
@@ -1413,8 +1417,7 @@ class WebChannel(ChatChannel):
                         state.main_done
                         and not state.stream_complete
                         and state.main_done_at is not None
-                        and now - state.main_done_at
-                        >= self.SSE_POST_DONE_TAIL_SECONDS
+                        and now - state.main_done_at >= _post_done_tail(self, state)
                     )
                     if state.events:
                         first_seq = state.events[0][0]["seq"]

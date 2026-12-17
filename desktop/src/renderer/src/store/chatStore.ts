@@ -88,8 +88,9 @@ const RELOAD_AFTER_DROP_ATTEMPTS = 30
 const RELOAD_AFTER_DROP_INTERVAL_MS = 2000
 
 const POST_DONE_TAIL_MS = 1500
-// The backend ends a stream at most 60s after `done` (SSE_POST_DONE_TAIL_SECONDS).
-const SPEECH_TAIL_MS = 65_000
+// The backend ends a stream at most 10 minutes after `done` while speech is
+// being made (SSE_TTS_TAIL_SECONDS), and sooner when there is none.
+const SPEECH_TAIL_MS = 605_000
 // With no speech to make, the backend ends the stream right after `done`.
 const SPEECH_PENDING_DELAY_MS = 400
 

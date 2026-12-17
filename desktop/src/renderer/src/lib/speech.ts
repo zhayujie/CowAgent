@@ -23,7 +23,7 @@ export function playSpeech(key: string, url: string): void {
   el.onended = () => settle(el)
   el.onpause = () => settle(el)
   el.onerror = () => settle(el)
-  el.ontimeupdate = () => {
+  el.ontimeupdate = el.ondurationchange = () => {
     if (audio === el) listeners.forEach((l) => l())
   }
   listeners.forEach((l) => l())
@@ -51,6 +51,14 @@ export function useSpeechPlaying(key: string): boolean {
 /** Seconds played of `key`'s audio, 0 when it isn't the one playing. */
 export function useSpeechTime(key: string): number {
   return useSyncExternalStore(subscribe, () => (audio && playingKey === key ? audio.currentTime : 0))
+}
+
+/** Duration of `key`'s audio while it plays, 0 until known: speech still being
+ *  synthesized streams in as Infinity and gets its length when complete. */
+export function useSpeechDuration(key: string): number {
+  return useSyncExternalStore(subscribe, () =>
+    audio && playingKey === key && isFinite(audio.duration) ? audio.duration : 0,
+  )
 }
 
 /** The audio URL stored on a reply (`extras.audio.url`). */
