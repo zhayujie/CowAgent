@@ -9,6 +9,7 @@ import io
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -89,6 +90,36 @@ def _break_writes(monkeypatch, root):
 
     monkeypatch.setattr(io, "open", fake_open)
     monkeypatch.setattr("builtins.open", fake_open)
+
+
+@pytest.mark.parametrize("provider", ["deepseek", "claude", "openai", "sdk"])
+def test_truncated_dream_preserves_memory_and_can_be_retried(workspace, provider):
+    partial = "[MEMORY]\n- the meeting is on"
+
+    class TruncatedModel:
+        def call(self, request):
+            if provider == "openai":
+                return {"choices": [{"finish_reason": "length", "message": {"content": partial}}]}
+            if provider == "sdk":
+                choice = SimpleNamespace(finish_reason="length", message=SimpleNamespace(content=partial))
+                return SimpleNamespace(choices=[choice])
+            reply = {
+                "stop_reason": "length" if provider == "deepseek" else "max_tokens",
+                "content": [{"type": "text", "text": partial}],
+            }
+            return (item for item in [reply]) if provider == "deepseek" else reply
+
+    manager = MemoryFlushManager(workspace, TruncatedModel())
+    main = workspace / "MEMORY.md"
+    original = main.read_bytes()
+    assert manager.deep_dream(force=True) is False
+    assert main.read_bytes() == original
+    assert not manager._last_dream_input_hash
+
+    # A shorter but complete rewrite of the same material is valid.
+    manager.llm_model = _StubModel("[MEMORY]\n- UTC")
+    assert manager.deep_dream() is True
+    assert main.read_text(encoding="utf-8").strip() == "- UTC"
 
 
 def test_an_interrupted_distillation_keeps_the_existing_memory(workspace, monkeypatch):
