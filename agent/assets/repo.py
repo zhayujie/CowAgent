@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import difflib
 import itertools
+import json
 import os
 import re
 import stat
@@ -167,7 +168,7 @@ class AssetRepo:
         """What the asset files on disk hold now; new contents become blobs."""
         return self._scan({})
 
-    def _scan(self, previous: Entries) -> Entries:
+    def _scan(self, previous: Entries, deferred: Optional[set] = None) -> Entries:
         """Scan the disk, retaining known entries where a read failed."""
         out: Entries = {}
         seen = set()
@@ -202,12 +203,28 @@ class AssetRepo:
         for rel in list(self._stat):
             if rel not in seen:
                 del self._stat[rel]
+        if deferred:
+            # Only a file actually read on this device can later be deleted
+            # here. Entries carried over for read errors do not count.
+            deferred.difference_update(out)
         if unread:
             prefixes = tuple(path for path in unread if path.endswith("/"))
             for rel, entry in previous.items():
                 if rel not in out and (rel in unread or rel.startswith(prefixes)):
                     out[rel] = entry
         return out
+
+    def _deferred(self) -> set:
+        """Paths skipped on this device, even across restarts. Never part of the shared tree."""
+        try:
+            return set(json.loads((self.git_dir / "deferred.json").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return set()
+
+    def _save_deferred(self, paths: set) -> None:
+        from common.atomic_write import write_json_atomic
+
+        write_json_atomic(self.git_dir / "deferred.json", sorted(paths))
 
     def _not_here(self, rel: str, cache: Optional[Dict[str, bool]] = None) -> bool:
         """Whether ``rel`` lies where this device keeps none of its assets:
@@ -265,21 +282,43 @@ class AssetRepo:
         if not self.repo.refs.set_if_equals(BRANCH, expected, sha):
             raise LocalChanged("history moved")
 
-    def snapshot(self, kind: str = "edit") -> Optional[bytes]:
+    def snapshot(self, kind: str = "edit", *, restored: Optional[List[str]] = None) -> Optional[bytes]:
         """Record what changed on disk since the last version; the new
-        version, or None when nothing did."""
+        version, or None when nothing did. Only a sync supplies ``restored``
+        to also fill in previously skipped files and report the writes."""
         with self.lock:
             head = self.head()
             old = self.entries(head)
-            new = self._scan(old)
+            previous = self._deferred()
+            deferred = previous.intersection(old)
+            new = self._scan(old, deferred)
             if old and not new:
                 # The workspace is gone or unreadable (an unmounted drive, a
                 # wiped folder); recording that would delete it everywhere.
                 raise AssetError("No assets found in the workspace", "workspace_empty")
             cache: Dict[str, bool] = {}
+            restore: Entries = {}
             for rel, entry in old.items():
-                if rel not in new and self._not_here(rel, cache):
+                if rel in new:
+                    continue
+                if self._not_here(rel, cache):
                     new[rel] = entry
+                    if rel.startswith("agents/") and manifest.is_asset_path(rel):
+                        deferred.add(rel)
+                elif rel in deferred:
+                    # An Agent has appeared since we accepted its history.
+                    # Bring down the current version without replacing local files.
+                    new[rel] = entry
+                    if restored is not None:
+                        path = self._abs(rel)
+                        if not path.is_symlink() and not path.exists():
+                            restore[rel] = entry
+            if restore and restored is not None:
+                written = self.apply({}, restore)
+                deferred.difference_update(written)
+                restored.extend(written)
+            if deferred != previous:
+                self._save_deferred(deferred)
             if new == old:
                 return None
             if not head and not new:
@@ -304,6 +343,14 @@ class AssetRepo:
         for rel in changed:
             if self._disk_entry(rel) != old.get(rel):
                 raise LocalChanged(rel)
+        if refused:
+            # HEAD will include these files even though the workspace does
+            # not. Record that distinction before advancing the ref.
+            previous = self._deferred()
+            deferred = previous.union(p for p in refused if p in new and p.startswith("agents/")
+                                      and manifest.is_asset_path(p))
+            if deferred != previous:
+                self._save_deferred(deferred)
         from common.atomic_write import write_bytes_atomic
 
         for rel in changed:

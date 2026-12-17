@@ -285,9 +285,20 @@ def sync_round(repo: AssetRepo, remote: Remote, joining: bool = False, remote_na
     """One full round; retried when the remote moves underneath it.
     ``on_applied`` hears about files written and conflicts settled as soon
     as they are on disk, before the push that may still fail."""
+    restored = []
     for _ in range(MAX_ROUNDS):
         try:
-            return _round(repo, remote, joining, remote_name, on_applied or (lambda r: None))
+            # A previously absent Agent can receive files even if the remote
+            # head hasn't moved. Notify readers before a fetch that may fail.
+            local = RoundResult()
+            repo.snapshot(restored=local.changed)
+            if local.changed:
+                restored.extend(local.changed)
+                if on_applied:
+                    on_applied(local)
+            result = _round(repo, remote, joining, remote_name, on_applied or (lambda r: None))
+            result.changed = restored + result.changed
+            return result
         except RemoteMoved:
             logger.debug("[Assets] Remote moved during sync, trying again")
     raise SyncError("The remote kept changing", "busy")
@@ -296,7 +307,6 @@ def sync_round(repo: AssetRepo, remote: Remote, joining: bool = False, remote_na
 def _round(repo: AssetRepo, remote: Remote, joining: bool, remote_name: str,
            on_applied: Callable[[RoundResult], None]) -> RoundResult:
     out = RoundResult()
-    repo.snapshot()
     remote_head = remote.fetch(repo)
     with repo.lock:
         local = repo.head()
