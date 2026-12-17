@@ -202,8 +202,11 @@ const wrapper = state.slice(state.indexOf('const _nativeFetch ='), state.indexOf
 for (const owner of ['', 'helper']) {
   for (const seq of ['1', '0', undefined, '']) {
     let sent;
+    const noop = () => {};
     const context = {
       Headers, activeAgentId: owner, sessionId: 'conversation',
+      _setSpeakState: noop, setBotSpeechLoading: noop, _flashSpeakFailed: noop,
+      attachAudioToBotBubble: noop,
       window: {fetch: (url, init) => {
         sent = {url, body: JSON.parse(init.body)};
         return Promise.resolve({json: () => Promise.resolve({})});
@@ -212,9 +215,8 @@ for (const owner of ['', 'helper']) {
     context.fetch = (...args) => context.window.fetch(...args);
     vm.createContext(context);
     vm.runInContext(wrapper + '\n' + trigger, context);
-    context.button = {dataset: {}, querySelector: () => null};
-    context.bubble = {dataset: seq === undefined ? {} : {seq}};
-    vm.runInContext("_triggerManualTts(button, bubble, 'older answer')", context);
+    context.bubble = {dataset: seq === undefined ? {} : {seq}, querySelector: () => null};
+    vm.runInContext("_triggerManualTts(bubble, 'older answer')", context);
     assert.equal(sent.body.text, 'older answer');
     assert.equal(sent.body.session_id, 'conversation');
     assert.equal(sent.body.agent_id, owner || undefined);

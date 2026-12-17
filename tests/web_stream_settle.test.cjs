@@ -42,6 +42,7 @@ function setup() {
         localizeCancelMarker: s => s,
         refreshTimeline() {},
         renderBotSpeakerButton() {},
+        stopBotSpeech() {},
         scrollChatToBottom() {},
         loadHistory: () => { calls.reloads++; },
         t: key => key,
