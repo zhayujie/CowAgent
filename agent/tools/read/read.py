@@ -526,7 +526,11 @@ class Read(BaseTool):
                      offset: int = None, limit: int = None) -> ToolResult:
         """Read Office documents (.docx, .xlsx, .pptx) using python-docx / openpyxl / python-pptx;
         Word and PowerPoint files fall back to the standard library without them. 97-2003 files
-        (.doc, .xls, .ppt) are read with the optional opendockit package."""
+        (.doc, .xls, .ppt) are not read: the tool says what the file is and how to convert it."""
+        from common.office_text import is_legacy_office, legacy_office_message
+        if is_legacy_office(absolute_path, file_ext):
+            return ToolResult.fail(legacy_office_message(file_ext))
+
         try:
             text = self._extract_office_text(absolute_path, file_ext)
         except ImportError as e:
@@ -551,10 +555,6 @@ class Read(BaseTool):
     @staticmethod
     def _extract_office_text(absolute_path: str, file_ext: str) -> str:
         """Extract plain text from an Office document."""
-        from common.office_text import is_legacy_office, legacy_office_text
-        if is_legacy_office(absolute_path, file_ext):
-            return legacy_office_text(absolute_path)
-
         if file_ext in ('.docx', '.doc'):
             from common.office_text import docx_blocks
             return '\n'.join(docx_blocks(absolute_path))

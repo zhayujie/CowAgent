@@ -236,9 +236,14 @@ def spreadsheet_sheets(file_path, load_workbook):
 
 # Word, Excel and PowerPoint 97-2003 files are OLE2 compound files, not zip
 # packages: python-docx / python-pptx report them as "Package not found" and
-# openpyxl refuses them, so they take their own path.
+# openpyxl refuses them. They are not read; the tools say what the file is.
 LEGACY_OFFICE_SUFFIXES = {".doc", ".xls", ".ppt"}
 _OLE2_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_LEGACY_OFFICE_FORMATS = {
+    ".doc": ("Word", ".docx"),
+    ".xls": ("Excel", ".xlsx"),
+    ".ppt": ("PowerPoint", ".pptx"),
+}
 
 
 def is_legacy_office(file_path, suffix):
@@ -256,20 +261,10 @@ def is_legacy_office(file_path, suffix):
         return False
 
 
-def legacy_office_text(file_path):
-    """Text of a 97-2003 Word, Excel or PowerPoint file, as Markdown.
-
-    Read by the optional ``opendockit`` package (Python 3.11+), which parses
-    these formats itself; when LibreOffice is installed it is used for them.
-    The whole text is returned, as for the other formats, so that the caller's
-    paging sees the end of the document; pictures are not extracted.
-    """
-    try:
-        from opendockit import ConvertOptions, convert_file
-    except ImportError:
-        raise ImportError(
-            "This is a Word, Excel or PowerPoint 97-2003 file (.doc/.xls/.ppt). "
-            "Reading it needs the optional opendockit package (Python 3.11+): pip install opendockit. "
-            "Otherwise save it as .docx/.xlsx/.pptx first."
-        ) from None
-    return convert_file(file_path, ConvertOptions(max_chars=None, extract_images=False)).text
+def legacy_office_message(suffix):
+    """What to tell the user about a 97-2003 file with this suffix."""
+    app, modern = _LEGACY_OFFICE_FORMATS[suffix]
+    return (
+        f"This is a {app} 97-2003 file ({suffix}), which cannot be read directly. "
+        f"Save it as {modern} (for example with File > Save As in {app}) and read that file instead."
+    )

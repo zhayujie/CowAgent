@@ -21,8 +21,6 @@ pypdf
 python-docx
 openpyxl
 python-pptx
-# Word, Excel and PowerPoint 97-2003 files (.doc/.xls/.ppt); no LibreOffice needed
-opendockit>=0.4.2; python_version >= "3.11"
 
 # memory rerank: install on demand for rerank_provider=local (pulls in torch)
 # sentence-transformers

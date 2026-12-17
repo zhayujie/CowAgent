@@ -723,9 +723,9 @@ class WebFetch(BaseTool):
 
     def _parse_document(self, file_path: str, suffix: str, charset: Optional[str] = None) -> str:
         """Parse document file and return extracted text."""
-        from common.office_text import is_legacy_office, legacy_office_text
+        from common.office_text import is_legacy_office, legacy_office_message
         if is_legacy_office(file_path, suffix):
-            return legacy_office_text(file_path)
+            raise ValueError(legacy_office_message(suffix))
         if suffix in PDF_SUFFIXES:
             return self._parse_pdf(file_path)
         elif suffix in WORD_SUFFIXES:
