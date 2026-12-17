@@ -130,6 +130,21 @@ class TaskRunner:
             self._wake.clear()
 
     def _launch(self, task: dict) -> None:
+        try:
+            self._start_worker(task)
+        except Exception:
+            # The rest of this batch is already RUNNING. Give each its turn
+            # even if this worker could not start or recovery itself fails.
+            logger.exception(f"[Task] Could not launch #{task['id']}")
+            with self._lock:
+                self._active.pop(task["id"], None)
+                self._scheduled.discard(task["id"])
+            try:
+                st.get_task_store().release_unstarted(task)
+            except Exception:
+                logger.exception(f"[Task] Could not release claim for #{task['id']}")
+
+    def _start_worker(self, task: dict) -> None:
         agent_bridge = _get_bridge()
         agent_id = task.get("agent_id") or agent_bridge.agent_registry.default_agent_id
         token = f"task_{task['id']}_{uuid.uuid4().hex[:8]}"
