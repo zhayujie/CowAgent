@@ -15,7 +15,10 @@ def test_read_fifo_returns_error_without_waiting_for_writer(tmp_path, alias):
     path = fifo
     if alias:
         path = tmp_path / "alias.txt"
-        path.symlink_to(fifo)
+        try:
+            path.symlink_to(fifo)
+        except OSError:
+            pytest.skip("symlinks are not permitted on this platform")
     code = "from agent.tools.read.read import Read; import json,sys; print('ready', flush=True); r=Read({'cwd':sys.argv[1]}).execute({'path':sys.argv[2]}); print(json.dumps({'status':r.status,'error':r.result}))"
     process = subprocess.Popen(
         [sys.executable, "-c", code, str(tmp_path), str(path)],
@@ -49,5 +52,8 @@ def test_regular_text_and_symlink_remain_readable(tmp_path):
     source = tmp_path / "text.txt"
     source.write_text("hello", encoding="utf-8")
     link = tmp_path / "alias.txt"
-    link.symlink_to(source)
+    try:
+        link.symlink_to(source)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     assert Read({"cwd": str(tmp_path)}).execute({"path": str(link)}).status == "success"

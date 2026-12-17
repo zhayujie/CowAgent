@@ -69,7 +69,10 @@ class TestVisionCredentialGuard(_TempHomeCase):
 
     def test_workspace_symlink_to_credentials_is_denied(self):
         link = os.path.join(self.workspace, "shot.png")
-        os.symlink(os.path.join(self.tmp, ".cow", ".env"), link)
+        try:
+            os.symlink(os.path.join(self.tmp, ".cow", ".env"), link)
+        except OSError:
+            self.skipTest("symlinks are not permitted on this platform")
         result = self._run("shot.png")
         self.assertEqual(result.status, "error")
         self.assertIn(_DENIED, str(result.result))

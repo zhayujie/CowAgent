@@ -150,7 +150,10 @@ def test_workspace_write_still_allows_work_inside(area, command):
 
 
 def test_a_write_through_an_existing_outside_link_is_refused(area):
-    (area / "l").symlink_to(area.parent / "outside")
+    try:
+        (area / "l").symlink_to(area.parent / "outside")
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     assert not _ww(area, "printf hi > l/c.txt").allowed
     assert not _ww(area, "rm -f l/x.txt").allowed
 

@@ -104,7 +104,10 @@ def test_path_traversal_and_symlink_escape_are_rejected(tmp_path):
     svc, _ = service(tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
-    (tmp_path / "knowledge/link").symlink_to(outside, target_is_directory=True)
+    try:
+        (tmp_path / "knowledge/link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
 
     assert svc.dispatch("create_category", {"path": "../bad"})["code"] == 403
     assert svc.dispatch("create_category", {"path": "link/bad"})["code"] == 403
@@ -704,7 +707,10 @@ def test_build_graph_keeps_links_under_symlinked_knowledge_dir(tmp_path):
     (real / "notes/b.md").write_text("# B\n", encoding="utf-8")
     (tmp_path / "ws").mkdir()
     try:
-        (tmp_path / "ws/knowledge").symlink_to(real, target_is_directory=True)
+        try:
+            (tmp_path / "ws/knowledge").symlink_to(real, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks are not permitted on this platform")
     except OSError:
         pytest.skip("symlinks unavailable")
     svc = KnowledgeService(str(tmp_path / "ws"), FakeMemoryManager())
@@ -719,19 +725,21 @@ def test_windows_reserved_device_names_are_rejected(tmp_path):
     # document or category that saves on POSIX fails or hits a device on Windows.
     svc, _manager = service(tmp_path)
 
+    knowledge = tmp_path / "knowledge"
+
     for path in ("CON.md", "nul.md", "COM1.md", "LPT9.md", "AUX.md"):
         result = svc.dispatch("create_document", {"path": path, "content": "# x\n"})
         assert result["code"] == 403, path
-        assert not (tmp_path / "knowledge" / path).exists(), path
+        assert path not in os.listdir(knowledge), path
 
     for path in ("NUL", "con", "COM2"):
         result = svc.dispatch("create_category", {"path": path})
         assert result["code"] == 403, path
-        assert not (tmp_path / "knowledge" / path).exists(), path
+        assert path not in os.listdir(knowledge), path
 
     result = svc.dispatch("create_document", {"path": "PRN/notes.md", "content": "# x\n"})
     assert result["code"] == 403
-    assert not (tmp_path / "knowledge/PRN").exists()
+    assert "PRN" not in os.listdir(knowledge)
 
     assert svc.dispatch("create_category", {"path": "notes"})["payload"]["created"]
     result = svc.dispatch("rename_category", {"path": "notes", "new_path": "PRN"})
