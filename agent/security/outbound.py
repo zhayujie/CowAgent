@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import secrets
 import threading
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, Optional, Set
 
 from agent.security import external_content
 
@@ -112,7 +112,7 @@ def _shell_offline(agent: Any) -> bool:
 
 def _shell_sends(command: str, shell: Optional[str], depth: int = 0) -> bool:
     from agent.permission.policy import (
-        _GIT_GLOBAL_VALUE_OPTIONS, _SHELL_COMMANDS, _command_name, _parse_segments,
+        _GIT_GLOBAL_VALUE_OPTIONS, _SHELL_COMMANDS, _command_name, _parse_segments, _shell_script,
     )
 
     segments = _parse_segments(command, shell) if depth <= _MAX_NESTING else None
@@ -130,21 +130,11 @@ def _shell_sends(command: str, shell: Optional[str], depth: int = 0) -> bool:
                 rest = rest[2:] if rest[0] in _GIT_GLOBAL_VALUE_OPTIONS else rest[1:]
             if rest and rest[0] in _GIT_SENDING:
                 return True
-        if name in _SHELL_COMMANDS:
-            script = _inline_script(args)
-            if script is not None and _shell_sends(script, shell, depth + 1):
+        if name in _SHELL_COMMANDS or name == "eval":
+            kind, script = ("c", " ".join(args)) if name == "eval" else _shell_script(args)
+            if kind == "c" and _shell_sends(script or "", shell, depth + 1):
                 return True
     return False
-
-
-def _inline_script(args: List[str]) -> Optional[str]:
-    """The script of ``sh -c SCRIPT`` (also ``-lc``, ``-ec``), if any."""
-    for index, arg in enumerate(args):
-        if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
-            return args[index + 1] if index + 1 < len(args) else ""
-        if not arg.startswith("-"):
-            return None
-    return None
 
 
 def summary(tool_name: str, arguments: Dict[str, Any]) -> str:
