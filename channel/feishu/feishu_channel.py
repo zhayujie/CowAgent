@@ -837,6 +837,17 @@ class FeiShuChanel(ChatChannel):
         return result
 
     def _handle_message_event(self, event: dict):
+        """Clear the dedup marker when processing fails so a retry is not dropped."""
+        message = event.get("message") if isinstance(event, dict) else None
+        msg_id = message.get("message_id") if isinstance(message, dict) else None
+        try:
+            return self._handle_message_event_impl(event)
+        except Exception:
+            if msg_id is not None:
+                self.receivedMsgs.pop(msg_id, None)
+            raise
+
+    def _handle_message_event_impl(self, event: dict):
         """
         处理消息事件的核心逻辑
         webhook和websocket模式共用此方法
