@@ -357,6 +357,14 @@ export const useChatStore = create<ChatState>((set, get) => {
   const updateMsg = (sid: string, id: string, fn: (m: ChatMessage) => ChatMessage) =>
     patchMessages(sid, (msgs) => msgs.map((m) => (m.id === id ? fn(m) : m)))
 
+  // A reply's speech plays by itself only while nothing has been asked since:
+  // speech that finishes after a newer question would cut into its answer.
+  const isLatestReply = (sid: string, id: string): boolean => {
+    const msgs = get().sessions[sid]?.messages || []
+    const at = msgs.findIndex((m) => m.id === id)
+    return at >= 0 && !msgs.slice(at + 1).some((m) => m.role === 'user')
+  }
+
   // Free the session for the next turn and report how this one ended. Only the
   // first call per turn reports; later ones (a tail event, onerror) are no-ops.
   const endTurn = (sid: string, outcome: TurnOutcome) => {
@@ -819,7 +827,9 @@ export const useChatStore = create<ChatState>((set, get) => {
               ...m,
               extras: { ...(m.extras || {}), audio: { url, kind: 'tts' } },
             }))
-            if (useSessionStore.getState().activeId === sid) playSpeech(main.id, url)
+            if (useSessionStore.getState().activeId === sid && isLatestReply(sid, main.id)) {
+              playSpeech(main.id, url)
+            }
           }
           finishStream('done')
           break

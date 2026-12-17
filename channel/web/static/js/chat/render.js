@@ -795,6 +795,15 @@ function rememberPendingVoiceAttachment(sid, botSeq, audioUrl) {
     }, PENDING_VOICE_ATTACH_TTL_MS);
 }
 
+// A reply's speech plays by itself only while nothing has been asked since:
+// speech that finishes after a newer question would cut into its answer.
+function isLatestReply(botEl) {
+    for (let el = botEl.nextElementSibling; el; el = el.nextElementSibling) {
+        if (el.classList.contains('user-message-group')) return false;
+    }
+    return true;
+}
+
 function flushPendingVoiceAttachments(sid, autoplay) {
     if (!sid || sid !== sessionId) return 0;
     const now = Date.now();
@@ -809,7 +818,7 @@ function flushPendingVoiceAttachments(sid, autoplay) {
             messagesDiv.querySelectorAll('.bot-message-group[data-seq]')
         ).find(el => el.dataset.seq === pending.botSeq);
         if (!botEl) return;
-        attachAudioToBotBubble(botEl, pending.audioUrl, { autoplay: !!autoplay });
+        attachAudioToBotBubble(botEl, pending.audioUrl, { autoplay: !!autoplay && isLatestReply(botEl) });
         pendingVoiceAttachments.delete(key);
         attached++;
     });
