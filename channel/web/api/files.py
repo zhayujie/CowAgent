@@ -21,10 +21,6 @@ from email.utils import formatdate, parsedate_to_datetime
 
 import web
 
-# ReplyType was never actually in scope here: web_channel.py reached for it
-# through "from bridge.context import *", which does not export it, so a TTS
-# reply raised NameError instead of being checked.
-from bridge.reply import ReplyType
 from channel.web.core._common import (
     _can_reveal_in_file_manager,
     _client_plays_growing_audio,
