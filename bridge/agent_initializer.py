@@ -182,7 +182,9 @@ class AgentInitializer:
         context_files = load_context_files(workspace_root)
         
         # Initialize skill manager
-        skill_manager = self._initialize_skill_manager(workspace_root, session_id)
+        skill_manager = self._initialize_skill_manager(
+            workspace_root, session_id, agent_id=profile.id
+        )
         
         # Build system prompt
         prompt_builder = PromptBuilder(workspace_dir=workspace_root, language="zh")
@@ -1155,11 +1157,13 @@ class AgentInitializer:
             except Exception as e:
                 logger.warning(f"[AgentInitializer] Failed to inject scheduler dependencies: {e}")
     
-    def _initialize_skill_manager(self, workspace_root: str, session_id: Optional[str] = None):
+    def _initialize_skill_manager(
+        self, workspace_root: str, session_id: Optional[str] = None, agent_id: Optional[str] = None
+    ):
         """Initialize skill manager"""
         try:
             from agent.skills import build_skill_manager
-            return build_skill_manager(workspace_dir=workspace_root)
+            return build_skill_manager(workspace_dir=workspace_root, agent_id=agent_id)
         except Exception as e:
             logger.warning(f"[AgentInitializer] Failed to initialize SkillManager: {e}")
             return None

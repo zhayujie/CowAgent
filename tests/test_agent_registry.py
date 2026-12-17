@@ -39,6 +39,24 @@ def test_configured_agents_keep_separate_workspaces(tmp_path):
     assert [profile.id for profile in registry.list()] == ["research", "writer"]
 
 
+def test_non_default_agents_need_an_explicit_skill_selection(tmp_path):
+    registry = AgentRegistry.from_config(
+        {
+            "agent_workspace": str(tmp_path / "root"),
+            "default_agent_id": "primary",
+            "agents": [
+                {"id": "primary", "name": "Primary"},
+                {"id": "research", "name": "Research"},
+                {"id": "writer", "name": "Writer", "skills": ["summarize"]},
+            ],
+        }
+    )
+
+    assert registry.get("primary").skills is None
+    assert registry.get("research").skills == ()
+    assert registry.get("writer").skills == ("summarize",)
+
+
 def test_omitted_default_falls_back_to_first_enabled_agent(tmp_path):
     registry = AgentRegistry.from_config(
         {

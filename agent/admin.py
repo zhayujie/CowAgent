@@ -488,6 +488,11 @@ class AgentAdminService:
                 if knowledge_mode is None:
                     knowledge_mode = source_mode
 
+            # A new Agent starts with no skills selected; the operator binds
+            # its skills explicitly instead of inheriting the whole library.
+            if skills is None:
+                skills = []
+
             created_destination = not destination.exists()
             try:
                 if engine:
@@ -521,9 +526,7 @@ class AgentAdminService:
                     workspace=workspace,
                     description=(description or "").strip() or None,
                     avatar=(avatar or None),
-                    skills=(
-                        None if skills is None else tuple(self._asset_list(list(skills), "skills"))
-                    ),
+                    skills=tuple(self._asset_list(list(skills), "skills")),
                     knowledge=(
                         None
                         if knowledge is None
@@ -631,22 +634,17 @@ class AgentAdminService:
                         "the default agent follows the configured model; "
                         "change it in settings instead"
                     )
-            # ``None`` here is a real answer ("use every shared skill"), distinct
-            # from omitting the field. The handler only passes the argument when
-            # the request named it.
+            # ``None`` means "use every shared skill" for the default Agent only;
+            # every other Agent must carry an explicit list (empty means none).
             new_skills = (
                 current.skills
                 if skills is _UNSET
                 else (
                     None
-                    if skills is None
-                    else tuple(self._asset_list(list(skills), "skills"))
+                    if skills is None and becomes_default
+                    else tuple(self._asset_list(list(skills or []), "skills"))
                 )
             )
-            # An engine starts from no skills, picked one by one; on CowAgent
-            # that would be an Agent without any, so it takes the shared set.
-            if to_builtin and skills is _UNSET and not new_skills:
-                new_skills = None
             new_knowledge = (
                 current.knowledge
                 if knowledge is _UNSET
