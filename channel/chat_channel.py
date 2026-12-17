@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from queue import Empty
 
 from bridge.context import *
 from bridge.reply import *
@@ -748,7 +749,15 @@ class ChatChannel(Channel):
         if not semaphore.acquire(blocking=False):  # 等线程处理完毕才能删除
             return
         if not context_queue.empty():
-            context = context_queue.get()
+            # A recall may have removed the last item since empty(). Take
+            # from the current queue under the same lock as cancel_message
+            # so we never race its drain and requeue, or wait for a refill.
+            try:
+                with self.lock:
+                    context = self.sessions[session_id][0].get_nowait()
+            except Empty:
+                semaphore.release()
+                return
             logger.debug("[chat_channel] consume context: {}".format(context))
             try:
                 future: Future = handler_pool.submit(self._handle, context)
