@@ -603,6 +603,26 @@ class TaskStore:
                 conn.close()
         return [t for t in (self.get_task(tid) for tid in claimed) if t]
 
+    def release_unstarted(self, task: dict) -> None:
+        """Undo this claim only. A stop that raced with startup has no worker to finish it."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                now = time.time()
+                conn.execute(
+                    """
+                    UPDATE tasks SET status = CASE WHEN status = ? THEN ? ELSE ? END,
+                        finished_at = CASE WHEN status = ? THEN ? ELSE 0 END,
+                        started_at = 0, run_count = run_count - 1, updated_at = ?
+                    WHERE id = ? AND status IN (?, ?) AND run_count = ? AND started_at = ?
+                    """,
+                    (STOPPING, CANCELLED, QUEUED, STOPPING, now, now,
+                     task["id"], RUNNING, STOPPING, task["run_count"], task["started_at"]),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
     def requeue_interrupted(self) -> int:
         """Tasks left running by a previous process go back to the queue; one
         it was stopping has stopped with it."""

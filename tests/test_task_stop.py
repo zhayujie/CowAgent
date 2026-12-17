@@ -265,6 +265,58 @@ def test_follow_up_keeps_its_cancel_event_after_previous_delivery(store, source)
     assert not active.is_active(task["id"])
 
 
+@pytest.mark.parametrize("source", [st.SOURCE_MANUAL, st.SOURCE_SCHEDULE])
+@pytest.mark.parametrize("stop", [False, True])
+def test_failed_worker_start_does_not_strand_a_claimed_batch(store, source, stop):
+    from bridge.agent_bridge import AgentBridge
+
+    first, second = [store.create_task(name, "do it", source=source) for name in ("a", "b")]
+    active = runner.TaskRunner()
+    bridge = SimpleNamespace(agent_registry=SimpleNamespace(default_agent_id="main"),
+                             _cancel_key=AgentBridge._cancel_key)
+    launched = []
+
+    def start(thread):
+        launched.append(thread.name)
+        if len(launched) == 1:
+            if stop:
+                runner.cancel_task(first["id"])
+            raise RuntimeError("cannot start worker")
+        thread.run()
+
+    def dispatch():
+        with patch.object(active._stop, "is_set", side_effect=[False, True]), \
+                patch.object(active._wake, "wait"):
+            active._loop()
+
+    with patch.object(runner, "get_runner", return_value=active), \
+            patch.object(runner, "_get_bridge", return_value=bridge), \
+            patch.object(runner, "task_settings", return_value={"max_concurrency": 2}), \
+            patch.object(runner, "deliver_result"), \
+            patch.object(runner, "_run_agent", return_value=_reply()), \
+            patch.object(threading.Thread, "start", start):
+        dispatch()
+        assert store.get_task(second["id"])["status"] == st.DONE
+        assert not active.is_active(first["id"])
+        assert first["id"] not in active._scheduled
+        row = store.get_task(first["id"])
+        assert row["status"] == (st.CANCELLED if stop else st.QUEUED)
+        assert row["run_count"] == 0
+        dispatch()
+        row = store.get_task(first["id"])
+        assert row["status"] == (st.CANCELLED if stop else st.DONE)
+        assert row["run_count"] == (0 if stop else 1)
+
+
+def test_releasing_an_old_claim_does_not_requeue_a_new_round(store):
+    task = _running(store)
+    store.append_pending_input(task["id"], "one more thing")
+    store.complete_round(task["id"], result="done")
+    current, = store.claim_next(1)
+    store.release_unstarted(task)
+    assert store.get_task(task["id"]) == current
+
+
 def test_a_run_in_flight_is_stopping_until_it_ends(store):
     task = _running(store)
     active = MagicMock()
