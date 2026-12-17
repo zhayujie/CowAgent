@@ -7,15 +7,17 @@ repo then guards with ``if context:``. ``handle_group`` wrote
 ``context['no_need_at'] = True`` one line *before* its guard, so a skipped group
 message raised ``TypeError: 'NoneType' object does not support item assignment``
 instead of being skipped. ``process()`` catches that and answers
-``AckMessage.STATUS_SYSTEM_EXCEPTION``, while ``_check`` has already recorded the
-message id in ``receivedMsgs`` — so DingTalk's redelivery of the same message is
-deduplicated and the group member receives no reply at all.
+``AckMessage.STATUS_SYSTEM_EXCEPTION``. Only successful handling should suppress
+redelivery of the same message.
 
 The optional ``dingtalk_stream`` SDK is stubbed by the streaming-card suite, so
 that stub is reused here instead of copied a fourth time.
 """
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 from bridge.context import ContextType
 from tests.test_dingtalk_streaming_cards import _bare_channel, _context
@@ -47,6 +49,26 @@ def _group_message(msg_id="msg-1", content="hello"):
         other_user_id=f"conv-{msg_id}",
         from_user_id="staff-1",
     )
+
+
+@pytest.mark.parametrize("is_group", [False, True])
+def test_failed_enqueue_allows_one_redelivery(monkeypatch, is_group):
+    from common.expired_dict import ExpiredDict
+
+    context = _context(isgroup=is_group)
+    ch, _ = _group_channel(monkeypatch, context)
+    ch.receivedMsgs = ExpiredDict(3600)
+    ch.produce = Mock(side_effect=[RuntimeError("queue full"), None])
+    handle = ch.handle_group if is_group else ch.handle_single
+    msg = _group_message()
+    msg.is_group = is_group
+
+    with pytest.raises(RuntimeError, match="queue full"):
+        handle(msg)
+    handle(msg)
+    assert ch.produce.call_count == 2
+    handle(msg)
+    assert ch.produce.call_count == 2
 
 
 def test_group_message_without_a_context_is_skipped(monkeypatch):
