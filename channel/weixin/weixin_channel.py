@@ -18,7 +18,7 @@ import requests
 
 from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
-from channel.chat_channel import ChatChannel, check_prefix
+from channel.chat_channel import ChatChannel, DeliveryUncertainError, check_prefix
 from channel.channel_instances import is_local_instance_id
 from channel.weixin.weixin_api import (
     WeixinApi, upload_media_to_cdn,
@@ -1132,6 +1132,7 @@ class WeixinChannel(ChatChannel):
         """
         chunks = self._split_text(text, TEXT_CHUNK_LIMIT)
         rejected = 0
+        read_timeout = None
         reason = ""
         for i, chunk in enumerate(chunks):
             try:
@@ -1146,6 +1147,8 @@ class WeixinChannel(ChatChannel):
                     reason = f"ret={resp.get('ret')} errcode={resp.get('errcode')}"
             except Exception as e:
                 rejected += 1
+                if isinstance(e, requests.exceptions.ReadTimeout):
+                    read_timeout = e
                 reason = str(e)
                 logger.error(
                     f"[Weixin] Failed to send text chunk {i+1}/{len(chunks)}: {e}"
@@ -1160,6 +1163,9 @@ class WeixinChannel(ChatChannel):
             f"receiver={receiver}: {reason}"
         )
         if rejected == len(chunks):
+            # A chat retry would assign a new client_id to the timed-out chunk.
+            if read_timeout is not None:
+                raise DeliveryUncertainError(summary) from read_timeout
             raise RuntimeError(summary)
         logger.error(summary)
 

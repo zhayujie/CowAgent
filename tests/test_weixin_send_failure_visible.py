@@ -40,6 +40,25 @@ def _long_text():
     return text
 
 
+def test_lost_ack_does_not_send_the_same_reply_with_a_new_id():
+    channel = _channel([])
+    channel.api = module.WeixinApi()
+    ok = MagicMock()
+    ok.json.return_value = {"ret": 0}
+    with patch.object(requests, "post", side_effect=[requests.exceptions.ReadTimeout(), ok]) as post:
+        channel._send_reply({"receiver": "user-1", "channel_type": "weixin"}, _reply("TEXT", "hello"))
+
+    assert post.call_count == 1
+
+
+def test_connect_failure_still_allows_the_chat_retry():
+    channel = _channel([requests.exceptions.ConnectTimeout(), {"ret": 0}])
+    with patch("channel.chat_channel.time"):
+        channel._send(_reply("TEXT", "hello"), {"receiver": "user-1"})
+
+    assert channel.api.send_text.call_count == 2
+
+
 def test_a_closed_send_window_is_not_reported_as_delivered():
     channel = _channel([{"ret": 0, "errcode": 45009, "errmsg": "quota"}])
 
