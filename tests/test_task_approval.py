@@ -134,6 +134,66 @@ def test_reply_only_reaches_own_approvals(store):
 
 # --- decisions -------------------------------------------------------------------
 
+@pytest.mark.parametrize("worker_first", [True, False])
+def test_decision_during_round_survives_delayed_worker(store, worker_first):
+    from agent.task import approval
+
+    task = store.create_task("t", "p")
+    tid = task["id"]
+    store.claim_next(1)
+    card = store.create_approval(tid, "Merge?", session_id=task["session_id"])
+    with patch.object(approval, "threading") as threads, patch("agent.task.runner.wake_runner"):
+        approval.decide(card["id"], "approve", note="go ahead")
+        job = threads.Thread.call_args.kwargs
+        if worker_first:
+            job["target"](*job["args"])
+        settled = store.complete_round(tid, "Waiting for approval")
+        if not worker_first:
+            job["target"](*job["args"])
+
+    assert settled["status"] == st.QUEUED
+    assert [row["id"] for row in store.claim_next(1)] == [tid]
+    message, display = store.take_pending_input(tid)
+    assert message.count("go ahead") == display.count("go ahead") == 1
+
+
+def test_decision_waits_for_other_cards_and_keeps_both_answers(store):
+    from agent.task.approval import decide
+
+    task = store.create_task("t", "p")
+    tid = task["id"]
+    store.claim_next(1)
+    first, last = [store.create_approval(tid, label, session_id=task["session_id"])
+                   for label in ("Review?", "Merge?")]
+    with patch("agent.task.runner.wake_runner") as wake:
+        decide(first["id"], "approve", background=False)
+        assert store.complete_round(tid, "waiting")["status"] == st.WAITING
+        assert store.claim_next(1) == []
+        wake.assert_not_called()
+        decide(last["id"], "reject", note="revise", background=False)
+        wake.assert_called_once()
+    resumed, = store.claim_next(1)
+    assert "Review?" in resumed["pending_input"] and "revise" in resumed["pending_input"]
+
+
+def test_late_approval_worker_cannot_restart_a_cancelled_task(store):
+    from agent.task import approval, runner
+
+    task = store.create_task("t", "p")
+    tid = task["id"]
+    store.claim_next(1)
+    card = store.create_approval(tid, "Merge?", session_id=task["session_id"])
+    with patch.object(approval, "threading") as threads, patch.object(runner, "wake_runner") as wake:
+        approval.decide(card["id"], "approve")
+        job = threads.Thread.call_args.kwargs
+        store.complete_round(tid, "waiting")
+        assert runner.cancel_task(tid)
+        job["target"](*job["args"])
+        wake.assert_not_called()
+    assert store.get_task(tid)["status"] == st.CANCELLED
+    assert store.claim_next(1) == []
+
+
 def test_reject_requeues_waiting_task_with_feedback(store):
     from agent.task.approval import DecisionError, decide
 

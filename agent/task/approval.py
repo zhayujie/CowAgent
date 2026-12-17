@@ -75,9 +75,8 @@ def decide(
     On an approval that offers options, approving picks one: ``choice`` is
     its index, and none picks the first, the recommended one.
 
-    The decision is recorded before this returns; requeueing the task happens
-    after, on a thread of its own unless ``background`` is False, so a chat
-    card's callback answers at once.
+    Record the decision and queue its input together. Waking the runner or
+    carrying out an asset choice can then happen in the background.
     """
     store = st.get_task_store()
     approval = store.get_approval(approval_id)
@@ -94,19 +93,26 @@ def decide(
         if not 0 <= index < len(options):
             raise DecisionError("no such option")
         picked = options[index]
-    if not store.decide_approval(approval_id, status, note=note, via=via, choice=picked):
+    task_input = None
+    if approval.get("task_id") and approval.get("kind") != "asset_conflict":
+        decided = dict(approval, status=status, decision_note=note, choice=picked)
+        task_input = checkpoint_message(decided), _decision_display(decided, approve, note)
+    if not store.decide_approval(approval_id, status, note=note, via=via, choice=picked,
+                                 task_input=task_input):
         raise DecisionError("approval already settled")
     approval = store.get_approval(approval_id)
+    task = store.get_task(approval["task_id"]) if task_input else None
+    queued = bool(task and task["status"] == st.QUEUED)
     logger.info(f"[Task] Approval #{approval_id} {status} via {via}")
     if background:
-        threading.Thread(target=_carry_out, args=(approval, approve, note),
+        threading.Thread(target=_carry_out, args=(approval, approve, queued),
                          daemon=True, name=f"approval-{approval_id}").start()
     else:
-        _carry_out(approval, approve, note)
+        _carry_out(approval, approve, queued)
     return {"approval": approval}
 
 
-def _carry_out(approval: dict, approve: bool, note: str) -> None:
+def _carry_out(approval: dict, approve: bool, queued: bool) -> None:
     if approval.get("kind") == "asset_conflict":
         try:
             from agent.assets.conflicts import carry_out
@@ -116,7 +122,8 @@ def _carry_out(approval: dict, approve: bool, note: str) -> None:
             logger.error(f"[Task] Settling asset conflict #{approval['id']} failed: {e}")
         return
     try:
-        _resume(approval, checkpoint_message(approval), _decision_display(approval, approve, note))
+        if queued:
+            _resume(approval["task_id"])
     except Exception as e:
         logger.error(f"[Task] Resuming after approval #{approval['id']} failed: {e}")
 
@@ -137,19 +144,10 @@ def _decision_display(approval: dict, approve: bool, note: str) -> str:
     return text
 
 
-def _resume(approval: dict, message: str, display: str) -> None:
-    """Hand the outcome to the task. A task still running picks it up when
-    its turn ends; a waiting one goes back in the queue once nothing else is
-    pending."""
-    store = st.get_task_store()
-    task_id = approval.get("task_id")
-    if not task_id:
-        return
-    store.append_pending_input(task_id, message, display)
-    task: Optional[Dict[str, Any]] = store.get_task(task_id)
-    if task is None or task["status"] != st.WAITING or store.pending_for_task(task_id):
-        return
-    if store.update_task(task_id, expect_status=[st.WAITING], status=st.QUEUED):
+def _resume(task_id: int) -> None:
+    """A delayed worker must never change the state of a later round."""
+    task = st.get_task_store().get_task(task_id)
+    if task and task["status"] == st.QUEUED:
         from agent.task.runner import wake_runner
 
         wake_runner()
