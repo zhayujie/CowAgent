@@ -346,10 +346,10 @@ class WechatMPChannel(ChatChannel):
                 except ImportError as e:
                     logger.error("[wechatmp] voice conversion failed: {}".format(e))
                     logger.error("[wechatmp] please install pydub: pip install pydub")
-                    return
+                    raise
                 except WeChatClientException as e:
                     logger.error("[wechatmp] upload voice failed: {}".format(e))
-                    return
+                    raise
                 finally:
                     for path in owned:
                         try:
@@ -372,7 +372,7 @@ class WechatMPChannel(ChatChannel):
                 else:
                     image_storage = _download_remote_media(img_url, "image")
                     if image_storage is None:
-                        return
+                        raise RuntimeError("[wechatmp] image download failed")
                 image_storage.seek(0)
                 image_type = _sniff_image_type(image_storage)
                 filename = receiver + "-" + str(context["msg"].msg_id) + "." + image_type
@@ -382,7 +382,7 @@ class WechatMPChannel(ChatChannel):
                     logger.debug("[wechatmp] upload image response: {}".format(response))
                 except WeChatClientException as e:
                     logger.error("[wechatmp] upload image failed: {}".format(e))
-                    return
+                    raise
                 self.client.message.send_image(receiver, response["media_id"])
                 logger.info("[wechatmp] Do send image to {}".format(receiver))
             elif reply.type == ReplyType.IMAGE:  # 从文件读取图片
@@ -396,14 +396,14 @@ class WechatMPChannel(ChatChannel):
                     logger.debug("[wechatmp] upload image response: {}".format(response))
                 except WeChatClientException as e:
                     logger.error("[wechatmp] upload image failed: {}".format(e))
-                    return
+                    raise
                 self.client.message.send_image(receiver, response["media_id"])
                 logger.info("[wechatmp] Do send image to {}".format(receiver))
             elif reply.type == ReplyType.VIDEO_URL:  # 从网络下载视频
                 video_url = reply.content
                 video_storage = _download_remote_media(video_url, "video")
                 if video_storage is None:
-                    return
+                    raise RuntimeError("[wechatmp] video download failed")
                 video_type = 'mp4'
                 filename = receiver + "-" + str(context["msg"].msg_id) + "." + video_type
                 content_type = "video/" + video_type
@@ -412,7 +412,7 @@ class WechatMPChannel(ChatChannel):
                     logger.debug("[wechatmp] upload video response: {}".format(response))
                 except WeChatClientException as e:
                     logger.error("[wechatmp] upload video failed: {}".format(e))
-                    return
+                    raise
                 self.client.message.send_video(receiver, response["media_id"])
                 logger.info("[wechatmp] Do send video to {}".format(receiver))
             elif reply.type == ReplyType.VIDEO:  # 从文件读取视频
@@ -426,7 +426,7 @@ class WechatMPChannel(ChatChannel):
                     logger.debug("[wechatmp] upload video response: {}".format(response))
                 except WeChatClientException as e:
                     logger.error("[wechatmp] upload video failed: {}".format(e))
-                    return
+                    raise
                 self.client.message.send_video(receiver, response["media_id"])
                 logger.info("[wechatmp] Do send video to {}".format(receiver))
         return
