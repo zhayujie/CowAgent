@@ -49,10 +49,17 @@ def test_remote_media_rejects_oversized_content_length_before_upload(
     monkeypatch.setattr(wechatmp_channel.requests, "get", lambda *args, **kwargs: response)
     channel = make_channel(passive)
 
-    channel.send(
-        Reply(reply_type, "https://example.com/media"),
-        {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
-    )
+    if passive:
+        channel.send(
+            Reply(reply_type, "https://example.com/media"),
+            {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
+        )
+    else:
+        with pytest.raises(RuntimeError):
+            channel.send(
+                Reply(reply_type, "https://example.com/media"),
+                {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
+            )
 
     assert response.closed
     channel.client.material.add.assert_not_called()
@@ -64,10 +71,11 @@ def test_remote_media_enforces_limit_when_content_length_is_missing(monkeypatch)
     monkeypatch.setattr(wechatmp_channel.requests, "get", lambda *args, **kwargs: response)
     channel = make_channel(False)
 
-    channel.send(
-        Reply(ReplyType.VIDEO_URL, "https://example.com/large.mp4"),
-        {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
-    )
+    with pytest.raises(RuntimeError):
+        channel.send(
+            Reply(ReplyType.VIDEO_URL, "https://example.com/large.mp4"),
+            {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
+        )
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
@@ -78,10 +86,11 @@ def test_remote_media_checks_http_status_and_does_not_upload_error_body(monkeypa
     monkeypatch.setattr(wechatmp_channel.requests, "get", lambda *args, **kwargs: response)
     channel = make_channel(False)
 
-    channel.send(
-        Reply(ReplyType.IMAGE_URL, "https://example.com/missing.png"),
-        {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
-    )
+    with pytest.raises(RuntimeError):
+        channel.send(
+            Reply(ReplyType.IMAGE_URL, "https://example.com/missing.png"),
+            {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
+        )
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
@@ -97,10 +106,11 @@ def test_remote_media_request_uses_timeouts_and_handles_network_failure(monkeypa
     monkeypatch.setattr(wechatmp_channel.requests, "get", fail_request)
     channel = make_channel(False)
 
-    channel.send(
-        Reply(ReplyType.IMAGE_URL, "https://example.com/slow.png"),
-        {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
-    )
+    with pytest.raises(RuntimeError):
+        channel.send(
+            Reply(ReplyType.IMAGE_URL, "https://example.com/slow.png"),
+            {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
+        )
 
     assert calls[0]["timeout"] == (5, 30)
     channel.client.media.upload.assert_not_called()
@@ -136,10 +146,11 @@ def test_remote_media_stops_a_slow_stream(monkeypatch):
     )
     channel = make_channel(False)
 
-    channel.send(
-        Reply(ReplyType.VIDEO_URL, "https://example.com/slow.mp4"),
-        {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
-    )
+    with pytest.raises(RuntimeError):
+        channel.send(
+            Reply(ReplyType.VIDEO_URL, "https://example.com/slow.mp4"),
+            {"receiver": "u1", "msg": SimpleNamespace(msg_id="m1")},
+        )
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
