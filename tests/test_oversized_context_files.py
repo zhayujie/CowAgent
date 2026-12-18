@@ -140,7 +140,7 @@ class TestBookkeepingFilesAreNotEmbedded(unittest.TestCase):
             real_read = Path.read_text
 
             def spy_read(self, *a, **kw):
-                seen.append(str(self.relative_to(tmp)))
+                seen.append(self.relative_to(tmp).as_posix())
                 return real_read(self, *a, **kw)
 
             from common import state_dir

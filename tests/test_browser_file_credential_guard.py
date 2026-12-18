@@ -62,7 +62,10 @@ def test_credential_file_is_refused(home, tool):
 def test_symlink_and_encoded_paths_are_refused(home, tool):
     t, stub = tool
     link = home / "innocent.txt"
-    os.symlink(home / ".cow" / ".env", link)
+    try:
+        os.symlink(home / ".cow" / ".env", link)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
     assert _navigate(t, link.as_uri()).status == "error"
     encoded = (home / ".cow").as_uri() + "/%2Eenv"
     assert _navigate(t, encoded).status == "error"
