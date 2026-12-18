@@ -471,11 +471,8 @@ class TaskStore:
                 if row is None or (reopen_finished and row["status"] == STOPPING):
                     return None
                 mode = "queued"
-                if reopen_finished and row["status"] == WAITING and not conn.execute(
-                        "SELECT 1 FROM approvals WHERE task_id = ? AND status = ? LIMIT 1",
-                        (task_id, PENDING)).fetchone():
+                if reopen_finished and row["status"] == WAITING and self._queue_if_ready(conn, task_id):
                     # Waiting on the user, not an approval: this carries it on.
-                    conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (QUEUED, task_id))
                     mode = "reopened"
                 elif reopen_finished and row["status"] in FINISHED_STATUSES:
                     origin = self._task_row(row)["origin"]
@@ -486,17 +483,30 @@ class TaskStore:
                         (QUEUED, json.dumps(origin, ensure_ascii=False), task_id),
                     )
                     mode = "reopened"
-                join = lambda cur, new: f"{cur}\n\n{new}" if cur else new
-                conn.execute(
-                    "UPDATE tasks SET pending_input = ?, pending_display = ?, updated_at = ? WHERE id = ?",
-                    (join(row["pending_input"] or "", text),
-                     join(row["pending_display"] or "", display or text),
-                     time.time(), task_id),
-                )
+                self._append_input(conn, row, text, display)
                 conn.commit()
                 return mode
             finally:
                 conn.close()
+
+    @staticmethod
+    def _queue_if_ready(conn, task_id: int) -> bool:
+        return conn.execute(
+            "UPDATE tasks SET status = ? WHERE id = ? AND status = ? AND NOT EXISTS "
+            "(SELECT 1 FROM approvals WHERE task_id = ? AND status = ?)",
+            (QUEUED, task_id, WAITING, task_id, PENDING),
+        ).rowcount > 0
+
+    @staticmethod
+    def _append_input(conn, row, text: str, display: str) -> None:
+        def join(current, new):
+            return f"{current}\n\n{new}" if current else new
+
+        conn.execute(
+            "UPDATE tasks SET pending_input = ?, pending_display = ?, updated_at = ? WHERE id = ?",
+            (join(row["pending_input"], text), join(row["pending_display"], display or text),
+             time.time(), row["id"]),
+        )
 
     def complete_round(self, task_id: int, result: Optional[str], error: str = "",
                        kind: str = "", cancelled: bool = False, *,
@@ -930,8 +940,10 @@ class TaskStore:
         note: str = "",
         via: str = "",
         choice: str = "",
+        *,
+        task_input: Optional[Tuple[str, str]] = None,
     ) -> bool:
-        """Settle a pending approval. False when someone already settled it."""
+        """Commit the decision and its task input together, only once."""
         with self._lock:
             conn = self._connect()
             try:
@@ -943,6 +955,17 @@ class TaskStore:
                     """,
                     (status, note or "", via or "", choice or "", time.time(), int(approval_id), PENDING),
                 )
+                if cur.rowcount and task_input:
+                    # complete_round must see either the pending card or its answer.
+                    task = conn.execute(
+                        "SELECT * FROM tasks WHERE id = (SELECT task_id FROM approvals WHERE id = ?) "
+                        "AND status IN (?, ?, ?)",
+                        (int(approval_id), RUNNING, WAITING, QUEUED),
+                    ).fetchone()
+                    if task is not None:
+                        self._append_input(conn, task, *task_input)
+                        if task["status"] == WAITING:
+                            self._queue_if_ready(conn, task["id"])
                 conn.commit()
                 return cur.rowcount > 0
             finally:
