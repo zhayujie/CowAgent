@@ -104,7 +104,12 @@ def _check(func):
         if cmsg.my_msg and not cmsg.is_group:
             logger.debug("[DingTalk] My message {} skipped".format(msgId))
             return
-        return func(self, cmsg)
+        try:
+            return func(self, cmsg)
+        except Exception:
+            # process() returns an error ack, so allow DingTalk to redeliver.
+            self.receivedMsgs.pop(msgId, None)
+            raise
 
     return wrapper
 
