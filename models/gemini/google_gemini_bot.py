@@ -846,6 +846,7 @@ class GoogleGeminiBot(Bot):
             chunk_count = 0
             last_finish_reason = None
             last_safety_ratings = None
+            prompt_block_feedback = None
             raw_chunks = []  # Buffer raw chunks for diagnostics on empty response
             non_text_part_keys = []  # Track non-text/functionCall part keys (e.g. thoughtSignature)
             last_usage_meta = None  # Gemini reports usageMetadata (cumulative) per chunk
@@ -901,6 +902,12 @@ class GoogleGeminiBot(Bot):
                         prompt_feedback = chunk_data.get("promptFeedback")
                         if prompt_feedback:
                             logger.warning(f"[Gemini] promptFeedback in chunk: {prompt_feedback}")
+                            if (
+                                isinstance(prompt_feedback, dict)
+                                and prompt_feedback.get("blockReason")
+                                and prompt_feedback.get("blockReason") != "BLOCK_REASON_UNSPECIFIED"
+                            ):
+                                prompt_block_feedback = prompt_feedback
                         else:
                             logger.debug(f"[Gemini] No candidates in chunk: {chunk_data}")
                         continue
@@ -1014,6 +1021,22 @@ class GoogleGeminiBot(Bot):
                         logger.warning(f"[Gemini] raw chunk[{i}]: {ch_str}")
                 except Exception as dump_err:
                     logger.warning(f"[Gemini] Failed to dump raw chunks: {dump_err}")
+
+                if prompt_block_feedback:
+                    block_reason = prompt_block_feedback.get("blockReason")
+                    block_message = prompt_block_feedback.get("blockReasonMessage")
+                    message = (
+                        f"Prompt blocked ({block_reason}): {block_message}"
+                        if block_message
+                        else f"Prompt blocked: {block_reason}"
+                    )
+                    yield {
+                        "error": True,
+                        "message": message,
+                        "status_code": 400,
+                        "safety_ratings": prompt_block_feedback.get("safetyRatings", []),
+                    }
+                    return
             
             # Final chunk (+ usage when Gemini reported usageMetadata)
             final_chunk = {
