@@ -2402,20 +2402,8 @@ class AgentStreamExecutor:
                 error_type = "context overflow" if is_context_overflow else "message format error"
                 logger.error(f"💥 {error_type} detected: {e}")
 
-                # Flush memory before trimming to preserve context that will be lost
-                if is_context_overflow and self.agent.memory_manager:
-                    user_id = getattr(self.agent, '_current_user_id', None)
-                    self.agent.memory_manager.flush_memory(
-                        messages=self.messages, user_id=user_id,
-                        reason="overflow", max_messages=0
-                    )
-
-                # Smart-compaction recovery — reuse the same strategy as the
-                # proactive _trim_messages (discard the older half + inject an
-                # LLM summary, or compress to text-only when turns are few),
-                # but drive it by the real limit the provider reported so we
-                # shrink toward the exact ceiling instead of hammering the same
-                # oversized request (the loop the user saw on the LinkAI backend).
+                # A successful compaction saves what it discards. Flushing
+                # the full history here would save the same turns twice.
                 # Message-format errors have no token budget to hit, so they skip
                 # straight to the context reset below.
                 if is_context_overflow and _overflow_stage == 0:
@@ -2429,6 +2417,12 @@ class AgentStreamExecutor:
                             _on_fallback=_on_fallback,
                             _exhausted=_exhausted,
                         )
+
+                if is_context_overflow and self.agent.memory_manager:
+                    self.agent.memory_manager.flush_memory(
+                        messages=list(self.messages), user_id=getattr(self.agent, "_current_user_id", None),
+                        reason="overflow", max_messages=0,
+                    )
 
                 # Trimming exhausted, or this is a message format error.
                 # Reset the working context only: the persisted history is
@@ -3336,14 +3330,9 @@ class AgentStreamExecutor:
 
     def _smart_compact_to_budget(self, error_str: str) -> bool:
         """
-        Compact the working context toward the provider's reported limit using
-        the SAME smart strategy as the proactive _trim_messages, just repeated
-        until the estimate fits:
-
-          - Many turns (>= COMPRESS_THRESHOLD): discard the older half and flush
-            them to daily memory + inject an LLM summary into the kept turns.
-          - Few turns (< COMPRESS_THRESHOLD): compress every turn to text-only
-            (strip tool chains, keep user query + final reply), never discard.
+        Keep the longest suffix of complete turns that fits the provider's
+        budget. For short histories or an oversized newest turn, try reducing
+        tool chains to text before dropping any more turns.
 
         Keeps at least the most recent turn so the user's latest request is not
         lost. Returns True if it reduced the context (worth retrying), else
@@ -3364,65 +3353,35 @@ class AgentStreamExecutor:
             f"input tokens (currently ~{current} over {len(turns)} turns)"
         )
 
-        # Repeatedly apply the smart strategy until we fit or can't shrink more.
-        # Each iteration removes the older half (with summary) when there are
-        # enough turns, otherwise compresses the survivors to plain text.
-        guard = 0
-        while turns and guard < 32:
-            guard += 1
+        if current <= input_budget:
+            return False
+
+        discarded = []
+        if len(turns) >= COMPRESS_THRESHOLD:
+            turns, discarded = self._token_budget_trim(turns, input_budget)
             current = sum(self._estimate_turn_tokens(t) for t in turns)
-            if current <= input_budget:
-                break
 
-            if len(turns) >= COMPRESS_THRESHOLD:
-                # Discard older half + summarize, mirroring _trim_messages.
-                removed_count = len(turns) // 2
-                discarded_turns = turns[:removed_count]
-                kept_turns = turns[removed_count:]
+        if current > input_budget:
+            compressed = [compress_turn_to_text_only(t) for t in turns]
+            # A non-text request may have no text-only representation.
+            if compressed[-1]["messages"] and sum(self._estimate_turn_tokens(t) for t in compressed) < current:
+                turns = [t for t in compressed if t["messages"]]
+            turns, _ = self._token_budget_trim(turns, input_budget)
 
-                if self.agent.memory_manager:
-                    discarded_messages = []
-                    for turn in discarded_turns:
-                        discarded_messages.extend(turn["messages"])
-                    if discarded_messages:
-                        user_id = getattr(self.agent, "_current_user_id", None)
-                        cb = self._build_context_summary_callback(discarded_turns, kept_turns)
-                        self.agent.memory_manager.flush_memory(
-                            messages=discarded_messages, user_id=user_id,
-                            reason="overflow", max_messages=0,
-                            context_summary_callback=cb,
-                        )
-                turns = kept_turns
-            else:
-                # Few turns: compress all to text-only. If that still doesn't
-                # fit, drop the oldest one but always keep the last turn.
-                compressed = []
-                for t in turns:
-                    c = compress_turn_to_text_only(t)
-                    if c["messages"]:
-                        compressed.append(c)
-                if compressed and sum(self._estimate_turn_tokens(t) for t in compressed) < current:
-                    turns = compressed
-                elif len(turns) > 1:
-                    turns = turns[1:]
-                else:
-                    # A single turn that still overflows even as plain text —
-                    # nothing more this strategy can do.
-                    turns = compressed or turns
-                    break
-
-        new_messages = []
-        for turn in turns:
-            new_messages.extend(turn["messages"])
-
+        new_messages = [m for turn in turns for m in turn["messages"]]
         if not new_messages or len(new_messages) >= original_count:
-            # Couldn't reduce anything (single oversized turn) -> let caller reset.
-            if not new_messages:
-                logger.warning("🧹 Smart compaction produced no messages, will clear history")
-                return False
-            if len(new_messages) >= original_count:
-                logger.warning("🧹 Smart compaction could not reduce the context, will clear history")
-                return False
+            return False
+
+        if self.agent.memory_manager:
+            # A text-only rewrite loses details throughout the short history.
+            # For a suffix trim only the dropped prefix needs saving.
+            removed = [m for turn in discarded for m in turn["messages"]]
+            self.agent.memory_manager.flush_memory(
+                messages=removed or list(self.messages),
+                user_id=getattr(self.agent, "_current_user_id", None),
+                reason="overflow", max_messages=0,
+                context_summary_callback=self._build_context_summary_callback(discarded, turns) if removed else None,
+            )
 
         self.messages[:] = new_messages
         new_tokens = sum(self._estimate_turn_tokens(t) for t in turns)
