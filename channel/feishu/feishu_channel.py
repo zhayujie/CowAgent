@@ -854,6 +854,22 @@ class FeiShuChanel(ChatChannel):
             return
         self.receivedMsgs[msg_id] = True
 
+        # Keep the marker while handling so a concurrent redelivery is still
+        # filtered, but roll it back if handling fails before the context is
+        # queued: the webhook then answers FAILED and Feishu redelivers, and
+        # that retry must be processed instead of filtered as a repeat. Once
+        # the context reaches produce() the marker stays, even if a later
+        # line raises, so the agent never replies twice. Normal filters
+        # return without raising and keep the marker as before.
+        state = {"queued": False}
+        try:
+            self._handle_message_event_body(event, msg, msg_id, state)
+        except Exception:
+            if not state["queued"]:
+                self.receivedMsgs.pop(msg_id, None)
+            raise
+
+    def _handle_message_event_body(self, event: dict, msg: dict, msg_id, state: dict):
         # Drop the offline backlog Feishu replays after a reconnect, without
         # dropping slow-but-current messages. The test is where the message sits
         # relative to THIS startup, not how old it is: an absolute age cutoff also
@@ -1046,6 +1062,7 @@ class FeiShuChanel(ChatChannel):
             # 任意环节失败会自动降级为非流式文本回复。
             if self.cfg("feishu_stream_reply", True):
                 context["on_event"] = self._make_feishu_stream_callback(context, feishu_msg.access_token)
+            state["queued"] = True
             self.produce(context)
             self._message_sessions[msg_id] = (context["session_id"], context.get("agent_id"))
         logger.debug(f"[FeiShu] query={feishu_msg.content}, type={feishu_msg.ctype}")
