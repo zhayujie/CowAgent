@@ -68,7 +68,8 @@ def test_a_failed_voice_conversion_still_removes_the_download(channel, workspace
         raise RuntimeError("ffmpeg unavailable")
 
     monkeypatch.setattr(audio, "any_to_amr", _boom)
-    channel._send_voice("https://example.com/a.mp3", "chat-1", False)
+    with pytest.raises(RuntimeError):
+        channel._send_voice("https://example.com/a.mp3", "chat-1", False)
 
     assert _leftovers(workspace) == []
 
@@ -101,7 +102,8 @@ def test_upload_or_download_failure_still_cleans_up(channel, workspace, monkeypa
         raise ValueError("remote media is empty")
 
     monkeypatch.setattr(mod, "_download_remote_media", _download_fails)
-    channel._send_image("https://example.com/a.png", "chat-1", False)
+    with pytest.raises(RuntimeError):
+        channel._send_image("https://example.com/a.png", "chat-1", False)
     assert _leftovers(workspace) == []
 
 
