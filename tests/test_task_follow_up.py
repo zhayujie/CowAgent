@@ -291,7 +291,10 @@ def test_a_reopened_task_drops_the_step_limit_mark(store):
     with patch.object(runner, "deliver_result"):
         runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "half done"), step_limit=5)
     assert store.get_task(task_id)["error_kind"] == st.ERROR_STEP_LIMIT
-    assert runner.reply_to_task(task_id, "carry on") == "reopened"
+    # Observe the requeue before a real worker can claim the next round.
+    with patch.object(runner, "wake_runner") as wake:
+        assert runner.reply_to_task(task_id, "carry on") == "reopened"
+    wake.assert_called_once_with()
     task = store.get_task(task_id)
     assert task["status"] == st.QUEUED
     assert task["error"] == "" and task["error_kind"] == ""

@@ -269,9 +269,13 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
     result: Dict[str, Any] = {"task_index": index, "subagent_type": template.name}
     _notify(on_state, index, {"status": "running", "subagent_type": template.name})
 
-    child_events = None
-    if on_event:
-        def child_events(event: Dict[str, Any]) -> None:
+    termination_reason = None
+
+    def child_events(event: Dict[str, Any]) -> None:
+        nonlocal termination_reason
+        if event.get("type") == "agent_end":
+            termination_reason = (event.get("data") or {}).get("termination_reason")
+        if on_event:
             # Same contract as _notify: watching a run must not be able to
             # break it.
             try:
@@ -290,8 +294,12 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
                 task.goal, clear_history=True, cancel_event=cancel_event,
                 on_event=child_events, steer_inbox=steer_inbox,
             )
-        result["status"] = "cancelled" if cancel_event.is_set() else "completed"
-        result["summary"] = summary or ""
+        if cancel_event.is_set() or termination_reason == "cancelled":
+            result.update(status="cancelled", summary=summary or "")
+        elif termination_reason == "critical_error":
+            result.update(status="failed", error=summary)
+        else:
+            result.update(status="completed", summary=summary or "")
     except Exception as e:
         logger.warning(f"[SubAgent] task {index} ({template.name}) failed: {e}")
         result["status"] = "failed"

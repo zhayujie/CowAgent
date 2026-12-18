@@ -2026,13 +2026,19 @@ class AgentBridge:
 
             writer = StepWriter(write_reply, skip_query=pre_persisted) if session_id else None
 
+            termination_reason = None
+
             def on_run_event(event):
+                nonlocal termination_reason
                 # Store the step before announcing it: a listener hearing
                 # turn_end may rely on the step being in the transcript.
                 if writer is not None and event.get("type") == "turn_end":
                     writer.step()
-                if channel_type == "web" and event.get("type") == "agent_end":
-                    context["output_truncated"] = bool(event.get("data", {}).get("output_truncated"))
+                if event.get("type") == "agent_end":
+                    data = event.get("data") or {}
+                    termination_reason = data.get("termination_reason")
+                    if channel_type == "web":
+                        context["output_truncated"] = bool(data.get("output_truncated"))
                 event_handler.handle_event(event)
 
             # Mark this session as mid-run so the self-evolution idle scan does
@@ -2094,8 +2100,11 @@ class AgentBridge:
             # A cancelled turn is not a failure, but it is not a completed run
             # either: the distinction is what tells a reader whether the result
             # is trustworthy or simply absent.
-            if cancel_event is not None and cancel_event.is_set():
+            if termination_reason == "cancelled" or (cancel_event is not None and cancel_event.is_set()):
                 run_status = "cancelled"
+            elif termination_reason == "step_limit":
+                # Preserve the summary for the task runner's resumable step-limit path.
+                run_status, run_error = "failed", "step_limit"
 
             # Persist what this run added beyond the steps already stored
             if writer is not None:
@@ -2108,6 +2117,12 @@ class AgentBridge:
 
             self.remember_context_usage(agent, session_id, resolved_agent_id)
             
+            # Persist the closed tool step, but never deliver a partial answer
+            # or its attachments as the successful result of an aborted task.
+            if termination_reason == "critical_error" and run_status != "cancelled":
+                run_status, run_error = "failed", response
+                return Reply(ReplyType.ERROR, response)
+
             # Record this user turn for the self-evolution idle trigger. Skip
             # scheduler-injected / scheduled-task sessions so internal runs do
             # not count as user activity.
