@@ -68,6 +68,76 @@ def test_restart_requeues_with_a_recovery_note(store):
     assert first["pending_display"].startswith("↻")
 
 
+@pytest.mark.parametrize("stored", [False, True], ids=["before-persist", "after-persist"])
+def test_restart_only_recovers_input_missing_from_the_transcript(store, tmp_path, monkeypatch, stored):
+    from agent.memory.conversation_store import ConversationStore
+    from agent.task import runner
+    from bridge.agent_bridge import AgentBridge
+
+    history = ConversationStore(tmp_path / "history.db")
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    store.append_pending_input(task_id, "include totals", "Totals")
+    store.complete_round(task_id, "draft")
+    task, = store.claim_next(1)
+
+    class Interrupted(BaseException):
+        pass
+
+    def reply(prompt, context, on_event):
+        assert prompt == "include totals"
+        run_id, token, ledger = AgentBridge._begin_run(bridge, task["session_id"], "main", context)
+        try:
+            if stored:
+                assert AgentBridge._pre_persist_user_message(bridge, task["session_id"], prompt,
+                                                             context, False, "main")
+        finally:
+            AgentBridge._end_run(bridge, ledger, run_id, token, "error")
+        store.append_pending_input(task_id, "add dates", "Dates")
+        raise Interrupted
+
+    bridge = SimpleNamespace(agent_reply=reply, get_conversation_store=lambda agent_id: history)
+    monkeypatch.setattr(runner, "_bridge_ref", bridge)
+    monkeypatch.setattr("agent.task.origin.serving_web_channel", lambda: None)
+    with pytest.raises(Interrupted):
+        runner.TaskRunner()._run(task, "main", "token")
+
+    reopened = st.TaskStore(store.db_path)
+    monkeypatch.setattr(st, "_store", reopened)
+    with patch.object(runner.threading, "Thread", MagicMock()):
+        runner.TaskRunner().start()
+
+    recovered, = reopened.claim_next(1)
+    text, display = reopened.take_pending_input(task_id)
+    note = runner._recovery_note(recovered)
+    expected = ["add dates", note] if stored else ["include totals", "add dates", note]
+    assert text == "\n\n".join(expected)
+    assert display.split("\n\n")[:-1] == (["Dates"] if stored else ["Totals", "Dates"])
+    assert reopened.take_pending_input(task_id) == ("", "")
+    history.close_thread_connection()
+
+
+@pytest.mark.parametrize("finish", ["done", "cancel", "stopping"])
+def test_finished_round_does_not_restore_old_input_on_a_later_restart(store, finish):
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    store.append_pending_input(task_id, "first")
+    assert store.take_pending_input(task_id, "run1") == ("first", "first")
+    assert "claimed_input" not in store.get_task(task_id)
+    if finish == "done":
+        store.complete_round(task_id, "ok")
+    elif finish == "cancel":
+        store.update_task(task_id, status=st.CANCELLED)
+    else:
+        store.update_task(task_id, status=st.STOPPING)
+        assert store.requeue_interrupted() == 0
+
+    store.append_pending_input(task_id, "second", reopen_finished=True)
+    store.claim_next(1)
+    assert store.requeue_interrupted() == 1
+    assert store.take_pending_input(task_id) == ("second", "second")
+
+
 # --- quote replies ------------------------------------------------------------------
 
 def test_quoted_approval_cards_are_recognized():

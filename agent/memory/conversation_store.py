@@ -1675,6 +1675,19 @@ class ConversationStore:
                 conn.close()
         return int(row[0]) if row and row[0] is not None else None
 
+    def has_user_message_for_run(self, session_id: str, run_id: str) -> bool:
+        """Whether the interrupted run saved its input in this session."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                return conn.execute(
+                    "SELECT 1 FROM messages WHERE agent_id = ? AND session_id = ? "
+                    "AND run_id = ? AND role = 'user' LIMIT 1",
+                    (self._agent_id, session_id, run_id),
+                ).fetchone() is not None
+            finally:
+                conn.close()
+
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         """Return a single run by id, or None."""
         if not run_id or not self._runs_ready:
