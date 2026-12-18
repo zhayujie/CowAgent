@@ -7,6 +7,7 @@ can restore it. File-level restore only — simple and reliable.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -47,6 +48,116 @@ def _discard_incomplete(target: Path) -> None:
         logger.debug(f"[Evolution] Could not remove incomplete backup: {e}")
 
 
+def _allocate_backup_dir(root: Path):
+    """Create and return a fresh (directory, backup_id) under ``root``."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-") + f"{int(time.time() * 1000) % 1000:03d}"
+    root.mkdir(parents=True, exist_ok=True)
+    for attempt in range(100):
+        backup_id = stamp + (f"{attempt:02d}" if attempt else "")
+        target = root / backup_id
+        try:
+            target.mkdir()
+        except FileExistsError:
+            continue
+        return target, backup_id
+    raise FileExistsError(f"no free backup id for {stamp}")
+
+
+def _write_manifest(target: Path, manifest: list) -> None:
+    (target / _MANIFEST_NAME).write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _append_change_entries(ws: Path, target: Path, manifest: list, changes: dict) -> None:
+    """Append pre-write snapshots for files changed by one evolution pass.
+
+    ``changes`` maps an absolute path to ``(before, after)`` bytes; ``None``
+    means the file did not exist before or after the pass. A created file is
+    recorded by its post-pass hash so restoring only removes it when the pass's
+    content is still there.
+    """
+    existing = {entry.get("rel") for entry in manifest if isinstance(entry, dict)}
+    used_baks = {
+        entry.get("bak") for entry in manifest
+        if isinstance(entry, dict) and isinstance(entry.get("bak"), str)
+    }
+    for raw_path in sorted(changes, key=lambda path: str(path)):
+        path = Path(raw_path).resolve()
+        try:
+            rel = str(path.relative_to(ws))
+        except ValueError as e:
+            raise ValueError(f"changed path is outside the workspace: {path}") from e
+        if rel in existing:
+            continue
+        before, after = changes[raw_path]
+        if before is None:
+            if after is None:
+                continue
+            manifest.append({
+                "rel": rel,
+                "created": True,
+                "sha256": hashlib.sha256(after).hexdigest(),
+            })
+        else:
+            idx = 0
+            while f"{idx}.bak" in used_baks:
+                idx += 1
+            bak = f"{idx}.bak"
+            used_baks.add(bak)
+            (target / bak).write_bytes(before)
+            manifest.append({"rel": rel, "bak": bak})
+        existing.add(rel)
+
+
+def create_backup_from_changes(workspace_dir: Path, changes: dict) -> Optional[str]:
+    """Snapshot files changed by a pass, including files the pass created."""
+    if not changes:
+        return None
+    ws = Path(workspace_dir).resolve()
+    root = _backups_root(ws)
+    target = None
+    try:
+        target, backup_id = _allocate_backup_dir(root)
+        manifest: list = []
+        _append_change_entries(ws, target, manifest, changes)
+        if not manifest:
+            _discard_incomplete(target)
+            return None
+        _write_manifest(target, manifest)
+        _prune_old_backups(root)
+        logger.debug(f"[Evolution] Created backup {backup_id} ({len(manifest)} changed file(s))")
+        return backup_id
+    except Exception as e:
+        logger.warning(f"[Evolution] Failed to create change backup: {e}")
+        if target is not None:
+            _discard_incomplete(target)
+        return None
+
+
+def add_backup_changes(workspace_dir: Path, backup_id: str, changes: dict) -> bool:
+    """Add changed paths to an existing backup without replacing old entries."""
+    if not changes:
+        return True
+    if not backup_id or not _BACKUP_ID_RE.match(backup_id):
+        return False
+    ws = Path(workspace_dir).resolve()
+    target = _backups_root(ws) / backup_id
+    manifest_path = target / _MANIFEST_NAME
+    if not manifest_path.is_file():
+        return False
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, list):
+            raise ValueError("backup manifest must contain file entries")
+        _append_change_entries(ws, target, manifest, changes)
+        _write_manifest(target, manifest)
+        return True
+    except Exception as e:
+        logger.warning(f"[Evolution] Failed to extend backup {backup_id}: {e}")
+        return False
+
+
 def create_backup(workspace_dir: Path, files: List[Path]) -> Optional[str]:
     """Snapshot ``files`` (those that exist) under a new backup id.
 
@@ -56,23 +167,12 @@ def create_backup(workspace_dir: Path, files: List[Path]) -> Optional[str]:
     if not existing:
         return None
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-") + f"{int(time.time() * 1000) % 1000:03d}"
     root = _backups_root(workspace_dir)
     target = None
     try:
-        root.mkdir(parents=True, exist_ok=True)
         # Snapshots taken in the same millisecond must not share a directory,
         # or undoing one would restore the other's files.
-        for attempt in range(100):
-            backup_id = stamp + (f"{attempt:02d}" if attempt else "")
-            try:
-                (root / backup_id).mkdir()
-            except FileExistsError:
-                continue
-            target = root / backup_id
-            break
-        else:
-            raise FileExistsError(f"no free backup id for {stamp}")
+        target, backup_id = _allocate_backup_dir(root)
         ws = Path(workspace_dir)
         manifest = []
         for idx, src in enumerate(existing):
@@ -85,9 +185,7 @@ def create_backup(workspace_dir: Path, files: List[Path]) -> Optional[str]:
             dst = target / f"{idx}.bak"
             shutil.copy2(src, dst)
             manifest.append({"rel": rel, "bak": f"{idx}.bak"})
-        (target / _MANIFEST_NAME).write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        _write_manifest(target, manifest)
         _prune_old_backups(root)
         # Caller logs a combined backup+review line; keep this at debug.
         logger.debug(f"[Evolution] Created backup {backup_id} ({len(manifest)} file(s))")
@@ -100,15 +198,15 @@ def create_backup(workspace_dir: Path, files: List[Path]) -> Optional[str]:
         return None
 
 
-def restore_backup(workspace_dir: Path, backup_id: str) -> bool:
-    """Restore all files captured under ``backup_id``. Returns success."""
+def restore_backup_report(workspace_dir: Path, backup_id: str) -> tuple[bool, list[str]]:
+    """Restore ``backup_id`` and return ``(ok, created_files_left_in_place)``."""
     if not backup_id or not _BACKUP_ID_RE.match(backup_id):
-        return False
+        return False, []
     target = _backups_root(workspace_dir) / backup_id
     manifest_path = target / _MANIFEST_NAME
     if not manifest_path.exists():
         logger.warning(f"[Evolution] Backup not found: {backup_id}")
-        return False
+        return False, []
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         ws = Path(workspace_dir)
@@ -117,29 +215,59 @@ def restore_backup(workspace_dir: Path, backup_id: str) -> bool:
         # later entry leaves an earlier file restored even though undo failed.
         if not isinstance(manifest, list) or not manifest:
             raise ValueError("backup manifest must contain file entries")
-        restores = []
+        actions = []
         for entry in manifest:
-            if not isinstance(entry, dict) or not all(
-                isinstance(entry.get(key), str) and entry[key]
-                for key in ("bak", "rel")
-            ):
+            if not isinstance(entry, dict) or not isinstance(entry.get("rel"), str) or not entry["rel"]:
                 raise ValueError("invalid backup manifest entry")
-            bak = target / entry["bak"]
             dst = ws / entry["rel"]
             # The manifest is a workspace file, so its paths are untrusted.
-            if not _is_within_workspace(target, bak) or not _is_within_workspace(ws, dst):
+            if not _is_within_workspace(ws, dst):
                 raise ValueError(f"backup entry escapes its directory: {entry}")
-            if not bak.is_file():
-                raise FileNotFoundError(f"missing backup payload: {entry['bak']}")
-            restores.append((bak, dst))
-        for bak, dst in restores:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(bak, dst)
+            if entry.get("created") is True:
+                sha = entry.get("sha256")
+                if "bak" in entry or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha):
+                    raise ValueError("invalid created-file manifest entry")
+                actions.append(("created", dst, entry["rel"], sha))
+            else:
+                bak_name = entry.get("bak")
+                if not isinstance(bak_name, str) or not bak_name:
+                    raise ValueError("invalid backup manifest entry")
+                bak = target / bak_name
+                if not _is_within_workspace(target, bak):
+                    raise ValueError(f"backup entry escapes its directory: {entry}")
+                if not bak.is_file():
+                    raise FileNotFoundError(f"missing backup payload: {bak_name}")
+                actions.append(("restore", dst, entry["rel"], bak))
+        skipped: list[str] = []
+        for action, dst, rel, payload in actions:
+            if action == "restore":
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(payload, dst)
+                continue
+            if not dst.exists() and not dst.is_symlink():
+                continue
+            if dst.is_dir() and not dst.is_symlink():
+                skipped.append(rel)
+                continue
+            if hashlib.sha256(dst.read_bytes()).hexdigest() != payload:
+                skipped.append(rel)
+                continue
+            dst.unlink()
+        if skipped:
+            logger.warning(
+                f"[Evolution] Backup {backup_id}: left created file(s) in place "
+                f"because they changed after the pass: {', '.join(skipped)}"
+            )
         logger.info(f"[Evolution] Restored backup {backup_id} ({len(manifest)} file(s))")
-        return True
+        return True, skipped
     except Exception as e:
         logger.warning(f"[Evolution] Failed to restore backup {backup_id}: {e}")
-        return False
+        return False, []
+
+
+def restore_backup(workspace_dir: Path, backup_id: str) -> bool:
+    """Restore all files captured under ``backup_id``. Returns success."""
+    return restore_backup_report(workspace_dir, backup_id)[0]
 
 
 def _prune_old_backups(root: Path) -> None:
