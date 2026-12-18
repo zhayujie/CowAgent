@@ -155,7 +155,7 @@ def test_voice_reply_cleans_up_when_the_upload_fails(tmp_path, module, make_chan
     context["open_kfid"] = "kf-1"
 
     with _patched_voice(module, _touch, return_value=(1000, files)):
-        if module is app_module or make_channel is _mp_active:
+        if module is app_module or module is kf_module or make_channel is _mp_active:
             with pytest.raises(module.WeChatClientException):
                 channel.send(Reply(ReplyType.VOICE, str(source)), context)
         else:
@@ -190,7 +190,7 @@ def test_voice_reply_cleans_up_when_conversion_is_unavailable(tmp_path, module, 
         raise ImportError("pydub is required")
 
     with _patched_voice(module, half_written_conversion, side_effect=ImportError("pydub is required")):
-        if make_channel is _mp_active:
+        if module is kf_module or make_channel is _mp_active:
             with pytest.raises(ImportError):
                 channel.send(Reply(ReplyType.VOICE, str(source)), context)
         else:

@@ -234,10 +234,10 @@ class WechatKfChannel(ChatChannel):
             except ImportError as e:
                 logger.error("[wechat_kf] voice conversion failed: {}".format(e))
                 logger.error("[wechat_kf] please install pydub: pip install pydub")
-                return
+                raise
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload voice failed: {}".format(e))
-                return
+                raise
             finally:
                 for path in owned:
                     try:
@@ -254,7 +254,7 @@ class WechatKfChannel(ChatChannel):
             img_url = reply.content
             image_storage = self._read_media(img_url, _MAX_REMOTE_IMAGE_BYTES)
             if image_storage is None:
-                return
+                raise RuntimeError("[wechat_kf] image download failed")
             sz = fsize(image_storage)
             if sz >= 10 * 1024 * 1024:
                 logger.info("[wechat_kf] image too large, compressing, sz={}".format(sz))
@@ -264,7 +264,7 @@ class WechatKfChannel(ChatChannel):
                 response = self.client.media.upload("image", image_storage)
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload image failed: {}".format(e))
-                return
+                raise
             self._send_image(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendImage url={}, receiver={}".format(img_url, receiver))
 
@@ -279,7 +279,7 @@ class WechatKfChannel(ChatChannel):
                 response = self.client.media.upload("image", image_storage)
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload image failed: {}".format(e))
-                return
+                raise
             self._send_image(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendImage, receiver={}".format(receiver))
 
@@ -291,12 +291,12 @@ class WechatKfChannel(ChatChannel):
             video_url = reply.content
             video_storage = self._read_media(video_url, _MAX_REMOTE_VIDEO_BYTES)
             if video_storage is None:
-                return
+                raise RuntimeError("[wechat_kf] video download failed")
             try:
                 response = self.client.media.upload("video", video_storage)
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload video failed: {}".format(e))
-                return
+                raise
             self._send_video(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendVideo url={}, receiver={}".format(video_url, receiver))
 
@@ -308,6 +308,8 @@ class WechatKfChannel(ChatChannel):
             text_content = getattr(reply, "text_content", "") or ""
             if text_content:
                 self._send_text(external_userid, open_kfid, text_content)
+                # Clear after delivery so a retry of file upload does not duplicate the text.
+                reply.text_content = None
                 time.sleep(0.3)
             local_path = file_path[7:] if file_path.startswith("file://") else file_path
             is_remote = local_path.startswith(("http://", "https://"))
@@ -317,7 +319,7 @@ class WechatKfChannel(ChatChannel):
                 if is_remote:
                     storage = self._read_media(local_path, _MAX_REMOTE_FILE_BYTES)
                     if storage is None:
-                        return
+                        raise RuntimeError("[wechat_kf] file download failed")
                     data = storage.getvalue()
                 else:
                     with open(local_path, "rb") as f:
@@ -325,7 +327,7 @@ class WechatKfChannel(ChatChannel):
                 response = self.client.media.upload("file", (name, data))
             except (OSError, WeChatClientException) as e:
                 logger.error("[wechat_kf] upload file failed: {}".format(e))
-                return
+                raise
             self._send_file(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendFile={}, receiver={}".format(file_path, receiver))
 

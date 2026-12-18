@@ -30,7 +30,7 @@ class FakeResponse:
         self.closed = True
 
 
-def send_media(reply_type, response, monkeypatch):
+def send_media(reply_type, response, monkeypatch, *, expect_error=False):
     channel_class = wechat_kf_channel.WechatKfChannel.__wrapped__
     channel = channel_class.__new__(channel_class)
     channel.client = Mock()
@@ -42,7 +42,11 @@ def send_media(reply_type, response, monkeypatch):
         ContextType.TEXT,
         kwargs={"receiver": "u1", "external_userid": "ext1", "open_kfid": "kf1"},
     )
-    channel.send(Reply(reply_type, "https://example.com/media"), context)
+    if expect_error:
+        with pytest.raises(RuntimeError):
+            channel.send(Reply(reply_type, "https://example.com/media"), context)
+    else:
+        channel.send(Reply(reply_type, "https://example.com/media"), context)
     return channel
 
 
@@ -50,7 +54,7 @@ def send_media(reply_type, response, monkeypatch):
 def test_oversized_remote_media_is_not_uploaded(reply_type, monkeypatch):
     response = FakeResponse([], headers={"Content-Length": str(20 * 1024 * 1024 + 1)})
 
-    channel = send_media(reply_type, response, monkeypatch)
+    channel = send_media(reply_type, response, monkeypatch, expect_error=True)
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
@@ -61,7 +65,7 @@ def test_oversized_remote_media_is_not_uploaded(reply_type, monkeypatch):
 def test_video_stream_without_content_length_stops_at_limit(monkeypatch):
     response = FakeResponse([b"x" * (10 * 1024 * 1024 + 1)])
 
-    channel = send_media(ReplyType.VIDEO_URL, response, monkeypatch)
+    channel = send_media(ReplyType.VIDEO_URL, response, monkeypatch, expect_error=True)
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
@@ -71,7 +75,7 @@ def test_video_stream_without_content_length_stops_at_limit(monkeypatch):
 def test_http_error_body_is_not_uploaded(reply_type, monkeypatch):
     response = FakeResponse([b"not found"], status_code=404)
 
-    channel = send_media(reply_type, response, monkeypatch)
+    channel = send_media(reply_type, response, monkeypatch, expect_error=True)
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
@@ -85,7 +89,7 @@ def test_broken_image_stream_is_closed_without_upload(monkeypatch):
 
     response.iter_content = fail_stream
 
-    channel = send_media(ReplyType.IMAGE_URL, response, monkeypatch)
+    channel = send_media(ReplyType.IMAGE_URL, response, monkeypatch, expect_error=True)
 
     assert response.closed
     channel.client.media.upload.assert_not_called()
