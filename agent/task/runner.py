@@ -60,10 +60,9 @@ class TaskRunner:
                 return
             try:
                 store = st.get_task_store()
-                for task in store.list_tasks(statuses=[st.RUNNING], limit=1000):
-                    store.append_pending_input(task["id"], _recovery_note(task), i18n.t(
-                        "↻ 服务重启，继续执行", "↻ Service restarted, carrying on"))
-                requeued = store.requeue_interrupted()
+                requeued = store.requeue_interrupted(
+                    input_stored=_input_stored, recovery_note=_recovery_message,
+                )
                 if requeued:
                     logger.info(f"[Task] Re-queued {requeued} task(s) interrupted by the last shutdown")
             except Exception as e:
@@ -181,7 +180,8 @@ class TaskRunner:
             current = store.get_task(task_id)
             if current is None or current["status"] != st.RUNNING:
                 return
-            task["pending_input"], task["pending_display"] = store.take_pending_input(task_id)
+            task["run_id"] = uuid.uuid4().hex
+            task["pending_input"], task["pending_display"] = store.take_pending_input(task_id, task["run_id"])
             prompt = _build_prompt(task)
             logger.info(f"[Task] #{task_id} running (round {task.get('run_count')})")
             outcome = {}
@@ -340,6 +340,20 @@ def _build_prompt(task: dict) -> str:
     return "\n\n".join(parts)
 
 
+def _input_stored(task: dict, run_id: str) -> bool:
+    """Opening a run alone does not mean its user message reached the transcript."""
+    try:
+        history = _get_bridge().get_conversation_store(task.get("agent_id") or None)
+        return history.has_user_message_for_run(task["session_id"], run_id)
+    except Exception as e:
+        logger.warning(f"[Task] Could not verify input for #{task['id']}, retaining it: {e}")
+        return False
+
+
+def _recovery_message(task: dict) -> tuple:
+    return _recovery_note(task), i18n.t("↻ 服务重启，继续执行", "↻ Service restarted, carrying on")
+
+
 def _recovery_note(task: dict) -> str:
     """The next round's message for a task the last shutdown cut off. Its
     finished steps are in the session, but a first round may have stopped
@@ -373,6 +387,8 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict
     context["agent_id"] = agent_id
     context["channel_type"] = TASK_CHANNEL_TYPE
     context["request_id"] = token
+    if task.get("run_id"):
+        context["run_id"] = task["run_id"]
     context["is_task"] = True
     context["task_id"] = str(task["id"])
     context["task_source"] = "task"
