@@ -42,11 +42,10 @@ class AgentProfile:
     model: Optional[str] = None
     bot_type: Optional[str] = None
     avatar: Optional[str] = None
-    # Which shared assets this Agent draws on. ``None`` means "all of them"
-    # for the default Agent (the owner of the shared library); for every other
-    # Agent the registry resolves an absent selection to an empty tuple, so
-    # each Agent only sees the skills explicitly bound to it. An empty tuple
-    # and None are therefore distinct: "none" vs "all".
+    # Which shared assets this Agent draws on. ``None`` means "all of them",
+    # which is what every existing config means and what a new Agent gets;
+    # an empty tuple is a real answer that differs from it, so the two cannot
+    # collapse into one falsy case.
     skills: Optional[Tuple[str, ...]] = None
     knowledge: Optional[Tuple[str, ...]] = None
     #: A third-party engine this Agent runs on instead of CowAgent's own, e.g.
@@ -289,14 +288,6 @@ class AgentRegistry:
                 ),
             )
             for raw in raw_agents
-        ]
-        # Only the default Agent owns the shared library and may use all of it
-        # implicitly. Every other Agent must opt in by listing its skills.
-        profiles = [
-            replace(profile, skills=())
-            if profile.id != default_agent_id and profile.skills is None
-            else profile
-            for profile in profiles
         ]
         return cls(profiles, default_agent_id)
 

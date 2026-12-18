@@ -494,6 +494,7 @@ def test_a_stale_roster_revision_is_refused(admin):
         )
 
 
+# description: 新建智能体默认保存显式的空技能列表，不再隐式继承全部公共技能
 def test_new_agent_starts_with_no_skills_selected(admin):
     service, root, _ = admin
 
@@ -517,17 +518,17 @@ def test_per_agent_asset_selection_round_trips(admin):
     )
     assert stored("research")["skills"] == ["web-search"]
 
-    # The default Agent uses everything implicitly (the field stays absent);
-    # every other Agent starts with an explicit empty selection.
+    # Absent means "everything", so it must not be confused with an empty
+    # selection, which means "nothing".
     assert "skills" not in stored("primary")
 
     service.update_agent("research", skills=[])
     assert stored("research")["skills"] == []
 
-    # Non-default Agents cannot fall back to "all"; None resolves to an empty
-    # explicit list so each Agent only sees what was picked for it.
+    # Explicit None means "all of them" again, and is distinct from omitting
+    # the argument (which would leave the empty list in place).
     service.update_agent("research", skills=None)
-    assert stored("research")["skills"] == []
+    assert "skills" not in stored("research")
 
 
 def test_an_agents_model_travels_with_its_provider(admin):

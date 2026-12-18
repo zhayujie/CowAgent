@@ -634,17 +634,22 @@ class AgentAdminService:
                         "the default agent follows the configured model; "
                         "change it in settings instead"
                     )
-            # ``None`` means "use every shared skill" for the default Agent only;
-            # every other Agent must carry an explicit list (empty means none).
+            # ``None`` here is a real answer ("use every shared skill"), distinct
+            # from omitting the field. The handler only passes the argument when
+            # the request named it.
             new_skills = (
                 current.skills
                 if skills is _UNSET
                 else (
                     None
-                    if skills is None and becomes_default
-                    else tuple(self._asset_list(list(skills or []), "skills"))
+                    if skills is None
+                    else tuple(self._asset_list(list(skills), "skills"))
                 )
             )
+            # An engine starts from no skills, picked one by one; on CowAgent
+            # that would be an Agent without any, so it takes the shared set.
+            if to_builtin and skills is _UNSET and not new_skills:
+                new_skills = None
             new_knowledge = (
                 current.knowledge
                 if knowledge is _UNSET

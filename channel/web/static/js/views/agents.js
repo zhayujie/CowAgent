@@ -543,15 +543,13 @@ function renderAgentSkillsPane() {
         if (selectedAdminAgentId !== agentId) return;
         const current = findAgent(agentId);
         if (!current) return;
-        const isDefault = current.id === defaultAgentId;
-        const all = isDefault && current.skills == null;
+        const all = current.skills == null;
         const picked = new Set(all ? [] : (current.skills || []));
         pane.innerHTML = `
-            ${isDefault ? `
             <label class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 mb-3">
                 <input type="checkbox" id="agent-skills-all" ${all ? 'checked' : ''}>
                 <span>${escapeHtml(t('agents_skills_all'))}</span>
-            </label>` : ''}
+            </label>
             <p class="text-xs text-slate-400 mb-3">${escapeHtml(t('agents_skills_pick'))}</p>
             ${(installedSkills || []).map(skill => {
                 const name = skill.name || skill.id;

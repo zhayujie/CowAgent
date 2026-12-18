@@ -39,7 +39,8 @@ def test_configured_agents_keep_separate_workspaces(tmp_path):
     assert [profile.id for profile in registry.list()] == ["research", "writer"]
 
 
-def test_non_default_agents_need_an_explicit_skill_selection(tmp_path):
+# description: 已有智能体未保存 skills 时仍表示使用全部公共技能，避免升级后失去技能
+def test_absent_skill_selection_still_means_all_shared_skills(tmp_path):
     registry = AgentRegistry.from_config(
         {
             "agent_workspace": str(tmp_path / "root"),
@@ -47,14 +48,41 @@ def test_non_default_agents_need_an_explicit_skill_selection(tmp_path):
             "agents": [
                 {"id": "primary", "name": "Primary"},
                 {"id": "research", "name": "Research"},
-                {"id": "writer", "name": "Writer", "skills": ["summarize"]},
             ],
         }
     )
 
-    assert registry.get("primary").skills is None
-    assert registry.get("research").skills == ()
-    assert registry.get("writer").skills == ("summarize",)
+    assert registry.get("research").skills is None
+
+
+# description: 只传 workspace_dir 构建 SkillManager 时仍使用对应智能体的技能选择
+def test_build_skill_manager_uses_agents_selection_from_workspace_dir(tmp_path):
+    from agent.registry import set_agent_registry
+    from agent.skills.manager import build_skill_manager
+
+    primary = tmp_path / "primary"
+    research = tmp_path / "research"
+    for name in ("picked", "unpicked"):
+        skill = research / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Does {name}.\n---\n\nSteps.\n",
+            encoding="utf-8",
+        )
+    registry = AgentRegistry(
+        [
+            AgentProfile("primary", "Primary", str(primary)),
+            AgentProfile("research", "Research", str(research), skills=("picked",)),
+        ],
+        default_agent_id="primary",
+    )
+    set_agent_registry(registry)
+    try:
+        manager = build_skill_manager(workspace_dir=str(research))
+        names = [entry.skill.name for entry in manager.filter_skills()]
+        assert names == ["picked"]
+    finally:
+        set_agent_registry(None)
 
 
 def test_omitted_default_falls_back_to_first_enabled_agent(tmp_path):
