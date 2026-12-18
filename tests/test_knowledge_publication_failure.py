@@ -113,8 +113,8 @@ def test_successful_publication_replaces_all_bytes_and_preserves_summary(knowled
     else:
         result = service.import_documents("notes", [{"filename": "a.md", "content": text}], "overwrite")
         assert result["imported"] == 1 and result["failed"] == 0
-    assert document.read_text() == text
-    assert "Retained user summary" in index.read_text()
+    assert document.read_text(encoding="utf-8") == text
+    assert "Retained user summary" in index.read_text(encoding="utf-8")
     assert len(indexed) == 1
     assert not list(document.parent.glob(".a.md.*.tmp"))
 

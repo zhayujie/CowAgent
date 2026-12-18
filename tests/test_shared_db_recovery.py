@@ -257,6 +257,7 @@ class TestSharedDbRecovery(unittest.TestCase):
         """A replaced file used to leave the process-wide store permanently
         broken, silently dropping every message for the rest of its lifetime."""
         store = self._store_with_history()
+        store.close_thread_connection()  # Windows cannot unlink a database that is still open
 
         for name in ("", "-wal", "-shm"):
             Path(f"{self.db}{name}").unlink(missing_ok=True)
