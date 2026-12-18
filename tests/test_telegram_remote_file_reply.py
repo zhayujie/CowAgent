@@ -88,11 +88,15 @@ def test_local_file_reply_is_unchanged(loop, tmp_path, monkeypatch):
     assert local.exists()
 
 
-def test_unreachable_remote_file_sends_nothing(loop, tmp_path, monkeypatch):
+def test_unreachable_remote_file_raises_and_sends_nothing(loop, tmp_path, monkeypatch):
     bot = _Bot()
     ch = _channel(loop, bot, tmp_path, monkeypatch)
 
-    ch.send(Reply(ReplyType.FILE, "http://127.0.0.1:9/missing.pdf"), {"telegram_chat_id": 42})
+    with pytest.raises(RuntimeError, match="failed to fetch remote file"):
+        ch.send(
+            Reply(ReplyType.FILE, "http://127.0.0.1:9/missing.pdf?token=secret"),
+            {"telegram_chat_id": 42},
+        )
 
     assert bot.documents == []
     assert list(tmp_path.iterdir()) == []
