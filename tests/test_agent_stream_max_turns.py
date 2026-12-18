@@ -159,6 +159,22 @@ class MaxTurnsStepLimitTest(unittest.TestCase):
         self.assertTrue(result["is_error"])
         self.assertEqual(events[-1]["data"]["termination_reason"], "step_limit")
 
+    def test_summary_compaction_does_not_move_the_prompt_over_a_tool_result(self):
+        executor = _CountingExecutor([("", ["one"]), (SUMMARY, ["two"])], max_turns=1)
+        executor.messages.extend([{"role": "user", "content": "old"}, {"role": "assistant", "content": "ok"}])
+        respond = executor._call_llm_stream
+
+        def compact_on_retry(retry_on_empty=True):
+            if not retry_on_empty:
+                # Simulate overflow recovery dropping one complete earlier turn.
+                del executor.messages[:2]
+            return respond(retry_on_empty)
+
+        executor._call_llm_stream = compact_on_retry
+        self.assertEqual(executor.run_stream("start"), SUMMARY)
+        self.assertNotIn("决策步骤", str(executor.messages))
+        self.assertEqual(executor.messages[-1]["content"][0]["tool_use_id"], "call-two")
+
     def test_cancel_during_summary_is_cancelled(self):
         executor = _CountingExecutor([("", ["one"])], max_turns=1)
         events = []

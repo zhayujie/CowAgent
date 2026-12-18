@@ -92,21 +92,25 @@ class SubagentRunRecordTest(unittest.TestCase):
         self.assertEqual(run["status"], "failed")
         self.assertEqual(run["error"], "tool exploded")
 
-    def test_critical_stop_fails_a_child_without_an_event_listener(self):
+    def test_stopped_child_is_not_completed_even_without_an_event_listener(self):
         class Child:
             def run_stream(self, *args, **kwargs):
                 if kwargs.get("on_event"):
-                    kwargs["on_event"]({"type": "agent_end", "data": {"termination_reason": "critical_error"}})
-                return "guard stopped"
+                    kwargs["on_event"]({"type": "agent_end", "data": {"termination_reason": reason}})
+                return "partial answer"
 
-        with patch.object(runner, "_build_child", return_value=Child()):
-            result, = runner.run_tasks(
-                self._parent(), [runner.SubagentTask("test")],
-                {"general-purpose": _template()}, runner.SubagentSettings(),
-            )
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["error"], "guard stopped")
-        self.assertEqual(self.store.list_runs()[0]["status"], "failed")
+        for reason in ("critical_error", "step_limit"):
+            with self.subTest(reason=reason), patch.object(runner, "_build_child", return_value=Child()):
+                result, = runner.run_tasks(
+                    self._parent(), [runner.SubagentTask("test")],
+                    {"general-purpose": _template()}, runner.SubagentSettings(),
+                )
+                self.assertEqual(result["status"], "failed")
+                if reason == "step_limit":
+                    self.assertEqual(result["summary"], "partial answer")
+                else:
+                    self.assertEqual(result["error"], "partial answer")
+                self.assertEqual(self.store.list_runs()[0]["status"], "failed")
 
     def test_cancelled_spawn_is_distinct_from_failed(self):
         store = runner._open_run(self._parent(), "child-1", _template())

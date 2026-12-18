@@ -1745,20 +1745,15 @@ class AgentStreamExecutor:
                 # Force model to summarize without tool calls
                 logger.info("[Agent] Requesting summary from LLM after reaching max steps...")
                 
-                # Remember position before injecting the prompt so we can remove it later
-                prompt_insert_idx = len(self.messages)
-                
-                # Add a temporary prompt to force summary
-                self.messages.append({
+                # Keep this instruction request-local. Overflow recovery can
+                # replace history and invalidate any saved insertion index.
+                self._summary_prompt = {
                     "role": "user",
                     "content": [{
                         "type": "text",
                         "text": f"你已经执行了{turn}个决策步骤，达到了单次运行的最大步数限制。请总结一下你目前的执行过程和结果，告诉用户当前的进展情况。不要再调用工具，直接用文字回复。"
                     }]
-                })
-                
-                # Call LLM one more time to get summary (without retry to avoid loops)
-                self._summarizing = True
+                }
                 try:
                     summary_response, summary_tools, summary_stop_reason = self._call_llm_stream(
                         retry_on_empty=False
@@ -1769,6 +1764,8 @@ class AgentStreamExecutor:
                             "role": "user",
                             "content": [self._unrun_tool_result(call, "step_limit") for call in summary_tools],
                         })
+                    # A short stream may finish before the next cancellation probe.
+                    self._check_cancelled()
                     if summary_response:
                         final_response = summary_response
                         self.output_truncated = (
@@ -1791,14 +1788,7 @@ class AgentStreamExecutor:
                         f"I've taken {turn} decision steps and reached the per-run limit. The task may not be fully complete — try breaking it into smaller steps, or describe your request differently.",
                     )
                 finally:
-                    self._summarizing = False
-                    # Remove the injected user prompt from history to avoid polluting
-                    # persisted conversation records. The assistant summary (if any)
-                    # was already appended by _call_llm_stream and is kept.
-                    if (prompt_insert_idx < len(self.messages)
-                            and self.messages[prompt_insert_idx].get("role") == "user"):
-                        self.messages.pop(prompt_insert_idx)
-                        logger.debug("[Agent] Removed injected max-steps prompt from message history")
+                    self._summary_prompt = None
                     # A hint injected by the last tool turn was consumed by this
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
@@ -2117,6 +2107,9 @@ class AgentStreamExecutor:
 
         # Prepare messages
         messages = self._prepare_messages()
+        summary_prompt = getattr(self, "_summary_prompt", None)
+        if summary_prompt is not None:
+            messages = [*messages, summary_prompt]
         sent_images = getattr(self, "_images_in_request", False)
         turns = self._identify_complete_turns()
         logger.info(f"Sending {len(messages)} messages ({len(turns)} turns) to LLM")
@@ -2147,7 +2140,7 @@ class AgentStreamExecutor:
         # Prepare tool definitions. Kept as None (rather than []) when the agent
         # has no tools at all, which is what LLMRequest expects.
         tools_schema = None
-        if self.tools and not getattr(self, "_summarizing", False):
+        if self.tools and summary_prompt is None:
             tools_schema = build_tools_schema(self._select_tools_for_injection(), agent=self.agent)
 
         # Debug: dump the full system prompt and messages sent to the LLM.

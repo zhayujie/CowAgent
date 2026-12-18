@@ -140,7 +140,10 @@ def test_critical_run_never_delivers_success(tmp_path, monkeypatch, sizes, mode)
     tasks = st.TaskStore(str(tmp_path / "tasks.db"))
     monkeypatch.setattr(runner, "_bridge_ref", bridge)
     monkeypatch.setattr(st, "_store", tasks)
-    monkeypatch.setattr("agent.task.origin.serving_web_channel", lambda: None)
+    events = []
+    web = Mock()
+    web.open_background_stream.return_value = events.append
+    monkeypatch.setattr("agent.task.origin.serving_web_channel", lambda: web)
     deliver = Mock()
     monkeypatch.setattr(runner, "deliver_result", deliver)
     monkeypatch.setattr(runner.TaskRunner, "_notify_failure", Mock())
@@ -163,9 +166,12 @@ def test_critical_run_never_delivers_success(tmp_path, monkeypatch, sizes, mode)
         assert run["error"] and len(model.requests) == len(sizes)
     elif mode == "limit":
         assert not model.requests[-1].tools
+        assert "决策步骤" in model.requests[-1].messages[-1]["content"][0]["text"]
         assert saved["error_kind"] == st.ERROR_STEP_LIMIT
         assert run["status"] == saved["status"] == "failed"
     elif mode == "cancel":
         assert run["status"] == "cancelled" and saved["status"] == st.WAITING
+        assert events[-1]["data"]["termination_reason"] == "cancelled"
+        assert events[-2]["type"] == "agent_cancelled"
     else:
         assert run["status"] == saved["status"] == "done"

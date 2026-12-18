@@ -298,6 +298,8 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
             result.update(status="cancelled", summary=summary or "")
         elif termination_reason == "critical_error":
             result.update(status="failed", error=summary)
+        elif termination_reason == "step_limit":
+            result.update(status="failed", error="step_limit", summary=summary or "")
         else:
             result.update(status="completed", summary=summary or "")
     except Exception as e:
