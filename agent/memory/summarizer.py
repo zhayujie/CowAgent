@@ -631,8 +631,9 @@ class MemoryFlushManager:
                     stream=False,
                     system=_dream_system_prompt(),
                 )
+                response = self.llm_model.call(request)
                 raw = _strip_leading_think(
-                    self._extract_response_text(self.llm_model.call(request)))
+                    self._extract_response_text(response, require_complete=True))
                 elapsed = _time.monotonic() - t0
                 if raw.strip():
                     logger.info(
@@ -828,7 +829,7 @@ class MemoryFlushManager:
         return "\n".join(lines)
 
     @staticmethod
-    def _extract_response_text(response) -> str:
+    def _extract_response_text(response, *, require_complete: bool = False) -> str:
         """
         Extract text from LLM response regardless of format.
 
@@ -850,12 +851,19 @@ class MemoryFlushManager:
         if not response:
             return ""
 
+        # A partial answer can look like a valid [MEMORY] section. Reject
+        # explicit output limits before losing the provider's stop reason.
+        def check_stop(reason):
+            if require_complete and reason in ("length", "max_tokens"):
+                raise ValueError("LLM output truncated by token limit")
+
         if isinstance(response, dict):
             # Check for error
             if response.get("error"):
                 raise RuntimeError(response.get("message", "LLM call failed"))
 
             # Claude format: content is a list of blocks
+            check_stop(response.get("stop_reason"))
             content = response.get("content")
             if isinstance(content, list):
                 for block in content:
@@ -865,10 +873,12 @@ class MemoryFlushManager:
             # OpenAI format
             choices = response.get("choices", [])
             if choices:
+                check_stop(choices[0].get("finish_reason"))
                 return choices[0].get("message", {}).get("content", "")
 
         # OpenAI SDK response object
         if hasattr(response, "choices") and response.choices:
+            check_stop(getattr(response.choices[0], "finish_reason", None))
             return response.choices[0].message.content or ""
 
         return ""
