@@ -59,6 +59,20 @@ def test_connect_failure_still_allows_the_chat_retry():
     assert channel.api.send_text.call_count == 2
 
 
+def test_scheduled_result_is_not_resent_after_a_lost_ack():
+    from agent.tools.scheduler import integration
+
+    channel = _channel([requests.exceptions.ReadTimeout("Read timed out."), {"ret": 0}])
+    sink = {}
+    with patch.object(integration, "time"):
+        delivered = integration._deliver_result(
+            channel, _reply("TEXT", "hello"), {"receiver": "user-1"}, {"id": "t1"}, sink)
+
+    assert channel.api.send_text.call_count == 1
+    assert not delivered
+    assert "Read timed out" in sink["delivery_error"]
+
+
 def test_a_closed_send_window_is_not_reported_as_delivered():
     channel = _channel([{"ret": 0, "errcode": 45009, "errmsg": "quota"}])
 
@@ -243,6 +257,16 @@ def test_a_refused_file_after_its_caption_went_out_does_not_raise():
     _send_reply(channel, _reply("FILE", "/tmp/report.pdf", "here is the report"))
 
     assert channel.api.send_text.call_count == 1, "the caption is sent once, not three times"
+    assert channel.api.send_file_item.call_count == 1
+
+
+def test_a_lost_caption_ack_still_sends_the_file_once():
+    channel = _media_channel({"ret": 0})
+    channel.api.send_text.side_effect = requests.exceptions.ReadTimeout("Read timed out.")
+
+    _send_reply(channel, _reply("FILE", "/tmp/report.pdf", "here is the report"))
+
+    assert channel.api.send_text.call_count == 1
     assert channel.api.send_file_item.call_count == 1
 
 

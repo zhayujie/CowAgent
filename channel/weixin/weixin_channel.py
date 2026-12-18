@@ -1021,7 +1021,11 @@ class WeixinChannel(ChatChannel):
         text_content = getattr(reply, "text_content", "") or ""
         caption_sent = False
         if text_content and reply.type not in (ReplyType.TEXT, ReplyType.IMAGE_URL, ReplyType.IMAGE):
-            self._send_text(text_content, receiver, context_token)
+            try:
+                self._send_text(text_content, receiver, context_token)
+            except DeliveryUncertainError as e:
+                # The caption may be out: do not repeat it, but still send the media.
+                logger.error(str(e))
             caption_sent = True
             time.sleep(0.3)
 
