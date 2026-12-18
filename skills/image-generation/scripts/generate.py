@@ -1170,6 +1170,22 @@ def _build_custom_provider(
     )
 
 
+class PixelRouterProvider(ImageProvider):
+    """Opt-in only. Do not fall through to another billable provider."""
+
+    def __init__(self, model):
+        self.model = model or "auto"
+
+    def generate(self, prompt, *, image_url=None, quality=None, size=None,
+                 aspect_ratio=None, output_dir="."):
+        from pixelrouter import generate_image
+
+        if image_url or quality or size:
+            raise ValueError("Pixel Router supports text and aspect_ratio only in this skill")
+        data, _, self.model = generate_image(prompt, model=self.model, aspect_ratio=aspect_ratio or "1:1")
+        return [_save_image(data, output_dir)]
+
+
 def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, ImageProvider]]:
     """Build an ordered list of (label, provider) to try.
 
@@ -1185,6 +1201,8 @@ def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, Image
          model and fall back to automatic routing — every provider then uses
          its own DEFAULT_MODEL.
     """
+    if provider_id == "pixelrouter":
+        return [("Pixel Router", PixelRouterProvider(model))]
     if provider_id.startswith("custom:"):
         provider = _build_custom_provider(provider_id, model)
         return [provider] if provider else []

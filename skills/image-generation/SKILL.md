@@ -119,3 +119,9 @@ If the script returns an error after trying all configured backends, **do NOT re
 - HTTP timeout is 300s — high-resolution generation can take over 200s.
 - Omit `quality` / `size` to use the defaults (`gpt-image-2.6-*` uses `high` quality, other models pick automatically).
 - Input images for editing are auto-compressed to ≤ 4MB / longest edge ≤ 4096px.
+
+## Pixel Router images
+
+Set PIXELROUTER_API_KEY in the skill environment. Run `python skills/image-generation/scripts/generate.py '{"provider":"pixelrouter","prompt":"A lake at dawn","aspect_ratio":"16:9"}'` from the project root. Optionally set the model to a provider/model ID. This initial adapter accepts text and aspect ratio only.
+
+A sandbox key returns saved samples. Live keys also require `PIXELROUTER_MAX_USD`, a positive per-image spending limit in USD. Live prompts go to Pixel Router and its selected provider. Check your activity before retrying an interrupted request.
