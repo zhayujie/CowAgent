@@ -38,6 +38,7 @@ def test_critical_error_closes_each_call_once(sizes):
     assert sum(e["type"] == "tool_execution_start" for e in events) == 6
     assert sum(e["type"] == "turn_end" for e in events) == len(sizes)
     assert events[-1]["type"] == "agent_end"
+    assert events[-1]["data"]["termination_reason"] == "critical_error"
 
 
 def test_critical_error_keeps_completed_siblings():
@@ -69,3 +70,14 @@ def test_exception_after_a_result_closes_only_missing_calls():
     first, second, third = _check_pairs(executor.messages, 3)
     assert first["content"] == "kept"
     assert second["is_error"] and third["is_error"]
+
+
+def test_critical_failure_on_last_step_skips_summary():
+    events = []
+    executor = _ScriptedExecutor([("", [_call()]), ("next answer", [])], None, events.append)
+    executor.max_turns = 1
+    executor._execute_tool = lambda call: {"status": "critical_error", "result": "stop"}
+    assert executor.run_stream("look up") == "stop"
+    assert events[-1]["data"]["termination_reason"] == "critical_error"
+    assert executor.run_stream("next") == "next answer"
+    assert not events[-1]["data"].get("termination_reason")
