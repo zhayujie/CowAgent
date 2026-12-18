@@ -1093,12 +1093,20 @@ class MemoryStorage:
 
         scope_placeholders = ','.join('?' * len(scopes))
 
-        # Build LIKE conditions for each word (case-insensitive for ASCII)
-        like_conditions = []
-        params = []
-        for word in words:
-            like_conditions.append("LOWER(text) LIKE ?")
-            params.append(f'%{word.lower()}%')
+        # Build LIKE conditions for each word (case-insensitive for ASCII).
+        # Escape SQL LIKE wildcards (\, %, _) so identifiers such as "user_id"
+        # match literally instead of letting wildcard hits displace real rows.
+        escaped_patterns = [
+            "%"
+            + word.lower()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+            + "%"
+            for word in words
+        ]
+        like_conditions = ["LOWER(text) LIKE ? ESCAPE '\\'" for _ in words]
+        params = list(escaped_patterns)
         
         where_clause = ' OR '.join(like_conditions)
 
@@ -1108,11 +1116,12 @@ class MemoryStorage:
         # single word keeps the early-exit LIMIT: every row ranks the same.
         if len(words) > 1:
             score_expr = " + ".join(
-                "(CASE WHEN LOWER(text) LIKE ? THEN 1 ELSE 0 END)" for _ in words
+                "(CASE WHEN LOWER(text) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)"
+                for _ in words
             )
             select = f"SELECT {columns}, ({score_expr}) AS matched_words"
             order_by = "ORDER BY matched_words DESC"
-            score_params = [f'%{word.lower()}%' for word in words]
+            score_params = list(escaped_patterns)
         else:
             select = f"SELECT {columns}"
             order_by = ""
