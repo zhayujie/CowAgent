@@ -69,7 +69,8 @@ class TestWechatComAppImageDownload(unittest.TestCase):
         channel = self._channel()
 
         with patch("common.media_download.requests.get", return_value=response):
-            channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/huge.png"), {"receiver": "user-1"})
+            with self.assertRaises(RuntimeError):
+                channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/huge.png"), {"receiver": "user-1"})
 
         response.iter_content.assert_not_called()
         response.close.assert_called_once()
@@ -83,7 +84,8 @@ class TestWechatComAppImageDownload(unittest.TestCase):
 
         with patch("channel.wechatcom.wechatcomapp_channel.MAX_IMAGE_BYTES", 8), \
                 patch("common.media_download.requests.get", return_value=response):
-            channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/huge.png"), {"receiver": "user-1"})
+            with self.assertRaises(RuntimeError):
+                channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/huge.png"), {"receiver": "user-1"})
 
         response.close.assert_called_once()
         channel.client.media.upload.assert_not_called()
@@ -96,7 +98,8 @@ class TestWechatComAppImageDownload(unittest.TestCase):
         channel = self._channel()
 
         with patch("common.media_download.requests.get", return_value=response):
-            channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/missing.png"), {"receiver": "user-1"})
+            with self.assertRaises(RuntimeError):
+                channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/missing.png"), {"receiver": "user-1"})
 
         response.close.assert_called_once()
         channel.client.media.upload.assert_not_called()

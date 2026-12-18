@@ -161,7 +161,7 @@ class WechatComAppChannel(ChatChannel):
                 return
             except WeChatClientException as e:
                 logger.error("[wechatcom] upload voice failed: {}".format(e))
-                return
+                raise
             finally:
                 for path in owned:
                     try:
@@ -189,7 +189,7 @@ class WechatComAppChannel(ChatChannel):
                 except Exception as e:
                     # The exception text can carry the full (possibly signed) URL.
                     logger.error(f"[wechatcom] image download failed: {type(e).__name__}")
-                    return
+                    raise RuntimeError(f"[wechatcom] image download failed: {type(e).__name__}") from None
             sz = fsize(image_storage)
             if sz >= 10 * 1024 * 1024:
                 logger.info("[wechatcom] image too large, ready to compress, sz={}".format(sz))
@@ -201,13 +201,13 @@ class WechatComAppChannel(ChatChannel):
                     image_storage = convert_webp_to_png(image_storage)
                 except Exception as e:
                     logger.error(f"Failed to convert image: {e}")
-                    return
+                    raise
             try:
                 response = self.client.media.upload("image", image_storage)
                 logger.debug("[wechatcom] upload image response: {}".format(response))
             except WeChatClientException as e:
                 logger.error("[wechatcom] upload image failed: {}".format(e))
-                return
+                raise
 
             self.client.message.send_image(self.agent_id, receiver, response["media_id"])
             logger.info("[wechatcom] sendImage url={}, receiver={}".format(img_url, receiver))
@@ -224,15 +224,18 @@ class WechatComAppChannel(ChatChannel):
                 logger.debug("[wechatcom] upload image response: {}".format(response))
             except WeChatClientException as e:
                 logger.error("[wechatcom] upload image failed: {}".format(e))
-                return
+                raise
             self.client.message.send_image(self.agent_id, receiver, response["media_id"])
             logger.info("[wechatcom] sendImage, receiver={}".format(receiver))
         elif reply.type in (ReplyType.FILE, ReplyType.VIDEO, ReplyType.VIDEO_URL):
             # A file reply keeps the agent's prose beside the attachment, and
             # nothing else sends it for us: the shared text-before-file handling
             # in ChatChannel only covers IMAGE_URL.
-            if getattr(reply, "text_content", None):
-                self.client.message.send_text(self.agent_id, receiver, reply.text_content)
+            text_content = getattr(reply, "text_content", None)
+            if text_content:
+                self.client.message.send_text(self.agent_id, receiver, text_content)
+                # Clear after delivery so a retry of _send_file does not duplicate the text.
+                reply.text_content = None
             self._send_file(reply, receiver)
         else:
             logger.warning("[wechatcom] unsupported reply type: {}, fallback to text".format(reply.type))
@@ -284,7 +287,7 @@ class WechatComAppChannel(ChatChannel):
                     response = self.client.media.upload(media_type, (name, f.read()))
             except WeChatClientException as e:
                 logger.error("[wechatcom] upload {} failed: {}".format(media_type, e))
-                return
+                raise
             if is_video:
                 self.client.message.send_video(self.agent_id, receiver, response["media_id"])
             else:
