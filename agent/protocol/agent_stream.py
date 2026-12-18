@@ -764,9 +764,11 @@ class AgentStreamExecutor:
 
     @staticmethod
     def _unrun_tool_result(tool_call: Dict, halted_by: str) -> Dict:
-        """Close a tool_use that never ran because a steer or cancel stopped the turn."""
+        """Close a tool_use that was skipped when the turn stopped."""
         if halted_by == "steer":
             content = "Skipped because the user redirected the active task."
+        elif halted_by == "critical_error":
+            content = "Skipped because a previous tool call stopped the run."
         else:
             content = "Error: Tool execution was interrupted"
         return {
@@ -1554,7 +1556,6 @@ class AgentStreamExecutor:
                 logger.info(f"🔧 {format_tool_calls_for_log(tool_calls, self.tools)}")
 
                 # Execute tools
-                tool_results = []
                 tool_result_blocks = []
                 loop_suspected = False
 
@@ -1589,7 +1590,6 @@ class AgentStreamExecutor:
                             result = already_run[tool_call["id"]]
                         else:
                             result = self._execute_tool(tool_call)
-                        tool_results.append(result)
                         
                         # Debug: Check if tool is being called repeatedly with same args
                         if turn > 2:
@@ -1614,12 +1614,14 @@ class AgentStreamExecutor:
                         # Surface user-facing files written by the agent
                         self._maybe_emit_artifact(tool_call, result)
                         
-                        # Check for critical error - abort entire conversation
-                        if result.get("status") == "critical_error":
-                            logger.error("💥 Fatal error detected, aborting conversation")
-                            final_response = result.get('result') or _t("任务执行失败", "Task execution failed")
-                            return final_response
-                        
+                        # Keep collecting already completed parallel results, but
+                        # never start another call after the guard stops the run.
+                        if result.get("status") == "critical_error" and halted_by is None:
+                            halted_by = "critical_error"
+                            final_response = redact_secrets(
+                                result.get("result") or _t("任务执行失败", "Task execution failed")
+                            )
+
                         # Log tool result in compact format
                         status_emoji = "✅" if result.get("status") == "success" else "❌"
                         result_data = result.get('result', '')
@@ -1633,7 +1635,7 @@ class AgentStreamExecutor:
 
                         # Build tool result block (Claude format)
                         # Format content in a way that's easy for LLM to understand
-                        is_error = result.get("status") == "error"
+                        is_error = result.get("status") in ("error", "critical_error")
 
                         if is_error:
                             # For errors, provide clear error message
@@ -1679,8 +1681,14 @@ class AgentStreamExecutor:
                         raise AgentCancelledError("agent cancelled by user")
                 
                 finally:
-                    # CRITICAL: Always add tool_result to maintain message history integrity
-                    # Even if tool execution fails, we must add error results to match tool_use
+                    # An exception can also interrupt a partially processed batch.
+                    # Keep the real results, closing only the remaining calls.
+                    if len(tool_result_blocks) < len(tool_calls):
+                        closed = {b.get("tool_use_id") for b in tool_result_blocks}
+                        tool_result_blocks.extend(
+                            self._unrun_tool_result(call, "interrupted")
+                            for call in tool_calls if call["id"] not in closed
+                        )
                     if tool_result_blocks:
                         # Add tool results to message history as user message (Claude format)
                         self.messages.append({
@@ -1704,22 +1712,6 @@ class AgentStreamExecutor:
                                     f"with same args. Adding hint to LLM to provide final response."
                                 )
                                 loop_suspected = True
-                    elif tool_calls:
-                        # If we have tool_calls but no tool_result_blocks (unexpected error),
-                        # create error results for all tool calls to maintain message integrity
-                        logger.warning("⚠️ Tool execution interrupted, adding error results to maintain message history")
-                        emergency_blocks = []
-                        for tool_call in tool_calls:
-                            emergency_blocks.append({
-                                "type": "tool_result",
-                                "tool_use_id": tool_call["id"],
-                                "content": "Error: Tool execution was interrupted",
-                                "is_error": True
-                            })
-                        self.messages.append({
-                            "role": "user",
-                            "content": emergency_blocks
-                        })
 
                 self._emit_event("turn_end", {
                     "turn": turn,
@@ -1727,6 +1719,8 @@ class AgentStreamExecutor:
                     "tool_count": len(tool_calls),
                     "stop_reason": stop_reason
                 })
+                if halted_by == "critical_error":
+                    return final_response
                 if loop_suspected:
                     # Only after turn_end: the step stored there must not include
                     # the hint, which the next model call reads and then drops.
