@@ -25,6 +25,10 @@ except Exception:
 handler_pool = ThreadPoolExecutor(max_workers=8)  # 处理消息的线程池
 
 
+class DeliveryUncertainError(RuntimeError):
+    """The receiver may already have the reply. Do not send it again."""
+
+
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑
 class ChatChannel(Channel):
     name = None  # 登录的用户名
@@ -530,7 +534,7 @@ class ChatChannel(Channel):
             self.send(reply, context)
         except Exception as e:
             logger.error("[chat_channel] sendMsg error: {}".format(str(e)))
-            if isinstance(e, NotImplementedError):
+            if isinstance(e, (NotImplementedError, DeliveryUncertainError)):
                 return
             logger.exception(e)
             if retry_cnt < 2:

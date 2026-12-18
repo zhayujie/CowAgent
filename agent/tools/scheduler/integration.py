@@ -646,9 +646,12 @@ _DELIVERY_RETRY_DELAYS = (1, 3)
 def _deliver_result(channel, reply, context, task: dict, output_sink: dict = None) -> bool:
     """Send a task's result, retrying the send a few times in place.
 
-    Returns False when every attempt failed; the error is then left in
+    Returns False when every attempt failed, or when the result may already be
+    out and a retry could repeat it; the error is then left in
     ``output_sink["delivery_error"]`` so the run is recorded as failed.
     """
+    from channel.chat_channel import DeliveryUncertainError
+
     attempts = len(_DELIVERY_RETRY_DELAYS) + 1
     for attempt in range(attempts):
         try:
@@ -656,6 +659,8 @@ def _deliver_result(channel, reply, context, task: dict, output_sink: dict = Non
             return True
         except Exception as e:
             last_error = e
+            if isinstance(e, DeliveryUncertainError):
+                break
             if attempt < len(_DELIVERY_RETRY_DELAYS):
                 logger.warning(
                     f"[Scheduler] Task {task.get('id')}: send failed ({e}), retrying"
@@ -663,7 +668,7 @@ def _deliver_result(channel, reply, context, task: dict, output_sink: dict = Non
                 time.sleep(_DELIVERY_RETRY_DELAYS[attempt])
     logger.error(
         f"[Scheduler] Task {task.get('id')}: failed to deliver the result after "
-        f"{attempts} attempts: {last_error}"
+        f"{attempt + 1} attempt(s): {last_error}"
     )
     if output_sink is not None:
         output_sink["delivery_error"] = f"delivery failed: {last_error}"
