@@ -334,7 +334,8 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             # Translate old SDK kwargs to HTTP client params:
             # - request_timeout / timeout -> per-call timeout
             call_args = dict(args)
-            timeout = call_args.pop("request_timeout", None) or call_args.pop("timeout", None)
+            timeout = call_args.pop("timeout", None)
+            timeout = call_args.pop("request_timeout", None) or timeout
             if self._use_responses_for_plain_calls():
                 # Sampling params are dropped: Responses reasoning models reject them.
                 response = self._responses_as_chat_completion(
