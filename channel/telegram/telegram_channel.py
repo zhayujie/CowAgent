@@ -594,15 +594,12 @@ class TelegramChannel(ChatChannel):
             chat_id = context.get("receiver")
         reply_to = context.get("telegram_reply_to_msg_id")
         if not chat_id:
-            logger.warning("[Telegram] no telegram_chat_id in context, drop reply")
-            return
+            raise RuntimeError("[Telegram] no chat_id to send to: telegram_chat_id/receiver both empty")
 
         downloaded = None
         if reply.type in (ReplyType.FILE, ReplyType.VIDEO) and isinstance(reply.content, str) \
                 and reply.content.startswith(("http://", "https://")):
             reply, downloaded = self._download_file_reply(reply)
-            if reply is None:
-                return
 
         progress = {"sent": False}
         coro = self._async_send(reply, chat_id, reply_to, progress)
@@ -625,7 +622,7 @@ class TelegramChannel(ChatChannel):
         """Fetch a remote file reply so it can be uploaded like a local one.
 
         A file reply may carry an http(s) URL instead of a local path. Returns
-        ``(local_reply, temp_path)``, or ``(None, None)`` if the download failed.
+        ``(local_reply, temp_path)``, or raises if the download fails.
         """
         url = reply.content
         url_path = urlparse(url).path
@@ -636,7 +633,7 @@ class TelegramChannel(ChatChannel):
         except Exception as e:
             logger.error(f"[Telegram] failed to fetch remote file: {type(e).__name__}")
             remove_download(path)
-            return None, None
+            raise RuntimeError(f"[Telegram] failed to fetch remote file: {type(e).__name__}") from None
         local = copy.copy(reply)
         local.content = "file://" + path
         # The published URL's last segment is a random hash, not the user's file name.
