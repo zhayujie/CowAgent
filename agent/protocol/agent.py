@@ -554,8 +554,8 @@ class Agent:
         estimates the trimmer budgets against (`_estimate_*`), not real
         tokenizer output — hence `estimated` in the payload.
 
-        `used` may exceed `limit`: the trimmer budgets the system prompt and
-        history but not the tool schemas, which still occupy the window.
+        `used` may exceed `limit`: this chart counts all available tool
+        definitions, while the trimmer budgets for on-demand MCP retrieval.
 
         :return: Usage dict with a `breakdown` of system/tools/history/free.
         """
