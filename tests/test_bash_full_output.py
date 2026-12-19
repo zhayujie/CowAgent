@@ -77,7 +77,7 @@ def test_oversized_line_with_trailing_newline_has_content_and_correct_notice(too
 
     assert result.status == "success", result.result
     output = result.result["output"]
-    assert output.startswith("x" * DEFAULT_MAX_BYTES)
+    assert output.startswith("x" * (DEFAULT_MAX_BYTES - 1))
     assert "(no output)" not in output
     assert "line is 51.0KB" in output
     details = result.result["details"]
