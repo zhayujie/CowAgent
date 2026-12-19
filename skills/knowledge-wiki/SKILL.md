@@ -8,7 +8,7 @@ metadata:
 
 # Knowledge Wiki
 
-Maintain a persistent, structured knowledge base in the `knowledge/` directory.
+Maintain a persistent, structured knowledge base. Its location is the personal knowledge base path named in the 📚 section of your system prompt. In this file, `knowledge/` is shorthand for that path. Use the path from the system prompt in every `read`, `write`, and `edit` call: a relative `knowledge/` can land in the open project or in this Agent's own workspace instead.
 
 ## Core Operations
 
