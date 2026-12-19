@@ -160,8 +160,9 @@ class _DelegateView:
 
 
 @contextmanager
-def _local_run_deadline(bridge, agent_id, request_id, session_id, seconds):
-    """Cancel cooperatively at the deadline without detaching the running Agent."""
+def _local_run_deadline(bridge, agent_id, request_id, session_id, seconds,
+                        parent_cancel=None):
+    """Cancel this local run on timeout or when its parent stops."""
     from agent.protocol import get_cancel_registry
 
     registry = get_cancel_registry()
@@ -174,16 +175,39 @@ def _local_run_deadline(bridge, agent_id, request_id, session_id, seconds):
     expired = threading.Event()
 
     def expire():
-        expired.set()
+        if parent_cancel is None or not parent_cancel.is_set():
+            expired.set()
         cancelled.set()  # Only this run's event, never a later registry entry.
 
     timer = threading.Timer(seconds, expire)
     timer.daemon = True
+
+    done = threading.Event()
+
+    def relay_parent_cancel():
+        # Wait on completion so a short delegation never has to wait out a poll.
+        while not done.wait(0.05):
+            if parent_cancel.is_set():
+                cancelled.set()
+                return
+
+    linker = None
     try:
+        if parent_cancel is not None:
+            if parent_cancel.is_set():
+                cancelled.set()
+            else:
+                linker = threading.Thread(
+                    target=relay_parent_cancel, daemon=True, name="delegate-cancel-link"
+                )
+                linker.start()
         timer.start()
         yield expired
     finally:
+        done.set()
         timer.cancel()
+        if linker is not None and linker.ident is not None:
+            linker.join()
         if timer.ident is not None:
             timer.join()
         if registry.get_event(key) is cancelled:
@@ -617,38 +641,36 @@ class AgentDelegateTool(BaseTool):
                 display=display,
             )
         started_at = time.monotonic()
-        with _local_run_deadline(self.agent_bridge, target.id, request_id,
-                                 session_id, policy.timeout_seconds) as timed_out:
+        failure = None
+        try:
+            with _local_run_deadline(self.agent_bridge, target.id, request_id,
+                                     session_id, policy.timeout_seconds,
+                                     parent_cancel=getattr(self, "cancel_event", None)) as timed_out:
+                reply = None
+                if not self.is_cancelled():
+                    reply = self.agent_bridge.agent_reply(
+                        prompt, context=delegated_context, on_event=view.relay
+                    )
+            if timed_out.is_set():
+                failure = f"exceeded its {policy.timeout_seconds:g}s time budget"
+            elif self.is_cancelled() or getattr(reply, "cancelled", False):
+                failure = "was cancelled"
+            elif reply is not None and reply.type == ReplyType.ERROR:
+                failure = f"failed: {reply.content}"
+        except Exception as exc:
+            failure = f"failed: {exc}"
+        finally:
             try:
-                reply = self.agent_bridge.agent_reply(
-                    prompt, context=delegated_context, on_event=view.relay
-                )
-            except Exception as exc:
-                display = format_delegate_result(
-                    source.name, target.name, str(exc), status="failed"
-                )
-                return ToolResult.fail(
-                    f"Delegation to '{target.id}' failed: {exc}", display=display
-                )
+                view.close("failed" if failure else "done")
             finally:
-                # Whatever happened, the teammate is done speaking.
-                view.close("failed" if timed_out.is_set() else "done")
                 lock.release()
-        duration = time.monotonic() - started_at
 
-        if timed_out.is_set():
-            message = f"Delegation to '{target.id}' exceeded its {policy.timeout_seconds:g}s time budget"
+        duration = time.monotonic() - started_at
+        if failure:
+            message = f"Delegation to '{target.id}' {failure}"
             return ToolResult.fail(message, display=format_delegate_result(
                 source.name, target.name, message, status="failed", duration_seconds=duration,
             ))
-        if reply is not None and reply.type == ReplyType.ERROR:
-            display = format_delegate_result(
-                source.name, target.name, str(reply.content), status="failed",
-                duration_seconds=duration,
-            )
-            return ToolResult.fail(
-                f"Delegation to '{target.id}' failed: {reply.content}", display=display
-            )
         content = delegated_result_text(reply)
         display = format_delegate_result(
             source.name, target.name, content, status="done", duration_seconds=duration,
