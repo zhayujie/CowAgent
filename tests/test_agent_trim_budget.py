@@ -15,6 +15,8 @@ The trimming pass now enforces both constraints together:
 
 from types import SimpleNamespace
 
+import pytest
+
 from agent.protocol.agent_stream import AgentStreamExecutor
 from agent.protocol.message_utils import identify_complete_turns
 
@@ -309,3 +311,85 @@ def test_previous_turn_is_kept_as_text_when_only_the_current_fits():
     }
     assert block_types == {"text"}
     assert _user_texts(memory_manager.flush_calls[0]["messages"]) == ["q0"]
+
+
+def _overflow_executor(count, budget):
+    executor, memory = _make_executor(
+        turn_count=count, max_context_turns=30, tokens_per_message=500, max_tokens=20000,
+    )
+    executor._overflow_input_budget = lambda *args: budget
+    return executor, memory
+
+
+@pytest.mark.parametrize("count,budget,first", [(10, 9000, 1), (12, 3000, 9)])
+def test_overflow_keeps_longest_complete_suffix(count, budget, first):
+    executor, memory = _overflow_executor(count, budget)
+    original = executor.messages
+    assert executor._smart_compact_to_budget("overflow")
+    assert executor.messages is original
+    assert _user_texts(original) == [f"q{i}" for i in range(first, count)]
+    flush, = memory.flush_calls
+    assert flush["messages"] == _make_turn_messages(first)
+    assert flush["reason"] == "overflow"
+    flush["context_summary_callback"]("earlier work")
+    assert "earlier work" in _user_texts(original)[0]
+    assert _user_texts(original)[-1] == f"q{count - 1}"
+
+
+def test_overflow_keeps_a_tool_chain_on_the_exact_boundary_without_memory():
+    executor, _ = _overflow_executor(6, 6000)
+    executor.agent.memory_manager = None
+    executor.messages[-1:-1] = [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "c", "name": "read", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "ok"}]},
+    ]
+    expected = executor.messages[2:]
+    assert executor._smart_compact_to_budget("overflow")
+    assert executor.messages == expected
+
+
+def test_overflow_cannot_shrink_a_single_plain_turn_or_a_fitting_history():
+    for count, budget in [(1, 500), (5, 5000)]:
+        executor, memory = _overflow_executor(count, budget)
+        assert not executor._smart_compact_to_budget("overflow")
+        assert executor.messages == _make_turn_messages(count)
+        assert not memory.flush_calls
+
+
+@pytest.mark.parametrize("count,budget,expected", [(2, 2000, ["q0", "q1"]), (6, 1000, ["q5"])])
+def test_overflow_falls_back_to_text_for_short_or_oversized_turns(count, budget, expected):
+    executor, _ = _overflow_executor(count, budget)
+    executor.messages[-1:-1] = [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "c", "name": "read", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "ok"}]},
+    ]
+    assert executor._smart_compact_to_budget("overflow")
+    assert _user_texts(executor.messages) == expected
+    assert len(executor.messages) == 2 * len(expected)
+
+
+@pytest.mark.parametrize("count", [1, 10])
+def test_overflow_retry_flushes_only_discarded_history_once(count):
+    class Model:
+        model = "local"
+        calls = 0
+
+        def call_stream(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("maximum context length is 10500 tokens")
+            yield {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
+
+    fixture, memory = _overflow_executor(count, 9000)
+    executor = AgentStreamExecutor(fixture.agent, Model(), "", [], messages=fixture.messages)
+    if count == 1:
+        with pytest.raises(Exception, match="context|上下文"):
+            executor._call_llm_stream()
+        assert not executor.messages
+        assert executor.model.calls == 1
+    else:
+        answer, _, _ = executor._call_llm_stream()
+        assert answer == "ok"
+        assert executor.model.calls == 2
+    flush, = memory.flush_calls
+    assert flush["messages"] == _make_turn_messages(1)
