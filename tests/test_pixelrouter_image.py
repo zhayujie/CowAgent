@@ -1,8 +1,10 @@
 import json
 import runpy
 import sys
+import time
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -49,12 +51,14 @@ def mock_api(monkeypatch, responses):
         return json.dumps(responses.pop(0)).encode()
 
     monkeypatch.setattr(client, "_read", read)
-    monkeypatch.setattr(client.time, "sleep", lambda _: None)
+    monkeypatch.setattr(client, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda _: None))
     return calls
 
 
 def test_render(monkeypatch, tmp_path):
+    real_sleep = time.sleep
     calls = mock_api(monkeypatch, [QUOTE, QUOTE, dict(id=JOB, status="pending", sandbox=True), DONE])
+    assert time.sleep is real_sleep
     render(tmp_path, monkeypatch)
     assert calls == ["/v1/quotes", "/v1/quotes", "/v1/generations", "/v1/generations/" + JOB, "/media/fixture.png"]
 
