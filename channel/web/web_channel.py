@@ -40,7 +40,7 @@ from channel.web.api.devices import (  # noqa: F401
 )
 from channel.web.api.files import (  # noqa: F401
     FileRevealHandler, FileServeHandler, PreviewHandler, UploadHandler, UploadsHandler,
-    VoiceAsrHandler, VoiceTtsHandler,
+    VoiceAsrHandler, VoiceTtsHandler, VoiceTtsStreamHandler,
 )
 from channel.web.api.guest import (  # noqa: F401
     GUEST_URLS, GuestCancelHandler, GuestClearHandler, GuestConversationHandler,
@@ -173,6 +173,7 @@ URLS = (
     '/api/projects/manage', 'ProjectManageHandler',
     '/api/voice/asr', 'VoiceAsrHandler',
     '/api/voice/tts', 'VoiceTtsHandler',
+    '/api/voice/tts/stream', 'VoiceTtsStreamHandler',
     '/poll', 'PollHandler',
     '/stream', 'StreamHandler',
     '/cancel', 'CancelHandler',
