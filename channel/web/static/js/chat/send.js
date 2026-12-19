@@ -23,6 +23,8 @@ async function regenerateResponse(botMsgEl) {
     // Delete both the old user message AND bot reply from database
     // (because /message will create a fresh user message + new bot reply)
     // Must await to ensure delete completes before /message is sent
+    const owner = chatTurnOwner();
+    const regenAddressed = addressedAgentId(userContent);
     const userSeq = prevEl.dataset.seq;
     if (userSeq && !await deletePersistedMessage(userSeq, { delete_user: true })) return;
 
@@ -30,66 +32,25 @@ async function regenerateResponse(botMsgEl) {
     if (prevEl.parentNode) prevEl.parentNode.removeChild(prevEl);
     if (botMsgEl.parentNode) botMsgEl.parentNode.removeChild(botMsgEl);
 
-    // Re-add the user message to DOM (so it appears before the loading indicator)
-    addUserMessage(userContent, new Date());
-
-    // Show loading indicator
-    const loadingEl = addLoadingIndicator();
-
-    // Resend the message
+    // The original turn was deleted even if the user switched chats while
+    // waiting. Complete its replacement without drawing in the new chat.
     const timestamp = new Date();
-    const body = { session_id: sessionId, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
-    const regenAddressed = addressedAgentId(userContent);
-    if (regenAddressed) body.speaker_agent_id = regenAddressed;
-
-    const MAX_RETRIES = 2;
-    const RETRY_DELAY_MS = 1000;
-
-    function postWithRetry(attempt) {
-        fetch('/message', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.status === 'success') {
-                rememberLiveSpeaker(data);
-                setLoadingSpeaker(loadingEl, data.request_id);
-                if (data.inline_reply) {
-                    loadingEl.remove();
-                    addBotMessage(data.inline_reply, new Date());
-                } else if (data.stream) {
-                    setSendBtnCancelMode(data.request_id);
-                    startSSE(data.request_id, loadingEl, timestamp);
-                } else {
-                    loadingContainers[data.request_id] = loadingEl;
-                }
-            } else {
-                loadingEl.remove();
-                addBotMessage(t('error_send'), new Date());
-                resetSendBtnSendMode();
-            }
-        })
-        .catch(err => {
-            if (err.name === 'AbortError') {
-                loadingEl.remove();
-                addBotMessage(t('error_timeout'), new Date());
-                resetSendBtnSendMode();
-                return;
-            }
-            if (attempt < MAX_RETRIES) {
-                console.warn(`[regenerateResponse] attempt ${attempt + 1} failed, retrying...`, err);
-                setTimeout(() => postWithRetry(attempt + 1), RETRY_DELAY_MS * (attempt + 1));
-                return;
-            }
-            loadingEl.remove();
-            addBotMessage(t('error_send'), new Date());
-            resetSendBtnSendMode();
-        });
+    let loadingEl = null;
+    if (isCurrentTurnOwner(owner)) {
+        addUserMessage(userContent, timestamp);
+        loadingEl = addLoadingIndicator();
     }
+    const body = { ...owner, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    if (regenAddressed) body.speaker_agent_id = regenAddressed;
+    postChatTurn(body, loadingEl, timestamp);
+}
 
-    postWithRetry(0);
+function chatTurnOwner() {
+    return { session_id: sessionId, agent_id: activeAgentId || defaultAgentId };
+}
+
+function isCurrentTurnOwner(owner) {
+    return owner.session_id === sessionId && owner.agent_id === (activeAgentId || defaultAgentId);
 }
 
 function sendMessage() {
@@ -154,7 +115,7 @@ function dispatchMessage(text, attachments) {
     const dispatchKey = runtimeSessionKey(sessionId);
     dispatchingKeys.add(dispatchKey);
 
-    const body = { session_id: sessionId, message: text, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    const body = { ...chatTurnOwner(), message: text, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
     // Naming somebody hands them the turn. Sent explicitly because the composer
     // already knows who it wrote, and the server re-checks it either way.
     const addressed = addressedAgentId(text);
@@ -168,71 +129,69 @@ function dispatchMessage(text, attachments) {
         }));
     }
 
+    postChatTurn(body, loadingEl, timestamp, titleInfo, dispatchKey);
+}
+
+// Keep sends, retries and acknowledgements scoped to the original conversation.
+// Only composer sends own a dispatch key in the message queue.
+function postChatTurn(body, loadingEl, timestamp, titleInfo, dispatchKey) {
+    const owner = { session_id: body.session_id, agent_id: body.agent_id };
+    const url = `/message?agent_id=${encodeURIComponent(owner.agent_id)}`;
     const MAX_RETRIES = 2;
-    const RETRY_DELAY_MS = 1000;
+
+    function failed(key) {
+        loadingEl?.remove();
+        if (isCurrentTurnOwner(owner)) {
+            addBotMessage(t(key), new Date());
+            resetSendBtnSendMode();
+        }
+        if (dispatchKey) onDispatchFailed(dispatchKey);
+    }
 
     function postWithRetry(attempt) {
-        fetch('/message', {
+        fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
         })
         .then(r => r.json())
         .then(data => {
-            if (data.status === 'success') {
-                rememberLiveSpeaker(data);
-                setLoadingSpeaker(loadingEl, data.request_id);
-                // Title on acceptance, not on the reply's "done": a session the
-                // user leaves mid-reply stops rendering, and would never be titled.
-                if (titleInfo && !data.inline_reply) {
-                    generateSessionTitle(titleInfo.sid, titleInfo.userMsg, '');
-                }
-                if (data.inline_reply) {
-                    // Channel handled synchronously (e.g. /cancel fast-path);
-                    // render as a bot bubble and skip SSE entirely.
-                    loadingEl.remove();
+            if (data.status !== 'success') {
+                failed('error_send');
+                return;
+            }
+            const active = isCurrentTurnOwner(owner);
+            rememberLiveSpeaker(data);
+            if (active) setLoadingSpeaker(loadingEl, data.request_id);
+            // Title on acceptance, even if the reply will finish in the background.
+            if (titleInfo && !data.inline_reply) {
+                generateSessionTitle(titleInfo.sid, titleInfo.userMsg, '', owner.agent_id);
+            }
+            if (dispatchKey) dispatchingKeys.delete(dispatchKey);
+            if (data.inline_reply) {
+                loadingEl?.remove();
+                if (active) {
                     addBotMessage(data.inline_reply, new Date());
-                    dispatchingKeys.delete(dispatchKey);
-                    // A typed /steer answers here while its reply keeps running:
-                    // give the stop button back without waiting for a keystroke.
-                    updateSendBtnState();
-                    onTurnSettled(dispatchKey, 'done');
-                } else if (data.stream) {
-                    setSendBtnCancelMode(data.request_id);
-                    startSSE(data.request_id, loadingEl, timestamp);
-                    dispatchingKeys.delete(dispatchKey);
-                } else {
-                    loadingContainers[data.request_id] = loadingEl;
-                    dispatchingKeys.delete(dispatchKey);
-                    onTurnSettled(dispatchKey, 'done');
+                    if (dispatchKey) updateSendBtnState();
                 }
-            } else {
-                loadingEl.remove();
-                addBotMessage(t('error_send'), new Date());
-                resetSendBtnSendMode();
-                onDispatchFailed(dispatchKey);
+            } else if (data.stream) {
+                if (active) setSendBtnCancelMode(data.request_id);
+                startSSE(data.request_id, loadingEl, timestamp, null, null, owner);
+                return;
+            } else if (loadingEl) {
+                loadingContainers[data.request_id] = loadingEl;
             }
-        })
-        .catch(err => {
+            if (dispatchKey) onTurnSettled(dispatchKey, 'done');
+        }, err => {
             if (err.name === 'AbortError') {
-                loadingEl.remove();
-                addBotMessage(t('error_timeout'), new Date());
-                resetSendBtnSendMode();
-                onDispatchFailed(dispatchKey);
-                return;
+                failed('error_timeout');
+            } else if (attempt < MAX_RETRIES) {
+                setTimeout(() => postWithRetry(attempt + 1), 1000 * (attempt + 1));
+            } else {
+                failed('error_send');
             }
-            if (attempt < MAX_RETRIES) {
-                console.warn(`[sendMessage] attempt ${attempt + 1} failed, retrying...`, err);
-                setTimeout(() => postWithRetry(attempt + 1), RETRY_DELAY_MS * (attempt + 1));
-                return;
-            }
-            loadingEl.remove();
-            addBotMessage(t('error_send'), new Date());
-            resetSendBtnSendMode();
-            onDispatchFailed(dispatchKey);
         });
     }
-
     postWithRetry(0);
 }
 
@@ -247,7 +206,7 @@ function reloadHistoryView() {
 
 // `resume` ({ el, afterSeq }) picks up a reply already in flight: events up to
 // afterSeq are skipped, and `el`, the bubble of its stored steps, is written on.
-function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
+function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = chatTurnOwner()) {
     let botEl = null;
     let stepsEl = null;    // .agent-steps  (thinking summaries + tool indicators)
     let contentEl = null;  // .answer-content (final streaming answer)
@@ -312,10 +271,9 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
     // persists); when foreign it does not touch the view but still records
     // every event into a buffer, so returning to the session can rebuild the
     // bubble by replaying the buffer and then resume live rendering.
-    const ownerSession = sessionId;
-    const ownerAgent = activeAgentId;
+    const { session_id: ownerSession, agent_id: ownerAgent } = owner;
     const ownerKey = runtimeSessionKey(ownerSession, ownerAgent);
-    const isActive = () => ownerSession === sessionId && ownerAgent === activeAgentId;
+    const isActive = () => isCurrentTurnOwner(owner);
     sessionActiveRequest[ownerKey] = requestId;
     updateEditButtonsState();
     refreshSessionStatus();
@@ -341,7 +299,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
     const ownsComposer = () => !handedOff && (!mainDone || !(typeof isConversationBusy === 'function'
         ? isConversationBusy(ownerKey)
         : sessionActiveRequest[ownerKey]));
-    const resetComposer = () => { if (!handedOff) resetSendBtnSendMode(); };
+    const resetComposer = () => { if (!handedOff && isActive()) resetSendBtnSendMode(); };
 
     const MAX_RECONNECTS = 10;
     const RECONNECT_BASE_MS = 1000;
@@ -1077,7 +1035,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
             // and persists, but skip rendering into the now-foreign view. The
             // buffer above still grows so returning to the session can rebuild
             // the bubble and resume live rendering.
-            if (ownerSession !== sessionId) {
+            if (!isActive()) {
                 if (item.type === 'stream_end' || item.type === 'error' || item.type === 'resync_required') {
                     done = true;
                     es.close();

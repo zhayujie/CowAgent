@@ -33,11 +33,14 @@ function setup({ active = false, persisted = true } = {}) {
     node('user', 3, 'Later question'); node('bot', 4, 'Later answer');
     const input = { value: 'Unsent draft', dispatchEvent() {}, focus() {} };
     const context = vm.createContext({
-        messagesDiv: box, chatInput: input, sessionId: 'owned-session', currentLang: 'en',
+        activeAgentId: 'agent-a', messagesDiv: box, chatInput: input, sessionId: 'owned-session', currentLang: 'en',
         isCurrentSessionConversationActive: () => active,
         t: key => key, alert: message => alerts.push(message),
         console: { log() {}, warn() {}, error() {} }, Event: class {},
         fetch(url, options) {
+            const target = new URL(url, 'https://example.test');
+            url = target.pathname;
+            if (url === '/message') assert.equal(target.searchParams.get('agent_id'), 'agent-a');
             requests.push({ url, body: JSON.parse(options.body) });
             if (url === '/api/messages/delete') {
                 events.push('delete:request');
@@ -63,7 +66,7 @@ function setup({ active = false, persisted = true } = {}) {
         click({ preventDefault() {}, target: { closest(selector) { return selector === '.delete-msg-btn' ? button : null; } } });
     }
     return {
-        nodes, requests, alerts, events, input,
+        context, nodes, requests, alerts, events, input,
         ids: () => nodes.filter(item => item.dataset.seq).map(item => item.dataset.seq),
         start(action) {
             if (action === 'edit') return context.editUserMessage(first);
@@ -139,3 +142,17 @@ for (const action of ['edit', 'regenerate', 'delete']) {
         if (action === 'delete') assert.equal(s.events.includes('timeline:refresh'), false);
     });
 }
+
+test('regenerating across a switch resends to the original session without painting the new chat', async () => {
+    const s = setup();
+    const operation = s.start('regenerate');
+    s.context.sessionId = 'other-session';
+    s.context.activeAgentId = 'agent-b';
+    s.respond();
+    await operation;
+    await settle();
+    assert.equal(s.requests[1].body.session_id, 'owned-session');
+    assert.equal(s.requests[1].body.agent_id, 'agent-a');
+    assert.equal(s.events.includes('user:add'), false);
+    assert.equal(s.events.includes('bot:add'), false);
+});

@@ -23,7 +23,7 @@ function sendVoiceMessage(text, audioUrl) {
     const loadingEl = addLoadingIndicator();
 
     const body = {
-        session_id: sessionId,
+        ...chatTurnOwner(),
         message: text,
         stream: true,
         tool_confirm: true,
@@ -32,48 +32,7 @@ function sendVoiceMessage(text, audioUrl) {
         lang: currentLang,
     };
 
-    const MAX_RETRIES = 2;
-    const RETRY_DELAY_MS = 1000;
-    function postWithRetry(attempt) {
-        fetch('/message', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.status === 'success') {
-                rememberLiveSpeaker(data);
-                setLoadingSpeaker(loadingEl, data.request_id);
-                if (titleInfo && !data.inline_reply) {
-                    generateSessionTitle(titleInfo.sid, titleInfo.userMsg, '');
-                }
-                if (data.inline_reply) {
-                    // Synchronous fast-path reply (e.g. /cancel); skip SSE.
-                    loadingEl.remove();
-                    addBotMessage(data.inline_reply, new Date());
-                } else if (data.stream) {
-                    setSendBtnCancelMode(data.request_id);
-                    startSSE(data.request_id, loadingEl, timestamp);
-                } else {
-                    loadingContainers[data.request_id] = loadingEl;
-                }
-            } else {
-                loadingEl.remove();
-                addBotMessage(t('error_send'), new Date());
-                resetSendBtnSendMode();
-            }
-        })
-        .catch(err => {
-            if (attempt < MAX_RETRIES) {
-                setTimeout(() => postWithRetry(attempt + 1), RETRY_DELAY_MS * (attempt + 1));
-                return;
-            }
-            loadingEl.remove();
-            addBotMessage(t('error_send'), new Date());
-        });
-    }
-    postWithRetry(0);
+    postChatTurn(body, loadingEl, timestamp, titleInfo);
 }
 
 function addUserVoiceMessage(audioUrl, caption, timestamp) {
