@@ -679,7 +679,7 @@ class CowCliPlugin(Plugin):
 
     def _cmd_context(self, args: str, e_context: EventContext, session_id: str = "", **_) -> str:
         session_id = self._get_session_id(e_context, fallback=session_id)
-        agent = self._get_agent(session_id)
+        agent = self._get_agent(session_id, e_context)
 
         sub = args.strip().lower()
         if sub == "clear":
@@ -691,7 +691,7 @@ class CowCliPlugin(Plugin):
     def _cmd_clear(self, args: str, e_context: EventContext, session_id: str = "", **_) -> str:
         """Clear the current conversation context (alias of /context clear)."""
         session_id = self._get_session_id(e_context, fallback=session_id)
-        agent = self._get_agent(session_id)
+        agent = self._get_agent(session_id, e_context)
         return self._context_clear(agent, session_id)
 
     def _context_info(self, agent, session_id: str) -> str:
@@ -744,7 +744,7 @@ class CowCliPlugin(Plugin):
 
     def _cmd_compact(self, args: str, e_context: EventContext, session_id: str = "", **_) -> str:
         session_id = self._get_session_id(e_context, fallback=session_id)
-        agent = self._get_agent(session_id)
+        agent = self._get_agent(session_id, e_context)
         if not agent:
             return _t("⚠️ Agent 未初始化，暂无上下文可压缩", "⚠️ Agent not initialized, no context to compact")
 
@@ -2076,13 +2076,15 @@ class CowCliPlugin(Plugin):
         context = e_context["context"]
         return context.kwargs.get("session_id") or context.get("session_id", "")
 
-    def _get_agent(self, session_id: str):
+    def _get_agent(self, session_id: str, e_context=None):
         try:
             from bridge.bridge import Bridge
-            bridge = Bridge()
-            if not bridge._agent_bridge:
+            agent_bridge = Bridge()._agent_bridge
+            if not agent_bridge:
                 return None
-            return bridge._agent_bridge.get_agent(session_id=session_id or None)
+            # Session IDs are unique only within the Agent selected for this chat.
+            agent_id = agent_bridge.route_context(e_context["context"]) if e_context is not None else None
+            return agent_bridge.get_agent(session_id=session_id or None, agent_id=agent_id)
         except Exception:
             return None
 
