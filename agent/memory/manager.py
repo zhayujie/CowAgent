@@ -287,6 +287,15 @@ class MemoryManager:
         workspace_dir = getattr(self, "workspace_dir", None)
         return Path(workspace_dir) if workspace_dir is not None else None
 
+    def _embed_chunks(self, texts: List[str]) -> List[Optional[List[float]]]:
+        """Validate a whole batch before publishing any chunks or file hashes."""
+        if not texts or not self.embedding_provider:
+            return [None] * len(texts)
+        vectors = self.embedding_provider.embed_batch(texts)
+        if len(vectors) != len(texts) or any(v is None or len(v) == 0 for v in vectors):
+            raise ValueError("Expected one nonempty embedding per chunk")
+        return vectors
+
     async def add_memory(
         self,
         content: str,
@@ -338,13 +347,7 @@ class MemoryManager:
         # Chunk content
         chunks = self.chunker.chunk_text(content)
 
-        # Generate embeddings (if provider available)
-        texts = [chunk.text for chunk in chunks]
-        if self.embedding_provider:
-            embeddings = self.embedding_provider.embed_batch(texts)
-        else:
-            # No embeddings, just use None
-            embeddings = [None] * len(texts)
+        embeddings = self._embed_chunks([chunk.text for chunk in chunks])
 
         # Persist the backing file so sync() keeps the indexed rows.
         if target is not None:
@@ -599,28 +602,20 @@ class MemoryManager:
         for entry in pending:
             all_texts.extend(entry["texts"])
 
-        if not all_texts or not self.embedding_provider:
-            # Empty files still replace their index entry without an API call.
-            # Keyword-only indexes persist nonempty chunks without embeddings.
-            all_embeddings: List[Optional[List[float]]] = [None] * len(all_texts)
-        else:
-            try:
-                all_embeddings = self.embedding_provider.embed_batch(all_texts)
-                if force and (len(all_embeddings) != len(all_texts)
-                              or any(vector is None or len(vector) == 0 for vector in all_embeddings)):
-                    raise ValueError("Rebuild needs one nonempty embedding per chunk")
-            except Exception as e:
-                if force:
-                    raise
-                from common.log import logger
-                logger.error(
-                    f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
-                    f"chunks across {len(pending)} files: {e}. "
-                    f"Index left untouched; will retry on next sync."
-                )
-                # Bail before touching storage. self._dirty stays True so
-                # callers know there is pending work.
-                return
+        try:
+            all_embeddings = self._embed_chunks(all_texts)
+        except Exception as e:
+            if force:
+                raise
+            from common.log import logger
+            logger.error(
+                f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
+                f"chunks across {len(pending)} files: {e}. "
+                f"Index left untouched; will retry on next sync."
+            )
+            # Keep the changed files pending, even for a manually triggered sync.
+            self._dirty = True
+            return
 
         # Pass 3: inline persist — same self-contained reasoning as Pass 1.
         replacement_chunks = []
