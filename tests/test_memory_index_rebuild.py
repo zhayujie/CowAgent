@@ -76,3 +76,35 @@ def test_rebuild_preserves_index_if_replacement_is_unusable(manager, failure):
     assert not rebuild_in_process(manager).ok
     assert manager.storage.search_keyword("orchard")
     assert not manager.storage.search_keyword("meadow")
+
+
+@pytest.mark.parametrize("batch", [[], [[]], [None], [[0.0, 1.0], [1.0, 0.0]]])
+def test_incremental_sync_retries_incomplete_embeddings(manager, batch):
+    note = manager.config.get_workspace() / "MEMORY.md"
+    note.write_text("orchard", encoding="utf-8")
+    asyncio.run(manager.sync())
+    previous_hash = manager.storage.get_file_hash("MEMORY.md")
+
+    note.write_text("meadow", encoding="utf-8")
+    manager.embedding_provider.embed_batch.side_effect = [batch, [[0.0, 1.0]]]
+    asyncio.run(manager.sync())
+
+    assert manager.storage.get_file_hash("MEMORY.md") == previous_hash
+    assert manager.storage.search_keyword("orchard")
+    assert manager.storage.search_vector([1.0, 0.0])[0].score == pytest.approx(1.0)
+    assert manager._dirty
+
+    asyncio.run(manager.sync())
+    assert not manager._dirty
+    assert not manager.storage.search_keyword("orchard")
+    assert manager.storage.search_keyword("meadow")
+    assert manager.storage.search_vector([0.0, 1.0])[0].score == pytest.approx(1.0)
+
+
+def test_add_memory_rejects_empty_embedding_before_writing(manager):
+    manager.embedding_provider.embed_batch.side_effect = lambda texts: [[]]
+    with pytest.raises(ValueError, match="one nonempty embedding per chunk"):
+        asyncio.run(manager.add_memory("meadow"))
+
+    assert not list(manager.config.get_memory_dir().rglob("*.md"))
+    assert not manager.storage.search_keyword("meadow")
