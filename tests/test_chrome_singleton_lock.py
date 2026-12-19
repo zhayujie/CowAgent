@@ -20,8 +20,15 @@ def _launcher(profile) -> ChromeLauncher:
     return ChromeLauncher("/nonexistent/chrome", str(profile))
 
 
+def _symlink_or_skip(target, link):
+    try:
+        os.symlink(target, link)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this platform")
+
+
 def _write_locks(profile, owner: str):
-    os.symlink(owner, profile / "SingletonLock")
+    _symlink_or_skip(owner, profile / "SingletonLock")
     (profile / "SingletonCookie").write_text("cookie")
     (profile / "SingletonSocket").write_text("socket")
 
@@ -46,7 +53,7 @@ def test_no_lock_reads_as_no_owner(tmp_path):
 
 
 def test_an_unparsable_lock_target_reads_as_no_owner(tmp_path):
-    os.symlink("myhost-notapid", tmp_path / "SingletonLock")
+    _symlink_or_skip("myhost-notapid", tmp_path / "SingletonLock")
 
     assert _launcher(tmp_path)._singleton_owner_pid() is None
 
