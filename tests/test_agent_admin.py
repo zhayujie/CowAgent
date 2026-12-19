@@ -149,7 +149,7 @@ def test_clone_inherits_own_knowledge_content(admin):
     kdir = root / "copy" / "knowledge"
     assert kdir.is_dir() and not kdir.is_symlink()
     assert (kdir / "notes.md").read_text(encoding="utf-8") == "private notes"
-    assert created["skills"] == []
+    assert "skills" not in created
 
 
 def test_clone_from_shared_knowledge_stays_shared(admin):
@@ -492,17 +492,6 @@ def test_a_stale_roster_revision_is_refused(admin):
         service.create_agent(
             "second", "Second", str(root / "second"), revision=stale
         )
-
-
-# description: 新建智能体默认保存显式的空技能列表，不再隐式继承全部公共技能
-def test_new_agent_starts_with_no_skills_selected(admin):
-    service, root, _ = admin
-
-    created = service.create_agent("research", "Research", str(root / "research"))
-
-    assert created["skills"] == []
-    stored = next(item for item in _saved(root)["agents"] if item["id"] == "research")
-    assert stored["skills"] == []
 
 
 def test_per_agent_asset_selection_round_trips(admin):

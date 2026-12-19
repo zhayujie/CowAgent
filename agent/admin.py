@@ -488,11 +488,6 @@ class AgentAdminService:
                 if knowledge_mode is None:
                     knowledge_mode = source_mode
 
-            # A new Agent starts with no skills selected; the operator binds
-            # its skills explicitly instead of inheriting the whole library.
-            if skills is None:
-                skills = []
-
             created_destination = not destination.exists()
             try:
                 if engine:
@@ -526,7 +521,9 @@ class AgentAdminService:
                     workspace=workspace,
                     description=(description or "").strip() or None,
                     avatar=(avatar or None),
-                    skills=tuple(self._asset_list(list(skills), "skills")),
+                    skills=(
+                        None if skills is None else tuple(self._asset_list(list(skills), "skills"))
+                    ),
                     knowledge=(
                         None
                         if knowledge is None
