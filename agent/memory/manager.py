@@ -915,8 +915,7 @@ class MemoryManager:
             result_map.setdefault(MemoryManager._fusion_key(result), result)
 
         merged_results = []
-        for key in set(vector_rrf) | set(keyword_rrf):
-            result = result_map[key]
+        for key, result in result_map.items():
             combined_score = (vector_rrf.get(key, 0.0) + keyword_rrf.get(key, 0.0)) / best
 
             # Apply temporal decay for dated memory files
