@@ -88,8 +88,9 @@ const RELOAD_AFTER_DROP_ATTEMPTS = 30
 const RELOAD_AFTER_DROP_INTERVAL_MS = 2000
 
 const POST_DONE_TAIL_MS = 1500
-// The backend ends a stream at most 60s after `done` (SSE_POST_DONE_TAIL_SECONDS).
-const SPEECH_TAIL_MS = 65_000
+// The backend ends a stream at most 10 minutes after `done` while speech is
+// being made (SSE_TTS_TAIL_SECONDS), and sooner when there is none.
+const SPEECH_TAIL_MS = 605_000
 // With no speech to make, the backend ends the stream right after `done`.
 const SPEECH_PENDING_DELAY_MS = 400
 
@@ -355,6 +356,14 @@ export const useChatStore = create<ChatState>((set, get) => {
 
   const updateMsg = (sid: string, id: string, fn: (m: ChatMessage) => ChatMessage) =>
     patchMessages(sid, (msgs) => msgs.map((m) => (m.id === id ? fn(m) : m)))
+
+  // A reply's speech plays by itself only while nothing has been asked since:
+  // speech that finishes after a newer question would cut into its answer.
+  const isLatestReply = (sid: string, id: string): boolean => {
+    const msgs = get().sessions[sid]?.messages || []
+    const at = msgs.findIndex((m) => m.id === id)
+    return at >= 0 && !msgs.slice(at + 1).some((m) => m.role === 'user')
+  }
 
   // Free the session for the next turn and report how this one ended. Only the
   // first call per turn reports; later ones (a tail event, onerror) are no-ops.
@@ -818,7 +827,9 @@ export const useChatStore = create<ChatState>((set, get) => {
               ...m,
               extras: { ...(m.extras || {}), audio: { url, kind: 'tts' } },
             }))
-            if (useSessionStore.getState().activeId === sid) playSpeech(main.id, url)
+            if (useSessionStore.getState().activeId === sid && isLatestReply(sid, main.id)) {
+              playSpeech(main.id, url)
+            }
           }
           finishStream('done')
           break

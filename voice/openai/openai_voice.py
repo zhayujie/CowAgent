@@ -189,7 +189,7 @@ class OpenaiVoice(Voice):
             raise RuntimeError("response carried no audio")
 
         file_name = (TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S')
-                     + str(random.randint(0, 1000)) + ".wav")
+                     + "%08x" % random.getrandbits(32) + ".wav")
         with wave.open(file_name, "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
@@ -233,7 +233,7 @@ class OpenaiVoice(Voice):
                 response.close()
                 reply = Reply(ReplyType.ERROR, "遇到了一点小问题，请稍后再问我吧")
                 return reply
-            file_name = TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + str(random.randint(0, 1000)) + ".mp3"
+            file_name = TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + "%08x" % random.getrandbits(32) + ".mp3"
             logger.debug(f"[OPENAI] text_to_Voice file_name={file_name}, input={text}")
             try:
                 save_response(response, file_name, MAX_FILE_BYTES)

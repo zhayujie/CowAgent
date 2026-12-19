@@ -21,12 +21,9 @@ from email.utils import formatdate, parsedate_to_datetime
 
 import web
 
-# ReplyType was never actually in scope here: web_channel.py reached for it
-# through "from bridge.context import *", which does not export it, so a TTS
-# reply raised NameError instead of being checked.
-from bridge.reply import ReplyType
 from channel.web.core._common import (
     _can_reveal_in_file_manager,
+    _client_plays_growing_audio,
     _is_path_allowed,
     _get_preview_secret,
     _get_query_token,
@@ -284,15 +281,9 @@ class VoiceTtsHandler:
                 except Exception as e:
                     logger.debug(f"[VoiceTtsHandler] snapshot skipped: {e}")
 
-            from bridge.bridge import Bridge
-            reply = Bridge().fetch_text_to_voice(text)
-            if reply is None or reply.type != ReplyType.VOICE or not reply.content:
-                msg = getattr(reply, "content", "") or "tts failed"
-                return json.dumps({"status": "error", "message": str(msg)})
-
-            url = channel._publish_tts_audio(reply.content, agent_id)
+            url, error = channel._speak_to_upload(text, agent_id, _client_plays_growing_audio())
             if not url:
-                return json.dumps({"status": "error", "message": "publish failed"})
+                return json.dumps({"status": "error", "message": error})
 
             # Ambiguous old clients and changed/deleted targets still receive
             # playback, without putting old audio onto another message.
@@ -323,8 +314,21 @@ class UploadsHandler:
                 raise web.notfound()
             content_type = mimetypes.guess_type(full_path)[0] or "application/octet-stream"
             web.header('Content-Type', content_type)
-            web.header('Cache-Control', 'public, max-age=86400')
             _sandbox_active_content(content_type)
+            # Speech still being synthesized plays as it grows in a browser
+            # reading from the start. Other players get the finished file:
+            # Android's extractor dies on the open-ended wav header, and iOS
+            # asks for ranges (bytes=0-1) first.
+            from voice.long_tts import live_reader, wait_written
+            range_header = ((web.ctx.get('env') or {}).get('HTTP_RANGE') or 'bytes=0-').strip()
+            if _client_plays_growing_audio() and range_header == 'bytes=0-':
+                body = live_reader(full_path)
+                if body is not None:
+                    web.header('Cache-Control', 'no-store')
+                    return body
+            else:
+                wait_written(full_path)
+            web.header('Cache-Control', 'public, max-age=86400')
             return _file_body(full_path)
         except web.HTTPError:
             raise

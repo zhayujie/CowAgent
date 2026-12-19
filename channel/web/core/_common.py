@@ -106,6 +106,8 @@ class SSEStreamState:
     last_active: float = field(default_factory=time.monotonic)
     main_done: bool = False
     main_done_at: Optional[float] = None
+    # Auto speech is being made for the answer, which a long one can take minutes.
+    tts_pending: bool = False
     stream_complete: bool = False
     completed_at: Optional[float] = None
     closed: bool = False
@@ -907,6 +909,14 @@ class WebMessage(ChatMessage):
         self.from_user_id = from_user_id
         self.to_user_id = to_user_id
         self.other_user_id = other_user_id
+
+
+def _client_plays_growing_audio() -> bool:
+    """Whether this request comes from a browser, which plays speech while it is
+    still being synthesized. The mobile app's native player fails on it, so it
+    is only handed speech once complete."""
+    env = web.ctx.get("env") or {}
+    return "Mozilla/" in (env.get("HTTP_USER_AGENT") or "")
 
 
 def _request_agent_id(source) -> str:

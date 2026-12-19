@@ -365,7 +365,7 @@ class DeepSeekVoice(Voice):
 
             file_name = (
                 TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-                + str(random.randint(0, 1000)) + ".wav"
+                + "%08x" % random.getrandbits(32) + ".wav"
             )
             # A synthesis failure after streaming started cuts the connection;
             # save_response raises then and never leaves a truncated file behind.
