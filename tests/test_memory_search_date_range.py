@@ -69,3 +69,27 @@ def test_invalid_date_is_rejected(manager):
     status, out = _search(manager, date_from="last week")
     assert status == "error"
     assert "YYYY-MM-DD" in out
+
+
+def test_date_fallback_counts_only_the_hits_returned_to_the_agent(tmp_path):
+    (tmp_path / "MEMORY.md").write_text(MemorySearchTool.description, encoding="utf-8")
+    manager = MemoryManager(MemoryConfig(workspace_root=str(tmp_path)))
+    try:
+        asyncio.run(manager.sync())
+        tool = MemorySearchTool(manager)
+        # With feedback disabled this gives the unfiltered scores without
+        # counting a hit on the fresh index.
+        direct = tool.execute({"query": "memory"})
+        assert direct.status == "success"
+        manager.config.hit_boost_weight = 0.05
+        result = tool.execute({"query": "memory", "date_from": "2026-11-01"})
+        assert result.status == "success"
+        assert "showing results from all dates" in result.result
+        assert "MEMORY.md" in result.result
+        hits = manager.storage.conn.execute(
+            "SELECT hit_count FROM chunks WHERE path = 'MEMORY.md'"
+        ).fetchone()
+        assert hits[0] == 1
+        assert result.result.endswith(direct.result)
+    finally:
+        manager.close()

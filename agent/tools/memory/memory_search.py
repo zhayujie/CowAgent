@@ -103,11 +103,12 @@ class MemorySearchTool(BaseTool):
                     include_shared=True,
                     date_from=start,
                     date_to=end,
+                    require_diary_hit=start is not None or end is not None,
                 ))
 
             notice = ""
             results = run(date_from, date_to)
-            if (date_from or date_to) and not self._has_diary_hit(results):
+            if (date_from or date_to) and not results:
                 # A wrong or too narrow range must not hide what an unfiltered
                 # search would have found.
                 results = run(None, None)
@@ -150,11 +151,6 @@ class MemorySearchTool(BaseTool):
             return date.fromisoformat(str(value).strip()[:10])
         except ValueError:
             raise ValueError(f"invalid date '{value}', expected YYYY-MM-DD") from None
-
-    @staticmethod
-    def _has_diary_hit(results) -> bool:
-        from agent.memory.manager import _diary_date
-        return any(_diary_date(str(r.path)) is not None for r in results)
 
     def _knowledge_root_hint(self, results) -> Optional[str]:
         """Where the "knowledge/..." paths below actually live, when that is not
