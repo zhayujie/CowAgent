@@ -215,6 +215,8 @@ export async function sendMessage(
       session_id: sessionId,
       message,
       stream: true,
+      // The app plays a voice reply as it is made, so the server need not make it first.
+      tts_stream: true,
       agent_id: agentId,
       attachments: extra.attachments?.length ? extra.attachments : undefined,
       is_voice: extra.isVoice || undefined,
@@ -247,23 +249,37 @@ export async function transcribeVoice(file: PickedFile, agentId?: string) {
   );
 }
 
+export interface SpeechRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+/** Where the server kept a reply's speech, and whether it was heard as it was made. */
+export interface SpeechResult {
+  audio_url: string;
+  streamed: boolean;
+}
+
 /**
- * Reads a text aloud with the server's speech model. With the reply's seq the
+ * Reads a text aloud with the server's speech model, as the speech is made. The
+ * audio player sends this itself, to play the stream; with the reply's seq the
  * server also stores the audio on it, so history plays it without asking again.
  */
-export async function synthesizeSpeech(
+export function speechRequest(
   text: string,
   opts: {sessionId?: string; messageSeq?: number; agentId?: string} = {},
-) {
-  return http.request<{status: string; audio_url: string}>('/api/voice/tts', {
-    body: {
+): SpeechRequest {
+  return {
+    url: http.url('/api/voice/tts/stream'),
+    headers: {'Content-Type': 'application/json', ...http.authHeaders()},
+    body: JSON.stringify({
       text,
       session_id: opts.sessionId,
       message_seq: opts.messageSeq,
       agent_id: opts.agentId,
-    },
-    timeoutMs: 120_000,
-  });
+    }),
+  };
 }
 
 export async function optimizePrompt(input: string, context: {role: string; content: string}[]) {

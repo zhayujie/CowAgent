@@ -1,4 +1,19 @@
+import {NativeModules} from 'react-native';
 import AudioRecorderPlayer from 'react-native-audio-recorder-player';
+import type {SpeechRequest, SpeechResult} from '../api/cowApi';
+
+/** Streams and plays raw PCM; resolves with the clip's URL for replay. */
+export function playStream(request: SpeechRequest, onEnd: () => void): Promise<SpeechResult> {
+  const native = NativeModules.CowAudio;
+  if (!native) {
+    return Promise.reject(new Error('Streaming speech needs a newer app'));
+  }
+  return native.play(request.url, request.headers, request.body).finally(onEnd);
+}
+
+export function stopStream(): void {
+  NativeModules.CowAudio?.stop();
+}
 
 // A player of its own: the recorder's instance tracks recording state, not playback.
 const player = new AudioRecorderPlayer();
@@ -37,6 +52,7 @@ export async function playClip(url: string, onEnd: () => void): Promise<void> {
 }
 
 export async function stopClip(): Promise<void> {
+  stopStream();
   settle();
   await release();
 }

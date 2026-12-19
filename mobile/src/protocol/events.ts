@@ -28,6 +28,7 @@ export type StreamEventType =
   | 'stream_end'
   | 'resync_required'
   | 'voice_attach'
+  | 'voice_stream'
   | 'error';
 
 export interface StreamEvent {

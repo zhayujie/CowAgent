@@ -160,13 +160,14 @@ export function onTurnEnd(fn: (sessionId: string, outcome: TurnOutcome) => void)
   return () => turnEnded.delete(fn);
 }
 
-const replyVoiced = new Set<(sessionId: string, messageId: string, audioUrl: string) => void>();
+const replyVoiced = new Set<(sessionId: string, messageId: string, audioUrl?: string) => void>();
 
 /**
  * Told once a reply's stream is over after a whole answer the server's voice
- * reply mode made speech for.
+ * reply mode made speech for: its audio, or nothing when this app is to fetch
+ * the speech itself as it is made.
  */
-export function onReplyVoiced(fn: (sessionId: string, messageId: string, audioUrl: string) => void): () => void {
+export function onReplyVoiced(fn: (sessionId: string, messageId: string, audioUrl?: string) => void): () => void {
   replyVoiced.add(fn);
   return () => replyVoiced.delete(fn);
 }
@@ -899,6 +900,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // The bubble holding the whole answer, and the speech the server made for it.
     let answered: string | null = null;
     let audioUrl: string | undefined;
+    let speechToFetch = false;
     let voicingTimer: ReturnType<typeof setTimeout> | null = null;
     let voicingShown = false;
     ctl.unsubscribe = subscribeChat(
@@ -912,6 +914,8 @@ export const useChatStore = create<ChatState>((set, get) => {
             errored = true;
           } else if (event.type === 'voice_attach' && event.url) {
             audioUrl = event.url;
+          } else if (event.type === 'voice_stream') {
+            speechToFetch = true;
           }
           // The answer is stored; with auto TTS on, `stream_end` waits up to a
           // minute for the audio. Free the composer now, as the web console does.
@@ -951,7 +955,7 @@ export const useChatStore = create<ChatState>((set, get) => {
               if (voicingShown) {
                 patch(turn.sessionId, messageId, m => ({...m, voicing: false}));
               }
-              if (audioUrl && end.kind === 'complete' && !ctl.stopped) {
+              if ((audioUrl || speechToFetch) && end.kind === 'complete' && !ctl.stopped) {
                 const url = audioUrl;
                 replyVoiced.forEach(fn => fn(turn.sessionId, messageId, url));
               }
