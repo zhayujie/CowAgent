@@ -205,6 +205,10 @@ _READ_ONLY_COMMANDS = frozenset({
     "dir", "findstr", "where", "ver", "systeminfo", "tasklist", "chdir", "cd",
 })
 
+# ``[`` and ``[[`` are POSIX spellings of ``test``. In PowerShell a leading
+# ``[`` starts a type literal such as ``[IO.File]::...``, so they stay off there.
+_POSIX_TEST_COMMANDS = frozenset({"[", "[["})
+
 _PWSH_READ_ONLY_COMMANDS = frozenset({
     "get-content", "gc", "get-childitem", "gci", "select-string", "sls",
     "get-item", "test-path",
@@ -1143,6 +1147,8 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
                 READ_ONLY,
             )
         if shell == "pwsh" and tokens[0].lower() in _PWSH_READ_ONLY_COMMANDS:
+            continue
+        if shell is None and name in _POSIX_TEST_COMMANDS:
             continue
         if name not in _READ_ONLY_COMMANDS:
             return _deny(
