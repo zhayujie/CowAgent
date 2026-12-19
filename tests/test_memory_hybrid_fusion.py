@@ -28,6 +28,15 @@ def test_top_of_both_channels_scores_one():
     assert abs(merged[0].score - 1.0) < 1e-9
 
 
+def test_equal_fusion_scores_keep_first_seen_order():
+    first = [_result(f"first-{rank}", 1.0 / rank) for rank in range(1, 5)]
+    second = [_result(f"second-{rank}", 1.0 / rank) for rank in range(1, 5)]
+    for vectors, keywords in [(first, second), (second, first)]:
+        merged = _merge(vectors, keywords, vector_weight=0.5, keyword_weight=0.5)
+        expected = [hit.path for pair in zip(vectors, keywords) for hit in pair]
+        assert [result.path for result in merged] == expected
+
+
 def test_agreement_outranks_single_channel_top():
     # "b" is second for vectors but also the keyword hit; it must beat "a",
     # which only the vector channel returned, even at rank one.
