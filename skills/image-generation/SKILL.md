@@ -24,7 +24,7 @@ Supported models (passed via `model` only when the user asks for a specific one)
 - **Gemini Nano Banana** — `nano-banana-2`, `nano-banana-pro`, `nano-banana`
 - **Seedream (Volcengine Ark)** — `seedream-5.0-lite`, `seedream-4.5`
 - **Qwen (DashScope)** — `qwen-image-2.0`, `qwen-image-2.0-pro`
-- **MiniMax** — `image-01`
+- **MiniMax** — `image-01`, `MiniMax-H3-Image`, `MiniMax-H3-Image-Highspeed`. The H3 models generate from text only. Use an explicit pixel size or combine `1K`, `2K`, or `4K` with an aspect ratio.
 - **CowAgent** — `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-image`, `gemini-3-pro-image`, `seedream-5.0-pro`, `seedream-5.0-lite`
 
 ## Usage
@@ -116,6 +116,6 @@ If the script returns an error after trying all configured backends, **do NOT re
 
 ### Notes
 
-- HTTP timeout is 300s — high-resolution generation can take over 200s.
+- MiniMax H3 waits up to 600 seconds. A timeout can still incur a charge, so do not retry automatically. The other providers use a 300-second HTTP timeout.
 - Omit `quality` / `size` to use the defaults (`gpt-image-2.6-*` uses `high` quality, other models pick automatically).
 - Input images for editing are auto-compressed to ≤ 4MB / longest edge ≤ 4096px.
