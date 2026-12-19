@@ -327,13 +327,17 @@ def generate_diff_string(old_content: str, new_content: str) -> dict:
     
     # Find first changed line number
     first_changed_line = None
-    for line in diff_lines:
+    new_line = None
+    for line in diff_lines[2:]:
         if line.startswith('@@'):
             # Parse @@ -1,3 +1,3 @@ format
             match = re.search(r'@@ -\d+,?\d* \+(\d+)', line)
-            if match:
-                first_changed_line = int(match.group(1))
+            new_line = int(match.group(1)) if match else None
+        elif new_line is not None:
+            if line.startswith(('+', '-')):
+                first_changed_line = max(new_line, 1)
                 break
+            new_line += 1
     
     diff_string = '\n'.join(diff_lines)
     
