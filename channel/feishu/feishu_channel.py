@@ -1610,7 +1610,8 @@ class FeiShuChanel(ChatChannel):
                 _stream_update_text(final_text)
                 _update_full_card(streaming=False)
                 with lock:
-                    context["feishu_streamed"] = delivered_text[0] == final_text
+                    # final_response is stripped, streamed text is not: ignore whitespace.
+                    context["feishu_streamed"] = (delivered_text[0] or "").split() == final_text.split()
                 if not context["feishu_streamed"]:
                     # Retry as plain text even if the answer contains Markdown.
                     context["feishu_plain_fallback"] = True

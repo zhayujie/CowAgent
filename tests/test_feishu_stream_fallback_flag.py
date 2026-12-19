@@ -85,6 +85,7 @@ def test_detailed_card_falls_back_only_if_neither_update_delivers(text_ok, card_
     ("agent_start", "", False),
     ("message_update", "hel", False),
     ("message_update", "hello", True),
+    ("message_update", "\n\nhello\n", True),
     ("agent_end", "", True),
 ])
 def test_detailed_card_counts_only_an_already_delivered_answer(first_event, text, delivered):
