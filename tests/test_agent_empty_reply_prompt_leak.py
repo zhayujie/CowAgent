@@ -8,7 +8,7 @@ of that prompt lived on the happy path only: when the extra call raised
 ``executor.messages`` and was persisted by the caller as if the user had
 typed it — replayed on reload and extracted into memory summaries.
 
-The twin max-turns path pops its summary prompt in a ``finally``
+The max-turns path keeps its summary prompt local to the request
 (test_agent_stream_max_turns.py); this pins the same guarantee for the
 empty-reply path.
 """
