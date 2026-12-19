@@ -1312,7 +1312,11 @@ def main():
     model = args.get("model") or os.environ.get("SKILL_IMAGE_GENERATION_MODEL") or ""
     # Provider hint persisted by the Models UI; lets users pin a vendor for
     # custom model names that prefix-inference can't recognize.
-    provider_id = args.get("provider") or os.environ.get("SKILL_IMAGE_GENERATION_PROVIDER") or ""
+    saved_provider = os.environ.get("SKILL_IMAGE_GENERATION_PROVIDER") or ""
+    provider_id = args.get("provider") or saved_provider
+    if provider_id == "pixelrouter" and saved_provider != provider_id:
+        # An unrelated default model cannot identify a Pixel Router endpoint.
+        model = args.get("model") or "auto"
     quality = args.get("quality")
     size = args.get("size")
     aspect_ratio = args.get("aspect_ratio")

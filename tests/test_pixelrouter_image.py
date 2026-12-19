@@ -56,11 +56,22 @@ def mock_api(monkeypatch, responses):
 
 
 def test_render(monkeypatch, tmp_path):
+    # A per-call Pixel Router selection must not inherit a Gemini default.
+    monkeypatch.setenv("SKILL_IMAGE_GENERATION_PROVIDER", "gemini")
+    monkeypatch.setenv("SKILL_IMAGE_GENERATION_MODEL", "gemini-3-pro-image-preview")
     real_sleep = time.sleep
     calls = mock_api(monkeypatch, [QUOTE, QUOTE, dict(id=JOB, status="pending", sandbox=True), DONE])
     assert time.sleep is real_sleep
     render(tmp_path, monkeypatch)
     assert calls == ["/v1/quotes", "/v1/quotes", "/v1/generations", "/v1/generations/" + JOB, "/media/fixture.png"]
+
+
+def test_pinned_pixelrouter_model(monkeypatch, tmp_path):
+    monkeypatch.setenv("SKILL_IMAGE_GENERATION_PROVIDER", "pixelrouter")
+    monkeypatch.setenv("SKILL_IMAGE_GENERATION_MODEL", "test/image")
+    calls = mock_api(monkeypatch, [QUOTE, DONE])
+    render(tmp_path, monkeypatch)
+    assert calls == ["/v1/quotes", "/v1/generations", "/media/fixture.png"]
 
 
 def test_budget(monkeypatch):
