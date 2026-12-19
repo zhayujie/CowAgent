@@ -27,7 +27,11 @@ from common.log import logger
 from common.timezone import now_in_timezone
 
 from agent.assets import service as assets
-from agent.evolution.backup import create_backup
+from agent.evolution.backup import (
+    add_backup_changes,
+    create_backup,
+    create_backup_from_changes,
+)
 from agent.evolution.config import get_evolution_config
 from agent.evolution.prompts import (
     EVOLUTION_MARKER,
@@ -158,6 +162,24 @@ class _EvolutionWriteTransaction:
             self._before[path] = path.read_bytes() if path.is_file() else self._MISSING
         except OSError as e:
             raise PermissionError(f"cannot snapshot '{path}' before evolution write: {e}")
+
+    def undo_snapshots(self) -> dict:
+        """Map each changed path to its (before, after) bytes; ``None`` = absent."""
+        snapshots = {}
+        for path, before in self._before.items():
+            try:
+                after = path.read_bytes() if path.is_file() else self._MISSING
+            except OSError:
+                after = self._MISSING
+            if before is self._MISSING and after is self._MISSING:
+                continue
+            if before is not self._MISSING and after is not self._MISSING and before == after:
+                continue
+            snapshots[path] = (
+                None if before is self._MISSING else before,
+                None if after is self._MISSING else after,
+            )
+        return snapshots
 
     def commit(self) -> None:
         self._committed = True
@@ -575,6 +597,25 @@ def run_evolution_for_session(
             )
             return False
         result = _truncate_evolution_result(result)
+
+        # The initial backup only covers files that existed before the pass.
+        # Extend it with every file the guarded writes actually changed,
+        # including files the pass created, so undo can reverse all of them.
+        changed = transaction.undo_snapshots()
+        if changed:
+            if backup_id:
+                if not add_backup_changes(workspace_dir, backup_id, changed):
+                    logger.warning(
+                        f"[Evolution] Could not extend backup {backup_id} with changed files; rolling back"
+                    )
+                    return False
+            else:
+                backup_id = create_backup_from_changes(workspace_dir, changed)
+                if not backup_id:
+                    logger.warning(
+                        "[Evolution] Could not record changed files for undo; rolling back"
+                    )
+                    return False
 
         logger.info(f"[Evolution] ✓ session={session_id} evolved:\n{result}")
         append_session_evolution(workspace_dir, result, backup_id=backup_id, user_id=user_id)

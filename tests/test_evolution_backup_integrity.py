@@ -2,7 +2,7 @@
 
 import json
 
-from agent.evolution.backup import create_backup, restore_backup
+from agent.evolution.backup import create_backup, create_backup_from_changes, restore_backup, restore_backup_report
 
 
 def test_missing_snapshot_refuses_without_partially_restoring(tmp_path):
@@ -39,3 +39,20 @@ def test_invalid_manifest_refuses_before_valid_earlier_entries_are_applied(tmp_p
     manifest.write_text(json.dumps(entries[:1]), encoding="utf-8")
     assert restore_backup(tmp_path, backup_id) is True
     assert memory.read_text(encoding="utf-8") == "original"
+
+
+def test_created_file_is_removed_only_while_its_content_is_unchanged(tmp_path):
+    page = tmp_path / "knowledge" / "new.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("evolved", encoding="utf-8")
+    backup_id = create_backup_from_changes(tmp_path, {page: (None, b"evolved")})
+
+    assert restore_backup_report(tmp_path, backup_id) == (True, [])
+    assert not page.exists()
+
+    page.write_text("evolved", encoding="utf-8")
+    backup_id = create_backup_from_changes(tmp_path, {page: (None, b"evolved")})
+    page.write_text("user addition", encoding="utf-8")
+
+    assert restore_backup_report(tmp_path, backup_id) == (True, ["knowledge/new.md"])
+    assert page.read_text(encoding="utf-8") == "user addition"
