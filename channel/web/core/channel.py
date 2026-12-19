@@ -1372,6 +1372,31 @@ class WebChannel(ChatChannel):
         t = threading.Thread(target=_sweep, name="sse-janitor", daemon=True)
         t.start()
 
+    def _start_recycle_janitor(self):
+        """Start a background thread that purges expired recycle-bin sessions.
+
+        A binned session's countdown is in months, so checking every half hour
+        is plenty. It runs whether or not a console is open, so an expired
+        session really is removed automatically rather than only on the next
+        visit to the recycle bin page.
+        """
+        if getattr(self, "_recycle_janitor_started", False):
+            return
+        self._recycle_janitor_started = True
+        SWEEP_INTERVAL = 1800
+
+        def _sweep():
+            from channel.web.api.recycle import purge_expired_sessions
+            while True:
+                try:
+                    purge_expired_sessions()
+                except Exception as e:
+                    logger.warning(f"[WebChannel] recycle janitor error: {e}")
+                time.sleep(SWEEP_INTERVAL)
+
+        t = threading.Thread(target=_sweep, name="recycle-janitor", daemon=True)
+        t.start()
+
     def stream_response(self, request_id: str, after_seq: int = 0):
         """
         SSE generator for a given request_id.
@@ -1771,6 +1796,8 @@ class WebChannel(ChatChannel):
         self._http_server = server
         # Reclaim orphaned SSE logs so disconnected clients don't leak memory.
         self._start_sse_janitor()
+        # Drop sessions whose recycle-bin countdown has run out.
+        self._start_recycle_janitor()
         # prepare() binds the socket, serve() runs the accept loop. Splitting
         # start() into the two lets us report a bind failure with the port in
         # hand, and keeps the "console is running" banner honest: it now only

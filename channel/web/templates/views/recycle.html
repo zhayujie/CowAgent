@@ -1,0 +1,30 @@
+                <!-- ====================================================== -->
+                <!-- VIEW: Recycle Bin                                       -->
+                <!-- ====================================================== -->
+                <div id="view-recycle" class="view">
+                    <div class="flex-1 overflow-y-auto p-6">
+                        <div class="max-w-4xl mx-auto">
+                            <div class="recycle-head">
+                                <div>
+                                    <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="recycle_title">回收站</h2>
+                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="recycle_desc">移入回收站的会话不再显示在历史会话中。到期后会自动永久删除，在此之前可随时还原。</p>
+                                </div>
+                                <button id="recycle-empty-btn" type="button" onclick="recycleEmptyBin()"
+                                        class="recycle-empty-btn">
+                                    <i class="fas fa-broom text-xs"></i>
+                                    <span data-i18n="recycle_empty_btn">清空回收站</span>
+                                </button>
+                            </div>
+
+                            <div class="recycle-retention-row">
+                                <label for="recycle-retention-select" class="recycle-retention-label" data-i18n="recycle_retention_label">到期自动删除</label>
+                                <select id="recycle-retention-select" class="recycle-select"></select>
+                                <p class="recycle-retention-hint" data-i18n="recycle_retention_hint">倒计时从会话移入回收站那一刻开始；修改后对之后移入的会话生效。</p>
+                            </div>
+
+                            <div id="recycle-list" class="recycle-list">
+                                <div class="recycle-empty" data-i18n="recycle_list_empty">回收站是空的</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>

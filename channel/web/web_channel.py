@@ -82,6 +82,10 @@ from channel.web.api.sessions import (  # noqa: F401
     SessionContextUsageHandler, SessionDetailHandler, SessionSettingsHandler,
     SessionTitleHandler, SessionsHandler, UserMessagesHandler,
 )
+from channel.web.api.recycle import (  # noqa: F401
+    RecycleBinHandler, RecycleDeleteHandler, RecycleEmptyHandler,
+    RecycleRestoreHandler, SessionRecycleHandler,
+)
 from channel.web.api.skills import (  # noqa: F401
     McpServerTestHandler, McpServersHandler,
     SkillContentHandler, SkillCreateHandler, SkillFilesHandler,
@@ -235,7 +239,12 @@ URLS = (
     '/api/sessions/(.*)/context_usage', 'SessionContextUsageHandler',
     '/api/sessions/(.*)/compact_context', 'SessionCompactContextHandler',
     '/api/sessions/(.*)/settings', 'SessionSettingsHandler',
+    '/api/sessions/(.*)/recycle', 'SessionRecycleHandler',
     '/api/sessions/(.*)', 'SessionDetailHandler',
+    '/api/recycle', 'RecycleBinHandler',
+    '/api/recycle/restore', 'RecycleRestoreHandler',
+    '/api/recycle/delete', 'RecycleDeleteHandler',
+    '/api/recycle/empty', 'RecycleEmptyHandler',
     '/api/history/user_messages', 'UserMessagesHandler',
     '/api/history', 'HistoryHandler',
     '/api/messages/delete', 'MessageDeleteHandler',
@@ -254,7 +263,7 @@ URLS = (
     # can ever shadow an API route above -- which is also why the
     # settings view is /settings and not /config, a path the config
     # API already owns.
-    '/(?:agents|artifacts|settings|skills|memory|knowledge|integrations|channels|scheduler|logs)'
+    '/(?:agents|artifacts|settings|skills|memory|knowledge|integrations|channels|scheduler|logs|recycle)'
     '(?:/[a-z]+)?/?', 'ChatHandler',
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',
