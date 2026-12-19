@@ -95,7 +95,7 @@ def truncate_head(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     
     total_bytes = len(content.encode('utf-8'))
     lines = content.split('\n')
-    total_lines = len(lines)
+    total_lines = len(lines) - (1 if len(lines) > 1 and lines[-1] == "" else 0)
     
     # Check if no truncation is needed
     if total_lines <= max_lines and total_bytes <= max_bytes:
@@ -190,7 +190,7 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     
     total_bytes = len(content.encode('utf-8'))
     lines = content.split('\n')
-    total_lines = len(lines)
+    total_lines = len(lines) - (1 if len(lines) > 1 and lines[-1] == "" else 0)
     
     # Check if no truncation is needed
     if total_lines <= max_lines and total_bytes <= max_bytes:
@@ -212,6 +212,8 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     if len(lines) > 1 and lines[-1] == "" and len(lines[-2].encode('utf-8')) > max_bytes:
         lines.pop()
 
+    line_limit = max_lines + (1 if len(lines) > 1 and lines[-1] == "" else 0)
+
     # Work backwards from the end
     output_lines_arr = []
     output_bytes_count = 0
@@ -219,7 +221,7 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     last_line_partial = False
     
     for i in range(len(lines) - 1, -1, -1):
-        if len(output_lines_arr) >= max_lines:
+        if len(output_lines_arr) >= line_limit:
             break
         
         line = lines[i]
