@@ -684,6 +684,13 @@ class WecomBotChannel(ChatChannel):
 
         if wecom_msg.ctype == ContextType.FILE:
             wecom_msg.prepare()
+            # A failed download leaves content pointing at a file that does not exist.
+            if not wecom_msg.content or not os.path.exists(wecom_msg.content):
+                logger.warning(
+                    "[WecomBot] File download did not land, not caching: %s",
+                    wecom_msg.content,
+                )
+                return None
             file_cache.add(session_id, wecom_msg.content, file_type="file")
             logger.info(f"[WecomBot] File cached for session {session_id}: {wecom_msg.content}")
             return None
