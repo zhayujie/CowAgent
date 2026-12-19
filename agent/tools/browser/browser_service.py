@@ -431,9 +431,31 @@ def _process_table() -> Dict[int, tuple]:
     """Map pid -> (ppid, cmdline) for every visible process.
 
     Reads /proc directly where available, so this keeps working on minimal images
-    that ship no process utilities, and falls back to `ps` elsewhere.
+    that ship no process utilities, falls back to `ps` elsewhere, and uses the
+    CIM process list on Windows where neither exists.
     """
     table: Dict[int, tuple] = {}
+    if sys.platform == "win32":
+        try:
+            import subprocess
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "Get-CimInstance Win32_Process | "
+                 "Select-Object ProcessId,ParentProcessId,CommandLine | "
+                 "ConvertTo-Json -Compress"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout
+            rows = json.loads(out) if out.strip() else []
+            if isinstance(rows, dict):
+                rows = [rows]
+            for row in rows:
+                try:
+                    table[int(row["ProcessId"])] = (int(row["ParentProcessId"]), row.get("CommandLine") or "")
+                except (KeyError, TypeError, ValueError):
+                    continue
+        except Exception as e:
+            logger.debug(f"[Browser] process listing unavailable: {e}")
+        return table
     if os.path.isdir("/proc"):
         for entry in os.listdir("/proc"):
             if not entry.isdigit():
