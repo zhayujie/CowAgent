@@ -68,3 +68,25 @@ def test_group_active_push_reports_rejection_too():
     with pytest.raises(Exception):
         channel.send(Reply(ReplyType.TEXT, "group digest"),
                      _scheduled_context(receiver="g-openid-1", is_group=True))
+
+
+@pytest.mark.parametrize("receiver", ["", None])
+def test_active_text_send_with_empty_receiver_raises(receiver):
+    channel, calls = _channel(post_result=True)
+
+    with pytest.raises(RuntimeError, match="No receiver"):
+        channel.send(Reply(ReplyType.TEXT, "scheduled report"),
+                     _scheduled_context(receiver=receiver))
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("receiver", ["", None])
+def test_active_media_send_with_empty_receiver_raises(receiver):
+    channel, calls = _channel(post_result=True)
+
+    with pytest.raises(RuntimeError, match="No receiver"):
+        channel.send(Reply(ReplyType.IMAGE_URL, "https://example.com/report.png"),
+                     _scheduled_context(receiver=receiver))
+
+    assert calls == []
