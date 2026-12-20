@@ -309,3 +309,34 @@ def test_previous_turn_is_kept_as_text_when_only_the_current_fits():
     }
     assert block_types == {"text"}
     assert _user_texts(memory_manager.flush_calls[0]["messages"]) == ["q0"]
+
+
+def test_trim_keeps_steering_text_beside_tool_results():
+    """A follow-up must still see corrections made during the previous turn."""
+    messages = [{"role": "user", "content": "Prepare a release."}]
+    updates = ["Draft only.", "Use staging."]
+    for i, update in enumerate(updates):
+        messages.extend([
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": str(i), "name": "read", "input": {}},
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": str(i),
+                 "content": [{"type": "text", "text": "tool output"}]},
+                {"type": "text", "text": update},
+            ]},
+        ])
+    messages.extend([
+        {"role": "assistant", "content": [{"type": "text", "text": "Understood."}]},
+        {"role": "user", "content": [{"type": "text", "text": "Continue."}]},
+    ])
+    executor, _ = _make_executor(
+        turn_count=2, max_context_turns=30, tokens_per_message=100,
+        max_tokens=400, messages=messages,
+    )
+
+    executor._trim_messages()
+
+    assert _user_texts(executor.messages) == ["Prepare a release.\nDraft only.\nUse staging.", "Continue."]
+    assert executor.messages[1]["content"][0]["text"] == "Understood."
+    assert all(block["type"] == "text" for msg in executor.messages for block in msg["content"])

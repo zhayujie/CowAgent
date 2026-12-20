@@ -296,7 +296,7 @@ def _extract_text_from_content(content) -> str:
 def compress_turn_to_text_only(turn: Dict) -> Dict:
     """
     Compress a full turn (with tool_use/tool_result chains) into a lightweight
-    text-only turn that keeps only the first user text and the last assistant text.
+    text-only turn that keeps the user query, steering updates and the last assistant text.
 
     This preserves the conversational context (what the user asked and what the
     agent concluded) while stripping out the bulky intermediate tool interactions.
@@ -307,7 +307,7 @@ def compress_turn_to_text_only(turn: Dict) -> Dict:
 
     Returns a new turn dict with a ``messages`` list; the original is not mutated.
     """
-    user_text = ""
+    user_texts: List[str] = []
     last_assistant_text = ""
     called_tools: List[str] = []
 
@@ -316,10 +316,11 @@ def compress_turn_to_text_only(turn: Dict) -> Dict:
         content = msg.get("content", [])
 
         if role == "user":
-            if isinstance(content, list) and _has_block_type(content, "tool_result"):
-                continue
-            if not user_text:
-                user_text = _extract_text_from_content(content)
+            # Steering can share a message with tool results. Extract only
+            # top-level text blocks so tool output never becomes user input.
+            text = _extract_text_from_content(content)
+            if text:
+                user_texts.append(text)
 
         elif role == "assistant":
             text = _extract_text_from_content(content)
@@ -335,10 +336,10 @@ def compress_turn_to_text_only(turn: Dict) -> Dict:
                             called_tools.append(name)
 
     compressed_messages = []
-    if user_text:
+    if user_texts:
         compressed_messages.append({
             "role": "user",
-            "content": [{"type": "text", "text": user_text}]
+            "content": [{"type": "text", "text": "\n".join(user_texts)}]
         })
     if last_assistant_text:
         assistant_content = [{"type": "text", "text": last_assistant_text}]
