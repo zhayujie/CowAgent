@@ -11,7 +11,7 @@ import json
 import re
 import sqlite3
 import threading
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -759,21 +759,35 @@ class MemoryStorage:
             chunk.hash,
             json.dumps(chunk.metadata) if chunk.metadata else None,
         )
+        with self._vector_transaction():
+            self.conn.execute(_SQL, params)
+            self.vector_backend.upsert([self._to_vector_record(chunk)])
+
+    @contextmanager
+    def _vector_transaction(self):
         with self._lock:
             try:
-                self.conn.execute(_SQL, params)
-                self.vector_backend.upsert([self._to_vector_record(chunk)])
-                self.conn.commit()
+                with self.conn:
+                    yield
             except Exception:
-                self.conn.rollback()
+                self._fallback_on_uncertain_index()
                 raise
+
+    def _fallback_on_uncertain_index(self):
+        # An external write may have succeeded even when its reply was lost.
+        # Only use a fallback supplied by the backend, never guess for custom stores.
+        fallback = getattr(self.vector_backend, "rollback_backend", None)
+        if isinstance(fallback, SQLiteVectorBackend):
+            from common.log import logger
+            self.vector_backend = fallback
+            logger.warning("[MemoryStorage] Vector index may be stale; using SQLite until reattached")
 
     def save_chunks_batch(self, chunks: List[MemoryChunk]):
         """Save multiple chunks in a batch (insert or update by id).
 
         See save_chunk for why UPSERT is used instead of INSERT OR REPLACE.
         """
-        with self._lock, self.conn:
+        with self._vector_transaction():
             self._upsert_chunks(self.conn, self.vector_backend, chunks)
 
     @classmethod
@@ -845,6 +859,8 @@ class MemoryStorage:
         except Exception:
             from common.log import logger
             logger.warning("[MemoryStorage] Vector backend reconcile failed", exc_info=True)
+            with self._lock:
+                self._fallback_on_uncertain_index()
 
     def _replace_rows(self, writer, builtin, chunks, files, chunker_version) -> int:
         with self._lock, writer as conn, conn:
@@ -1196,15 +1212,10 @@ class MemoryStorage:
 
     def delete_by_path(self, path: str):
         """Delete all chunks and file metadata for a path."""
-        with self._lock:
-            try:
-                self.vector_backend.delete(metadata_filter={"path": path})
-                self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
-                self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
-                self.conn.commit()
-            except Exception:
-                self.conn.rollback()
-                raise
+        with self._vector_transaction():
+            self.vector_backend.delete(metadata_filter={"path": path})
+            self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
+            self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
 
     # --- _meta: internal key-value flags (e.g. chunker_version) -----------
     def get_meta(self, key: str) -> Optional[str]:

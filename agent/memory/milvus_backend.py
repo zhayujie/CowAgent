@@ -23,7 +23,7 @@ import os
 import sqlite3
 import threading
 from collections import Counter
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from agent.memory.vector_backend import (
     SQLiteVectorBackend,
@@ -84,8 +84,10 @@ class MilvusVectorBackend(VectorBackend):
     def __init__(self, connection: sqlite3.Connection, client: Any, collection: str):
         self.connection = connection
         self.sqlite = SQLiteVectorBackend(connection)
+        self.rollback_backend = self.sqlite
         self.client = client
         self.collection = collection
+        self._has_revision = False
         self._dim = self._collection_dim()
 
     # -- collection ---------------------------------------------------------
@@ -93,7 +95,9 @@ class MilvusVectorBackend(VectorBackend):
     def _collection_dim(self) -> Optional[int]:
         if not self.client.has_collection(self.collection):
             return None
-        for field in self.client.describe_collection(self.collection).get("fields", []):
+        fields = self.client.describe_collection(self.collection).get("fields", [])
+        self._has_revision = any(field.get("name") == "revision" for field in fields)
+        for field in fields:
             if field.get("name") == "embedding":
                 return int(field.get("params", {}).get("dim"))
         return None
@@ -105,6 +109,7 @@ class MilvusVectorBackend(VectorBackend):
             self.client.drop_collection(self.collection)
         schema = MilvusClient.create_schema(auto_id=False, enable_dynamic_field=False)
         schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=_ID_MAX)
+        schema.add_field("revision", DataType.VARCHAR, max_length=32)
         schema.add_field("embedding", DataType.FLOAT_VECTOR, dim=dim)
         schema.add_field("scope", DataType.VARCHAR, max_length=_SCOPE_MAX)
         schema.add_field("user_id", DataType.VARCHAR, max_length=_USER_MAX)
@@ -114,6 +119,7 @@ class MilvusVectorBackend(VectorBackend):
         index.add_index(field_name="embedding", index_type="AUTOINDEX", metric_type="COSINE")
         self.client.create_collection(self.collection, schema=schema, index_params=index)
         self._dim = dim
+        self._has_revision = True
 
     # -- VectorBackend --------------------------------------------------------
 
@@ -196,81 +202,98 @@ class MilvusVectorBackend(VectorBackend):
         """Make Milvus hold exactly the SQLite embeddings of the index dimension.
 
         The dimension is the one most stored embeddings have, so a rebuild with
-        a new embedding model moves the collection to the new dimension. Ids in
+        a new embedding model moves the collection to the new dimension. A changed
+        vector or filter field is rewritten even if its id is unchanged. Ids in
         ``refresh`` are rewritten from SQLite even when Milvus has them: their
         vectors may be newer than a transaction SQLite rolled back.
-        Returns ``(added, removed)``.
+        Returns ``(upserted, removed)``.
         """
         refresh = set(refresh)
-        dims = self._sqlite_dims()
-        if not dims:
-            removed = len(self._milvus_ids()) if self._dim is not None else 0
+        versions = self._sqlite_versions()
+        if not versions:
+            removed = len(self._milvus_revisions()) if self._dim is not None else 0
             if self._dim is not None:
                 self.client.drop_collection(self.collection)
                 self._dim = None
             return 0, removed
-        target = Counter(dims.values()).most_common(1)[0][0]
+        target = Counter(dim for dim, _ in versions.values()).most_common(1)[0][0]
         removed = 0
         if self._dim != target:
             if self._dim is not None:
-                removed = len(self._milvus_ids())
+                removed = len(self._milvus_revisions())
             self._create(target)
-        want = {chunk_id for chunk_id, dim in dims.items() if dim == target}
-        present = self._milvus_ids()
-        extra = sorted(present - want)
-        have = present - refresh
+        want = {key: rev for key, (dim, rev) in versions.items() if dim == target}
+        present = self._milvus_revisions()
+        extra = sorted(present.keys() - want.keys())
         for start in range(0, len(extra), _BATCH):
             batch = extra[start:start + _BATCH]
             self.client.delete(self.collection, ids=batch)
-        missing = sorted(want - have)
-        for start in range(0, len(missing), _BATCH):
-            batch = missing[start:start + _BATCH]
+        changed = sorted(key for key, rev in want.items() if key in refresh or present.get(key) != rev)
+        for start in range(0, len(changed), _BATCH):
+            batch = changed[start:start + _BATCH]
             entities = [self._entity(row["id"], self._vector(row["embedding"]), row)
                         for row in self._rows(batch).values()]
             if entities:
                 self.client.upsert(self.collection, entities)
-        if missing:
+        if changed:
             # Seal the bulk load so it is searched through the index, not as a
             # growing segment that Milvus scans row by row.
             self.client.flush(self.collection)
-        if missing or extra:
+        if changed or extra:
             logger.info(
-                "[MilvusVectorBackend] Reconciled %s: %d added, %d removed",
-                self.collection, len(missing), removed + len(extra),
+                "[MilvusVectorBackend] Reconciled %s: %d upserted, %d removed",
+                self.collection, len(changed), removed + len(extra),
             )
-        return len(missing), removed + len(extra)
+        return len(changed), removed + len(extra)
 
-    def _sqlite_dims(self) -> Dict[str, int]:
-        dims = {}
+    @staticmethod
+    def _revision(raw: bytes, metadata) -> str:
+        # A chunk keeps its id when an edit preserves path and line numbers.
+        # Compare float32 bytes and the fields used by Milvus filters. Text is
+        # read directly from SQLite and never needs to be copied to Milvus.
+        fields = [metadata[key] or "" for key in ("scope", "user_id", "source", "path")]
+        digest = hashlib.blake2b(raw, digest_size=16)
+        digest.update(json.dumps(fields, ensure_ascii=False).encode("utf-8"))
+        return digest.hexdigest()
+
+    def _sqlite_versions(self) -> Dict[str, Tuple[int, str]]:
+        versions = {}
         for row in self.connection.execute(
-            "SELECT id, typeof(embedding) AS kind, length(embedding) AS size FROM chunks "
+            "SELECT id, embedding, scope, user_id, source, path FROM chunks "
             "WHERE embedding IS NOT NULL"
         ):
-            if row["kind"] == "blob":
-                dims[row["id"]] = row["size"] // 4
-            else:  # legacy JSON text
-                vector = self._vector(self.connection.execute(
-                    "SELECT embedding FROM chunks WHERE id = ?", (row["id"],)).fetchone()[0])
-                if vector:
-                    dims[row["id"]] = len(vector)
-        return {chunk_id: dim for chunk_id, dim in dims.items() if dim > 0}
+            raw = row["embedding"]
+            if not isinstance(raw, bytes):  # legacy JSON text
+                raw = self.sqlite._encode_embedding(self._vector(raw))
+            if raw:
+                versions[row["id"]] = (len(raw) // 4, self._revision(raw, row))
+        return versions
 
-    def _milvus_ids(self) -> Set[str]:
+    def _milvus_revisions(self) -> Dict[str, str]:
         if self._dim is None:
-            return set()
-        ids: Set[str] = set()
+            return {}
+        revisions = {}
+        # Older preview collections lack the scalar revision. Compare their
+        # vectors in batches instead of discarding the collection on upgrade.
+        fields = ["id", "revision"] if self._has_revision else [
+            "id", "embedding", "scope", "user_id", "source", "path"
+        ]
         iterator = self.client.query_iterator(
-            self.collection, batch_size=1000, filter='id != ""', output_fields=["id"]
+            self.collection, batch_size=1000, filter='id != ""', output_fields=fields
         )
         try:
             while True:
                 batch = iterator.next()
                 if not batch:
                     break
-                ids.update(str(item["id"]) for item in batch)
+                for item in batch:
+                    revisions[str(item["id"])] = (
+                        item["revision"] if self._has_revision
+                        else self._revision(self.sqlite._encode_embedding(item["embedding"]), item)
+                    )
         finally:
             iterator.close()
-        return ids
+        return revisions
 
     # -- helpers --------------------------------------------------------------
 
@@ -289,8 +312,7 @@ class MilvusVectorBackend(VectorBackend):
         decoded = SQLiteVectorBackend._decode_embedding(raw)
         return [float(v) for v in decoded] if decoded else None
 
-    @staticmethod
-    def _entity(chunk_id: str, embedding: Sequence[float], metadata) -> Dict[str, Any]:
+    def _entity(self, chunk_id: str, embedding: Sequence[float], metadata) -> Dict[str, Any]:
         def get(key):
             try:
                 value = metadata[key]
@@ -298,7 +320,7 @@ class MilvusVectorBackend(VectorBackend):
                 return None
             return value
 
-        return {
+        entity = {
             "id": chunk_id,
             "embedding": [float(v) for v in embedding],
             "scope": get("scope") or "",
@@ -306,6 +328,9 @@ class MilvusVectorBackend(VectorBackend):
             "source": get("source") or "",
             "path": get("path") or "",
         }
+        if self._has_revision:
+            entity["revision"] = self._revision(self.sqlite._encode_embedding(embedding), entity)
+        return entity
 
     @staticmethod
     def _filter(metadata_filter, shared_visible_to_user: bool) -> Optional[List[str]]:
@@ -353,7 +378,7 @@ def attach_configured_backend(storage, db_path) -> Optional[VectorBackend]:
     try:
         backend = MilvusVectorBackend(storage.conn, _client(uri, token), collection_name(db_path))
         with storage._lock:
-            added, removed = backend.reconcile()
+            upserted, removed = backend.reconcile()
     except ImportError:
         logger.error(
             f'[Memory] {BACKEND_KEY} is "milvus" but pymilvus is not installed '
@@ -367,5 +392,5 @@ def attach_configured_backend(storage, db_path) -> Optional[VectorBackend]:
         logger.error(f"[Memory] Milvus at {uri} is not usable ({e}); using SQLite.{hint}")
         return None
     storage.vector_backend = backend
-    logger.info(f"[Memory] Vector search uses Milvus at {uri} ({added} added, {removed} removed on start)")
+    logger.info(f"[Memory] Vector search uses Milvus at {uri} ({upserted} upserted, {removed} removed on start)")
     return backend

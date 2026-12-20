@@ -169,7 +169,7 @@ def test_existing_embeddings_are_loaded_without_reembedding(milvus_storage):
     storage.save_chunks_batch(_random_chunks(50))
     backend = attach()
     assert backend.reconcile() == (0, 0), "attaching already loaded every stored vector"
-    assert len(backend._milvus_ids()) == 50
+    assert len(backend._milvus_revisions()) == 50
 
 
 @milvus
@@ -178,11 +178,11 @@ def test_writes_go_to_both_stores(milvus_storage):
     backend = attach()
     storage.save_chunk(_chunk("solo", [0.0, 1.0], path='memory/shared/q"uote 中文.md'))
     assert storage.get_chunk("solo").embedding == [0.0, 1.0], "SQLite keeps the embedding"
-    assert backend._milvus_ids() == {"solo"}
+    assert set(backend._milvus_revisions()) == {"solo"}
     assert [r.chunk_id for r in storage.search_vector([0.0, 1.0])] == ["solo"]
 
     storage.delete_by_path('memory/shared/q"uote 中文.md')
-    assert backend._milvus_ids() == set()
+    assert set(backend._milvus_revisions()) == set()
     assert storage.search_vector([0.0, 1.0]) == []
 
 
@@ -204,7 +204,7 @@ def test_rebuild_with_a_new_embedding_dimension(milvus_storage):
     backend = attach()
     storage.replace_index(_random_chunks(20, dim=4, seed=3), [], chunker_version=1)
     assert backend._dim == 4
-    assert len(backend._milvus_ids()) == 20
+    assert len(backend._milvus_revisions()) == 20
     assert storage.search_vector([0.5, 0.5, 0.5, 0.5], user_id="u1")
     assert storage.search_vector([0.5] * 8) == [], "an old-dimension query finds nothing"
 
@@ -221,7 +221,71 @@ def test_failed_rebuild_leaves_both_stores_as_they_were(milvus_storage):
     replacement = _random_chunks(15, seed=9)[:5] + _random_chunks(15, seed=9)[10:]
     with pytest.raises(Exception):
         storage.replace_index(replacement, [("not", "enough", "columns")], chunker_version=1)
-    assert backend._milvus_ids() == {f"c{i}" for i in range(10)}
+    assert set(backend._milvus_revisions()) == {f"c{i}" for i in range(10)}
     assert _ids(storage, query, user_id="u1") == before
     storage.vector_backend = backend.sqlite
     assert _ids(storage, query, user_id="u1") == before
+
+
+@milvus
+def test_reattach_repairs_same_id_after_sqlite_only_writes(milvus_storage):
+    storage, attach = milvus_storage
+    storage.save_chunks_batch([_chunk("edit", [1.0, 0.0]), _chunk("keep", [1.0, 0.0])])
+    backend = attach()
+    # An edit in the same lines keeps its chunk id. Simulate a run with Milvus offline.
+    storage.vector_backend = backend.sqlite
+    storage.save_chunk(_chunk("edit", [0.0, 1.0]))
+    expected = _ids(storage, [0.0, 1.0])
+    assert expected == [("edit", 1.0)]
+    backend = attach()
+    assert _ids(storage, [0.0, 1.0]) == expected
+    assert _ids(storage, [1.0, 0.0]) == [("keep", 1.0)]
+    assert backend.reconcile() == (0, 0)
+
+
+@milvus
+@pytest.mark.parametrize("operation", ["save_chunk", "save_chunks_batch", "delete_by_path"])
+def test_uncertain_write_uses_sqlite_until_reattachment(milvus_storage, operation):
+    storage, attach = milvus_storage
+    chunk = _chunk("edit", [1.0, 0.0])
+    storage.save_chunk(chunk)
+    backend = attach()
+    method = "delete" if operation == "delete_by_path" else "upsert"
+    write = getattr(backend.client, method)
+
+    def lose_reply(*args, **kwargs):
+        write(*args, **kwargs)
+        raise TimeoutError("lost reply")
+
+    updated = _chunk("edit", [0.0, 1.0])
+    args = {"save_chunk": updated, "save_chunks_batch": [updated], "delete_by_path": chunk.path}
+    with patch.object(backend.client, method, side_effect=lose_reply), pytest.raises(TimeoutError):
+        getattr(storage, operation)(args[operation])
+    assert storage.vector_backend is backend.sqlite
+    assert _ids(storage, [1.0, 0.0]) == [("edit", 1.0)]
+    assert _ids(storage, [0.0, 1.0]) == []
+    attach()
+    assert _ids(storage, [1.0, 0.0]) == [("edit", 1.0)]
+    assert _ids(storage, [0.0, 1.0]) == []
+
+
+def test_revision_tracks_vector_and_filter_changes_without_milvus(tmp_path):
+    storage = MemoryStorage(tmp_path / "index.db")
+    try:
+        chunk = _chunk("a", [0.1, 0.2])
+        storage.save_chunk(chunk)
+        with patch.object(MilvusVectorBackend, "_collection_dim", return_value=None):
+            backend = MilvusVectorBackend(storage.conn, None, "test")
+        original = backend._sqlite_versions()
+        chunk.text = "only the SQLite text changed"
+        storage.save_chunk(chunk)
+        assert backend._sqlite_versions() == original
+        chunk.path = "memory/shared/elsewhere.md"
+        storage.save_chunk(chunk)
+        assert backend._sqlite_versions() != original
+        chunk.path = "memory/shared/a.md"
+        chunk.embedding = [0.2, 0.1]
+        storage.save_chunk(chunk)
+        assert backend._sqlite_versions() != original
+    finally:
+        storage.close()
