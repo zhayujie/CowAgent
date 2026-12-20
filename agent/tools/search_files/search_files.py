@@ -12,7 +12,7 @@ concerns content search.
 
 Backend strategy (4-tier, first available wins):
     1. ripgrep (rg)               - fastest; respects .gitignore natively
-    2. grep -E                    - POSIX systems always have it
+    2. grep -P, else grep -E      - POSIX systems always have it
     3. PowerShell Select-String   - Windows without rg/grep (.NET regex)
     4. pure Python (os.walk + re) - last-resort fallback, always works
 
@@ -210,6 +210,20 @@ def _pruned_dirs(root: str, max_depth: int = 2) -> List[str]:
 
     scan(start, 1)
     return sorted(found)
+
+
+# A backslash inside a bracket expression, e.g. [\w.] or [^\]].
+_BRACKET_ESCAPE_RE = re.compile(r"\[[^\]]*\\")
+
+
+@lru_cache(maxsize=None)
+def _grep_supports_pcre() -> bool:
+    """Whether the installed grep has -P: GNU grep does, BSD and macOS do not."""
+    try:
+        proc = subprocess.run(["grep", "-P", "x"], input=b"x\n", capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
 
 
 class SearchFiles(BaseTool):
@@ -548,10 +562,16 @@ class SearchFiles(BaseTool):
         # return no matches. Reuse the path-aware fallback for these filters.
         if "/" in opts.file_glob:
             return self._backend_python(opts)
-        # -H forces filename even for a single-file target; -r recurses; -E = ERE
-        # (aligns alternation/quantifier syntax with rg). -n is added only in
-        # content mode — mixing it with -c/-l corrupts their output.
-        cmd = ["grep", "--null", "-rH", "-E"]
+        # GNU grep -E reads \d as a plain "d" and (?:...), [\w.] or \t just as
+        # literally, so such patterns found nothing, or the wrong lines, without
+        # an error. -P reads them like the other backends. Greps without it (BSD,
+        # macOS) know \d and \t but still take [\w.] literally.
+        pcre = _grep_supports_pcre()
+        if not pcre and _BRACKET_ESCAPE_RE.search(opts.pattern):
+            return self._backend_python(opts)
+        # -H forces filename even for a single-file target; -r recurses. -n is
+        # added only in content mode — mixing it with -c/-l corrupts their output.
+        cmd = ["grep", "--null", "-rH", "-P" if pcre else "-E"]
         if not opts.no_ignore:
             for d in _SKIP_DIR_NAMES:
                 cmd.append(f"--exclude-dir={d}")
