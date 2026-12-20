@@ -101,6 +101,23 @@ Docker 部署时，官方 `docker-compose.yml` 已经把宿主机 `./cow` 挂载
 - 密钥在 `mcp.json` 中是明文存储，注意不要提交到版本库
 - 配置了 `Authorization` 即视为静态认证，不会触发下方的 OAuth 流程，即使密钥是错的
 
+### 公开 Streamable HTTP（免鉴权）
+
+对于无需 API Key 或 OAuth 的公开只读 Streamable HTTP 服务，只需指定 `type` 和 `url`，无需填写 `headers` 或 `scope`：
+
+```json
+{
+  "mcpServers": {
+    "healthvietnam": {
+      "type": "streamable-http",
+      "url": "https://healthvietnam.com/mcp"
+    }
+  }
+}
+```
+
+- `healthvietnam` 提供只读医学与营养参考检索及临床计算工具（[源码与 SKILL.md 技能](https://github.com/healthvietnam/healthvietnam.com)）；仅作教育参考（非医疗诊断），请勿发送个人身份或隐私健康信息。
+
 ## 让 Agent 帮你配置
 
 CowAgent 自带 `read` / `write` / `edit` 工具，**直接把要装的 MCP 配置发给 Agent，让它写到配置文件中：

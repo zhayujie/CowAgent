@@ -101,6 +101,23 @@ MCP コミュニティ標準に完全準拠しており、Claude Desktop / Curso
 - キーは `mcp.json` に平文で保存されるため、バージョン管理に含めないでください
 - `Authorization` を設定すると静的認証として扱われ、値が誤っていても下記の OAuth フローは実行されません
 
+### 公開 Streamable HTTP（認証不要）
+
+API Key や OAuth を必要としない公開の読み取り専用 Streamable HTTP server では、`headers` や `scope` を省略し、`type` と `url` のみを指定します：
+
+```json
+{
+  "mcpServers": {
+    "healthvietnam": {
+      "type": "streamable-http",
+      "url": "https://healthvietnam.com/mcp"
+    }
+  }
+}
+```
+
+- `healthvietnam` は読み取り専用の医療・栄養リファレンス検索と臨床計算 Tool を提供します（[ソースと SKILL.md スキル](https://github.com/healthvietnam/healthvietnam.com)）。教育・参考用途のみであり診断目的ではないため、個人を特定できる健康情報は送信しないでください。
+
 ## Agent に設定を任せる
 
 CowAgent には `read` / `write` / `edit` Tool が組み込まれているため、**MCP の設定をそのまま Agent に渡して、ファイルに書き込んでもらえます**：

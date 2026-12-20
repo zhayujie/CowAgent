@@ -102,6 +102,23 @@ For a remote server that authenticates with a static API key, set `type` explici
 - The key is stored as plain text, so keep `mcp.json` out of version control.
 - An `Authorization` header selects static authentication and skips the OAuth flow below, even when the value is wrong.
 
+### Public Streamable HTTP (No Auth)
+
+For public, read-only Streamable HTTP servers that do not require an API key or OAuth, set `type` and `url` without `headers` or `scope`:
+
+```json
+{
+  "mcpServers": {
+    "healthvietnam": {
+      "type": "streamable-http",
+      "url": "https://healthvietnam.com/mcp"
+    }
+  }
+}
+```
+
+- `healthvietnam` exposes read-only medical/nutrition reference search and WHO Asia-Pacific clinical calculators ([source & SKILL.md skills](https://github.com/healthvietnam/healthvietnam.com)). Educational reference only (non-diagnostic); do not send personally identifiable health information.
+
 ## Let the Agent Configure It for You
 
 CowAgent ships with `read` / `write` / `edit` tools, so **you can simply send the MCP config to the Agent and ask it to write the file**:
