@@ -379,6 +379,44 @@ def test_each_firing_runs_in_a_session_of_its_own(store):
     assert len(set(sessions)) == 2
 
 
+def test_schedule_edit_after_handoff_only_retargets_the_next_run(store, tmp_path):
+    from agent.memory.conversation_store import ConversationStore
+    from agent.task import runner
+    from agent.tools.scheduler import integration
+    from agent.tools.scheduler.task_store import TaskStore
+
+    schedules = TaskStore(str(tmp_path / "schedules.json"))
+    history = ConversationStore(tmp_path / "history.db", "a1")
+    first = dict(_SCHEDULE["action"], instance_id="bot", notify_session_id="chat-1")
+    second = dict(first, receiver="u2", notify_session_id="chat-2")
+    schedules.add_task(dict(_SCHEDULE, action=first))
+
+    with patch.object(runner, "wake_runner"), \
+            patch.object(integration, "get_task_store", return_value=schedules), \
+            patch.object(integration, "_resolve_delivery_channel") as resolve, \
+            patch("agent.memory.get_conversation_store", return_value=history), \
+            patch.object(runner, "_get_bridge") as bridge:
+        for index, action in enumerate((first, second)):
+            assert runner.handoff_scheduled_task(schedules.get_task("job1"), "a1")
+            task, = store.claim_next(1, scheduled=True)
+            if index == 0:
+                schedules.update_task("job1", {"action": second})
+            result = f"report {index}"
+            finished = store.complete_round(task["id"], result)
+            runner._deliver_scheduled(finished, result)
+
+            sent = resolve.return_value.send.call_args.args[1]
+            assert sent["receiver"] == action["receiver"]
+            assert sent["session_id"] == action["notify_session_id"]
+            remembered = bridge.return_value.remember_scheduled_output.call_args
+            run, = [row for row in history.list_runs(task_id="job1")
+                    if row["extras"]["background_task_id"] == task["id"]]
+            assert (run["session_id"], remembered.args[0]) == (sent["session_id"], sent["session_id"])
+            assert run["extras"]["instance_id"] == "bot"
+            assert remembered.args[1] == result
+            assert remembered.kwargs["run_id"] == run["run_id"]
+
+
 def test_scheduled_board_prompt_explains_the_silence_marker():
     from agent.task.runner import _build_prompt
     from common.const import SILENT_REPLY_MARKER
