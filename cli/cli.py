@@ -32,9 +32,9 @@ Commands:
   codex    Manage Codex subscription sign-in.
   skill    Manage CowAgent skills.
   knowledge  Manage knowledge base.
-  transcribe  Export a local recording as text or subtitles.
   backup   Back up config and agent workspace.
   restore  Restore a CowAgent backup.
+  transcribe  Export a local recording as text or subtitles.
   install-browser  Install browser tool (Playwright + Chromium).
 
 Tip: Memory index management lives in chat — send /memory status or
@@ -88,9 +88,9 @@ main.add_command(login)
 main.add_command(codex)
 main.add_command(context)
 main.add_command(knowledge)
-main.add_command(transcribe)
 main.add_command(backup_command)
 main.add_command(restore_command)
+main.add_command(transcribe)
 main.add_command(install_browser)
 
 
