@@ -760,21 +760,35 @@ class MemoryStorage:
             chunk.hash,
             json.dumps(chunk.metadata) if chunk.metadata else None,
         )
+        with self._vector_transaction():
+            self.conn.execute(_SQL, params)
+            self.vector_backend.upsert([self._to_vector_record(chunk)])
+
+    @contextmanager
+    def _vector_transaction(self):
         with self._lock:
             try:
-                self.conn.execute(_SQL, params)
-                self.vector_backend.upsert([self._to_vector_record(chunk)])
-                self.conn.commit()
+                with self.conn:
+                    yield
             except Exception:
-                self.conn.rollback()
+                self._fallback_on_uncertain_index()
                 raise
+
+    def _fallback_on_uncertain_index(self):
+        # An external write may have succeeded even when its reply was lost.
+        # Only use a fallback supplied by the backend, never guess for custom stores.
+        fallback = getattr(self.vector_backend, "rollback_backend", None)
+        if isinstance(fallback, SQLiteVectorBackend):
+            from common.log import logger
+            self.vector_backend = fallback
+            logger.warning("[MemoryStorage] Vector index may be stale; using SQLite until reattached")
 
     def save_chunks_batch(self, chunks: List[MemoryChunk]):
         """Save multiple chunks in a batch (insert or update by id).
 
         See save_chunk for why UPSERT is used instead of INSERT OR REPLACE.
         """
-        with self._lock, self.conn:
+        with self._vector_transaction():
             self._upsert_chunks(self.conn, self.vector_backend, chunks)
 
     @classmethod
@@ -824,6 +838,32 @@ class MemoryStorage:
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
         writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
+        try:
+            removed = self._replace_rows(writer, builtin, chunks, files, chunker_version)
+        except Exception:
+            # The transaction rolled back, but an external backend may already
+            # hold the new vectors: rewrite those ids from the restored rows.
+            self._reconcile_vectors(refresh=[chunk.id for chunk in chunks])
+            raise
+        # An external backend is not part of the transaction: bring it in line
+        # with the rows that were just published.
+        self._reconcile_vectors()
+        return removed
+
+    def _reconcile_vectors(self, refresh=()):
+        reconcile = getattr(self.vector_backend, "reconcile", None)
+        if not callable(reconcile):
+            return
+        try:
+            with self._lock:
+                reconcile(refresh=refresh) if refresh else reconcile()
+        except Exception:
+            from common.log import logger
+            logger.warning("[MemoryStorage] Vector backend reconcile failed", exc_info=True)
+            with self._lock:
+                self._fallback_on_uncertain_index()
+
+    def _replace_rows(self, writer, builtin, chunks, files, chunker_version) -> int:
         with self._lock, writer as conn, conn:
             backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
             conn.execute("BEGIN IMMEDIATE")
@@ -1201,15 +1241,10 @@ class MemoryStorage:
 
     def delete_by_path(self, path: str):
         """Delete all chunks and file metadata for a path."""
-        with self._lock:
-            try:
-                self.vector_backend.delete(metadata_filter={"path": path})
-                self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
-                self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
-                self.conn.commit()
-            except Exception:
-                self.conn.rollback()
-                raise
+        with self._vector_transaction():
+            self.vector_backend.delete(metadata_filter={"path": path})
+            self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
+            self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
 
     def defer_embeddings(self, scope, retry_at, vectors):
         """Stage only an interrupted sync, outside the searchable index."""
