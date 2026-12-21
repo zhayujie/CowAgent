@@ -98,7 +98,10 @@ class MemoryManager:
     
     Provides long-term memory for agents with vector and keyword search
     """
-    
+
+    # Keep sync inline until a manager explicitly opts into a provider scope.
+    _index_scope: Optional[str] = None
+
     def __init__(
         self,
         config: Optional[MemoryConfig] = None,
@@ -139,7 +142,6 @@ class MemoryManager:
         self._scheduler = IndexScheduler.for_database(db_path)
         self._closed = False
         self._retry_at = None
-        self._index_scope = None
         if isinstance(embedding_provider, OpenAIEmbeddingProvider) and embedding_provider.index_interval:
             self._index_scope = self._embedding_scope()
         if self.embedding_provider is None:
