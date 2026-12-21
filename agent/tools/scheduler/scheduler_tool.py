@@ -769,12 +769,12 @@ class SchedulerTool(BaseTool):
             msg = context.get("msg")
             if msg:
                 if context.get("isgroup"):
-                    return msg.other_user_nickname or "群聊"
+                    return msg.other_user_nickname or i18n.t("群聊", "Group chat")
                 else:
-                    return msg.from_user_nickname or "用户"
+                    return msg.from_user_nickname or i18n.t("用户", "User")
         except Exception:
             pass
-        return "未知"
+        return i18n.t("未知", "Unknown")
 
     def _resolve_owner_agent_id(self, context: Context, target: Optional[dict]) -> str:
         """Which Agent the new task runs as.
