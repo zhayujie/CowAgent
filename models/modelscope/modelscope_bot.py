@@ -239,9 +239,10 @@ class ModelScopeBot(Bot):
                     try:
                         json_data = json.loads(data_str)
 
-                        if "usage" in json_data:
-                            total_tokens = json_data["usage"].get("total_tokens", 0)
-                            completion_tokens = json_data["usage"].get("completion_tokens", 0)
+                        usage = json_data.get("usage")
+                        if isinstance(usage, dict):
+                            total_tokens = usage.get("total_tokens", 0)
+                            completion_tokens = usage.get("completion_tokens", 0)
 
                         # Usage-only chunks may carry an empty choices list.
                         choices = json_data.get("choices") or []
