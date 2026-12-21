@@ -833,22 +833,25 @@ class MemoryStorage:
         vector_backend.upsert([cls._to_vector_record(chunk) for chunk in chunks])
 
     @contextmanager
-    def _index_writer(self):
+    def _index_writer(self, chunks, *, rebuild: bool = False):
         # A separate SQLite writer lets readers see the previous rows until commit.
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
         writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
         try:
-            removed = self._replace_rows(writer, builtin, chunks, files, chunker_version)
+            with self._lock, writer as conn, conn:
+                backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn, backend
         except Exception:
             # The transaction rolled back, but an external backend may already
             # hold the new vectors: rewrite those ids from the restored rows.
             self._reconcile_vectors(refresh=[chunk.id for chunk in chunks])
             raise
-        # An external backend is not part of the transaction: bring it in line
-        # with the rows that were just published.
-        self._reconcile_vectors()
-        return removed
+        if rebuild:
+            # An external backend is not part of the transaction: bring it in line
+            # with the rows that were just published.
+            self._reconcile_vectors()
 
     def _reconcile_vectors(self, refresh=()):
         reconcile = getattr(self.vector_backend, "reconcile", None)
@@ -863,15 +866,9 @@ class MemoryStorage:
             with self._lock:
                 self._fallback_on_uncertain_index()
 
-    def _replace_rows(self, writer, builtin, chunks, files, chunker_version) -> int:
-        with self._lock, writer as conn, conn:
-            backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn, backend
-
     def replace_files(self, chunks, files):
         """Publish changed files and hashes together, without clearing other files."""
-        with self._index_writer() as (conn, backend):
+        with self._index_writer(chunks) as (conn, backend):
             for path, *_ in files:
                 # Also remove keys written using the old Windows path separator.
                 for old_path in {path, path.replace("/", os.sep)}:
@@ -885,7 +882,7 @@ class MemoryStorage:
 
     def replace_index(self, chunks, files, chunker_version: int) -> int:
         """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
-        with self._index_writer() as (conn, backend):
+        with self._index_writer(chunks, rebuild=True) as (conn, backend):
             removed = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             if self.fts5_available:
                 self._drop_fts5_objects(conn)
