@@ -23,21 +23,51 @@ _SCAN_LIMIT = 200
 def conversation_of(context) -> Dict[str, str]:
     if context is None:
         return {}
-    return {
+    conversation = {
         "channel_type": str(context.get("channel_type") or ""),
         "receiver": str(context.get("receiver") or ""),
         "session_id": str(context.get("session_id") or ""),
     }
+    if context.get("dm_base_session"):
+        conversation["instance_id"] = context.get("instance_id") or conversation["channel_type"]
+        conversation["agent_id"] = context.get("agent_id") or ""
+    return conversation
 
 
 def belongs_to(task: dict, conversation: Dict[str, str]) -> bool:
     origin = task.get("origin") or {}
     session_id = conversation.get("session_id")
+    if conversation.get("channel_type") == "weixin" and "instance_id" in conversation:
+        return (origin.get("channel_type") == "weixin"
+                and (origin.get("instance_id") or "weixin") == conversation["instance_id"]
+                and (not origin.get("agent_id") or origin["agent_id"] == conversation.get("agent_id"))
+                and origin.get("receiver") == conversation.get("receiver")
+                and (origin.get("session_id") or origin.get("receiver")) == session_id)
+    # Switching the feature off must not make previously isolated tasks
+    # visible through the legacy receiver fallback.
+    if origin.get("channel_type") == "weixin":
+        from channel.im_sessions import number
+
+        if number(origin.get("session_id")) != 1:
+            return False
     if session_id and origin.get("session_id") == session_id:
         return True
     receiver = conversation.get("receiver")
     return (bool(receiver) and origin.get("receiver") == receiver
             and (origin.get("channel_type") or "") == conversation.get("channel_type", ""))
+
+
+def schedule_visible(task, context):
+    if not context or context.get("channel_type") != "weixin":
+        return True
+    if not context.get("dm_base_session"):
+        from channel.im_sessions import number
+
+        return number((task.get("action") or {}).get("notify_session_id")) == 1
+    from agent.task.origin import origin_from_scheduled_action
+
+    origin = origin_from_scheduled_action(task.get("action"), task.get("agent_id"))
+    return belongs_to({"origin": origin}, conversation_of(context))
 
 
 def _worth_listing(task: dict, now: float) -> bool:

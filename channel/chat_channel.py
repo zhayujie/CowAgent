@@ -645,6 +645,7 @@ class ChatChannel(Channel):
                 context.get("channel_type") or "",
                 str(context.get("receiver") or ""),
                 quoted=str(getattr(context.get("msg"), "quoted_content", "") or ""),
+                context=context,
             )
         except Exception as e:
             logger.warning(f"[chat_channel] Approval reply check failed: {e}")

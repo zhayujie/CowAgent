@@ -292,7 +292,7 @@ class SchedulerTool(BaseTool):
                 # Each run gets its own session with no permission override, so
                 # record the conversation the task came from and the mode it had:
                 # a run must never be allowed more than that conversation.
-                "origin_session_id": context.get("session_id") or "",
+                "origin_session_id": context.get("dm_base_session") or context.get("session_id") or "",
                 "origin_agent_id": context.get("agent_id") or "",
                 "permission_mode": self._creator_permission_mode(context),
                 "by_admin": is_admin_turn(context),
@@ -403,8 +403,10 @@ class SchedulerTool(BaseTool):
         """
         from agent.tools.scheduler.integration import effective_task_agent_id
 
+        from agent.task.overview import schedule_visible
+
         task = self.task_store.get_task(task_id)
-        if not task:
+        if not task or not schedule_visible(task, self.current_context):
             return None, _SchedulerError(f"错误: 任务 '{task_id}' 不存在")
         owner = self._caller_agent_id()
         if owner and effective_task_agent_id(task) != owner:
@@ -413,7 +415,10 @@ class SchedulerTool(BaseTool):
 
     def _list_tasks(self, **kwargs) -> str:
         """List the calling Agent's tasks"""
+        from agent.task.overview import schedule_visible
+
         tasks = self.task_store.list_tasks(agent_id=self._caller_agent_id() or None)
+        tasks = [task for task in tasks if schedule_visible(task, self.current_context)]
         
         if not tasks:
             return "📋 暂无定时任务"

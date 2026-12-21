@@ -127,7 +127,7 @@ def sender_of(msg: Any, is_group: bool) -> tuple:
 def _record(context, channel, channel_type: str, instance_id: str, sender: str, name: str,
             is_group: bool) -> None:
     receiver = str(context.get("receiver") or "").strip()
-    session_id = str(context.get("session_id") or "").strip()
+    session_id = str(context.get("dm_base_session") or context.get("session_id") or "").strip()
     msg = context.get("msg")
     avatar = str(getattr(msg, "actual_user_avatar" if is_group else "from_user_avatar", "") or "").strip()
     try:
