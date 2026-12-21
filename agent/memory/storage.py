@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -817,8 +818,8 @@ class MemoryStorage:
         conn.executemany(_SQL, params_list)
         vector_backend.upsert([cls._to_vector_record(chunk) for chunk in chunks])
 
-    def replace_index(self, chunks, files, chunker_version: int) -> int:
-        """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
+    @contextmanager
+    def _index_writer(self):
         # A separate SQLite writer lets readers see the previous rows until commit.
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
@@ -826,6 +827,25 @@ class MemoryStorage:
         with self._lock, writer as conn, conn:
             backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
             conn.execute("BEGIN IMMEDIATE")
+            yield conn, backend
+
+    def replace_files(self, chunks, files):
+        """Publish changed files and hashes together, without clearing other files."""
+        with self._index_writer() as (conn, backend):
+            for path, *_ in files:
+                # Also remove keys written using the old Windows path separator.
+                for old_path in {path, path.replace("/", os.sep)}:
+                    backend.delete(metadata_filter={"path": old_path})
+                    conn.execute("DELETE FROM chunks WHERE path = ?", (old_path,))
+                    conn.execute("DELETE FROM files WHERE path = ?", (old_path,))
+            self._upsert_chunks(conn, backend, chunks)
+            conn.executemany(
+                "INSERT INTO files (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)", files
+            )
+
+    def replace_index(self, chunks, files, chunker_version: int) -> int:
+        """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
+        with self._index_writer() as (conn, backend):
             removed = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             if self.fts5_available:
                 self._drop_fts5_objects(conn)
@@ -1181,6 +1201,46 @@ class MemoryStorage:
             except Exception:
                 self.conn.rollback()
                 raise
+
+    def defer_embeddings(self, scope, retry_at, vectors):
+        """Stage only an interrupted sync, outside the searchable index."""
+        with self._lock, self.conn:
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS pending_embeddings (
+                    input_hash TEXT PRIMARY KEY, embedding BLOB NOT NULL
+                )
+            """)
+            self.conn.execute("DELETE FROM pending_embeddings")
+            self.conn.executemany(
+                "INSERT INTO pending_embeddings VALUES (?, ?)",
+                ((key, SQLiteVectorBackend._encode_embedding(vec)) for key, vec in vectors.items()),
+            )
+            self.conn.execute(
+                "INSERT OR REPLACE INTO _meta(key, value) VALUES('embedding_retry', ?)",
+                (json.dumps([scope, retry_at]),),
+            )
+
+    def pending_embeddings(self, scope, now):
+        """Return None during cooldown, or the completed inputs for this provider."""
+        with self._lock:
+            saved = self.get_meta("embedding_retry")
+            if not saved:
+                return {}
+            previous, retry_at = json.loads(saved)
+            if previous != scope:
+                return {}
+            if now < retry_at:
+                return None
+            return {
+                key: self._decode_embedding(raw) for key, raw in
+                self.conn.execute("SELECT input_hash, embedding FROM pending_embeddings")
+            }
+
+    def clear_pending_embeddings(self):
+        with self._lock, self.conn:
+            if self.get_meta("embedding_retry"):
+                self.conn.execute("DELETE FROM pending_embeddings")
+                self.conn.execute("DELETE FROM _meta WHERE key = 'embedding_retry'")
 
     # --- _meta: internal key-value flags (e.g. chunker_version) -----------
     def get_meta(self, key: str) -> Optional[str]:
