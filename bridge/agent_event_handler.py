@@ -31,10 +31,28 @@ class AgentEventHandler:
         self._is_weixin = channel_type == const.WEIXIN
         self._thinking_sent_count = 0
         self._merged_buf: list[str] = []
+        self.progress = None
+
+    def start_progress(self, cancel_event):
+        if self._is_weixin and getattr(self.channel, "progress", None) and cancel_event is not None:
+            self.progress = self.channel.progress.start(
+                self.context, cancel_event, WEIXIN_THINKING_INSTANT_MAX
+            )
+
+    def finish_progress(self):
+        if self.progress:
+            self.channel.progress.finish(self.progress)
+            self.progress = None
 
     def handle_event(self, event):
         event_type = event.get("type")
         data = event.get("data", {})
+
+        if self.progress:
+            if event_type in ("agent_end", "agent_cancelled", "error"):
+                self.finish_progress()
+            elif event_type in ("tool_execution_start", "tool_execution_progress", "tool_execution_end"):
+                self.progress.tool_event(event_type, data.get("tool_call_id"))
 
         if event_type == "turn_start":
             self._handle_turn_start(data)
@@ -44,10 +62,6 @@ class AgentEventHandler:
             self._handle_message_end(data)
         elif event_type == "reasoning_update":
             pass
-        elif event_type == "tool_execution_start":
-            self._handle_tool_execution_start(data)
-        elif event_type == "tool_execution_end":
-            self._handle_tool_execution_end(data)
         elif event_type == "agent_end":
             self._handle_agent_end(data)
 
@@ -80,12 +94,6 @@ class AgentEventHandler:
     def _handle_agent_end(self, data):
         self._flush_merged_now()
 
-    def _handle_tool_execution_start(self, data):
-        pass
-
-    def _handle_tool_execution_end(self, data):
-        pass
-
     def _send_to_channel(self, message):
         if self.context and self.context.get("on_event"):
             return
@@ -94,6 +102,13 @@ class AgentEventHandler:
 
         if not self._is_weixin:
             self._do_send(message)
+            return
+
+        if self.progress and self.progress.interval:
+            # Count actual bubbles. A merged overflow could itself split
+            # into several sends and crowd out the final reply.
+            if self.progress.reserve_text(message):
+                self._do_send(message)
             return
 
         if self._thinking_sent_count < WEIXIN_THINKING_INSTANT_MAX:

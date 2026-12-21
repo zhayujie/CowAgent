@@ -11,6 +11,7 @@ import mimetypes
 import os
 import threading
 import time
+import uuid
 from typing import Tuple
 from urllib.parse import unquote, urlparse
 
@@ -25,6 +26,7 @@ from channel.weixin.weixin_api import (
     DEFAULT_BASE_URL, CDN_BASE_URL,
 )
 from channel.weixin.weixin_message import WeixinMessage
+from channel.weixin.progress import Progress
 from common import i18n, state_dir
 from common.expired_dict import ExpiredDict
 from common.log import logger
@@ -214,6 +216,7 @@ class WeixinChannel(ChatChannel):
 
     def __init__(self):
         super().__init__()
+        self.progress = Progress()
         self.api = None
         self._stop_event = threading.Event()
         self._poll_thread = None
@@ -927,7 +930,8 @@ class WeixinChannel(ChatChannel):
             self._clear_pending_media(session_id)
             return
 
-        if wx_msg.ctype == ContextType.TEXT:
+        # A read-only command must neither wait for nor consume pending media.
+        if wx_msg.ctype == ContextType.TEXT and (has_media or wx_msg.content.strip().lower() != "/progress"):
             if has_media:
                 # This message already carries its own media inline; its ref was
                 # attached during parsing, so just release the in-flight marker.
@@ -975,6 +979,9 @@ class WeixinChannel(ChatChannel):
             context["origin_ctype"] = ctype
 
         cmsg = context["msg"]
+        # Concurrent turns need distinct cancel tokens. Ending one must not
+        # unregister another's token while its tool is still blocked.
+        context.kwargs.setdefault("request_id", uuid.uuid4().hex)
         context["session_id"] = cmsg.from_user_id
         context["receiver"] = cmsg.other_user_id
 
@@ -998,6 +1005,27 @@ class WeixinChannel(ChatChannel):
         return context
 
     # ── Send reply ─────────────────────────────────────────────────────
+
+    def handle_progress_command(self, context):
+        from agent.guest import contacts
+        access = contacts.resolve(context, self)
+        if access and access.role in (contacts.ADMIN, contacts.MEMBER) and access.reply is None:
+            self.progress.query(self, context)
+
+    def text_bubbles(self, text):
+        return len(self._split_text(text, TEXT_CHUNK_LIMIT))
+
+    def send_progress(self, context, text):
+        receiver = context.get("receiver")
+        token = self._get_context_token(receiver, context.get("msg"))
+        if not receiver or not token or self._stop_event.is_set():
+            return False
+        try:
+            resp = self.api.send_text(receiver, text, token, best_effort=True)
+            return self._check_send_response(resp, receiver)
+        except Exception:
+            logger.debug("[Weixin] Could not deliver progress")
+            return False
 
     def send(self, reply: Reply, context: Context):
         receiver = context.get("receiver", "")
