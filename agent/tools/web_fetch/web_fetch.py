@@ -13,6 +13,8 @@ Supports:
   (https://docs.olostep.com/features/scrapes)
 - SerpApi backend (opt-in via tools.web_fetch.provider="serpapi"):
   returns one page as Markdown through https://serpapi.com/extract-api
+- Context.dev backend (opt-in via tools.web_fetch.provider="context"):
+  returns Markdown from the authenticated scrape API
 - TinyFish backend (opt-in via tools.web_fetch.provider="tinyfish"):
   returns the rendered page as Markdown through TinyFish Fetch
   (https://docs.tinyfish.ai/tinyfetch)
@@ -30,7 +32,9 @@ import requests
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils import serpapi, tinyfish
 from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncate_head, format_size
-from agent.tools.utils.url_safety import validate_url_safe, safe_get
+from agent.tools.utils.url_safety import public_url_guard, validate_url_safe, safe_get
+from agent.tools.web_fetch import context
+from agent.tools.web_search.providers import get_provider
 from common.log import logger
 from common.media_download import MediaTooLargeError, read_response, save_response
 from config import conf
@@ -142,13 +146,13 @@ def _conf_str(value, default: str = "") -> str:
 
 def _fetch_provider() -> str:
     """The fetch backend: "direct" (default, fetch and parse locally),
-    or an explicitly selected Markdown provider: DeepSeek, Olostep, SerpApi or TinyFish.
+    or an explicitly selected Markdown provider: DeepSeek, Olostep, SerpApi, Context.dev or TinyFish.
     Unknown values fail loudly so a typo never silently changes backends."""
     provider = _conf_str(_tools_web_fetch_conf().get("provider"), "direct").lower()
-    if provider not in ("direct", "deepseek", "olostep", "serpapi", "tinyfish"):
+    if provider not in ("direct", "deepseek", "olostep", "serpapi", "context", "tinyfish"):
         raise ValueError(
             f"Unknown tools.web_fetch.provider {provider!r}; "
-            "expected 'direct', 'deepseek', 'olostep', 'serpapi' or 'tinyfish'"
+            "expected 'direct', 'deepseek', 'olostep', 'serpapi', 'context' or 'tinyfish'"
         )
     return provider
 
@@ -337,27 +341,32 @@ class WebFetch(BaseTool):
         self.cwd = self.config.get("cwd", os.getcwd())
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
-        # `{"url": null}` has the key present, so the dict default never
-        # applies; `or` also covers the explicit null.
-        url = (args.get("url") or "").strip()
+        url = _conf_str(args.get("url"))
         if not url:
             return ToolResult.fail("Error: 'url' parameter is required")
-
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return ToolResult.fail("Error: Invalid URL (must start with http:// or https://)")
-
-        # SSRF guard: reject URLs that resolve to private/loopback/link-local/
-        # cloud-metadata addresses before any request is issued. Applies to
-        # every backend, including those that send the URL to a third party.
-        try:
-            validate_url_safe(url)
-        except ValueError as e:
-            return ToolResult.fail(f"Error: {e}")
 
         try:
             provider = _fetch_provider()
         except ValueError as e:
+            return ToolResult.fail(f"Error: {e}")
+
+        try:
+            if urlparse(url).scheme not in ("http", "https"):
+                return ToolResult.fail("Error: Invalid URL (must start with http:// or https://)")
+            if provider == "context":
+                key = get_provider("context").api_key(conf())
+                document = _is_document_url(url)
+                if not document and (not key or not key.isascii() or not key.isprintable() or " " in key):
+                    return ToolResult.fail("Error: Set tools.web_search.context_api_key or CONTEXT_DEV_API_KEY.")
+                with public_url_guard():
+                    context.validate_target(url, key)
+                    if document:
+                        return self._fetch_document(url)
+                    return self._fetch_context(url, key)
+            validate_url_safe(url)
+        except (ValueError, OSError) as e:
+            if provider == "context":
+                return ToolResult.fail("Error: Context.dev requires a public URL without credentials or secrets.")
             return ToolResult.fail(f"Error: {e}")
 
         if _is_document_url(url):
@@ -524,6 +533,28 @@ class WebFetch(BaseTool):
             output = "\n".join(prefix.split("\n", DEFAULT_MAX_LINES - 1)[:DEFAULT_MAX_LINES - 1]) + marker
         return ToolResult.success(output)
 
+    def _fetch_context(self, url: str, key: str) -> ToolResult:
+        try:
+            title, content = context.scrape(url, key)
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "error"
+            reason = {
+                401: "Invalid Context.dev API key.",
+                402: "Context.dev API credits exhausted.",
+                403: "Context.dev API access denied.",
+                429: "Context.dev API rate limit reached.",
+            }.get(status, "Context.dev request failed.")
+            return ToolResult.fail(f"Error: {reason} (HTTP {status})")
+        except requests.Timeout:
+            return ToolResult.fail("Error: Context.dev request timed out.")
+        except MediaTooLargeError:
+            return ToolResult.fail("Error: Context.dev response exceeded the download limit.")
+        except (OSError, ValueError, RecursionError):
+            return ToolResult.fail("Error: Context.dev scrape failed or returned invalid Markdown.")
+        if get_provider("context").api_key(conf()) != key:
+            return ToolResult.fail("Error: Context.dev credentials changed during the request.")
+        return self._markdown_result(title, content, "Context.dev")
+
     def _fetch_tinyfish(self, url: str) -> ToolResult:
         """Fetch one page as Markdown through TinyFish Fetch, which renders
         JavaScript when the page needs it."""
@@ -558,11 +589,15 @@ class WebFetch(BaseTool):
             except ValueError:
                 return ToolResult.fail("Error: TinyFish Fetch final URL blocked by URL safety checks.")
         title = tinyfish.text(page.get("title"), key)
+        return self._markdown_result(title, content, "TinyFish Fetch")
+
+    @staticmethod
+    def _markdown_result(title: str, content: str, provider: str) -> ToolResult:
         output = f"Title: {title.strip() or 'Untitled'}\n\nContent:\n{content}"
         try:
             encoded = output.encode("utf-8")
         except UnicodeEncodeError:
-            return ToolResult.fail("Error: Invalid Unicode in TinyFish Fetch response.")
+            return ToolResult.fail(f"Error: Invalid Unicode in {provider} response.")
         if len(encoded) > DEFAULT_MAX_BYTES or output.count("\n") >= DEFAULT_MAX_LINES:
             marker = "\n[Content truncated]"
             prefix = encoded[:DEFAULT_MAX_BYTES - len(marker)].decode("utf-8", errors="ignore")
