@@ -1398,7 +1398,9 @@ class ApiClient {
   // simply omits `multi_agent`/`instances`, so callers see them as undefined
   // and fall back to the single-instance path — no behavior change.
   async getChannelsFull(): Promise<ChannelsResponse> {
-    return this.request<ChannelsResponse>(`/api/channels?lang=${getLang()}`)
+    const data = await this.request<ChannelsResponse>(`/api/channels?lang=${getLang()}`)
+    if (data.status !== 'success') throw new Error(data.message || 'request failed')
+    return data
   }
 
   async channelAction(
