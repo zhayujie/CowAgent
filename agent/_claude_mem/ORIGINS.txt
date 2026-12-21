@@ -1,0 +1,4 @@
+Modified Claude-Mem with a local adapter, decision selection and retention policy.
+Claude-Mem 17.13.0 0a6d0e03f802d7c4213a82a9c74e07fb93570575 (Apache-2.0), compiled from source.
+NVIDIA NemoClaw 27d3306e4bb956862465e199f2975597aa6b258b, image/fabric/claude-mem/sqlite.js (Apache-2.0).
+Zod 4.6.7, MIT. Node and Bun binaries are not included.

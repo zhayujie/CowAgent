@@ -340,6 +340,7 @@ class TerminalChannel(ChatChannel):
                 prompt = self.get_input()
             except (KeyboardInterrupt, EOFError):
                 self._shutdown()
+            raw_prompt = prompt
             msg_id += 1
             trigger_prefixs = conf().get("single_chat_prefix", [""])
             if check_prefix(prompt, trigger_prefixs) is None:
@@ -355,6 +356,10 @@ class TerminalChannel(ChatChannel):
                 renderer = TerminalAgentRenderer()
                 self._renderers[request_id] = renderer
                 context["on_event"] = renderer.handle_event
+                if (sys.stdin and sys.stdin.isatty() and not self.members and not self.peers
+                        and isinstance(context.get("msg"), TerminalMessage)):
+                    from agent.memory.terminal_decisions import admit
+                    admit(context, raw_prompt)
                 self.produce(context)
             else:
                 raise Exception("context is None")

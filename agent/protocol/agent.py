@@ -838,6 +838,11 @@ class Agent:
         # Get full system prompt with skills
         full_system_prompt = self.get_full_system_prompt(skill_filter=skill_filter)
 
+        # The owner terminal may add ephemeral notes to this request only.
+        if getattr(getattr(self, "_current_context", None), "_decision_event", None):
+            from agent.memory.terminal_decisions import decision_context
+            full_system_prompt += decision_context(self, user_message, reset=clear_history)
+
         # Create a copy of messages for this execution to avoid concurrent modification
         # Record the original length to track which messages are new
         with self.messages_lock:
