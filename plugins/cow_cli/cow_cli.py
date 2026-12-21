@@ -165,7 +165,8 @@ class CowCliPlugin(Plugin):
 
         if kind == "run":
             _, cmd, args = result
-            logger.info(f"[CowCli] intercepted command: {cmd} {args}")
+            if cmd != "memory" or not args.lower().startswith("explain"):
+                logger.info(f"[CowCli] intercepted command: {cmd} {args}")
             reply_text = self._dispatch(cmd, args, e_context)
         elif kind == "ambiguous":
             reply_text = self._ambiguous_hint(token, result[1])
@@ -1547,6 +1548,8 @@ class CowCliPlugin(Plugin):
         parts = args.strip().split()
         sub = parts[0].lower() if parts else ""
 
+        if sub == "explain":
+            return self._memory_explain(args.split(None, 1)[1] if len(parts) > 1 else "", e_context)
         if sub == "dream":
             days = 3
             if len(parts) > 1 and parts[1].isdigit():
@@ -1561,18 +1564,74 @@ class CowCliPlugin(Plugin):
         else:
             return self._memory_help()
 
+    def _memory_explain(self, args, e_context):
+        """Only the local terminal can inspect its already running Agent."""
+        import asyncio
+        from datetime import date
+        from channel.terminal.terminal_channel import TerminalChannel, TerminalMessage
+
+        if (e_context is None or "channel" not in e_context
+                or not isinstance(e_context["channel"], TerminalChannel)
+                or not isinstance(e_context["context"].get("msg"), TerminalMessage)):
+            return "Memory diagnostics are available only in the local terminal."
+        usage = ("Usage: /memory explain [--from YYYY-MM-DD] [--to YYYY-MM-DD] "
+                 "[--k 1..20] [--min-score 0..1] <query> (uses configured providers)")
+        options = {}
+        converters = {"--from": ("start", date.fromisoformat), "--to": ("end", date.fromisoformat),
+                      "--k": ("k", int), "--min-score": ("min_score", float)}
+        try:
+            while args.startswith("--"):
+                flag, value, args = args.split(None, 2)
+                key, convert = converters[flag]
+                options[key] = convert(value)
+            if not args.strip():
+                return usage
+        except (KeyError, ValueError):
+            return usage
+
+        try:
+            from bridge.bridge import Bridge
+            from agent.memory.explain import explain_search, render
+            from agent.tools.memory.memory_search import MemorySearchTool
+            bridge = Bridge()._agent_bridge
+            session = self._get_session_id(e_context)
+            route = bridge.route_context(e_context["context"]) if bridge else None
+            agent = bridge.peek_agent(session, route) if route and session else None
+            manager = getattr(agent, "memory_manager", None)
+            if not manager:
+                return "No active memory index in this terminal session."
+
+            # A cached runtime may predate a profile or tool change. Do not
+            # infer access from the presence of an index or a session ID.
+            profile = bridge.agent_registry.get(route)
+            search = [t for t in agent.tools if t.name == "memory_search"]
+            if (profile.is_external or profile.knowledge is not None
+                    or profile.workspace_path.resolve() != manager.config.get_workspace().resolve()
+                    or (agent.tool_allowlist is not None and "memory_search" not in agent.tool_allowlist)
+                    or len(search) != 1 or type(search[0]) is not MemorySearchTool
+                    or search[0].memory_manager is not manager or search[0].user_id is not None
+                    or not search[0].is_available()):
+                return "Shared memory diagnostics unavailable for this Agent."
+            return render(asyncio.run(explain_search(manager, args, **options)))
+        except ValueError:
+            return usage
+        except Exception:
+            return "Memory diagnostics unavailable."
+
     @staticmethod
     def _memory_help() -> str:
         return _t(
             "🧠 记忆管理\n\n"
             "用法: /memory <子命令>\n\n"
             "子命令:\n"
+            "explain <query>: 仅本机终端，使用已配置的服务解释共享记忆排名\n"
             "status: 查看索引状态 (provider / model / dim / chunks)\n"
             "rebuild-index: 清空并重建向量索引 (切换 embedding 模型后必须执行)\n"
             "dream [N]: 手动触发记忆蒸馏 (整理近N天, 默认3, 最多30)",
             "🧠 Memory Management\n\n"
             "Usage: /memory <subcommand>\n\n"
             "Subcommands:\n"
+            "explain <query>: Explain shared results locally using configured providers (terminal only)\n"
             "status: Show index status (provider / model / dim / chunks)\n"
             "rebuild-index: Rebuild the vector index (required after switching embedding model)\n"
             "dream [N]: Trigger memory distillation (last N days, default 3, max 30)",

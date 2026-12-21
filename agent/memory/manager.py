@@ -200,6 +200,12 @@ class MemoryManager:
         Returns:
             List of search results sorted by relevance
         """
+        return await self._search(query, user_id, max_results, min_score, include_shared,
+                                  date_from, date_to, require_diary_hit)
+
+    async def _search(self, query, user_id, max_results, min_score, include_shared,
+                      date_from, date_to, require_diary_hit, trace=None):
+        """One retrieval pipeline. A diagnostic pass only reads the current index."""
         max_results = max_results or self.config.max_results
         date_range = date_from is not None or date_to is not None
         candidates = max(max_results * 2, _DATE_RANGE_CANDIDATES) if date_range else max_results * 2
@@ -217,7 +223,7 @@ class MemoryManager:
             return []
         
         # Sync if needed
-        if self.config.sync_on_search and self._dirty:
+        if trace is None and self.config.sync_on_search and self._dirty:
             await self.sync()
         
         from common.log import logger
@@ -230,22 +236,31 @@ class MemoryManager:
                 provider_name = type(self.embedding_provider).__name__
                 model_name = getattr(self.embedding_provider, 'model', '')
                 cached = self._embedding_cache.get(query, provider_name, model_name)
+                if trace is not None and trace.embedding is not None:
+                    cached = trace.embedding
                 if cached is not None:
                     query_embedding = cached
                 else:
                     query_embedding = self.embedding_provider.embed_query(query)
-                    self._embedding_cache.put(query, provider_name, model_name, query_embedding)
+                    if trace is None:
+                        self._embedding_cache.put(query, provider_name, model_name, query_embedding)
+                if trace is not None:
+                    trace.embedding = query_embedding
                 vector_results = self.storage.search_vector(
                     query_embedding=query_embedding,
                     user_id=user_id,
                     scopes=scopes,
                     limit=candidates  # Get more candidates for merging
                 )
-                logger.info(f"[MemoryManager] Vector search found {len(vector_results)} results for query: {query}")
+                if trace is None:
+                    logger.info(f"[MemoryManager] Vector search found {len(vector_results)} results for query: {query}")
+                else:
+                    trace.vector = "searched" if vector_results else "empty (reason unknown)"
             except Exception as e:
-                logger.error(
-                    f"[MemoryManager] Vector search failed, falling back to keyword-only: {e}"
-                )
+                if trace is None:
+                    logger.error(f"[MemoryManager] Vector search failed, falling back to keyword-only: {e}")
+                else:
+                    trace.vector = "failed (keyword fallback)"
 
         # Perform keyword search (also runs as fallback when vector failed)
         keyword_results = self.storage.search_keyword(
@@ -254,32 +269,56 @@ class MemoryManager:
             scopes=scopes,
             limit=candidates
         )
-        logger.info(f"[MemoryManager] Keyword search found {len(keyword_results)} results for query: {query}")
+        if trace is not None:
+            vector_results, keyword_results = trace.channels(
+                self.storage, vector_results, keyword_results, candidates)
+        else:
+            logger.info(f"[MemoryManager] Keyword search found {len(keyword_results)} results for query: {query}")
 
         # Merge results
         merged = self._merge_results(
             vector_results,
             keyword_results,
             self.config.vector_weight,
-            self.config.keyword_weight
+            self.config.keyword_weight,
+            trace=trace,
         )
+        if trace is not None:
+            trace.order("fused", merged)
         if date_range:
-            merged = self._filter_date_range(merged, date_from, date_to)[:max_results * 4]
+            dated = self._filter_date_range(merged, date_from, date_to)
+            merged = dated[:max_results * 4]
+            if trace is not None:
+                trace.cut(dated, "date")
+                trace.cut(merged, "date candidate limit")
 
         # min_score is a cutoff on the fused score, so it is applied before
         # rerank; the reranker only reorders the candidates that pass it.
         filtered = [r for r in merged if r.score >= min_score]
-        filtered = self._rerank(query, filtered)
+        if trace is not None:
+            trace.cut(filtered, "below min_score")
+        filtered = self._rerank(query, filtered, trace=trace)
+        if trace is not None:
+            trace.order("reranked", filtered)
         # The hit boost runs last, as a pure reordering multiplier over the
         # final candidates: it rewards chunks that proved useful before but
         # can neither rescue below-threshold results nor bypass the reranker.
-        filtered = self._apply_hit_boost(filtered)
+        filtered = self._apply_hit_boost(filtered, trace=trace)
         top = filtered[:max_results]
+        if trace is not None:
+            trace.order("boosted", filtered)
+            trace.cut(top, "outside top K")
 
         # A date probe that will be retried across all dates must not boost
         # its own fallback or count chunks the agent never sees.
         if require_diary_hit and not any(_diary_date(str(r.path)) is not None for r in top):
+            if trace is not None:
+                trace.cut([], "no diary in top K")
             return []
+
+        if trace is not None:
+            trace.order("final", top)
+            return top
 
         # Count one retrieval hit per returned chunk, as ranking feedback for
         # the hit-popularity boost. Opt-in only: with the boost disabled the
@@ -957,7 +996,8 @@ class MemoryManager:
         vector_results: List[SearchResult],
         keyword_results: List[SearchResult],
         vector_weight: float,
-        keyword_weight: float
+        keyword_weight: float,
+        trace=None,
     ) -> List[SearchResult]:
         """Merge vector and keyword search results with temporal decay.
 
@@ -967,6 +1007,9 @@ class MemoryManager:
         channels agree on outranks one that only a single channel ranks highly.
         """
         vector_weight, keyword_weight = self._normalize_weights(vector_weight, keyword_weight)
+        if trace is not None:
+            trace.weights = (vector_weight, keyword_weight)
+            trace.rrf_k = _RRF_K
         vector_rrf = self._rrf_scores(vector_results, vector_weight)
         keyword_rrf = self._rrf_scores(keyword_results, keyword_weight)
         best = (
@@ -974,6 +1017,8 @@ class MemoryManager:
             + (keyword_weight if keyword_rrf else 0.0)
         ) / (_RRF_K + 1)
         if best <= 0:
+            if trace is not None:
+                trace.cut([], "no positive weight on a matching channel")
             return []
 
         # Keep the first (vector-first) result per chunk for reconstruction;
@@ -987,7 +1032,14 @@ class MemoryManager:
             combined_score = (vector_rrf.get(key, 0.0) + keyword_rrf.get(key, 0.0)) / best
 
             # Apply temporal decay for dated memory files
-            combined_score *= self._compute_temporal_decay(result.path)
+            decay = self._compute_temporal_decay(result.path)
+            if trace is not None:
+                trace.row(result).update(
+                    vector_part=vector_rrf.get(key, 0.0) / best,
+                    keyword_part=keyword_rrf.get(key, 0.0) / best,
+                    rrf=combined_score, decay=decay,
+                )
+            combined_score *= decay
 
             merged_results.append(SearchResult(
                 path=result.path,
@@ -1006,7 +1058,8 @@ class MemoryManager:
     def _rerank(
         self,
         query: str,
-        results: List[SearchResult]
+        results: List[SearchResult],
+        trace=None,
     ) -> List[SearchResult]:
         """Reorder candidates by the reranker's relevance scores.
 
@@ -1027,12 +1080,19 @@ class MemoryManager:
                     f"expected {len(results)} scores, got {len(scores)}"
                 )
         except Exception as e:
-            logger.warning(f"[MemoryManager] Rerank failed, keeping fused order: {e}")
+            if trace is None:
+                logger.warning(f"[MemoryManager] Rerank failed, keeping fused order: {e}")
+            else:
+                trace.rerank = "failed (fused order)"
             return results
 
         reranked = []
         for result, score in zip(results, scores):
-            decayed = score * self._compute_temporal_decay(result.path)
+            decay = self._compute_temporal_decay(result.path)
+            if trace is not None:
+                trace.rerank = "applied"
+                trace.row(result).update(model_score=float(score), rerank_decay=decay)
+            decayed = score * decay
             reranked.append(SearchResult(
                 path=result.path,
                 start_line=result.start_line,
@@ -1062,7 +1122,8 @@ class MemoryManager:
 
     def _apply_hit_boost(
         self,
-        results: List[SearchResult]
+        results: List[SearchResult],
+        trace=None,
     ) -> List[SearchResult]:
         """Nudge chunks that were retrieved often (and recently) up the ranking.
 
@@ -1097,7 +1158,10 @@ class MemoryManager:
             keys = [MemoryManager._fusion_key(r) for r in results]
             stats = storage.get_hit_stats(keys)
         except Exception as e:
-            logger.warning(f"[MemoryManager] Hit stats unavailable, skipping boost: {e}")
+            if trace is None:
+                logger.warning(f"[MemoryManager] Hit stats unavailable, skipping boost: {e}")
+            else:
+                trace.boost = "failed (unchanged)"
             return results
 
         now = time.time()
@@ -1110,6 +1174,9 @@ class MemoryManager:
             if last_hit_at:
                 age_days = max(0.0, (now - float(last_hit_at)) / 86400.0)
                 factor += weight * math.exp(-age_days / 7.0)
+            if trace is not None:
+                trace.boost = "applied"
+                trace.row(result)["multiplier"] = min(factor, cap)
             boosted.append(SearchResult(
                 path=result.path,
                 start_line=result.start_line,

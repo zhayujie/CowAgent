@@ -18,6 +18,19 @@ Show the current memory index status, including database path, indexed files and
 - Alias: `/memory info`
 - Requires the Agent to be initialized (send a normal message first if not yet started)
 
+### memory explain
+
+In a running local terminal chat, use the current Agent's shared index to check why a note ranked where it did. This runs a fresh query using the configured embedding and reranking providers, which can make network requests. It skips index sync and records no hits, so pending edits may be absent.
+
+```text
+/memory explain --k 5 --min-score 0.2 atlas launch
+/memory explain --from 2026-01-01 --to 2026-01-31 atlas
+```
+
+The report shows up to 30 verified candidates per pass, with final hits first. It shows relative locations, keyword and vector ranks, reciprocal-rank contributions, date decay, cutoffs and any rank changes from reranking or popularity. Missing measurements are marked `unknown`. As with `memory_search`, if no daily note survives in the requested range, a second pass searches all dates.
+
+Use `--k` from 1 to 20 (default 10) and `--min-score` from 0 to 1 (default 0.1). The command requires an active built-in shared memory search in this session. It is unavailable for restricted knowledge selections, user-scoped search tools and remote channels.
+
 ### memory rebuild-index
 
 Clear and rebuild the vector index for all memory and knowledge files using the current embedding configuration in `config.json`. Required after switching the embedding provider or model.
