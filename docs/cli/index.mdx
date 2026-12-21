@@ -45,6 +45,7 @@ Memory & Knowledge:
   knowledge View knowledge base stats and structure
 
 Data portability:
+  transcribe Export text or subtitles from a recording
   backup    Back up config and agent workspace
   restore   Restore a CowAgent backup
 
@@ -52,6 +53,24 @@ Others:
   help      Show this help message
   version   Show version
 ```
+
+## Transcribe a recording
+
+Use the terminal to turn a local audio or video file into a transcript or a subtitle track. For example, record a long speaking exercise, check how much audio will be sent, then generate subtitles you can edit alongside the recording.
+
+Install FFmpeg on PATH and configure speech recognition in CowAgent. Run from your CowAgent source installation or use its installed `cow` command.
+
+```bash
+cow transcribe "practice.mp4" -o practice.srt --dry-run
+cow transcribe "practice.mp4" -o practice.srt
+```
+
+Choose a new output name ending in `.txt` for a plain transcript, `.srt` for SubRip or `.vtt` for WebVTT. Each run writes one UTF-8 file. Existing files are never replaced.
+
+- The dry run counts segments and their total duration locally. A normal run sends audio clips through the same ASR configuration as voice messages. Auto selection can try multiple configured providers and charges may apply per request. Set `voice_to_text` to choose a provider. The command does not send the video or start a chat.
+- FFmpeg extracts the first audio track from recordings such as WAV, MP3, OGG, FLAC, MP4 and WebM. The decoded track can be up to one hour long. Temporary audio is removed on exit.
+- Subtitle times follow the detected sound, including gaps on the original timeline. Half-second pauses separate passages. Continuous sound is split into clips of up to ten seconds. These are approximate boundaries. Review the timing and any words split across clips before publishing.
+- A failed ASR request stops the export and reports the segment time. Clips already processed may have incurred charges. Empty recognition results are skipped.
 
 ## Chat Commands
 
