@@ -20,6 +20,7 @@ from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, DeliveryUncertainError, check_prefix
 from channel.channel_instances import is_local_instance_id
+from channel.weixin import task_result
 from channel.weixin.weixin_api import (
     WeixinApi, upload_media_to_cdn,
     DEFAULT_BASE_URL, CDN_BASE_URL,
@@ -901,6 +902,12 @@ class WeixinChannel(ChatChannel):
         logger.info(f"[Weixin] Received: from={from_user} ctype={wx_msg.ctype} "
                      f"content={str(wx_msg.content)[:50]}")
 
+        # A standalone result request uses this message's fresh token. Leave
+        # attachments (including downloads in flight) for the next prompt.
+        if task_result.is_request(wx_msg, raw_msg):
+            self._handle_task_result(wx_msg)
+            return
+
         # File cache logic
         from channel.file_cache import get_file_cache
         file_cache = get_file_cache()
@@ -962,6 +969,30 @@ class WeixinChannel(ChatChannel):
             from agent.team_addressing import stamp_speaker_from_channel
             stamp_speaker_from_channel(self, context, wx_msg.content)
             self.produce(context)
+
+    def _handle_task_result(self, msg):
+        from agent.guest import contacts
+        from agent.routing import get_agent_router
+
+        if not msg.from_user_id or not msg.context_token:
+            return
+        context = self._compose_context(ContextType.TEXT, msg.content, isgroup=False, msg=msg)
+        self.prepare_project_context(context)
+        access = contacts.resolve(context, self)
+        if (not access or access.role != contacts.ADMIN or access.reply is not None
+                or access.sender_id != msg.from_user_id):
+            return
+        try:
+            agent_id = get_agent_router().resolve_context(context)
+            if not agent_id or context.get("bound_agent_id", agent_id) != agent_id:
+                return
+            text = task_result.result_text(context, msg.content)
+        except Exception:
+            logger.warning("[Weixin] Could not look up background task result")
+            text = i18n.t("暂时无法查询任务，请稍后重试。", "Task lookup unavailable. Try again later.")
+        # Send as literal text, as for the original push. Do not extract
+        # images or files from a stored reply, or run it through the agent.
+        self.send(Reply(ReplyType.TEXT, text), context)
 
     # ── _compose_context ───────────────────────────────────────────────
 
