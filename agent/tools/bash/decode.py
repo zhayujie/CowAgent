@@ -26,7 +26,9 @@ def _fallback_encoding() -> str:
         return "gbk"
 
 
-def decode_output(data: bytes) -> str:
+def decode_output(data: bytes, cut: bool = False) -> str:
+    """``cut`` says the output may stop inside a character, because the command
+    was killed; that last partial character is dropped."""
     if not data:
         return ""
     # A strict decode either succeeds or raises; it never substitutes U+FFFD.
@@ -36,8 +38,10 @@ def decode_output(data: bytes) -> str:
     # in the output turned the whole of it, Chinese included, into mojibake.
     try:
         return data.decode("utf-8")
-    except UnicodeDecodeError:
-        pass
+    except UnicodeDecodeError as e:
+        # Reported only when all the bytes before it are valid UTF-8.
+        if cut and e.reason == "unexpected end of data":
+            return data[:e.start].decode("utf-8")
 
     enc = _fallback_encoding()
     if enc and enc.lower() not in ("utf-8", "utf8"):

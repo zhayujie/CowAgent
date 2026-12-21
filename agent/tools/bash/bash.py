@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Dict, Any
+from typing import Dict, Any, Tuple
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.bash import background, exit_codes
@@ -345,6 +345,8 @@ SAFETY:
                     env,
                     dotenv_vars,
                 )
+            except subprocess.TimeoutExpired as e:
+                return ToolResult.fail(self._timeout_message(e, timeout, dotenv_vars))
             finally:
                 if temp_script_path:
                     try:
@@ -409,46 +411,7 @@ SAFETY:
                 if result.stderr:
                     output += "\n" + result.stderr
 
-            # Check if we need to save full output to temp file
-            temp_file_path = None
-            truncation = truncate_tail(output)
-
-            if truncation.truncated:
-                # Save full output to temp file. encoding='utf-8' is required:
-                # the default text-mode encoding is the platform locale (e.g.
-                # cp936/GBK on Chinese Windows), which raises UnicodeEncodeError
-                # for output containing emoji or other non-locale characters and
-                # would discard an otherwise successful command result.
-                # newline='' writes the line breaks as the command printed
-                # them; on Windows, text mode turns each CRLF into CR CR LF.
-                with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.log', prefix='bash-', encoding='utf-8', newline='') as f:
-                    f.write(output)
-                    temp_file_path = f.name
-
-            output_text = truncation.content or "(no output)"
-
-            # Build result
-            details = {}
-
-            if truncation.truncated:
-                details["truncation"] = truncation.to_dict()
-                if temp_file_path:
-                    details["full_output_path"] = temp_file_path
-
-                # Build notice
-                start_line = truncation.total_lines - truncation.output_lines + 1
-                end_line = truncation.total_lines
-
-                if truncation.last_line_partial:
-                    # Edge case: last line alone > 30KB
-                    trimmed = output[:-1] if output.endswith('\n') else output
-                    last_line = trimmed.split('\n')[-1]
-                    last_line_size = format_size(len(last_line.encode('utf-8')))
-                    output_text += f"\n\n[Showing last {format_size(truncation.output_bytes)} of line {end_line} (line is {last_line_size}). Full output: {temp_file_path}]"
-                elif truncation.truncated_by == "lines":
-                    output_text += f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines}. Full output: {temp_file_path}]"
-                else:
-                    output_text += f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines} ({format_size(DEFAULT_MAX_BYTES)} limit). Full output: {temp_file_path}]"
+            output_text, details = self._truncate_output(output)
 
             # Check exit code
             is_error, note = ((result.returncode != 0, None) if self._IS_WIN and self.windows_shell == "pwsh"
@@ -492,10 +455,68 @@ SAFETY:
 
         except _Cancelled:
             return ToolResult.fail("Command was stopped because the user cancelled the run.")
-        except subprocess.TimeoutExpired:
-            return ToolResult.fail(f"Error: Command timed out after {timeout} seconds")
         except Exception as e:
             return ToolResult.fail(f"Error executing command: {str(e)}")
+
+    def _timeout_message(self, expired: subprocess.TimeoutExpired, timeout: int, dotenv_vars: dict) -> str:
+        """The timeout error, followed by what the command had printed: it shows
+        how far the command got and what it was waiting for."""
+        message = f"Error: Command timed out after {timeout} seconds"
+        output = expired.output
+        if expired.stderr:
+            output += "\n" + expired.stderr
+        if not output.strip():
+            return message
+        # Masked like the progress it was already streamed as.
+        output_text, _ = self._truncate_output(self._redact_progress(output, dotenv_vars))
+        return f"{message}\n\nOutput before the timeout:\n{output_text}"
+
+    @staticmethod
+    def _truncate_output(output: str) -> Tuple[str, dict]:
+        """``output`` cut to the tool's limits, with a notice naming the log that
+        keeps all of it, and the result details."""
+        # Check if we need to save full output to temp file
+        temp_file_path = None
+        truncation = truncate_tail(output)
+
+        if truncation.truncated:
+            # Save full output to temp file. encoding='utf-8' is required:
+            # the default text-mode encoding is the platform locale (e.g.
+            # cp936/GBK on Chinese Windows), which raises UnicodeEncodeError
+            # for output containing emoji or other non-locale characters and
+            # would discard an otherwise successful command result.
+            # newline='' writes the line breaks as the command printed
+            # them; on Windows, text mode turns each CRLF into CR CR LF.
+            with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.log', prefix='bash-', encoding='utf-8', newline='') as f:
+                f.write(output)
+                temp_file_path = f.name
+
+        output_text = truncation.content or "(no output)"
+
+        # Build result
+        details = {}
+
+        if truncation.truncated:
+            details["truncation"] = truncation.to_dict()
+            if temp_file_path:
+                details["full_output_path"] = temp_file_path
+
+            # Build notice
+            start_line = truncation.total_lines - truncation.output_lines + 1
+            end_line = truncation.total_lines
+
+            if truncation.last_line_partial:
+                # Edge case: last line alone > 30KB
+                trimmed = output[:-1] if output.endswith('\n') else output
+                last_line = trimmed.split('\n')[-1]
+                last_line_size = format_size(len(last_line.encode('utf-8')))
+                output_text += f"\n\n[Showing last {format_size(truncation.output_bytes)} of line {end_line} (line is {last_line_size}). Full output: {temp_file_path}]"
+            elif truncation.truncated_by == "lines":
+                output_text += f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines}. Full output: {temp_file_path}]"
+            else:
+                output_text += f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines} ({format_size(DEFAULT_MAX_BYTES)} limit). Full output: {temp_file_path}]"
+
+        return output_text, details
 
     def _sandboxed(self, command):
         """``command`` wrapped in the OS sandbox when the user turned it on,
@@ -617,13 +638,15 @@ SAFETY:
         started = time.monotonic()
         last_reported_at = started
         last_snapshot = None
+        timed_out = False
         try:
             while process.poll() is None:
                 now = time.monotonic()
                 elapsed = now - started
                 if elapsed >= timeout:
                     self._kill_process(process)
-                    raise subprocess.TimeoutExpired(command, timeout)
+                    timed_out = True
+                    break
                 if self.is_cancelled():
                     self._kill_process(process)
                     raise _Cancelled()
@@ -643,6 +666,13 @@ SAFETY:
             join_deadline = time.monotonic() + 5
             for reader in readers:
                 reader.join(timeout=max(0, join_deadline - time.monotonic()))
+
+        if timed_out:
+            raise subprocess.TimeoutExpired(
+                command, timeout,
+                output=decode_output(b"".join(stdout_chunks), cut=True),
+                stderr=decode_output(b"".join(stderr_chunks), cut=True),
+            )
 
         from types import SimpleNamespace
         return SimpleNamespace(
