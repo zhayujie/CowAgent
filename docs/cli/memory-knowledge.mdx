@@ -84,3 +84,29 @@ Enable or disable the knowledge base. When disabled, knowledge prompts and file 
 <Note>
   In the terminal CLI, `cow knowledge` and `cow knowledge list` are available, but `on|off` is only supported in chat (requires runtime effect).
 </Note>
+
+## Inspect channel history
+
+Run these commands in a terminal on the machine hosting CowAgent.
+
+~~~bash
+cow history
+cow history --channel feishu --channel weixin --idle-days 7 --idle-days 30
+cow history --agent support --channel openai_api --idle-days 90 --json
+~~~
+
+The report covers one agent at a time. By default it uses the configured default
+agent and all built-in IM and OpenAI-compatible API channels. It excludes Web,
+internal and unclassified conversations. Use the same configuration and
+`COW_DATA_DIR` as the service. The command reads the shared conversation database
+without starting the service or upgrading its schema.
+
+**Messages** counts stored message rows, including tool steps. **Largest** is the
+number of rows in the largest session. Each idle line counts whole sessions whose
+last activity is strictly older than the selected number of 24-hour days and all
+messages in those sessions. For example, a session idle for 45 days counts in both
+the 7-day and 30-day lines. Do not add the lines together.
+
+The JSON field `as_of` is the snapshot time in Unix seconds. The report omits
+titles, session IDs, contacts and message content. It neither configures retention
+nor removes history. These counts cannot predict disk space reclaimed.

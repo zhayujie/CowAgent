@@ -5,6 +5,7 @@ from cli import __version__
 from cli.commands.skill import skill
 from cli.commands.process import start, stop, restart, self_restart, update, status, logs
 from cli.commands.context import context
+from cli.commands.history import history
 from cli.commands.install import install_browser
 from cli.commands.knowledge import knowledge
 from cli.commands.backup import backup_command, restore_command
@@ -26,6 +27,7 @@ Commands:
   update   Update CowAgent and restart.
   status   Show CowAgent running status.
   logs     View CowAgent logs.
+  history  Inspect IM and API history counts and inactivity.
   pair     Connect another device (app, desktop, browser).
   login    Sign in to the CowAgent model service.
   codex    Manage Codex subscription sign-in.
@@ -85,6 +87,7 @@ main.add_command(pair)
 main.add_command(login)
 main.add_command(codex)
 main.add_command(context)
+main.add_command(history)
 main.add_command(knowledge)
 main.add_command(backup_command)
 main.add_command(restore_command)
