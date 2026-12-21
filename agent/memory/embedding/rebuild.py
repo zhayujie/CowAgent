@@ -63,6 +63,7 @@ def clear_index(db_path, storage=None) -> int:
             before = storage.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             storage.conn.execute("DELETE FROM chunks")
             storage.conn.execute("DELETE FROM files")
+            storage.clear_pending_embeddings()
             storage.conn.commit()
             storage.reset_fts5()
     finally:

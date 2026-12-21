@@ -4,6 +4,8 @@ Memory manager for AgentMesh
 Provides high-level interface for memory operations
 """
 
+import json
+import math
 import os
 import time
 from typing import List, Optional, Dict, Any, Sequence, Tuple
@@ -17,7 +19,8 @@ from common.timezone import now_in_timezone
 from agent.memory.config import MemoryConfig, get_default_memory_config
 from agent.memory.storage import MemoryStorage, MemoryChunk, SearchResult
 from agent.memory.chunker import TextChunker
-from agent.memory.embedding import EmbeddingProvider, EmbeddingCache
+from agent.memory.embedding import EmbeddingProvider, EmbeddingCache, OpenAIEmbeddingProvider
+from agent.memory.embedding.provider import EmbeddingRateLimitError
 from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
 
@@ -397,6 +400,57 @@ class MemoryManager:
             size=size,
         )
     
+    def _embed_pending(self, texts: List[str]) -> Optional[List[List[float]]]:
+        """Resume a rate-limited sync by input, since file and chunk order can change."""
+        provider = self.embedding_provider
+        if not isinstance(provider, OpenAIEmbeddingProvider):
+            return provider.embed_batch(texts)
+
+        scope = MemoryStorage.compute_hash(json.dumps([
+            self.config.embedding_provider, provider.api_base, provider.model, provider.dimensions,
+            provider.extra_headers, provider.supports_dim_param,
+            provider.needs_client_truncate, provider.needs_client_normalize,
+        ], sort_keys=True))
+        saved = self.storage.pending_embeddings(scope, time.time())
+        if saved is None:
+            return None
+
+        # Keep normal pagination in the provider. Hash inputs and stage vectors
+        # only when a sync has actually been interrupted.
+        def key(text):
+            return MemoryStorage.compute_hash(scope + text)
+
+        keys = []
+        missing = texts
+        if saved:
+            keys = [key(text) for text in texts]
+            missing = [t for t, k in zip(texts, keys) if k not in saved]
+        try:
+            vectors = provider.embed_batch(missing)
+        except EmbeddingRateLimitError as exc:
+            from common.log import logger
+            completed = {k: saved[k] for k in keys if k in saved}
+            for text, vector in zip(missing, exc.completed):
+                if vector and all(math.isfinite(value) for value in vector):
+                    completed[key(text)] = vector
+            if len({len(vector) for vector in completed.values()}) > 1:
+                completed.clear()
+            self.storage.defer_embeddings(scope, time.time() + exc.retry_after, completed)
+            logger.warning(
+                "[MemoryManager] Rate limited at batch %d, %d chunks pending, retry in %.1fs",
+                len(exc.completed) // provider.max_batch_size + 1,
+                len(missing) - len(exc.completed), exc.retry_after,
+            )
+            return None
+        if not saved:
+            return vectors
+        fresh = iter(vectors)
+        result = [saved[k] if k in saved else next(fresh) for k in keys]
+        if any(not v or len(v) != len(result[0]) or not all(map(math.isfinite, v)) for v in result):
+            self.storage.clear_pending_embeddings()
+            raise ValueError("Invalid or inconsistent embeddings while resuming sync")
+        return result
+
     async def sync(self, force: bool = False):
         self.sync_files(force=force)
 
@@ -407,8 +461,8 @@ class MemoryManager:
         Two-pass design to amortize embedding HTTP cost:
           1. Walk all files, chunk those whose hash changed, collect pending
              chunks across files. No embedding calls yet.
-          2. Run a single embed_batch over the union of pending chunks (the
-             provider auto-paginates by vendor cap), then persist per-file.
+          2. Embed the union of pending chunks in vendor-sized batches, then
+             persist per-file. Incremental syncs can resume after a 429.
 
         For workspaces with many small files (101 files / ~1 chunk each), this
         cuts ~100 HTTP calls down to ~ceil(total_chunks / vendor_cap).
@@ -586,6 +640,7 @@ class MemoryManager:
                 )
 
         if not pending and not force:
+            self.storage.clear_pending_embeddings()
             self._dirty = False
             return
 
@@ -605,7 +660,12 @@ class MemoryManager:
             all_embeddings: List[Optional[List[float]]] = [None] * len(all_texts)
         else:
             try:
-                all_embeddings = self.embedding_provider.embed_batch(all_texts)
+                all_embeddings = (
+                    self.embedding_provider.embed_batch(all_texts) if force else self._embed_pending(all_texts)
+                )
+                if not force and all_embeddings is None:
+                    self._dirty = True
+                    return
                 if force and (len(all_embeddings) != len(all_texts)
                               or any(vector is None or len(vector) == 0 for vector in all_embeddings)):
                     raise ValueError("Rebuild needs one nonempty embedding per chunk")
@@ -623,6 +683,7 @@ class MemoryManager:
                 return
 
         # Pass 3: inline persist — same self-contained reasoning as Pass 1.
+        resuming = not force and self.storage.get_meta("embedding_retry") is not None
         replacement_chunks = []
         replacement_files = []
         cursor = 0
@@ -649,36 +710,31 @@ class MemoryManager:
                     hash=chunk_hash,
                     metadata=None,
                 ))
+            if resuming:
+                # The last batch may have been in flight while the file changed.
+                try:
+                    current = entry["file_path"].read_text(encoding="utf-8")
+                except OSError:
+                    self._dirty = True
+                    return
+                if MemoryStorage.compute_hash(current) != entry["file_hash"]:
+                    self._dirty = True
+                    return
             stat = entry["file_path"].stat()
-            if force:
-                replacement_chunks.extend(memory_chunks)
-                replacement_files.append(
-                    (rel_path, entry["source"], entry["file_hash"], int(stat.st_mtime), stat.st_size)
-                )
-                continue
-
-            self.storage.delete_by_path(rel_path)
-            if os.sep != "/":
-                # Keys used to be spelled with the platform separator. Drop that
-                # row too, so a Windows index carried over from an older build
-                # does not keep a second copy of the same file under
-                # "knowledge\note.md" and return it twice.
-                self.storage.delete_by_path(rel_path.replace("/", os.sep))
-            self.storage.save_chunks_batch(memory_chunks)
-            self.storage.update_file_metadata(
-                path=rel_path,
-                source=entry["source"],
-                file_hash=entry["file_hash"],
-                mtime=int(stat.st_mtime),
-                size=stat.st_size,
+            replacement_chunks.extend(memory_chunks)
+            replacement_files.append(
+                (rel_path, entry["source"], entry["file_hash"], int(stat.st_mtime), stat.st_size)
             )
 
         if force:
             removed = self.storage.replace_index(
                 replacement_chunks, replacement_files, TextChunker.CHUNKER_VERSION
             )
+            self.storage.clear_pending_embeddings()
             self._dirty = False
             return removed
+
+        self.storage.replace_files(replacement_chunks, replacement_files)
 
         # Stamp the chunker version only when we rebuilt from an empty index,
         # i.e. every chunk in it was produced by the current algorithm. An
@@ -693,6 +749,7 @@ class MemoryManager:
             except Exception:
                 pass
 
+        self.storage.clear_pending_embeddings()
         self._dirty = False
 
     def flush_memory(
