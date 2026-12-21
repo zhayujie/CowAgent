@@ -838,7 +838,13 @@ class ChatChannel(Channel):
                     context = context_queue.get_nowait()
                     context_queue.task_done()
                     message = context.get("msg") if context is not None else None
-                    if getattr(message, "msg_id", None) == message_id:
+                    # Channels key a message by its msg_id; the web channel's
+                    # handle for a turn (what its Stop button sends) is the
+                    # request_id on the context.
+                    if (
+                        getattr(message, "msg_id", None) == message_id
+                        or (context is not None and context.get("request_id") == message_id)
+                    ):
                         removed += 1
                     else:
                         kept.append(context)

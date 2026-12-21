@@ -8,7 +8,9 @@ import copy
 import hashlib
 import json
 import os
+import queue
 import re
+import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import List, Dict, Any, Optional, Callable, Tuple
@@ -544,6 +546,69 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
     if (tc_delta.get("function") or {}).get("name") and current["name"]:
         return last + 1
     return last
+
+
+# Yielded by _iter_with_cancel when a cancel arrived while no chunk was coming.
+_STREAM_CANCELLED = object()
+_CANCEL_POLL_SECONDS = 0.5
+
+
+def _iter_with_cancel(stream, cancel_event, poll=_CANCEL_POLL_SECONDS):
+    """Iterate a blocking chunk stream, but notice a cancel while it is silent.
+
+    A model call can sit for a minute or more before its first chunk (large
+    context, a slow or retrying upstream). Polling the cancel flag only when a
+    chunk arrives would leave a stopped run alive that whole time. The stream
+    is read on a helper thread and the flag checked every ``poll`` seconds;
+    on cancel ``_STREAM_CANCELLED`` is yielded and the helper is abandoned. It
+    closes the stream itself once its pending read returns.
+    """
+    if cancel_event is None:
+        yield from stream
+        return
+
+    chunks = queue.Queue()
+    abandoned = threading.Event()
+
+    def pump():
+        try:
+            for chunk in stream:
+                chunks.put(("chunk", chunk))
+                if abandoned.is_set():
+                    break
+            chunks.put(("end", None))
+        except BaseException as e:  # handed to the consumer, which re-raises
+            chunks.put(("error", e))
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+    worker = threading.Thread(
+        target=contextvars.copy_context().run, args=(pump,),
+        name="llm-stream-reader", daemon=True,
+    )
+    worker.start()
+    try:
+        while True:
+            try:
+                kind, value = chunks.get(timeout=poll)
+            except queue.Empty:
+                if cancel_event.is_set():
+                    yield _STREAM_CANCELLED
+                    return
+                continue
+            if kind == "chunk":
+                yield value
+            elif kind == "end":
+                return
+            else:
+                raise value
+    finally:
+        abandoned.set()
 
 
 class AgentStreamExecutor:
@@ -2195,9 +2260,9 @@ class AgentStreamExecutor:
             _cancel_probe_counter = 0
             _CANCEL_PROBE_EVERY = 8
 
-            for chunk in stream:
+            for chunk in _iter_with_cancel(stream, self.cancel_event):
                 _cancel_probe_counter += 1
-                if _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
+                if chunk is _STREAM_CANCELLED or _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
                     _cancel_probe_counter = 0
                     if self.cancel_event is not None and self.cancel_event.is_set():
                         # Persist partial text only; tool_use args may be

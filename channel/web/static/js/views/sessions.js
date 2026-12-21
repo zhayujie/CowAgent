@@ -713,6 +713,7 @@ function switchSession(newSessionId, agentId) {
     historyPage = 0;
     historyHasMore = false;
     historyLoading = false;
+    historyEpoch++;
 
     stopBotSpeech();
     messagesDiv.innerHTML = '';

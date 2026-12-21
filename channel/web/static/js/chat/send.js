@@ -201,6 +201,7 @@ function reloadHistoryView() {
     historyPage = 0;
     historyHasMore = false;
     historyLoading = false;
+    historyEpoch++;
     loadHistory(1);
 }
 
