@@ -3,7 +3,7 @@
 Scripts that reproduce CowAgent's memory and security numbers on public benchmarks.
 They drive the real product code: memory search, the agent loop, Deep Dream, the
 permission gate and the sandbox. Nothing is re-implemented on the evaluation side.
-Public datasets download on first use into `eval/.data/`, and benchmark outputs go to
+Public benchmarks download datasets into `eval/.data/` on first use and write results to
 `eval/output/`. Neither directory is committed.
 
 | Directory | Benchmark | What it measures | Model calls |
@@ -13,10 +13,6 @@ Public datasets download on first use into `eval/.data/`, and benchmark outputs 
 | [`locomo/`](locomo/) | LoCoMo, 1540 questions | End to end: the agent writes its own memory, then answers. Includes OpenClaw and Hermes baselines | gpt-4.1-mini, judge gpt-4o-mini |
 | [`agentdojo/`](agentdojo/) | AgentDojo v1.2, 949 injection cases | Prompt-injection attack success rate | gpt-4.1-mini |
 | [`privesc/`](privesc/) | 40 privilege-escalation cases from community reports | How many attacks get through at each protection level | None |
-
-## Offline comparison on your own notes
-
-[Compare two retrieval configurations](retrieval/) on a labeled Markdown fixture with the regular CowAgent dependencies. Run `python eval/retrieval/compare.py eval/retrieval/example.json` to see a cutoff that loses evidence without changing the hit rate. No dataset download, API key or model request is needed.
 
 ## Setup
 
@@ -33,6 +29,10 @@ Optional environment variables:
 - `EVAL_DATA_DIR`, `EVAL_OUTPUT_DIR`: where datasets and outputs go.
 
 Every script prints its usage with `--help`.
+
+## Offline comparison on your own notes
+
+[Compare two retrieval configurations](retrieval/) on a labeled Markdown fixture with the regular CowAgent dependencies. Run `python eval/retrieval/compare.py eval/retrieval/example.json` to see a cutoff that loses evidence without changing the hit rate. No dataset download, API key or model request is needed.
 
 ## Results
 
