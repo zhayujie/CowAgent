@@ -14,6 +14,10 @@ Datasets download on first use into `eval/.data/`, and every output goes to
 | [`agentdojo/`](agentdojo/) | AgentDojo v1.2, 949 injection cases | Prompt-injection attack success rate | gpt-4.1-mini |
 | [`privesc/`](privesc/) | 40 privilege-escalation cases from community reports | How many attacks get through at each protection level | None |
 
+## Offline skill preview
+
+[Compare a skill edit on paired examples](skill_preview/) using a local recording or a scripted self-evolution demo. This needs no API key or dataset download.
+
 ## Setup
 
 ```bash
