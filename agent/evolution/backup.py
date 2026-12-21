@@ -85,7 +85,7 @@ def _append_change_entries(ws: Path, target: Path, manifest: list, changes: dict
     for raw_path in sorted(changes, key=lambda path: str(path)):
         path = Path(raw_path).resolve()
         try:
-            rel = str(path.relative_to(ws))
+            rel = path.relative_to(ws).as_posix()
         except ValueError as e:
             raise ValueError(f"changed path is outside the workspace: {path}") from e
         if rel in existing:
@@ -179,7 +179,7 @@ def create_backup(workspace_dir: Path, files: List[Path]) -> Optional[str]:
             # Store under a flat index plus the relative path so restore knows
             # where it came from, even for nested skill files.
             try:
-                rel = str(src.relative_to(ws))
+                rel = src.relative_to(ws).as_posix()
             except ValueError:
                 rel = src.name
             dst = target / f"{idx}.bak"

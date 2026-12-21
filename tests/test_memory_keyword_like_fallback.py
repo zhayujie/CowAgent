@@ -69,3 +69,48 @@ def test_the_best_matching_chunk_survives_a_small_limit(storage):
     assert results[0].path == "memory/shared/best.md", (
         "the two-word match was cut by the storage-order LIMIT"
     )
+
+
+def test_underscore_in_query_is_matched_literally_not_as_wildcard(storage):
+    """'_' in a LIKE query must not match arbitrary characters and displace real hits."""
+    for i in range(5):
+        storage.save_chunk(MemoryChunk(
+            id=f"false-{i}", user_id=None, scope="shared", source="memory",
+            path=f"memory/shared/false-{i}.md", start_line=1, end_line=1,
+            text=f"Noise {i} mentions user-id and userXid only.",
+            embedding=None, hash=f"hf{i}",
+        ))
+    storage.save_chunk(MemoryChunk(
+        id="exact", user_id=None, scope="shared", source="memory",
+        path="memory/shared/exact.md", start_line=1, end_line=1,
+        text="The actual field name is user_id.",
+        embedding=None, hash="hexact",
+    ))
+    storage.conn.commit()
+
+    results = storage._search_like("user_id", None, ["shared"], 2)
+
+    assert [r.path for r in results] == ["memory/shared/exact.md"]
+
+
+def test_multi_word_underscore_scoring_does_not_rank_wildcard_matches_above_exact(storage):
+    """Multi-word LIKE scoring must escape '_' so false matches don't inflate matched_words."""
+    for i in range(5):
+        storage.save_chunk(MemoryChunk(
+            id=f"mfalse-{i}", user_id=None, scope="shared", source="memory",
+            path=f"memory/shared/mfalse-{i}.md", start_line=1, end_line=1,
+            text=f"Noise {i} has user-id and token.",
+            embedding=None, hash=f"hmf{i}",
+        ))
+    storage.save_chunk(MemoryChunk(
+        id="mexact", user_id=None, scope="shared", source="memory",
+        path="memory/shared/mexact.md", start_line=1, end_line=1,
+        text="Both user_id and token appear here.",
+        embedding=None, hash="hmexact",
+    ))
+    storage.conn.commit()
+
+    results = storage._search_like("user_id token", None, ["shared"], 2)
+
+    assert results, "the LIKE fallback found nothing"
+    assert results[0].path == "memory/shared/mexact.md"

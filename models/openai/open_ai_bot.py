@@ -109,7 +109,8 @@ class OpenAIBot(Bot, OpenAIImage, OpenAICompatibleBot):
     def reply_text(self, session: OpenAISession, retry_count=0):
         try:
             call_args = dict(self.args)
-            timeout = call_args.pop("request_timeout", None) or call_args.pop("timeout", None)
+            timeout = call_args.pop("timeout", None)
+            timeout = call_args.pop("request_timeout", None) or timeout
             response = self._http_client.completions(
                 timeout=timeout,
                 prompt=str(session),

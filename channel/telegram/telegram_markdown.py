@@ -25,7 +25,11 @@ _RULE_RE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
 _BULLET_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _QUOTE_RE = re.compile(r"^\s*&gt;\s?(.*)$")  # matched after escaping
 
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+# `***` is a bold and an italic marker side by side, so bold may hold whole `*italic*`
+# spans (`***a***`, `**a *b***`) and otherwise opens on the last two stars (`***a** b*`).
+_BOLD_RE = re.compile(
+    r"\*\*((?:[^*\n]|\*(?!\s)[^*\n]+(?<!\s)\*(?!\*(?!\*)))+?|(?!\*).+?)\*\*"
+)
 _BOLD_ALT_RE = re.compile(r"(?<!\w)__(.+?)__(?!\w)")
 _STRIKE_RE = re.compile(r"~~(.+?)~~")
 # The inner \S guards keep arithmetic like "2 * 3 * 4" from reading as emphasis.
@@ -33,6 +37,7 @@ _ITALIC_RE = re.compile(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])")
 _ITALIC_ALT_RE = re.compile(r"(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)")
 
+_TAG_RE = re.compile(r"<(/?)(\w+)")
 _PLACEHOLDER_RE = re.compile("\x00(\\d+)\x00")
 
 
@@ -103,16 +108,35 @@ def _render_line(line: str) -> str:
     return line
 
 
+def _wrap(tag: str):
+    """Build a ``sub`` callback that puts a match's first group inside ``tag``.
+
+    Markers that overlap another style's (``**a ~~b** c~~``) stay as written:
+    Telegram rejects the whole message when tags cross.
+    """
+    def wrap(m: re.Match) -> str:
+        inner = m.group(1)
+        opened = []
+        for closing, name in _TAG_RE.findall(inner):
+            if not closing:
+                opened.append(name)
+            elif not opened or opened.pop() != name:
+                return m.group(0)
+        return m.group(0) if opened else f"<{tag}>{inner}</{tag}>"
+
+    return wrap
+
+
 def _render_inline(text: str) -> str:
     links = {}
     source = text
 
     def emphasis(value: str) -> str:
-        value = _BOLD_RE.sub(r"<b>\1</b>", value)
-        value = _BOLD_ALT_RE.sub(r"<b>\1</b>", value)
-        value = _STRIKE_RE.sub(r"<s>\1</s>", value)
-        value = _ITALIC_RE.sub(r"<i>\1</i>", value)
-        return _ITALIC_ALT_RE.sub(r"<i>\1</i>", value)
+        value = _BOLD_RE.sub(_wrap("b"), value)
+        value = _BOLD_ALT_RE.sub(_wrap("b"), value)
+        value = _STRIKE_RE.sub(_wrap("s"), value)
+        value = _ITALIC_RE.sub(_wrap("i"), value)
+        return _ITALIC_ALT_RE.sub(_wrap("i"), value)
 
     def link(m: re.Match) -> str:
         url = m.group(2).replace('"', "&quot;")

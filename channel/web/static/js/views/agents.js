@@ -415,6 +415,13 @@ function renderAgentDetail() {
     // A save may re-render this pane several times; re-apply an in-flight
     // "saved" confirmation so it survives instead of being wiped.
     paintAgentSavedFlash();
+
+    // Switching Agents while the skills tab is open must repaint that pane with
+    // the newly selected Agent's checkboxes, not leave the previous Agent's.
+    const skillsPane = document.getElementById('agent-detail-skills');
+    if (skillsPane && !skillsPane.classList.contains('hidden')) {
+        renderAgentSkillsPane();
+    }
 }
 
 /* A live preview beside an upload button, in the page's own styling rather than
@@ -527,11 +534,17 @@ async function setAgentKnowledgeMode(agentId, mode) {
 
 function renderAgentSkillsPane() {
     const pane = document.getElementById('agent-detail-skills');
-    const agent = findAgent(selectedAdminAgentId);
+    const agentId = selectedAdminAgentId;
+    const agent = findAgent(agentId);
     if (!pane || !agent) return;
     const render = () => {
-        const all = agent.skills == null;
-        const picked = new Set(all ? [] : agent.skills);
+        // The skills list is fetched asynchronously; if the user switched Agents
+        // before it arrived, drop this paint and let the new Agent's call win.
+        if (selectedAdminAgentId !== agentId) return;
+        const current = findAgent(agentId);
+        if (!current) return;
+        const all = current.skills == null;
+        const picked = new Set(all ? [] : (current.skills || []));
         pane.innerHTML = `
             <label class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 mb-3">
                 <input type="checkbox" id="agent-skills-all" ${all ? 'checked' : ''}>
@@ -554,13 +567,13 @@ function renderAgentSkillsPane() {
             // an empty list so the user picks up exactly what they want, and the
             // stored value is [] rather than a full enumeration.
             const next = e.target.checked ? null : [];
-            saveAgentSkills(agent, next);
+            saveAgentSkills(current, next);
             render();  // repaint in place — no page-wide reload, no flicker
         });
         pane.querySelectorAll('.agent-skill-item').forEach(box => {
             box.addEventListener('change', () => {
                 const names = Array.from(pane.querySelectorAll('.agent-skill-item:checked')).map(el => el.value);
-                saveAgentSkills(agent, names);
+                saveAgentSkills(current, names);
             });
         });
     };
@@ -572,6 +585,7 @@ function renderAgentSkillsPane() {
         installedSkills = data.skills || [];
         render();
     }).catch(() => {
+        if (selectedAdminAgentId !== agentId) return;
         pane.innerHTML = `<p class="text-sm text-slate-400">${escapeHtml(t('agents_skills_all'))}</p>`;
     });
 }

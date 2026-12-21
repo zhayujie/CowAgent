@@ -956,11 +956,11 @@ function clearContext() {
         .catch(() => {});
 }
 
-function generateSessionTitle(sid, userMsg, assistantReply) {
-    fetch(`/api/sessions/${encodeURIComponent(sid)}/generate_title`, {
+function generateSessionTitle(sid, userMsg, assistantReply, agentId) {
+    fetch(`/api/sessions/${encodeURIComponent(sid)}/generate_title?agent_id=${encodeURIComponent(agentId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_message: userMsg, assistant_reply: assistantReply }),
+        body: JSON.stringify({ user_message: userMsg, assistant_reply: assistantReply, agent_id: agentId }),
     })
         .then(r => r.json())
         .then(data => {

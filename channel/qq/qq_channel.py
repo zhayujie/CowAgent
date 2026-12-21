@@ -745,8 +745,7 @@ class QQChannel(ChatChannel):
         silently here would mark a one-shot task as delivered and delete it.
         """
         if not receiver:
-            logger.warning("[QQ] No receiver for active send")
-            return
+            raise RuntimeError("[QQ] No receiver for active send")
         if is_group:
             url = f"{QQ_API_BASE}/v2/groups/{receiver}/messages"
         else:
@@ -770,8 +769,7 @@ class QQChannel(ChatChannel):
         returning normally would mark the task delivered.
         """
         if not receiver:
-            logger.warning("[QQ] No receiver for active send")
-            return
+            raise RuntimeError("[QQ] No receiver for active send")
 
         text = getattr(reply, "text_content", None)
         if text:

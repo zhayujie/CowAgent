@@ -18,9 +18,13 @@ enough for a CoW-style single-process deployment.
 import json
 import os
 import threading
-from typing import Optional
+from typing import Optional, Union
 
 from common.log import logger
+
+# A live cursor is a string. During bootstrap the cursor and history cutoff
+# must reach disk together, including when the very first request fails.
+Checkpoint = Union[str, dict]
 
 
 class CursorStore:
@@ -66,7 +70,7 @@ class CursorStore:
 
         return False
 
-    def get(self, open_kfid: str) -> Optional[str]:
+    def get(self, open_kfid: str) -> Optional[Checkpoint]:
         with self._lock:
             # A callback can receive no newer cursor, so retry pending writes
             # here rather than waiting indefinitely for another set().
@@ -74,7 +78,7 @@ class CursorStore:
                 self._dirty = not self._flush_locked()
             return self._data.get(open_kfid)
 
-    def set(self, open_kfid: str, cursor: str):
+    def set(self, open_kfid: str, cursor: Checkpoint):
         if not cursor:
             return
         with self._lock:

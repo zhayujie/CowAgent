@@ -45,6 +45,10 @@ Agent 会在对话中根据需要自动触发记忆检索，将相关历史信�
   如需更精准的排序，可选开启重排：先执行 `pip install sentence-transformers`，再在配置中设置 `"rerank_provider": "local"`，检索结果会再经本地重排模型（默认 `BAAI/bge-reranker-base`）重新排序。默认关闭，不配置时无任何影响。
 </Tip>
 
+<Tip>
+  向量检索每次查询都会读取全部已存的 embedding。索引（记忆加 `knowledge/`）达到几万个 chunk 时，每次查询需要几百毫秒。索引较大时，可设置 `"memory_vector_backend": "milvus"`，并把 `memory_milvus_uri` 指向一个 Milvus 服务端。无论用哪个后端，SQLite 都保存全部 chunk 和 embedding，所以切回 SQLite 不需要重新生成 embedding。也可以用 Milvus Lite（本地文件，仅 Linux 和 macOS），但它的检索延迟随版本差别较大，建议用自己的数据先测一下。
+</Tip>
+
 ## 相关文件
 
 工作空间（默认 `~/cow`）中与记忆相关的文件：
@@ -75,5 +79,8 @@ Agent 会在对话中根据需要自动触发记忆检索，将相关历史信�
 | `agent_max_context_turns` | 最大上下文轮次，超出时裁剪并总结写入记忆 | `30` |
 | `rerank_provider` | 记忆检索重排服务，留空表示关闭；`local` 为本地交叉编码器 | `""` |
 | `rerank_model` | 重排模型，留空使用默认模型 | `BAAI/bge-reranker-base` |
+| `memory_vector_backend` | 向量检索在哪里执行：`sqlite`（内置），或 `milvus`（需 `pip install "pymilvus[milvus_lite]"`）。无论选哪个，SQLite 都保存 chunk 和 embedding | `sqlite` |
+| `memory_milvus_uri` | 选 `milvus` 时：Milvus 服务端地址，如 `http://localhost:19530`，或 Milvus Lite 文件路径。留空时使用索引旁边的 Milvus Lite 文件（仅 Linux 和 macOS） | `""` |
+| `memory_milvus_token` | 选 `milvus` 时：服务端需要认证时的凭据（`user:password` 或 API key） | `""` |
 | `memory.hit_boost` | 常被检索到的记忆排序略微靠前（一周不用逐渐回落）；关闭时排序不变、检索不写库 | `false` |
 | `memory.snippet_max_chars` | 每条检索结果返回给 Agent 的字符数；调大后每条结果的上下文更完整，token 消耗也更多 | `500` |

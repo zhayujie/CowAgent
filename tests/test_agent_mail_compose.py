@@ -14,7 +14,7 @@ requires_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="bash is
 
 def test_overlay_keeps_agent_mail_data_out_of_the_cow_data_mount():
     """Credentials must not also surface inside the agent's data directory."""
-    overlay = OVERLAY.read_text()
+    overlay = OVERLAY.read_text(encoding="utf-8")
 
     for mount in (
         "./agent-mail-data/config:/home/agent/.agently-cli",
@@ -28,7 +28,7 @@ def test_overlay_keeps_agent_mail_data_out_of_the_cow_data_mount():
 
 def test_wrapper_never_blocks_cowagent_startup():
     """An install failure must fall through to the original entrypoint."""
-    wrapper = WRAPPER.read_text()
+    wrapper = WRAPPER.read_text(encoding="utf-8")
     code_lines = [line for line in wrapper.splitlines() if line.strip() and not line.lstrip().startswith("#")]
 
     assert not any(line.startswith("set ") and "e" in line.split()[1] for line in code_lines)
@@ -67,7 +67,7 @@ def test_newer_versions_are_kept_and_older_ones_reinstalled(installed, pinned, e
 
 
 def test_guides_are_listed_in_the_extensions_navigation():
-    docs_config = (ROOT / "docs/docs.json").read_text()
+    docs_config = (ROOT / "docs/docs.json").read_text(encoding="utf-8")
 
     for page in ("extensions/agent-mail", "zh/extensions/agent-mail", "ja/extensions/agent-mail"):
         assert f'"{page}"' in docs_config
@@ -75,4 +75,4 @@ def test_guides_are_listed_in_the_extensions_navigation():
 
 
 def test_agent_mail_credentials_are_ignored_by_git():
-    assert "docker/agent-mail-data/" in (ROOT / ".gitignore").read_text()
+    assert "docker/agent-mail-data/" in (ROOT / ".gitignore").read_text(encoding="utf-8")

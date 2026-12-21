@@ -227,6 +227,7 @@ def test_child_env_drops_own_credentials(tmp_path, monkeypatch):
     (home / ".cow").mkdir(parents=True)
     (home / ".cow" / ".env").write_text("MY_TOOL_KEY=abcdefgh12345\n")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("MY_TOOL_KEY", "abcdefgh12345")
     monkeypatch.setenv("ALIAS_OF_MODEL_KEY", "sk-config-secret-123")
     monkeypatch.setenv("UNRELATED", "keep")

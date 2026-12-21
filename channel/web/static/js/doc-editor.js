@@ -253,17 +253,22 @@ function createDocEditor(cfg) {
 
         const target = doc;
         const content = ta.value;
+        // Reopening even the same document creates a new editing session.
+        const stillEditing = () => editing && doc === target && textarea() === ta;
         const btn = cfg.buttons()?.save;
         saving = true;
         btn?.classList.add('doc-btn-busy');
         try {
             const data = await cfg.write(target, content, force ? null : baseMtime);
+            if (!stillEditing()) return;
             if (data.code === 'conflict') {
                 showConfirmDialog({
                     title: t('ws_edit_conflict_title'),
                     message: t('ws_edit_conflict_msg'),
                     okText: t('ws_edit_overwrite'),
-                    onConfirm: () => save({ keepEditing: keepEditing, force: true }),
+                    onConfirm: () => {
+                        if (stillEditing()) save({ keepEditing, force: true });
+                    },
                 });
                 return;
             }
@@ -273,10 +278,11 @@ function createDocEditor(cfg) {
             baseMtime = data.mtime;
             target.content = content;
             _wsToast(t('ws_edit_saved'));
-            if (keepEditing) sync();
+            // Only the submitted snapshot was saved. Keep newer edits dirty.
+            if (keepEditing || ta.value !== content) sync();
             else exit();
         } catch (e) {
-            _wsToast(`${t('ws_edit_save_failed')}: ${e.message}`);
+            if (stillEditing()) _wsToast(`${t('ws_edit_save_failed')}: ${e.message}`);
         } finally {
             saving = false;
             btn?.classList.remove('doc-btn-busy');

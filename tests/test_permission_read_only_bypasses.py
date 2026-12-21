@@ -230,3 +230,26 @@ def test_environment_and_wrappers_cannot_smuggle_a_program(command):
 ])
 def test_harmless_environment_still_runs(command):
     assert _read_only(command).allowed
+
+
+@pytest.mark.parametrize("command", [
+    "[ -f README.md ] && cat README.md",
+    "[[ -d src ]] && ls src",
+    "[ -n \"$HOME\" ] || echo unset",
+])
+def test_bracket_tests_are_read_only_like_test(command):
+    assert _read_only(command).allowed, f"{command!r} was refused"
+
+
+@pytest.mark.parametrize("command", [
+    "[ -f x ] && rm x",
+    "[ \"$(touch x)\" ]",
+    "[[ -f x ]] > out.txt",
+])
+def test_bracket_tests_do_not_hide_a_write(command):
+    assert not _read_only(command).allowed, f"{command!r} ran a write"
+
+
+@pytest.mark.parametrize("shell", ["pwsh", "cmd"])
+def test_a_leading_bracket_is_not_test_on_windows_shells(shell):
+    assert not _read_only("[ x ]::y", shell=shell).allowed

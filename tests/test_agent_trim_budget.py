@@ -13,10 +13,13 @@ The trimming pass now enforces both constraints together:
 - flush / summarize only when turns were actually discarded
 """
 
+import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from agent.protocol.agent_stream import AgentStreamExecutor
 from agent.protocol.message_utils import identify_complete_turns
+from models.openai_compatible_bot import OpenAICompatibleBot
 
 
 class _MemoryManager:
@@ -270,6 +273,48 @@ def test_trim_keeps_tool_use_and_tool_result_together():
     assert _user_texts(memory_manager.flush_calls[0]["messages"]) == ["q0"]
 
 
+def test_trim_preserves_parallel_results_on_the_wire_before_a_late_summary():
+    """A later summary must not obscure what the first request actually sent."""
+    messages = _make_turn_messages(2)
+    messages.extend([
+        {"role": "user", "content": [{"type": "text", "text": "Read both files."}]},
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "a", "name": "read", "input": {"path": "a.txt"}},
+            {"type": "tool_use", "id": "b", "name": "read", "input": {"path": "b.txt"}},
+        ]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "b", "content": "second"},
+            {"type": "tool_result", "tool_use_id": "a", "content": "first"},
+        ]},
+        {"role": "assistant", "content": [{"type": "text", "text": "Done."}]},
+        {"role": "user", "content": [{"type": "text", "text": "Compare them."}]},
+    ])
+    # The trim target fits the four-message tool turn and the follow-up.
+    executor, memory = _make_executor(
+        turn_count=4, max_context_turns=30, tokens_per_message=100,
+        max_tokens=800, messages=messages,
+    )
+    executor._trim_messages()
+
+    bot = OpenAICompatibleBot()
+    bot.get_api_config = lambda: {"model": "gpt-4o", "api_base": "https://example.invalid/v1"}
+    # Capture serialized bodies, since the callback updates live history in place.
+    with patch("requests.Session.send") as send:
+        send.return_value.status_code = 200
+        bot.call_with_tools(executor.messages)
+        memory.flush_calls[0]["context_summary_callback"]("Earlier decision")
+        bot.call_with_tools(executor.messages)
+
+    before, after = [json.loads(call.args[0].body)["messages"] for call in send.call_args_list]
+    assert _user_texts(before) == ["Read both files.", "Compare them."]
+    assert "Earlier decision" in _user_texts(after)[0]
+    assert "Read both files." in _user_texts(after)[0]
+    assert after[1:] == before[1:]
+    assert [m["role"] for m in before] == ["user", "assistant", "tool", "tool", "assistant", "user"]
+    assert [call["id"] for call in before[1]["tool_calls"]] == ["a", "b"]
+    assert {m["tool_call_id"]: m["content"] for m in before[2:4]} == {"a": "first", "b": "second"}
+
+
 def test_previous_turn_is_kept_as_text_when_only_the_current_fits():
     """A previous turn too big for the budget is reduced to text, not dropped.
 
@@ -309,3 +354,34 @@ def test_previous_turn_is_kept_as_text_when_only_the_current_fits():
     }
     assert block_types == {"text"}
     assert _user_texts(memory_manager.flush_calls[0]["messages"]) == ["q0"]
+
+
+def test_trim_keeps_steering_text_beside_tool_results():
+    """A follow-up must still see corrections made during the previous turn."""
+    messages = [{"role": "user", "content": "Prepare a release."}]
+    updates = ["Draft only.", "Use staging."]
+    for i, update in enumerate(updates):
+        messages.extend([
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": str(i), "name": "read", "input": {}},
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": str(i),
+                 "content": [{"type": "text", "text": "tool output"}]},
+                {"type": "text", "text": update},
+            ]},
+        ])
+    messages.extend([
+        {"role": "assistant", "content": [{"type": "text", "text": "Understood."}]},
+        {"role": "user", "content": [{"type": "text", "text": "Continue."}]},
+    ])
+    executor, _ = _make_executor(
+        turn_count=2, max_context_turns=30, tokens_per_message=100,
+        max_tokens=400, messages=messages,
+    )
+
+    executor._trim_messages()
+
+    assert _user_texts(executor.messages) == ["Prepare a release.\nDraft only.\nUse staging.", "Continue."]
+    assert executor.messages[1]["content"][0]["text"] == "Understood."
+    assert all(block["type"] == "text" for msg in executor.messages for block in msg["content"])

@@ -1,9 +1,8 @@
 # encoding:utf-8
 """Feishu streaming must clear the streamed flag when nothing was delivered.
 
-Both stream callbacks set context["feishu_streamed"] = True as soon as
-agent_end arrives, so chat_channel skips its plain send(). But the agent_end
-handler can still return without delivering anything:
+The streamed flag makes chat_channel skip its plain send(). But the agent_end
+handler can still return without delivering the answer:
 
 - the bot lacks cardkit:card:write (or the network fails), the card is
   created only at agent_end (very fast replies never send a message_update),
@@ -11,17 +10,21 @@ handler can still return without delivering anything:
   "创建卡片实体失败 → 不设置 feishu_streamed 标记，让 chat_channel 走普通文本
   回复路径", but the flag was already set, so the user got NOTHING.
 
-These tests pin the flag being undone when card creation fails, kept on
-success and on a cancelled tool turn, with requests mocked at the module
-boundary.
+- a detailed card was sent as a placeholder, but both updates carrying
+  the answer were rejected.
 """
+import json
 import os
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from bridge.context import Context, ContextType
+from bridge.reply import Reply, ReplyType
 from channel.feishu.feishu_channel import FeiShuChanel
 
 
@@ -46,6 +49,58 @@ def _denied_card_response():
     res = MagicMock()
     res.json.return_value = {"code": 99991672, "msg": "no cardkit permission"}
     return res
+
+
+@pytest.mark.parametrize("text_ok, card_ok", [
+    (False, False), (True, False), (False, True), (True, True),
+])
+def test_detailed_card_falls_back_only_if_neither_update_delivers(text_ok, card_ok):
+    channel = _channel()
+    context = Context(ContextType.TEXT, "question", _context())
+    context["msg"] = MagicMock(access_token="token")
+    answer = "**Final answer**"
+    on_event = channel._make_feishu_stream_callback_progress(context, "token")
+    updates = [_ok_card_response() if ok else _denied_card_response() for ok in (text_ok, card_ok)]
+
+    with patch("channel.feishu.feishu_channel.requests.post", return_value=_ok_card_response()) as post, \
+            patch("channel.feishu.feishu_channel.requests.put", side_effect=updates) as put:
+        on_event({"type": "agent_start", "data": {}})
+        on_event({"type": "agent_end", "data": {"final_response": answer}})
+        channel.send(Reply(ReplyType.TEXT, answer), context)
+
+    assert answer not in post.call_args_list[0][1]["json"]["data"]
+    assert put.call_count == 2
+    assert put.call_args_list[0][1]["json"]["content"] == answer
+    assert answer in put.call_args_list[1][1]["json"]["card"]["data"]
+    if text_ok or card_ok:
+        assert post.call_count == 2
+    else:
+        assert post.call_count == 3
+        message = post.call_args[1]["json"]
+        assert message["msg_type"] == "text"
+        assert json.loads(message["content"]) == {"text": answer}
+
+
+@pytest.mark.parametrize("first_event, text, delivered", [
+    ("agent_start", "", False),
+    ("message_update", "hel", False),
+    ("message_update", "hello", True),
+    ("message_update", "\n\nhello\n", True),
+    ("agent_end", "", True),
+])
+def test_detailed_card_counts_only_an_already_delivered_answer(first_event, text, delivered):
+    context = _context()
+    on_event = _channel()._make_feishu_stream_callback_progress(context, "token")
+    updates = [_denied_card_response(), _denied_card_response()]
+    if first_event == "message_update":
+        updates.insert(0, _ok_card_response())
+    with patch("channel.feishu.feishu_channel.requests.post", return_value=_ok_card_response()), \
+            patch("channel.feishu.feishu_channel.requests.put", side_effect=updates):
+        if first_event != "agent_end":
+            on_event({"type": first_event, "data": {"delta": text}})
+        on_event({"type": "agent_end", "data": {"final_response": "hello"}})
+
+    assert context["feishu_streamed"] is delivered
 
 
 class TestStreamedFlagFallback(unittest.TestCase):

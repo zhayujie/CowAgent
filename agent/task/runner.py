@@ -495,16 +495,12 @@ def _remember_in_origin(task: dict, result: str) -> None:
 
 
 def _schedule_of(task: dict) -> dict:
-    origin = task.get("origin") or {}
-    try:
-        from agent.tools.scheduler.integration import get_task_store
+    """Describe this firing from the board task captured at handoff.
 
-        sched_store = get_task_store()
-        found = sched_store.get_task(task.get("schedule_id")) if sched_store else None
-        if found:
-            return found
-    except Exception:
-        pass
+    The schedule may have been edited or removed while the task ran. Run
+    history and conversation write-back must follow the same origin as delivery.
+    """
+    origin = task.get("origin") or {}
     return {
         "id": task.get("schedule_id"), "name": task.get("title"),
         "action": {

@@ -309,17 +309,22 @@ class KnowledgeService:
         its summary. Returns True when the file was (re)written.
         """
         root = Path(self.knowledge_dir)
-        if not root.is_dir():
-            return False
-
         all_entries = []
-        for rel, full_path, _st in self._iter_markdown_files(self.knowledge_dir):
-            if rel in self.PROTECTED_FILES:
-                continue
-            md = Path(full_path)
-            all_entries.append((rel, self._extract_title(md, md.stem)))
+        try:
+            if not root.is_dir():
+                return False
+            # A partial listing would turn a transient read error into a
+            # permanent deletion of the missing pages' hand-written summaries.
+            for rel, full_path, _st in self._iter_markdown_files(self.knowledge_dir, strict=True):
+                if rel in self.PROTECTED_FILES:
+                    continue
+                md = Path(full_path)
+                all_entries.append((rel, self._extract_title(md, md.stem)))
+            summaries = self._read_index_summaries()
+        except (OSError, UnicodeError) as exc:
+            logger.warning(f"[KnowledgeService] Keeping previous index.md after read failure: {exc}")
+            return False
         all_entries.sort(key=lambda item: item[0].split("/"))
-        summaries = self._read_index_summaries()
         for old_rel, new_rel in (renamed or {}).items():
             if old_rel in summaries:
                 summaries.setdefault(new_rel, summaries.pop(old_rel))
@@ -381,7 +386,7 @@ class KnowledgeService:
         index_path = Path(self.knowledge_dir) / "index.md"
         try:
             text = index_path.read_text(encoding="utf-8")
-        except Exception:
+        except FileNotFoundError:
             return {}
 
         summaries = {}
@@ -774,17 +779,20 @@ class KnowledgeService:
             files.append({"name": name, "title": title, "size": st.st_size})
         return files, children
 
-    def _iter_markdown_files(self, dir_path: str, prefix: str = ""):
+    def _iter_markdown_files(self, dir_path: str, prefix: str = "", *, strict: bool = False):
         """Yield ``(rel_posix, full_path, stat_result)`` for regular ``.md`` files.
 
         Applies the same boundary as ``_scan_dir``: skips hidden dot-entries,
         symlinks, Windows junctions, and non-file entries inside ``knowledge_dir``
         while still traversing a symlinked ``knowledge_dir`` root itself.
+        Graphs can show partial results. Index rebuilds require a complete scan.
         """
         try:
             with os.scandir(dir_path) as it:
                 entries = sorted(it, key=lambda e: e.name)
         except OSError:
+            if strict:
+                raise
             return
         for entry in entries:
             name = entry.name
@@ -795,12 +803,14 @@ class KnowledgeService:
                     continue
                 rel = f"{prefix}/{name}" if prefix else name
                 if entry.is_dir(follow_symlinks=False):
-                    yield from self._iter_markdown_files(entry.path, rel)
+                    yield from self._iter_markdown_files(entry.path, rel, strict=strict)
                     continue
                 if not name.lower().endswith(".md") or not entry.is_file(follow_symlinks=False):
                     continue
                 st = entry.stat(follow_symlinks=False)
             except OSError:
+                if strict:
+                    raise
                 continue
             yield rel, entry.path, st
 
