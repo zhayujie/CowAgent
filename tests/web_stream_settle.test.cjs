@@ -77,6 +77,40 @@ test('the conversation is free on "done", before the audio tail ends', () => {
     assert.equal(es.closed, true);
 });
 
+for (const change of ['session', 'agent']) {
+    test(`a late send acknowledgement after switching ${change}s belongs to the original chat`, async () => {
+        const env = setup();
+        const ctx = env.context;
+        const controls = [];
+        let accept;
+        Object.assign(ctx, {
+            document: { getElementById: () => null }, sendBtn: {}, currentLang: 'en',
+            dispatchingKeys: new Set(), syncTeamFromText() {}, renderComposerIdentity() {},
+            addUserMessage() {}, addLoadingIndicator: () => ({ remove() {} }),
+            addressedAgentId: () => '', rememberLiveSpeaker() {}, setLoadingSpeaker() {},
+            setSendBtnCancelMode: id => controls.push(id),
+            fetch: () => new Promise(resolve => { accept = resolve; }),
+        });
+        ctx.dispatchMessage('hello', []);
+        if (change === 'session') ctx.sessionId = 'sess-b';
+        else ctx.activeAgentId = 'agent-2';
+        const current = ctx.runtimeSessionKey(ctx.sessionId);
+        ctx.sessionActiveRequest[current] = 'other';
+        accept({ json: async () => ({ status: 'success', stream: true, request_id: 'r1' }) });
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.equal(ctx.sessionActiveRequest[env.key], 'r1');
+        assert.equal(ctx.sessionActiveRequest[current], 'other');
+        assert.deepEqual(controls, []);
+        assert.equal(ctx.dispatchingKeys.size, 0);
+        const es = ctx.activeStreams.r1;
+        env.emit(es, { type: 'error', content: 'failed', seq: 1 });
+        assert.deepEqual(env.settled, [`${env.key}:failed`]);
+        assert.equal(env.calls.botMessages, 0);
+        assert.equal(env.calls.reset, 0);
+    });
+}
+
 test('a reply stopped by the user settles as stopped on its trailing "done"', () => {
     const env = setup();
     const es = env.start();
@@ -190,4 +224,33 @@ test('an error before "done" still fails the turn and resets the composer', () =
     assert.deepEqual(env.settled, [`${env.key}:failed`]);
     assert.equal(env.calls.botMessages, 1);
     assert.ok(env.calls.reset >= 1);
+});
+
+test('voice retry and automatic title keep the original agent after a switch', async () => {
+    const { context: ctx, calls } = setup();
+    const requests = [], titles = [];
+    let retry;
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'channel/web/static/js/chat/message-actions.js'), 'utf8'), ctx);
+    Object.assign(ctx, {
+        inputHistory: [], currentLang: 'en', document: { getElementById: () => ({ remove() {} }) },
+        addUserVoiceMessage() {}, addLoadingIndicator: () => ({ remove() {} }),
+        rememberLiveSpeaker() {}, setLoadingSpeaker() {}, generateSessionTitle: (...args) => titles.push(args),
+        setTimeout(fn) { retry = fn; },
+        async fetch(url, init) {
+            requests.push({ url, body: JSON.parse(init.body) });
+            if (requests.length === 1) throw new Error('offline');
+            return { json: async () => ({ status: 'success', stream: true, request_id: 'voice' }) };
+        },
+    });
+    ctx.sendVoiceMessage('hello', 'voice.wav');
+    await new Promise(resolve => setImmediate(resolve));
+    ctx.activeAgentId = 'agent-2';
+    retry();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests[1], requests[0]);
+    assert.equal(requests[1].body.agent_id, 'agent-1');
+    assert.equal(requests[1].body.is_voice, true);
+    assert.deepEqual(titles, [['sess-a', 'hello', '', 'agent-1']]);
+    assert.equal(ctx.sessionActiveRequest['agent-1::sess-a'], 'voice');
+    assert.equal(calls.reset, 0);
 });

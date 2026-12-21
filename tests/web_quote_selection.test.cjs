@@ -143,7 +143,7 @@ function setup() {
         messagesDiv,
         chatInput,
         sendBtn,
-        sessionId: 'sess-quote-1',
+        sessionId: 'sess-quote-1', activeAgentId: 'default',
         currentLang: 'en',
         pendingAttachments: [],
         inputHistory: [],
