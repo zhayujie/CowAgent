@@ -939,6 +939,9 @@ class AgentInitializer:
         Idempotent per workspace: a burst of concurrent session inits dispatches
         at most one sync thread, so messages can't stack up embedding calls.
         """
+        if memory_manager.background_indexing:
+            memory_manager.sync_files()
+            return
         workspace_key = None
         try:
             workspace_key = str(memory_manager.config.get_workspace())

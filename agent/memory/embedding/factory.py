@@ -236,6 +236,17 @@ def _init_explicit_provider(provider_key: str):
         )
         return None
 
+    # Only explicit OpenAI-compatible providers support resumable batches.
+    from agent.memory.embedding.provider import OpenAIEmbeddingProvider
+    settings = conf().get("memory")
+    intervals = settings.get("index_interval_seconds") if isinstance(settings, dict) else None
+    if isinstance(provider, OpenAIEmbeddingProvider) and isinstance(intervals, dict):
+        interval = intervals.get(provider_key, 0)
+        if type(interval) in (int, float) and 0 <= interval <= 86400:
+            provider.index_interval = interval
+        else:
+            logger.warning("[EmbeddingFactory] Invalid index interval, using inline sync")
+
     _log_provider_once(f"{provider_key}/{model} (dim={provider.dimensions})")
     return provider
 

@@ -1693,6 +1693,14 @@ class CowCliPlugin(Plugin):
         lines.append(f"  索引DB  : {db_path}")
         lines.append(f"  Files   : {stats.get('files', 0)}")
         lines.append(f"  Chunks  : {chunks} (embedded: {embedded})")
+        indexing = memory_manager.indexing_status()
+        if indexing:
+            detail = indexing["state"]
+            if indexing["remaining"] is not None:
+                detail += f", {indexing['remaining']} chunks pending"
+            if indexing["retry_in"]:
+                detail += f", retry in {indexing['retry_in']:.1f}s"
+            lines.append(f"  Indexing: {detail}")
         lines.append("")
 
         # Resolve from the latest config so users see what /memory rebuild-index

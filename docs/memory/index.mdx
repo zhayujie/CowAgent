@@ -84,3 +84,19 @@ The memory management page in the Web console allows browsing memory files and d
 | `memory_milvus_token` | With `milvus`: credentials for a server that requires them (`user:password` or an API key) | `""` |
 | `memory.hit_boost` | Nudge frequently retrieved memories up the ranking (fading after about a week idle); off keeps ranking unchanged and searches write nothing | `false` |
 | `memory.snippet_max_chars` | Characters of each search hit returned to the agent; larger values give more context per hit at a higher token cost | `500` |
+| `memory.index_interval_seconds` | Minimum seconds between background indexing batch starts, keyed by the explicit embedding provider. Missing or zero keeps the current sync behavior | `{}` |
+
+### Background indexing
+
+For example, to space Gemini indexing batches two seconds apart, add this to your existing configuration and restart the agent.
+
+```json
+{
+  "embedding_provider": "gemini",
+  "memory": { "index_interval_seconds": { "gemini": 2 } }
+}
+```
+
+Use a positive number up to 86400 for an OpenAI-compatible provider, including a key such as `custom:my-provider`. The provider's batch size stays unchanged. Searches can use the last committed index while changes are pending. On a new workspace, results may be empty until the first sync finishes. Query embeddings and explicit rebuilds still run inline.
+
+The agent shares one worker per workspace database within the process. A 429 saves progress in SQLite and schedules another scan after the cooldown, even if nobody searches. Restarting the agent resumes the same checkpoint on memory initialization. Check `/memory status` for progress and retry timing. Other errors leave the index pending until the next trigger.

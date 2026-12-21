@@ -1263,16 +1263,21 @@ class MemoryStorage:
 
     def pending_embeddings(self, scope, now):
         """Return None during cooldown, or the completed inputs for this provider."""
+        retry_at, vectors = self.embedding_checkpoint(scope, now)
+        return None if retry_at is not None else vectors
+
+    def embedding_checkpoint(self, scope, now):
+        """Return (retry deadline, completed inputs) from a single checkpoint read."""
         with self._lock:
             saved = self.get_meta("embedding_retry")
             if not saved:
-                return {}
+                return None, {}
             previous, retry_at = json.loads(saved)
             if previous != scope:
-                return {}
+                return None, {}
             if now < retry_at:
-                return None
-            return {
+                return retry_at, {}
+            return None, {
                 key: self._decode_embedding(raw) for key, raw in
                 self.conn.execute("SELECT input_hash, embedding FROM pending_embeddings")
             }

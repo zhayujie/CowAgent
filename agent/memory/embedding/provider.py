@@ -59,7 +59,8 @@ class EmbeddingRateLimitError(ValueError):
         super().__init__("Embedding API rate limit exceeded")
         self.completed: List[List[float]] = []
         delay = _retry_after(response)
-        if delay is None or not math.isfinite(delay):
+        self.server_delay = delay is not None and math.isfinite(delay)
+        if not self.server_delay:
             delay = 2 ** RATE_LIMIT_RETRIES + random.uniform(0, 0.5)
         self.retry_after = delay
 
@@ -89,7 +90,7 @@ def _retry_after(response) -> Optional[float]:
     return None
 
 
-def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float):
+def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float, *, retry=True):
     """POST, retrying only an HTTP 429, within RATE_LIMIT_MAX_WAIT seconds in total.
 
     Raises requests' HTTPError for the final non-2xx answer.
@@ -99,7 +100,7 @@ def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float):
     waited = 0.0
     for attempt in range(RATE_LIMIT_RETRIES + 1):
         response = requests.post(url, headers=headers, json=payload, timeout=timeout)
-        if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+        if response.status_code != 429 or not retry or attempt == RATE_LIMIT_RETRIES:
             break
         delay = _retry_after(response)
         if delay is None:
@@ -334,6 +335,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         self.needs_client_truncate = needs_client_truncate
         self.needs_client_normalize = needs_client_normalize
         self.query_instruction = query_instruction or ""
+        self.index_interval = 0.0
         self.max_batch_size = max(1, int(max_batch_size or 1))
 
         if require_api_key and (not self.api_key or self.api_key in ["", "YOUR API KEY", "YOUR_API_KEY"]):
@@ -369,7 +371,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         cleaned = [BLANK_INPUT_PLACEHOLDER if _is_blank(t) else t for t in texts]
         return cleaned[0] if isinstance(input_data, str) else cleaned
 
-    def _call_api(self, input_data, timeout: float = EMBEDDING_HTTP_TIMEOUT):
+    def _call_api(self, input_data, timeout: float = EMBEDDING_HTTP_TIMEOUT, *, retry=True):
         """Call OpenAI-compatible /embeddings endpoint"""
         import requests
 
@@ -388,7 +390,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             data["dimensions"] = self._dimensions
 
         try:
-            return _post_with_retry(url, headers, data, timeout).json()
+            return _post_with_retry(url, headers, data, timeout, retry=retry).json()
         except requests.exceptions.ConnectionError as e:
             raise ConnectionError(
                 f"Failed to connect to embedding API at {url}. "
@@ -433,7 +435,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if not result["data"][0]["embedding"]:
             raise ValueError("Embedding API returned an empty vector")
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+    def embed_batch(self, texts: List[str], *, before_batch=None) -> List[List[float]]:
         """Generate embeddings for multiple documents.
 
         Automatically paginates by self.max_batch_size so callers can pass any
@@ -446,7 +448,12 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         for i in range(0, len(texts), step):
             chunk = texts[i:i + step]
             try:
-                result = self._call_api(chunk)
+                if before_batch is None:
+                    result = self._call_api(chunk)
+                else:
+                    # Background retries go through the scheduler too.
+                    before_batch(len(texts) - i)
+                    result = self._call_api(chunk, retry=False)
             except EmbeddingRateLimitError as exc:
                 exc.completed = out
                 raise

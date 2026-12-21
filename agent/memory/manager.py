@@ -21,6 +21,7 @@ from agent.memory.storage import MemoryStorage, MemoryChunk, SearchResult
 from agent.memory.chunker import TextChunker
 from agent.memory.embedding import EmbeddingProvider, EmbeddingCache, OpenAIEmbeddingProvider
 from agent.memory.embedding.provider import EmbeddingRateLimitError
+from agent.memory.indexing import IndexScheduler
 from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
 
@@ -135,6 +136,12 @@ class MemoryManager:
         # of silently re-initializing a vendor here, which would bypass the
         # caller's state checks and risk corrupting the index.
         self.embedding_provider = embedding_provider
+        self._scheduler = IndexScheduler.for_database(db_path)
+        self._closed = False
+        self._retry_at = None
+        self._index_scope = None
+        if isinstance(embedding_provider, OpenAIEmbeddingProvider) and embedding_provider.index_interval:
+            self._index_scope = self._embedding_scope()
         if self.embedding_provider is None:
             from common.log import logger
             logger.info(
@@ -420,19 +427,23 @@ class MemoryManager:
             size=size,
         )
     
+    def _embedding_scope(self):
+        provider = self.embedding_provider
+        return MemoryStorage.compute_hash(json.dumps([
+            self.config.embedding_provider, provider.api_base, provider.model, provider.dimensions,
+            provider.extra_headers, provider.supports_dim_param,
+            provider.needs_client_truncate, provider.needs_client_normalize,
+        ], sort_keys=True))
+
     def _embed_pending(self, texts: List[str]) -> Optional[List[List[float]]]:
         """Resume a rate-limited sync by input, since file and chunk order can change."""
         provider = self.embedding_provider
         if not isinstance(provider, OpenAIEmbeddingProvider):
             return provider.embed_batch(texts)
 
-        scope = MemoryStorage.compute_hash(json.dumps([
-            self.config.embedding_provider, provider.api_base, provider.model, provider.dimensions,
-            provider.extra_headers, provider.supports_dim_param,
-            provider.needs_client_truncate, provider.needs_client_normalize,
-        ], sort_keys=True))
-        saved = self.storage.pending_embeddings(scope, time.time())
-        if saved is None:
+        scope = self._embedding_scope()
+        self._retry_at, saved = self.storage.embedding_checkpoint(scope, time.time())
+        if self._retry_at is not None:
             return None
 
         # Keep normal pagination in the provider. Hash inputs and stage vectors
@@ -446,7 +457,10 @@ class MemoryManager:
             keys = [key(text) for text in texts]
             missing = [t for t, k in zip(texts, keys) if k not in saved]
         try:
-            vectors = provider.embed_batch(missing)
+            if self._index_scope:
+                vectors = provider.embed_batch(missing, before_batch=self._scheduler.before_batch)
+            else:
+                vectors = provider.embed_batch(missing)
         except EmbeddingRateLimitError as exc:
             from common.log import logger
             completed = {k: saved[k] for k in keys if k in saved}
@@ -455,11 +469,19 @@ class MemoryManager:
                     completed[key(text)] = vector
             if len({len(vector) for vector in completed.values()}) > 1:
                 completed.clear()
-            self.storage.defer_embeddings(scope, time.time() + exc.retry_after, completed)
+            delay = exc.retry_after
+            if self._index_scope:
+                if not exc.server_delay:
+                    delay *= self._scheduler.backoff
+                    self._scheduler.backoff = min(64, self._scheduler.backoff * 2)
+                delay = max(delay, provider.index_interval)
+            deadline = time.time() + delay
+            self.storage.defer_embeddings(scope, deadline, completed)
+            self._retry_at = deadline
             logger.warning(
                 "[MemoryManager] Rate limited at batch %d, %d chunks pending, retry in %.1fs",
                 len(exc.completed) // provider.max_batch_size + 1,
-                len(missing) - len(exc.completed), exc.retry_after,
+                len(missing) - len(exc.completed), delay,
             )
             return None
         if not saved:
@@ -475,6 +497,16 @@ class MemoryManager:
         self.sync_files(force=force)
 
     def sync_files(self, force: bool = False) -> Optional[int]:
+        """Queue opted-in incremental work. Explicit rebuilds always complete inline."""
+        if self._index_scope and not force:
+            self._scheduler.request(self)
+            return None
+        if force:
+            with self._scheduler.rebuild():
+                return self._sync_files(force=True)
+        return self._sync_files()
+
+    def _sync_files(self, force: bool = False) -> Optional[int]:
         """
         Synchronize memory from files.
 
@@ -490,6 +522,7 @@ class MemoryManager:
         Args:
             force: Rebuild every file and return the number of replaced chunks.
         """
+        self._retry_at = None
         memory_dir = self.config.get_memory_dir()
         workspace_dir = self.config.get_workspace()
 
@@ -681,6 +714,11 @@ class MemoryManager:
             if force:
                 raise
             from common.log import logger
+            if self._index_scope:
+                self._dirty = True
+                if not isinstance(e, InterruptedError):
+                    logger.error("[MemoryManager] Background embedding failed (%s)", type(e).__name__)
+                return
             logger.error(
                 f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
                 f"chunks across {len(pending)} files: {e}. "
@@ -694,7 +732,7 @@ class MemoryManager:
             return
 
         # Pass 3: inline persist — same self-contained reasoning as Pass 1.
-        resuming = not force and self.storage.get_meta("embedding_retry") is not None
+        recheck_inputs = not force and (self._index_scope or self.storage.get_meta("embedding_retry") is not None)
         replacement_chunks = []
         replacement_files = []
         cursor = 0
@@ -721,15 +759,18 @@ class MemoryManager:
                     hash=chunk_hash,
                     metadata=None,
                 ))
-            if resuming:
+            if recheck_inputs:
                 # The last batch may have been in flight while the file changed.
                 try:
                     current = entry["file_path"].read_text(encoding="utf-8")
+                except FileNotFoundError:
+                    self.mark_dirty()
+                    return
                 except OSError:
                     self._dirty = True
                     return
                 if MemoryStorage.compute_hash(current) != entry["file_hash"]:
-                    self._dirty = True
+                    self.mark_dirty()
                     return
             stat = entry["file_path"].stat()
             replacement_chunks.extend(memory_chunks)
@@ -745,6 +786,9 @@ class MemoryManager:
             self._dirty = False
             return removed
 
+        if self._index_scope and self._scheduler.interrupted():
+            self._dirty = True
+            return
         self.storage.replace_files(replacement_chunks, replacement_files)
 
         # Stamp the chunker version only when we rebuilt from an empty index,
@@ -793,7 +837,7 @@ class MemoryManager:
             context_summary_callback=context_summary_callback,
         )
         if success:
-            self._dirty = True
+            self.mark_dirty()
         return success
     
     def get_status(self) -> Dict[str, Any]:
@@ -804,6 +848,7 @@ class MemoryManager:
             'files': stats['files'],
             'workspace': str(self.config.get_workspace()),
             'dirty': self._dirty,
+            'indexing': self.indexing_status(),
             'embedding_enabled': self.embedding_provider is not None,
             'embedding_provider': self.config.embedding_provider if self.embedding_provider else 'disabled',
             'embedding_model': self.config.embedding_model if self.embedding_provider else 'N/A',
@@ -811,12 +856,24 @@ class MemoryManager:
             'rerank_enabled': self.reranker is not None,
         }
     
+    @property
+    def background_indexing(self):
+        return self._index_scope is not None
+
+    def indexing_status(self):
+        return self._scheduler.status(self._index_scope) if self._index_scope else None
+
     def mark_dirty(self):
         """Mark memory as dirty (needs sync)"""
-        self._dirty = True
-    
+        if self._index_scope and self.config.enable_auto_sync:
+            self._scheduler.request(self)
+        else:
+            self._dirty = True
+
     def close(self):
         """Close memory manager and release resources"""
+        if self._index_scope:
+            self._scheduler.close(self)
         self.storage.close()
     
     # Helper methods
