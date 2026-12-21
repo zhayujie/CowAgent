@@ -174,6 +174,8 @@ class MemoryManager:
         include_shared: bool = True,
         date_from: Optional[date] = None,
         date_to: Optional[date] = None,
+        *,
+        require_diary_hit: bool = False,
     ) -> List[SearchResult]:
         """
         Search memory with hybrid search (vector + keyword)
@@ -186,9 +188,11 @@ class MemoryManager:
             include_shared: Include shared memories
             date_from: Drop daily diary files dated before this day
             date_to: Drop daily diary files dated after this day
+            require_diary_hit: Return no results and record no hits if the
+                final selection contains only undated files.
 
-        Undated files (MEMORY.md, knowledge pages) are never dropped by the
-        date range, so core memory stays reachable whatever range is given.
+        By default, undated files (MEMORY.md, knowledge pages) stay reachable
+        whatever range is given.
             
         Returns:
             List of search results sorted by relevance
@@ -268,6 +272,11 @@ class MemoryManager:
         # can neither rescue below-threshold results nor bypass the reranker.
         filtered = self._apply_hit_boost(filtered)
         top = filtered[:max_results]
+
+        # A date probe that will be retried across all dates must not boost
+        # its own fallback or count chunks the agent never sees.
+        if require_diary_hit and not any(_diary_date(str(r.path)) is not None for r in top):
+            return []
 
         # Count one retrieval hit per returned chunk, as ranking feedback for
         # the hit-popularity boost. Opt-in only: with the boost disabled the
