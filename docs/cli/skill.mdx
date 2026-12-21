@@ -196,6 +196,36 @@ cow skill info pptx
 ```
 </CodeGroup>
 
+## snapshots (terminal only)
+
+Recover the text of one custom skill without undoing the rest of a
+[Self-Evolution](/memory/self-evolution) pass. This works from retained
+evolution backups even when [version history](/memory/history) is off.
+
+```bash
+cow skill snapshots report
+cow skill snapshots report --backup 20261220-080000-123 --diff
+cow skill snapshots report --backup 20261220-080000-123 --export-to ~/Downloads
+```
+
+Use the directory name in `skills/<name>/SKILL.md`. Add `--agent ID` to select
+another agent's own workspace. The list shows backup IDs and whether the
+current file matches each saved copy. Use an ID from that list or the daily
+evolution record. A backup can include unchanged files, and the current file
+may include later edits. A difference alone cannot identify who changed it.
+
+- `--diff` shows the saved text against the current file. This can display private content.
+- `--export-to` saves the exact previous bytes in a new, uniquely named
+  `.txt` file in an existing directory outside the selected workspace. Review
+  the copy before using it. No installed file is replaced.
+- A skill created during the pass has no previous copy in that snapshot.
+  Neither the new skill nor any later edits are removed.
+
+The command reads one top-level skill document, excluding scripts and other
+resources. Only use trusted local backups. Manifests and files are limited to
+4 MiB each. Terminal diffs require UTF-8 and at most 2,000 lines of 4,096
+characters each. For larger diffs, export the file and compare it locally.
+
 ## Skill Sources
 
 Installed skills track their origin, viewable via `/skill list`:

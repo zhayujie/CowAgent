@@ -1857,3 +1857,19 @@ def info(name):
     if len(lines) > 30:
         click.echo(f"\n  ... ({len(lines) - 30} more lines, see {skill_md})")
     click.echo()
+
+
+@skill.command("snapshots", context_settings={"help_option_names": ["-h", "--help"]})
+@click.argument("name")
+@click.option("--agent", help="Agent ID (defaults to the configured default agent).")
+@click.option("--backup", help="Self-evolution backup ID from the daily record.")
+@click.option("--diff", is_flag=True, help="Show the selected snapshot against today's SKILL.md.")
+@click.option("--export-to", type=click.Path(exists=True, file_okay=False),
+              help="Save a new text copy in this directory outside the workspace.")
+def snapshots(name, agent, backup, diff, export_to):
+    """Inspect or recover one skill document from a self-evolution snapshot."""
+    from cli.commands.skill_snapshots import inspect_snapshots
+
+    if not _SAFE_NAME_RE.fullmatch(name):
+        raise click.BadParameter("Expected a single skill directory name", param_hint="NAME")
+    inspect_snapshots(name, agent, backup, diff, export_to)
