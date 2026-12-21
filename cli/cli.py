@@ -7,6 +7,7 @@ from cli.commands.process import start, stop, restart, self_restart, update, sta
 from cli.commands.context import context
 from cli.commands.install import install_browser
 from cli.commands.knowledge import knowledge
+from cli.commands.memory import memory
 from cli.commands.backup import backup_command, restore_command
 from cli.commands.pair import pair
 from cli.commands.codex import codex
@@ -31,11 +32,12 @@ Commands:
   codex    Manage Codex subscription sign-in.
   skill    Manage CowAgent skills.
   knowledge  Manage knowledge base.
+  memory   Audit local memory index coverage.
   backup   Back up config and agent workspace.
   restore  Restore a CowAgent backup.
   install-browser  Install browser tool (Playwright + Chromium).
 
-Tip: Memory index management lives in chat — send /memory status or
+Tip: For live index status or a rebuild, send /memory status or
 /memory rebuild-index to the running agent."""
 
 
@@ -86,6 +88,7 @@ main.add_command(login)
 main.add_command(codex)
 main.add_command(context)
 main.add_command(knowledge)
+main.add_command(memory)
 main.add_command(backup_command)
 main.add_command(restore_command)
 main.add_command(install_browser)

@@ -7,6 +7,23 @@ description: "Memory and knowledge commands: run memory dream to distill recent 
 
 Manage the Agent's long-term memory system.
 
+### cow memory audit
+
+From a local shell, compare Markdown files with the last published SQLite file hashes. This works with the Agent stopped. It does not run a sync, call a model, or change source files or index rows.
+
+```sh
+cow memory audit
+cow memory audit --agent research --json --limit 20
+```
+
+The report lists relative paths for new files (`unindexed`), edits (`changed`), and indexed entries outside the current scan (`index_only`). Check for moves or a switch from shared to local knowledge before treating an entry as deleted. After a rate limit, let the next sync finish and run the audit again. The audit checks source coverage only. It cannot verify vector quality or diagnose a provider failure.
+
+The default Agent is selected unless you pass `--agent`. Disabled knowledge, dream diaries, root knowledge bookkeeping files and new blank notes are excluded. Paths may identify users, so review reports before sharing. The limit applies to listed paths, not totals.
+
+- Exit 0 means all checked sources match.
+- Exit 1 means differences were found or the index has not been created.
+- Exit 2 means the audit is incomplete. Check the reported access, encoding, link or database problem and retry. If files change during the scan, repeat it when idle.
+
 ### memory status
 
 Show the current memory index status, including database path, indexed files and chunks (total and embedded), active embedding provider / model / dimension, and warnings when vectors are missing, mismatched in dimension, or built with an older chunker.

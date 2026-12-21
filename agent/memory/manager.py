@@ -15,6 +15,7 @@ import re
 from datetime import date
 
 from common.atomic_write import write_text_atomic
+from common.memory_sources import knowledge_page, memory_note
 from common.timezone import now_in_timezone
 from agent.memory.config import MemoryConfig, get_default_memory_config
 from agent.memory.storage import MemoryStorage, MemoryChunk, SearchResult
@@ -511,15 +512,10 @@ class MemoryManager:
 
         if memory_dir.exists():
             for file_path in memory_dir.rglob("*.md"):
-                rel_parts = file_path.relative_to(workspace_dir).parts
-                if any(part.startswith('.') for part in rel_parts):
+                relative = file_path.relative_to(workspace_dir)
+                if not memory_note(relative):
                     continue
-                # Dream diaries are narrative reflections produced by Deep
-                # Dream; their factual content has already been distilled
-                # into MEMORY.md. Indexing them adds noisy near-duplicates
-                # that crowd out the authoritative entry in retrieval.
-                if "dreams" in rel_parts:
-                    continue
+                rel_parts = relative.parts
                 if "daily" in rel_parts:
                     if "users" in rel_parts or len(rel_parts) > 3:
                         user_idx = rel_parts.index("daily") + 1
@@ -546,10 +542,7 @@ class MemoryManager:
             knowledge_dir = Path(state_dir.knowledge_dir(base=workspace_dir))
             if knowledge_dir.exists():
                 for file_path in knowledge_dir.rglob("*.[mM][dD]"):
-                    # The root index.md / log.md only restate pages indexed on
-                    # their own, and change on every page write, which re-embeds
-                    # the whole file each time.
-                    if file_path.parent == knowledge_dir and file_path.name in ("index.md", "log.md"):
+                    if not knowledge_page(file_path.relative_to(knowledge_dir)):
                         continue
                     files_to_scan.append((file_path, "knowledge", "shared", None))
 
