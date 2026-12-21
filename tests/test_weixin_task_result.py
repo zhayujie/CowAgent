@@ -10,6 +10,7 @@ from agent.guest import contacts
 from agent.routing import AgentRouter
 from agent.task import runner, targets
 from agent.task import store as st
+from bridge.agent_bridge import AgentBridge
 from bridge.reply import Reply, ReplyType
 from channel.file_cache import FileCache
 from channel.weixin.weixin_channel import TEXT_CHUNK_LIMIT, WeixinChannel
@@ -30,7 +31,6 @@ def chat(tmp_path, monkeypatch):
     wx.instance_id = "personal"
     wx.api = Mock()
     wx.api.send_text.return_value = {"ret": 0}
-    wx.produce = Mock(side_effect=AssertionError("unexpected agent request"))
     wx._persist_context_tokens_locked = Mock()
     files = FileCache()
     monkeypatch.setattr("channel.file_cache.get_file_cache", lambda: files)
@@ -38,7 +38,10 @@ def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(contacts, "_record", Mock())
     monkeypatch.setattr("agent.plugin.resolve_identity", lambda **kw: None)
     registry = SimpleNamespace(default_agent_id="writer")
-    monkeypatch.setattr("agent.routing.get_agent_router", lambda: AgentRouter(registry))
+    bridge = AgentBridge.__new__(AgentBridge)
+    bridge.agent_registry = registry
+    bridge.agent_router = AgentRouter(registry)
+    monkeypatch.setattr("bridge.bridge.Bridge", lambda: SimpleNamespace(get_agent_bridge=lambda: bridge))
     ids = count(1)
 
     def send(text="/result #1", user="alice", token="fresh", **item):
@@ -47,7 +50,7 @@ def chat(tmp_path, monkeypatch):
             "item_list": [{"type": 1, "text_item": {"text": text}, **item}],
         })
 
-    return SimpleNamespace(store=store, wx=wx, files=files, send=send, out=wx.api.send_text, registry=registry)
+    return SimpleNamespace(store=store, wx=wx, files=files, send=send, out=wx.api.send_text, bridge=bridge)
 
 
 def create(chat, **changes):
@@ -206,3 +209,42 @@ def test_empty_completion_has_no_placeholder_or_old_output(chat, monkeypatch):
     monkeypatch.setattr(i18n, "get_language", lambda: "zh")
     chat.send()
     assert chat.out.call_args.args[1] == "任务 #1 已完成，没有文本结果。"
+
+
+def test_use_live_bridge_route_instead_of_a_second_router(chat, monkeypatch):
+    create(chat)
+    chat.store.update_task(1, status=st.DONE, result="report")
+    # A newly loaded registry can differ from the one serving this chat.
+    other = AgentRouter(SimpleNamespace(default_agent_id="other"))
+    monkeypatch.setattr("agent.routing.get_agent_router", lambda: other)
+    monkeypatch.setitem(conf(), "image_create_prefix", ["/"])
+    chat.send()
+    chat.out.assert_called_once_with("alice", "Task #1 result\n\nreport", "fresh")
+    assert not chat.wx.sessions
+
+
+def test_routing_failure_never_falls_back_to_a_bare_session(chat, monkeypatch):
+    create(chat)
+    chat.store.update_task(1, status=st.DONE, result="private")
+    monkeypatch.setattr(chat.bridge, "route_context", Mock(side_effect=RuntimeError("offline")))
+    monkeypatch.setattr("agent.routing.get_agent_router", lambda: chat.bridge.agent_router)
+    chat.send()
+    chat.out.assert_not_called()
+    assert not chat.wx.sessions
+
+
+def test_already_composed_session_is_used_for_lookup_and_reply(chat):
+    from bridge.context import ContextType
+    from channel.weixin.weixin_message import WeixinMessage
+
+    create(chat, session_id="selected")
+    chat.store.update_task(1, status=st.DONE, result="selected result")
+    msg = WeixinMessage({"from_user_id": "alice", "context_token": "fresh",
+                         "item_list": [{"type": 1, "text_item": {"text": "/result 1"}}]})
+    ctx = chat.wx._compose_context(ContextType.TEXT, msg.content, msg=msg, isgroup=False)
+    ctx["session_id"] = "selected"
+    chat.wx.send = Mock()
+    chat.wx.produce(ctx)
+    assert not chat.wx.sessions
+    reply, target = chat.wx.send.call_args.args
+    assert target is ctx and reply.content.endswith("selected result")

@@ -620,6 +620,10 @@ class ChatChannel(Channel):
                 self._handle_steer_command(context, session_id, instruction)
                 self._release_claim(context, session_id)
                 return
+            if re.match(r"^/result(?:\s|$)", stripped) and hasattr(self, "handle_task_result"):
+                if self.handle_task_result(context, agent_id):
+                    self._release_claim(context, session_id)
+                    return
             if self._handle_approval_reply(context):
                 self._release_claim(context, session_id)
                 return

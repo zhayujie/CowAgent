@@ -11,9 +11,9 @@ _PAGE_SIZE = 3500
 _REQUEST = re.compile(r"/result\s+#?([1-9][0-9]{0,18})(?:\s+([1-9][0-9]{0,8})@([0-9]{1,20}))?", re.I)
 
 
-def is_request(msg, raw_msg):
+def is_request(msg):
     """Ignore quotes, transcripts and mixed media even if they contain /result."""
-    items = raw_msg.get("item_list", [])
+    items = (getattr(msg, "_rawmsg", None) or {}).get("item_list", [])
     return (len(items) == 1 and items[0].get("type") == ITEM_TEXT and not items[0].get("ref_msg")
             and bool(re.match(r"^/result(?:\s|$)", msg.content.strip(), re.I)))
 
