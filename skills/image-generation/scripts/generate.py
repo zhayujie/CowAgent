@@ -6,7 +6,7 @@ Usage:
     python generate.py '<json_args>'
 
 Supported model families (each provider is tried in priority order:
-OpenAI → Gemini → Seedream → Qwen → MiniMax → CowAgent → LinkAI; missing API keys
+OpenAI → Gemini → Seedream → Qwen → MiniMax → ModelScope → CowAgent → LinkAI; missing API keys
 are skipped, and the provider that natively owns the requested model is
 promoted to the front of the queue):
 
@@ -17,6 +17,7 @@ promoted to the front of the queue):
     - doubao-seedream-* / seedream-*               → Seedream (Volcengine Ark)
     - qwen-image-2.0 / qwen-image-2.0-pro / etc.   → Qwen (DashScope)
     - image-01 / minimax-image                     → MiniMax
+    - Qwen/Qwen-Image-*                           → ModelScope (explicit provider="modelscope")
     - models served by the CowAgent API            → CowAgent (OpenAI-compatible)
     - any model                                    → LinkAI (universal proxy)
 
@@ -1089,6 +1090,142 @@ class MinimaxProvider(ImageProvider):
 
 
 # ---------------------------------------------------------------------------
+# ModelScope provider (async image-generation tasks)
+# ---------------------------------------------------------------------------
+
+class ModelScopeProvider(ImageProvider):
+    """Provider for ModelScope's asynchronous image generation API."""
+
+    DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
+    POLL_INTERVAL_SECONDS = 5
+    MAX_POLL_SECONDS = 300
+    # The API rejects any edge outside [64, 2048] ("width must be integer in
+    # [64,2048]"); its docs still quote an outdated 1664 cap for Qwen-Image.
+    MAX_EDGE = 2048
+
+    def __init__(self, api_key: str, api_base: str, model: str):
+        self.api_key = api_key
+        # Accept the bot's old default (…/v1/chat/completions) as well as …/v1.
+        api_base = api_base.rstrip("/")
+        if api_base.endswith("/chat/completions"):
+            api_base = api_base[: -len("/chat/completions")]
+        self.api_base = api_base
+        self.model = model or self.DEFAULT_MODEL
+
+    @classmethod
+    def _cap_size(cls, size: str) -> str:
+        """Scale an oversize WxH down to MAX_EDGE, keeping the aspect ratio.
+
+        Same intent as the DashScope Qwen resolver, which downgrades 3K/4K
+        tiers to 2K instead of letting the API reject them.
+        """
+        width, height = (int(v) for v in size.lower().split("x"))
+        long_edge = max(width, height)
+        if long_edge <= cls.MAX_EDGE:
+            return size
+        ratio = cls.MAX_EDGE / long_edge
+        return f"{round(width * ratio)}x{round(height * ratio)}"
+
+    def _post_task(self, payload: dict) -> dict:
+        url = f"{self.api_base}/images/generations"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "X-ModelScope-Async-Mode": "true",
+        }
+        if _HAS_REQUESTS:
+            resp = requests.post(url, headers=headers, json=payload, timeout=300)
+            return self._parse_response(resp, "create task")
+        data = json.dumps(payload).encode()
+        req = Request(url, data=data, headers=headers, method="POST")
+        with urlopen(req, timeout=300) as r:
+            return json.loads(r.read())
+
+    def _get_task(self, task_id: str) -> dict:
+        url = f"{self.api_base}/tasks/{task_id}"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "X-ModelScope-Task-Type": "image_generation",
+        }
+        if _HAS_REQUESTS:
+            resp = requests.get(url, headers=headers, timeout=60)
+            return self._parse_response(resp, "poll task")
+        req = Request(url, headers=headers, method="GET")
+        with urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+
+    @staticmethod
+    def _parse_response(resp, operation: str) -> dict:
+        if resp.status_code >= 400:
+            try:
+                body = resp.json()
+                errors = body.get("errors") or body.get("error") or {}
+                message = errors.get("message") if isinstance(errors, dict) else str(errors)
+                message = message or body.get("message") or resp.text
+            except Exception:
+                message = resp.text or resp.reason
+            raise RuntimeError(f"ModelScope API {resp.status_code} while {operation}: {message}")
+        return resp.json()
+
+    def generate(
+        self,
+        prompt: str,
+        *,
+        image_url=None,
+        quality: str | None = None,  # not supported by ModelScope
+        size: str | None = None,
+        aspect_ratio: str | None = None,
+        output_dir: str = ".",
+    ) -> list[str]:
+        payload: dict = {
+            "model": self.model,
+            "prompt": prompt,
+        }
+        # The API validates size as "WxH"; resolve tiers/ratios the same way
+        # as the other pixel-size providers, then fit the 2048-per-edge limit.
+        resolved = resolve_size(size, aspect_ratio) if (size or aspect_ratio) else None
+        if resolved:
+            payload["size"] = self._cap_size(resolved)
+
+        if image_url:
+            urls = image_url if isinstance(image_url, list) else [image_url]
+            prepared: list[str] = []
+            for url in urls:
+                if os.path.isfile(url):
+                    data = _compress_image(_load_image(url))
+                    mime = _guess_mime(data)
+                    prepared.append(f"data:{mime};base64,{base64.b64encode(data).decode()}")
+                else:
+                    prepared.append(url)
+            payload["image_url"] = prepared
+
+        create_result = self._post_task(payload)
+        task_id = create_result.get("task_id")
+        if not task_id:
+            raise RuntimeError(f"ModelScope returned no task_id: {create_result}")
+
+        deadline = time.monotonic() + self.MAX_POLL_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(self.POLL_INTERVAL_SECONDS)
+            result = self._get_task(task_id)
+            status = result.get("task_status")
+            if status == "SUCCEED":
+                output_images = result.get("output_images") or []
+                if not output_images:
+                    raise RuntimeError(f"ModelScope returned no output images: {result}")
+                return [_save_image(_load_image(url), output_dir) for url in output_images]
+            if status in ("FAILED", "CANCELED"):
+                errors = result.get("errors") or {}
+                message = errors.get("message", "") if isinstance(errors, dict) else str(errors)
+                message = message or result.get("message") or status
+                raise RuntimeError(f"ModelScope task {status}: {message}")
+
+        raise RuntimeError(
+            f"ModelScope task {task_id} timed out after {self.MAX_POLL_SECONDS}s"
+        )
+
+
+# ---------------------------------------------------------------------------
 # Provider factory
 # ---------------------------------------------------------------------------
 
@@ -1105,7 +1242,7 @@ _MODEL_PREFERRED_PROVIDER: list[tuple[tuple[str, ...], str]] = [
 ]
 
 # Default global priority when the model has no preferred provider.
-_DEFAULT_PROVIDER_ORDER = ["OpenAI", "Gemini", "Seedream", "Qwen", "MiniMax", "CowAgent", "LinkAI"]
+_DEFAULT_PROVIDER_ORDER = ["OpenAI", "Gemini", "Seedream", "Qwen", "MiniMax", "ModelScope", "CowAgent", "LinkAI"]
 
 # Aggregator providers that also accept these vendors' model ids unchanged.
 _AGGREGATOR_FAMILIES = {
@@ -1122,6 +1259,7 @@ _PROVIDER_ID_TO_LABEL = {
     "doubao": "Seedream",
     "dashscope": "Qwen",
     "minimax": "MiniMax",
+    "modelscope": "ModelScope",
     "cowagent": "CowAgent",
     "linkai": "LinkAI",
 }
@@ -1175,7 +1313,7 @@ def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, Image
 
     Behaviour:
       1. All providers with a configured API key are added in the global
-         priority order: OpenAI → Gemini → Seedream → Qwen → MiniMax → CowAgent → LinkAI.
+         priority order: OpenAI → Gemini → Seedream → Qwen → MiniMax → ModelScope → CowAgent → LinkAI.
       2. If `model` natively belongs to one of the providers AND that provider
          is configured, it is promoted to the front so it gets the first
          attempt with the right model id.
@@ -1195,6 +1333,7 @@ def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, Image
         "Seedream": os.environ.get("ARK_API_KEY", ""),
         "Qwen": os.environ.get("DASHSCOPE_API_KEY", ""),
         "MiniMax": os.environ.get("MINIMAX_API_KEY", ""),
+        "ModelScope": os.environ.get("MODELSCOPE_API_KEY", ""),
         "CowAgent": os.environ.get("COWAGENT_API_KEY", ""),
         "LinkAI": os.environ.get("LINKAI_API_KEY", ""),
     }
@@ -1204,6 +1343,7 @@ def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, Image
         "Seedream": os.environ.get("ARK_API_BASE", "https://ark.cn-beijing.volces.com/api/v3"),
         "Qwen": os.environ.get("DASHSCOPE_API_BASE", "https://dashscope.aliyuncs.com"),
         "MiniMax": os.environ.get("MINIMAX_API_BASE", "https://api.minimaxi.com"),
+        "ModelScope": os.environ.get("MODELSCOPE_API_BASE", "https://api-inference.modelscope.cn/v1"),
         "CowAgent": os.environ.get("COWAGENT_API_BASE") or "https://api.cowagent.cn/v1",
         "LinkAI": os.environ.get("LINKAI_API_BASE", "https://api.link-ai.tech"),
     }
@@ -1233,6 +1373,7 @@ def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, Image
         "Seedream": SeedreamProvider,
         "Qwen": QwenProvider,
         "MiniMax": MinimaxProvider,
+        "ModelScope": ModelScopeProvider,
         # OpenAI-compatible images API (generations + multipart edits).
         "CowAgent": OpenAIProvider,
         "LinkAI": LinkAIProvider,
@@ -1326,7 +1467,8 @@ def main():
                 f"No API key configured for {target}. "
                 "Set at least one of OPENAI_API_KEY / GEMINI_API_KEY / "
                 "ARK_API_KEY / DASHSCOPE_API_KEY / MINIMAX_API_KEY / "
-                "COWAGENT_API_KEY / LINKAI_API_KEY via the env_config tool, then try again."
+                "MODELSCOPE_API_KEY / COWAGENT_API_KEY / LINKAI_API_KEY via the "
+                "env_config tool, then try again."
             )
         }, ensure_ascii=False))
         sys.exit(1)
@@ -1371,7 +1513,8 @@ def main():
                  "Do NOT retry with the same parameters. "
                  "Ask the user to verify their API key / base URL "
                  "(OPENAI_API_KEY, GEMINI_API_KEY, ARK_API_KEY, "
-                 "DASHSCOPE_API_KEY, MINIMAX_API_KEY, COWAGENT_API_KEY, or LINKAI_API_KEY) "
+                 "DASHSCOPE_API_KEY, MINIMAX_API_KEY, MODELSCOPE_API_KEY, "
+                 "COWAGENT_API_KEY, or LINKAI_API_KEY) "
                  "via env_config."
     }, ensure_ascii=False))
     sys.exit(1)

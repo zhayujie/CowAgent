@@ -24,6 +24,14 @@ DASHSCOPE_QWEN38_VALUES = ["low", "medium", "xhigh"]
 DASHSCOPE_HIGH_MAX_VALUES = ["high", "max"]
 DASHSCOPE_MAX_ONLY_VALUES = ["max"]
 KIMI_K3_VALUES = ["low", "high", "max"]
+MODELSCOPE_QWEN35_VALUES = ["minimal", "low", "medium", "high", "xhigh"]
+MODELSCOPE_QWEN38_VALUES = ["minimal", "low", "medium", "high", "xhigh", "max"]
+MODELSCOPE_DEEPSEEK_V4_PRO_VALUES = [
+    "minimal", "low", "medium", "high", "xhigh", "max",
+]
+MODELSCOPE_DEEPSEEK_V41_FLASH_VALUES = [
+    "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+]
 # Gemini 4 always thinks; depth is set via generationConfig.thinkingConfig.thinkingLevel.
 GEMINI4_VALUES = ["low", "medium", "high"]
 GEMINI4_MODELS = ("gemini-4",)
@@ -168,6 +176,20 @@ def get_reasoning_capability(provider_id: str, model_name: str = "") -> dict:
 
     if base_pid == "gemini" and model.startswith(GEMINI4_XHIGH_MODELS):
         return _capability(GEMINI4_XHIGH_VALUES, default="high", param="thinking_level", thinking_only=True)
+    if base_pid == "modelscope":
+        # Verified against api-inference.modelscope.cn: these models accept
+        # enable_thinking and reasoning_effort. Effort and thinking_budget are
+        # mutually exclusive, so the adapter gives effort precedence.
+        if model.startswith("qwen/qwen3.5-"):
+            return _capability(MODELSCOPE_QWEN35_VALUES, default="high")
+        if model.startswith(("qwen/qwen3.8-", "qwen/qwen4-")):
+            # Qwen4 validates the same effort tiers as Qwen3.8 (plus none/off,
+            # which the global thinking toggle already covers).
+            return _capability(MODELSCOPE_QWEN38_VALUES, default="high")
+        if model.startswith("deepseek-ai/deepseek-v4-pro-0813"):
+            return _capability(MODELSCOPE_DEEPSEEK_V4_PRO_VALUES, default="high")
+        if model.startswith("deepseek-ai/deepseek-v4.1-flash-1017"):
+            return _capability(MODELSCOPE_DEEPSEEK_V41_FLASH_VALUES, default="high")
 
     if base_pid == "gemini" and model.startswith(GEMINI4_MODELS):
         return _capability(GEMINI4_VALUES, default="medium", param="thinking_level", thinking_only=True)

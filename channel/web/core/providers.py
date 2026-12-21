@@ -154,6 +154,14 @@ PROVIDER_MODELS = OrderedDict([
         "api_base_default": "",
         "models": [],
     }),
+    ("modelscope", {
+        "label": {"zh": "魔搭社区", "en": "ModelScope"},
+        "api_key_field": "modelscope_api_key",
+        "api_base_key": "modelscope_base_url",
+        "api_base_default": "https://api-inference.modelscope.cn/v1",
+        "api_base_placeholder": _PLACEHOLDER_V1,
+        "models": const.MODELSCOPE_MODEL_LIST,
+    }),
     ("cowagent", {
         "label": "CowAgent",
         "api_key_field": "cowagent_api_key",
