@@ -269,11 +269,21 @@ class ChatChannel(Channel):
             logger.debug("[chat_channel] type={}, content={}".format(context.type, context.content))
             if context.type == ContextType.TEXT or context.type == ContextType.IMAGE_CREATE:  # 文字和图片消息
                 context["channel"] = e_context["channel"]
+                native = self.try_media_reply(context)
+                if native is not None:
+                    return native
                 reply = super().build_reply_content(context.content, context)
             elif context.type == ContextType.VOICE:  # 语音消息
                 cmsg = context["msg"]
                 cmsg.prepare()
                 file_path = context.content
+                native = self.try_media_reply(context)
+                if native is not None:
+                    try:
+                        os.remove(file_path)
+                    except OSError:
+                        pass
+                    return native
                 wav_path = os.path.splitext(file_path)[0] + ".wav"
                 try:
                     any_to_wav(file_path, wav_path)
@@ -313,6 +323,10 @@ class ChatChannel(Channel):
                 logger.warning("[chat_channel] unknown context type: {}".format(context.type))
                 return
         return reply
+
+    def try_media_reply(self, context):
+        """Channels with a trusted attachment can opt in after access and plugin checks."""
+        return None
 
     def _safe_text_to_voice(self, text):
         """Synthesise ``text`` into a voice Reply, or ``None`` when TTS is unusable.

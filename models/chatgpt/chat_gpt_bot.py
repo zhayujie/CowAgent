@@ -213,6 +213,44 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
             reply = Reply(ReplyType.ERROR, _t("Bot不支持处理{}类型的消息", "Bot does not support message type {}").format(context.type))
             return reply
 
+    def try_media_reply(self, context, path, prompt, kind):
+        """Return None only when the original ASR/file path should run."""
+        from models.openai.native_media import media_completion, read_media
+        from models.openai.openai_http_client import DEFAULT_API_BASE
+
+        model = context.get("gpt_model") or self.args["model"]
+        client = self._get_http_client()
+        if (self._bot_type not in ("", None, const.OPENAI, const.CHATGPT)
+                or model != const.GPT_63_ASTRA
+                or not responses_adapter.use_responses_api(model, self._openai_api_type())
+                or client.api_base != DEFAULT_API_BASE
+                or not (context.get("openai_api_key") or client.api_key)):
+            return None
+        media = read_media(path, kind)
+        if media is None:
+            return None
+        if conf().get("rate_limit_chatgpt") and not self.tb4chatgpt.get_token():
+            return Reply(ReplyType.ERROR, "Rate limit reached. Please try again later.")
+
+        session_id = context["session_id"]
+        session = self.sessions.build_session(session_id)
+        try:
+            answer = media_completion(
+                client, model, session.messages, media, kind, prompt,
+                context.get("openai_api_key") or None, self.args.get("timeout"),
+            )
+        except Exception:
+            # Never log an upstream error body. It can echo the recording.
+            logger.warning("[ChatGPT] Native media request failed")
+            return Reply(ReplyType.ERROR, "Could not process this media. Please try again.")
+        if answer is None:
+            return None
+        # Only commit a completed turn. Neither bytes nor a remote handle
+        # should be visible to token accounting or later requests.
+        self.sessions.session_query(f"[{kind}] {prompt}".strip(), session_id)
+        self.sessions.session_reply(answer, session_id)
+        return Reply(ReplyType.TEXT, answer)
+
     def reply_image(self, context):
         """
         Process image message using OpenAI Vision API

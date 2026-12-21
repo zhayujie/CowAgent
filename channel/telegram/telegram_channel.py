@@ -351,6 +351,12 @@ class TelegramChannel(ChatChannel):
             file_cache = get_file_cache()
             session_id = self._compute_session_id(update)
 
+            # Preserve provenance separately. A typed "[file: ...]" must never
+            # give a sender permission to upload a local path.
+            native_media = self._native_media_enabled(is_group)
+            video = native_media and ctype == ContextType.FILE and (message.video or message.video_note)
+            video_path = content if video and caption else None
+
             # Media + caption together: treat as a complete query and bypass the cache
             if ctype in (ContextType.IMAGE, ContextType.FILE) and caption:
                 tag = "image" if ctype == ContextType.IMAGE else "file"
@@ -366,20 +372,25 @@ class TelegramChannel(ChatChannel):
                 logger.info(f"[Telegram] Image cached for session {session_id}, waiting for query...")
                 return
             elif ctype == ContextType.FILE:
-                file_cache.add(session_id, content, file_type="file")
+                file_cache.add(session_id, content, file_type="file",
+                               source="telegram_video" if video else None)
                 logger.info(f"[Telegram] File cached for session {session_id}: {content}")
                 return
 
             if ctype == ContextType.TEXT:
-                cached_files = file_cache.get(session_id)
+                cached_files = file_cache.pop(session_id)
                 if cached_files:
+                    # Mixed batches stay on the existing file path.
+                    video_path = None
+                    if (message.text and len(cached_files) == 1
+                            and cached_files[0].get("source") == "telegram_video"):
+                        video_path = cached_files[0]["path"]
                     refs = []
                     for fi in cached_files:
                         ftype = fi["type"]
                         tag = ftype if ftype in ("image", "video") else "file"
                         refs.append(f"[{tag}: {fi['path']}]")
                     tg_msg.content = (tg_msg.content or "") + "\n" + "\n".join(refs)
-                    file_cache.clear(session_id)
                     logger.info(f"[Telegram] Attached {len(cached_files)} cached file(s) to query")
 
             # Dispatch to cow main pipeline (reuses ChatChannel._compose_context routing)
@@ -392,6 +403,10 @@ class TelegramChannel(ChatChannel):
             if context:
                 context["session_id"] = session_id
                 context["receiver"] = str(chat.id)
+                if native_media and ctype == ContextType.VOICE:
+                    context["audio_caption"] = caption
+                elif video_path:
+                    context["video_attachment"] = video_path
                 context["telegram_chat_id"] = chat.id
                 context["telegram_reply_to_msg_id"] = message.message_id if is_group else None
                 from agent.team_addressing import stamp_speaker_from_channel
@@ -401,6 +416,27 @@ class TelegramChannel(ChatChannel):
 
         except Exception as e:
             logger.error(f"[Telegram] _on_message error: {e}", exc_info=True)
+
+    @staticmethod
+    def _native_media_enabled(is_group):
+        return (not is_group and not conf().get("agent", True)
+                and conf().get("open_ai_native_media") is True)
+
+    def try_media_reply(self, context):
+        if not self._native_media_enabled(context.get("isgroup")):
+            return None
+        if context.type == ContextType.VOICE and "audio_caption" in context:
+            caption = context.kwargs.pop("audio_caption")
+            if context.content == context["msg"].content:
+                return self.build_media_reply(context, context.content, caption, "audio")
+        if context.type == ContextType.TEXT and "video_attachment" in context:
+            video = context.kwargs.pop("video_attachment")
+            suffix = f"\n[file: {video}]"
+            if context.content.endswith(suffix):
+                prompt = context.content[:-len(suffix)].strip()
+                if prompt:
+                    return self.build_media_reply(context, video, prompt, "video")
+        return None
 
     async def _parse_message(self, message):
         """Parse a telegram message and return (ctype, content, caption).
