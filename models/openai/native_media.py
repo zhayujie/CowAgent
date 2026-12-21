@@ -67,13 +67,14 @@ def _uploaded_video(client, api_key, timeout, data):
     url = client.api_base + "/files"
     headers = client._build_headers(api_key, None, url)
     headers.pop("Content-Type", None)
-    options = dict(headers=headers, proxies=client.proxies, timeout=timeout or client.timeout,
-                   allow_redirects=False)
+    request_timeout = timeout or client.timeout
+    options = dict(headers=headers, proxies=client.proxies, allow_redirects=False)
     # Expiry covers an interrupted upload, lost response or failed DELETE.
     upload = requests.post(
         url, files={"file": ("video.mp4", data, "video/mp4")},
         data={"purpose": "user_data", "expires_after[anchor]": "created_at",
-              "expires_after[seconds]": "3600"}, **options,
+              "expires_after[seconds]": "3600"},
+        timeout=request_timeout, **options,
     )
     if not 200 <= upload.status_code < 300:
         raise ValueError("Video upload failed")
@@ -84,7 +85,7 @@ def _uploaded_video(client, api_key, timeout, data):
         yield file_id
     finally:
         try:
-            deleted = requests.delete(f"{url}/{file_id}", **options)
+            deleted = requests.delete(f"{url}/{file_id}", timeout=request_timeout, **options)
             deleted.raise_for_status()
             if deleted.json().get("deleted") is not True:
                 raise ValueError("Deletion not confirmed")

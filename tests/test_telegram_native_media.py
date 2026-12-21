@@ -15,6 +15,7 @@ from bridge.bridge import Bridge
 from bridge.reply import Reply, ReplyType
 from channel import channel, file_cache
 from channel.telegram import telegram_channel as tg
+from models.openai.openai_http_client import DEFAULT_TIMEOUT
 
 
 @pytest.fixture
@@ -48,6 +49,7 @@ def chat(tmp_path, monkeypatch):
         if (request.url.endswith("/files") or request.method == "DELETE"
                 or b"input_audio" in request.body or b"input_video_reference" in request.body):
             assert kw["allow_redirects"] is False
+            assert kw["timeout"] == cfg.get("request_timeout", DEFAULT_TIMEOUT)
         wire.append(request)
         response = requests.Response()
         response.status_code = 200
@@ -131,7 +133,10 @@ def test_inline_audio_once(chat, tmp_path, kind, ext, caplog):
 
 
 @pytest.mark.parametrize("cached", [True, False])
-def test_video_once(chat, tmp_path, cached):
+@pytest.mark.parametrize("timeout", [None, 17])
+def test_video_once(chat, tmp_path, cached, timeout):
+    if timeout is not None:
+        chat.cfg["request_timeout"] = timeout
     data = clip(tmp_path, "mp4")
     if cached:
         assert chat.receive("video", data) is None
