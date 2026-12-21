@@ -1,0 +1,14 @@
+{
+  "documents": {
+    "runbook": "Restarting the Atlas worker requires a maintenance window.",
+    "release": "Atlas deployment guide for the operations team.",
+    "support": "Contact the support desk for billing questions."
+  },
+  "k": 2,
+  "baseline": {},
+  "candidate": {"min_score": 0.99},
+  "cases": [
+    {"id": "handoff", "query": "Atlas", "expected": ["runbook", "release"]},
+    {"id": "billing", "query": "billing", "expected": ["support"]}
+  ]
+}
