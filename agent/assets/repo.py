@@ -50,6 +50,8 @@ MAX_DIFF_LINES = 3000
 # folded into one delta-compressed pack once there are this many of either.
 COMPACT_OBJECTS = 2000
 COMPACT_PACKS = 20
+# Bound decoded data per delta search, not the number of records in the pack.
+COMPACT_BATCH_BYTES = 16 * 1024 * 1024
 DELTA_WINDOW = 4
 # Files past this size are stored whole. Working out a delta between two unlike
 # files takes time that grows with the square of their size (about 2 s at
@@ -606,16 +608,58 @@ def _kept(pack) -> bool:
     return bool(base) and os.path.exists(base + ".keep")
 
 
+def _pack_records(store, ids: Iterable[bytes]):
+    """Stream bounded batches into one pack. A single large object can exceed the target."""
+    batch = []
+    size = 0
+    for sha in ids:
+        obj = store[sha]
+        length = obj.raw_length()
+        if batch and size + length > COMPACT_BATCH_BYTES:
+            yield from _batch_records(store, batch)
+            batch = []
+            size = 0
+        batch.append(obj)
+        size += length
+    if batch:
+        yield from _batch_records(store, batch)
+
+
+def _batch_records(store, objects):
+    # Working out a delta is slow, so a file is only compared with other
+    # versions of its path in this batch; one seen for the first time, or
+    # past DELTA_MAX_BYTES, is stored whole, which keeps a first sync of
+    # many files cheap.
+    paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
+    versions: Dict[bytes, int] = {}
+    for obj in objects:
+        if isinstance(obj, Blob) and obj.id in paths:
+            versions[paths[obj.id]] = versions.get(paths[obj.id], 0) + 1
+    similar, whole = [], []
+    for obj in objects:
+        path = paths.get(obj.id)
+        if not isinstance(obj, Blob):
+            similar.append((obj, path or b""))
+        elif path is not None and versions[path] > 1 and obj.raw_length() <= DELTA_MAX_BYTES:
+            similar.append((obj, path))
+        else:
+            whole.append((obj, None))
+    _, records = pack_objects_to_data(similar, deltify=True, delta_window_size=DELTA_WINDOW)
+    _, plain = pack_objects_to_data(whole, deltify=False)
+    yield from records
+    yield from plain
+
+
 def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PACKS) -> int:
     """Fold loose objects and small packs into one delta-compressed pack;
     the number of objects packed. Each version of a note differs little from
     the last, so deltas are what keep a long history small. Packs made by
-    earlier passes are left alone: one pass only ever holds one batch."""
+    earlier passes are left alone: one pass writes one pack in batches."""
     # Private calls whose names moved between dulwich releases; without them
     # history simply stays as it is.
     delete_loose = getattr(store, "delete_loose_object", None) or getattr(store, "_remove_loose_object", None)
     if delete_loose is None or not all(hasattr(store, n) for n in (
-            "_iter_loose_objects", "_get_loose_object", "_remove_pack", "add_pack_data")):
+            "_iter_loose_objects", "_remove_pack", "add_pack_data")):
         return 0
     try:
         loose = list(store._iter_loose_objects())
@@ -624,39 +668,19 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
             return 0
         if not loose and len(small) < 2:
             return 0
-        objects, seen = [], set()
-        for obj in [store._get_loose_object(sha) for sha in loose] + [o for p in small for o in p.iterobjects()]:
-            if obj is not None and obj.id not in seen:
-                seen.add(obj.id)
-                objects.append(obj)
-        # Working out a delta is slow, so a file is only compared with other
-        # versions of its path in this batch; one seen for the first time, or
-        # past DELTA_MAX_BYTES, is stored whole, which keeps a first sync of
-        # many files cheap.
-        paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
-        versions: Dict[bytes, int] = {}
-        for obj in objects:
-            if isinstance(obj, Blob) and obj.id in paths:
-                versions[paths[obj.id]] = versions.get(paths[obj.id], 0) + 1
-        similar, whole = [], []
-        for obj in objects:
-            path = paths.get(obj.id)
-            if not isinstance(obj, Blob):
-                similar.append((obj, path or b""))
-            elif path is not None and versions[path] > 1 and obj.raw_length() <= DELTA_MAX_BYTES:
-                similar.append((obj, path))
-            else:
-                whole.append((obj, None))
-        count, records = pack_objects_to_data(similar, deltify=True, delta_window_size=DELTA_WINDOW)
-        rest, plain = pack_objects_to_data(whole, deltify=False)
-        new = store.add_pack_data(count + rest, itertools.chain(records, plain))
-        if new is not None and hasattr(new, "keep"):
+        # An object can be in more than one source pack. Count distinct IDs
+        # before writing the header, without holding the decoded objects.
+        ids = dict.fromkeys(itertools.chain(loose, *small))
+        new = store.add_pack_data(len(ids), _pack_records(store, ids))
+        if new is None:
+            return 0
+        if hasattr(new, "keep"):
             new.keep(b"cowagent")
         for sha in loose:
             delete_loose(sha)
         removed = []
         for pack in small:
-            if new is not None and pack.name() == new.name():
+            if pack.name() == new.name():
                 continue
             try:
                 store._remove_pack(pack)
@@ -670,8 +694,8 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
             for key, pack in list(cache.items()):
                 if any(pack is p for p in removed):
                     del cache[key]
-        logger.info(f"[Assets] Compacted {len(objects)} history objects")
-        return len(objects)
+        logger.info(f"[Assets] Compacted {len(ids)} history objects")
+        return len(ids)
     except Exception as e:
         logger.warning(f"[Assets] Compacting history failed: {e}")
         return 0

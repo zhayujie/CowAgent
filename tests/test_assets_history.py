@@ -302,6 +302,61 @@ def test_compact_stores_large_files_whole(tmp_path, monkeypatch):
     assert set(versions) <= blobs
 
 
+def test_compact_bounds_decoded_batches_in_one_pack(tmp_path, monkeypatch):
+    from dulwich.objects import Blob
+    from agent.assets import repo as repo_mod
+    repo = make(tmp_path, "a")
+    blobs = [Blob.from_string(bytes([i]) * 1024) for i in range(12)]
+    # Overlap two small packs and a loose object to exercise the pack count.
+    repo.store.add_objects([(blob, None) for blob in blobs[:7]])
+    repo.store.add_objects([(blob, None) for blob in blobs[6:11]])
+    for blob in blobs[10:]:
+        repo.store.add_object(blob)
+    repo = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    sizes = []
+    real = repo_mod.pack_objects_to_data
+
+    def observe(objects, **kw):
+        sizes.append(sum(obj.raw_length() for obj, _ in objects))
+        return real(objects, **kw)
+
+    monkeypatch.setattr(repo_mod, "COMPACT_BATCH_BYTES", 3072)
+    monkeypatch.setattr(repo_mod, "pack_objects_to_data", observe)
+    assert repo_mod.compact(repo.store, objects_at=10) == len(blobs)
+    assert max(sizes) <= 3072
+    assert not list(repo.store._iter_loose_objects())
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    assert len(reopened.store.packs) == 1
+    for blob in blobs:
+        assert reopened.blob(blob.id) == blob.data
+
+
+def test_compact_keeps_sources_when_a_later_batch_fails(tmp_path, monkeypatch):
+    from dulwich.objects import Blob
+    from agent.assets import repo as repo_mod
+    repo = make(tmp_path, "a")
+    blobs = [Blob.from_string(bytes([i]) * 1024) for i in range(12)]
+    for blob in blobs:
+        repo.store.add_object(blob)
+    real = repo_mod.pack_objects_to_data
+    batches = 0
+
+    def fail_second(objects, **kw):
+        nonlocal batches
+        if objects:
+            batches += 1
+            if batches == 2:
+                raise OSError("disk full")
+        return real(objects, **kw)
+
+    monkeypatch.setattr(repo_mod, "COMPACT_BATCH_BYTES", 3072)
+    monkeypatch.setattr(repo_mod, "pack_objects_to_data", fail_second)
+    assert repo_mod.compact(repo.store, objects_at=10) == 0
+    assert set(repo.store._iter_loose_objects()) == {blob.id for blob in blobs}
+    for blob in blobs:
+        assert repo.blob(blob.id) == blob.data
+
+
 def test_compact_leaves_an_earlier_pass_alone(tmp_path):
     from agent.assets.repo import compact
     repo = make(tmp_path, "a")
