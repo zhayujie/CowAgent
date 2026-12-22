@@ -33,6 +33,9 @@ class Bash(BaseTool):
     _IS_WIN = sys.platform == "win32"
     _PROGRESS_MAX_BYTES = 4 * 1024
     _PROGRESS_INTERVAL = 0.5
+    # Short stderr section appended to a successful command's stdout.
+    _STDERR_SECTION_LINES = 20
+    _STDERR_SECTION_BYTES = 2 * 1024
     # cmd.exe command line limit is ~8191 chars; rewrite python -c above this.
     _WIN_CMD_SAFE_LEN = 7000
     # A command that finishes early returns early, so a generous default costs
@@ -400,12 +403,21 @@ SAFETY:
                 except Exception as retry_err:
                     logger.warning(f"[Bash] Retry failed: {retry_err}")
 
-            # When command succeeds with stdout, keep output clean (stderr goes to server log only).
-            # When command fails or stdout is empty, include stderr so the agent can diagnose.
+            # When the command succeeds with stdout, keep stdout as the output but
+            # still report stderr: tools like pip, git and curl warn there while
+            # exiting 0. The section is capped so a noisy command cannot bury stdout.
             if result.returncode == 0 and result.stdout.strip():
                 output = result.stdout
-                if result.stderr:
-                    logger.info(f"[Bash] stderr (not forwarded): {result.stderr[:500]}")
+                if result.stderr.strip():
+                    section = truncate_tail(
+                        result.stderr.strip(),
+                        self._STDERR_SECTION_LINES,
+                        self._STDERR_SECTION_BYTES,
+                    )
+                    output += ("\n[stderr]\n" if output.endswith("\n") else "\n\n[stderr]\n")
+                    output += section.content
+                    if section.truncated:
+                        output += "\n\n[stderr truncated]"
             else:
                 output = result.stdout
                 if result.stderr:
