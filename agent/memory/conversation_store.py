@@ -3195,7 +3195,10 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
             try:
                 default_store._ensure_composite_key(conn)
             except Exception as e:
-                logger.warning(f"[ConvMigrate] composite-key upgrade failed: {e}")
+                # Legacy keys can silently discard another Agent's rows on
+                # INSERT OR IGNORE. Leave its source and merge marker untouched.
+                logger.warning(f"[ConvMigrate] composite-key upgrade failed, skipping merge: {e}")
+                return
             finally:
                 conn.close()
         # The rebuild swapped the physical tables; drop the cached schema
