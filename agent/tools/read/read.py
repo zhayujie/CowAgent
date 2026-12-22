@@ -14,6 +14,7 @@ from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.utils.file_state import note_read
 from agent.tools.utils.truncate import truncate_head, format_size, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES
+from common.text_encoding import decode_text
 from common.utils import expand_path
 
 EMPTY_FILE_NOTICE = "[File exists but is empty]"
@@ -501,17 +502,20 @@ class Read(BaseTool):
                     "message": f"文件过大 ({format_size(file_size)} > 50MB)，无法读取内容。文件路径: {absolute_path}"
                 })
             
-            # Read file (utf-8-sig strips BOM automatically on Windows)
             # Note: Truncation is unified via truncate_head (DEFAULT_MAX_LINES / DEFAULT_MAX_BYTES)
             # so that offset/limit can paginate the entire file correctly.
-            with open(absolute_path, 'r', encoding='utf-8-sig') as f:
-                content = f.read()
+            with open(absolute_path, 'rb') as f:
+                content, encoding = decode_text(f.read())
+            content = content.replace('\r\n', '\n').replace('\r', '\n')
 
             result, error = self._paginate(
                 split_lines(content), offset, limit, display_path
             )
             if error:
                 return ToolResult.fail(error)
+            if encoding != 'utf-8':
+                # Needed to open the file in a script, and to save it unchanged.
+                result["encoding"] = encoding
 
             # Record the read so edit/write can warn if the file changes later.
             note_read(absolute_path)
