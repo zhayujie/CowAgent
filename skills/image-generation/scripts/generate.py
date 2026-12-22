@@ -1009,7 +1009,8 @@ class MinimaxProvider(ImageProvider):
 
     def __init__(self, api_key: str, api_base: str, model: str):
         self.api_key = api_key
-        self.api_base = api_base.rstrip("/")
+        # The configured base may already end in `/v1` (the form chat uses).
+        self.api_base = re.sub(r"/v1$", "", api_base.rstrip("/"))
         self.model = _MINIMAX_MODEL_ALIASES.get((model or "").lower(), model or self.DEFAULT_MODEL)
 
     def generate(

@@ -1,6 +1,6 @@
 """`dashscope_api_base` holds the SDK form (`https://<host>/api/v1`), which
 memory embeddings and the image-generation skill have to adapt to their own
-endpoints."""
+endpoints. The skill's MiniMax provider has the same issue with a `/v1` base."""
 
 import importlib.util
 from pathlib import Path
@@ -53,3 +53,24 @@ def test_qwen_image_url_has_one_api_version_segment(monkeypatch, configured):
         generate.QwenProvider("key", configured, "").generate("a cat")
 
     assert urls == [f"{HOST}/api/v1/services/aigc/multimodal-generation/generation"]
+
+
+@pytest.mark.parametrize("configured", [
+    "https://api.minimaxi.com",
+    "https://api.minimaxi.com/v1",
+    "https://api.minimaxi.com/v1/",
+])
+def test_minimax_image_url_has_one_api_version_segment(monkeypatch, configured):
+    urls = []
+
+    def fake_post(url, **kwargs):
+        urls.append(url)
+        raise RuntimeError("stop after the request")
+
+    monkeypatch.setattr(generate, "_HAS_REQUESTS", True)
+    monkeypatch.setattr(generate, "requests", type("R", (), {"post": staticmethod(fake_post)}), raising=False)
+
+    with pytest.raises(RuntimeError):
+        generate.MinimaxProvider("key", configured, "").generate("a cat")
+
+    assert urls == ["https://api.minimaxi.com/v1/image_generation"]
