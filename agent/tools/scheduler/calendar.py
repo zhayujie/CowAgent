@@ -18,8 +18,8 @@ from agent.tools.scheduler.time_utils import occurrences_between, upcoming_occur
 
 # More slots than this for one task on one day are shown as a summary.
 DENSE_PER_DAY = 6
-# Enough for a task firing every minute through a week.
-MAX_SLOTS = 12000
+# The calendar API accepts 14 days. Allow a minute per slot even on a 25-hour day.
+MAX_SLOTS = 14 * 25 * 60
 # The scheduler still fires an occurrence this late (see SchedulerService._is_task_due).
 CATCH_UP_SECONDS = 600
 # A run may start a little before its slot when clocks drift.
