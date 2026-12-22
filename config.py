@@ -656,11 +656,11 @@ FILL_ONLY_KEYS = frozenset({
 })
 
 # Variables this module writes from config but never reads back into it.
-# skills/image-generation/scripts/generate.py treats DASHSCOPE_API_BASE and
-# MINIMAX_API_BASE as host roots and appends `/api/v1`, `/v1` itself, while
-# dashscope_bot / minimax_bot expect the versioned base already in the value.
-# The two consumers disagree on the format, so importing one would break chat
-# for whoever exported it in the skill's shape.
+# skills/image-generation/scripts/generate.py accepts DASHSCOPE_API_BASE and
+# MINIMAX_API_BASE with or without the version path, but dashscope_bot /
+# minimax_bot expect the versioned base already in the value. A bare host root
+# is valid for the skill only, so importing one would break chat for whoever
+# exported it in that shape.
 EXPORT_ONLY_ENV = frozenset({
     "dashscope_api_base",
     "minimax_api_base",

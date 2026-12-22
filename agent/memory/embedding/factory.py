@@ -15,6 +15,7 @@ Two paths:
 
 import hashlib
 import os
+import re
 import threading
 import time
 
@@ -290,6 +291,16 @@ def _resolve_api_base(provider_key: str, default_base: str) -> str:
     if provider_key == "cowagent":
         from models.cowagent_provider import resolve_cowagent_credentials
         return resolve_cowagent_credentials()[1]
+
+    # `dashscope_api_base` is the SDK form used by chat (`<root>/api/v1`), while
+    # embeddings are served by the OpenAI-compatible route on the same host.
+    if provider_key == "dashscope":
+        raw_base = conf().get("dashscope_api_base")
+        value = raw_base.strip().rstrip("/") if isinstance(raw_base, str) else ""
+        if not value:
+            return default_base
+        root = re.sub(r"/(api|compatible-mode)/v1$", "", value)
+        return f"{root}/compatible-mode/v1"
 
     base_map = {
         "openai":    "open_ai_api_base",
