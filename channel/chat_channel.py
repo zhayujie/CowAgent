@@ -29,6 +29,15 @@ class DeliveryUncertainError(RuntimeError):
     """The receiver may already have the reply. Do not send it again."""
 
 
+# A bare URL in running text ends at whitespace or CJK/fullwidth/Arabic
+# punctuation. CJK replies put no space after a URL, so a plain [^\s]+ run
+# swallows the following punctuation and any later URL into one match. The
+# punctuation is listed explicitly: whole Unicode blocks (\u3000-\u303f,
+# \uff00-\uffef) also hold letters and digits that are valid in file names
+# (fullwidth digits, halfwidth katakana, the iteration mark U+3005).
+_BARE_URL_CHARS = r'[^\s\u3001\u3002\u3008-\u3011\u201c\u201d\u2026\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\u060c\u061b]'
+
+
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑
 class ChatChannel(Channel):
     name = None  # 登录的用户名
@@ -473,8 +482,8 @@ class ChatChannel(Channel):
             (r'!\[.*?\]\(([^\)]+)\)', 'image'),   # ![alt](url) - 默认图片
             (r'<img[^>]+src=["\']([^"\']+)["\']', 'image'),  # <img src="url">
             (r'<video[^>]+src=["\']([^"\']+)["\']', 'video'),  # <video src="url">
-            (r'https?://[^\s]+\.(?:jpg|jpeg|png|gif|webp)', 'image'),  # 直接的图片URL
-            (r'https?://[^\s]+\.(?:mp4|avi|mov|wmv|flv)', 'video'),  # 直接的视频URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:jpg|jpeg|png|gif|webp)', 'image'),  # 直接的图片URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:mp4|avi|mov|wmv|flv)', 'video'),  # 直接的视频URL
         ]
         
         for pattern, media_type in patterns:
