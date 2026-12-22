@@ -28,7 +28,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from dulwich.diff_tree import tree_changes
 from dulwich.index import commit_tree
 from dulwich.object_store import iter_tree_contents
-from dulwich.objects import Blob, Commit
+from dulwich.objects import Blob, Commit, hex_to_filename
 from dulwich.pack import pack_objects_to_data
 from dulwich.repo import Repo
 from dulwich.walk import ORDER_TOPO, Walker
@@ -242,7 +242,9 @@ class AssetRepo:
             out = {}
             for rel, (mtime_ns, size, mode, sha) in raw.items():
                 sha = sha.encode("ascii")
-                if sha in self.store:
+                # Not ``sha in self.store``: that reads and unpacks each loose object.
+                if (self.store.contains_packed(sha)
+                        or os.path.exists(hex_to_filename(self.store.path, sha))):
                     out[rel] = (int(mtime_ns), int(size), int(mode), sha)
             return out
         except FileNotFoundError:
