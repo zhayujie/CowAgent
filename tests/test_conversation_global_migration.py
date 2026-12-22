@@ -285,3 +285,29 @@ def test_secondary_agent_store_binds_global_even_under_identity_scope(tmp_path, 
         assert Path(s._db_path) == global_db, f"bound {s._db_path}, expected global"
         assert s._agent_id == "pm-agent"
     assert not (pm_ws / "memory" / "long-term" / "index.db").exists()
+
+
+def test_failed_key_upgrade_leaves_secondary_history_for_retry(tmp_path, restore_registry, monkeypatch):
+    _install_registry(tmp_path, ["default", "research"], "default")
+    _seed_legacy_db(tmp_path / "default", "shared", "original")
+    _seed_legacy_db(tmp_path / "research", "shared", "secondary")
+    store = get_conversation_store()
+
+    def fail_upgrade(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_ensure_composite_key", fail_upgrade)
+        migrate_conversations_to_global(kickoff_async=False)
+
+    # The old keys would silently reject both rows for the second Agent.
+    source = tmp_path / "research" / "memory" / "long-term" / "index.db"
+    with closing(sqlite3.connect(source)) as conn:
+        assert conn.execute("SELECT session_id, seq FROM messages").fetchall() == [("shared", 0)]
+    assert store.load_messages("shared")[0]["content"] == _message("original")["content"]
+
+    # A completion marker left by the failed attempt would prevent this retry.
+    clear_conversation_store_cache()
+    migrate_conversations_to_global(kickoff_async=False)
+    research = get_conversation_store(str(tmp_path / "research"))
+    assert [m["content"] for m in research.load_messages("shared")] == [_message("secondary")["content"]]
