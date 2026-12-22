@@ -144,3 +144,13 @@ def test_pre_keeps_code_as_written(html, expected):
 )
 def test_images_become_markdown(html, base_url, expected):
     assert WebFetch._extract_text(html, base_url) == expected
+
+
+def test_inert_templates_do_not_contribute_text_or_consume_visible_images():
+    html = (
+        '<p>Before<template><pre>placeholder</pre><template>nested</template>'
+        '<img src="/photo.png" alt="draft"><script>ignored()</script>sample</template> after.</p>'
+        '<img src="/photo.png" alt="Published">'
+    )
+    text = WebFetch._extract_text(html, "https://example.com/")
+    assert text.splitlines() == ["Before after.", "![Published](https://example.com/photo.png)"]

@@ -234,7 +234,7 @@ class _PageTextParser(HTMLParser):
         # Decode character references once, in text rather than in markup.
         super().__init__(convert_charrefs=True)
         self.parts = []
-        self.hidden_tag = None
+        self.hidden_tags = []
         self.pre_blocks = []
         self.pre_parts = []
         self.pre_depth = 0
@@ -242,11 +242,12 @@ class _PageTextParser(HTMLParser):
         self.seen_images = set()
 
     def handle_starttag(self, tag, attrs):
-        if self.hidden_tag:
+        # Templates may nest and contain scripts, styles and placeholder images.
+        if tag in ("script", "style", "template"):
+            self.hidden_tags.append(tag)
+        if self.hidden_tags:
             return
-        if tag in ("script", "style"):
-            self.hidden_tag = tag
-        elif tag == "br" or tag in self._BLOCK_TAGS:
+        if tag == "br" or tag in self._BLOCK_TAGS:
             self._line_break(forced=tag == "br")
         elif tag == "img" and not self.pre_depth:
             self._image(dict(attrs))
@@ -271,9 +272,9 @@ class _PageTextParser(HTMLParser):
         self.parts.append(f"![{alt}]({url})")
 
     def handle_endtag(self, tag):
-        if self.hidden_tag:
-            if tag == self.hidden_tag:
-                self.hidden_tag = None
+        if self.hidden_tags:
+            if tag == self.hidden_tags[-1]:
+                self.hidden_tags.pop()
         elif tag in self._BLOCK_TAGS:
             if tag == "pre" and self.pre_depth:
                 self.pre_depth -= 1
@@ -283,7 +284,7 @@ class _PageTextParser(HTMLParser):
 
     def handle_data(self, data):
         data = data.replace(_PRE_MARK, "")
-        if data and not self.hidden_tag:
+        if data and not self.hidden_tags:
             (self.pre_parts if self.pre_depth else self.parts).append(data)
 
     def close(self):
