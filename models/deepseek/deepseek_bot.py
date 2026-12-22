@@ -763,7 +763,7 @@ class DeepSeekBot(Bot, OpenAICompatibleBot):
             if "error" in data:
                 return {"error": True, "message": data["error"].get("message", str(data["error"]))}
             content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-            usage = data.get("usage", {})
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
             return {
                 "model": vision_model,
                 "content": content,

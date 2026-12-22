@@ -711,7 +711,7 @@ class MimoBot(Bot, OpenAICompatibleBot):
             choice = data.get("choices", [{}])[0].get("message", {})
             # 部分模型在多模态下会把答案塞在 reasoning_content 而非 content
             content = choice.get("content") or choice.get("reasoning_content") or ""
-            usage = data.get("usage", {})
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
             return {
                 "model": vision_model,
                 "content": content,
