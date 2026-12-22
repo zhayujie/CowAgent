@@ -145,7 +145,15 @@ export class HttpClient {
     if (!this.token) {
       return {};
     }
-    return (await this.confirmIdentity()) === 'ok' ? {Authorization: `Bearer ${this.token}`} : {};
+    const baseUrl = this.baseUrl;
+    const identity = await this.confirmIdentity();
+    if (identity === 'unreachable') {
+      // Sent without the token, the request would come back as a 401 and pass
+      // for a dead session, signing the app out over a network hiccup.
+      this.onReach?.(baseUrl, false);
+      throw new ApiError('network', 'Network request failed');
+    }
+    return identity === 'ok' ? {Authorization: `Bearer ${this.token}`} : {};
   }
 
   url(path: string): string {
