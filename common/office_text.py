@@ -58,6 +58,8 @@ def _plain_docx_paragraph(paragraph):
         for node in run:
             if node.tag == f"{_W}t":
                 parts.append(node.text or "")
+            elif node.tag == f"{_W}noBreakHyphen":
+                parts.append("-")
             elif node.tag == f"{_W}tab":
                 parts.append("\t")
             elif node.tag in (f"{_W}br", f"{_W}cr"):

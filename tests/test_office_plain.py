@@ -22,6 +22,19 @@ def test_docx_plain_matches_python_docx(tmp_path):
     assert docx_text_plain(path) == "\n".join(iter_docx_body_text(docx.Document(path)))
 
 
+def test_docx_plain_preserves_nonbreaking_hyphens(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "code.docx"
+    doc = docx.Document()
+    # Word can store the hyphen in a product code as a separate run element.
+    run = doc.add_paragraph().add_run("AB")
+    run._r.append(docx.oxml.OxmlElement("w:noBreakHyphen"))
+    run.add_text("123")
+    doc.save(path)
+
+    assert docx_text_plain(path) == "AB-123"
+
+
 def test_pptx_plain_follows_slide_order(tmp_path):
     pptx = pytest.importorskip("pptx")
     from pptx.util import Inches
