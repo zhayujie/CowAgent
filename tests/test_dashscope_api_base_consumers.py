@@ -74,3 +74,19 @@ def test_minimax_image_url_has_one_api_version_segment(monkeypatch, configured):
         generate.MinimaxProvider("key", configured, "").generate("a cat")
 
     assert urls == ["https://api.minimaxi.com/v1/image_generation"]
+
+
+@pytest.mark.parametrize("configured, expected", [
+    (f"{HOST}/api/v1", f"{HOST}/api/v1"),
+    (f" {HOST}/api/v1/ ", f"{HOST}/api/v1"),
+    (f"{HOST}/compatible-mode/v1", f"{HOST}/api/v1"),
+])
+def test_chat_sdk_base_takes_either_form(monkeypatch, configured, expected):
+    pytest.importorskip("dashscope")
+    from models.dashscope import dashscope_bot
+
+    monkeypatch.setattr(dashscope_bot, "conf", lambda: {"dashscope_api_base": configured})
+    monkeypatch.setattr(dashscope_bot.dashscope, "base_http_api_url", "unset", raising=False)
+    dashscope_bot.DashscopeBot._apply_base_url()
+
+    assert dashscope_bot.dashscope.base_http_api_url == expected
