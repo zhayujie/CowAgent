@@ -31,8 +31,11 @@ class DeliveryUncertainError(RuntimeError):
 
 # A bare URL in running text ends at whitespace or CJK/fullwidth/Arabic
 # punctuation. CJK replies put no space after a URL, so a plain [^\s]+ run
-# swallows the following punctuation and any later URL into one match.
-_BARE_URL_CHARS = r'[^\s\u3000-\u303f\uff00-\uffef\u060c\u061b]'
+# swallows the following punctuation and any later URL into one match. The
+# punctuation is listed explicitly: whole Unicode blocks (\u3000-\u303f,
+# \uff00-\uffef) also hold letters and digits that are valid in file names
+# (fullwidth digits, halfwidth katakana, the iteration mark U+3005).
+_BARE_URL_CHARS = r'[^\s\u3001\u3002\u3008-\u3011\u201c\u201d\u2026\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\u060c\u061b]'
 
 
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑

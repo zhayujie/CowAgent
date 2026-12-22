@@ -41,6 +41,16 @@ def _media_urls(ch, text):
          ["https://a.com/1.png", "https://a.com/2.png"]),
         ("视频：https://a.com/v.mp4，封面：https://a.com/c.jpg",
          ["https://a.com/c.jpg", "https://a.com/v.mp4"]),
+        # Letters and digits in the fullwidth/CJK blocks stay part of the name.
+        ("https://a.com/１月.png", ["https://a.com/１月.png"]),
+        ("https://a.com/ﾃｽﾄ.png", ["https://a.com/ﾃｽﾄ.png"]),
+        ("https://a.com/人々.png", ["https://a.com/人々.png"]),
+        # Curly quotes and the ellipsis also end a URL.
+        ("https://a.com/1.png\u201c和\u201dhttps://a.com/2.png",
+         ["https://a.com/1.png", "https://a.com/2.png"]),
+        ("https://a.com/1.png\u2026https://a.com/2.png",
+         ["https://a.com/1.png", "https://a.com/2.png"]),
+
     ],
 )
 def test_bare_media_urls_stop_at_cjk_punctuation(sent, text, expected):
