@@ -925,6 +925,13 @@ class ConversationStore:
             from common.utils import current_agent_run_id
             run_id = current_agent_run_id() or ""
 
+        # The source may already own seq 0..N in this session. Wait before
+        # taking the store lock or allocating the first live sequence number.
+        if self._agent_id:
+            pending = _pending_imports.get((self._db_path, self._agent_id))
+            if pending is not None:
+                pending.wait()
+
         now = int(time.time())
         with self._lock:
             conn = self._connect()
@@ -3132,6 +3139,7 @@ def clear_conversation_store_cache() -> None:
 # ---------------------------------------------------------------------------
 
 _CONV_TABLES = ("sessions", "messages", "runs")
+_pending_imports: Dict[tuple, threading.Event] = {}
 
 
 def _mark_migration_done(conn: sqlite3.Connection, key: str, value: str = "") -> None:
@@ -3169,9 +3177,8 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
     * **Level 2 (multi-Agent only, asynchronous):** copy each *non-default*
       Agent's conversation rows into the global file, tagged with that Agent's
       id, then rename the source tables aside (never drop). This reads other
-      Agents' files and only affects when their history becomes visible in the
-      aggregate view, so it runs on a background thread and resumes on the next
-      start if interrupted.
+      Agents' files on a background thread. A live append waits for its own
+      Agent's import so it cannot claim a sequence number from the old file.
 
     Safe to call any number of times; both levels are guarded by their own
     idempotency checks.
@@ -3213,52 +3220,53 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
     # Clearing forces every subsequent open to re-resolve to the global file.
     clear_conversation_store_cache()
 
-    if kickoff_async:
-        threading.Thread(
-            target=_merge_secondary_agents,
-            args=(),
-            name="conv-merge",
-            daemon=True,
-        ).start()
-    else:
-        _merge_secondary_agents()
+    from common.utils import expand_path
 
-
-def _merge_secondary_agents() -> None:
-    """Copy each non-default Agent's conversation tables into the global file.
-
-    Per Agent: one transaction, ``INSERT OR IGNORE`` for idempotency, a
-    ``_migration_meta`` marker so a restart never repeats it, and a rename of
-    the source tables to ``*_migrated_<ts>`` so the rows stay recoverable and a
-    lost marker still cannot double-import (the source table is simply gone).
-    A failure is logged and isolated to that Agent; the source file keeps
-    serving until the next attempt.
-    """
-    try:
-        from agent.registry import get_agent_registry
-        from common.utils import expand_path
-        registry = get_agent_registry()
-    except Exception:
+    # Publish the barriers before returning control to the channels. Use the
+    # same roster snapshot for the worker, even if the registry changes.
+    pending = {}
+    for profile in agents:
+        if profile.id == registry.default_agent_id:
+            continue
+        try:
+            workspace = Path(expand_path(str(profile.workspace))).resolve()
+            src = workspace / "memory" / "long-term" / "index.db"
+            if src == default_store._db_path or not src.exists():
+                continue
+        except Exception as e:
+            logger.warning(f"[ConvMigrate] Cannot resolve source for '{profile.id}': {e}")
+            continue
+        key = (default_store._db_path, profile.id)
+        with _store_lock:
+            if key not in _pending_imports:
+                ready = threading.Event()
+                _pending_imports[key] = ready
+                pending[key] = (str(src), ready)
+    if not pending:
         return
 
-    default_id = registry.default_agent_id
-    global_store = get_conversation_store()
-    global_path = str(global_store._db_path)
-
-    for profile in registry.list(include_disabled=True):
-        if profile.id == default_id:
-            continue
-        agent_id = profile.id
+    def merge():
         try:
-            src_path = str(
-                Path(expand_path(str(profile.workspace))).resolve()
-                / "memory" / "long-term" / "index.db"
-            )
-        except Exception:
-            continue
-        if src_path == global_path or not Path(src_path).exists():
-            continue
+            _merge_secondary_agents(default_store, pending)
+        finally:
+            # Also unblock writers if opening the database failed.
+            with _store_lock:
+                for key, (_, event) in pending.items():
+                    event.set()
+                    del _pending_imports[key]
 
+    if kickoff_async:
+        try:
+            threading.Thread(target=merge, name="conv-merge", daemon=True).start()
+            return
+        except Exception as e:
+            logger.warning(f"[ConvMigrate] Could not start merge worker, importing inline: {e}")
+    merge()
+
+
+def _merge_secondary_agents(global_store: ConversationStore, pending: dict) -> None:
+    """Copy each source once and release its writers before the next import."""
+    for (_, agent_id), (src_path, ready) in pending.items():
         marker = f"merged_agent:{agent_id}"
         with global_store._lock:
             conn = global_store._raw_connect()
@@ -3283,6 +3291,7 @@ def _merge_secondary_agents() -> None:
                 )
             finally:
                 conn.close()
+                ready.set()
 
 
 def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> None:
