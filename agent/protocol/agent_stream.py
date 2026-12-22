@@ -1419,6 +1419,12 @@ class AgentStreamExecutor:
         except Exception as e:
             logger.warning(f"[Outbound] Could not read held calls: {e}")
 
+        # Reset the run-scoped MCP tool-retrieval accumulator. On-demand tool
+        # retrieval only grows this set within a run, so a tool that already
+        # produced a tool_use never disappears from the schema mid-run (which
+        # would make Claude/MiniMax raise a message-format error).
+        self._retrieved_mcp_names = set()
+
         # Trim context ONCE before the agent loop starts, not during tool steps.
         # This ensures tool_use/tool_result chains created during the current run
         # are never stripped mid-execution (which would cause LLM loops).
@@ -1430,12 +1436,6 @@ class AgentStreamExecutor:
         self._validate_and_fix_messages()
 
         self._emit_event("agent_start")
-
-        # Reset the run-scoped MCP tool-retrieval accumulator. On-demand tool
-        # retrieval only grows this set within a run, so a tool that already
-        # produced a tool_use never disappears from the schema mid-run (which
-        # would make Claude/MiniMax raise a message-format error).
-        self._retrieved_mcp_names = set()
 
         final_response = ""
         turn = 0
@@ -2492,7 +2492,7 @@ class AgentStreamExecutor:
                 # Message-format errors have no token budget to hit, so they skip
                 # straight to the context reset below.
                 if is_context_overflow and _overflow_stage == 0:
-                    if self._smart_compact_to_budget(error_str):
+                    if self._smart_compact_to_budget(error_str, tools_schema or []):
                         logger.warning("🔄 Smart-compacted context to fit the reported limit, retrying...")
                         return self._call_llm_stream(
                             retry_on_empty=retry_on_empty,
@@ -3295,6 +3295,42 @@ class AgentStreamExecutor:
         """
         return identify_complete_turns(self.messages)
     
+    def _tool_schema_tokens(self, tools_schema=None) -> int:
+        """Count the failed request's definitions, or estimate them before retrieval."""
+        def estimate(schema):
+            if not schema:
+                return 0
+            return self.agent._estimate_text_tokens(json.dumps(schema, ensure_ascii=False))
+
+        try:
+            if tools_schema is not None:
+                return estimate(tools_schema)
+            tools = [t for t in getattr(self, "tools", {}).values() if is_tool_available(t)]
+            if not tools:
+                return 0
+
+            from config import conf
+            if conf().get("mcp_tool_retrieval_enabled", False):
+                from agent.tools.mcp.mcp_tool import McpTool
+                mcp = [t for t in tools if isinstance(t, McpTool)]
+                threshold = int(conf().get("mcp_tool_retrieval_threshold", 20) or 20)
+                if len(mcp) > threshold:
+                    builtin = [t for t in tools if not isinstance(t, McpTool)]
+                    names = getattr(self, "_retrieved_mcp_names", set())
+                    top_k = int(conf().get("mcp_tool_retrieval_top_k", 10) or 10)
+                    if names:
+                        tools = builtin + [t for t in mcp if t.name in names]
+                    elif 0 < top_k < len(mcp):
+                        # Cold trim precedes retrieval. Reserve average-sized slots
+                        # without embedding the query twice or changing the selection.
+                        fixed = estimate(build_tools_schema(builtin, agent=self.agent))
+                        pool = estimate(build_tools_schema(mcp, agent=self.agent))
+                        return fixed + round(pool * top_k / len(mcp))
+            return estimate(build_tools_schema(tools, agent=self.agent))
+        except Exception as e:
+            logger.debug(f"[Agent] Tool schema token estimate skipped: {e}")
+            return 0
+
     def _estimate_turn_tokens(self, turn: Dict) -> int:
         """估算一个轮次的 tokens"""
         return sum(
@@ -3380,7 +3416,7 @@ class AgentStreamExecutor:
     _RE_OVERFLOW_LIMIT = re.compile(r"maximum context length is\s+(\d+)\s*tokens", re.I)
     _RE_OVERFLOW_COMPLETION = re.compile(r"(\d+)\s+in the completion", re.I)
 
-    def _overflow_input_budget(self, error_str: str) -> int:
+    def _overflow_input_budget(self, error_str: str, tools_schema=None) -> int:
         """
         Compute the input-token budget to compact toward after an overflow.
 
@@ -3404,10 +3440,11 @@ class AgentStreamExecutor:
         system_tokens = self.agent._estimate_message_tokens(
             {"role": "system", "content": self.system_prompt}
         )
-        budget = int((window - completion - system_tokens) * 0.9)
+        tools_tokens = self._tool_schema_tokens(tools_schema)
+        budget = int((window - completion - system_tokens - tools_tokens) * 0.9)
         return max(2000, budget)
 
-    def _smart_compact_to_budget(self, error_str: str) -> bool:
+    def _smart_compact_to_budget(self, error_str: str, tools_schema=None) -> bool:
         """
         Compact the working context toward the provider's reported limit using
         the SAME smart strategy as the proactive _trim_messages, just repeated
@@ -3424,7 +3461,7 @@ class AgentStreamExecutor:
         """
         COMPRESS_THRESHOLD = 5
 
-        input_budget = self._overflow_input_budget(error_str)
+        input_budget = self._overflow_input_budget(error_str, tools_schema)
         original_count = len(self.messages)
 
         turns = self._identify_complete_turns()
@@ -3581,7 +3618,7 @@ class AgentStreamExecutor:
         if not turns:
             return
 
-        # Step 2: Calculate the token budget (context window - output reserve - system prompt)
+        # Step 2: Reserve space for output, the system prompt and tool definitions.
         # Get context window from agent (based on model)
         context_window = self.agent._get_model_context_window()
 
@@ -3602,7 +3639,9 @@ class AgentStreamExecutor:
             max_tokens = input_ceiling
 
         system_tokens = self.agent._estimate_message_tokens({"role": "system", "content": self.system_prompt})
-        budget = max_tokens - system_tokens
+        tools_tokens = self._tool_schema_tokens()
+        overhead = system_tokens + tools_tokens
+        budget = max_tokens - overhead
         current_tokens = sum(self._estimate_turn_tokens(turn) for turn in turns)
 
         # Step 3: Trim to satisfy BOTH constraints (AND):
@@ -3612,7 +3651,7 @@ class AgentStreamExecutor:
         # History is only kept when it fits within the token budget AND the
         # turn cap. If both are already satisfied, keep everything untouched
         # (no trimming, no summary LLM call).
-        if current_tokens + system_tokens <= max_tokens and len(turns) <= self.max_context_turns:
+        if current_tokens <= budget and len(turns) <= self.max_context_turns:
             new_messages = []
             for turn in turns:
                 new_messages.extend(turn['messages'])
@@ -3632,9 +3671,9 @@ class AgentStreamExecutor:
 
         if budget <= 0:
             logger.warning(
-                f"[Agent] System prompt (~{system_tokens} tok) alone exceeds the "
-                f"context budget ({max_tokens} tok); keeping only the previous turn. "
-                f"Shrink the injected workspace files or raise agent_max_context_tokens."
+                f"[Agent] System prompt (~{system_tokens} tok) and tool schemas "
+                f"(~{tools_tokens} tok) leave no history budget ({max_tokens} tok). "
+                f"Reduce the prompt or tools, or raise agent_max_context_tokens."
             )
 
         # However tight the budget, keep the previous turn beside the current
@@ -3669,7 +3708,7 @@ class AgentStreamExecutor:
         # already thin. This keeps the user query + final reply of each turn.
         COMPRESS_THRESHOLD = 5
         if (not kept_previous and len(kept_turns) < COMPRESS_THRESHOLD
-                and kept_tokens + system_tokens > max_tokens):
+                and kept_tokens > budget):
             compressed_turns = []
             for t in kept_turns:
                 compressed = compress_turn_to_text_only(t)
@@ -3681,15 +3720,15 @@ class AgentStreamExecutor:
             new_tokens = sum(self._estimate_turn_tokens(t) for t in compressed_turns)
             logger.info(
                 f"📦 Context tokens exceeded (turns<{COMPRESS_THRESHOLD}): "
-                f"~{kept_tokens + system_tokens} > {max_tokens}, "
+                f"~{kept_tokens + overhead} > {max_tokens}, "
                 f"compressed {len(kept_turns)} turns to plain text "
-                f"(~{kept_tokens + system_tokens} -> ~{new_tokens + system_tokens} tokens)"
+                f"(~{kept_tokens + overhead} -> ~{new_tokens + overhead} tokens)"
             )
             kept_turns = compressed_turns
 
         logger.info(
-            f"💾 Context trim: {len(turns)} turns (~{current_tokens + system_tokens} tok)"
-            f" -> {len(kept_turns)} turns (budget {budget + system_tokens} tok, turn cap {self.max_context_turns})"
+            f"💾 Context trim: {len(turns)} turns (~{current_tokens + overhead} tok)"
+            f" -> {len(kept_turns)} turns (budget {max_tokens} tok, turn cap {self.max_context_turns})"
         )
 
         # Flush discarded turns to daily memory + inject context summary
