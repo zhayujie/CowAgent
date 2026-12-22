@@ -459,10 +459,7 @@ class MemoryManager:
             keys = [key(text) for text in texts]
             missing = [t for t, k in zip(texts, keys) if k not in saved]
         try:
-            if self._index_scope:
-                vectors = provider.embed_batch(missing, before_batch=self._scheduler.before_batch)
-            else:
-                vectors = provider.embed_batch(missing)
+            vectors = provider.embed_batch(missing)
         except EmbeddingRateLimitError as exc:
             from common.log import logger
             completed = {k: saved[k] for k in keys if k in saved}
@@ -472,11 +469,6 @@ class MemoryManager:
             if len({len(vector) for vector in completed.values()}) > 1:
                 completed.clear()
             delay = exc.retry_after
-            if self._index_scope:
-                if not exc.server_delay:
-                    delay *= self._scheduler.backoff
-                    self._scheduler.backoff = min(64, self._scheduler.backoff * 2)
-                delay = max(delay, provider.index_interval)
             deadline = time.time() + delay
             self.storage.defer_embeddings(scope, deadline, completed)
             self._retry_at = deadline
@@ -699,6 +691,10 @@ class MemoryManager:
             self._dirty = False
             return
 
+        if self._index_scope and not force:
+            self._sync_background(pending, files_before)
+            return
+
         # Pass 2: single batched embed across all pending chunks.
         # CRITICAL: never touch the index until we hold valid embeddings.
         # If embed_batch fails, leave the existing index intact (chunks +
@@ -716,11 +712,6 @@ class MemoryManager:
             if force:
                 raise
             from common.log import logger
-            if self._index_scope:
-                self._dirty = True
-                if not isinstance(e, InterruptedError):
-                    logger.error("[MemoryManager] Background embedding failed (%s)", type(e).__name__)
-                return
             logger.error(
                 f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
                 f"chunks across {len(pending)} files: {e}. "
@@ -733,7 +724,99 @@ class MemoryManager:
             self._dirty = True
             return
 
-        # Pass 3: inline persist — same self-contained reasoning as Pass 1.
+        return self._publish_files(pending, all_embeddings, files_before, force)
+
+    def _sync_background(self, pending, files_before):
+        """Checkpoint each successful request and publish files as they become ready."""
+        from common.log import logger
+
+        provider = self.embedding_provider
+        scope = self._index_scope
+        self._retry_at, saved = self.storage.embedding_checkpoint(scope, time.time())
+        if self._retry_at is not None:
+            self._dirty = True
+            return
+
+        def valid(vector):
+            # The SQLite vector encoding is float32, even when HTTP returns doubles.
+            return (vector and len(vector) == provider.dimensions
+                    and all(type(x) in (int, float) and abs(x) <= 3.4028234663852886e38 for x in vector))
+
+        # Schedule each file for the batch containing its last missing input.
+        # Batch zero can publish from a prior checkpoint without spending quota.
+        size = min(provider.index_batch_size, provider.max_batch_size)
+        ready, missing, publish = {}, {}, {}
+        batches = [[]]
+        for entry in pending:
+            keys = [MemoryStorage.compute_hash(scope + text) for text in entry["texts"]]
+            entry["keys"] = keys
+            last = 0
+            for key, text in zip(keys, entry["texts"]):
+                if valid(saved.get(key)):
+                    ready[key] = saved[key]
+                    continue
+                if key not in missing:
+                    if len(missing) % size == 0:
+                        batches.append([])
+                    batches[-1].append((key, text, entry))
+                    missing[key] = len(batches) - 1
+                last = max(last, missing[key])
+            publish.setdefault(last, []).append(entry)
+
+        if len(ready) != len(saved):
+            self.storage.defer_embeddings(scope, 0, ready)
+        remaining = len(missing)
+        for number, batch in enumerate(batches):
+            if batch:
+                self._scheduler.before_batch(remaining)
+                # The source may have changed during a long pacing wait.
+                sources = {e["file_path"]: e for _, _, e in batch}
+                if any(not self._same_input(e) for e in sources.values()):
+                    self.mark_dirty()
+                    return
+                if self._scheduler.interrupted():
+                    self._dirty = True
+                    return
+                self._scheduler.reserve_batch()
+                try:
+                    vectors = provider.embed_batch([text for _, text, _ in batch], retry=False)
+                except EmbeddingRateLimitError as exc:
+                    delay = exc.retry_after
+                    if not exc.server_delay:
+                        delay *= self._scheduler.backoff
+                        self._scheduler.backoff = min(64, self._scheduler.backoff * 2)
+                    delay = max(delay, provider.index_interval)
+                    self._retry_at = time.time() + delay
+                    self.storage.defer_embeddings(scope, self._retry_at, {}, append=True)
+                    logger.warning("[MemoryManager] Rate limited at batch %d, %d inputs pending, retry in %.1fs",
+                                   number, remaining, delay)
+                    self._dirty = True
+                    return
+                if len(vectors) != len(batch) or not all(map(valid, vectors)):
+                    raise ValueError("Invalid background embedding batch")
+                completed = {item[0]: vector for item, vector in zip(batch, vectors)}
+                self.storage.defer_embeddings(scope, 0, completed, append=True)
+                ready.update(completed)
+                remaining -= len(batch)
+
+            files = publish.get(number)
+            if files:
+                embeddings = [ready[k] for entry in files for k in entry["keys"]]
+                if not self._publish_files(files, embeddings, files_before, force=False):
+                    return
+                files_before = 1
+        self.storage.clear_pending_embeddings()
+        self._dirty = False
+
+    @staticmethod
+    def _same_input(entry):
+        try:
+            current = entry["file_path"].read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return False
+        return MemoryStorage.compute_hash(current) == entry["file_hash"]
+
+    def _publish_files(self, pending, all_embeddings, files_before, force):
         recheck_inputs = not force and (self._index_scope or self.storage.get_meta("embedding_retry") is not None)
         replacement_chunks = []
         replacement_files = []
@@ -764,14 +847,11 @@ class MemoryManager:
             if recheck_inputs:
                 # The last batch may have been in flight while the file changed.
                 try:
-                    current = entry["file_path"].read_text(encoding="utf-8")
-                except FileNotFoundError:
-                    self.mark_dirty()
-                    return
+                    unchanged = self._same_input(entry)
                 except OSError:
                     self._dirty = True
                     return
-                if MemoryStorage.compute_hash(current) != entry["file_hash"]:
+                if not unchanged:
                     self.mark_dirty()
                     return
             stat = entry["file_path"].stat()
@@ -806,6 +886,8 @@ class MemoryManager:
             except Exception:
                 pass
 
+        if self._index_scope:
+            return True
         self.storage.clear_pending_embeddings()
         self._dirty = False
 

@@ -1243,17 +1243,23 @@ class MemoryStorage:
             self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
             self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
 
-    def defer_embeddings(self, scope, retry_at, vectors):
-        """Stage only an interrupted sync, outside the searchable index."""
+    def defer_embeddings(self, scope, retry_at, vectors, *, append=False):
+        """Stage validated inputs outside the searchable index.
+
+        A paced worker adds only its latest page or updates the cooldown.
+        A fresh scan can replace the checkpoint to drop obsolete inputs.
+        """
         with self._lock, self.conn:
             self.conn.execute("""
                 CREATE TABLE IF NOT EXISTS pending_embeddings (
                     input_hash TEXT PRIMARY KEY, embedding BLOB NOT NULL
                 )
             """)
-            self.conn.execute("DELETE FROM pending_embeddings")
+            previous = self.get_meta("embedding_retry") if append else None
+            if not previous or json.loads(previous)[0] != scope:
+                self.conn.execute("DELETE FROM pending_embeddings")
             self.conn.executemany(
-                "INSERT INTO pending_embeddings VALUES (?, ?)",
+                "INSERT OR REPLACE INTO pending_embeddings VALUES (?, ?)",
                 ((key, SQLiteVectorBackend._encode_embedding(vec)) for key, vec in vectors.items()),
             )
             self.conn.execute(

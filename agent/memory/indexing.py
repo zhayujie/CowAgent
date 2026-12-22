@@ -97,11 +97,14 @@ class IndexScheduler:
                     or (self.pending and self.pending._index_scope != self.scope))
 
     def before_batch(self, remaining):
-        # Never hold the storage lock or sleep on the search thread.
+        # The wall-clock deadline survives restarts, the monotonic one
+        # protects requests in this process from a forward clock adjustment.
+        key = "index_not_before:" + self.scope
+        deadline = float(self.active.storage.get_meta(key) or 0)
         with self.changed:
             self.remaining = remaining
             while not self.interrupted():
-                delay = self.next_batch - time.monotonic()
+                delay = max(deadline - time.time(), self.next_batch - time.monotonic())
                 if delay <= 0:
                     break
                 self.state = "pacing"
@@ -109,7 +112,12 @@ class IndexScheduler:
             else:
                 raise InterruptedError
             self.state = "running"
-            self.next_batch = time.monotonic() + self.active.embedding_provider.index_interval
+
+    def reserve_batch(self):
+        # A crash in the HTTP call must not release the reserved slot.
+        interval = self.active.embedding_provider.index_interval
+        self.active.storage.set_meta("index_not_before:" + self.scope, str(time.time() + interval))
+        self.next_batch = time.monotonic() + interval
 
     def _run(self):
         while True:
@@ -139,6 +147,9 @@ class IndexScheduler:
                 self.retry_at = 0
             try:
                 manager._sync_files()
+            except InterruptedError:
+                # A rebuild, scope switch or close interrupted a pacing wait.
+                manager._dirty = True
             except Exception as exc:
                 logger.warning("[MemoryManager] Background indexing failed (%s)", type(exc).__name__)
                 manager._dirty = True

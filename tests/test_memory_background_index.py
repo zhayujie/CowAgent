@@ -1,5 +1,7 @@
 """Background indexing with real Markdown, SQLite and a simulated endpoint."""
 import asyncio
+import sqlite3
+from contextlib import closing
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -195,6 +197,8 @@ def test_rebuild_interrupts_pacing_and_propagates_errors(workspace, monkeypatch)
     with pytest.raises(ValueError, match="nonempty"):
         manager.sync_files(force=True)
     manager.mark_dirty()
+    # The preceding indexing request reserved a slot even though the rebuild interrupted it.
+    advance(manager, clock, 2)
     until(lambda: manager.indexing_status()["state"] == "failed")
     assert manager.storage.get_file_hash(note.name) == manager.storage.compute_hash("# 777")
 
@@ -277,3 +281,144 @@ def test_closing_coalesced_session_does_not_cancel_retry(workspace):
     until(lambda: manager.indexing_status()["state"] == "idle")
     assert calls[2:] == [(1018, [64])]
     assert manager.storage.get_stats()["embedded"] == 65
+
+
+@pytest.mark.parametrize("size,expected", [(3, 3), (1000, 64), (True, 64), (0, 64), (2.5, 64)])
+def test_batch_size_only_caps_background_indexing(monkeypatch, size, expected):
+    settings = {"index_interval_seconds": {"openai": 2}, "index_batch_size": {"openai": size}}
+    monkeypatch.setattr("config.conf", lambda: {
+        "embedding_provider": "openai", "open_ai_api_key": "test", "memory": settings,
+    })
+    provider = create_default_embedding_provider()
+    assert provider.index_batch_size == expected
+    assert provider.max_batch_size == 64
+    settings["index_interval_seconds"] = {"gemini": 2}
+    assert create_default_embedding_provider().index_batch_size == 64
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_ordinary_restart_publishes_complete_files_only(workspace, monkeypatch, edit):
+    create, note, calls, clock = workspace
+    first = create()
+    first.embedding_provider.index_batch_size = 2
+    note.write_text("# 100\nfirstready")
+    second = first.config.get_memory_dir() / "large.md"
+    second.write_text(markdown(3))
+
+    def post(url, headers, json, timeout):
+        offsets = [int(t.split()[1]) for t in json["input"]]
+        # A second connection must see the reservation before any HTTP response.
+        with closing(sqlite3.connect(first.config.get_db_path())) as db:
+            deadline = db.execute("SELECT value FROM _meta WHERE key=?",
+                                  ("index_not_before:" + first._index_scope,)).fetchone()
+            calls.append((clock[0], offsets, float(deadline[0])))
+        response = Mock(status_code=200)
+        response.json.return_value = {"data": [{"embedding": [i, 1]} for i in offsets]}
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+    first.sync_files()
+    until(lambda: first.indexing_status()["state"] == "pacing")
+    assert calls == [(1000, [100, 0], 1002)]
+    assert first.storage.search_keyword("firstready")
+    assert first.storage.get_file_hash("memory/large.md") is None
+    first.close()
+    monkeypatch.setattr(indexing.IndexScheduler, "_instances", {})
+    advance(first, clock, 1)
+    manager = create()
+    manager.embedding_provider.index_batch_size = 2
+    AgentInitializer._sync_memory(None, manager)
+    until(lambda: manager.indexing_status()["state"] == "pacing")
+    assert len(calls) == 1
+    if edit:
+        second.write_text(markdown(3).replace("# 1", "# 81"))
+    advance(manager, clock, 1)
+    until(lambda: manager.indexing_status()["state"] == "idle")
+    expected = [81 if edit else 1, 2]
+    assert calls[1:] == [(1002, expected, 1004)]
+    assert manager.storage.get_file_hash("memory/large.md") == manager.storage.compute_hash(second.read_text())
+    rows = manager.storage.conn.execute(
+        "SELECT text, embedding FROM chunks WHERE path='memory/large.md' ORDER BY start_line"
+    )
+    assert [(int(text.split()[1]), manager.storage._decode_embedding(blob)) for text, blob in rows] == [
+        (i, [i, 1]) for i in [0] + expected
+    ]
+    assert manager.storage.get_meta("embedding_retry") is None
+
+
+@pytest.mark.parametrize("bad", [[], [1.], [1., float("inf")], [float("nan"), 1.], [1., 1e100]])
+def test_invalid_page_is_never_staged_or_published(workspace, monkeypatch, bad):
+    create, note, calls, clock = workspace
+    manager = create()
+    note.write_text(markdown(2))
+    monkeypatch.setattr(manager.embedding_provider, "embed_batch", lambda *a, **kw: [[0., 1.], bad])
+    manager.mark_dirty()
+    until(lambda: manager.indexing_status()["state"] == "failed")
+    assert manager.storage.get_meta("embedding_retry") is None
+    assert manager.storage.get_file_hash(note.name) is None
+
+
+def test_failed_publication_reuses_successful_batch_during_pacing(workspace, monkeypatch):
+    create, note, calls, clock = workspace
+    manager = create()
+    note.write_text("# 1\noldword")
+    manager.sync_files(force=True)
+    calls.clear()
+    note.write_text("# 2\nnewword")
+
+    def fail(*args):
+        raise RuntimeError("write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager.storage, "_upsert_chunks", fail)
+        manager.sync_files()
+        until(lambda: manager.indexing_status()["state"] == "failed")
+    assert manager.storage.search_keyword("oldword")
+    assert manager.storage.get_file_hash(note.name) == manager.storage.compute_hash("# 1\noldword")
+    manager.sync_files()
+    until(lambda: manager.indexing_status()["state"] == "idle")
+    assert calls == [(1000, [2])]
+    assert manager.storage.search_keyword("newword")
+
+
+def test_edit_in_flight_preserves_old_file_and_reuses_unchanged_input(workspace, monkeypatch):
+    create, note, calls, clock = workspace
+    manager = create()
+    note.write_text("# 99\noldword")
+    manager.sync_files(force=True)
+    old_hash = manager.storage.get_file_hash(note.name)
+    note.write_text(markdown(2))
+    calls.clear()
+
+    def post(url, headers, json, timeout):
+        offsets = [int(t.split()[1]) for t in json["input"]]
+        calls.append(offsets)
+        if len(calls) == 1:
+            note.write_text(markdown(2).replace("# 1", "# 88"))
+        response = Mock(status_code=200)
+        response.json.return_value = {"data": [{"embedding": [i, 1]} for i in offsets]}
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+    manager.mark_dirty()
+    until(lambda: manager.indexing_status()["state"] == "pacing")
+    assert manager.storage.get_file_hash(note.name) == old_hash
+    assert manager.storage.search_keyword("oldword")
+    advance(manager, clock, 2)
+    until(lambda: manager.indexing_status()["state"] == "idle")
+    assert calls == [[0, 1], [88]]
+    assert manager.storage.get_file_hash(note.name) == manager.storage.compute_hash(note.read_text())
+    rows = manager.storage.conn.execute("SELECT embedding FROM chunks ORDER BY start_line")
+    assert [manager.storage._decode_embedding(row[0]) for row in rows] == [[0, 1], [88, 1]]
+
+
+def test_duplicate_inputs_share_a_slot_but_both_files_are_published(workspace):
+    create, note, calls, clock = workspace
+    manager = create()
+    manager.embedding_provider.index_batch_size = 1
+    note.write_text("# 6")
+    (manager.config.get_memory_dir() / "copy.md").write_text("# 6")
+    manager.mark_dirty()
+    until(lambda: manager.indexing_status()["state"] == "idle")
+    assert calls == [(1000, [6])]
+    assert manager.storage.get_stats()["embedded"] == 2

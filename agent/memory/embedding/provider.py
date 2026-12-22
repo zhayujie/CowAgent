@@ -337,6 +337,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         self.query_instruction = query_instruction or ""
         self.index_interval = 0.0
         self.max_batch_size = max(1, int(max_batch_size or 1))
+        self.index_batch_size = self.max_batch_size
 
         if require_api_key and (not self.api_key or self.api_key in ["", "YOUR API KEY", "YOUR_API_KEY"]):
             raise ValueError("Embedding API key is not configured")
@@ -435,7 +436,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if not result["data"][0]["embedding"]:
             raise ValueError("Embedding API returned an empty vector")
 
-    def embed_batch(self, texts: List[str], *, before_batch=None) -> List[List[float]]:
+    def embed_batch(self, texts: List[str], *, retry=True) -> List[List[float]]:
         """Generate embeddings for multiple documents.
 
         Automatically paginates by self.max_batch_size so callers can pass any
@@ -448,12 +449,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         for i in range(0, len(texts), step):
             chunk = texts[i:i + step]
             try:
-                if before_batch is None:
-                    result = self._call_api(chunk)
-                else:
-                    # Background retries go through the scheduler too.
-                    before_batch(len(texts) - i)
-                    result = self._call_api(chunk, retry=False)
+                result = self._call_api(chunk) if retry else self._call_api(chunk, retry=False)
             except EmbeddingRateLimitError as exc:
                 exc.completed = out
                 raise

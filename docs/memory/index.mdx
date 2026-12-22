@@ -85,18 +85,24 @@ The memory management page in the Web console allows browsing memory files and d
 | `memory.hit_boost` | Nudge frequently retrieved memories up the ranking (fading after about a week idle); off keeps ranking unchanged and searches write nothing | `false` |
 | `memory.snippet_max_chars` | Characters of each search hit returned to the agent; larger values give more context per hit at a higher token cost | `500` |
 | `memory.index_interval_seconds` | Minimum seconds between background indexing batch starts, keyed by the explicit embedding provider. Missing or zero keeps the current sync behavior | `{}` |
+| `memory.index_batch_size` | Optional maximum number of distinct inputs per paced indexing request, keyed by provider. A positive integer can lower the provider limit | `{}` |
 
 ### Background indexing
 
-For example, to space Gemini indexing batches two seconds apart, add this to your existing configuration and restart the agent.
+For example, to send up to 16 inputs per Gemini indexing request and space starts two seconds apart, add this to your existing configuration and restart the agent.
 
 ```json
 {
   "embedding_provider": "gemini",
-  "memory": { "index_interval_seconds": { "gemini": 2 } }
+  "memory": {
+    "index_interval_seconds": { "gemini": 2 },
+    "index_batch_size": { "gemini": 16 }
+  }
 }
 ```
 
-Use a positive number up to 86400 for an OpenAI-compatible provider, including a key such as `custom:my-provider`. The provider's batch size stays unchanged. Searches can use the last committed index while changes are pending. On a new workspace, results may be empty until the first sync finishes. Query embeddings and explicit rebuilds still run inline.
+Use a positive interval up to 86400 seconds for an OpenAI-compatible provider, including a key such as `custom:my-provider`. The size setting alone does not enable background indexing. Query embeddings and explicit rebuilds keep their normal behavior.
 
-The agent shares one worker per workspace database within the process. A 429 saves progress in SQLite and schedules another scan after the cooldown, even if nobody searches. Restarting the agent resumes the same checkpoint on memory initialization. Check `/memory status` for progress and retry timing. Other errors leave the index pending until the next trigger.
+Before sending each batch, the worker saves the next allowed start time. Each successful batch is validated and checkpointed in SQLite. Complete files become searchable immediately, while unfinished edits keep their previous indexed version. On restart, the worker reuses only matching inputs. A request interrupted before the response was saved may still need to be sent again.
+
+The agent shares one worker per workspace database within the process. A 429 schedules another scan after the cooldown, even if nobody searches. Restarting the agent resumes the same checkpoint on memory initialization. Check `/memory status` for progress and retry timing. Other errors leave the index pending until the next trigger.

@@ -246,6 +246,13 @@ def _init_explicit_provider(provider_key: str):
             provider.index_interval = interval
         else:
             logger.warning("[EmbeddingFactory] Invalid index interval, using inline sync")
+        sizes = settings.get("index_batch_size")
+        if provider.index_interval and isinstance(sizes, dict) and provider_key in sizes:
+            size = sizes[provider_key]
+            if type(size) is int and size > 0:
+                provider.index_batch_size = min(size, provider.max_batch_size)
+            else:
+                logger.warning("[EmbeddingFactory] Invalid index batch size, using provider limit")
 
     _log_provider_once(f"{provider_key}/{model} (dim={provider.dimensions})")
     return provider
