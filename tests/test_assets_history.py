@@ -326,6 +326,22 @@ def test_restart_does_not_read_unchanged_assets_again(tmp_path, monkeypatch):
     assert reopened.head() != head
 
 
+def test_restart_does_not_unpack_the_stored_assets(tmp_path, monkeypatch):
+    repo = make(tmp_path, "a")
+    for i in range(5):
+        write(repo.root, f"knowledge/n{i}.md", f"note {i}\n")
+        _age(repo.root, f"knowledge/n{i}.md")
+    repo.snapshot()
+    from dulwich.objects import ShaFile
+    unpacked = []
+    real = ShaFile.from_path
+    monkeypatch.setattr(ShaFile, "from_path", staticmethod(
+        lambda path, *a, **kw: unpacked.append(path) or real(path, *a, **kw)))
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    assert len(reopened._stat) == 5
+    assert unpacked == []
+
+
 def test_stat_cache_entry_without_its_object_is_ignored(tmp_path):
     import json
     repo = make(tmp_path, "a")
