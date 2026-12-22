@@ -302,6 +302,86 @@ def test_compact_stores_large_files_whole(tmp_path, monkeypatch):
     assert set(versions) <= blobs
 
 
+def _age(root: Path, rel: str, seconds: int = 60) -> None:
+    t = time.time_ns() - seconds * 1_000_000_000
+    os.utime(root / rel, ns=(t, t))
+
+
+def test_restart_does_not_read_unchanged_assets_again(tmp_path, monkeypatch):
+    repo = make(tmp_path, "a")
+    for i in range(5):
+        write(repo.root, f"knowledge/n{i}.md", f"note {i}\n")
+        _age(repo.root, f"knowledge/n{i}.md")
+    # Changed just now: a coarse clock could hide a second edit, so read again.
+    write(repo.root, "MEMORY.md", "fresh\n")
+    head = repo.snapshot()
+    reads = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: reads.append(self.name) or real(self))
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    assert reopened.snapshot() is None
+    assert reads == ["MEMORY.md"]
+    write(repo.root, "knowledge/n1.md", "changed\n")
+    assert reopened.snapshot() is not None
+    assert reopened.head() != head
+
+
+def test_stat_cache_entry_without_its_object_is_ignored(tmp_path):
+    import json
+    repo = make(tmp_path, "a")
+    write(repo.root, "knowledge/n.md", "note\n")
+    _age(repo.root, "knowledge/n.md")
+    repo.snapshot()
+    path = repo.git_dir / "stat.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["knowledge/n.md"][3] = "0" * 40
+    path.write_text(json.dumps(data), encoding="utf-8")
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    assert "knowledge/n.md" not in reopened._stat
+    assert reopened.snapshot() is None
+
+
+def test_history_stops_at_the_total_size_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(manifest, "MAX_TOTAL_BYTES", 250)
+    repo = make(tmp_path, "a")
+    for name in "abc":
+        write(repo.root, f"knowledge/{name}.md", name * 100)
+    repo.snapshot()
+    assert sorted(repo.entries(repo.head())) == ["knowledge/a.md", "knowledge/b.md"]
+    # b.md now lies past the cap: it stays as recorded rather than deleted.
+    write(repo.root, "knowledge/a.md", "a" * 200)
+    repo.snapshot()
+    entries = repo.entries(repo.head())
+    assert sorted(entries) == ["knowledge/a.md", "knowledge/b.md"]
+    assert repo.blob(entries["knowledge/a.md"][1]) == b"a" * 200
+    assert repo.blob(entries["knowledge/b.md"][1]) == b"b" * 100
+
+
+def test_compact_packs_a_large_first_pass_in_batches(tmp_path, monkeypatch):
+    from agent.assets import repo as repo_mod
+    repo = make(tmp_path, "a")
+    for i in range(40):
+        write(repo.root, f"knowledge/doc{i}.md", f"# Doc {i}\n" + "body text\n" * 2000)
+    repo.snapshot()
+    held = []
+    real = repo_mod._pack_batch
+
+    def spy(store, objects, *args):
+        held.append(sum(o.raw_length() for o in objects))
+        return real(store, objects, *args)
+
+    monkeypatch.setattr(repo_mod, "_pack_batch", spy)
+    assert repo_mod.compact(repo.store, objects_at=10, batch_bytes=100 * 1024) == 43
+    assert len(held) > 3
+    assert max(held) < 200 * 1024
+    assert not list(repo.store._iter_loose_objects())
+    reopened = AssetRepo(repo.root, repo.git_dir, author=b"a <a@cowagent>")
+    entries = reopened.entries(reopened.head())
+    assert len(entries) == 40
+    _, sha = entries["knowledge/doc7.md"]
+    assert reopened.blob(sha).startswith(b"# Doc 7\n")
+
+
 def test_compact_leaves_an_earlier_pass_alone(tmp_path):
     from agent.assets.repo import compact
     repo = make(tmp_path, "a")
