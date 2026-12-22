@@ -551,6 +551,7 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
 # Yielded by _iter_with_cancel when a cancel arrived while no chunk was coming.
 _STREAM_CANCELLED = object()
 _CANCEL_POLL_SECONDS = 0.5
+_STREAM_CLOSE_WAIT_SECONDS = 10
 
 
 def _iter_with_cancel(stream, cancel_event, poll=_CANCEL_POLL_SECONDS):
@@ -592,12 +593,14 @@ def _iter_with_cancel(stream, cancel_event, poll=_CANCEL_POLL_SECONDS):
         name="llm-stream-reader", daemon=True,
     )
     worker.start()
+    stalled = False
     try:
         while True:
             try:
                 kind, value = chunks.get(timeout=poll)
             except queue.Empty:
                 if cancel_event.is_set():
+                    stalled = True
                     yield _STREAM_CANCELLED
                     return
                 continue
@@ -609,6 +612,11 @@ def _iter_with_cancel(stream, cancel_event, poll=_CANCEL_POLL_SECONDS):
                 raise value
     finally:
         abandoned.set()
+        if not stalled:
+            # The stream is still delivering, so its pending read returns soon.
+            # Close it before returning: callers release the session only after
+            # the model call has really ended.
+            worker.join(_STREAM_CLOSE_WAIT_SECONDS)
 
 
 class AgentStreamExecutor:
