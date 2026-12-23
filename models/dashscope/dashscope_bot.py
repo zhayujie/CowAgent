@@ -28,9 +28,15 @@ dashscope_models = {
 
 # Model name prefixes that require MultiModalConversation API instead of Generation API.
 # Qwen3.5+ omni / max series only accept the multimodal-generation endpoint;
-# calling the text Generation endpoint returns "url error". qwen3.8-max is one
-# of these — all official examples use MultiModalConversation.call.
-MULTIMODAL_MODEL_PREFIXES = ("qwen3.5-", "qwen3.6-", "qwen3.7-plus", "qwen3.8-")
+# calling the text Generation endpoint returns "url error". qwen3.8-max and
+# qwen4-max are among these — all official examples use MultiModalConversation.call.
+MULTIMODAL_MODEL_PREFIXES = (
+    "qwen3.5-",
+    "qwen3.6-",
+    "qwen3.7-plus",
+    "qwen3.8-",
+    "qwen4-",
+)
 
 
 def _openai_usage(usage: dict) -> dict:
