@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import os
 import threading
-from datetime import datetime
 from typing import Dict, Iterable, List
 
 from common.log import logger
+from common.timezone import now_in_timezone
 
 _managers: Dict[str, object] = {}
 _lock = threading.Lock()
@@ -94,7 +94,8 @@ def daily(sessions: Iterable, workspaces: Iterable[str]) -> None:
     for thread in threads:
         thread.join(timeout=60)
 
-    today = datetime.now().strftime("%Y-%m-%d")
+    # The date write_daily_summary named the file with.
+    today = now_in_timezone().strftime("%Y-%m-%d")
     for workspace in {os.path.realpath(w) for w in workspaces if w}:
         if not os.path.isfile(os.path.join(workspace, "memory", f"{today}.md")):
             continue

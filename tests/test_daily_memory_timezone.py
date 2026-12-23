@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent.memory.manager import MemoryManager
 from agent.memory.summarizer import MemoryFlushManager, ensure_daily_memory_file
 from agent.prompt.builder import build_agent_system_prompt
+from agent.task import overview
 from agent.tools.current_time.current_time import current_time_info
 from agent.tools.scheduler.scheduler_service import SchedulerService
 from agent.tools.scheduler.scheduler_tool import SchedulerTool
@@ -178,3 +179,35 @@ def test_scheduler_and_daily_flush_follow_configured_timezone(monkeypatch):
         mel_now, last_run_date=mel_now.date(), jitter_min=55, jitter_sec=0
     )
     assert dst_wait == pytest.approx(23 * 3600)
+
+
+def test_background_task_times_follow_configured_timezone(monkeypatch):
+    monkeypatch.setitem(conf(), "timezone", "America/Los_Angeles")
+    monkeypatch.setattr(overview.st, "get_task_store", lambda: SimpleNamespace(list_approvals=lambda **kw: []))
+
+    detail = overview.task_detail({
+        "id": 1, "status": "done",
+        "created_at": _utc("2026-12-08T02:25:00").timestamp(),
+        "finished_at": _utc("2026-12-08T02:40:00").timestamp(),
+    })
+
+    assert "2026-12-07 18:25" in detail
+    assert "2026-12-07 18:40" in detail
+
+
+def test_schedule_creation_time_follows_configured_timezone(monkeypatch):
+    monkeypatch.setitem(conf(), "timezone", "America/Los_Angeles")
+    created = _utc("2026-12-08T02:25:00")
+    task = {
+        "id": "t1", "name": "standup", "schedule": {"type": "cron", "expression": "0 19 * * *"},
+        "next_run_at": "2026-12-08T03:00:00+00:00",
+        # The store keeps the server's wall clock.
+        "created_at": created.astimezone().replace(tzinfo=None).isoformat(),
+    }
+    tool = SchedulerTool()
+    monkeypatch.setattr(tool, "_owned_task", lambda task_id: (task, None))
+
+    details = tool._get_task(task_id="t1")
+
+    assert "2026-12-07 19:00:00" in details  # next run
+    assert "2026-12-07 18:25:00" in details  # created
