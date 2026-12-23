@@ -35,6 +35,8 @@ Each line is prefixed with its line number and a pipe, so the Agent can locate p
 
 A single read is capped at 2000 lines or 50KB; beyond that the output is truncated and ends with a hint on using `offset` to continue.
 
+Text files in other encodings than UTF-8, such as a GBK CSV from Excel or a UTF-16 file, are decoded, and `encoding` in the result names the encoding.
+
 ## Credential protection
 
 `~/.cow/.env`, which holds API keys, cannot be read through this tool. Use the `env_config` tool instead.

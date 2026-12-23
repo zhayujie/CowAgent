@@ -23,6 +23,7 @@ from urllib.parse import quote, unquote
 
 from common.atomic_write import create_text_exclusive, write_text_atomic
 from common.log import logger
+from common.text_encoding import decode_text
 from config import conf
 from agent.memory.config import MemoryConfig
 from agent.memory.manager import MemoryManager
@@ -426,7 +427,11 @@ class KnowledgeService:
             return content
         if not isinstance(content, (bytes, bytearray)):
             raise ValueError("document content is required")
-        return bytes(content).decode("utf-8-sig", errors="replace")
+        content = bytes(content)
+        try:
+            return decode_text(content)[0]
+        except UnicodeDecodeError:
+            return content.decode("utf-8-sig", errors="replace")
 
     def _import_document(self, target_category: str, filename: str, content,
                          conflict_strategy: str) -> tuple:

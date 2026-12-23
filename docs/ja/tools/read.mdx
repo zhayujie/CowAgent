@@ -35,6 +35,8 @@ description: "read ツールはテキスト、PDF、Word、Excel、PowerPoint �
 
 1回の読み取りは 2000 行または 50KB が上限です。超過分は切り詰められ、末尾に `offset` で続きを読む方法が示されます。
 
+UTF-8 以外のテキストファイル（Excel が保存した Shift_JIS や GBK の CSV、UTF-16 など）は自動的にデコードされ、結果の `encoding` に元の文字コードが示されます。
+
 ## 認証情報の保護
 
 API キーを保管する `~/.cow/.env` は本ツールでは読み取れません。`env_config` ツールをご利用ください。
