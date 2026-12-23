@@ -319,7 +319,7 @@ class UploadsHandler:
             # reading from the start. Other players get the finished file:
             # Android's extractor dies on the open-ended wav header, and iOS
             # asks for ranges (bytes=0-1) first.
-            from voice.long_tts import live_reader, wait_written
+            from voice.long_tts import is_whole, live_reader, wait_written
             range_header = ((web.ctx.get('env') or {}).get('HTTP_RANGE') or 'bytes=0-').strip()
             if _client_plays_growing_audio() and range_header == 'bytes=0-':
                 body = live_reader(full_path)
@@ -328,7 +328,7 @@ class UploadsHandler:
                     return body
             else:
                 wait_written(full_path)
-            web.header('Cache-Control', 'public, max-age=86400')
+            web.header('Cache-Control', 'public, max-age=86400' if is_whole(full_path) else 'no-store')
             return _file_body(full_path)
         except web.HTTPError:
             raise

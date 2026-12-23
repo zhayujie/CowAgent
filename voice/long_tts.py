@@ -1,6 +1,9 @@
 # encoding:utf-8
 """
-Speech for text of any length, playable before all of it is synthesized.
+Speech for long text, playable before all of it is synthesized.
+
+Only the first `tts_max_chars` characters are spoken, which bounds the cost of
+one reply.
 
 Text longer than a single request is split on sentence boundaries into pieces
 each provider accepts, and the pieces are synthesized a few at a time. When the
@@ -23,7 +26,11 @@ from concurrent.futures import ThreadPoolExecutor
 from bridge.reply import Reply, ReplyType
 from common.log import logger
 from common.tmp_dir import TmpDir
+from config import conf
 from voice import audio_convert
+
+# Longest text spoken when `tts_max_chars` is missing or not a number.
+_DEFAULT_MAX_CHARS = 1000
 
 # Longest text per request, as a weighted length where a CJK character counts
 # 2 (the way DeepSeek bills). None: the provider splits long text itself.
@@ -63,6 +70,31 @@ def _weight(text: str) -> int:
 
 def segment_limit(provider: str):
     return _SEGMENT_LIMITS.get((provider or "").strip().lower(), _DEFAULT_SEGMENT_LIMIT)
+
+
+def _max_chars() -> int:
+    try:
+        return int(conf().get("tts_max_chars", _DEFAULT_MAX_CHARS))
+    except (TypeError, ValueError):
+        return _DEFAULT_MAX_CHARS
+
+
+def truncate_text(text: str, max_chars: int) -> str:
+    """The start of text, at most max_chars long; 0 or less means no limit.
+
+    It ends at the last sentence end within the limit, or the last clause end
+    when that would drop more than half of what fits, or else at the limit.
+    """
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    for boundary in (_SENTENCE_END, _CLAUSE_END):
+        # A boundary right at the limit counts, so one more character is
+        # searched: "." only ends a sentence when whitespace follows it.
+        ends = [m.start() for m in boundary.finditer(text[:max_chars + 1])]
+        end = max((e for e in ends if e <= max_chars), default=0)
+        if end * 2 >= max_chars:
+            return text[:end]
+    return text[:max_chars]
 
 
 def _hard_split(text: str, limit: int) -> list:
@@ -225,6 +257,8 @@ class _LiveFile:
 
 
 _live_files = {}
+# Files that ended early because a piece failed.
+_cut_short = set()
 _live_lock = threading.Lock()
 
 
@@ -272,6 +306,14 @@ def wait_written(path: str, timeout: float = _LIVE_IDLE_SECONDS) -> None:
         live.cond.wait_for(lambda: live.done, timeout)
 
 
+def is_whole(path: str) -> bool:
+    """False for speech still being written, or that ended early on a failure."""
+    key = _live_key(path)
+    with _live_lock:
+        live = _live_files.get(key)
+        return key not in _cut_short and (live is None or live.done)
+
+
 def _remove_quietly(path: str) -> None:
     try:
         if path and os.path.isfile(path):
@@ -304,6 +346,7 @@ def _discard(futures: list) -> None:
 
 def _append_rest(live: _LiveFile, futures: list, pool: ThreadPoolExecutor) -> None:
     index = 0
+    whole = False
     try:
         for index, future in enumerate(futures):
             reply = future.result()
@@ -317,11 +360,15 @@ def _append_rest(live: _LiveFile, futures: list, pool: ThreadPoolExecutor) -> No
                 live.append(reply.content)
             finally:
                 _remove_quietly(reply.content)
-        index = len(futures)
+        whole = True
     except Exception as e:
         logger.warning(f"[LongTTS] appending piece {index + 2} failed, speech ends early: {e}")
         _discard(futures[index + 1:])
     finally:
+        if not whole:
+            # Before close(), which wakes the readers that check is_whole().
+            with _live_lock:
+                _cut_short.add(_live_key(live.path))
         live.close()
         with _live_lock:
             _live_files.pop(_live_key(live.path), None)
@@ -332,11 +379,16 @@ def _append_rest(live: _LiveFile, futures: list, pool: ThreadPoolExecutor) -> No
 def speak(text: str, dest: str) -> Reply:
     """Speech for text at dest plus its extension, ready to play on return.
 
-    For text that takes several requests, a wav or mp3 returns once its first
-    piece is written, and the rest keeps being appended in the background.
+    Text over `tts_max_chars` is cut (see truncate_text). For text that takes
+    several requests, a wav or mp3 returns once its first piece is written, and
+    the rest keeps being appended in the background.
     """
     from bridge.bridge import Bridge
 
+    total = len(text)
+    text = truncate_text(text, _max_chars())
+    if len(text) < total:
+        logger.info(f"[LongTTS] speaking the first {len(text)} of {total} chars (tts_max_chars)")
     bridge = Bridge()
     limit = segment_limit(str(bridge.get_bot_type("text_to_voice") or ""))
     chunks = []
