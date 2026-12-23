@@ -14,6 +14,7 @@ from common.log import logger
 from common.media_download import MAX_FILE_BYTES as _MEDIA_MAX_BYTES, download_to_file as _media_download_to_file
 from common.tmp_dir import TmpDir
 from config import conf
+from models.dashscope.dashscope_bot import DashscopeBot
 from voice import audio_convert
 from voice.voice import Voice
 
@@ -48,6 +49,7 @@ class DashScopeVoice(Voice):
                 logger.error("[DashScopeVoice] dashscope_api_key is not configured")
                 return Reply(ReplyType.ERROR, "未配置 DashScope API key")
             dashscope.api_key = api_key
+            DashscopeBot._apply_base_url()
 
             model = conf().get("voice_to_text_model") or DEFAULT_ASR_MODEL
             abs_path = os.path.abspath(voice_file)
@@ -81,6 +83,7 @@ class DashScopeVoice(Voice):
                 logger.error("[DashScopeVoice] dashscope_api_key is not configured")
                 return Reply(ReplyType.ERROR, "未配置 DashScope API key")
             dashscope.api_key = api_key
+            DashscopeBot._apply_base_url()
 
             model = conf().get("text_to_voice_model") or DEFAULT_TTS_MODEL
             voice = conf().get("tts_voice_id") or DEFAULT_TTS_VOICE
