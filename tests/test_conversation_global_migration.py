@@ -17,6 +17,7 @@ Covers the three real-world upgrade paths the migration must survive:
 """
 
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -191,6 +192,85 @@ def test_multi_agent_merge_survives_shared_session_id(tmp_path, restore_registry
     assert "sessions" not in tables  # renamed aside
 
 
+def test_first_append_waits_for_secondary_import(tmp_path, restore_registry, monkeypatch):
+    from agent.memory import conversation_store as cs
+
+    _install_registry(tmp_path, ["default", "research", "other"], "default")
+    workspace = tmp_path / "research"
+    old = [_message("old question"), {"role": "assistant", "content": "old answer"}]
+    new = _message("new question")
+    source = cs.ConversationStore(workspace / "memory" / "long-term" / "index.db")
+    assert source.append_messages("shared", old)
+    source.close_thread_connection()
+
+    copying = threading.Event()
+    resume = threading.Event()
+    merge = cs._merge_one_agent
+    workers = []
+
+    def paused_merge(*args):
+        workers.append(threading.current_thread())
+        copying.set()
+        assert resume.wait(5)
+        return merge(*args)
+
+    monkeypatch.setattr(cs, "_merge_one_agent", paused_merge)
+    migrate_conversations_to_global()
+    assert copying.wait(5)
+    research = get_conversation_store(str(workspace))
+    started = threading.Event()
+    written = threading.Event()
+
+    def append():
+        started.set()
+        if research.append_messages("shared", [new]):
+            written.set()
+
+    writer = threading.Thread(target=append, daemon=True)
+    writer.start()
+    try:
+        assert started.wait(5)
+        # An Agent with no source to import can still write.
+        other = get_conversation_store(str(tmp_path / "other"))
+        assert other.append_messages("shared", [_message("unrelated")])
+        overtook_import = written.wait(0.2)
+    finally:
+        resume.set()
+        workers[0].join(5)
+        writer.join(5)
+
+    assert not workers[0].is_alive() and written.is_set()
+    assert research.load_messages("shared") == old + [new]
+    assert not overtook_import
+    assert research.list_sessions()["sessions"][0]["msg_count"] == 3
+    clear_conversation_store_cache()
+    migrate_conversations_to_global(kickoff_async=False)
+    assert get_conversation_store(str(workspace)).load_messages("shared") == old + [new]
+
+
+def test_failed_import_releases_waiters_and_can_retry(tmp_path, restore_registry, monkeypatch):
+    from agent.memory import conversation_store as cs
+
+    _install_registry(tmp_path, ["default", "research"], "default")
+    workspace = tmp_path / "research"
+    _seed_legacy_db(workspace, "shared", "original")
+    key = (get_conversation_store()._db_path, "research")
+    gates = []
+
+    def fail_copy(*args):
+        gates.append(cs._pending_imports[key])
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cs, "_merge_one_agent", fail_copy)
+        migrate_conversations_to_global(kickoff_async=False)
+
+    assert gates[0].is_set()
+    assert key not in cs._pending_imports
+    migrate_conversations_to_global(kickoff_async=False)
+    assert get_conversation_store(str(workspace)).load_messages("shared") == [_message("original")]
+
+
 def test_merge_is_idempotent_across_restarts(tmp_path, restore_registry):
     _install_registry(tmp_path, ["default", "research"], "default")
     default_ws = tmp_path / "default"
@@ -285,3 +365,29 @@ def test_secondary_agent_store_binds_global_even_under_identity_scope(tmp_path, 
         assert Path(s._db_path) == global_db, f"bound {s._db_path}, expected global"
         assert s._agent_id == "pm-agent"
     assert not (pm_ws / "memory" / "long-term" / "index.db").exists()
+
+
+def test_failed_key_upgrade_leaves_secondary_history_for_retry(tmp_path, restore_registry, monkeypatch):
+    _install_registry(tmp_path, ["default", "research"], "default")
+    _seed_legacy_db(tmp_path / "default", "shared", "original")
+    _seed_legacy_db(tmp_path / "research", "shared", "secondary")
+    store = get_conversation_store()
+
+    def fail_upgrade(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_ensure_composite_key", fail_upgrade)
+        migrate_conversations_to_global(kickoff_async=False)
+
+    # The old keys would silently reject both rows for the second Agent.
+    source = tmp_path / "research" / "memory" / "long-term" / "index.db"
+    with closing(sqlite3.connect(source)) as conn:
+        assert conn.execute("SELECT session_id, seq FROM messages").fetchall() == [("shared", 0)]
+    assert store.load_messages("shared")[0]["content"] == _message("original")["content"]
+
+    # A completion marker left by the failed attempt would prevent this retry.
+    clear_conversation_store_cache()
+    migrate_conversations_to_global(kickoff_async=False)
+    research = get_conversation_store(str(tmp_path / "research"))
+    assert [m["content"] for m in research.load_messages("shared")] == [_message("secondary")["content"]]

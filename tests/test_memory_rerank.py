@@ -84,8 +84,12 @@ def fake_sentence_transformers(monkeypatch):
                 raise OSError("cannot download model")
             self.model_name = model_name
 
-        def predict(self, pairs):
-            return [float(len(doc)) for _, doc in pairs]
+        # Single-label CrossEncoders apply a sigmoid by default.
+        activation_fn = staticmethod(_sigmoid)
+
+        def predict(self, pairs, activation_fn=None):
+            activate = activation_fn or self.activation_fn
+            return [activate(float(len(doc))) for _, doc in pairs]
 
     module = types.ModuleType("sentence_transformers")
     module.CrossEncoder = CrossEncoder
@@ -169,6 +173,22 @@ def test_local_reranker_is_shared_and_loads_lazily(fake_sentence_transformers):
     first.rerank("q", ["cc"])
 
     assert fake_sentence_transformers.loads == 1
+
+
+def test_local_reranker_applies_sigmoid_once(fake_sentence_transformers):
+    reranker = create_reranker("local")
+    assert reranker.rerank("q", ["", "abcd"]) == pytest.approx([0.5, 0.98201379])
+
+
+def test_local_reranker_supports_legacy_activation_keyword():
+    class LegacyCrossEncoder:
+        def predict(self, pairs, activation_fct=None):
+            activate = activation_fct or _sigmoid
+            return [activate(-4.0) for _ in pairs]
+
+    reranker = SentenceTransformerReranker()
+    reranker._model = LegacyCrossEncoder()
+    assert reranker.rerank("q", ["a"]) == pytest.approx([0.01798621])
 
 
 def test_local_reranker_load_failure_is_not_retried(fake_sentence_transformers):

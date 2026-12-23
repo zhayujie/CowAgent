@@ -32,7 +32,7 @@ def _bare_chat_channel(*contexts: Context) -> ChatChannel:
     queue = Dequeue()
     for context in contexts:
         queue.put(context)
-    channel.sessions = {"session-1": [queue, MagicMock()]}
+    channel.sessions = {"session-1": [queue, threading.BoundedSemaphore()]}
     return channel
 
 
@@ -48,6 +48,35 @@ def test_cancel_message_removes_only_recalled_queued_context(monkeypatch):
     remaining = channel.sessions["session-1"][0]
     assert [remaining.get_nowait().get("msg").msg_id for _ in range(2)] == ["m1", "m3"]
     registry.cancel_request.assert_called_once_with("m2")
+
+
+def test_recall_after_queue_check_does_not_block_other_sessions(monkeypatch):
+    channel = _bare_chat_channel(_context("recalled"))
+    queue, slot = channel.sessions["session-1"]
+    other = _context("other")
+    other["session_id"] = "session-2"
+    pending = Dequeue()
+    pending.put(other)
+    channel.sessions["session-2"] = [pending, threading.BoundedSemaphore()]
+    submit = MagicMock()
+    monkeypatch.setattr("channel.chat_channel.handler_pool.submit", submit)
+    monkeypatch.setattr(channel, "_queue_key", lambda session, agent: session)
+    monkeypatch.setattr("agent.protocol.get_cancel_registry", MagicMock())
+
+    empty = queue.empty
+
+    def recall_after_check():
+        result = empty()
+        assert channel.cancel_message("session-1", "recalled")[0] == 1
+        return result
+
+    monkeypatch.setattr(queue, "empty", recall_after_check)
+    monkeypatch.setattr(queue.not_empty, "wait", lambda: pytest.fail("consumer blocked"))
+    for session in list(channel.sessions):
+        channel._consume_session(session)
+
+    submit.assert_called_once_with(channel._handle, other)
+    assert slot.acquire(blocking=False)
 
 
 def test_cancel_message_targets_active_request_without_clearing_queue(monkeypatch):

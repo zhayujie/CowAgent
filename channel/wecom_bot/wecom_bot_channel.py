@@ -684,6 +684,13 @@ class WecomBotChannel(ChatChannel):
 
         if wecom_msg.ctype == ContextType.FILE:
             wecom_msg.prepare()
+            # A failed download leaves content pointing at a file that does not exist.
+            if not wecom_msg.content or not os.path.exists(wecom_msg.content):
+                logger.warning(
+                    "[WecomBot] File download did not land, not caching: %s",
+                    wecom_msg.content,
+                )
+                return None
             file_cache.add(session_id, wecom_msg.content, file_type="file")
             logger.info(f"[WecomBot] File cached for session {session_id}: {wecom_msg.content}")
             return None
@@ -1121,6 +1128,8 @@ class WecomBotChannel(ChatChannel):
             elif reply.type == ReplyType.FILE:
                 if hasattr(reply, "text_content") and reply.text_content:
                     self._send_text(reply.text_content, receiver, is_group, req_id)
+                    # A retried send() must not post the text again.
+                    reply.text_content = None
                     time.sleep(0.3)
                 self._send_file(reply.content, receiver, is_group, req_id,
                                 file_name=getattr(reply, "file_name", ""))
@@ -1203,17 +1212,17 @@ class WecomBotChannel(ChatChannel):
                     local_path = tmp_path
                 except Exception as e:
                     logger.error(f"[WecomBot] Failed to download image for sending: {e}")
-                    self._send_text("[Image send failed]", receiver, is_group, req_id)
+                    self._image_failed("[Image send failed]", receiver, is_group, req_id)
                     return
 
             if not os.path.exists(local_path):
                 logger.error(f"[WecomBot] Image file not found: {local_path}")
-                return
+                raise RuntimeError("[WecomBot] Image file not found")
 
             max_image_size = 2 * 1024 * 1024  # 2MB limit for image upload
             converted = self._ensure_image_format(local_path)
             if not converted:
-                self._send_text("[Image format conversion failed]", receiver, is_group, req_id)
+                self._image_failed("[Image format conversion failed]", receiver, is_group, req_id)
                 return
             if converted != local_path:
                 temp_files.append(converted)
@@ -1222,7 +1231,7 @@ class WecomBotChannel(ChatChannel):
             if os.path.getsize(local_path) > max_image_size:
                 compressed = self._compress_image(local_path, max_image_size)
                 if not compressed:
-                    self._send_text("[Image too large]", receiver, is_group, req_id)
+                    self._image_failed("[Image too large]", receiver, is_group, req_id)
                     return
                 if compressed != local_path:
                     temp_files.append(compressed)
@@ -1233,6 +1242,12 @@ class WecomBotChannel(ChatChannel):
             for path in temp_files:
                 remove_download(path)
 
+    def _image_failed(self, notice: str, receiver: str, is_group: bool, req_id: str = None):
+        """Show a waiting user a notice; fail a push, so it is not recorded as delivered."""
+        if not req_id:
+            raise RuntimeError(f"[WecomBot] {notice}")
+        self._send_text(notice, receiver, is_group, req_id)
+
     def _upload_and_reply_image(self, local_path, receiver, is_group, req_id=None):
         """Upload one prepared image and send it."""
         file_size = os.path.getsize(local_path)
@@ -1240,7 +1255,7 @@ class WecomBotChannel(ChatChannel):
         media_id = self._upload_media(local_path, "image")
         if not media_id:
             logger.error("[WecomBot] Failed to upload image")
-            self._send_text("[Image upload failed]", receiver, is_group, req_id)
+            self._image_failed("[Image upload failed]", receiver, is_group, req_id)
             return
 
         if req_id:
@@ -1365,11 +1380,11 @@ class WecomBotChannel(ChatChannel):
                     local_path = tmp_path
                 except Exception as e:
                     logger.error(f"[WecomBot] Failed to download file for sending: {e}")
-                    return
+                    raise RuntimeError("[WecomBot] File download failed") from None
 
             if not os.path.exists(local_path):
                 logger.error(f"[WecomBot] File not found: {local_path}")
-                return
+                raise RuntimeError("[WecomBot] File not found")
 
             self._upload_and_reply_file(local_path, receiver, is_group, req_id, media_type, file_name)
         finally:
@@ -1380,8 +1395,7 @@ class WecomBotChannel(ChatChannel):
         """Upload one prepared file and send it."""
         media_id = self._upload_media(local_path, media_type, file_name)
         if not media_id:
-            logger.error(f"[WecomBot] Failed to upload {media_type}")
-            return
+            raise RuntimeError(f"[WecomBot] Failed to upload {media_type}")
 
         if req_id:
             self._ws_send({
@@ -1423,11 +1437,11 @@ class WecomBotChannel(ChatChannel):
                     local_path = tmp_path
                 except Exception as e:
                     logger.error(f"[WecomBot] Failed to download voice for sending: {e}")
-                    return
+                    raise RuntimeError("[WecomBot] Voice download failed") from None
 
             if not os.path.exists(local_path):
                 logger.error(f"[WecomBot] Voice file not found: {local_path}")
-                return
+                raise RuntimeError("[WecomBot] Voice file not found")
 
             amr_path = local_path
             if not local_path.lower().endswith(".amr"):
@@ -1439,7 +1453,7 @@ class WecomBotChannel(ChatChannel):
                         temp_files.append(amr_path)
                 except Exception as e:
                     logger.error(f"[WecomBot] Failed to convert voice to amr: {e}")
-                    return
+                    raise
 
             self._upload_and_reply_voice(amr_path, receiver, is_group, req_id)
         finally:
@@ -1450,8 +1464,7 @@ class WecomBotChannel(ChatChannel):
         """Upload one prepared voice file and send it."""
         media_id = self._upload_media(amr_path, "voice")
         if not media_id:
-            logger.error("[WecomBot] Failed to upload voice media")
-            return
+            raise RuntimeError("[WecomBot] Failed to upload voice media")
 
         if req_id:
             self._ws_send({

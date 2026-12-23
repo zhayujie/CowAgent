@@ -34,7 +34,7 @@ from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel
 from channel.file_cache import get_file_cache
-from channel.wechat_kf.wechat_kf_cursor_store import CursorStore
+from channel.wechat_kf.wechat_kf_cursor_store import Checkpoint, CursorStore
 from channel.wechat_kf.wechat_kf_message import WechatKfMessage
 from common.log import logger
 from common.media_download import download_bytes
@@ -234,10 +234,10 @@ class WechatKfChannel(ChatChannel):
             except ImportError as e:
                 logger.error("[wechat_kf] voice conversion failed: {}".format(e))
                 logger.error("[wechat_kf] please install pydub: pip install pydub")
-                return
+                raise
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload voice failed: {}".format(e))
-                return
+                raise
             finally:
                 for path in owned:
                     try:
@@ -254,7 +254,7 @@ class WechatKfChannel(ChatChannel):
             img_url = reply.content
             image_storage = self._read_media(img_url, _MAX_REMOTE_IMAGE_BYTES)
             if image_storage is None:
-                return
+                raise RuntimeError("[wechat_kf] image download failed")
             sz = fsize(image_storage)
             if sz >= 10 * 1024 * 1024:
                 logger.info("[wechat_kf] image too large, compressing, sz={}".format(sz))
@@ -264,7 +264,7 @@ class WechatKfChannel(ChatChannel):
                 response = self.client.media.upload("image", image_storage)
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload image failed: {}".format(e))
-                return
+                raise
             self._send_image(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendImage url={}, receiver={}".format(img_url, receiver))
 
@@ -279,7 +279,7 @@ class WechatKfChannel(ChatChannel):
                 response = self.client.media.upload("image", image_storage)
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload image failed: {}".format(e))
-                return
+                raise
             self._send_image(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendImage, receiver={}".format(receiver))
 
@@ -291,12 +291,12 @@ class WechatKfChannel(ChatChannel):
             video_url = reply.content
             video_storage = self._read_media(video_url, _MAX_REMOTE_VIDEO_BYTES)
             if video_storage is None:
-                return
+                raise RuntimeError("[wechat_kf] video download failed")
             try:
                 response = self.client.media.upload("video", video_storage)
             except WeChatClientException as e:
                 logger.error("[wechat_kf] upload video failed: {}".format(e))
-                return
+                raise
             self._send_video(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendVideo url={}, receiver={}".format(video_url, receiver))
 
@@ -308,6 +308,8 @@ class WechatKfChannel(ChatChannel):
             text_content = getattr(reply, "text_content", "") or ""
             if text_content:
                 self._send_text(external_userid, open_kfid, text_content)
+                # Clear after delivery so a retry of file upload does not duplicate the text.
+                reply.text_content = None
                 time.sleep(0.3)
             local_path = file_path[7:] if file_path.startswith("file://") else file_path
             is_remote = local_path.startswith(("http://", "https://"))
@@ -317,7 +319,7 @@ class WechatKfChannel(ChatChannel):
                 if is_remote:
                     storage = self._read_media(local_path, _MAX_REMOTE_FILE_BYTES)
                     if storage is None:
-                        return
+                        raise RuntimeError("[wechat_kf] file download failed")
                     data = storage.getvalue()
                 else:
                     with open(local_path, "rb") as f:
@@ -325,7 +327,7 @@ class WechatKfChannel(ChatChannel):
                 response = self.client.media.upload("file", (name, data))
             except (OSError, WeChatClientException) as e:
                 logger.error("[wechat_kf] upload file failed: {}".format(e))
-                return
+                raise
             self._send_file(external_userid, open_kfid, response["media_id"])
             logger.info("[wechat_kf] sendFile={}, receiver={}".format(file_path, receiver))
 
@@ -373,13 +375,6 @@ class WechatKfChannel(ChatChannel):
         messages via sync_msg and feeds them into `produce()`.
         """
         existing_cursor = self.cursor_store.get(open_kfid)
-
-        # First-time bootstrap: always skip history, otherwise WeCom would
-        # replay up to 14 days of messages on the very first callback and
-        # flood every user with auto-replies.
-        if not existing_cursor:
-            self._initialize_cursor(token, open_kfid)
-            return
 
         msgs, next_cursor = self._pull_messages(token, open_kfid, existing_cursor)
         if not msgs:
@@ -450,43 +445,39 @@ class WechatKfChannel(ChatChannel):
         if next_cursor != existing_cursor:
             self.cursor_store.set(open_kfid, next_cursor)
 
-    def _initialize_cursor(self, token: str, open_kfid: str):
+    def _pull_messages(self, token: str, open_kfid: str, checkpoint: Optional[Checkpoint]) -> tuple:
         """
-        Drain all current messages for this `open_kfid` without producing
-        any context, just to advance the cursor to "now". This prevents
-        a fresh deployment from replying to up to ~14 days of history.
-        """
-        next_cursor = ""
-        total_skipped = 0
-        while True:
-            data = self._call_sync_msg(token, open_kfid, next_cursor)
-            if data is None:
-                break
-            msg_list = data.get("msg_list") or []
-            total_skipped += len(msg_list)
-            cursor_after = data.get("next_cursor") or ""
-            if cursor_after:
-                self.cursor_store.set(open_kfid, cursor_after)
-            if not data.get("has_more"):
-                break
-            if not cursor_after or cursor_after == next_cursor:
-                break
-            next_cursor = cursor_after
-        logger.info(
-            "[wechat_kf] first-start bootstrap finished for open_kfid={}, "
-            "skipped {} historical messages".format(open_kfid, total_skipped)
-        )
+        Pull raw messages and return a checkpoint to commit after delivery.
 
-    def _pull_messages(self, token: str, open_kfid: str, next_cursor: Optional[str]) -> tuple:
-        """Pull raw messages and return the last successful page's cursor."""
+        Without a cursor WeCom replays up to 14 days of messages, so the first
+        sync drains that history instead of flooding users with auto-replies.
+        """
+        first_sync = not checkpoint
+        if first_sync:
+            checkpoint = {"cursor": "", "skip_through": int(time.time())}
+            self.cursor_store.set(open_kfid, checkpoint)
+
+        # A partial drain can still have days of history ahead of it. Keep
+        # the original cutoff across callbacks and process restarts.
+        bootstrap = isinstance(checkpoint, dict)
+        cursor = checkpoint["cursor"] if bootstrap else checkpoint
+        skip_through = checkpoint["skip_through"] if bootstrap else None
         collected = []
-        cursor = next_cursor or ""
-        last_cursor = cursor
+        skipped = 0
+        last_cursor = checkpoint
         while True:
             data = self._call_sync_msg(token, open_kfid, cursor)
+            if data is None and first_sync:
+                # Retry a transient failure once while the original callback
+                # is still active. New messages can now share a history page.
+                first_sync = False
+                continue
             if data is None:
                 break
             for item in data.get("msg_list") or []:
+                if first_sync or (bootstrap and (item.get("send_time") or 0) <= skip_through):
+                    skipped += 1
+                    continue
                 # Only consume messages from external users; ignore replies
                 # generated by our own kf account, otherwise we would loop
                 # back into ourselves.
@@ -496,13 +487,25 @@ class WechatKfChannel(ChatChannel):
                     collected.append(item)
             cursor_after = data.get("next_cursor") or ""
             if cursor_after:
-                last_cursor = cursor_after
+                if bootstrap and data.get("has_more"):
+                    last_cursor = {"cursor": cursor_after, "skip_through": skip_through}
+                    # Only pages with nothing to deliver are safe to commit early.
+                    if not collected:
+                        self.cursor_store.set(open_kfid, last_cursor)
+                else:
+                    last_cursor = cursor_after
             if not data.get("has_more"):
                 break
             if not cursor_after or cursor_after == cursor:
                 break
             cursor = cursor_after
 
+        if bootstrap:
+            logger.info(
+                "[wechat_kf] first-start bootstrap {} for open_kfid={}, skipped {} historical messages".format(
+                    "interrupted" if isinstance(last_cursor, dict) else "finished", open_kfid, skipped
+                )
+            )
         if collected:
             collected = _dedup_image_text_pair(collected)
         logger.info(

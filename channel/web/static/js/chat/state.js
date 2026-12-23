@@ -111,6 +111,11 @@ let sessionId = loadOrCreateSessionId();
 let historyPage = 0;       // last page fetched (0 = nothing fetched yet)
 let historyHasMore = false;
 let historyLoading = false;
+// Bumped whenever the message list is cleared to be rebuilt (session switch,
+// new chat, reload). A history response carries the epoch it was requested in;
+// one from an earlier epoch is stale and must not render, or a fast A -> B -> A
+// switch (or a reload while a load is in flight) paints the same messages twice.
+let historyEpoch = 0;
 
 
 const chatInput = document.getElementById('chat-input');

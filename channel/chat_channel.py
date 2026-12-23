@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from queue import Empty
 
 from bridge.context import *
 from bridge.reply import *
@@ -22,6 +23,32 @@ except Exception:
     pass
 
 handler_pool = ThreadPoolExecutor(max_workers=8)  # 处理消息的线程池
+
+
+class DeliveryUncertainError(RuntimeError):
+    """The receiver may already have the reply. Do not send it again."""
+
+
+# A bare URL in running text ends at whitespace or CJK/fullwidth/Arabic
+# punctuation. CJK replies put no space after a URL, so a plain [^\s]+ run
+# swallows the following punctuation and any later URL into one match. The
+# punctuation is listed explicitly: whole Unicode blocks (\u3000-\u303f,
+# \uff00-\uffef) also hold letters and digits that are valid in file names
+# (fullwidth digits, halfwidth katakana, the iteration mark U+3005).
+_BARE_URL_CHARS = r'[^\s\u3001\u3002\u3008-\u3011\u201c\u201d\u2026\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\u060c\u061b]'
+
+# What follows the file extension of a media URL is part of it: a query string
+# (a signed URL fails without it), a fragment, a CDN suffix (a.jpg!small,
+# a.png/revision/latest), or more of the query when the extension is inside it
+# (/_next/image?url=%2Fa.png&w=640). ASCII only, as CJK text can follow a URL
+# without a space, and without the punctuation that ends a sentence.
+_URL_SUFFIX = r'(?:[?#&%!@~/][A-Za-z0-9\-._~:/?#@!$&+,;=%]*(?<![.,:;!?#@~/]))?'
+
+# The file extension in a link's path tells what it is, whatever syntax it is in.
+_MEDIA_TYPES = {
+    '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image',
+    '.mp4': 'video', '.avi': 'video', '.mov': 'video', '.wmv': 'video', '.flv': 'video',
+}
 
 
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑
@@ -468,23 +495,20 @@ class ChatChannel(Channel):
             (r'!\[.*?\]\(([^\)]+)\)', 'image'),   # ![alt](url) - 默认图片
             (r'<img[^>]+src=["\']([^"\']+)["\']', 'image'),  # <img src="url">
             (r'<video[^>]+src=["\']([^"\']+)["\']', 'video'),  # <video src="url">
-            (r'https?://[^\s]+\.(?:jpg|jpeg|png|gif|webp)', 'image'),  # 直接的图片URL
-            (r'https?://[^\s]+\.(?:mp4|avi|mov|wmv|flv)', 'video'),  # 直接的视频URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:jpg|jpeg|png|gif|webp){_URL_SUFFIX}', 'image'),  # 直接的图片URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:mp4|avi|mov|wmv|flv){_URL_SUFFIX}', 'video'),  # 直接的视频URL
         ]
         
         for pattern, media_type in patterns:
             matches = re.findall(pattern, content, re.IGNORECASE)
             for match in matches:
-                media_items.append((match, media_type))
+                # Markdown has no video syntax: ![](clip.mp4) is a video, not an image.
+                ext = os.path.splitext(re.split(r'[?#]', match)[0])[1].lower()
+                media_items.append((match, _MEDIA_TYPES.get(ext, media_type)))
         
         # 去重（保持顺序）并限制最多5个
-        seen = set()
-        unique_items = []
-        for url, mtype in media_items:
-            if url not in seen:
-                seen.add(url)
-                unique_items.append((url, mtype))
-        media_items = unique_items[:5]
+        # By URL and type: ![](play?file=clip.mp4&t=1) matches as an image and as a video.
+        media_items = list(dict.fromkeys(media_items))[:5]
         
         if media_items:
             logger.info(f"[chat_channel] Extracted {len(media_items)} media item(s) from reply")
@@ -500,7 +524,7 @@ class ChatChannel(Channel):
                     if url.startswith(('http://', 'https://')):
                         if media_type == 'video':
                             media_reply = Reply(ReplyType.VIDEO_URL, url)
-                            media_reply.file_name = os.path.basename(url)
+                            media_reply.file_name = os.path.basename(re.split(r'[?#]', url)[0])
                         else:
                             media_reply = Reply(ReplyType.IMAGE_URL, url)
                     elif os.path.exists(url):
@@ -529,7 +553,7 @@ class ChatChannel(Channel):
             self.send(reply, context)
         except Exception as e:
             logger.error("[chat_channel] sendMsg error: {}".format(str(e)))
-            if isinstance(e, NotImplementedError):
+            if isinstance(e, (NotImplementedError, DeliveryUncertainError)):
                 return
             logger.exception(e)
             if retry_cnt < 2:
@@ -748,7 +772,15 @@ class ChatChannel(Channel):
         if not semaphore.acquire(blocking=False):  # 等线程处理完毕才能删除
             return
         if not context_queue.empty():
-            context = context_queue.get()
+            # A recall may have removed the last item since empty(). Take
+            # from the current queue under the same lock as cancel_message
+            # so we never race its drain and requeue, or wait for a refill.
+            try:
+                with self.lock:
+                    context = self.sessions[session_id][0].get_nowait()
+            except Empty:
+                semaphore.release()
+                return
             logger.debug("[chat_channel] consume context: {}".format(context))
             try:
                 future: Future = handler_pool.submit(self._handle, context)
@@ -825,7 +857,13 @@ class ChatChannel(Channel):
                     context = context_queue.get_nowait()
                     context_queue.task_done()
                     message = context.get("msg") if context is not None else None
-                    if getattr(message, "msg_id", None) == message_id:
+                    # Channels key a message by its msg_id; the web channel's
+                    # handle for a turn (what its Stop button sends) is the
+                    # request_id on the context.
+                    if (
+                        getattr(message, "msg_id", None) == message_id
+                        or (context is not None and context.get("request_id") == message_id)
+                    ):
                         removed += 1
                     else:
                         kept.append(context)

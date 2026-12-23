@@ -41,11 +41,17 @@ class EvolutionUndoTool(BaseTool):
             return ToolResult.fail("Error: backup_id is required")
         try:
             from agent.memory.config import get_default_memory_config
-            from agent.evolution.backup import restore_backup
+            from agent.evolution.backup import restore_backup_report
 
             workspace_dir = get_default_memory_config().get_workspace()
-            ok = restore_backup(workspace_dir, backup_id)
+            ok, skipped = restore_backup_report(workspace_dir, backup_id)
             if ok:
+                if skipped:
+                    return ToolResult.success(
+                        f"Restored memory/skills to the state before evolution "
+                        f"{backup_id}. These created files were left in place "
+                        f"because they changed after the pass: {', '.join(skipped)}."
+                    )
                 return ToolResult.success(
                     f"Restored memory/skills to the state before evolution "
                     f"{backup_id}. The previous self-learning has been undone."

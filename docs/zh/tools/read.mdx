@@ -35,6 +35,8 @@ description: "read 工具读取文件内容，支持文本、PDF、Word / Excel 
 
 单次读取上限为 2000 行或 50KB，超出会截断，并在末尾提示如何用 `offset` 继续读取下一段。
 
+非 UTF-8 编码的文本文件（如 Excel 导出的 GBK 编码 CSV、UTF-16 文件）会自动解码，结果中的 `encoding` 会注明原编码。
+
 ## 凭证保护
 
 存放 API Key 的 `~/.cow/.env` 不允许通过本工具读取，请使用 `env_config` 工具管理。

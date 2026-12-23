@@ -1021,6 +1021,7 @@ export interface ChannelAccessView {
 // `channels`; multi-Agent installs additionally set the flags and `instances`.
 export interface ChannelsResponse {
   status: string
+  message?: string
   channels: ChannelInfo[]
   multi_agent?: boolean
   multi_instance_types?: string[]

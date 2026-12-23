@@ -13,7 +13,7 @@ import os
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from common.log import logger
 
@@ -122,6 +122,8 @@ _SCHEMA = (
 # Columns added after the first release, as (table, column, spec); each is
 # added once if missing. Columns are only ever added here, never changed.
 _ADDED_COLUMNS: tuple = (
+    # Input taken by a running round, retained until it settles in case of a restart.
+    ("tasks", "claimed_input", "TEXT NOT NULL DEFAULT ''"),
     # When the user last opened the task; a result finished after it is unread.
     ("tasks", "read_at", "REAL NOT NULL DEFAULT 0"),
     # What the task is about, e.g. "github:owner/repo#123": a task is only
@@ -198,6 +200,7 @@ class TaskStore:
         if row is None:
             return None
         task = dict(row)
+        task.pop("claimed_input", None)  # private to restart recovery
         try:
             task["origin"] = json.loads(task.get("origin") or "{}")
         except Exception:
@@ -436,6 +439,8 @@ class TaskStore:
             fields["origin"] = json.dumps(fields["origin"] or {}, ensure_ascii=False)
         if "checkpoints" in fields and not isinstance(fields["checkpoints"], str):
             fields["checkpoints"] = json.dumps(list(fields["checkpoints"] or []), ensure_ascii=False)
+        if fields.get("status") == CANCELLED:
+            fields["claimed_input"] = ""
         fields["updated_at"] = time.time()
         sets = ", ".join(f"{k} = ?" for k in fields)
         params: List[Any] = list(fields.values())
@@ -466,11 +471,8 @@ class TaskStore:
                 if row is None or (reopen_finished and row["status"] == STOPPING):
                     return None
                 mode = "queued"
-                if reopen_finished and row["status"] == WAITING and not conn.execute(
-                        "SELECT 1 FROM approvals WHERE task_id = ? AND status = ? LIMIT 1",
-                        (task_id, PENDING)).fetchone():
+                if reopen_finished and row["status"] == WAITING and self._queue_if_ready(conn, task_id):
                     # Waiting on the user, not an approval: this carries it on.
-                    conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (QUEUED, task_id))
                     mode = "reopened"
                 elif reopen_finished and row["status"] in FINISHED_STATUSES:
                     origin = self._task_row(row)["origin"]
@@ -481,17 +483,30 @@ class TaskStore:
                         (QUEUED, json.dumps(origin, ensure_ascii=False), task_id),
                     )
                     mode = "reopened"
-                join = lambda cur, new: f"{cur}\n\n{new}" if cur else new
-                conn.execute(
-                    "UPDATE tasks SET pending_input = ?, pending_display = ?, updated_at = ? WHERE id = ?",
-                    (join(row["pending_input"] or "", text),
-                     join(row["pending_display"] or "", display or text),
-                     time.time(), task_id),
-                )
+                self._append_input(conn, row, text, display)
                 conn.commit()
                 return mode
             finally:
                 conn.close()
+
+    @staticmethod
+    def _queue_if_ready(conn, task_id: int) -> bool:
+        return conn.execute(
+            "UPDATE tasks SET status = ? WHERE id = ? AND status = ? AND NOT EXISTS "
+            "(SELECT 1 FROM approvals WHERE task_id = ? AND status = ?)",
+            (QUEUED, task_id, WAITING, task_id, PENDING),
+        ).rowcount > 0
+
+    @staticmethod
+    def _append_input(conn, row, text: str, display: str) -> None:
+        def join(current, new):
+            return f"{current}\n\n{new}" if current else new
+
+        conn.execute(
+            "UPDATE tasks SET pending_input = ?, pending_display = ?, updated_at = ? WHERE id = ?",
+            (join(row["pending_input"], text), join(row["pending_display"], display or text),
+             time.time(), row["id"]),
+        )
 
     def complete_round(self, task_id: int, result: Optional[str], error: str = "",
                        kind: str = "", cancelled: bool = False, *,
@@ -532,7 +547,7 @@ class TaskStore:
                 # earlier result alone, and ``error_kind`` names the reason.
                 finished = status in FINISHED_STATUSES
                 conn.execute(
-                    "UPDATE tasks SET status = ?, result = COALESCE(?, result), error = ?, "
+                    "UPDATE tasks SET status = ?, claimed_input = '', result = COALESCE(?, result), error = ?, "
                     "error_kind = ?, updated_at = ?, finished_at = ?, read_at = COALESCE(?, read_at) WHERE id = ?",
                     (status, result, error[:2000] if status == FAILED else "",
                      kind[:40] if status == FAILED else "",
@@ -544,19 +559,23 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def take_pending_input(self, task_id: int) -> tuple:
-        """Read and clear the queued messages in one step: ``(text, display)``."""
+    def take_pending_input(self, task_id: int, run_id: str = "") -> tuple:
+        """Move queued input into the running round, keeping a copy for crash recovery."""
         with self._lock:
             conn = self._connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     "SELECT pending_input, pending_display FROM tasks WHERE id = ?", (int(task_id),)
                 ).fetchone()
                 text = (row["pending_input"] if row else "") or ""
                 display = (row["pending_display"] if row else "") or ""
                 if text or display:
-                    conn.execute("UPDATE tasks SET pending_input = '', pending_display = '' WHERE id = ?",
-                                 (int(task_id),))
+                    claim = json.dumps([run_id, text, display], ensure_ascii=False) if run_id else ""
+                    conn.execute(
+                        "UPDATE tasks SET pending_input = '', pending_display = '', claimed_input = ? WHERE id = ?",
+                        (claim, int(task_id)),
+                    )
                     conn.commit()
                 return text, display
             finally:
@@ -623,23 +642,59 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def requeue_interrupted(self) -> int:
-        """Tasks left running by a previous process go back to the queue; one
-        it was stopping has stopped with it."""
+    def requeue_interrupted(
+        self, *, input_stored: Optional[Callable[[dict, str], bool]] = None,
+        recovery_note: Optional[Callable[[dict], Tuple[str, str]]] = None,
+    ) -> int:
+        """Return interrupted rounds to the queue, preserving the order of inputs."""
         with self._lock:
             conn = self._connect()
             try:
+                rows = conn.execute("SELECT * FROM tasks WHERE status = ?", (RUNNING,)).fetchall()
+            finally:
+                conn.close()
+
+        # Consult the conversation store without holding the task lock. A run
+        # may have started but never written the user message to its session.
+        recovered = []
+        for row in rows:
+            task = self._task_row(row)
+            text = display = ""
+            if row["claimed_input"]:
+                run_id, text, display = json.loads(row["claimed_input"])
+                if input_stored and input_stored(task, run_id):
+                    text = display = ""
+            note, shown = recovery_note(task) if recovery_note else ("", "")
+            recovered.append((task, text, display, note, shown))
+
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
                 now = time.time()
-                cur = conn.execute(
-                    "UPDATE tasks SET status = ?, updated_at = ? WHERE status = ?",
-                    (QUEUED, now, RUNNING),
-                )
+                count = 0
+                for task, text, display, note, shown in recovered:
+                    # Newer follow-ups may have arrived since the interrupted round took its input.
+                    pending = conn.execute(
+                        "SELECT pending_input, pending_display FROM tasks WHERE id = ? AND status = ? "
+                        "AND run_count = ? AND started_at = ?",
+                        (task["id"], RUNNING, task["run_count"], task["started_at"]),
+                    ).fetchone()
+                    if pending is None:
+                        continue
+                    conn.execute(
+                        "UPDATE tasks SET status = ?, updated_at = ?, claimed_input = '', "
+                        "pending_input = ?, pending_display = ? WHERE id = ?",
+                        (QUEUED, now, "\n\n".join(filter(None, (text, pending[0], note))),
+                         "\n\n".join(filter(None, (display, pending[1], shown))), task["id"]),
+                    )
+                    count += 1
                 conn.execute(
-                    "UPDATE tasks SET status = ?, updated_at = ?, finished_at = ? WHERE status = ?",
-                    (CANCELLED, now, now, STOPPING),
+                    "UPDATE tasks SET status = ?, updated_at = ?, finished_at = ?, claimed_input = '' "
+                    "WHERE status = ?", (CANCELLED, now, now, STOPPING),
                 )
                 conn.commit()
-                return cur.rowcount
+                return count
             finally:
                 conn.close()
 
@@ -885,8 +940,10 @@ class TaskStore:
         note: str = "",
         via: str = "",
         choice: str = "",
+        *,
+        task_input: Optional[Tuple[str, str]] = None,
     ) -> bool:
-        """Settle a pending approval. False when someone already settled it."""
+        """Commit the decision and its task input together, only once."""
         with self._lock:
             conn = self._connect()
             try:
@@ -898,6 +955,17 @@ class TaskStore:
                     """,
                     (status, note or "", via or "", choice or "", time.time(), int(approval_id), PENDING),
                 )
+                if cur.rowcount and task_input:
+                    # complete_round must see either the pending card or its answer.
+                    task = conn.execute(
+                        "SELECT * FROM tasks WHERE id = (SELECT task_id FROM approvals WHERE id = ?) "
+                        "AND status IN (?, ?, ?)",
+                        (int(approval_id), RUNNING, WAITING, QUEUED),
+                    ).fetchone()
+                    if task is not None:
+                        self._append_input(conn, task, *task_input)
+                        if task["status"] == WAITING:
+                            self._queue_if_ready(conn, task["id"])
                 conn.commit()
                 return cur.rowcount > 0
             finally:

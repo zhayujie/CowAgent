@@ -17,9 +17,9 @@
   [<a href="../../README.md">English</a>] | [<a href="../zh/README.md">中文</a>] | [<a href="../zh/README-Hant.md">繁體中文</a>] | [日本語]
 </p>
 
-**CowAgent** は、自律的にタスクを計画し、コンピュータや外部リソースを操作し、Skill を作成・実行し、ローカルナレッジベースと長期記憶を構築し、マルチエージェントチームを編成し、自己進化によってユーザーとともに成長するオープンソースのスーパー AI アシスタントです。エンドツーエンドの Agent Harness のリファレンス実装の一つでもあります。
+**CowAgent** は、あなた専用のオープンソース AI エージェントです。PC、スマートフォン、サーバー上で動作し、ツール・Skill・MCP を使ってタスクを自ら計画・完了し、長期記憶、ナレッジベース、自己進化によって記憶と知識を蓄積します。データはローカルに保存され、複数デバイス間で同期されます。オープンで拡張可能な Agent Harness でもあります。
 
-CowAgent は軽量でデプロイしやすく、拡張性に優れています。主要な LLM プロバイダーをそのまま組み込み、Web や主要な IM プラットフォーム上で動作。個人 PC やサーバー上で 24 時間 365 日稼働できます。
+CowAgent はマルチモデル・マルチチャネル・マルチエージェントに対応し、軽量で拡張性に優れています。主要な LLM プロバイダーを組み込み、Web、デスクトップ／モバイルアプリ、主要な IM プラットフォームから 24 時間 365 日利用できます。
 
 <p align="center">
   <a href="https://cowagent.ai/?utm_source=github">🌐 ウェブサイト</a> &nbsp;·&nbsp;
@@ -47,18 +47,18 @@ CowAgent は軽量でデプロイしやすく、拡張性に優れています�
 
 | 機能 | 説明 |
 | :--- | :--- |
-| [タスク計画](https://docs.cowagent.ai/ja/intro/architecture) | 複雑なタスクを分解し、目標達成までツールを繰り返し呼び出して段階的に実行 |
-| [マルチエージェントチーム](https://docs.cowagent.ai/ja/multi-agent/team) | 複数の Agent でチームを編成。各メンバーが独自の役割・モデル・スキル・知識を持ち、同一の会話内で分担して協働 |
+| [タスク](https://docs.cowagent.ai/ja/tools/task) | 複雑なタスクを分解し、目標達成までツールを繰り返し呼び出して実行。バックグラウンド実行と定時実行に対応し、重要なステップには承認ポイントを設定可能 |
+| [マルチエージェントチーム](https://docs.cowagent.ai/ja/multi-agent/team) | 複数の Agent でチームを編成。各メンバーが独自の役割・モデル・スキル・知識を持ち、同一の会話内で分担して協働。Claude Code、Codex などの外部エージェントも参加可能 |
 | [長期記憶](https://docs.cowagent.ai/ja/memory/index) | 三層構造（コンテキスト → デイリー → コア）、Deep Dream による自動蒸留、キーワードとベクトルのハイブリッド検索 |
 | [ナレッジベース](https://docs.cowagent.ai/ja/memory/knowledge) | 構造化された知識を Markdown Wiki として自動整理し、進化し続けるナレッジグラフを可視化ブラウジング |
 | [自己進化](https://docs.cowagent.ai/ja/memory/self-evolution) | 会話を自動でレビューして Skill を改善し、未完了のタスクを引き継ぎ、記憶と知識を補完。日々の利用を通じて成長 |
-| [Skill](https://docs.cowagent.ai/ja/skills/index) | [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub からワンクリックでインストール；対話によるカスタム Skill 作成にも対応 |
-| [ツール](https://docs.cowagent.ai/ja/tools/index) | ファイル I/O、ターミナル、ブラウザ、スケジューラ、記憶検索、Web 検索など 10+ の組み込みツール — MCP プロトコルに完全対応 |
+| [バージョンと同期](https://docs.cowagent.ai/ja/memory/sync) | 記憶・知識・Skill・Agent 設定の変更はすべてバージョン管理され、差分確認と取り消しが可能。複数デバイス間で同期 |
+| [Skill とツール](https://docs.cowagent.ai/ja/skills/index) | 10+ の組み込みツールと MCP に対応。Skill は [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub からインストール、または対話で作成 |
+| [自動操作](https://docs.cowagent.ai/ja/tools/computer) | macOS、Windows、Android 上のアプリを操作。画面を読み取り、クリック・入力・スクロールで段階的にタスクを完了 |
 | [チャネル](https://docs.cowagent.ai/ja/channels/index) | 一つの Agent で Web、WeChat、Feishu、DingTalk、WeCom、QQ、公式アカウント、Telegram、Slack を同時にサポート |
 | マルチモーダル | テキスト・画像・音声・ファイルをフルサポート — 認識・生成・双方向送受信 |
 | [モデル](https://docs.cowagent.ai/ja/models/index) | Claude、GPT、Gemini、DeepSeek、GLM、Qwen、Kimi、MiniMax、Doubao など、設定 1 行で切り替え可能 |
-| [デプロイ](https://docs.cowagent.ai/ja/guide/quick-start) | ワンラインインストーラー、統合された Web コンソール、複数のデプロイモード（ローカル / Docker / サーバー） |
-| [モバイル](https://docs.cowagent.ai/ja/guide/mobile) | iOS / Android / HarmonyOS アプリ（公開ベータ版）。スマートフォン上で Agent を実行するか、QR コードで PC やサーバー上の CowAgent に接続 |
+| [デプロイ](https://docs.cowagent.ai/ja/guide) | ワンラインインストーラー、デスクトップクライアント（macOS / Windows）、モバイルアプリ（iOS / Android / HarmonyOS、公開ベータ版）。Web コンソールで一元管理 |
 
 <br/>
 

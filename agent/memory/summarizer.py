@@ -19,6 +19,11 @@ from common.log import logger
 from common.timezone import now_in_timezone
 
 
+# Sessions can share a diary even when they have different flush managers.
+# Serialize only file writes, never the model calls that produce summaries.
+_daily_write_lock = threading.Lock()
+
+
 SUMMARIZE_SYSTEM_PROMPT_ZH = """你是一个对话记录助手。请将对话内容归纳为当天的日常记录。
 
 ## 要求
@@ -252,18 +257,14 @@ class MemoryFlushManager:
     def get_today_memory_file(self, user_id: Optional[str] = None, ensure_exists: bool = False) -> Path:
         """Get today's memory file path: memory/YYYY-MM-DD.md"""
         today = now_in_timezone().strftime("%Y-%m-%d")
-        
+        if ensure_exists:
+            return ensure_daily_memory_file(self.workspace_dir, user_id, today=today)
+
         if user_id:
             user_dir = self.memory_dir / "users" / user_id
-            if ensure_exists:
-                user_dir.mkdir(parents=True, exist_ok=True)
             today_file = user_dir / f"{today}.md"
         else:
             today_file = self.memory_dir / f"{today}.md"
-        
-        if ensure_exists and not today_file.exists():
-            today_file.parent.mkdir(parents=True, exist_ok=True)
-            today_file.write_text(f"# Daily Memory: {today}\n\n", encoding="utf-8")
         
         return today_file
     
@@ -456,7 +457,7 @@ class MemoryFlushManager:
                 "daily_summary": f"## Daily Summary ({time_str})",
             }
             header = headers.get(reason, f"## Session Notes ({time_str})")
-            with open(daily_file, "a", encoding="utf-8") as f:
+            with _daily_write_lock, open(daily_file, "a", encoding="utf-8") as f:
                 f.write(f"\n{header}\n\n{summary}\n")
             logger.info(f"[MemoryFlush] Wrote daily memory to {daily_file.name} (reason={reason}, chars={len(summary)})")
             self.last_flush_timestamp = now
@@ -631,8 +632,9 @@ class MemoryFlushManager:
                     stream=False,
                     system=_dream_system_prompt(),
                 )
+                response = self.llm_model.call(request)
                 raw = _strip_leading_think(
-                    self._extract_response_text(self.llm_model.call(request)))
+                    self._extract_response_text(response, require_complete=True))
                 elapsed = _time.monotonic() - t0
                 if raw.strip():
                     logger.info(
@@ -828,7 +830,7 @@ class MemoryFlushManager:
         return "\n".join(lines)
 
     @staticmethod
-    def _extract_response_text(response) -> str:
+    def _extract_response_text(response, *, require_complete: bool = False) -> str:
         """
         Extract text from LLM response regardless of format.
 
@@ -850,12 +852,19 @@ class MemoryFlushManager:
         if not response:
             return ""
 
+        # A partial answer can look like a valid [MEMORY] section. Reject
+        # explicit output limits before losing the provider's stop reason.
+        def check_stop(reason):
+            if require_complete and reason in ("length", "max_tokens"):
+                raise ValueError("LLM output truncated by token limit")
+
         if isinstance(response, dict):
             # Check for error
             if response.get("error"):
                 raise RuntimeError(response.get("message", "LLM call failed"))
 
             # Claude format: content is a list of blocks
+            check_stop(response.get("stop_reason"))
             content = response.get("content")
             if isinstance(content, list):
                 for block in content:
@@ -865,10 +874,12 @@ class MemoryFlushManager:
             # OpenAI format
             choices = response.get("choices", [])
             if choices:
+                check_stop(choices[0].get("finish_reason"))
                 return choices[0].get("message", {}).get("content", "")
 
         # OpenAI SDK response object
         if hasattr(response, "choices") and response.choices:
+            check_stop(getattr(response.choices[0], "finish_reason", None))
             return response.choices[0].message.content or ""
 
         return ""
@@ -1045,9 +1056,13 @@ def ensure_daily_memory_file(
         today_memory = memory_dir / f"{today}.md"
     
     if not today_memory.exists():
-        today_memory.write_text(
-            f"# Daily Memory: {today}\n\n",
-            encoding="utf-8",
-        )
+        # Another writer may have created and populated it since exists().
+        # Hold the append lock until the header has been flushed.
+        with _daily_write_lock:
+            try:
+                with today_memory.open("x", encoding="utf-8") as f:
+                    f.write(f"# Daily Memory: {today}\n\n")
+            except FileExistsError:
+                pass
     
     return today_memory

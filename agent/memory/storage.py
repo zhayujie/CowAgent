@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -759,21 +760,35 @@ class MemoryStorage:
             chunk.hash,
             json.dumps(chunk.metadata) if chunk.metadata else None,
         )
+        with self._vector_transaction():
+            self.conn.execute(_SQL, params)
+            self.vector_backend.upsert([self._to_vector_record(chunk)])
+
+    @contextmanager
+    def _vector_transaction(self):
         with self._lock:
             try:
-                self.conn.execute(_SQL, params)
-                self.vector_backend.upsert([self._to_vector_record(chunk)])
-                self.conn.commit()
+                with self.conn:
+                    yield
             except Exception:
-                self.conn.rollback()
+                self._fallback_on_uncertain_index()
                 raise
+
+    def _fallback_on_uncertain_index(self):
+        # An external write may have succeeded even when its reply was lost.
+        # Only use a fallback supplied by the backend, never guess for custom stores.
+        fallback = getattr(self.vector_backend, "rollback_backend", None)
+        if isinstance(fallback, SQLiteVectorBackend):
+            from common.log import logger
+            self.vector_backend = fallback
+            logger.warning("[MemoryStorage] Vector index may be stale; using SQLite until reattached")
 
     def save_chunks_batch(self, chunks: List[MemoryChunk]):
         """Save multiple chunks in a batch (insert or update by id).
 
         See save_chunk for why UPSERT is used instead of INSERT OR REPLACE.
         """
-        with self._lock, self.conn:
+        with self._vector_transaction():
             self._upsert_chunks(self.conn, self.vector_backend, chunks)
 
     @classmethod
@@ -817,15 +832,57 @@ class MemoryStorage:
         conn.executemany(_SQL, params_list)
         vector_backend.upsert([cls._to_vector_record(chunk) for chunk in chunks])
 
-    def replace_index(self, chunks, files, chunker_version: int) -> int:
-        """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
+    @contextmanager
+    def _index_writer(self, chunks, *, rebuild: bool = False):
         # A separate SQLite writer lets readers see the previous rows until commit.
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
         writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
-        with self._lock, writer as conn, conn:
-            backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
-            conn.execute("BEGIN IMMEDIATE")
+        try:
+            with self._lock, writer as conn, conn:
+                backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn, backend
+        except Exception:
+            # The transaction rolled back, but an external backend may already
+            # hold the new vectors: rewrite those ids from the restored rows.
+            self._reconcile_vectors(refresh=[chunk.id for chunk in chunks])
+            raise
+        if rebuild:
+            # An external backend is not part of the transaction: bring it in line
+            # with the rows that were just published.
+            self._reconcile_vectors()
+
+    def _reconcile_vectors(self, refresh=()):
+        reconcile = getattr(self.vector_backend, "reconcile", None)
+        if not callable(reconcile):
+            return
+        try:
+            with self._lock:
+                reconcile(refresh=refresh) if refresh else reconcile()
+        except Exception:
+            from common.log import logger
+            logger.warning("[MemoryStorage] Vector backend reconcile failed", exc_info=True)
+            with self._lock:
+                self._fallback_on_uncertain_index()
+
+    def replace_files(self, chunks, files):
+        """Publish changed files and hashes together, without clearing other files."""
+        with self._index_writer(chunks) as (conn, backend):
+            for path, *_ in files:
+                # Also remove keys written using the old Windows path separator.
+                for old_path in {path, path.replace("/", os.sep)}:
+                    backend.delete(metadata_filter={"path": old_path})
+                    conn.execute("DELETE FROM chunks WHERE path = ?", (old_path,))
+                    conn.execute("DELETE FROM files WHERE path = ?", (old_path,))
+            self._upsert_chunks(conn, backend, chunks)
+            conn.executemany(
+                "INSERT INTO files (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)", files
+            )
+
+    def replace_index(self, chunks, files, chunker_version: int) -> int:
+        """Publish a fully prepared rebuild in one transaction, leaving conversation tables alone."""
+        with self._index_writer(chunks, rebuild=True) as (conn, backend):
             removed = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             if self.fts5_available:
                 self._drop_fts5_objects(conn)
@@ -1093,12 +1150,20 @@ class MemoryStorage:
 
         scope_placeholders = ','.join('?' * len(scopes))
 
-        # Build LIKE conditions for each word (case-insensitive for ASCII)
-        like_conditions = []
-        params = []
-        for word in words:
-            like_conditions.append("LOWER(text) LIKE ?")
-            params.append(f'%{word.lower()}%')
+        # Build LIKE conditions for each word (case-insensitive for ASCII).
+        # Escape SQL LIKE wildcards (\, %, _) so identifiers such as "user_id"
+        # match literally instead of letting wildcard hits displace real rows.
+        escaped_patterns = [
+            "%"
+            + word.lower()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+            + "%"
+            for word in words
+        ]
+        like_conditions = ["LOWER(text) LIKE ? ESCAPE '\\'" for _ in words]
+        params = list(escaped_patterns)
         
         where_clause = ' OR '.join(like_conditions)
 
@@ -1108,11 +1173,12 @@ class MemoryStorage:
         # single word keeps the early-exit LIMIT: every row ranks the same.
         if len(words) > 1:
             score_expr = " + ".join(
-                "(CASE WHEN LOWER(text) LIKE ? THEN 1 ELSE 0 END)" for _ in words
+                "(CASE WHEN LOWER(text) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)"
+                for _ in words
             )
             select = f"SELECT {columns}, ({score_expr}) AS matched_words"
             order_by = "ORDER BY matched_words DESC"
-            score_params = [f'%{word.lower()}%' for word in words]
+            score_params = list(escaped_patterns)
         else:
             select = f"SELECT {columns}"
             order_by = ""
@@ -1172,15 +1238,50 @@ class MemoryStorage:
 
     def delete_by_path(self, path: str):
         """Delete all chunks and file metadata for a path."""
+        with self._vector_transaction():
+            self.vector_backend.delete(metadata_filter={"path": path})
+            self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
+            self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
+
+    def defer_embeddings(self, scope, retry_at, vectors):
+        """Stage only an interrupted sync, outside the searchable index."""
+        with self._lock, self.conn:
+            self.conn.execute("""
+                CREATE TABLE IF NOT EXISTS pending_embeddings (
+                    input_hash TEXT PRIMARY KEY, embedding BLOB NOT NULL
+                )
+            """)
+            self.conn.execute("DELETE FROM pending_embeddings")
+            self.conn.executemany(
+                "INSERT INTO pending_embeddings VALUES (?, ?)",
+                ((key, SQLiteVectorBackend._encode_embedding(vec)) for key, vec in vectors.items()),
+            )
+            self.conn.execute(
+                "INSERT OR REPLACE INTO _meta(key, value) VALUES('embedding_retry', ?)",
+                (json.dumps([scope, retry_at]),),
+            )
+
+    def pending_embeddings(self, scope, now):
+        """Return None during cooldown, or the completed inputs for this provider."""
         with self._lock:
-            try:
-                self.vector_backend.delete(metadata_filter={"path": path})
-                self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
-                self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
-                self.conn.commit()
-            except Exception:
-                self.conn.rollback()
-                raise
+            saved = self.get_meta("embedding_retry")
+            if not saved:
+                return {}
+            previous, retry_at = json.loads(saved)
+            if previous != scope:
+                return {}
+            if now < retry_at:
+                return None
+            return {
+                key: self._decode_embedding(raw) for key, raw in
+                self.conn.execute("SELECT input_hash, embedding FROM pending_embeddings")
+            }
+
+    def clear_pending_embeddings(self):
+        with self._lock, self.conn:
+            if self.get_meta("embedding_retry"):
+                self.conn.execute("DELETE FROM pending_embeddings")
+                self.conn.execute("DELETE FROM _meta WHERE key = 'embedding_retry'")
 
     # --- _meta: internal key-value flags (e.g. chunker_version) -----------
     def get_meta(self, key: str) -> Optional[str]:

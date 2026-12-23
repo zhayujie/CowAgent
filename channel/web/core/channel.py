@@ -1522,6 +1522,7 @@ class WebChannel(ChatChannel):
 
             registry = get_cancel_registry()
             cancelled = 0
+            dequeued = False
 
             if request_id:
                 scoped_request_id = agent_bridge._cancel_key(
@@ -1531,8 +1532,37 @@ class WebChannel(ChatChannel):
                 )
                 if registry.cancel_request(scoped_request_id):
                     cancelled = 1
-
-            if cancelled == 0 and session_id:
+                else:
+                    # No running turn carries this id: it is still waiting in
+                    # the session queue behind the turn before it (a stopped
+                    # turn can take a while to wind down). Take it off the
+                    # queue so it never runs. Falling back to the session here
+                    # would only re-stop that earlier turn and leave this one
+                    # to run in full.
+                    removed, active = self.cancel_message(
+                        session_id, request_id, agent_id=agent_id,
+                    )
+                    if removed:
+                        cancelled = removed
+                        dequeued = True
+                    elif active:
+                        cancelled = 1
+                    else:
+                        # Not queued either: it was just taken off the queue
+                        # and has not registered yet, or it is already over.
+                        # Remember the id so a turn about to start is stopped,
+                        # and stop whatever else the session is running (the
+                        # id may be scoped differently, e.g. a task-board run).
+                        registry.precancel(scoped_request_id)
+                        if session_id:
+                            cancelled = registry.cancel_session(
+                                agent_bridge._cancel_key(
+                                    agent_id,
+                                    session_id,
+                                    agent_bridge.agent_registry.default_agent_id,
+                                )
+                            )
+            elif session_id:
                 scoped_session_id = agent_bridge._cancel_key(
                     agent_id,
                     session_id,
@@ -1547,6 +1577,10 @@ class WebChannel(ChatChannel):
                     "request_id": request_id,
                     "timestamp": time.time(),
                 })
+                if dequeued:
+                    # Nothing will ever run for this request, so close its
+                    # stream now instead of leaving the client waiting.
+                    self._publish_sse_event(request_id, {"type": "stream_end"})
 
             logger.info(
                 f"[WebChannel] cancel request: request_id={request_id!r}, "

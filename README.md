@@ -17,9 +17,9 @@
   [English] | [<a href="docs/zh/README.md">中文</a>] | [<a href="docs/zh/README-Hant.md">繁體中文</a>] | [<a href="docs/ja/README.md">日本語</a>]
 </p>
 
-**CowAgent** is your own open-source personal AI agent. It plans tasks proactively, uses tools, skills and MCP, and gets to know you over time through long-term memory, a knowledge base and self-evolution. It's also an open, extensible Agent Harness.
+**CowAgent** is your own open-source AI agent. It runs on your computer, phone and server, plans and completes tasks proactively with tools, skills and MCP, and builds up memory and knowledge through long-term memory, a knowledge base and self-evolution. Your data is stored locally and synced across devices. It's also an open, extensible Agent Harness.
 
-CowAgent is multi-model, multi-channel and multi-agent, lightweight and built to extend. Plug in any major LLM provider, run it 24/7 on your computer or server, and reach it from the web and all major IM platforms.
+CowAgent is multi-model, multi-channel and multi-agent, lightweight and built to extend. Plug in any major LLM provider, keep it online 24/7, and reach it from the web, desktop and mobile apps, and all major IM platforms.
 
 <p align="center">
   <a href="https://cowagent.ai/?utm_source=github">🌐 Website</a> &nbsp;·&nbsp;
@@ -47,18 +47,18 @@ CowAgent is multi-model, multi-channel and multi-agent, lightweight and built to
 
 | Capability | Description |
 | :--- | :--- |
-| [Planning](https://docs.cowagent.ai/intro/architecture) | Decomposes complex tasks and executes them step by step, looping over tools until the goal is reached |
-| [Multi-Agent](https://docs.cowagent.ai/multi-agent/team) | Build a team of Agents, each with its own role, model, skills, and knowledge, collaborating within a shared conversation |
+| [Tasks](https://docs.cowagent.ai/tools/task) | Decomposes complex tasks and loops over tools until the goal is reached; runs tasks in the background and on schedule, with approval points for key steps |
+| [Multi-Agent](https://docs.cowagent.ai/multi-agent/team) | Build a team of Agents, each with its own role, model, skills, and knowledge, collaborating within a shared conversation; external agents such as Claude Code and Codex can join |
 | [Memory](https://docs.cowagent.ai/memory/index) | Three-tier architecture (context → daily → core), automatic Deep Dream distillation, hybrid keyword + vector retrieval |
 | [Knowledge](https://docs.cowagent.ai/memory/knowledge) | Auto-curates structured knowledge into a Markdown wiki, builds an evolving knowledge graph with visual browsing |
 | [Evolution](https://docs.cowagent.ai/memory/self-evolution) | Self-Evolution reviews conversations automatically to improve skills, follow up on unfinished tasks, and consolidate memory and knowledge, growing through everyday use |
-| [Skills](https://docs.cowagent.ai/skills/index) | One-click install from [Skill Hub](https://skills.cowagent.ai/), GitHub, ClawHub; or create custom skills via natural-language conversation |
-| [Tools](https://docs.cowagent.ai/tools/index) | Built-in file I/O, terminal, browser, scheduler, memory retrieval, web search, and 10+ more tools — with native MCP integration |
+| [Sync](https://docs.cowagent.ai/memory/sync) | Every change to memory, knowledge, skills and settings is versioned with diffs and undo, and synced across devices |
+| [Skills & Tools](https://docs.cowagent.ai/skills/index) | 10+ built-in tools with native MCP integration; install skills from [Skill Hub](https://skills.cowagent.ai/), GitHub or ClawHub, or create them in conversation |
+| [Automation](https://docs.cowagent.ai/tools/computer) | Operates apps on macOS, Windows and Android: reads the interface, then clicks, types and scrolls step by step |
 | [Channels](https://docs.cowagent.ai/channels/index) | Integrates with Web, WeChat, Feishu, DingTalk, WeCom, QQ, Official Accounts, Telegram, and Slack |
 | Multimodal | First-class support for text, images, voice, and files — recognition, generation, and delivery |
 | [Models](https://docs.cowagent.ai/models/index) | Claude, GPT, Gemini, DeepSeek, Qwen, GLM, Kimi, MiniMax, Doubao, and more — swap providers from the Web console with one click |
-| [Deploy](https://docs.cowagent.ai/guide/quick-start) | One-line installer or desktop client, unified Web console, multiple deployment modes (local, Docker, server) |
-| [Mobile](https://docs.cowagent.ai/guide/mobile) | iOS / Android / HarmonyOS app (public beta): run the Agent on your phone, or scan a code to connect to CowAgent on a computer or server |
+| [Deploy](https://docs.cowagent.ai/guide) | One-line installer, desktop client (macOS / Windows) and mobile app (iOS / Android / HarmonyOS, public beta), managed from one Web console |
 
 <br/>
 

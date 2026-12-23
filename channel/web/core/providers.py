@@ -110,9 +110,10 @@ PROVIDER_MODELS = OrderedDict([
     ("dashscope", {
         "label": {"zh": "通义千问", "en": "Qwen"},
         "api_key_field": "dashscope_api_key",
-        "api_base_key": None,
-        "api_base_default": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "api_base_placeholder": "",
+        # The DashScope SDK form; a workspace endpoint replaces the host.
+        "api_base_key": "dashscope_api_base",
+        "api_base_default": "https://dashscope.aliyuncs.com/api/v1",
+        "api_base_placeholder": "https://...../api/v1",
         "models": [const.QWEN38_FLASH, const.QWEN38_MAX, const.QWEN37_PLUS, const.QWEN37_MAX, const.QWEN36_PLUS],
     }),
     ("moonshot", {

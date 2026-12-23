@@ -153,6 +153,12 @@ available_setting = {
     # Memory rerank config (optional, off by default)
     "rerank_provider": "",  # leave empty to disable; "local" runs a cross-encoder via sentence-transformers (install it yourself)
     "rerank_model": "",     # leave empty to use the provider's default model (local: BAAI/bge-reranker-base)
+    # Memory vector search backend: "sqlite" (default, no extra dependency) or
+    # "milvus" (pip install "pymilvus[milvus_lite]"). SQLite keeps the chunks and
+    # embeddings either way; Milvus holds a copy of the vectors for fast search.
+    "memory_vector_backend": "sqlite",
+    "memory_milvus_uri": "",    # empty: a Milvus Lite file next to the index (Linux/macOS); or http://host:19530
+    "memory_milvus_token": "",  # Milvus server credentials ("user:password" or an API key), if it requires them
     # voice config
     "speech_recognition": True,  # whether to enable speech recognition
     "group_speech_recognition": False,  # whether to enable group speech recognition
@@ -650,11 +656,11 @@ FILL_ONLY_KEYS = frozenset({
 })
 
 # Variables this module writes from config but never reads back into it.
-# skills/image-generation/scripts/generate.py treats DASHSCOPE_API_BASE and
-# MINIMAX_API_BASE as host roots and appends `/api/v1`, `/v1` itself, while
-# dashscope_bot / minimax_bot expect the versioned base already in the value.
-# The two consumers disagree on the format, so importing one would break chat
-# for whoever exported it in the skill's shape.
+# skills/image-generation/scripts/generate.py accepts DASHSCOPE_API_BASE and
+# MINIMAX_API_BASE with or without the version path, but dashscope_bot /
+# minimax_bot expect the versioned base already in the value. A bare host root
+# is valid for the skill only, so importing one would break chat for whoever
+# exported it in that shape.
 EXPORT_ONLY_ENV = frozenset({
     "dashscope_api_base",
     "minimax_api_base",

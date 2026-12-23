@@ -854,6 +854,22 @@ class FeiShuChanel(ChatChannel):
             return
         self.receivedMsgs[msg_id] = True
 
+        # Keep the marker while handling so a concurrent redelivery is still
+        # filtered, but roll it back if handling fails before the context is
+        # queued: the webhook then answers FAILED and Feishu redelivers, and
+        # that retry must be processed instead of filtered as a repeat. Once
+        # the context reaches produce() the marker stays, even if a later
+        # line raises, so the agent never replies twice. Normal filters
+        # return without raising and keep the marker as before.
+        state = {"queued": False}
+        try:
+            self._handle_message_event_body(event, msg, msg_id, state)
+        except Exception:
+            if not state["queued"]:
+                self.receivedMsgs.pop(msg_id, None)
+            raise
+
+    def _handle_message_event_body(self, event: dict, msg: dict, msg_id, state: dict):
         # Drop the offline backlog Feishu replays after a reconnect, without
         # dropping slow-but-current messages. The test is where the message sits
         # relative to THIS startup, not how old it is: an absolute age cutoff also
@@ -1046,6 +1062,7 @@ class FeiShuChanel(ChatChannel):
             # 任意环节失败会自动降级为非流式文本回复。
             if self.cfg("feishu_stream_reply", True):
                 context["on_event"] = self._make_feishu_stream_callback(context, feishu_msg.access_token)
+            state["queued"] = True
             self.produce(context)
             self._message_sessions[msg_id] = (context["session_id"], context.get("agent_id"))
         logger.debug(f"[FeiShu] query={feishu_msg.content}, type={feishu_msg.ctype}")
@@ -1089,7 +1106,7 @@ class FeiShuChanel(ChatChannel):
         reply_content = reply.content
         content_key = "text"
         prepared_content_json = None
-        if reply.type == ReplyType.TEXT:
+        if reply.type == ReplyType.TEXT and not context.get("feishu_plain_fallback"):
             # Render Markdown text replies as Feishu cards; falls back to plain text automatically.
             delivery_text = resolve_markdown_images(
                 reply.content,
@@ -1259,8 +1276,8 @@ class FeiShuChanel(ChatChannel):
            （流式模式下不受 10 QPS 限制）
         3. message_end（本轮触发工具调用）→ 原地刷新 Reasoning / Tools 面板，
            后续 turn 继续复用同一张卡片
-        4. agent_end → 用 final_response、最终状态和耗时整卡更新，关闭 streaming_mode，
-           标记 context["feishu_streamed"]=True 让 chat_channel 跳过普通 send()
+        4. agent_end updates the text and finalizes the card. Skip the regular
+           text reply only if Feishu has accepted the complete answer.
 
         前提条件：
         - 机器人已开通 cardkit:card:write 权限
@@ -1275,6 +1292,8 @@ class FeiShuChanel(ChatChannel):
         progress_state = FeishuProgressState()
         card_id = [None]
         message_id = [None]
+        # The initial card or an earlier stream update may already contain the answer.
+        delivered_text = [None]
         # 占位发送是同步进行的，但用一个 in-flight 标记防止并发的多条 message_update
         # 事件各自触发一次创建+发送，导致发出多张卡片。
         init_in_flight = [False]
@@ -1346,18 +1365,15 @@ class FeiShuChanel(ChatChannel):
                 sequence[0] += 1
                 return sequence[0]
 
-        def _build_card_json():
-            """Build the initial streaming Card 2.0 payload."""
-            with lock:
-                card = progress_state.build_card(streaming=True)
-            return json.dumps(card, ensure_ascii=False)
-
         def _create_and_send_card():
             """同步执行：创建卡片实体 → 发送消息。任意一步失败则 disabled=True 触发降级"""
             try:
                 # 步骤 1: 创建卡片实体
                 create_url = self.feishu_domain + "/open-apis/cardkit/v1/cards"
-                create_body = {"type": "card_json", "data": _build_card_json()}
+                with lock:
+                    card = progress_state.build_card(streaming=True)
+                    initial_text = progress_state.display_text
+                create_body = {"type": "card_json", "data": json.dumps(card, ensure_ascii=False)}
                 res = requests.post(
                     create_url, headers=headers, json=create_body, timeout=(5, 10)
                 )
@@ -1415,6 +1431,7 @@ class FeiShuChanel(ChatChannel):
                 mid = send_json["data"]["message_id"]
                 with lock:
                     message_id[0] = mid
+                    delivered_text[0] = initial_text
                 logger.info(
                     f"[FeiShu] Stream: card created and sent, "
                     f"card_id={cid}, message_id={mid}"
@@ -1446,7 +1463,10 @@ class FeiShuChanel(ChatChannel):
             try:
                 res = requests.put(url, headers=headers, json=body, timeout=(5, 10))
                 res_json = res.json()
-                if res_json.get("code") != 0:
+                if res_json.get("code") == 0:
+                    with lock:
+                        delivered_text[0] = full_text
+                else:
                     logger.warning(
                         f"[FeiShu] Stream: update text failed: {res_json}"
                     )
@@ -1458,6 +1478,7 @@ class FeiShuChanel(ChatChannel):
             with lock:
                 cid = card_id[0]
                 full_card = progress_state.build_card(streaming=streaming)
+                card_text = progress_state.display_text
             if not cid:
                 return
             put_url = f"{self.feishu_domain}/open-apis/cardkit/v1/cards/{cid}"
@@ -1468,7 +1489,10 @@ class FeiShuChanel(ChatChannel):
             try:
                 res = requests.put(put_url, headers=headers, json=put_body, timeout=(5, 10))
                 res_json = res.json()
-                if res_json.get("code") != 0:
+                if res_json.get("code") == 0:
+                    with lock:
+                        delivered_text[0] = card_text
+                else:
                     logger.warning(
                         f"[FeiShu] Stream: full card update failed: {res_json}"
                     )
@@ -1572,7 +1596,6 @@ class FeiShuChanel(ChatChannel):
                     # Collapse the accumulated text into current_text so the
                     # final render/push carries the whole flow exactly once.
                     progress_state.finalize_text(final_text)
-                context["feishu_streamed"] = True
 
                 if not has_card and not init_busy:
                     with lock:
@@ -1580,14 +1603,18 @@ class FeiShuChanel(ChatChannel):
                     _create_and_send_card()
                     with lock:
                         if disabled[0]:
-                            # The card never went out: undo the streamed flag
-                            # so send() falls back to the plain text reply.
                             context["feishu_streamed"] = False
                             return
 
                 _drain_push_queue()
                 _stream_update_text(final_text)
                 _update_full_card(streaming=False)
+                with lock:
+                    # final_response is stripped, streamed text is not: ignore whitespace.
+                    context["feishu_streamed"] = (delivered_text[0] or "").split() == final_text.split()
+                if not context["feishu_streamed"]:
+                    # Retry as plain text even if the answer contains Markdown.
+                    context["feishu_plain_fallback"] = True
                 push_queue.put(None)
 
         return on_event

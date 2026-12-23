@@ -93,9 +93,19 @@ def build_skill_manager(
     try:
         from agent.registry import get_agent_registry
 
-        profile = get_agent_registry().get(
-            identity.agent_id or None, require_enabled=False
-        )
+        registry = get_agent_registry()
+        profile = None
+        resolved_id = agent_id or identity.agent_id
+        if not resolved_id and workspace_dir:
+            # Callers that only know the workspace still get that Agent's
+            # selection instead of silently falling back to the default one.
+            target = os.path.normcase(os.path.realpath(str(workspace_dir)))
+            for candidate in registry.list():
+                if os.path.normcase(os.path.realpath(candidate.workspace)) == target:
+                    profile = candidate
+                    break
+        if profile is None:
+            profile = registry.get(resolved_id or None, require_enabled=False)
         selection = profile.skills
     except Exception:
         # An unresolvable Agent must not cost the caller its skills; the

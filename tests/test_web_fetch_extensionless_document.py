@@ -94,7 +94,7 @@ def test_acquired_stream_response_is_closed_on_early_failure(tmp_path, monkeypat
             assert result.status == "error"
             assert "HTTP 404" in result.result
         else:
-            with pytest.raises(NotADirectoryError):
+            with pytest.raises((NotADirectoryError, FileNotFoundError)):
                 tool.execute({"url": url})
     finally:
         server.shutdown()

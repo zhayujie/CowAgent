@@ -253,6 +253,25 @@ class EvolutionSafetyTest(unittest.TestCase):
         finally:
             temp.cleanup()
 
+    def test_undo_backup_removes_a_file_created_by_the_pass(self):
+        temp, ws, bridge, patches = self._run_with_outcome(
+            "Learned something and created a knowledge page.",
+            write_path="knowledge/tech/new.md",
+        )
+        try:
+            with patches[0], patches[1], patches[2]:
+                self.assertTrue(executor.run_evolution_for_session(bridge, "session"))
+            self.assertTrue((ws / "knowledge" / "tech" / "new.md").exists())
+            backup_id = bridge.injected[0].split("backup_id: ")[1].split(";")[0]
+
+            from agent.evolution.backup import restore_backup
+
+            self.assertTrue(restore_backup(ws, backup_id))
+            self.assertFalse((ws / "knowledge" / "tech" / "new.md").exists())
+            self.assertEqual((ws / "MEMORY.md").read_text(encoding="utf-8"), "original")
+        finally:
+            temp.cleanup()
+
     def test_unfinished_task_can_create_a_new_project_subdirectory(self):
         temp, ws, bridge, patches = self._run_with_outcome(
             "Finished the promised generated page.",

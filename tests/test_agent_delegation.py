@@ -3,10 +3,12 @@ import time
 
 import pytest
 
+from agent.protocol import get_cancel_registry
 from agent.registry import AgentProfile, AgentRegistry
 from agent.tools.agent_delegate.agent_delegate import (
     AgentDelegateTool,
     DelegationPolicy,
+    _local_run_deadline,
     attach_agent_delegate_to_tool,
 )
 from bridge.context import Context, ContextType
@@ -643,6 +645,82 @@ def test_no_live_source_leaves_the_mode_alone():
     assert result.status == "success"
     _, context, _ = bridge.calls[0]
     assert "delegated_permission_mode" not in context
+
+
+def test_stop_on_the_source_run_cancels_the_delegated_turn():
+    started = threading.Event()
+    stopped = threading.Event()
+
+    class BlockingBridge(FakeBridge):
+        def agent_reply(self, query, context=None, on_event=None):
+            event = get_cancel_registry().get_event(f"research::{context['request_id']}")
+            started.set()
+            if event.wait(3):
+                stopped.set()
+            return Reply(ReplyType.TEXT, "partial answer")
+
+    tool = _tool(bridge=BlockingBridge())
+    tool.cancel_event = threading.Event()
+    results = []
+    thread = threading.Thread(target=lambda: results.append(
+        tool.execute({"agent_id": "research", "task": "long job"})
+    ))
+    thread.start()
+    try:
+        assert started.wait(2)
+    finally:
+        tool.cancel_event.set()
+        thread.join(4)
+    assert stopped.is_set()
+    assert results[0].status == "error"
+    assert "cancel" in results[0].result.lower()
+
+
+def test_parent_link_exits_with_delegate():
+    parent = threading.Event()
+    before = set(threading.enumerate())
+    try:
+        for i in range(5):
+            with _local_run_deadline(FakeBridge(), "research", f"short{i}", "s", 600, parent):
+                pass
+        with pytest.raises(RuntimeError):
+            with _local_run_deadline(FakeBridge(), "research", "aborted", "s", 600, parent):
+                raise RuntimeError("interrupted")
+        assert not parent.is_set()
+        links = [t for t in threading.enumerate()
+                 if t not in before and t.name == "delegate-cancel-link"]
+        assert not links
+        assert get_cancel_registry().get_event("research::aborted") is None
+    finally:
+        parent.set()
+
+
+def test_late_parent_stop_cannot_cancel_next_request():
+    parent = threading.Event()
+    bridge = FakeBridge()
+    registry = get_cancel_registry()
+    with _local_run_deadline(bridge, "research", "same", "s", 600, parent):
+        first = registry.get_event("research::same")
+    with _local_run_deadline(bridge, "research", "same", "s", 600):
+        second = registry.get_event("research::same")
+        parent.set()
+        assert not first.wait(0.1)
+        assert not second.is_set()
+
+
+def test_already_stopped_parent_and_cancelled_reply_are_not_successes():
+    bridge = FakeBridge()
+    tool = _tool(bridge=bridge)
+    tool.cancel_event = threading.Event()
+    tool.cancel_event.set()
+    args = {"agent_id": "research", "task": "quick job"}
+    assert tool.execute(args).status == "error"
+    assert not bridge.calls
+
+    reply = Reply(ReplyType.TEXT, "partial")
+    reply.cancelled = True
+    bridge.agent_reply = lambda *args, **kwargs: reply
+    assert _tool(bridge=bridge).execute(args).status == "error"
 
 
 def test_a_failing_lookup_does_not_break_the_delegation():

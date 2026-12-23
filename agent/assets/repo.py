@@ -28,7 +28,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from dulwich.diff_tree import tree_changes
 from dulwich.index import commit_tree
 from dulwich.object_store import iter_tree_contents
-from dulwich.objects import Blob, Commit
+from dulwich.objects import Blob, Commit, hex_to_filename
 from dulwich.pack import pack_objects_to_data
 from dulwich.repo import Repo
 from dulwich.walk import ORDER_TOPO, Walker
@@ -50,6 +50,9 @@ MAX_DIFF_LINES = 3000
 # folded into one delta-compressed pack once there are this many of either.
 COMPACT_OBJECTS = 2000
 COMPACT_PACKS = 20
+# Objects held in memory at once while packing: a first pass over a large
+# workspace is packed in several batches instead of all together.
+COMPACT_BATCH_BYTES = 64 * 1024 * 1024
 DELTA_WINDOW = 4
 # Files past this size are stored whole. Working out a delta between two unlike
 # files takes time that grows with the square of their size (about 2 s at
@@ -118,10 +121,13 @@ class AssetRepo:
         self.author = author
         self.lock = threading.RLock()
         # rel path -> (mtime_ns, size, mode, blob id): files unchanged since
-        # the last pass are not read again.
+        # the last pass are not read again, across restarts too.
         self._stat: Dict[str, Tuple[int, int, int, bytes]] = {}
+        self._stat_dirty = False
+        self._over_cap = 0
         if (self.git_dir / "HEAD").is_file():
             self.repo = Repo(str(self.git_dir))
+            self._stat = self._load_stat()
         else:
             self.git_dir.mkdir(parents=True, exist_ok=True)
             self.repo = Repo.init_bare(str(self.git_dir))
@@ -173,6 +179,8 @@ class AssetRepo:
         out: Entries = {}
         seen = set()
         unread = set()
+        total = over_cap = 0
+        started_ns = time.time_ns()
         for rel, path in manifest.iter_assets(self.root, unread):
             try:
                 st = path.lstat()
@@ -184,6 +192,11 @@ class AssetRepo:
             if st.st_size > manifest.MAX_FILE_BYTES:
                 unread.add(rel)
                 continue
+            if total + st.st_size > manifest.MAX_TOTAL_BYTES:
+                unread.add(rel)
+                over_cap += 1
+                continue
+            total += st.st_size
             seen.add(rel)
             mode = _mode_of(st)
             cached = self._stat.get(rel)
@@ -199,10 +212,19 @@ class AssetRepo:
             if blob.id not in self.store:
                 self.store.add_object(blob)
             self._stat[rel] = (st.st_mtime_ns, st.st_size, mode, blob.id)
+            self._stat_dirty = True
             out[rel] = (mode, blob.id)
         for rel in list(self._stat):
             if rel not in seen:
                 del self._stat[rel]
+                self._stat_dirty = True
+        if over_cap != self._over_cap:
+            self._over_cap = over_cap
+            if over_cap:
+                logger.warning(f"[Assets] History is limited to {manifest.MAX_TOTAL_BYTES // (1024 * 1024)} MB "
+                               f"of assets; {over_cap} file(s) past it are not recorded")
+        if self._stat_dirty:
+            self._save_stat(started_ns)
         if deferred:
             # Only a file actually read on this device can later be deleted
             # here. Entries carried over for read errors do not count.
@@ -213,6 +235,38 @@ class AssetRepo:
                 if rel not in out and (rel in unread or rel.startswith(prefixes)):
                     out[rel] = entry
         return out
+
+    def _load_stat(self) -> Dict[str, Tuple[int, int, int, bytes]]:
+        try:
+            raw = json.loads((self.git_dir / "stat.json").read_text(encoding="utf-8"))
+            out = {}
+            for rel, (mtime_ns, size, mode, sha) in raw.items():
+                sha = sha.encode("ascii")
+                # Not ``sha in self.store``: that reads and unpacks each loose object.
+                if (self.store.contains_packed(sha)
+                        or os.path.exists(hex_to_filename(self.store.path, sha))):
+                    out[rel] = (int(mtime_ns), int(size), int(mode), sha)
+            return out
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            logger.debug(f"[Assets] Ignoring unreadable stat cache: {e}")
+            return {}
+
+    def _save_stat(self, started_ns: int) -> None:
+        """Persist the stat cache. A file changed within the last two seconds
+        before the pass could change again with the same mtime and size on a
+        coarse clock, so it is left out and read again after a restart."""
+        from common.atomic_write import write_json_atomic
+
+        racy = started_ns - 2_000_000_000
+        data = {rel: [m, s, mode, sha.decode("ascii")]
+                for rel, (m, s, mode, sha) in self._stat.items() if m < racy}
+        try:
+            write_json_atomic(self.git_dir / "stat.json", data)
+            self._stat_dirty = False
+        except OSError as e:
+            logger.debug(f"[Assets] Could not save stat cache: {e}")
 
     def _deferred(self) -> set:
         """Paths skipped on this device, even across restarts. Never part of the shared tree."""
@@ -362,6 +416,7 @@ class AssetRepo:
                     pass
                 self._prune_dirs(path.parent)
                 self._stat.pop(rel, None)
+                self._stat_dirty = True
                 continue
             mode, sha = target
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -372,6 +427,7 @@ class AssetRepo:
                 pass
             st = path.stat()
             self._stat[rel] = (st.st_mtime_ns, st.st_size, _mode_of(st), sha)
+            self._stat_dirty = True
         return changed
 
     def _prune_dirs(self, directory: Path) -> None:
@@ -606,11 +662,12 @@ def _kept(pack) -> bool:
     return bool(base) and os.path.exists(base + ".keep")
 
 
-def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PACKS) -> int:
-    """Fold loose objects and small packs into one delta-compressed pack;
-    the number of objects packed. Each version of a note differs little from
-    the last, so deltas are what keep a long history small. Packs made by
-    earlier passes are left alone: one pass only ever holds one batch."""
+def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PACKS,
+            batch_bytes: int = COMPACT_BATCH_BYTES) -> int:
+    """Fold loose objects and small packs into delta-compressed packs, one per
+    ``batch_bytes`` of content; the number of objects packed. Each version of
+    a note differs little from the last, so deltas are what keep a long
+    history small. Packs made by earlier passes are left alone."""
     # Private calls whose names moved between dulwich releases; without them
     # history simply stays as it is.
     delete_loose = getattr(store, "delete_loose_object", None) or getattr(store, "_remove_loose_object", None)
@@ -624,57 +681,78 @@ def compact(store, objects_at: int = COMPACT_OBJECTS, packs_at: int = COMPACT_PA
             return 0
         if not loose and len(small) < 2:
             return 0
-        objects, seen = [], set()
-        for obj in [store._get_loose_object(sha) for sha in loose] + [o for p in small for o in p.iterobjects()]:
-            if obj is not None and obj.id not in seen:
-                seen.add(obj.id)
-                objects.append(obj)
-        # Working out a delta is slow, so a file is only compared with other
-        # versions of its path in this batch; one seen for the first time, or
-        # past DELTA_MAX_BYTES, is stored whole, which keeps a first sync of
-        # many files cheap.
-        paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
-        versions: Dict[bytes, int] = {}
-        for obj in objects:
-            if isinstance(obj, Blob) and obj.id in paths:
-                versions[paths[obj.id]] = versions.get(paths[obj.id], 0) + 1
-        similar, whole = [], []
-        for obj in objects:
-            path = paths.get(obj.id)
-            if not isinstance(obj, Blob):
-                similar.append((obj, path or b""))
-            elif path is not None and versions[path] > 1 and obj.raw_length() <= DELTA_MAX_BYTES:
-                similar.append((obj, path))
-            else:
-                whole.append((obj, None))
-        count, records = pack_objects_to_data(similar, deltify=True, delta_window_size=DELTA_WINDOW)
-        rest, plain = pack_objects_to_data(whole, deltify=False)
-        new = store.add_pack_data(count + rest, itertools.chain(records, plain))
-        if new is not None and hasattr(new, "keep"):
-            new.keep(b"cowagent")
-        for sha in loose:
-            delete_loose(sha)
-        removed = []
-        for pack in small:
-            if new is not None and pack.name() == new.name():
-                continue
-            try:
-                store._remove_pack(pack)
-                removed.append(pack)
-            except OSError as e:
-                # Still open elsewhere (Windows); its objects are in the new pack too.
-                logger.debug(f"[Assets] Old pack left for later: {e}")
-        # Some releases keep removed packs cached, and reading one then fails.
-        cache = getattr(store, "_pack_cache", None)
-        if isinstance(cache, dict):
-            for key, pack in list(cache.items()):
-                if any(pack is p for p in removed):
-                    del cache[key]
-        logger.info(f"[Assets] Compacted {len(objects)} history objects")
-        return len(objects)
+        total = 0
+        while loose or small:
+            objects, seen, size = [], set(), 0
+            batch_loose, batch_packs = [], []
+            while loose and size < batch_bytes:
+                sha = loose.pop()
+                batch_loose.append(sha)
+                obj = store._get_loose_object(sha)
+                if obj is not None and obj.id not in seen:
+                    seen.add(obj.id)
+                    objects.append(obj)
+                    size += obj.raw_length()
+            while small and size < batch_bytes:
+                pack = small.pop()
+                batch_packs.append(pack)
+                for obj in pack.iterobjects():
+                    if obj.id not in seen:
+                        seen.add(obj.id)
+                        objects.append(obj)
+                        size += obj.raw_length()
+            total += _pack_batch(store, objects, batch_loose, batch_packs, delete_loose)
+        logger.info(f"[Assets] Compacted {total} history objects")
+        return total
     except Exception as e:
         logger.warning(f"[Assets] Compacting history failed: {e}")
         return 0
+
+
+def _pack_batch(store, objects: list, loose: list, small: list, delete_loose) -> int:
+    """Write one batch as a kept pack, then drop the loose objects and packs it replaces."""
+    # Working out a delta is slow, so a file is only compared with other
+    # versions of its path in this batch; one seen for the first time, or
+    # past DELTA_MAX_BYTES, is stored whole, which keeps a first sync of
+    # many files cheap.
+    paths = _paths_in(store, [o for o in objects if isinstance(o, Commit)])
+    versions: Dict[bytes, int] = {}
+    for obj in objects:
+        if isinstance(obj, Blob) and obj.id in paths:
+            versions[paths[obj.id]] = versions.get(paths[obj.id], 0) + 1
+    similar, whole = [], []
+    for obj in objects:
+        path = paths.get(obj.id)
+        if not isinstance(obj, Blob):
+            similar.append((obj, path or b""))
+        elif path is not None and versions[path] > 1 and obj.raw_length() <= DELTA_MAX_BYTES:
+            similar.append((obj, path))
+        else:
+            whole.append((obj, None))
+    count, records = pack_objects_to_data(similar, deltify=True, delta_window_size=DELTA_WINDOW)
+    rest, plain = pack_objects_to_data(whole, deltify=False)
+    new = store.add_pack_data(count + rest, itertools.chain(records, plain))
+    if new is not None and hasattr(new, "keep"):
+        new.keep(b"cowagent")
+    for sha in loose:
+        delete_loose(sha)
+    removed = []
+    for pack in small:
+        if new is not None and pack.name() == new.name():
+            continue
+        try:
+            store._remove_pack(pack)
+            removed.append(pack)
+        except OSError as e:
+            # Still open elsewhere (Windows); its objects are in the new pack too.
+            logger.debug(f"[Assets] Old pack left for later: {e}")
+    # Some releases keep removed packs cached, and reading one then fails.
+    cache = getattr(store, "_pack_cache", None)
+    if isinstance(cache, dict):
+        for key, pack in list(cache.items()):
+            if any(pack is p for p in removed):
+                del cache[key]
+    return len(objects)
 
 
 def _diff(old: Optional[bytes], new: Optional[bytes]) -> dict:

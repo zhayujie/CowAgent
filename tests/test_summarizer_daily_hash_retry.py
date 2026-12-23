@@ -147,6 +147,47 @@ def test_a_day_that_landed_is_still_deduplicated(tmp_path):
     assert _daily_files(tmp_path) == first
 
 
+def test_concurrent_first_summaries_keep_both_entries(tmp_path, monkeypatch):
+    import threading
+
+    manager = MemoryFlushManager(tmp_path)
+    daily = manager.get_today_memory_file()
+    assert not daily.exists()
+    alpha, beta = [_text("user", "alpha")], [_text("user", "beta")]
+    checked, resume = threading.Event(), threading.Event()
+    exists = Path.exists
+
+    def pause_first_check(path):
+        found = exists(path)
+        if path == daily and not found and not checked.is_set():
+            checked.set()
+            assert resume.wait(10)
+        return found
+
+    monkeypatch.setattr(Path, "exists", pause_first_check)
+    monkeypatch.setattr(manager, "_summarize_messages", lambda msgs, limit: msgs[0]["content"][0]["text"])
+    assert manager.create_daily_summary(alpha)
+    first = manager._last_flush_thread
+    try:
+        assert checked.wait(10)
+        # The second writer creates and appends while the first still
+        # believes it must create the file.
+        assert manager.create_daily_summary(beta)
+        _wait(manager)
+        assert "beta" in daily.read_text(encoding="utf-8")
+    finally:
+        resume.set()
+        first.join(10)
+
+    assert not first.is_alive()
+    saved = daily.read_text(encoding="utf-8")
+    assert saved.startswith("# Daily Memory:")
+    assert saved.count("# Daily Memory:") == 1
+    assert saved.count("alpha") == saved.count("beta") == 1
+    assert not manager.create_daily_summary(alpha)
+    assert not manager.create_daily_summary(beta)
+
+
 def test_an_inflight_day_is_not_submitted_twice(tmp_path):
     # The claim also holds a re-entrant call at bay, matching what the
     # per-message hashes already do.

@@ -142,6 +142,18 @@ def test_a_task_firing_many_times_a_day_is_summed_up():
     assert summary["counts"] == {"done": 12, "missed": 1, "scheduled": 11}
 
 
+def test_every_minute_interval_covers_all_fourteen_calendar_days():
+    bounds = [_ts(2026, 11, day) for day in range(10, 25)]
+    task = _schedule("minute", schedule={"type": "interval", "seconds": 60, "timezone": "Asia/Shanghai"},
+                     next_run_at=datetime.fromtimestamp(bounds[0], _TZ).isoformat())
+
+    result = build_calendar([task], [], bounds, bounds[0])
+
+    assert [(s["day"], s["count"]) for s in result["summaries"]] == [
+        (day, 1440) for day in range(14)
+    ]
+
+
 def test_an_interval_shows_only_slots_ahead():
     task = _schedule("every2h", schedule={"type": "interval", "seconds": 7200},
                      next_run_at=datetime.fromtimestamp(_ts(2026, 11, 23, 14)).isoformat())

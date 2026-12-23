@@ -104,6 +104,56 @@ def test_failed_index_rebuild_retains_user_summaries(knowledge, monkeypatch):
     assert not list(index.parent.glob(".index.md.*.tmp"))
 
 
+def test_unreadable_index_keeps_summaries_and_does_not_fail_a_page_save(knowledge, monkeypatch):
+    service, document, index, indexed = knowledge
+    previous = index.read_bytes()
+    read_text = Path.read_text
+
+    def fail_index_read(path, *args, **kwargs):
+        if path == index:
+            raise OSError(errno.EIO, "index read failed")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", fail_index_read)
+        service.update_document("notes/a.md", "# New title\n")
+    assert document.read_text(encoding="utf-8") == "# New title\n"
+    assert len(indexed) == 1
+    assert index.read_bytes() == previous
+    assert service.rebuild_index_md() is True
+    assert "[New title](./notes/a.md) — Retained user summary" in index.read_text(encoding="utf-8")
+
+
+def test_undecodable_index_is_not_replaced(knowledge):
+    service, _, index, _ = knowledge
+    previous = index.read_bytes() + b"\xff"
+    index.write_bytes(previous)
+    assert service.rebuild_index_md() is False
+    assert index.read_bytes() == previous
+
+
+def test_incomplete_scan_keeps_index_but_graph_can_show_readable_pages(knowledge, monkeypatch):
+    service, document, index, _ = knowledge
+    previous = index.read_bytes()
+    (index.parent / "other.md").write_text("# Other\n", encoding="utf-8")
+    scandir = os.scandir
+
+    def fail_notes(path):
+        if path == str(document.parent):
+            raise PermissionError(errno.EACCES, "notes unavailable")
+        return scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", fail_notes)
+        assert [node["id"] for node in service.build_graph()["nodes"]] == ["other.md"]
+        assert service.rebuild_index_md() is False
+    assert index.read_bytes() == previous
+    assert service.rebuild_index_md() is True
+    rebuilt = index.read_text(encoding="utf-8")
+    assert "Retained user summary" in rebuilt
+    assert "[Other](./other.md)" in rebuilt
+
+
 @pytest.mark.parametrize("operation", ["overwrite", "import"])
 def test_successful_publication_replaces_all_bytes_and_preserves_summary(knowledge, operation):
     service, document, index, indexed = knowledge
@@ -113,8 +163,8 @@ def test_successful_publication_replaces_all_bytes_and_preserves_summary(knowled
     else:
         result = service.import_documents("notes", [{"filename": "a.md", "content": text}], "overwrite")
         assert result["imported"] == 1 and result["failed"] == 0
-    assert document.read_text() == text
-    assert "Retained user summary" in index.read_text()
+    assert document.read_text(encoding="utf-8") == text
+    assert "Retained user summary" in index.read_text(encoding="utf-8")
     assert len(indexed) == 1
     assert not list(document.parent.glob(".a.md.*.tmp"))
 

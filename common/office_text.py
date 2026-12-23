@@ -28,7 +28,7 @@ def _open_package(file_path):
 
 
 def docx_text_plain(file_path):
-    """Paragraphs and table rows of a .docx in body order, tracked deletions left out."""
+    """Paragraphs and table rows of a .docx in body order, without tracked deletions and moved-away text."""
     return "\n".join(_plain_docx_body(file_path))
 
 
@@ -53,11 +53,17 @@ def _plain_docx_blocks(container):
 
 def _plain_docx_paragraph(paragraph):
     parts = []
+    # A tracked move keeps the old copy as ordinary w:t text, unlike a deletion's w:delText.
+    moved_away = {run for source in paragraph.iter(f"{_W}moveFrom") for run in source.iter(f"{_W}r")}
     # Only what runs hold: a paragraph's own properties list tab stops as w:tab too.
     for run in paragraph.iter(f"{_W}r"):
+        if run in moved_away:
+            continue
         for node in run:
             if node.tag == f"{_W}t":
                 parts.append(node.text or "")
+            elif node.tag == f"{_W}noBreakHyphen":
+                parts.append("-")
             elif node.tag == f"{_W}tab":
                 parts.append("\t")
             elif node.tag in (f"{_W}br", f"{_W}cr"):
@@ -145,11 +151,11 @@ def _iter_docx_blocks(container, parent):
 
 
 def _docx_paragraph_text(element, parent):
-    """Include inline controls, tracked insertions and cached fields without changing the source."""
+    """Include inline controls, tracked insertions, moves and cached fields without changing the source."""
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
 
-    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"))
+    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"), qn("w:moveTo"))
     if any(element.find(".//" + tag) is not None for tag in tags):
         element = deepcopy(element)
         for control in list(element.iter(*tags)):
@@ -232,3 +238,39 @@ def spreadsheet_sheets(file_path, load_workbook):
             formulas.close()
     finally:
         cached.close()
+
+
+# Word, Excel and PowerPoint 97-2003 files are OLE2 compound files, not zip
+# packages: python-docx / python-pptx report them as "Package not found" and
+# openpyxl refuses them. They are not read; the tools say what the file is.
+LEGACY_OFFICE_SUFFIXES = {".doc", ".xls", ".ppt"}
+_OLE2_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_LEGACY_OFFICE_FORMATS = {
+    ".doc": ("Word", ".docx"),
+    ".xls": ("Excel", ".xlsx"),
+    ".ppt": ("PowerPoint", ".pptx"),
+}
+
+
+def is_legacy_office(file_path, suffix):
+    """Whether *file_path* is a 97-2003 Word, Excel or PowerPoint file.
+
+    The content decides, not the name alone: a .docx saved as .doc is still
+    read by the zip-package readers above.
+    """
+    if suffix not in LEGACY_OFFICE_SUFFIXES:
+        return False
+    try:
+        with open(file_path, "rb") as f:
+            return f.read(len(_OLE2_SIGNATURE)) == _OLE2_SIGNATURE
+    except OSError:
+        return False
+
+
+def legacy_office_message(suffix):
+    """What to tell the user about a 97-2003 file with this suffix."""
+    app, modern = _LEGACY_OFFICE_FORMATS[suffix]
+    return (
+        f"This is a {app} 97-2003 file ({suffix}), which cannot be read directly. "
+        f"Save it as {modern} (for example with File > Save As in {app}) and read that file instead."
+    )

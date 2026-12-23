@@ -134,6 +134,66 @@ def test_reply_only_reaches_own_approvals(store):
 
 # --- decisions -------------------------------------------------------------------
 
+@pytest.mark.parametrize("worker_first", [True, False])
+def test_decision_during_round_survives_delayed_worker(store, worker_first):
+    from agent.task import approval
+
+    task = store.create_task("t", "p")
+    tid = task["id"]
+    store.claim_next(1)
+    card = store.create_approval(tid, "Merge?", session_id=task["session_id"])
+    with patch.object(approval, "threading") as threads, patch("agent.task.runner.wake_runner"):
+        approval.decide(card["id"], "approve", note="go ahead")
+        job = threads.Thread.call_args.kwargs
+        if worker_first:
+            job["target"](*job["args"])
+        settled = store.complete_round(tid, "Waiting for approval")
+        if not worker_first:
+            job["target"](*job["args"])
+
+    assert settled["status"] == st.QUEUED
+    assert [row["id"] for row in store.claim_next(1)] == [tid]
+    message, display = store.take_pending_input(tid)
+    assert message.count("go ahead") == display.count("go ahead") == 1
+
+
+def test_decision_waits_for_other_cards_and_keeps_both_answers(store):
+    from agent.task.approval import decide
+
+    task = store.create_task("t", "p")
+    tid = task["id"]
+    store.claim_next(1)
+    first, last = [store.create_approval(tid, label, session_id=task["session_id"])
+                   for label in ("Review?", "Merge?")]
+    with patch("agent.task.runner.wake_runner") as wake:
+        decide(first["id"], "approve", background=False)
+        assert store.complete_round(tid, "waiting")["status"] == st.WAITING
+        assert store.claim_next(1) == []
+        wake.assert_not_called()
+        decide(last["id"], "reject", note="revise", background=False)
+        wake.assert_called_once()
+    resumed, = store.claim_next(1)
+    assert "Review?" in resumed["pending_input"] and "revise" in resumed["pending_input"]
+
+
+def test_late_approval_worker_cannot_restart_a_cancelled_task(store):
+    from agent.task import approval, runner
+
+    task = store.create_task("t", "p")
+    tid = task["id"]
+    store.claim_next(1)
+    card = store.create_approval(tid, "Merge?", session_id=task["session_id"])
+    with patch.object(approval, "threading") as threads, patch.object(runner, "wake_runner") as wake:
+        approval.decide(card["id"], "approve")
+        job = threads.Thread.call_args.kwargs
+        store.complete_round(tid, "waiting")
+        assert runner.cancel_task(tid)
+        job["target"](*job["args"])
+        wake.assert_not_called()
+    assert store.get_task(tid)["status"] == st.CANCELLED
+    assert store.claim_next(1) == []
+
+
 def test_reject_requeues_waiting_task_with_feedback(store):
     from agent.task.approval import DecisionError, decide
 
@@ -317,6 +377,44 @@ def test_each_firing_runs_in_a_session_of_its_own(store):
     sessions = [t["session_id"] for t in store.list_tasks(limit=10)]
     assert sorted(sessions) == sorted(st.task_session_id(t["id"]) for t in store.list_tasks(limit=10))
     assert len(set(sessions)) == 2
+
+
+def test_schedule_edit_after_handoff_only_retargets_the_next_run(store, tmp_path):
+    from agent.memory.conversation_store import ConversationStore
+    from agent.task import runner
+    from agent.tools.scheduler import integration
+    from agent.tools.scheduler.task_store import TaskStore
+
+    schedules = TaskStore(str(tmp_path / "schedules.json"))
+    history = ConversationStore(tmp_path / "history.db", "a1")
+    first = dict(_SCHEDULE["action"], instance_id="bot", notify_session_id="chat-1")
+    second = dict(first, receiver="u2", notify_session_id="chat-2")
+    schedules.add_task(dict(_SCHEDULE, action=first))
+
+    with patch.object(runner, "wake_runner"), \
+            patch.object(integration, "get_task_store", return_value=schedules), \
+            patch.object(integration, "_resolve_delivery_channel") as resolve, \
+            patch("agent.memory.get_conversation_store", return_value=history), \
+            patch.object(runner, "_get_bridge") as bridge:
+        for index, action in enumerate((first, second)):
+            assert runner.handoff_scheduled_task(schedules.get_task("job1"), "a1")
+            task, = store.claim_next(1, scheduled=True)
+            if index == 0:
+                schedules.update_task("job1", {"action": second})
+            result = f"report {index}"
+            finished = store.complete_round(task["id"], result)
+            runner._deliver_scheduled(finished, result)
+
+            sent = resolve.return_value.send.call_args.args[1]
+            assert sent["receiver"] == action["receiver"]
+            assert sent["session_id"] == action["notify_session_id"]
+            remembered = bridge.return_value.remember_scheduled_output.call_args
+            run, = [row for row in history.list_runs(task_id="job1")
+                    if row["extras"]["background_task_id"] == task["id"]]
+            assert (run["session_id"], remembered.args[0]) == (sent["session_id"], sent["session_id"])
+            assert run["extras"]["instance_id"] == "bot"
+            assert remembered.args[1] == result
+            assert remembered.kwargs["run_id"] == run["run_id"]
 
 
 def test_scheduled_board_prompt_explains_the_silence_marker():

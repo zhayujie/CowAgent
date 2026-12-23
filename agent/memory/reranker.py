@@ -58,7 +58,12 @@ class SentenceTransformerReranker(Reranker):
             return []
         with self._lock:
             model = self._load()
-            logits = model.predict([(query, doc) for doc in documents])
+            # Single-label CrossEncoders can apply sigmoid by default. Request
+            # raw logits so we normalize once, including for identity models.
+            key = "activation_fn" if hasattr(model, "activation_fn") else "activation_fct"
+            logits = model.predict(
+                [(query, doc) for doc in documents], **{key: lambda scores: scores}
+            )
         return [_sigmoid(float(score)) for score in logits]
 
     def _load(self):

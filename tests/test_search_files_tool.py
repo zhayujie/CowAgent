@@ -671,6 +671,25 @@ def test_backend_parity_glob_filter(backend_tool, tmp_path):
     assert set(result.result["files"]) == {"a.py", "sub/b.py", "中文.py"}
 
 
+@pytest.mark.parametrize("pattern, lines", [
+    (r"port = \d+", [1]),
+    (r"[\w.]+@[\w.]+", [2]),
+    (r"(?:red|blue) team", [3, 4]),
+    (r"(?i)todo", [5]),
+    (r"^\tindented", [6]),
+    (r"foo.+?bar", [8]),
+])
+def test_backend_parity_regex_syntax(backend_tool, tmp_path, pattern, lines):
+    # The pattern is validated as a Python-style regex, but grep -E reads some
+    # of that syntax as literal characters instead of rejecting it, so a search
+    # came back empty or with the wrong lines and no error.
+    _write(tmp_path, "a.txt", "port = 8080\nme@example.com\nred team\nblue team\n"
+                              "TODO later\n\tindented\nfoobar\nfoo-bar\n")
+    result = backend_tool.execute({"pattern": pattern})
+    assert result.status == "success"
+    assert [m["line"] for m in _matches(result)] == lines
+
+
 # --------------------------------------------------------------- target=files
 # Finding a file by NAME is a different question from searching inside files,
 # and content search cannot answer it: grepping for "report.md" only finds

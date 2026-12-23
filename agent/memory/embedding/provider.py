@@ -52,6 +52,18 @@ RATE_LIMIT_RETRIES = 2
 RATE_LIMIT_MAX_WAIT = 10.0
 
 
+class EmbeddingRateLimitError(ValueError):
+    """The inline retry budget ran out. A later sync can honor the remaining delay."""
+
+    def __init__(self, response):
+        super().__init__("Embedding API rate limit exceeded")
+        self.completed: List[List[float]] = []
+        delay = _retry_after(response)
+        if delay is None or not math.isfinite(delay):
+            delay = 2 ** RATE_LIMIT_RETRIES + random.uniform(0, 0.5)
+        self.retry_after = delay
+
+
 def _retry_after(response) -> Optional[float]:
     """Seconds the server asked to wait: a numeric Retry-After header, else the
     retryDelay of a google.rpc.RetryInfo detail in the error body."""
@@ -388,7 +400,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             if e.response.status_code == 401:
                 raise ValueError("Invalid embedding API key")
             elif e.response.status_code == 429:
-                raise ValueError("Embedding API rate limit exceeded")
+                raise EmbeddingRateLimitError(e.response)
             else:
                 raise ValueError(
                     f"Embedding API request failed: "
@@ -433,7 +445,11 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         step = self.max_batch_size
         for i in range(0, len(texts), step):
             chunk = texts[i:i + step]
-            result = self._call_api(chunk)
+            try:
+                result = self._call_api(chunk)
+            except EmbeddingRateLimitError as exc:
+                exc.completed = out
+                raise
             items = result["data"]
             if len(items) != len(chunk):
                 raise ValueError("Embedding batch response count does not match input count")

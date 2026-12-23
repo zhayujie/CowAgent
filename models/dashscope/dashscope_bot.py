@@ -28,9 +28,15 @@ dashscope_models = {
 
 # Model name prefixes that require MultiModalConversation API instead of Generation API.
 # Qwen3.5+ omni / max series only accept the multimodal-generation endpoint;
-# calling the text Generation endpoint returns "url error". qwen3.8-max is one
-# of these — all official examples use MultiModalConversation.call.
-MULTIMODAL_MODEL_PREFIXES = ("qwen3.5-", "qwen3.6-", "qwen3.7-plus", "qwen3.8-")
+# calling the text Generation endpoint returns "url error". qwen3.8-max and
+# qwen4-max are among these — all official examples use MultiModalConversation.call.
+MULTIMODAL_MODEL_PREFIXES = (
+    "qwen3.5-",
+    "qwen3.6-",
+    "qwen3.7-plus",
+    "qwen3.8-",
+    "qwen4-",
+)
 
 
 def _openai_usage(usage: dict) -> dict:
@@ -74,14 +80,15 @@ class DashscopeBot(Bot):
         the ``DASHSCOPE_API_BASE`` env var, so we must push it into the SDK here.
         When unset we leave the SDK default (public endpoint) untouched.
 
-        Note: a custom base URL that points at a Bailian *dedicated deployment*
-        endpoint (``*.maas.aliyuncs.com``) will only accept that deployment's
-        own model id — calling it with a public model name (e.g. ``qwen3.8-max``)
-        returns ``InvalidParameter - url error``. Leave this empty to use public
-        models.
+        The SDK expects ``https://<host>/api/v1``, for example a workspace
+        endpoint ``https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1``.
+        The OpenAI-compatible form of the same host (``/compatible-mode/v1``)
+        is accepted and rewritten.
         """
-        api_base = conf().get("dashscope_api_base")
+        api_base = (conf().get("dashscope_api_base") or "").strip().rstrip("/")
         if api_base:
+            if api_base.endswith("/compatible-mode/v1"):
+                api_base = api_base[: -len("/compatible-mode/v1")] + "/api/v1"
             dashscope.base_http_api_url = api_base
 
     @staticmethod

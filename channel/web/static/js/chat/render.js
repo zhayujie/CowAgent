@@ -1022,6 +1022,7 @@ function loadHistory(page, untilSeq) {
     if (historyLoading) return Promise.resolve();
     historyLoading = true;
     const historySessionId = sessionId;
+    const epoch = historyEpoch;
 
     // A shared conversation labels each bubble with its author and paints the
     // right face. That resolution needs this session's team roster (_sessCfg),
@@ -1036,7 +1037,7 @@ function loadHistory(page, untilSeq) {
         .then(data => {
             // A response from a session we have since left must never render
             // into the new session's message list.
-            if (historySessionId !== sessionId) return;
+            if (historySessionId !== sessionId || epoch !== historyEpoch) return;
             if (data.status !== 'success' || data.messages.length === 0) return;
 
             const prevScrollHeight = messagesDiv.scrollHeight;
@@ -1205,7 +1206,8 @@ function loadHistory(page, untilSeq) {
         })
         .catch(() => {})
         .finally(() => {
-            historyLoading = false;
+            // A stale load must not unlock the one that replaced it.
+            if (epoch === historyEpoch) historyLoading = false;
             renderComposerIdentity();
         }));
 }

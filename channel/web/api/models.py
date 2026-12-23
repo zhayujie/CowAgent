@@ -81,6 +81,9 @@ def _models_endpoint(provider_id: str, api_base: str) -> str:
         base += "/v1"
     if provider_id == "minimax" and not base.endswith(("/v1", "/models")):
         base += "/v1"
+    # DashScope's SDK base (/api/v1) has no model list; the compatible route does.
+    if provider_id == "dashscope" and base.endswith("/api/v1"):
+        base = base[: -len("/api/v1")] + "/compatible-mode/v1"
     if base.endswith("/models"):
         return base
     return base + "/models"

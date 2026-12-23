@@ -8,7 +8,9 @@ from typing import Dict, Any, Optional, List
 from agent.skills.types import SkillMetadata, SkillInstallSpec
 
 
-FRONTMATTER_RE = re.compile(r'^\ufeff?---\s*\n(.*?)\n---\s*\n', re.DOTALL)
+# The closing fence may be the final line: an editor that writes no trailing
+# newline, or a skill that is frontmatter only, must still parse.
+FRONTMATTER_RE = re.compile(r'^\ufeff?---\s*\n(.*?)\n---\s*(?:\n|\Z)', re.DOTALL)
 
 
 def strip_frontmatter(content: str) -> str:
