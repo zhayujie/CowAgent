@@ -21,6 +21,7 @@ Supports:
 import os
 import re
 import uuid
+from html import unescape
 from html.parser import HTMLParser
 from typing import Dict, Any, Optional, Set
 from urllib.parse import urlparse, unquote, urljoin
@@ -895,7 +896,9 @@ class WebFetch(BaseTool):
     @staticmethod
     def _extract_title(html: str) -> str:
         match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
-        return match.group(1).strip() if match else "Untitled"
+        # As in a browser tab: character references decoded, whitespace collapsed.
+        title = " ".join(unescape(match.group(1)).split()) if match else ""
+        return title or "Untitled"
 
     @staticmethod
     def _extract_text(html: str, base_url: str = "") -> str:
