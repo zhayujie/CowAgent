@@ -405,10 +405,10 @@ class GoogleGeminiBot(Bot):
             candidates = body.get("candidates", [])
             text_parts = []
             for part in candidates[0].get("content", {}).get("parts", []) if candidates else []:
-                if "text" in part:
+                if "text" in part and not part.get("thought"):
                     text_parts.append(part["text"])
 
-            usage_meta = body.get("usageMetadata", {})
+            usage_meta = body.get("usageMetadata") or {}
             return {
                 "model": model_name,
                 "content": "".join(text_parts),
@@ -779,11 +779,14 @@ class GoogleGeminiBot(Bot):
             
             # Extract text and function calls
             text_content = ""
+            reasoning_content = ""
             tool_calls = []
             
             for part in parts:
-                # Check for text
-                if "text" in part:
+                # Thought parts carry reasoning, not answer text
+                if part.get("thought"):
+                    reasoning_content += part.get("text") or ""
+                elif "text" in part:
                     text_content += part["text"]
                     logger.debug(f"[Gemini] Text part: {part['text'][:100]}...")
                 
@@ -809,6 +812,8 @@ class GoogleGeminiBot(Bot):
                 "role": "assistant",
                 "content": text_content or None
             }
+            if reasoning_content:
+                message_dict["reasoning_content"] = reasoning_content
             if tool_calls:
                 message_dict["tool_calls"] = tool_calls
             
@@ -935,7 +940,10 @@ class GoogleGeminiBot(Bot):
                                     non_text_part_keys.append(k)
 
                         if "text" in part and part["text"]:
-                            has_content = True
+                            # Thought parts carry reasoning, not answer text
+                            is_thought = bool(part.get("thought"))
+                            if not is_thought:
+                                has_content = True
                             yield {
                                 "id": f"chatcmpl-{time.time()}",
                                 "object": "chat.completion.chunk",
@@ -943,7 +951,7 @@ class GoogleGeminiBot(Bot):
                                 "model": model_name,
                                 "choices": [{
                                     "index": 0,
-                                    "delta": {"content": part["text"]},
+                                    "delta": {"reasoning_content" if is_thought else "content": part["text"]},
                                     "finish_reason": None
                                 }]
                             }
