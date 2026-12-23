@@ -47,8 +47,20 @@ def _plain_docx_blocks(container):
             if content is not None:
                 yield from _plain_docx_blocks(content)
         elif element.tag == f"{_W}tbl":
-            for row in element.findall(f"{_W}tr"):
-                yield "\t".join("\n".join(_plain_docx_blocks(cell)) for cell in row.findall(f"{_W}tc"))
+            for row in _plain_docx_children(element, f"{_W}tr"):
+                yield "\t".join("\n".join(_plain_docx_blocks(cell))
+                                for cell in _plain_docx_children(row, f"{_W}tc"))
+
+
+def _plain_docx_children(container, tag):
+    """The rows of a table or cells of a row, including those wrapped in a content control."""
+    for child in container:
+        if child.tag == tag:
+            yield child
+        elif child.tag == f"{_W}sdt":
+            content = child.find(f"{_W}sdtContent")
+            if content is not None:
+                yield from _plain_docx_children(content, tag)
 
 
 def _plain_docx_paragraph(paragraph):
@@ -136,7 +148,7 @@ def _iter_docx_blocks(container, parent):
                 yield from _iter_docx_blocks(content, parent)
         elif element.tag == qn("w:tbl"):
             seen_cells = set()
-            for row in Table(element, parent).rows:
+            for row in Table(_unwrap_table_controls(element), parent).rows:
                 values = []
                 for cell in row.cells:
                     # python-docx repeats the same XML cell for every covered
@@ -148,6 +160,23 @@ def _iter_docx_blocks(container, parent):
                         seen_cells.add(cell._tc)
                         values.append("\n".join(_iter_docx_blocks(cell._tc, cell)))
                 yield "\t".join(values)
+
+
+def _unwrap_table_controls(table):
+    """Put rows and cells wrapped in a content control, which python-docx skips, directly in a copy of the table."""
+    from docx.oxml.ns import qn
+
+    wrapped = "./w:sdt | ./w:tr/w:sdt"
+    if table.xpath(wrapped):
+        table = deepcopy(table)
+    # Controls can be nested, so look again after each round.
+    while table.xpath(wrapped):
+        for control in table.xpath(wrapped):
+            content = control.find(qn("w:sdtContent"))
+            for child in list(content) if content is not None else ():
+                control.addprevious(child)
+            control.getparent().remove(control)
+    return table
 
 
 def _docx_paragraph_text(element, parent):
