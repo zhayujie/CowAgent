@@ -95,7 +95,7 @@ def _plain_pptx_shapes(node):
                 yield "\t".join(
                     "\n".join(_plain_pptx_text(p) for p in cell.iter(f"{_A}p")).strip()
                     for cell in row.findall(f"{_A}tc")
-                    if cell.get("hMerge") != "1" and cell.get("vMerge") != "1"
+                    if cell.get("hMerge") not in ("1", "true") and cell.get("vMerge") not in ("1", "true")
                 )
         elif child.tag == f"{_A}p":
             text = _plain_pptx_text(child).strip()
