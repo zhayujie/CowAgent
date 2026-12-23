@@ -28,7 +28,7 @@ def _open_package(file_path):
 
 
 def docx_text_plain(file_path):
-    """Paragraphs and table rows of a .docx in body order, tracked deletions left out."""
+    """Paragraphs and table rows of a .docx in body order, without tracked deletions and moved-away text."""
     return "\n".join(_plain_docx_body(file_path))
 
 
@@ -53,8 +53,12 @@ def _plain_docx_blocks(container):
 
 def _plain_docx_paragraph(paragraph):
     parts = []
+    # A tracked move keeps the old copy as ordinary w:t text, unlike a deletion's w:delText.
+    moved_away = {run for source in paragraph.iter(f"{_W}moveFrom") for run in source.iter(f"{_W}r")}
     # Only what runs hold: a paragraph's own properties list tab stops as w:tab too.
     for run in paragraph.iter(f"{_W}r"):
+        if run in moved_away:
+            continue
         for node in run:
             if node.tag == f"{_W}t":
                 parts.append(node.text or "")
@@ -147,11 +151,11 @@ def _iter_docx_blocks(container, parent):
 
 
 def _docx_paragraph_text(element, parent):
-    """Include inline controls, tracked insertions and cached fields without changing the source."""
+    """Include inline controls, tracked insertions, moves and cached fields without changing the source."""
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
 
-    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"))
+    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"), qn("w:moveTo"))
     if any(element.find(".//" + tag) is not None for tag in tags):
         element = deepcopy(element)
         for control in list(element.iter(*tags)):
