@@ -36,6 +36,9 @@ _STRIKE_RE = re.compile(r"~~(.+?)~~")
 _ITALIC_RE = re.compile(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])")
 _ITALIC_ALT_RE = re.compile(r"(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)")
+# ASCII only and without "*", so text or a marker written right after a URL is not taken in;
+# trailing "_" and "~" close emphasis around it.
+_BARE_URL_RE = re.compile(r"https?://[!-)+-;=?-~]*[!-)+-;=?-^`-}]")
 
 _TAG_RE = re.compile(r"<(/?)(\w+)")
 _PLACEHOLDER_RE = re.compile("\x00(\\d+)\x00")
@@ -131,7 +134,15 @@ def _render_inline(text: str) -> str:
     links = {}
     source = text
 
+    def park(rendered: str) -> str:
+        token = f"\x01link{len(links)}\x01"
+        while token in source:
+            token += "\x01"
+        links[token] = rendered
+        return token
+
     def emphasis(value: str) -> str:
+        value = _BARE_URL_RE.sub(lambda m: park(m.group(0)), value)
         value = _BOLD_RE.sub(_wrap("b"), value)
         value = _BOLD_ALT_RE.sub(_wrap("b"), value)
         value = _STRIKE_RE.sub(_wrap("s"), value)
@@ -140,15 +151,12 @@ def _render_inline(text: str) -> str:
 
     def link(m: re.Match) -> str:
         url = m.group(2).replace('"', "&quot;")
-        token = f"\x01link{len(links)}\x01"
-        while token in source:
-            token += "\x01"
-        links[token] = f'<a href="{url}">{emphasis(m.group(1))}</a>'
-        return token
+        return park(f'<a href="{url}">{emphasis(m.group(1))}</a>')
 
     # URLs are not Markdown source. Park the anchor while surrounding prose
     # is formatted, then restore it with the separately formatted label.
     text = emphasis(_LINK_RE.sub(link, text))
-    for token, rendered in links.items():
+    # Newest first: a link's label may hold the token of a bare URL parked before it.
+    for token, rendered in reversed(list(links.items())):
         text = text.replace(token, rendered)
     return text
