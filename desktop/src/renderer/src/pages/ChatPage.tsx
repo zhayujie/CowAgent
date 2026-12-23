@@ -378,7 +378,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
 
   const handleDelete = useCallback(
     (msg: ChatMessage) => {
-      if (msg.userSeq != null) deleteMessage(activeId, msg.userSeq, true)
+      if (msg.userSeq != null) deleteMessage(activeId, msg.userSeq)
     },
     [deleteMessage, activeId]
   )
@@ -585,7 +585,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
                     // turn, which the asking Agent's own bubble already offers.
                     onRegenerate={msg.extras?.peer ? undefined : handleRegenerate}
                     onEdit={handleEdit}
-                    onDelete={handleDelete}
+                    onDelete={isStreaming ? undefined : handleDelete}
                     onMediaLoad={handleMediaLoad}
                     turnSeq={turnSeqs[i]}
                     lang={getLang()}
