@@ -529,10 +529,22 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
     Some providers send complete calls without `index`. Defaulting every one
     to slot 0 would glue parallel calls into a single unparseable argument
     string, so an unindexed delta that names a new call gets a new slot.
+    Others repeat one `index` for parallel calls, so a named delta with a new
+    id gets a new slot too.
     """
     index = tc_delta.get("index")
     if index is not None:
-        return index
+        slots = [slot for slot, call in buffer.items() if call.get("index") == index]
+        if not slots:
+            return max(buffer) + 1 if index in buffer else index
+        call_id = tc_delta.get("id")
+        if call_id:
+            for slot in slots:
+                if buffer[slot]["id"] == call_id:
+                    return slot
+            if buffer[slots[-1]]["id"] and (tc_delta.get("function") or {}).get("name"):
+                return max(buffer) + 1
+        return slots[-1]
     if not buffer:
         return 0
     last = max(buffer)
@@ -2254,7 +2266,7 @@ class AgentStreamExecutor:
         full_content = ""
         self._reset_think_stream()
         full_reasoning = ""
-        tool_calls_buffer = {}  # {index: {id, name, arguments}}
+        tool_calls_buffer = {}  # {slot: {index, id, name, arguments}}
         gemini_raw_parts = None  # Preserve Gemini thoughtSignature for round-trip
         claude_blocks = None  # Claude's block layout with signed thinking, for round-trip
         stop_reason = None  # Track why the stream stopped
@@ -2408,6 +2420,7 @@ class AgentStreamExecutor:
 
                             if index not in tool_calls_buffer:
                                 tool_calls_buffer[index] = {
+                                    "index": tc_delta.get("index"),
                                     "id": "",
                                     "name": "",
                                     "arguments": ""
