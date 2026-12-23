@@ -9,7 +9,7 @@ from typing import Dict, Any
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from common.atomic_write import write_bytes_atomic
-from common.text_encoding import decode_text, encode_text
+from common.text_encoding import decode_text, encode_text, is_certain, missing_characters
 from common.utils import expand_path
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.utils.diff import (
@@ -121,6 +121,11 @@ class Edit(BaseTool):
             
             # Leaves out the BOM (LLM won't include invisible BOM in oldText)
             content, encoding = decode_text(raw_content)
+            if not is_certain(raw_content, encoding):
+                return ToolResult.fail(
+                    f"Error: the encoding of {path} is not certain ({encoding} or gbk), so it was left "
+                    f"unchanged. Edit it with a script that names the right encoding."
+                )
             
             # Detect original line ending
             original_ending = detect_line_ending(content)
@@ -217,11 +222,13 @@ class Edit(BaseTool):
             # page of the system, so a GBK one would be garbled as UTF-8.
             try:
                 final_bytes = encode_text(final_content, encoding, raw_content)
-            except UnicodeEncodeError as e:
-                char = e.object[e.start]
+            except UnicodeEncodeError:
+                missing = ", ".join(
+                    f"{char!r} (U+{ord(char):04X})" for char in missing_characters(final_content, encoding)
+                )
                 return ToolResult.fail(
-                    f"Error: {path} is encoded in {encoding}, which has no {char!r} (U+{ord(char):04X}). "
-                    f"The file was left unchanged - replace this character in newText and retry."
+                    f"Error: {path} is encoded in {encoding}, which has no {missing}. "
+                    f"The file was left unchanged - replace this in newText and retry."
                 )
 
             # Check before writing - our own write would reset the mtime.

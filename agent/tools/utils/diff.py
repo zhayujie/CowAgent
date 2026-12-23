@@ -8,18 +8,6 @@ import re
 from typing import Optional, Tuple
 
 
-def strip_bom(text: str) -> Tuple[str, str]:
-    """
-    Remove BOM (Byte Order Mark)
-    
-    :param text: Original text
-    :return: (BOM, text after removing BOM)
-    """
-    if text.startswith('\ufeff'):
-        return '\ufeff', text[1:]
-    return '', text
-
-
 def detect_line_ending(text: str) -> str:
     """
     Detect line ending type

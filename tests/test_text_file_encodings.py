@@ -8,6 +8,7 @@ a file as "not a valid text file", and the knowledge import stored it as garbage
 
 import codecs
 
+import chardet
 import pytest
 
 from agent.knowledge.service import KnowledgeService
@@ -59,7 +60,10 @@ def test_read_returns_the_text_and_its_encoding(text_file):
 
 
 @pytest.mark.parametrize("text, encoding, name", TEXTS.values(), ids=TEXTS)
-def test_edit_saves_the_file_in_its_own_encoding(tmp_path, text, encoding, name):
+def test_edit_saves_the_file_in_its_own_encoding(tmp_path, monkeypatch, text, encoding, name):
+    if name in ("cp949", "cp950", "euc_jp"):
+        # Files this short are only certain with a hint from the system.
+        monkeypatch.setattr(text_encoding, "system_code_page", lambda: name)
     path = tmp_path / "file.csv"
     path.write_bytes(text.encode(encoding))
     last = text.splitlines()[-1]
@@ -106,20 +110,69 @@ def test_edit_keeps_the_bytes_of_unchanged_lines(tmp_path, monkeypatch):
     assert (tmp_path / "file.csv").read_bytes() == data.replace(b"9800", b"9900")
 
 
+def test_a_few_names_are_edited_in_the_code_page_of_the_system(tmp_path, monkeypatch):
+    # chardet takes this name for Korean.
+    monkeypatch.setattr(chardet, "detect", lambda data: {"encoding": "EUC-KR"})
+    monkeypatch.setattr(text_encoding, "system_code_page", lambda: "cp936")
+    (tmp_path / "names.txt").write_bytes("黄磊\n".encode("gbk"))
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "names.txt", "oldText": "", "newText": "李杰\n"})
+
+    assert result.status == "success", result.result
+    assert result.result["encoding"] == "gbk"
+    assert (tmp_path / "names.txt").read_bytes() == "黄磊\n李杰\n".encode("gbk")
+
+
+def test_edit_refuses_a_file_whose_encoding_is_not_certain(tmp_path, monkeypatch):
+    monkeypatch.setattr(chardet, "detect", lambda data: {"encoding": "EUC-KR"})
+    (tmp_path / "names.txt").write_bytes("黄磊\n".encode("gbk"))
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "names.txt", "oldText": "", "newText": "李杰\n"})
+
+    assert result.status == "error"
+    assert "not certain (cp949 or gbk)" in result.result
+    assert (tmp_path / "names.txt").read_bytes() == "黄磊\n".encode("gbk")
+
+
+def test_edit_accepts_a_longer_file_without_a_code_page(tmp_path):
+    text = "".join(f"{i},{line}\n" for i in range(8) for line in TEXTS["euc-kr"][0].splitlines())
+    (tmp_path / "file.csv").write_bytes(text.encode("cp949"))
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": "홍길동\n"})
+
+    assert result.status == "success", result.result
+    assert (tmp_path / "file.csv").read_bytes() == (text + "홍길동\n").encode("cp949")
+
+
+def test_big5_text_is_not_taken_for_gb18030(tmp_path, monkeypatch):
+    # chardet 5 and 6 say GB2312 for some Big5 files.
+    monkeypatch.setattr(chardet, "detect", lambda data: {"encoding": "GB2312"})
+    monkeypatch.setattr(text_encoding, "system_code_page", lambda: "cp950")
+    (tmp_path / "file.txt").write_bytes(("這是一個測試檔案。\n" * 20).encode("big5"))
+
+    result = Read({"cwd": str(tmp_path)}).execute({"path": "file.txt", "limit": 1})
+
+    assert result.result["encoding"] == "cp950"
+    assert result.result["content"].startswith("1|這是一個測試檔案。")
+
+
 @pytest.mark.parametrize(
-    "text, encoding, char",
-    [(CSV, "gbk", "✅"), ("Имя;Отдел\nИванов;Продажи\n", "cp1251", "中")],
+    "text, encoding, new_text, missing",
+    [
+        (CSV, "gbk", "✅ 完成 ⚠ ✅", "'✅' (U+2705), '⚠' (U+26A0)"),
+        ("Имя;Отдел\nИванов;Продажи\n", "cp1251", "中", "'中' (U+4E2D)"),
+    ],
     ids=["gbk", "cp1251"],
 )
-def test_edit_names_a_character_that_the_encoding_lacks(tmp_path, monkeypatch, text, encoding, char):
+def test_edit_names_the_characters_that_the_encoding_lacks(tmp_path, monkeypatch, text, encoding, new_text, missing):
     monkeypatch.setattr(text_encoding, "system_code_page", lambda: encoding)
     path = tmp_path / "file.csv"
     path.write_bytes(text.encode(encoding))
 
-    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": char})
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": new_text})
 
     assert result.status == "error"
-    assert f"{encoding}, which has no '{char}' (U+{ord(char):04X})" in result.result
+    assert f"{encoding}, which has no {missing}." in result.result
     assert path.read_bytes() == text.encode(encoding)
 
 
@@ -147,14 +200,17 @@ def test_the_code_page_of_the_system_is_used_for_other_languages(tmp_path, monke
 
 
 @pytest.mark.parametrize(
-    "data",
+    "data, code_page",
     [
-        b"\x7fELF\x02\x01\x01\x00\x00\x00\xb8\xc0\xb0\xa1",
-        "Gr\u00f6\u00dfe;stra\u00dfe\nna\u00efve;caf\u00e9\n".encode("cp1252"),
+        (b"\x7fELF\x02\x01\x01\x00\x00\x00\xb8\xc0\xb0\xa1", ""),
+        ("Gr\u00f6\u00dfe;stra\u00dfe\nna\u00efve;caf\u00e9\n".encode("cp1252"), ""),
+        # What `echo - d\u00e9j\u00e0 >> notes.md` in cmd leaves behind.
+        ("- caf\u00e9 r\u00e9serv\u00e9\n- h\u00f4tel pay\u00e9\n".encode("utf-8") + "- d\u00e9j\u00e0\r\n".encode("cp437"), "cp1252"),
     ],
-    ids=["binary", "western-text-without-a-hint"],
+    ids=["binary", "western-text-without-a-hint", "utf-8-with-broken-bytes"],
 )
-def test_what_cannot_be_decoded_is_still_refused(tmp_path, data):
+def test_what_cannot_be_decoded_is_still_refused(tmp_path, monkeypatch, data, code_page):
+    monkeypatch.setattr(text_encoding, "system_code_page", lambda: code_page)
     (tmp_path / "file.txt").write_bytes(data)
 
     for tool, args in ((Read, {}), (Edit, {"oldText": "", "newText": "more"})):
