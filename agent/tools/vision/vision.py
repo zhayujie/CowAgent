@@ -1068,7 +1068,7 @@ class Vision(BaseTool):
         if not content or (isinstance(content, str) and not content.strip()):
             raise VisionAPIError("Vision API returned no text content")
 
-        usage = data.get("usage", {})
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         result = {
             "model": model,
             "provider": provider.name,
