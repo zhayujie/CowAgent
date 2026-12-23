@@ -168,6 +168,8 @@ export interface HistoryMessage {
   run_state?: RunState;
   /** The scheduled task that sent this assistant message. */
   schedule_task_id?: string;
+  /** A pushed result with no visible question to regenerate. */
+  standalone?: boolean;
   _seq?: number;
 }
 

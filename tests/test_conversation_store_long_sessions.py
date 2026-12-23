@@ -144,3 +144,18 @@ def test_prune_scheduled_pairs_keeps_newest_and_count_in_sync():
         ]
         assert _msg_count(store, "s") == _actual_count(db, "s") == 4
         store.close_thread_connection()
+
+
+def test_hidden_task_prompts_leave_standalone_replies_in_history(tmp_path):
+    with _closing(ConversationStore(tmp_path / "index.db")) as store:
+        store.append_messages("s", [
+            _user("first"), _assistant("answer"),
+            _user("[SCHEDULED] daily"), _assistant("report"),
+            _user("[TASK] #1"), _assistant("result"),
+            _user("next"), _assistant("another answer"),
+        ])
+        turns = store.load_history_page("s")["messages"]
+        assert [t["content"] for t in turns] == [
+            "first", "answer", "report", "result", "next", "another answer",
+        ]
+        assert [t["content"] for t in turns if t.get("standalone")] == ["report", "result"]

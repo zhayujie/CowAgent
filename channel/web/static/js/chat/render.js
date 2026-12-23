@@ -560,6 +560,8 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     el.className = 'flex gap-3 px-4 sm:px-6 py-3 bot-message-group';
     if (requestId) el.dataset.requestId = requestId;
     if (peer) el.dataset.peerBubble = '1';
+    const standalone = msg && (msg.standalone || msg.schedule_task_id);
+    if (standalone) el.dataset.standalone = '1';
 
     let stepsHtml = '';
     let displayContent = localizeCancelMarker(content);
@@ -654,7 +656,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
                     <i class="fas fa-volume-up"></i>
                 </button>
                 ${renderMessageUsageHtml(msg && msg.usage)}
-                ${peer ? '' : `<button class="regenerate-msg-btn text-xs text-slate-300 dark:text-slate-600 hover:text-primary-400 dark:hover:text-primary-400 transition-colors cursor-pointer" data-tip-float data-tooltip="${t('regenerate_response')}">
+                ${peer || standalone ? '' : `<button class="regenerate-msg-btn text-xs text-slate-300 dark:text-slate-600 hover:text-primary-400 dark:hover:text-primary-400 transition-colors cursor-pointer" data-tip-float data-tooltip="${t('regenerate_response')}">
                     <i class="fas fa-rotate-right"></i>
                 </button>`}
             </div>

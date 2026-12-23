@@ -228,6 +228,9 @@ function attachmentsFromSteps(steps: MessageStep[]): Attachment[] {
  */
 function historyToMessages(m: HistoryMessage): ChatMessage[] {
   const out = splitHistoryMessage(m)
+  if (m.standalone || m.schedule_task_id) {
+    for (const msg of out) msg.standalone = true
+  }
   // Ids derived from the stored seq stay the same across reloads, so rereading
   // the history (following a running reply) updates bubbles in place instead
   // of remounting every one of them.
@@ -973,7 +976,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     regenerate: async (sid, botMessageId) => {
       const s = get().sessions[sid] || EMPTY
       const idx = s.messages.findIndex((m) => m.id === botMessageId)
-      if (idx < 0) return
+      if (idx < 0 || s.messages[idx].standalone) return
       // find the user message that produced this bot reply
       let userMsg: ChatMessage | null = null
       for (let i = idx - 1; i >= 0; i--) {
@@ -1162,6 +1165,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         timestamp: Date.now() / 1000,
         pushRequestId: requestId,
         scheduleTaskId: scheduleTaskId || undefined,
+        standalone: !!scheduleTaskId || requestId?.startsWith('scheduler_') || requestId?.startsWith('task_push_'),
       }
       patchMessages(sid, (msgs) => [...msgs, msg])
       useUnreadStore.getState().mark(sid)

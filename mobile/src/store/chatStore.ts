@@ -405,7 +405,10 @@ function fromHistory(items: HistoryMessage[]): ChatMessage[] {
       userSeq = m._seq;
       return bubbles.map(b => ({...b, seq: m._seq}));
     }
-    return bubbles.map(b => ({...b, userSeq}));
+    // One question owns at most one assistant turn, even if it splits into bubbles.
+    const parentSeq = m.standalone || m.schedule_task_id ? undefined : userSeq;
+    userSeq = undefined;
+    return bubbles.map(b => ({...b, userSeq: parentSeq}));
   });
 }
 
@@ -1175,7 +1178,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       const list = get().messages[sessionId] ?? [];
       const at = list.findIndex(m => m.id === replyId);
-      if (at < 0) {
+      if (at < 0 || list[at].userSeq === undefined) {
         return 'unavailable';
       }
       let userAt = -1;
@@ -1188,7 +1191,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const user = list[userAt];
       // Only a stored turn can be removed; a reply that never reported its seq
       // would leave the old question behind for the server to answer twice.
-      if (userAt < 0 || user.seq === undefined) {
+      if (userAt < 0 || user.seq !== list[at].userSeq) {
         return 'unavailable';
       }
       // Later turns go too: answered again, the question becomes the newest turn,
