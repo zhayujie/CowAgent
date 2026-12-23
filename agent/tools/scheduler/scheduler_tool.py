@@ -470,6 +470,10 @@ class SchedulerTool(BaseTool):
         next_run_str = display_local(next_run, zone).strftime('%Y-%m-%d %H:%M:%S') if next_run else "未知"
         last_run = task.get("last_run_at")
         last_run_str = display_local(last_run, zone).strftime('%Y-%m-%d %H:%M:%S') if last_run else "从未执行"
+        # Unlike the two above, a naive created_at is always the server's wall clock.
+        created = display_local(task['created_at'])
+        if zone is not None:
+            created = created.astimezone(zone)
         if action.get("type") == "agent_task":
             content_line = f"AI任务: {action.get('task_description')}"
         else:
@@ -485,7 +489,7 @@ class SchedulerTool(BaseTool):
             f"{content_line}\n"
             f"下次执行: {next_run_str}\n"
             f"上次执行: {last_run_str}\n"
-            f"创建时间: {display_local(task['created_at']).strftime('%Y-%m-%d %H:%M:%S')}"
+            f"创建时间: {created.strftime('%Y-%m-%d %H:%M:%S')}"
         )
 
     def _update_task(self, **kwargs) -> str:

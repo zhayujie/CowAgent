@@ -8,10 +8,12 @@ was started from, so one chat never sees another's work.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from common import i18n
 from common.log import logger
+from common.timezone import configured_timezone
 
 from agent.task import store as st
 
@@ -128,7 +130,7 @@ def recent_steps(task: dict, limit: int = 6) -> List[str]:
 
 
 def _clock(ts) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+    return datetime.fromtimestamp(ts, configured_timezone()).strftime("%Y-%m-%d %H:%M") if ts else ""
 
 
 def task_detail(task: dict, result_chars: int = 1500) -> str:
