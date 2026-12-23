@@ -311,7 +311,9 @@ def _first_line_preview(text: str, max_chars: int = 60) -> str:
 # (scheduler injection / self-evolution undo). They must stay in the stored
 # content (the LLM reads them, e.g. to find a backup_id for undo) but should
 # never be shown verbatim to the user in the chat history UI.
-_SCHEDULED_DISPLAY_MARKERS = ("[SCHEDULED]", "Scheduled task")
+# Legacy "Scheduled task" text is indistinguishable from a user question.
+# Keep ambiguous turns visible and out of automatic retention.
+_SCHEDULED_DISPLAY_MARKER = "[SCHEDULED]"
 _TASK_DISPLAY_MARKER = "[TASK]"
 _EVOLUTION_DISPLAY_MARKER = "[EVOLUTION]"
 # An instruction sent to a run in flight (agent_stream's steering text). The
@@ -330,9 +332,7 @@ def _steering_display(text: str) -> Optional[str]:
 def _is_internal_user_marker(text: str) -> bool:
     """True if a user-turn text is an internal injection marker (hide from UI)."""
     t = (text or "").lstrip()
-    return t.startswith(_TASK_DISPLAY_MARKER) or any(
-        t.startswith(m) for m in _SCHEDULED_DISPLAY_MARKERS
-    )
+    return t.startswith((_TASK_DISPLAY_MARKER, _SCHEDULED_DISPLAY_MARKER))
 
 
 def _is_evolution_text(text: str) -> bool:
@@ -357,7 +357,7 @@ def _message_is_scheduled_marker(raw_content: Any) -> bool:
     """True when a stored user message is the ``[SCHEDULED]`` injection marker
     that precedes a scheduled task's delivered assistant reply."""
     t = _message_plain_text(raw_content).lstrip()
-    return any(t.startswith(m) for m in _SCHEDULED_DISPLAY_MARKERS)
+    return t.startswith(_SCHEDULED_DISPLAY_MARKER)
 
 
 def _clean_display_text(text: str) -> str:
@@ -1264,8 +1264,7 @@ class ConversationStore:
             session_id: Session to prune.
             keep_last_n: Maximum scheduler pairs to retain (must be >= 0).
             markers: Text prefixes that identify scheduler user messages.
-                Defaults to ``["[SCHEDULED]", "Scheduled task"]`` so that
-                pairs written by older versions are also recognised.
+                Defaults to the explicit ``[SCHEDULED]`` marker.
 
         Returns:
             Number of message rows deleted.
@@ -1273,7 +1272,7 @@ class ConversationStore:
         if keep_last_n < 0:
             keep_last_n = 0
         if markers is None:
-            markers = ["[SCHEDULED]", "Scheduled task"]
+            markers = [_SCHEDULED_DISPLAY_MARKER]
 
         def _matches_marker(raw_content: str) -> bool:
             try:
