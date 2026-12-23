@@ -761,6 +761,52 @@ def test_turns_for_an_engine_agent_go_to_its_peer(tmp_path, clean_transports, mo
         remove_transport(external.TRANSPORT_NAME)
 
 
+@pytest.mark.parametrize("request_id", ["r1", None])
+def test_stop_reaches_an_engine_answering_through_the_bridge(
+    tmp_path, clean_transports, monkeypatch, request_id
+):
+    """Stop cancels by request id (web), /cancel by session (IM channels)."""
+    import agent.external as external
+    from agent.protocol import get_cancel_registry
+    from agent.registry import set_agent_registry
+    from bridge.agent_bridge import AgentBridge
+    from bridge.context import Context, ContextType
+
+    cancels = get_cancel_registry()
+    stopped = []
+
+    class _Engine(_Stub):
+        def invoke(self, request, on_event=None):
+            # Stop is pressed while the engine is working.
+            stopped.append(cancels.cancel_request("r1") if request_id else cancels.cancel_session("s1"))
+            if request.cancel is not None and request.cancel.is_set():
+                return InvokeResult.failed("Claude was cancelled", "claude", "Claude")
+            return InvokeResult(status="done", content="kept going")
+
+    monkeypatch.setattr(external, "ensure_installed", lambda: None)
+    set_transport(_Engine("engine", ["claude"]))
+    registry = _roster(tmp_path, {"id": "claude", "name": "Claude",
+                                  "engine": {"protocol": "acp", "command": "x"}})
+    set_agent_registry(registry)
+    bridge = object.__new__(AgentBridge)
+    bridge.agent_registry = registry
+    monkeypatch.setattr(bridge, "route_context", lambda context: "host")
+    monkeypatch.setattr(bridge, "_shared_history", lambda *a: [])
+    monkeypatch.setattr(bridge, "_persist_messages", lambda *a, **k: None)
+    context = Context(ContextType.TEXT, "hi", kwargs={})
+    context["session_id"] = "s1"
+    context["speaker_agent_id"] = "claude"
+    if request_id:
+        context["request_id"] = request_id
+    try:
+        reply = bridge.agent_reply("@Claude hi", context=context)
+    finally:
+        set_agent_registry(None)
+    assert stopped == [True if request_id else 1]
+    assert reply.cancelled and reply.content == "_(Cancelled)_"
+    assert not cancels.has_active("s1")
+
+
 def test_nothing_is_installed_without_engine_agents(tmp_path, clean_transports, monkeypatch):
     import agent.external as external
     from agent.registry import set_agent_registry
@@ -932,7 +978,7 @@ def test_a_spoken_turn_records_and_shows_the_files_it_wrote(tmp_path, clean_tran
     monkeypatch.setattr("agent.protocol.artifact.artifact_root_for", lambda *a, **k: str(tmp_path))
     bridge = AgentBridge.__new__(AgentBridge)
     owner = types.SimpleNamespace(id="codex", name="Codex", workspace=str(tmp_path))
-    bridge.agent_registry = types.SimpleNamespace(get=lambda *a, **k: owner)
+    bridge.agent_registry = types.SimpleNamespace(get=lambda *a, **k: owner, default_agent_id="codex")
     bridge._session_members = lambda *a: []
     bridge._delegation_timeout = lambda: 60
     bridge._shared_history = lambda *a: []
