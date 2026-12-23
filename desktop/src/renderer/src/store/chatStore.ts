@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { askConfirm } from './confirmStore'
 import apiClient from '../api/client'
 import { useWorkspaceStore } from './workspaceStore'
 import { sessionOwner, useSessionStore } from './sessionStore'
@@ -49,7 +50,7 @@ interface ChatState {
   cancel: (sid: string) => Promise<void>
   regenerate: (sid: string, botMessageId: string) => Promise<void>
   editUserMessage: (sid: string, messageId: string) => { text: string; attachments: Attachment[] } | null
-  deleteMessage: (sid: string, userSeq: number, cascade: boolean) => Promise<void>
+  deleteMessage: (sid: string, userSeq: number) => Promise<void>
 
   /** With untilSeq, loads every page from `page` back to the one holding that
    *  message in a single request. Resolves false when it could not be fetched. */
@@ -1024,13 +1025,20 @@ export const useChatStore = create<ChatState>((set, get) => {
       return { text: msg.content, attachments: msg.attachments || [] }
     },
 
-    deleteMessage: async (sid, userSeq, cascade) => {
+    deleteMessage: async (sid, userSeq) => {
+      if (get().sessions[sid]?.isStreaming) return
+      const confirmed = await askConfirm({
+        titleKey: 'msg_delete',
+        msgKey: 'msg_delete_confirm',
+        okKey: 'msg_delete',
+      })
+      if (!confirmed || get().sessions[sid]?.isStreaming) return
       try {
         await apiClient.deleteMessage({
           sessionId: sid,
           userSeq,
           deleteUser: true,
-          cascade,
+          cascade: false,
           agentId: sessionOwner(sid) || undefined,
         })
       } catch {
