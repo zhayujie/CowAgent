@@ -95,3 +95,30 @@ def test_discord_does_not_retry_a_timeout(loop, monkeypatch):
 
     monkeypatch.setattr(discord_mod.asyncio, "run_coroutine_threadsafe", schedule)
     _discord(loop, _Sender(fail_at=0)).send(Reply(ReplyType.TEXT, "hi"), {"discord_channel_id": 1})
+
+
+def _long_answer_with_file(tmp_path):
+    path = tmp_path / "report.pdf"
+    path.write_bytes(b"%PDF")
+    reply = Reply(ReplyType.FILE, f"file://{path}")
+    reply.text_content = LONG_TEXT
+    return reply
+
+
+def test_discord_sends_a_long_answer_in_parts_after_its_file(loop, tmp_path):
+    sender = _Sender(fail_at=None)
+    _discord(loop, sender).send(_long_answer_with_file(tmp_path), {"discord_channel_id": 1})
+
+    (_, file_message), *texts = sender.sent
+    assert file_message["file"].filename == "report.pdf"
+    assert file_message["content"] is None
+    parts = [args[0] for args, _ in texts]
+    assert all(len(part) <= discord_mod.DISCORD_MSG_LIMIT for part in parts)
+    assert "".join(parts).count("x") == LONG_TEXT.count("x")
+
+
+def test_discord_does_not_repeat_the_file_when_the_long_answer_fails(loop, tmp_path):
+    sender = _Sender(fail_at=2)
+    _discord(loop, sender).send(_long_answer_with_file(tmp_path), {"discord_channel_id": 1})
+
+    assert len(sender.sent) == 1
