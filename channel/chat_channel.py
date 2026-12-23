@@ -37,6 +37,19 @@ class DeliveryUncertainError(RuntimeError):
 # (fullwidth digits, halfwidth katakana, the iteration mark U+3005).
 _BARE_URL_CHARS = r'[^\s\u3001\u3002\u3008-\u3011\u201c\u201d\u2026\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\u060c\u061b]'
 
+# What follows the file extension of a media URL is part of it: a query string
+# (a signed URL fails without it), a fragment, a CDN suffix (a.jpg!small,
+# a.png/revision/latest), or more of the query when the extension is inside it
+# (/_next/image?url=%2Fa.png&w=640). ASCII only, as CJK text can follow a URL
+# without a space, and without the punctuation that ends a sentence.
+_URL_SUFFIX = r'(?:[?#&%!@~/][A-Za-z0-9\-._~:/?#@!$&+,;=%]*(?<![.,:;!?#@~/]))?'
+
+# The file extension in a link's path tells what it is, whatever syntax it is in.
+_MEDIA_TYPES = {
+    '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image',
+    '.mp4': 'video', '.avi': 'video', '.mov': 'video', '.wmv': 'video', '.flv': 'video',
+}
+
 
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑
 class ChatChannel(Channel):
@@ -482,23 +495,20 @@ class ChatChannel(Channel):
             (r'!\[.*?\]\(([^\)]+)\)', 'image'),   # ![alt](url) - 默认图片
             (r'<img[^>]+src=["\']([^"\']+)["\']', 'image'),  # <img src="url">
             (r'<video[^>]+src=["\']([^"\']+)["\']', 'video'),  # <video src="url">
-            (rf'https?://{_BARE_URL_CHARS}+\.(?:jpg|jpeg|png|gif|webp)', 'image'),  # 直接的图片URL
-            (rf'https?://{_BARE_URL_CHARS}+\.(?:mp4|avi|mov|wmv|flv)', 'video'),  # 直接的视频URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:jpg|jpeg|png|gif|webp){_URL_SUFFIX}', 'image'),  # 直接的图片URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:mp4|avi|mov|wmv|flv){_URL_SUFFIX}', 'video'),  # 直接的视频URL
         ]
         
         for pattern, media_type in patterns:
             matches = re.findall(pattern, content, re.IGNORECASE)
             for match in matches:
-                media_items.append((match, media_type))
+                # Markdown has no video syntax: ![](clip.mp4) is a video, not an image.
+                ext = os.path.splitext(re.split(r'[?#]', match)[0])[1].lower()
+                media_items.append((match, _MEDIA_TYPES.get(ext, media_type)))
         
         # 去重（保持顺序）并限制最多5个
-        seen = set()
-        unique_items = []
-        for url, mtype in media_items:
-            if url not in seen:
-                seen.add(url)
-                unique_items.append((url, mtype))
-        media_items = unique_items[:5]
+        # By URL and type: ![](play?file=clip.mp4&t=1) matches as an image and as a video.
+        media_items = list(dict.fromkeys(media_items))[:5]
         
         if media_items:
             logger.info(f"[chat_channel] Extracted {len(media_items)} media item(s) from reply")
@@ -514,7 +524,7 @@ class ChatChannel(Channel):
                     if url.startswith(('http://', 'https://')):
                         if media_type == 'video':
                             media_reply = Reply(ReplyType.VIDEO_URL, url)
-                            media_reply.file_name = os.path.basename(url)
+                            media_reply.file_name = os.path.basename(re.split(r'[?#]', url)[0])
                         else:
                             media_reply = Reply(ReplyType.IMAGE_URL, url)
                     elif os.path.exists(url):
