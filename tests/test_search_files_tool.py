@@ -622,6 +622,13 @@ def _fixture_tree(tmp_path):
     _write(tmp_path, "中文.py", "变量 MATCH 出现\n归属感 MATCH\n")
 
 
+def test_backend_parity_match_after_form_feed(backend_tool, tmp_path):
+    _write(tmp_path, "pages.txt", "first page\fMATCH on second page\n")
+    result = backend_tool.execute({"pattern": "MATCH", "output_mode": "content"})
+
+    assert _matches(result) == [{"file": "pages.txt", "line": 1, "match": "first page\fMATCH on second page"}]
+
+
 def test_backend_parity_files_mode(backend_tool, tmp_path):
     _fixture_tree(tmp_path)
     result = backend_tool.execute({"pattern": "MATCH", "output_mode": "files"})
