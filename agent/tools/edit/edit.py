@@ -8,11 +8,11 @@ import threading
 from typing import Dict, Any
 
 from agent.tools.base_tool import BaseTool, ToolResult
-from common.atomic_write import write_text_atomic
+from common.atomic_write import write_bytes_atomic
+from common.text_encoding import decode_text, encode_text
 from common.utils import expand_path
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.utils.diff import (
-    strip_bom,
     detect_line_ending,
     normalize_to_lf,
     restore_line_endings,
@@ -117,10 +117,10 @@ class Edit(BaseTool):
             # '\n' and restore_line_endings() was guaranteed to be a no-op.
             # Decoding the bytes leaves the real ending intact for it to find.
             with open(absolute_path, 'rb') as f:
-                raw_content = f.read().decode('utf-8')
+                raw_content = f.read()
             
-            # Remove BOM (LLM won't include invisible BOM in oldText)
-            bom, content = strip_bom(raw_content)
+            # Leaves out the BOM (LLM won't include invisible BOM in oldText)
+            content, encoding = decode_text(raw_content)
             
             # Detect original line ending
             original_ending = detect_line_ending(content)
@@ -211,7 +211,18 @@ class Edit(BaseTool):
                 )
             
             # Restore original line endings
-            final_content = bom + restore_line_endings(new_content, original_ending)
+            final_content = restore_line_endings(new_content, original_ending)
+
+            # Save the file in its own encoding: Excel reads a CSV in the code
+            # page of the system, so a GBK one would be garbled as UTF-8.
+            try:
+                final_bytes = encode_text(final_content, encoding, raw_content)
+            except UnicodeEncodeError as e:
+                char = e.object[e.start]
+                return ToolResult.fail(
+                    f"Error: {path} is encoded in {encoding}, which has no {char!r} (U+{ord(char):04X}). "
+                    f"The file was left unchanged - replace this character in newText and retry."
+                )
 
             # Check before writing - our own write would reset the mtime.
             warning = staleness_warning(absolute_path)
@@ -220,9 +231,7 @@ class Edit(BaseTool):
             if blocking:
                 return ToolResult.fail(f"Error: {blocking}")
 
-            # newline='' writes final_content verbatim; text mode would turn
-            # every '\n' into os.linesep and undo the ending restored above.
-            write_text_atomic(absolute_path, final_content, newline='')
+            write_bytes_atomic(absolute_path, final_bytes)
             note_write(absolute_path)
             
             # Generate diff
@@ -241,6 +250,8 @@ class Edit(BaseTool):
             }
             if replacements_made > 1:
                 result["replacements"] = replacements_made
+            if encoding != 'utf-8':
+                result["encoding"] = encoding
             warnings = [w for w in (warning, syntax_warning) if w]
             if warnings:
                 result["warning"] = " ".join(warnings)

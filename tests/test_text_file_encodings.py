@@ -1,13 +1,17 @@
-"""Text files in other encodings than UTF-8 are read as the text they hold.
+"""Text files in other encodings than UTF-8 are read as the text they hold, and
+an edit saves them in the encoding they have.
 
 Excel saves a CSV in the code page of the system, GBK on Chinese Windows, and so
-do many programs that export bills and logs. The read tool refused such a file
-as "not a valid text file", and the knowledge import stored it as garbage.
+do many programs that export bills and logs. The read and edit tools refused such
+a file as "not a valid text file", and the knowledge import stored it as garbage.
 """
+
+import codecs
 
 import pytest
 
 from agent.knowledge.service import KnowledgeService
+from agent.tools.edit.edit import Edit
 from agent.tools.read.read import Read
 from common import text_encoding
 
@@ -16,10 +20,10 @@ MOSTLY_ASCII = "id,name,price,city\n" + "".join(
     f"{i},item{i},{i * 3}.50,{'北京' if i % 7 == 0 else 'NY'}\n" for i in range(1, 60)
 )
 TEXTS = {
-    "gbk-csv": (CSV, "gbk", "gb18030"),
-    "gbk-one-word": ("name=测试\nport=8080\n", "gbk", "gb18030"),
-    "gbk-mostly-ascii": (MOSTLY_ASCII, "gbk", "gb18030"),
-    "gbk-after-100-kb-of-ascii": (("x" * 99 + "\n") * 1000 + "备注：完成\n", "gbk", "gb18030"),
+    "gbk-csv": (CSV, "gbk", "gbk"),
+    "gbk-one-word": ("name=测试\nport=8080\n", "gbk", "gbk"),
+    "gbk-mostly-ascii": (MOSTLY_ASCII, "gbk", "gbk"),
+    "gbk-after-100-kb-of-ascii": (("x" * 99 + "\n") * 1000 + "备注：完成\n", "gbk", "gbk"),
     "gb18030-only-characters": (CSV + "𠮷野家\n", "gb18030", "gb18030"),
     "big5": ("姓名,部門,薪資\n張三,研發部,12000\n這是一個測試檔案。\n", "big5", "cp950"),
     "shift-jis": ("氏名,部署,金額\n山田太郎,営業部,12000\n佐藤花子,開発部,9800\n", "cp932", "cp932"),
@@ -54,6 +58,71 @@ def test_read_returns_the_text_and_its_encoding(text_file):
     assert result.result["encoding"] == name
 
 
+@pytest.mark.parametrize("text, encoding, name", TEXTS.values(), ids=TEXTS)
+def test_edit_saves_the_file_in_its_own_encoding(tmp_path, text, encoding, name):
+    path = tmp_path / "file.csv"
+    path.write_bytes(text.encode(encoding))
+    last = text.splitlines()[-1]
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": last, "newText": last + "!"})
+
+    assert result.status == "success", result.result
+    assert result.result["encoding"] == name
+    assert path.read_bytes() == text.replace(last, last + "!").encode(encoding)
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize(
+    "bom, encoding",
+    [
+        (b"", "gbk"),
+        (codecs.BOM_UTF8, "utf-8"),
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ],
+    ids=["gbk", "utf-8-bom", "utf-16-le", "utf-16-be"],
+)
+def test_edit_keeps_the_byte_order_mark_and_the_line_endings(tmp_path, bom, encoding, ending):
+    path = tmp_path / "file.csv"
+    path.write_bytes(bom + CSV.replace("\n", ending).encode(encoding))
+    row = "王五,财务部,8800\n"
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": row})
+
+    assert result.status == "success", result.result
+    assert path.read_bytes() == bom + (CSV + row).replace("\n", ending).encode(encoding)
+
+
+def test_edit_keeps_the_bytes_of_unchanged_lines(tmp_path, monkeypatch):
+    # Shift_JIS has two codes for 髙. Windows writes FB FC, and Python EE E0.
+    monkeypatch.setattr(text_encoding, "system_code_page", lambda: "cp932")
+    text = "氏名,部署,金額\n髙橋一郎,営業部,12000\n佐藤花子,開発部,9800\n"
+    data = text.encode("cp932").replace(b"\xee\xe0", b"\xfb\xfc")
+    (tmp_path / "file.csv").write_bytes(data)
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "9800", "newText": "9900"})
+
+    assert result.status == "success", result.result
+    assert (tmp_path / "file.csv").read_bytes() == data.replace(b"9800", b"9900")
+
+
+@pytest.mark.parametrize(
+    "text, encoding, char",
+    [(CSV, "gbk", "✅"), ("Имя;Отдел\nИванов;Продажи\n", "cp1251", "中")],
+    ids=["gbk", "cp1251"],
+)
+def test_edit_names_a_character_that_the_encoding_lacks(tmp_path, monkeypatch, text, encoding, char):
+    monkeypatch.setattr(text_encoding, "system_code_page", lambda: encoding)
+    path = tmp_path / "file.csv"
+    path.write_bytes(text.encode(encoding))
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": char})
+
+    assert result.status == "error"
+    assert f"{encoding}, which has no '{char}' (U+{ord(char):04X})" in result.result
+    assert path.read_bytes() == text.encode(encoding)
+
+
 def test_knowledge_import_stores_the_text(text_file, tmp_path, monkeypatch):
     path, text, _ = text_file
     notes = tmp_path / "knowledge" / "notes"
@@ -85,13 +154,15 @@ def test_the_code_page_of_the_system_is_used_for_other_languages(tmp_path, monke
     ],
     ids=["binary", "western-text-without-a-hint"],
 )
-def test_read_still_refuses_what_it_cannot_decode(tmp_path, data):
+def test_what_cannot_be_decoded_is_still_refused(tmp_path, data):
     (tmp_path / "file.txt").write_bytes(data)
 
-    result = Read({"cwd": str(tmp_path)}).execute({"path": "file.txt"})
+    for tool, args in ((Read, {}), (Edit, {"oldText": "", "newText": "more"})):
+        result = tool({"cwd": str(tmp_path)}).execute({"path": "file.txt", **args})
 
-    assert result.status == "error"
-    assert "not a valid text file" in result.result
+        assert result.status == "error"
+        assert "not a valid text file" in result.result
+    assert (tmp_path / "file.txt").read_bytes() == data
 
 
 def test_utf8_files_are_read_as_before(tmp_path):

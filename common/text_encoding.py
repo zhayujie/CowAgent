@@ -1,4 +1,4 @@
-"""Decode text files that are not UTF-8.
+"""Decode text files that are not UTF-8, and encode them again after an edit.
 
 Excel and many other programs save text in the code page of the system, which is
 GBK on Chinese Windows.
@@ -47,6 +47,24 @@ def decode_text(data: bytes) -> Tuple[str, str]:
         raise error
 
 
+def encode_text(text: str, encoding: str, original: bytes) -> bytes:
+    """Encode the edited text of a file that decode_text decoded from ``original``.
+
+    The byte order mark stays, and every line that didn't change keeps its bytes.
+    Raises UnicodeEncodeError for a character that the encoding doesn't have.
+    """
+    if encoding == "utf-8":
+        bom = codecs.BOM_UTF8 if original.startswith(codecs.BOM_UTF8) else b""
+        return bom + text.encode(encoding)
+    if encoding == "utf-16":
+        big_endian = original.startswith(codecs.BOM_UTF16_BE)
+        return original[:2] + text.encode("utf-16-be" if big_endian else "utf-16-le")
+    # Some characters have two codes in Shift_JIS and Big5, and Python doesn't
+    # always write the one Windows does (the first character of 髙橋, a surname).
+    lines = {line.decode(encoding): line for line in original.split(b"\n")}
+    return b"\n".join(lines.get(line) or line.encode(encoding) for line in text.split("\n"))
+
+
 def system_code_page() -> str:
     """The ANSI code page of Windows, or an empty string on another system."""
     if sys.platform != "win32":
@@ -69,6 +87,10 @@ def _candidates(data: bytes) -> Iterator[Tuple[str, str]]:
     start = re.search(rb"[\x80-\xff]", data).start()
     guess = chardet.detect(data[start:start + _SAMPLE_BYTES])["encoding"] or ""
     codec = _CJK_CODECS.get(guess.lower())
+    if codec == "gb18030":
+        # Most of these files are GBK, and the programs that save it can't read
+        # the characters that only GB18030 has.
+        yield "gbk", ""
     if codec:
         yield codec, ""
     code_page = system_code_page()
@@ -76,4 +98,4 @@ def _candidates(data: bytes) -> Iterator[Tuple[str, str]]:
         yield code_page, ""
     # A file with a few Chinese words is too little for chardet. In GB2312 both
     # bytes of a character are above 0xA0, which a Western text doesn't fit.
-    yield "gb18030", "gb2312"
+    yield "gbk", "gb2312"
