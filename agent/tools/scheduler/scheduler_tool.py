@@ -326,8 +326,8 @@ class SchedulerTool(BaseTool):
         next_run = self._calculate_next_run(task_data)
         if next_run:
             # A one-time task whose run time has already passed would be
-            # stored all the same, then deleted on the service's first
-            # tick once the catch-up window has passed
+            # stored all the same, then marked as missed on the service's
+            # first tick once the catch-up window has passed
             # (SchedulerService._is_task_due): the reminder never fires
             # and only a server-side log says why. Refuse it here, where
             # the caller can still pick another time - the service's own
@@ -411,6 +411,13 @@ class SchedulerTool(BaseTool):
             return None, _SchedulerError(f"错误: 任务 '{task_id}' 不存在")
         return task, None
 
+    @staticmethod
+    def _no_next_run(task: dict) -> str:
+        """What to show for a task without a next run: a one-time task missed its time."""
+        schedule = task.get("schedule")
+        missed = isinstance(schedule, dict) and schedule.get("type") == "once"
+        return "已错过，未执行" if missed and not task.get("last_run_at") else "未知"
+
     def _list_tasks(self, **kwargs) -> str:
         """List the calling Agent's tasks"""
         tasks = self.task_store.list_tasks(agent_id=self._caller_agent_id() or None)
@@ -424,7 +431,11 @@ class SchedulerTool(BaseTool):
             status = "✅" if task.get("enabled", True) else "❌"
             schedule_desc = self._format_schedule_description(task.get("schedule", {}))
             next_run = task.get("next_run_at")
-            next_run_str = display_local(next_run, task_timezone(task)).strftime('%m-%d %H:%M') if next_run else "未知"
+            next_run_str = (
+                display_local(next_run, task_timezone(task)).strftime('%m-%d %H:%M')
+                if next_run
+                else self._no_next_run(task)
+            )
             
             lines.append(
                 f"{status} [{task['id']}] {task['name']}\n"
@@ -467,7 +478,11 @@ class SchedulerTool(BaseTool):
         action = task.get("action", {})
         next_run = task.get("next_run_at")
         zone = task_timezone(task)
-        next_run_str = display_local(next_run, zone).strftime('%Y-%m-%d %H:%M:%S') if next_run else "未知"
+        next_run_str = (
+            display_local(next_run, zone).strftime('%Y-%m-%d %H:%M:%S')
+            if next_run
+            else self._no_next_run(task)
+        )
         last_run = task.get("last_run_at")
         last_run_str = display_local(last_run, zone).strftime('%Y-%m-%d %H:%M:%S') if last_run else "从未执行"
         # Unlike the two above, a naive created_at is always the server's wall clock.

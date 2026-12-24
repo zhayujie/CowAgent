@@ -1,9 +1,9 @@
 # encoding:utf-8
 """Enabling a one-time task whose run time has passed must not report success.
 
-The scheduler removes a one-time task that is overdue by more than its catch-up
-window, so switching such a task back on used to answer "enabled" and then lose
-the task on the next tick. Creating or rescheduling a task already refuses a
+The scheduler does not run a one-time task that is overdue by more than its
+catch-up window, so switching such a task back on used to answer "enabled" for a
+task that would never fire. Creating or rescheduling a task already refuses a
 past time.
 """
 

@@ -312,12 +312,16 @@ class SchedulerService:
 
                 logger.warning(
                     f"[Scheduler] Task {task['id']} is overdue by {int(time_diff)}s, "
-                    f"skipping and scheduling next run"
+                    f"skipping this run"
                 )
 
                 if schedule_type == "once":
-                    self.task_store.delete_task(task['id'])
-                    logger.info(f"[Scheduler] One-time task {task['id']} expired, removed")
+                    # Nothing comes after a one-time run, so removing the task
+                    # would lose it for good. Without a next run it never fires
+                    # late, but stays listed as missed: the user can run it by
+                    # hand, give it a new time or delete it.
+                    self.task_store.update_task(task['id'], {"next_run_at": None})
+                    logger.info(f"[Scheduler] One-time task {task['id']} missed its run, kept without a next run")
                     return False
 
                 next_next_run = self._calculate_next_run(task, now)

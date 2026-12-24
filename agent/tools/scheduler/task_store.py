@@ -40,10 +40,13 @@ def _read_tasks(path: str):
 
 
 def _is_expired_once(task: dict) -> bool:
-    """True if the scheduler would drop this one-time task instead of running it."""
+    """True if this one-time task's run time is too far past for it to still run."""
     schedule = task.get("schedule")
-    next_run = task.get("next_run_at")
-    if not isinstance(schedule, dict) or schedule.get("type") != "once" or not next_run:
+    if not isinstance(schedule, dict) or schedule.get("type") != "once":
+        return False
+    # The scheduler clears next_run_at when it records the run as missed.
+    next_run = task.get("next_run_at") or schedule.get("run_at")
+    if not next_run:
         return False
     try:
         run_at = parse_scheduled_time(next_run, task_timezone(task))
@@ -356,8 +359,8 @@ class TaskStore:
             True if successful
 
         Raises:
-            ValueError: if the task is missing, or enabling it would only get
-                it removed as an expired one-time task.
+            ValueError: if the task is missing, or is a one-time task whose
+                run time has passed, which would never run.
         """
         with self.lock:
             if enabled:
