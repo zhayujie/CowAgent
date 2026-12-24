@@ -231,6 +231,7 @@ _READ_ONLY_WRITE_LONG = {
     "rg": ("pre", "hostname-bin"),
     "ag": ("pager",),
     "ack": ("pager",),
+    "bat": ("pager",),
     "less": ("log-file", "LOG-FILE"),
     "file": ("compile",),
 }

@@ -148,6 +148,9 @@ FLAG_WRITES = [
     "uniq - b",
     "less -o out file",
     "file -C -m m",
+    # bat runs its --pager command once paging is on
+    "bat --paging=always --pager P f",
+    "bat --pager=P f",
 ]
 
 
@@ -187,6 +190,8 @@ FLAG_READS = [
     "rg --pre-glob '*.gz' foo",
     "uniq -c f",
     "yq '.a' f.yaml",
+    "bat --paging=never f",
+    "bat -p f",
 ]
 
 
