@@ -392,7 +392,7 @@ def speak(text: str, dest: str) -> Reply:
     bridge = Bridge()
     limit = segment_limit(str(bridge.get_bot_type("text_to_voice") or ""))
     chunks = []
-    if limit and _weight(text) > _SINGLE_REQUEST_WEIGHT:
+    if limit and _weight(text) > min(_SINGLE_REQUEST_WEIGHT, limit):
         chunks = split_text(text, [min(n, limit) for n in _LEAD_PIECES] + [limit])
     if len(chunks) <= 1:
         return _settle(bridge.fetch_text_to_voice(text), dest)
