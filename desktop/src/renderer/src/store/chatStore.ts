@@ -802,8 +802,11 @@ export const useChatStore = create<ChatState>((set, get) => {
           // The answer is final: free the UI now (don't wait for onerror).
           completeTurn('done')
           if (!stopped) {
-            useUnreadStore.getState().mark(sid)
-            notifyRunDone(sid, 'done', data.content || '')
+            // Stopped from another client, it ends with `done` too.
+            if (!userCancelled) {
+              useUnreadStore.getState().mark(sid)
+              notifyRunDone(sid, 'done', data.content || '')
+            }
             useWorkspaceStore.getState().maybeAutoOpen()
           }
           // The backend keeps the stream open after `done` for the reply's

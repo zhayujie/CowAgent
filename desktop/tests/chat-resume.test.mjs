@@ -8,6 +8,7 @@ const { outputFiles } = await build({
   stdin: {
     contents: `
       export { useChatStore } from './store/chatStore'
+      export { useUnreadStore } from './store/unreadStore'
       export { default as api } from './api/client'
     `,
     resolveDir: fileURLToPath(new URL('../src/renderer/src/', import.meta.url)),
@@ -41,7 +42,7 @@ function setup(t) {
     requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     console,
   })
-  const { useChatStore, api } = mod.exports
+  const { useChatStore, useUnreadStore, api } = mod.exports
   t.mock.method(api, 'createSSEStream', (requestId, afterSeq) => {
     const es = { requestId, afterSeq, close() { this.closed = true } }
     es.emit = (data) => es.onmessage({ data: JSON.stringify(data) })
@@ -54,7 +55,8 @@ function setup(t) {
     for (const fn of timers.splice(0)) fn?.()
     await settle()
   }
-  return { api, history, streams, session, tick, chat: useChatStore.getState() }
+  const unread = () => Object.keys(useUnreadStore.getState().unread)
+  return { api, unread, history, streams, session, tick, chat: useChatStore.getState() }
 }
 
 test('a reply running on the backend is streamed on, with its stop control', async (t) => {
@@ -120,4 +122,16 @@ test('a followed reply stops reading "still running" after a new message is sent
   assert.equal(messages[1].runState, undefined)
   assert.equal(messages[1].content, 'first answer')
   assert.equal(isStreaming, true, 'the new turn keeps streaming')
+})
+
+test('a reply stopped from another client is not marked as a new result', async (t) => {
+  for (const stopped of [true, false]) {
+    const env = setup(t)
+    env.history.page = running(2, { active_request: { request_id: 'r1', after_seq: 7 } })
+    await env.chat.loadHistory('s')
+    if (stopped) env.streams[0].emit({ type: 'cancelled' })
+    env.streams[0].emit({ type: 'done', content: 'answer' })
+    assert.deepEqual(env.unread(), stopped ? [] : ['s'])
+    t.mock.restoreAll()
+  }
 })

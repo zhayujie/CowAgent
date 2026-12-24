@@ -255,3 +255,25 @@ test('voice retry and automatic title keep the original agent after a switch', a
     assert.equal(ctx.sessionActiveRequest['agent-1::sess-a'], 'voice');
     assert.equal(calls.reset, 0);
 });
+
+test('a stopped reply is not announced as finished, a finished one is', () => {
+    for (const stopped of [true, false]) {
+        const env = setup();
+        const announced = [];
+        env.context.notifyTaskFinished = (sid, kind) => announced.push(kind);
+        env.context.markSessionUnread = () => announced.push('unread');
+        const es = env.start();
+        env.context.sessionId = 'sess-b';
+        if (stopped) env.emit(es, { type: 'cancelled', seq: 1 });
+        env.emit(es, { type: 'done', content: '_(Cancelled)_', seq: 2 });
+        assert.deepEqual(announced, stopped ? [] : ['done', 'unread']);
+    }
+});
+
+test('a new reply takes down the unread dot of the one before it', () => {
+    const env = setup();
+    const cleared = [];
+    env.context.clearSessionUnread = (...args) => cleared.push(args);
+    env.start();
+    assert.deepEqual(cleared, [['sess-a', 'agent-1']]);
+});

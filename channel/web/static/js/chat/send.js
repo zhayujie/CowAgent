@@ -277,6 +277,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
     const ownerKey = runtimeSessionKey(ownerSession, ownerAgent);
     const isActive = () => isCurrentTurnOwner(owner);
     sessionActiveRequest[ownerKey] = requestId;
+    // An earlier result's dot must not resurface while this reply is running.
+    if (typeof clearSessionUnread === 'function') clearSessionUnread(ownerSession, ownerAgent);
     updateEditButtonsState();
     refreshSessionStatus();
     // Per-request event buffer used to rebuild the bubble on re-attach.
@@ -1011,10 +1013,14 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                 // poller (maybeNotifyScheduledRun), which forces a notice across
                 // all sessions and dedupes by run id. Notifying here too would
                 // double-pop, so skip scheduler streams.
-                if (!isSchedulerRequest(requestId)) {
-                    notifyTaskFinished(ownerSession, 'done', item.content, ownerAgent);
+                // A stopped reply ends with "done" too, but nothing finished:
+                // the next message may already be running in its place.
+                if (!cancelled) {
+                    if (!isSchedulerRequest(requestId)) {
+                        notifyTaskFinished(ownerSession, 'done', item.content, ownerAgent);
+                    }
+                    markSessionUnread(ownerSession, ownerAgent);
                 }
-                markSessionUnread(ownerSession, ownerAgent);
                 releaseOwner();
             } else if (item.type === 'cancelled') {
                 // Recorded here as well: a session in the background skips rendering.
