@@ -1700,64 +1700,31 @@ function liveSpeakerAgent(requestId) {
     return findAgent(id) || null;
 }
 
-/** Turn a written-out mention into a chip, so a name reads as a name instead
- *  of as an id someone pasted. Runs on the rendered bubble rather than on the
- *  markdown source, which keeps code spans untouched. */
-function highlightMentions(root) {
-    const roster = sessionRoster();
-    if (!root || roster.length < 2) return;
-    const byLabel = new Map();
-    roster.forEach(agent => {
-        [agent.name, agent.id].forEach(label => {
-            if (label) byLabel.set(String(label).toLowerCase(), agent);
-        });
-    });
-    const alternation = Array.from(byLabel.keys())
-        .sort((a, b) => b.length - a.length)
-        .map(label => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('|');
-    const re = new RegExp('@(' + alternation + ')' + MENTION_BOUNDARY, 'gi');
-
+/** Turn the mention that hands a message over into a chip: the teammate's face,
+ *  then their name. Any other "@name" in `text` stays as typed, because nobody
+ *  receives it and a chip would say otherwise. Runs on the rendered bubble
+ *  rather than on the markdown source. */
+function highlightMentions(root, text) {
+    if (!root || sessionRoster().length < 2) return;
+    const mention = addressedMention(text);
+    if (!mention) return;
+    // Attachment names come before the text in the same bubble.
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-        acceptNode: node => node.parentElement
-            && node.parentElement.closest('code, pre, .mention-tag')
+        acceptNode: node => !node.nodeValue.trim()
+            || node.parentElement.closest('.user-msg-attachments')
             ? NodeFilter.FILTER_REJECT
             : NodeFilter.FILTER_ACCEPT,
     });
-    const targets = [];
-    let node;
-    while ((node = walker.nextNode())) {
-        re.lastIndex = 0;
-        if (re.test(node.nodeValue)) targets.push(node);
-    }
-    targets.forEach(text => {
-        const value = text.nodeValue;
-        const frag = document.createDocumentFragment();
-        let cursor = 0;
-        let match;
-        re.lastIndex = 0;
-        while ((match = re.exec(value))) {
-            if (match.index > cursor) {
-                frag.appendChild(document.createTextNode(value.slice(cursor, match.index)));
-            }
-            const agent = byLabel.get(match[1].toLowerCase());
-            const tag = document.createElement('span');
-            tag.className = 'mention-tag';
-            if (agent) {
-                // A chip that looks like the teammate it names: their face, then
-                // their name. Falls back to plain text for an unknown label.
-                tag.innerHTML = `<span class="mention-tag-face">${agentAvatarHTML(agent, 16)}</span><span class="mention-tag-name">${escapeHtml(agent.name || agent.id)}</span>`;
-            } else {
-                tag.textContent = '@' + match[1];
-            }
-            frag.appendChild(tag);
-            cursor = match.index + match[0].length;
-        }
-        if (cursor < value.length) {
-            frag.appendChild(document.createTextNode(value.slice(cursor)));
-        }
-        text.parentNode.replaceChild(frag, text);
-    });
+    const node = walker.nextNode();
+    if (!node) return;
+    const value = node.nodeValue.trimStart();
+    if (!value.startsWith(mention.written)) return;
+    const { agent } = mention;
+    const tag = document.createElement('span');
+    tag.className = 'mention-tag';
+    tag.innerHTML = `<span class="mention-tag-face">${agentAvatarHTML(agent, 16)}</span><span class="mention-tag-name">${escapeHtml(agent.name || agent.id)}</span>`;
+    node.parentNode.insertBefore(tag, node);
+    node.nodeValue = value.slice(mention.written.length);
 }
 
 function renderComposerIdentity() {
@@ -1906,25 +1873,31 @@ function sessionRoster() {
     return roster;
 }
 
-/** The teammate a message hands the turn to, or '' for nobody.
- *  Mirrors the server's rule: a leading mention only. */
-function addressedAgentId(text) {
+/** The mention that hands a message to a teammate, as `{ agent, written }`, or
+ *  null for nobody. Mirrors the server's rule: a leading mention only. */
+function addressedMention(text) {
     const stripped = String(text || '').replace(/^\s+/, '');
-    if (!stripped.startsWith('@')) return '';
+    if (!stripped.startsWith('@')) return null;
     const labels = [];
     sessionRoster().forEach(agent => {
         [agent.name, agent.id].forEach(label => {
-            if (label) labels.push([String(label), agent.id]);
+            if (label) labels.push([String(label), agent]);
         });
     });
     labels.sort((a, b) => b[0].length - a[0].length);
-    for (const [label, id] of labels) {
+    for (const [label, agent] of labels) {
         const re = new RegExp('^@' + label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + MENTION_BOUNDARY, 'i');
         // The owner is addressable too; the server treats "@owner" as the owner
         // simply taking the turn, so no special-casing here.
-        if (re.test(stripped)) return id;
+        const match = stripped.match(re);
+        if (match) return { agent, written: match[0] };
     }
-    return '';
+    return null;
+}
+
+function addressedAgentId(text) {
+    const mention = addressedMention(text);
+    return mention ? mention.agent.id : '';
 }
 
 function mentionedAgentIds(text) {
