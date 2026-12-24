@@ -24,7 +24,8 @@ def origin_from_context(context: Optional[Context]) -> Dict[str, Any]:
             "channel_type": channel_type,
             "receiver": str(context.get("receiver") or ""),
             "is_group": bool(context.get("isgroup", False)),
-            "session_id": str(context.get("session_id") or ""),
+            # A one-off request keeps no conversation to put the result into.
+            "session_id": "" if context.get("one_off") else str(context.get("session_id") or ""),
             "instance_id": str(context.get("instance_id") or ""),
             "agent_id": str(context.get("agent_id") or ""),
         }
@@ -60,9 +61,14 @@ def origin_from_scheduled_action(action: dict, agent_id: str = "") -> Dict[str, 
     return origin
 
 
+# Callers that only read the reply to their own request; nothing can be pushed to them.
+_REPLY_ONLY = ("openai_api", "agent")
+
+
 def is_deliverable(origin: Optional[dict]) -> bool:
     origin = origin or {}
-    return bool(origin.get("channel_type") and origin.get("receiver"))
+    channel_type = origin.get("channel_type")
+    return bool(channel_type and channel_type not in _REPLY_ONLY and origin.get("receiver"))
 
 
 def delivery_context(origin: dict, content: str = "") -> Context:

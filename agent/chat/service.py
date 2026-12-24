@@ -153,6 +153,13 @@ class ChatService:
 
         self._attach_context_aware_tools(agent, context)
 
+        # What tools read the turn's conversation and sender from, as in agent_reply.
+        if not persist:
+            context["one_off"] = True
+        agent._current_session_id = session_id
+        agent._current_agent_id = resolved_agent_id
+        agent._current_context = context
+
         # Mark this session as mid-run so the self-evolution idle scan does not
         # fire concurrently when a single turn runs longer than idle_minutes.
         self._mark_run_active(agent, True)
