@@ -319,6 +319,11 @@ class ChatChannel(Channel):
                 if reply.type == ReplyType.TEXT:
                     new_context = self._compose_context(ContextType.TEXT, reply.content, **context.kwargs)
                     if new_context:
+                        # A channel's own _compose_context may derive another
+                        # session id; the transcript belongs to the conversation
+                        # the voice message was queued under.
+                        if context.get("session_id"):
+                            new_context["session_id"] = context["session_id"]
                         reply = self._generate_reply(new_context)
                     else:
                         return
