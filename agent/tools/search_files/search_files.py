@@ -629,7 +629,8 @@ class SearchFiles(BaseTool):
             )
         except subprocess.TimeoutExpired:
             return _BackendResult([], True)
-        rows = self._parse_powershell((proc.stdout or "").splitlines(), opts)
+        # Text mode normalizes CRLF. A form feed inside the match is still content.
+        rows = self._parse_powershell((proc.stdout or "").split("\n"), opts)
         # A script PowerShell could not parse - or a root it could not
         # enumerate - exits non-zero with empty stdout, which is byte-for-byte
         # what "searched everything and found nothing" looks like. Reading the
