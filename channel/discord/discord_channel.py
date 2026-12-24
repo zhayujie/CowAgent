@@ -514,9 +514,7 @@ class DiscordChannel(ChatChannel):
             text = str(content) if content is not None else ""
             if not text:
                 return
-            for chunk in split_markdown(text, DISCORD_MSG_LIMIT):
-                await channel.send(chunk)
-                progress["sent"] = True
+            await self._send_text(channel, text, progress)
 
         elif rtype == ReplyType.IMAGE:
             # Already a local BytesIO; send it directly
@@ -536,10 +534,24 @@ class DiscordChannel(ChatChannel):
             local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
             caption = getattr(reply, "text_content", None) or None
             file_name = getattr(reply, "file_name", None) or None
+            # Text over the message limit fails the upload itself, so it
+            # follows the file as messages of its own.
+            overflow = None
+            if caption and len(caption) > DISCORD_MSG_LIMIT:
+                caption, overflow = None, caption
             await channel.send(content=caption, file=discord.File(local, filename=file_name))
+            progress["sent"] = True
+            if overflow:
+                await self._send_text(channel, overflow, progress)
 
         else:
             # Fallback: send as plain text
             await channel.send(str(content))
 
         logger.info(f"[Discord] sent reply (type={rtype}, channel={channel_id})")
+
+    @staticmethod
+    async def _send_text(channel, text: str, progress: dict):
+        for chunk in split_markdown(text, DISCORD_MSG_LIMIT):
+            await channel.send(chunk)
+            progress["sent"] = True
