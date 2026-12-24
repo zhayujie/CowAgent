@@ -341,17 +341,11 @@ class AgentLLMModel(LLMModel):
     def catalog_model_meta(self) -> dict:
         """Model-catalog metadata for the effective provider+model, or {}.
 
-        The provider mirrors ``_resolve_bot_type`` precedence (session
-        override, then use_linkai, then the configured bot type), mapped back
-        onto the UI provider ids the catalog is keyed by."""
+        The provider follows ``_resolve_bot_type`` (an engaged fallback, then
+        the session, the Agent's own pin, use_linkai and the configured bot
+        type), as the UI provider id the catalog is keyed by."""
         from models import model_catalog
-        if self._session_provider:
-            provider = self._session_provider
-        elif conf().get("use_linkai", False) and conf().get("linkai_api_key"):
-            provider = "linkai"
-        else:
-            bot_type = conf().get("bot_type") or ""
-            provider = "openai" if bot_type == const.CHATGPT else bot_type
+        provider = self._fallback_provider or self._primary_provider_id(self.model)
         return model_catalog.resolve_model_meta(provider, self.model)
 
     @staticmethod
