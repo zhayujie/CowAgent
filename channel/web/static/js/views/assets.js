@@ -12,7 +12,7 @@
    in the middle. Classic script sharing the global scope. */
 
 let assetsSync = null;          // /api/assets/status .sync
-let assetsHistory = { versions: [], more: false, path: '', selected: '', loading: false, detail: null };
+let assetsHistory = _assetsHistoryState('', '');    // scope 'workspace': the other workspace files
 let syncSetup = null;           // the turn-on dialog: { hub, url, token, link, code, busy, error }
 let syncDialog = null;          // the how-to-join dialog: { pairing, error }
 let syncDialogTimer = null;
@@ -816,12 +816,34 @@ function removeSyncDevice(id) {
 // History
 // ---------------------------------------------------------------------------
 
+function _assetsHistoryState(path, scope) {
+    return { versions: [], more: false, path, scope, selected: '', loading: false, detail: null };
+}
+
 function openAssetsHistory(path) {
-    assetsHistory = { versions: [], more: false, path: path || '', selected: '', loading: false, detail: null };
     document.getElementById('assets-history-overlay').classList.remove('hidden');
+    document.getElementById('assets-history-scope').classList.add('hidden');
+    _showAssetsHistory(path || '', '');
+}
+
+/** Switches between the assets and the other workspace files, which have a history of their own. */
+function setAssetsScope(scope) {
+    if (scope !== assetsHistory.scope) _showAssetsHistory('', scope);
+}
+
+function _showAssetsHistory(path, scope) {
+    assetsHistory = _assetsHistoryState(path, scope);
     document.getElementById('assets-history-detail').innerHTML = '';
+    document.querySelectorAll('#assets-history-scope .board-seg-btn').forEach(btn =>
+        btn.classList.toggle('is-active', btn.dataset.scope === scope));
     _renderAssetsFilter();
     _loadAssetsHistory();
+}
+
+function _assetsVersionUrl(id, params) {
+    const query = new URLSearchParams(params);
+    if (assetsHistory.scope) query.set('scope', assetsHistory.scope);
+    return `/api/assets/versions/${id}?${query}`;
 }
 
 function closeAssetsHistory() {
@@ -849,15 +871,19 @@ function _renderAssetsFilter() {
 }
 
 function _loadAssetsHistory() {
-    if (assetsHistory.loading) return;
-    assetsHistory.loading = true;
+    const state = assetsHistory;
+    if (state.loading) return;
+    state.loading = true;
     const offset = assetsHistory.versions.length;
     const query = new URLSearchParams({ limit: '40', offset: String(offset) });
-    if (assetsHistory.path) query.set('path', assetsHistory.path);
+    if (state.path) query.set('path', state.path);
+    if (state.scope) query.set('scope', state.scope);
     const list = document.getElementById('assets-history-list');
     if (!offset) list.innerHTML = `<div class="py-10 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
     fetch(`/api/assets/log?${query}`).then(r => r.json()).then(data => {
+        if (assetsHistory !== state) return;
         if (data.status !== 'success') throw new Error(data.message || '');
+        document.getElementById('assets-history-scope').classList.toggle('hidden', !data.workspace);
         assetsHistory.versions = assetsHistory.versions.concat(data.versions || []);
         assetsHistory.more = !!data.more;
         _renderAssetsList();
@@ -867,8 +893,9 @@ function _loadAssetsHistory() {
                 `<div class="h-full flex items-center justify-center text-sm text-slate-400 dark:text-slate-500">${escapeHtml(t('assets_history_empty'))}</div>`;
         }
     }).catch(() => {
+        if (assetsHistory !== state) return;
         list.innerHTML = `<div class="py-10 text-center text-sm text-slate-400">${escapeHtml(t('assets_history_failed'))}</div>`;
-    }).finally(() => { assetsHistory.loading = false; });
+    }).finally(() => { state.loading = false; });
 }
 
 /** A device's first version: everything it had when its history began. */
@@ -1011,7 +1038,7 @@ function selectAssetsVersion(id) {
     _renderAssetsList();
     const box = document.getElementById('assets-history-detail');
     box.innerHTML = `<div class="py-10 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
-    fetch(`/api/assets/versions/${id}?diffs=0`).then(r => r.json()).then(data => {
+    fetch(_assetsVersionUrl(id, { diffs: '0' })).then(r => r.json()).then(data => {
         if (assetsHistory.selected !== id) return;
         if (data.status !== 'success') throw new Error(data.message || '');
         assetsHistory.detail = data.version;
@@ -1101,7 +1128,7 @@ function _loadAssetsFile(v, i, card) {
     const body = card.querySelector('.assets-file-body');
     card.dataset.loaded = 'loading';
     body.innerHTML = `<div class="py-6 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
-    fetch(`/api/assets/versions/${v.id}?path=${encodeURIComponent(v.files[i].path)}`).then(r => r.json()).then(data => {
+    fetch(_assetsVersionUrl(v.id, { path: v.files[i].path })).then(r => r.json()).then(data => {
         if (assetsHistory.detail !== v) return;
         if (data.status !== 'success' || !data.file) throw new Error(data.message || '');
         const file = data.file;
@@ -1137,7 +1164,7 @@ function confirmAssetsRevert(id) {
         title: t('assets_revert'),
         message: t('assets_revert_confirm'),
         okText: t('assets_revert'),
-        onConfirm: () => _assetsPost(`/api/assets/versions/${id}`, { action: 'revert' }).then(data => {
+        onConfirm: () => _assetsPost(`/api/assets/versions/${id}`, { action: 'revert', scope: assetsHistory.scope }).then(data => {
             if (data.status === 'success') return _assetsAfterChange();
             if (data.reason === 'changed_since') {
                 return _assetsDetailError(t('assets_err_changed_since').replace('{files}', (data.paths || []).join(', ')));
@@ -1152,7 +1179,7 @@ function confirmAssetsRestore(path, version, key) {
         title: t(key),
         message: t(key === 'assets_restore_deleted' ? 'assets_restore_deleted_confirm' : 'assets_restore_confirm').replace('{path}', path),
         okText: t(key),
-        onConfirm: () => _assetsPost('/api/assets/restore', { path, version }).then(data => {
+        onConfirm: () => _assetsPost('/api/assets/restore', { path, version, scope: assetsHistory.scope }).then(data => {
             if (data.status === 'success') return _assetsAfterChange();
             _assetsDetailError(data.message || t('assets_err_generic'));
         }).catch(() => _assetsDetailError(t('assets_err_generic'))),

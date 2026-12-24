@@ -1927,6 +1927,8 @@ class AgentStreamExecutor:
                 except Exception as e:
                     logger.warning(f"[Agent] {getattr(tool, 'name', tool)} run_end failed: {e}")
             from agent import plugin
+            from agent.assets import service as assets
+            assets.turn_ended()
             plugin.turn_end(agent=self.agent, final_response=final_response, cancelled=cancelled)
 
         return final_response
