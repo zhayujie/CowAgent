@@ -714,6 +714,12 @@ def _linkai_call_with_tools(self, messages, tools=None, stream=False, **kwargs):
             "sender_id": session_id,
         }
 
+        # The agent passes the model's catalogued output cap; without it the
+        # gateway falls back to the upstream default.
+        max_tokens = kwargs.get("max_tokens")
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+
         if stream:
             # LinkAI only appends the trailing usage chunk when this is set
             body["stream_options"] = {"include_usage": True}
