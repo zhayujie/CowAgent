@@ -239,6 +239,7 @@ class _PageTextParser(HTMLParser):
         self.pre_parts = []
         self.pre_depth = 0
         self.base_url = base_url
+        self.seen_base_href = False
         self.seen_images = set()
 
     def handle_starttag(self, tag, attrs):
@@ -249,6 +250,17 @@ class _PageTextParser(HTMLParser):
             return
         if tag == "br" or tag in self._BLOCK_TAGS:
             self._line_break(forced=tag == "br")
+        elif tag == "base" and not self.seen_base_href:
+            attributes = dict(attrs)
+            if "href" in attributes:
+                self.seen_base_href = True
+                try:
+                    base = urljoin(self.base_url, (attributes["href"] or "").strip())
+                    parsed = urlparse(base)
+                except ValueError:
+                    return
+                if parsed.scheme in ("http", "https") and parsed.hostname:
+                    self.base_url = base
         elif tag == "img" and not self.pre_depth:
             self._image(dict(attrs))
         if tag == "pre":
