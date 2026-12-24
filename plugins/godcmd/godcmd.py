@@ -185,6 +185,18 @@ def _generate_temp_password(length: int = 6) -> str:
     return "".join(secrets.choice(_TEMP_PASSWORD_ALPHABET) for _ in range(length))
 
 
+def _has_sessions(bot) -> bool:
+    """Whether ``bot`` keeps per-session history that #reset can clear.
+
+    #reset and #resetall used to check the bot type against hard-coded lists
+    that fell behind the bots that were added later (DeepSeek, the default
+    model's bot, as well as Doubao, MiniMax, MiMo, Moonshot, ModelScope and
+    custom providers), so on those the commands answered that the bot does not
+    support resetting even though it has a session manager like the others.
+    """
+    return getattr(bot, "sessions", None) is not None
+
+
 @plugins.register(
     name="Godcmd",
     desire_priority=999,
@@ -352,7 +364,7 @@ class Godcmd(Plugin):
                     except Exception:
                         ok, result = False, "你没有设置私有GPT模型"
                 elif cmd == "reset":
-                    if bottype in [const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.LINKAI, const.BAIDU, const.QIANFAN, const.XUNFEI, const.QWEN, const.QWEN_DASHSCOPE, const.GEMINI, const.ZHIPU_AI, const.CLAUDEAPI]:
+                    if _has_sessions(bot):
                         bot.sessions.clear_session(session_id)
                         if Bridge().chat_bots.get(bottype):
                             Bridge().chat_bots.get(bottype).sessions.clear_session(session_id)
@@ -379,9 +391,7 @@ class Godcmd(Plugin):
                             load_config()
                             ok, result = True, "配置已重载"
                         elif cmd == "resetall":
-                            if bottype in [const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.LINKAI,
-                                           const.BAIDU, const.QIANFAN, const.XUNFEI, const.QWEN, const.QWEN_DASHSCOPE, const.GEMINI, const.ZHIPU_AI, const.MOONSHOT,
-                                           const.MODELSCOPE]:
+                            if _has_sessions(bot):
                                 channel.cancel_all_session()
                                 bot.sessions.clear_all_session()
                                 ok, result = True, "重置所有会话成功"
