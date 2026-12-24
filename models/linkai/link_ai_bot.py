@@ -808,6 +808,7 @@ def _handle_linkai_sync_response(self, base_url, headers, body):
 
 def _handle_linkai_stream_response(self, base_url, headers, body):
     """Handle streaming LinkAI API response"""
+    res = None
     try:
         last_data_at = time.monotonic()
         res = requests.post(
@@ -893,6 +894,9 @@ def _handle_linkai_stream_response(self, base_url, headers, body):
             "message": str(e),
             "status_code": 500
         }
+    finally:
+        if res is not None:
+            res.close()
 
 def _linkai_convert_messages_to_openai_format(self, messages):
     """
