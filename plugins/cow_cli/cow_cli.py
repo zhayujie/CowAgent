@@ -936,6 +936,7 @@ class CowCliPlugin(Plugin):
             ("moonshot", const.MOONSHOT), ("kimi", const.MOONSHOT),
             ("doubao", const.DOUBAO), ("deepseek", const.DEEPSEEK),
             ("ernie", const.QIANFAN),
+            ("mimo-", const.MIMO),
         ]
         if not model_name:
             return const.OPENAI
