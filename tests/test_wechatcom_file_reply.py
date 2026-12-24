@@ -96,6 +96,18 @@ class WeComAppFileReplyTest(unittest.TestCase):
         self.assertEqual(["text", "upload", "file"], [c[0] for c in self.rec.calls])
         self.assertEqual("这是本周报告", self.rec.calls[0][1])
 
+    def test_a_long_note_arrives_whole_before_the_file(self):
+        """WeCom cuts a message at 2048 bytes without an error, so the rest was lost."""
+        reply = Reply(ReplyType.FILE, "file://" + self._local_file())
+        reply.text_content = "**本周报告**\n" + "".join(f"第{i}条，进展正常。" for i in range(200))
+        with patch("time.sleep"):
+            self.channel.send(reply, self.context)
+        texts = [c[1] for c in self.rec.calls if c[0] == "text"]
+        self.assertEqual(["text"] * len(texts) + ["upload", "file"], [c[0] for c in self.rec.calls])
+        self.assertLessEqual(max(len(t.encode("utf-8")) for t in texts), 2048)
+        self.assertTrue(texts[0].startswith("本周报告"))
+        self.assertTrue("".join(texts).endswith("第199条，进展正常。"))
+
     def test_a_remote_file_url_is_downloaded_before_uploading(self):
         with patch("common.media_download.requests.get") as get:
             get.return_value.headers = {}

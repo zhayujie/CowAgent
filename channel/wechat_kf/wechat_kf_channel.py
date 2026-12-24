@@ -307,7 +307,9 @@ class WechatKfChannel(ChatChannel):
             # text bubble so the user sees the description, not just a file.
             text_content = getattr(reply, "text_content", "") or ""
             if text_content:
-                self._send_text(external_userid, open_kfid, text_content)
+                # As a text reply, which splits one over the 2048-byte limit. Through
+                # _send, so a rejected text does not hold back the file.
+                self._send(Reply(ReplyType.TEXT, text_content), context)
                 # Clear after delivery so a retry of file upload does not duplicate the text.
                 reply.text_content = None
                 time.sleep(0.3)
