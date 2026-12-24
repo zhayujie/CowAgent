@@ -1121,7 +1121,43 @@ def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
         for operand in _operands(args):
             if "=" in operand:
                 return operand
+    if name == "ip":
+        return _ip_setting_form(args)
+    if name == "ifconfig":
+        # `ifconfig [-a] [IFACE]` prints; any word after the interface sets it
+        # (`ifconfig eth0 down`, `ifconfig eth0 10.0.0.2`).
+        operands = _operands(args)
+        return operands[1] if len(operands) > 1 else None
     return None
+
+
+# `ip [OPTIONS] OBJECT [COMMAND ...]`. A bare object lists it; other commands
+# change the network configuration, and `ip netns exec` / `ip vrf exec` run
+# another program. ip matches commands by prefix in an order that differs per
+# object (`ip link s` is `set`), so only these words, spelled out, read.
+_IP_READ_COMMANDS = frozenset({
+    "show", "list", "lst", "get", "help", "showdump", "identify", "pids",
+    "list-id", "xstats", "afstats",
+})
+_IP_VALUE_OPTIONS = frozenset({
+    "-f", "-family", "-n", "-netns", "-l", "-loops", "-rc", "-rcvbuf",
+})
+
+
+def _ip_setting_form(args: Sequence[str]) -> Optional[str]:
+    words = list(args)
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        opt = "-" + words[i].lstrip("-")
+        if len(opt) > 1 and "-batch".startswith(opt):
+            return words[i]  # runs the commands listed in a file
+        i += 2 if opt in _IP_VALUE_OPTIONS else 1
+    if i >= len(words) or words[i] == "monitor":
+        return None  # `ip monitor` only watches
+    command = words[i + 1] if i + 1 < len(words) else None
+    if command is None or command.startswith("-") or command in _IP_READ_COMMANDS:
+        return None
+    return f"{words[i]} {command}"
 
 
 def _unsafe_read_only_assignment(assignments: Sequence[str]) -> Optional[str]:
