@@ -380,8 +380,8 @@ class TestQianfanBot(unittest.TestCase):
                             "models.qianfan.qianfan_bot.requests.post",
                             return_value=fake_response,
                         ) as post, patch(
-                            "models.qianfan.qianfan_bot.time.sleep"
-                        ) as sleep, patch.object(
+                            "models.qianfan.qianfan_bot.time"
+                        ) as mock_time, patch.object(
                             bot, "reply_text", wraps=bot.reply_text
                         ) as reply_text:
                             result = bot.call_vision(
@@ -391,7 +391,7 @@ class TestQianfanBot(unittest.TestCase):
 
                 self.assertEqual(result, {"error": True, "message": expected_message})
                 post.assert_called_once()
-                sleep.assert_not_called()
+                mock_time.sleep.assert_not_called()
                 reply_text.assert_not_called()
 
 
