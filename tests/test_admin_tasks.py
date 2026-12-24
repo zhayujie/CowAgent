@@ -11,6 +11,7 @@ from agent.task.origin import origin_from_scheduled_action
 def test_the_owners_channels_and_im_admins_are_the_owner():
     assert is_admin_turn({"channel_type": "web"})
     assert is_admin_turn({"channel_type": "terminal"})
+    assert is_admin_turn({"channel_type": "openai_api"})
     assert is_admin_turn({"channel_type": "feishu", "access": Access(role=ADMIN, is_group=True)})
     assert not is_admin_turn({"channel_type": "feishu", "access": Access(role=MEMBER)})
     assert not is_admin_turn({"channel_type": "feishu"})

@@ -70,11 +70,11 @@ CREATE = {"action": "create", "title": "Report", "prompt": "Write the report"}
 GET = {"action": "get", "task_id": 1}
 
 
-@pytest.mark.parametrize("channel_type, by_admin", [("openai_api", False), ("web", True)])
-def test_task_belongs_to_the_conversation_that_started_it(chat, channel_type, by_admin):
+@pytest.mark.parametrize("channel_type", ["openai_api", "web"])
+def test_task_belongs_to_the_conversation_that_started_it(chat, channel_type):
     chat.turn("mine", CREATE, channel_type=channel_type)
     origin = chat.store.get_task(1)["origin"]
-    assert (origin["channel_type"], origin["session_id"], origin["by_admin"]) == (channel_type, "mine", by_admin)
+    assert (origin["channel_type"], origin["session_id"], origin["by_admin"]) == (channel_type, "mine", True)
 
     assert chat.turn("mine", GET)[0].status == "success"
     assert chat.turn("other", GET)[0].status == "error"

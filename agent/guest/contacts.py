@@ -53,7 +53,7 @@ CLAIM_ATTEMPTS = 5
 _CLAIM_RE = re.compile(r"^/claim\s+(\d{6})$", re.IGNORECASE)
 
 # Channels that are the owner's own front ends, not people reaching the bot.
-_OWNER_CHANNELS = frozenset({"web", "terminal"})
+_OWNER_CHANNELS = frozenset({"web", "terminal", "openai_api"})
 # Bots on a personal account that only the account's owner can message. Their
 # senders are recorded (scheduled tasks reach them there) and are always admins.
 PERSONAL_CHANNELS = frozenset({"weixin"})
@@ -249,8 +249,8 @@ MESSAGE_DB_WAIT = 1.0
 
 
 def is_admin_turn(context) -> bool:
-    """Whether a turn comes from the owner: the console or terminal, a personal channel, an admin
-    of an IM channel, or a task one of them set up."""
+    """Whether a turn comes from the owner: the console, terminal or chat API, a personal channel,
+    an admin of an IM channel, or a task one of them set up."""
     if context is None:
         return False
     if context.get("is_task") or context.get("is_scheduled_task"):
