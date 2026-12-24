@@ -26,7 +26,7 @@ available_setting = {
     "cow_lang": "auto",
     # Optional IANA timezone name (e.g. "Asia/Shanghai", "America/Los_Angeles")
     # used as the default zone for daily memory dates, temporal decay, nightly
-    # flush, prompt dates, the time tool, and scheduled tasks. Empty string
+    # flush, prompt dates, the time tool, chat hours, and scheduled tasks. Empty string
     # falls back to the host/server local timezone (Docker users can also set TZ).
     "timezone": "",
     # openai api config

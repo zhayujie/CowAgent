@@ -1,7 +1,7 @@
 import re
-import time
 import config
 from common.log import logger
+from common.timezone import now_in_timezone
 
 
 def time_checker(f):
@@ -26,7 +26,8 @@ def time_checker(f):
                 hours, minutes = (int(part) for part in value.split(":"))
                 return hours * 60 + minutes
 
-            now_time = _to_minutes(time.strftime("%H:%M"))
+            now = now_in_timezone()
+            now_time = now.hour * 60 + now.minute
             chat_start_time = _to_minutes(chat_start_time)
             chat_stop_time = (
                 24 * 60 if chat_stop_time == "24:00" else _to_minutes(chat_stop_time)
