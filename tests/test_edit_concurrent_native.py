@@ -11,7 +11,7 @@ def test_native_concurrent_edits_preserve_both_replacements(tmp_path, monkeypatc
     release = threading.Event()
     second_done = threading.Event()
     module = importlib.import_module("agent.tools.edit.edit")
-    original_write = module.write_text_atomic
+    original_write = module.write_bytes_atomic
 
     def controlled_write(path, content, **kwargs):
         if threading.current_thread().name == "first":
@@ -19,7 +19,7 @@ def test_native_concurrent_edits_preserve_both_replacements(tmp_path, monkeypatc
             assert release.wait(3)
         return original_write(path, content, **kwargs)
 
-    monkeypatch.setattr(module, "write_text_atomic", controlled_write)
+    monkeypatch.setattr(module, "write_bytes_atomic", controlled_write)
     outcomes = []
 
     def edit(old, new, completed=None):
