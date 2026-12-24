@@ -332,7 +332,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                     })
 
             res_content = res_content.strip().replace("<|endoftext|>", "")
-            usage = claude_response.get("usage", {})
+            usage = claude_response.get("usage", {}) or {}
             total_tokens = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
             completion_tokens = usage.get("output_tokens", 0)
 
@@ -514,7 +514,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
             body = resp.json()
             text_parts = [b.get("text", "") for b in body.get("content", [])
                           if b.get("type") == "text"]
-            usage = body.get("usage", {})
+            usage = body.get("usage", {}) or {}
             return {
                 "model": actual_model,
                 "content": "".join(text_parts),
@@ -852,7 +852,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
             message["tool_calls"] = tool_calls
 
         # Format response to match OpenAI structure
-        usage = claude_response.get("usage", {})
+        usage = claude_response.get("usage", {}) or {}
         formatted_response = {
             "id": claude_response.get("id", ""),
             "object": "chat.completion",
