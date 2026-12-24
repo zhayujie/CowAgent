@@ -1006,6 +1006,7 @@ class AgentBridge:
     def _speak_on_peer(
         self, query: str, session_id: str, host_agent_id: str, peer,
         channel_type: str = "", show_output_limit_notice: bool = False, on_event=None,
+        request_id: str = None,
     ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
@@ -1031,6 +1032,13 @@ class AgentBridge:
             if profile is not None:
                 peers.append(profile)
 
+        # Same token as a local run, so Stop and /cancel reach it.
+        cancels = get_cancel_registry()
+        default_id = self.agent_registry.default_agent_id
+        scoped_key = self._cancel_key(owner.id, session_id, default_id) if session_id else None
+        cancel_key = self._cancel_key(owner.id, request_id, default_id) if request_id else scoped_key
+        cancel_event = cancels.register(cancel_key, session_id=scoped_key) if cancel_key else None
+
         request = InvokeRequest(
             request_id=uuid.uuid4().hex,
             target_id=peer.id,
@@ -1046,6 +1054,7 @@ class AgentBridge:
             mode=MODE_SPEAK,
             history=tuple(self._shared_history(session_id, owner.id)),
             permission_mode=permission_mode,
+            cancel=cancel_event,
         )
         logger.info(
             f"[AgentBridge] Turn addressed to peer {peer.id}; "
@@ -1058,8 +1067,16 @@ class AgentBridge:
             if relayed is not None:
                 on_event(relayed)
 
-        result = get_transport().invoke(request, on_event=forward if on_event else None)
+        try:
+            result = get_transport().invoke(request, on_event=forward if on_event else None)
+        finally:
+            cancels.unregister(cancel_key)
         if not result.ok:
+            if cancel_event is not None and cancel_event.is_set():
+                logger.info(f"[AgentBridge] Turn on {peer.id} cancelled, session={session_id}")
+                reply = Reply(ReplyType.TEXT, "_(Cancelled)_")
+                reply.cancelled = True
+                return reply
             return Reply(ReplyType.ERROR, f"{peer.name} could not answer: {result.error}")
 
         content = result.content or ""
@@ -1819,6 +1836,7 @@ class AgentBridge:
                     query, session_id, resolved_agent_id, remote_speaker,
                     channel_type=channel_type, show_output_limit_notice=show_output_limit_notice,
                     on_event=context.get("on_event") if context else None,
+                    request_id=request_id,
                 )
                 if channel_type == "web":
                     context["output_truncated"] = getattr(reply, "output_truncated", False)
@@ -1835,6 +1853,7 @@ class AgentBridge:
                         query, session_id, resolved_agent_id, owner_engine,
                         channel_type=(context.get("channel_type") or "") if context else "",
                         on_event=context.get("on_event") if context else None,
+                        request_id=request_id,
                     )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
