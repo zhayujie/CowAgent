@@ -231,7 +231,7 @@ _READ_ONLY_WRITE_LONG = {
     "rg": ("pre", "hostname-bin"),
     "ag": ("pager",),
     "ack": ("pager",),
-    "bat": ("pager",),
+    "bat": ("pager", "generate-config-file"),
     "less": ("log-file", "LOG-FILE"),
     "file": ("compile",),
 }
@@ -1075,6 +1075,14 @@ def _read_only_write_form(
     if name == "uniq":
         operands = _operands(args, _UNIQ_VALUE_FLAGS)
         return operands[1] if len(operands) > 1 else None
+    if name == "bat" and args and args[0] == "cache":
+        # `bat cache --build` writes the syntax/theme cache (or --target DIR)
+        # and `--clear` deletes it. bat only takes `cache` as the first word.
+        for arg in args[1:]:
+            if _abbreviates(arg, ("build", "clear")) or (
+                _is_short_cluster(arg) and any(c in "bc" for c in arg[1:])
+            ):
+                return f"cache {arg}"
     return None
 
 
