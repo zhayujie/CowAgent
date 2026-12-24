@@ -207,6 +207,25 @@ def test_short_text_is_one_request(tts, tmp_path):
     assert os.path.isfile(reply.content)
 
 
+def test_provider_with_segment_limit_below_single_request_weight_splits(tts, tmp_path, monkeypatch):
+    monkeypatch.setattr(Bridge(), "get_bot_type", lambda kind: "tencent")
+    # 201 Chinese chars = weight 402: above Tencent's 280 limit, below _SINGLE_REQUEST_WEIGHT (600).
+    medium = "开头。" + SENTENCE * 18
+    reply = long_tts.speak(medium, str(tmp_path / "out"))
+    assert reply.type == ReplyType.VOICE
+    _finish(reply.content)
+    assert len(tts.calls) > 1
+    assert all(long_tts._weight(call) <= 280 for call in tts.calls)
+    assert "".join(tts.calls) == medium
+    assert _frames(reply.content) == len(medium)
+
+    tts.calls.clear()
+    short = "开头。" + SENTENCE * 5  # weight 116 <= 280
+    short_reply = long_tts.speak(short, str(tmp_path / "short"))
+    assert short_reply.type == ReplyType.VOICE
+    assert tts.calls == [short]
+
+
 def test_long_text_is_spoken_in_full(tts, tmp_path):
     reply = long_tts.speak(LONG_TEXT, str(tmp_path / "out"))
     _finish(reply.content)
