@@ -653,6 +653,13 @@ class ModelScopeBot(Bot):
                     if not choice:
                         continue
                     
+                    # Read finish_reason before any branch below skips the
+                    # chunk: providers often send it on an empty delta or on
+                    # the last tool-call delta, and the final chunk must carry
+                    # it so the agent can tell a cut-off reply from a full one.
+                    if choice.get("finish_reason"):
+                        finish_reason = choice["finish_reason"]
+                    
                     delta = choice.get("delta")
                     if not delta:
                         continue
@@ -731,7 +738,6 @@ class ModelScopeBot(Bot):
                     }
                     
                     if choice.get("finish_reason"):
-                        finish_reason = choice["finish_reason"]
                         yield_chunk["choices"][0]["finish_reason"] = finish_reason
                     
                     yield yield_chunk
