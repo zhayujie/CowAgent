@@ -376,6 +376,7 @@ def responses_stream_to_chat_chunks(
     """
     # output_index -> tool_calls stream index
     tool_index_map: Dict[int, int] = {}
+    argument_parts: Dict[int, List[str]] = {}
     next_tool_index = 0
     saw_tool_call = False
     finished = False
@@ -427,6 +428,7 @@ def responses_stream_to_chat_chunks(
                 saw_tool_call = True
             delta = event.get("delta")
             if delta:
+                argument_parts.setdefault(out_idx, []).append(str(delta))
                 yield _text_chunk(model, {"tool_calls": [{
                     "index": tool_index_map[out_idx],
                     "function": {"arguments": str(delta)},
@@ -464,7 +466,12 @@ def responses_stream_to_chat_chunks(
             }
             return
 
-    # Some proxies omit an explicit completed event; make sure the agent sees a
-    # terminal finish_reason so it doesn't treat the turn as truncated.
+    # Some proxies omit response.completed. Only synthesize a finish reason
+    # when the arguments parse, so _parse_tool_args won't repair a cut-off call.
     if not finished:
+        for parts in argument_parts.values():
+            try:
+                json.loads("".join(parts))
+            except json.JSONDecodeError:
+                return
         yield _text_chunk(model, {}, "tool_calls" if saw_tool_call else "stop")
