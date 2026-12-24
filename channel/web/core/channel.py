@@ -737,6 +737,19 @@ class WebChannel(ChatChannel):
                 return False
             if not self._tts_provider_ready():
                 return False
+            if context.get("tts_stream"):
+                # The client plays the speech as it is made and fetches the
+                # stream itself; it needs the text and the message it belongs to.
+                seqs = self._fetch_latest_pair_seqs(session_id, context.get("agent_id"))
+                self._publish_sse_event(request_id, {
+                    "type": "voice_stream",
+                    "content": text,
+                    "request_id": request_id,
+                    "user_seq": seqs.get("user_seq"),
+                    "bot_seq": seqs.get("bot_seq"),
+                    "timestamp": time.time(),
+                })
+                return False
             threading.Thread(
                 target=self._synthesize_tts_async,
                 args=(request_id, session_id, text, context.get("agent_id")),
@@ -1195,6 +1208,10 @@ class WebChannel(ChatChannel):
                 # _maybe_dispatch_auto_tts; don't set desire_rtype here or
                 # chat_channel would synthesize a duplicate VOICE reply.
                 context["is_voice_input"] = True
+            # A client that plays PCM as it arrives fetches the speech itself
+            # (`voice_stream` event) instead of waiting for a whole clip.
+            if json_data.get("tts_stream") is True:
+                context["tts_stream"] = True
             # What the client shows for this turn in place of the message, which
             # the agent still receives in full (e.g. a prompt filled in from a form).
             display = json_data.get("display")

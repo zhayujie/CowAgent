@@ -239,6 +239,10 @@ class Bridge(object):
     def fetch_text_to_voice(self, text) -> Reply:
         return self.get_bot("text_to_voice").textToVoice(text)
 
+    def fetch_text_to_voice_stream(self, text):
+        """A chunk iterator of raw PCM, or None when the vendor cannot stream."""
+        return self.get_bot("text_to_voice").textToVoiceStream(text)
+
     def fetch_translate(self, text, from_lang="", to_lang="en") -> Reply:
         return self.get_bot("translate").translate(text, from_lang, to_lang)
 

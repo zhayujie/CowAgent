@@ -10,6 +10,7 @@ import base64
 import datetime
 import hashlib
 import hmac
+import itertools
 import json
 import mimetypes
 import os
@@ -17,6 +18,7 @@ import random
 import re
 import subprocess
 import sys
+import wave
 from email.utils import formatdate, parsedate_to_datetime
 
 import web
@@ -250,64 +252,152 @@ class VoiceAsrHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+def _assistant_snapshot(session_id, message_seq, agent_id):
+    """The conversation store and assistant message a clip belongs to, or (None, None).
+
+    Captured before synthesis: seq can be reused after a deletion, and a
+    message can change while its audio is made.
+    """
+    if not (session_id and isinstance(message_seq, int)
+            and not isinstance(message_seq, bool) and message_seq >= 0):
+        return None, None
+    try:
+        from agent.memory import get_conversation_store
+        from agent.registry import get_agent_registry
+        profile = get_agent_registry().get(agent_id)
+        store = get_conversation_store(profile.workspace)
+        return store, store.get_assistant_message_snapshot(session_id, message_seq)
+    except Exception as e:
+        logger.debug(f"[VoiceTtsHandler] snapshot skipped: {e}")
+        return None, None
+
+
+def _attach_audio(store, snapshot, session_id, message_seq, url):
+    """Keep the clip on its message, unless that message is gone or changed."""
+    if store is None or snapshot is None:
+        return
+    try:
+        store.attach_extras_to_assistant(
+            session_id, message_seq, {"audio": {"url": url, "kind": "tts"}}, snapshot,
+        )
+    except Exception as e:
+        logger.debug(f"[VoiceTtsHandler] persist skipped: {e}")
+
+
 class VoiceTtsHandler:
     """On-demand TTS for the in-chat "read aloud" button. Returns the
     audio URL and (when session_id is given) persists it onto the message."""
+
     def POST(self):
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             data = json.loads(web.data() or b"{}")
-            text = (data.get("text") or "").strip()
-            session_id = (data.get("session_id") or "").strip()
-            message_seq = data.get("message_seq")
-            agent_id = data.get("agent_id")
-            if not text:
-                return json.dumps({"status": "error", "message": "empty text"})
-            # `@singleton` makes WebChannel a factory function — go via instance.
-            channel = WebChannel()
-            if not channel._tts_provider_ready():
-                return json.dumps({"status": "error", "message": "tts not configured"})
-
-            target_store = None
-            target_snapshot = None
-            # Capture identity before synthesis: seq can be reused after a
-            # deletion, and a message can change while audio is generated.
-            if (session_id and isinstance(message_seq, int)
-                    and not isinstance(message_seq, bool) and message_seq >= 0):
-                try:
-                    from agent.memory import get_conversation_store
-                    from agent.registry import get_agent_registry
-                    profile = get_agent_registry().get(agent_id)
-                    target_store = get_conversation_store(profile.workspace)
-                    target_snapshot = target_store.get_assistant_message_snapshot(session_id, message_seq)
-                except Exception as e:
-                    logger.debug(f"[VoiceTtsHandler] snapshot skipped: {e}")
-
-            from bridge.bridge import Bridge
-            reply = Bridge().fetch_text_to_voice(text)
-            if reply is None or reply.type != ReplyType.VOICE or not reply.content:
-                msg = getattr(reply, "content", "") or "tts failed"
-                return json.dumps({"status": "error", "message": str(msg)})
-
-            url = channel._publish_tts_audio(reply.content, agent_id)
-            if not url:
-                return json.dumps({"status": "error", "message": "publish failed"})
-
-            # Ambiguous old clients and changed/deleted targets still receive
-            # playback, without putting old audio onto another message.
-            if target_store is not None and target_snapshot is not None:
-                try:
-                    target_store.attach_extras_to_assistant(
-                        session_id, message_seq, {"audio": {"url": url, "kind": "tts"}}, target_snapshot,
-                    )
-                except Exception as e:
-                    logger.debug(f"[VoiceTtsHandler] persist skipped: {e}")
-
-            return json.dumps({"status": "success", "audio_url": url})
+            return self.speak(
+                (data.get("text") or "").strip(),
+                (data.get("session_id") or "").strip(),
+                data.get("message_seq"),
+                data.get("agent_id"),
+            )
         except Exception as e:
             logger.exception(f"[VoiceTtsHandler] failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})
+
+    def speak(self, text, session_id, message_seq, agent_id) -> str:
+        """Synthesise the whole clip; the JSON answer names where it was published."""
+        if not text:
+            return json.dumps({"status": "error", "message": "empty text"})
+        channel = WebChannel()
+        if not channel._tts_provider_ready():
+            return json.dumps({"status": "error", "message": "tts not configured"})
+        store, snapshot = _assistant_snapshot(session_id, message_seq, agent_id)
+
+        from bridge.bridge import Bridge
+        reply = Bridge().fetch_text_to_voice(text)
+        if reply is None or reply.type != ReplyType.VOICE or not reply.content:
+            msg = getattr(reply, "content", "") or "tts failed"
+            return json.dumps({"status": "error", "message": str(msg)})
+
+        url = channel._publish_tts_audio(reply.content, agent_id)
+        if not url:
+            return json.dumps({"status": "error", "message": "publish failed"})
+        _attach_audio(store, snapshot, session_id, message_seq, url)
+        return json.dumps({"status": "success", "audio_url": url})
+
+
+class VoiceTtsStreamHandler:
+    """Speak `text` as it is synthesised: raw PCM under chunked transfer encoding.
+
+    A client that plays PCM itself starts on the first chunk instead of
+    waiting for the whole clip. The same audio is written to uploads/ as a
+    WAV whose URL is in `X-Audio-Url`, so history replays it without asking
+    again. A vendor that cannot stream gets the buffered answer instead.
+    """
+
+    def POST(self):
+        _require_auth()
+        try:
+            data = json.loads(web.data() or b"{}")
+            text = (data.get("text") or "").strip()
+            session_id = (data.get("session_id") or "").strip()
+            message_seq, agent_id = data.get("message_seq"), data.get("agent_id")
+            first, chunks, fmt = b"", None, None
+            if text:
+                from bridge.bridge import Bridge
+                try:
+                    bot = Bridge().get_bot("text_to_voice")
+                    chunks, fmt = bot.textToVoiceStream(text), bot.STREAM_PCM_FORMAT
+                    # Committed only once audio is in hand, so a vendor that
+                    # refuses to stream still gets the JSON answer below.
+                    first = next(chunks, b"") if chunks else b""
+                except Exception as e:
+                    logger.warning(f"[VoiceTtsStreamHandler] not streamed: {e}")
+            if not first:
+                if chunks is not None:
+                    chunks.close()
+                web.header('Content-Type', 'application/json; charset=utf-8')
+                return VoiceTtsHandler().speak(text, session_id, message_seq, agent_id)
+
+            upload_dir = _get_upload_dir(agent_id)
+            os.makedirs(upload_dir, exist_ok=True)
+            name = f"voice_reply_{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}_{random.randint(0, 9999)}.wav"
+            url = f"/uploads/{name}" + (f"?agent_id={agent_id}" if agent_id else "")
+            web.header('Content-Type', 'audio/pcm')
+            web.header('X-Audio-Format', f"pcm;rate={fmt[0]};channels={fmt[1]};bits={fmt[2] * 8}")
+            web.header('X-Audio-Url', url)
+            web.header('Cache-Control', 'no-store')
+            web.header('X-Accel-Buffering', 'no')
+            store, snapshot = _assistant_snapshot(session_id, message_seq, agent_id)
+            return self._relay(first, chunks, fmt, os.path.join(upload_dir, name), url,
+                               store, snapshot, session_id, message_seq)
+        except Exception as e:
+            logger.exception(f"[VoiceTtsStreamHandler] failed: {e}")
+            web.header('Content-Type', 'application/json; charset=utf-8')
+            return json.dumps({"status": "error", "message": str(e)})
+
+    @staticmethod
+    def _relay(first, chunks, fmt, wav_path, url, store, snapshot, session_id, message_seq):
+        """Forward every chunk to the client and into the WAV kept for replay."""
+        rate, channels, width = fmt
+        complete = False
+        try:
+            with wave.open(wav_path, "wb") as wav:
+                wav.setparams((channels, width, rate, 0, "NONE", "not compressed"))
+                for chunk in itertools.chain([first], chunks):
+                    wav.writeframes(chunk)
+                    yield chunk
+            complete = True
+            _attach_audio(store, snapshot, session_id, message_seq, url)
+        except Exception as e:
+            # A stream that died half way is no clip to keep.
+            logger.warning(f"[VoiceTtsStreamHandler] stream ended early: {e}")
+        finally:
+            chunks.close()
+            if not complete:
+                try:
+                    os.remove(wav_path)
+                except OSError:
+                    pass
 
 
 class UploadsHandler:
