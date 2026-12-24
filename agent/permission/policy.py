@@ -1077,6 +1077,52 @@ def _read_only_write_form(
     return None
 
 
+# `date`, `hostname` and `sysctl` print system state, and change it when given
+# a value: the clock, the host name, a kernel parameter. POSIX spellings only:
+# cmd's `date /t` and PowerShell's `date -Format` read the same words differently.
+_DATE_VALUE_FLAGS = frozenset({"-d", "--date", "-f", "--file", "-r", "--reference"})
+
+
+def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
+    """The option or operand through which *name* changes a system setting, or None."""
+    if name == "date":
+        for arg in args:
+            if _abbreviates(arg, ("set",)):
+                return arg
+            if _is_short_cluster(arg):
+                for letter in arg[1:]:
+                    if letter == "s":
+                        return arg
+                    if letter in "dfrI":
+                        break  # the rest of the word is this option's value
+        # `date MMDDhhmm[[CC]YY]` sets the clock; only a `+FORMAT` operand prints.
+        # BSD `date -j` parses the operand without setting anything.
+        if any(_is_short_cluster(a) and "j" in a[1:] for a in args):
+            return None
+        for operand in _operands(args, _DATE_VALUE_FLAGS):
+            if not operand.startswith("+"):
+                return operand
+        return None
+    if name == "hostname":
+        for arg in args:
+            if _abbreviates(arg, ("file", "boot")):
+                return arg
+            if _is_short_cluster(arg) and any(c in "Fb" for c in arg[1:]):
+                return arg
+        operands = _operands(args)
+        return operands[0] if operands else None
+    if name == "sysctl":
+        for arg in args:
+            if _abbreviates(arg, ("write", "load", "system")):
+                return arg
+            if _is_short_cluster(arg) and any(c in "wpf" for c in arg[1:]):
+                return arg
+        for operand in _operands(args):
+            if "=" in operand:
+                return operand
+    return None
+
+
 def _unsafe_read_only_assignment(assignments: Sequence[str]) -> Optional[str]:
     """The first inline ``VAR=value`` that could make a read-only command run code."""
     for assignment in assignments:
@@ -1144,6 +1190,12 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
             return _deny(
                 f"'{name} {write_form}' writes a file or runs another program without "
                 f"a redirect, so this session cannot run it.",
+                READ_ONLY,
+            )
+        setting = _system_setting_form(name, rest) if shell is None else None
+        if setting is not None:
+            return _deny(
+                f"'{name} {setting}' changes a system setting, so this session cannot run it.",
                 READ_ONLY,
             )
         if shell == "pwsh" and tokens[0].lower() in _PWSH_READ_ONLY_COMMANDS:
