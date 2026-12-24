@@ -132,6 +132,8 @@ def test_edit_keeps_the_bytes_of_unchanged_lines(tmp_path, monkeypatch):
     monkeypatch.setattr(text_encoding, "system_code_page", lambda: "cp932")
     text = "氏名,部署,金額\n髙橋一郎,営業部,12000\n佐藤花子,開発部,9800\n"
     data = text.encode("cp932").replace(b"\xee\xe0", b"\xfb\xfc")
+    # A second copy of the same row uses the other byte sequence.
+    data += text.splitlines(keepends=True)[1].encode("cp932")
     (tmp_path / "file.csv").write_bytes(data)
 
     result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "9800", "newText": "9900"})
