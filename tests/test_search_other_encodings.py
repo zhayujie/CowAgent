@@ -79,6 +79,22 @@ def test_a_file_that_grep_cannot_show_does_not_spoil_the_next_path(tool, tmp_pat
 
 
 @pytest.mark.skipif(shutil.which("rg") is None, reason="requires the real ripgrep executable")
+def test_ripgrep_finds_a_regex_that_runs_over_chinese_text(tmp_path, monkeypatch):
+    # A dot matches no byte of a GBK character, so ripgrep itself has no match.
+    source = '// 读取部门工资表\nload("bill.csv");\nlog("ok"); // 完成 TODO\n'
+    (tmp_path / "main.cpp").write_bytes(source.encode("gbk"))
+    (tmp_path / "ripgreprc").write_text("--color=always\n", encoding="utf-8")
+    monkeypatch.setenv("RIPGREP_CONFIG_PATH", str(tmp_path / "ripgreprc"))
+    tool = SearchFiles({"cwd": str(tmp_path)})
+    tool._pick_backend = lambda: tool._backend_rg
+
+    for pattern in (r"//.*TODO", r"// \S+ TODO", r"[^\x00-\x7F]+ TODO"):
+        assert search(tool, pattern)["matches"] == [
+            {"file": "main.cpp", "line": 3, "match": 'log("ok"); // 完成 TODO'},
+        ]
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="requires the real ripgrep executable")
 def test_ripgrep_still_leaves_out_what_gitignore_names(tmp_path):
     (tmp_path / ".git").mkdir()
     (tmp_path / ".gitignore").write_text("export/\n", encoding="utf-8")

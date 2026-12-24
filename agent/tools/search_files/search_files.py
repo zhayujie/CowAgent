@@ -80,6 +80,9 @@ _SKIP_DIR_NAMES = {
     "target", "vendor", ".tox", "coverage", ".idea",
 }
 
+# With one of these, an ASCII pattern can match other characters, too: //.*TODO
+_ANY_CHARACTER = re.compile(r"\.|\[\^|\\[DSWwpPuUxX]")
+
 # What grep says instead of showing lines that it can't decode: BSD grep and GNU
 # grep before 3.5 among the results, newer GNU grep on stderr.
 _GREP_BINARY_STDOUT = re.compile(r"^Binary file (.+) matches\n", re.MULTILINE)
@@ -537,7 +540,7 @@ class SearchFiles(BaseTool):
 
     # ------------------------------------------------------------- rg backend
     def _backend_rg(self, opts: "_SearchOptions") -> "_BackendResult":
-        cmd = ["rg", "--null"]
+        cmd = ["rg", "--null", "--color", "never"]
         # The other backends search hidden files and dirs (e.g. .github/), and
         # rg skips them by default, so opt in here. The globs below still keep
         # .git, .venv and the other skipped dirs out unless no_ignore is set.
@@ -554,8 +557,9 @@ class SearchFiles(BaseTool):
             cmd += ["--glob", opts.file_glob]
         # A dot matches any character, but no byte that isn't part of one, so
         # this lists the text files with a line that isn't UTF-8.
-        not_utf8 = cmd + ["-l", "--invert-match", "-e", "^.*$", "--", opts.root]
-        cmd += ["--line-number", "--no-heading", "--with-filename", "--color", "never"]
+        not_utf8 = cmd + ["--max-filesize", str(MAX_FILE_BYTES), "-l", "--invert-match",
+                          "-e", "^.*$", "--", opts.root]
+        cmd += ["--line-number", "--no-heading", "--with-filename"]
         # Keep a bounded source preview instead of rg's omission placeholder;
         # truncate_line applies the same display limit as the other backends.
         cmd += ["--max-columns", "1000", "--max-columns-preview"]
@@ -573,7 +577,8 @@ class SearchFiles(BaseTool):
             proc = self._run(not_utf8, opts)
             return proc.stdout.decode("utf-8", errors="replace").split("\0")[:-1] if proc else []
 
-        return self._with_other_encodings(outcome, opts, files)
+        wide = _ANY_CHARACTER.search(opts.pattern) is not None
+        return self._with_other_encodings(outcome, opts, files, wide)
 
     # ------------------------------------------------------------ grep backend
     def _backend_grep(self, opts: "_SearchOptions") -> "_BackendResult":
@@ -736,24 +741,24 @@ class SearchFiles(BaseTool):
 
     def _with_other_encodings(
         self, outcome: "_BackendResult", opts: "_SearchOptions", files: Callable[[], Iterable[str]],
+        wide: bool = False,
     ) -> "_BackendResult":
         """Search the files again that the backend took for UTF-8, but aren't.
 
         In a GBK file, for example, it finds no Chinese word. What an ASCII pattern
         finds there comes back as garbage, and grep only says that the file matches.
         ``files`` lists the files of the search, at least those that aren't UTF-8.
+        ``wide`` asks for all of them with an ASCII pattern, too.
         """
         if outcome.timed_out:
             return outcome
-        if opts.pattern.isascii():
+        if (wide or not opts.pattern.isascii()) and len(outcome.rows) < opts.max_results:
+            candidates = files()
+        else:
             base = opts.root if os.path.isdir(opts.root) else os.path.dirname(opts.root)
             garbled = [os.path.join(base, row["file"])
                        for row in outcome.rows if "\ufffd" in row.get("match", "")]
             candidates = dict.fromkeys(outcome.undecoded + garbled)
-        elif len(outcome.rows) < opts.max_results:
-            candidates = files()
-        else:
-            return outcome
         extra = self._python_scan(candidates, opts, skip_utf8=True)
         found = {row["file"] for row in extra.rows}
         extra.rows += [row for row in outcome.rows if row["file"] not in found]
