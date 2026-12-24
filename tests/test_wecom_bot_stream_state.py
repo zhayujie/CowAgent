@@ -1,5 +1,7 @@
 """A finished WeCom turn must free its stream state and close the stream,
 whatever the reply type, including when the media send raises."""
+import threading
+
 import pytest
 
 from bridge.context import Context, ContextType
@@ -187,3 +189,37 @@ def test_a_media_reply_with_nothing_streamed_sends_no_empty_bubble():
 
     assert REQ_ID not in channel._stream_states
     assert _finishes(sent) == []
+
+
+def _final_text(mode, reply, committed="", current=""):
+    """What the user is left with once ``reply`` ends a turn that streamed this."""
+    channel = _channel()
+    channel.mode = mode
+    context = _context()
+    if mode == "webhook":
+        channel._callback_streams = {}
+        channel._callback_lock = threading.RLock()
+        channel._schedule_text_finish = lambda stream_id: None
+        context["msg"].stream_id = STREAM_ID
+        state = channel._callback_get_or_create_state(STREAM_ID)
+        state.update(committed=committed, current=current)
+        channel.send(reply, context)
+        return state["committed"]
+    _streamed(channel, content=committed)
+    channel._stream_states[REQ_ID]["current"] = current
+    sent = _collect(channel)
+    channel.send(reply, context)
+    finishes = _finishes(sent)
+    assert len(finishes) == 1, f"the stream must be closed exactly once, got {sent}"
+    return finishes[0]["body"]["stream"]["content"]
+
+
+@pytest.mark.parametrize("mode", ["websocket", "webhook"])
+@pytest.mark.parametrize("rtype", [ReplyType.ERROR, ReplyType.INFO])
+@pytest.mark.parametrize("committed, current, expected", [
+    ("Let me check.\n\n---\n\n", "", "Let me check.\n\n---\n\nno balance"),
+    ("", "The answer is", "The answer is\n\nno balance"),
+    ("", "", "no balance"),
+], ids=["after a tool step", "in the middle of the answer", "before any text"])
+def test_an_error_is_shown_after_the_streamed_text(mode, rtype, committed, current, expected):
+    assert _final_text(mode, Reply(rtype, "no balance"), committed, current) == expected
