@@ -14,7 +14,7 @@ from typing import List, Optional
 from common.log import logger
 
 # What may follow a leading "@name". Mirrored in channel/web/static/js/views/agents.js
-# and desktop/src/renderer/src/store/chatStore.ts.
+# and desktop/src/renderer/src/lib/mentions.ts.
 _SEPARATORS = r"\s,，:：、。！？；!?;"
 
 

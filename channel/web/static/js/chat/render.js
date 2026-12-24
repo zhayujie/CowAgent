@@ -75,7 +75,7 @@ function createUserMessageEl(content, timestamp, attachments) {
     `;
     // Store raw content for editing
     el.dataset.rawContent = content || '';
-    highlightMentions(el.querySelector('.msg-content'));
+    highlightMentions(el.querySelector('.msg-content'), content);
     return el;
 }
 

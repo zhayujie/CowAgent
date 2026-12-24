@@ -10,6 +10,7 @@ import { isVoiceReplyOn, playSpeech } from '../lib/speech'
 import { useUnreadStore } from './unreadStore'
 import { parseAttachmentMarkers } from '../lib/fileKind'
 import { handoffPayload } from '../lib/handoff'
+import { leadingMention } from '../lib/mentions'
 import { t } from '../i18n'
 import type { Artifact, ChatMessage, MessageStep, Attachment, StreamEvent, HistoryMessage, HistoryPage, AgentBadge, ContextUsage } from '../types'
 
@@ -150,29 +151,6 @@ function sessionRoster(sid: string): AgentBadge[] {
     if (!roster.some((a) => a.id === m.id)) roster.push(m)
   }
   return roster
-}
-
-/**
- * The teammate a message hands the turn to, or '' for nobody. Mirrors the
- * server's rule: only a leading mention counts (naming someone mid-sentence is
- * talking *about* them), matched by display name or id, longest label first so
- * a name containing another name still resolves to the one written.
- */
-function addressedAgentId(text: string, roster: AgentBadge[]): string {
-  const stripped = (text || '').replace(/^\s+/, '')
-  if (!stripped.startsWith('@') || roster.length < 2) return ''
-  const labels: Array<[string, string]> = []
-  for (const a of roster) {
-    for (const label of [a.name, a.id]) {
-      if (label) labels.push([String(label), a.id])
-    }
-  }
-  labels.sort((x, y) => y[0].length - x[0].length)
-  for (const [label, id] of labels) {
-    const re = new RegExp(`^@${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s,，:：、。！？；!?;]|$)`, 'i')
-    if (re.test(stripped)) return id
-  }
-  return ''
 }
 
 const SUBSTEP_ARGS_CHARS = 90
@@ -986,7 +964,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // Empty in single-Agent mode, so those replies keep the product logo
       // exactly as before.
       const owner = sessionOwner(sid)
-      const addressed = owner ? addressedAgentId(text, sessionRoster(sid)) : ''
+      const addressed = (owner && leadingMention(text, sessionRoster(sid))?.agent.id) || ''
       const speakerAgentId = addressed || owner
       const botMsg: ChatMessage = {
         id: botId,
