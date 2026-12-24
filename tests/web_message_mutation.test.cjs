@@ -156,3 +156,13 @@ test('regenerating across a switch resends to the original session without paint
     assert.equal(s.events.includes('user:add'), false);
     assert.equal(s.events.includes('bot:add'), false);
 });
+
+test('a standalone task result cannot regenerate an unrelated question', async () => {
+    const chat = setup();
+    const result = chat.nodes[3];
+    result.dataset.standalone = '1';
+    chat.respond();
+    await chat.context.regenerateResponse(result);
+    assert.deepEqual(chat.requests, []);
+    assert.deepEqual(chat.ids(), ['1', '2', '3', '4']);
+});

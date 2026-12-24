@@ -4,6 +4,7 @@
 
 // Regenerate bot response: find the preceding user message and resend it
 async function regenerateResponse(botMsgEl) {
+    if (botMsgEl.dataset.standalone) return;
     let prevEl = botMsgEl.previousElementSibling;
     while (prevEl && !prevEl.classList.contains('user-message-group')) {
         prevEl = prevEl.previousElementSibling;
@@ -1170,6 +1171,7 @@ function startPolling() {
                     addBotMessage(data.content, new Date(data.timestamp * 1000), rid, {
                         extras: { output_truncated: data.output_truncated },
                         schedule_task_id: data.schedule_task_id || '',
+                        standalone: isSchedulerRequest(rid) || !!rid?.startsWith('task_push_'),
                     });
                     if (typeof linkTaskPushBubbles === 'function') linkTaskPushBubbles();
                     scrollChatToBottom();

@@ -243,6 +243,8 @@ export interface ChatMessage {
   pushRequestId?: string
   /** The scheduled task that sent this message, shown as its card. */
   scheduleTaskId?: string
+  /** A pushed result with no visible question to regenerate. */
+  standalone?: boolean
 }
 
 export interface Attachment {
@@ -628,6 +630,8 @@ export interface HistoryMessage {
   run_state?: RunState
   /** Set on a message a scheduled task sent into this conversation. */
   schedule_task_id?: string
+  /** A pushed result with no visible question to regenerate. */
+  standalone?: boolean
 }
 
 export type RunState = 'interrupted' | 'running'

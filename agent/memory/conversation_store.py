@@ -530,13 +530,15 @@ def _group_into_display_turns(
 
     for group_index, (user_row, rest) in enumerate(groups):
         # User turn
+        standalone = False
         if user_row:
             content, created_at, u_extras, user_seq, _u_run = user_row
             text = _extract_display_text(content)
             # Hide internal injection markers (scheduler / self-evolution) so the
             # user never sees a synthetic "[SCHEDULED] self-evolution" bubble;
             # the assistant reply that follows is still rendered.
-            if text and not _is_internal_user_marker(text):
+            standalone = _is_internal_user_marker(text)
+            if text and not standalone:
                 turn = {"role": "user", "content": text, "created_at": created_at}
                 display = u_extras.get("display") or _steering_display(text)
                 if isinstance(display, str) and display:
@@ -625,6 +627,9 @@ def _group_into_display_turns(
                 "steps": steps,
                 "created_at": final_ts or (user_row[1] if user_row else 0),
             }
+            if standalone:
+                # The preceding visible question belongs to a different turn.
+                turn["standalone"] = True
             if run_state:
                 turn["run_state"] = run_state
             if run_id:

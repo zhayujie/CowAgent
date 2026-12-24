@@ -1,4 +1,4 @@
-import {deleteMessages, sendMessage} from '../src/api/cowApi';
+import {deleteMessages, getHistory, sendMessage} from '../src/api/cowApi';
 import {subscribeChat} from '../src/realtime/chatStream';
 import {useChatStore, type ChatMessage} from '../src/store/chatStore';
 
@@ -55,4 +55,26 @@ it('hands an edited question back with its files', async () => {
   expect(deleteMessages).toHaveBeenCalledWith('s1', 1, {deleteUser: true, cascade: true}, undefined);
   expect(useChatStore.getState().messages.s1).toEqual([]);
   expect(subscribeChat).not.toHaveBeenCalled();
+});
+
+it('does not attach a task result to the previous question or retry it', async () => {
+  jest.mocked(getHistory).mockResolvedValueOnce({
+    messages: [
+      {role: 'user', content: 'first', _seq: 1, created_at: 1},
+      {role: 'assistant', content: 'answer', _seq: 2, created_at: 2},
+      {role: 'assistant', content: 'report', _seq: 4, created_at: 3, standalone: true},
+      {role: 'user', content: 'next', _seq: 5, created_at: 4},
+      {role: 'assistant', content: 'result', _seq: 7, created_at: 5, schedule_task_id: 'daily'},
+    ],
+    total: 5, page: 1, page_size: 30, has_more: false,
+  });
+  await useChatStore.getState().loadHistory('s1');
+  const {messages, retry} = useChatStore.getState();
+  expect(messages.s1[1].userSeq).toBe(1);
+  for (const result of [messages.s1[2], messages.s1[4]]) {
+    expect(result.userSeq).toBeUndefined();
+    await expect(retry('s1', result.id)).resolves.toBe('unavailable');
+  }
+  expect(deleteMessages).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
 });
