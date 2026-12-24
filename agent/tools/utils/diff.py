@@ -205,7 +205,29 @@ def trim_outer_newlines(old_text: str, new_text: str, content: str, start: int, 
     return new_text[lead:max(lead, len(new_text) - trail)]
 
 
-def reindent_replacement(matched_text: str, old_text: str, new_text: str) -> str:
+def _is_dedented_copy(matched_text: str, old_text: str, indent: str) -> bool:
+    """
+    Whether ``old_text`` is the matched block with ``indent`` taken off every line.
+
+    The first line is not compared: its indentation is outside the match. When
+    only that line was trimmed, the others already have the file's indentation.
+    """
+    pairs = [
+        (file_line, old_line)
+        for file_line, old_line in zip(
+            matched_text.split('\n')[1:], old_text.strip('\n').split('\n')[1:]
+        )
+        if old_line.strip()
+    ]
+    return bool(pairs) and all(
+        file_line[:len(file_line) - len(file_line.lstrip())]
+        == indent + old_line[:len(old_line) - len(old_line.lstrip())]
+        for file_line, old_line in pairs
+    )
+
+
+def reindent_replacement(matched_text: str, old_text: str, new_text: str,
+                         outer_indent: str = '') -> str:
     """
     Re-anchor ``new_text``'s indentation to the indentation actually in the file.
 
@@ -217,14 +239,21 @@ def reindent_replacement(matched_text: str, old_text: str, new_text: str) -> str
 
     Only the first line's indentation is compared; the delta is applied to every
     line so the block's internal structure is preserved.
+
+    An unindented ``old_text`` leaves the first line's indentation in the file,
+    in front of the match. The caller passes it as ``outer_indent``, and the
+    lines after the first get it too when the whole block was sent without it.
     """
     # Match the outer-newline trimming performed by _build_fuzzy_pattern.
     old_first = old_text.strip('\n').split('\n', 1)[0]
     old_indent = old_first[:len(old_first) - len(old_first.lstrip())]
     if not old_indent:
-        # An unindented old_text never swallows the file's indentation, so
-        # there is nothing to restore.
-        return new_text
+        # The file still has the first line's indentation, so only the lines
+        # after it can need restoring.
+        if not outer_indent or not _is_dedented_copy(matched_text, old_text, outer_indent):
+            return new_text
+        first, *rest = new_text.split('\n')
+        return '\n'.join([first] + [outer_indent + line if line.strip() else line for line in rest])
 
     file_first = matched_text.split('\n', 1)[0]
     file_indent = file_first[:len(file_first) - len(file_first.lstrip())]

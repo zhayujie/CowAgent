@@ -192,8 +192,10 @@ class Edit(BaseTool):
                         # A fuzzy match swallowed the file's own indentation;
                         # re-anchor the replacement to it instead of silently
                         # reindenting the line to whatever the model sent.
+                        before = base_content[base_content.rfind('\n', 0, start) + 1:start]
                         replacement = reindent_replacement(
-                            base_content[start:end], normalized_old_text, replacement
+                            base_content[start:end], normalized_old_text, replacement,
+                            outer_indent='' if before.strip() else before,
                         )
                     new_content = new_content[:start] + replacement + new_content[end:]
                 replacements_made = len(spans)
