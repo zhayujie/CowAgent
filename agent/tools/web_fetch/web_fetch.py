@@ -96,6 +96,19 @@ def _match_document_content_type(content_type: str) -> str:
             return suffix
     return ""
 
+
+# How an HTML page starts; a BOM, an XML declaration and comments may come first.
+_HTML_START_RE = re.compile(
+    rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _is_html_page(content_type: str, start: bytes) -> bool:
+    """Whether a response is a page. Some servers label plain files text/html, so look inside too."""
+    return "html" in (content_type or "").lower() and _HTML_START_RE.match(start) is not None
+
+
 _CHARSET_RE = re.compile(r'charset\s*=\s*["\']?\s*([\w\-]+)', re.IGNORECASE)
 _META_CHARSET_RE = re.compile(rb'<meta[^>]+charset\s*=\s*["\']?\s*([\w\-]+)', re.IGNORECASE)
 _META_HTTP_EQUIV_RE = re.compile(
@@ -385,7 +398,10 @@ class WebFetch(BaseTool):
             return ToolResult.fail(f"Error: {e}")
 
         if _is_document_url(url):
-            return self._fetch_document(url)
+            result = self._fetch_document(url)
+            if result is not None:
+                return result
+            # A page about the file, such as a README.md on GitHub: read it as a page.
 
         if provider == "deepseek":
             return self._fetch_deepseek(url)
@@ -674,8 +690,11 @@ class WebFetch(BaseTool):
     # ---- Document fetching ----
 
     def _fetch_document(self, url: str, suffix: Optional[str] = None,
-                        response: Optional[requests.Response] = None) -> ToolResult:
-        """Download or reuse a document response and extract its text content."""
+                        response: Optional[requests.Response] = None) -> Optional[ToolResult]:
+        """Download or reuse a document response and extract its text content.
+
+        Returns None when the URL answers with an HTML page instead of the file it names.
+        """
         try:
             suffix = suffix or _get_url_suffix(url)
             parsed = urlparse(url)
@@ -719,8 +738,15 @@ class WebFetch(BaseTool):
                 self._cleanup_file(local_path)
                 return ToolResult.fail(f"Error: Failed to download file: {e}")
 
+            content_type = response.headers.get("Content-Type", "")
+            with open(local_path, "rb") as f:
+                is_page = _is_html_page(content_type, f.read(4096))
+            if is_page:
+                self._cleanup_file(local_path)
+                return None
+
             try:
-                charset = _extract_charset_from_content_type(response.headers.get("Content-Type", ""))
+                charset = _extract_charset_from_content_type(content_type)
                 text = self._parse_document(local_path, suffix, charset=charset)
             except Exception as e:
                 self._cleanup_file(local_path)
