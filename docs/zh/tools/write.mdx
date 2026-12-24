@@ -24,6 +24,7 @@ description: "write 工具创建或整体覆盖写入文件，自动创建父目
 
 - **文件被外部改动**：若文件在 Agent 读取之后被其他程序修改过，会附带提醒，避免覆盖他人改动。
 - **语法检查**：内容若是 JSON / YAML / TOML 且解析失败，会**拒绝写入**并保持文件原样——这类文件半截即损坏，也能顺带拦下模型输出被截断的情况。源码文件（如 `.py`）只在本次写入引入了新语法错误时给出告警，不阻止写入。`tsconfig*.json`、`jsconfig*.json`、`.eslintrc.json`、`.vscode/*.json` 和 `devcontainer.json` 允许注释和末尾逗号；`templates/` 目录下使用 Go 模板语法的 YAML（Helm chart 模板）渲染后才是 YAML，不会被拒绝。已经在使用注释或模板语法的现有文件，无论文件名是什么，也按同样的宽松规则检查。
+- **文件编码**：已有的非 UTF-8 编码文本文件（如 Excel 导出的 GBK 编码 CSV、UTF-16 文件）会按原编码保存，结果中的 `encoding` 会注明该编码；UTF-8 文件的 BOM 也会保留，但 Shell 脚本和批处理文件除外，因为 BOM 会使其首行出错。必须使用 UTF-8 的文件会保存为不带 BOM 的 UTF-8：JSON、YAML、TOML、Markdown、没有编码声明的 Python 脚本，以及新内容自身声明为 UTF-8 的文件（如包含 `<meta charset="utf-8">` 的网页）。`content` 中若有该编码无法表示的字符（如在 GBK 文件中写入 emoji），会**拒绝写入**并保持文件原样；以 U+FEFF 开头的 `content` 会保存为 UTF-8。文件太短而无法确定编码时，同样保持原样。
 - **凭证保护**：存放 API Key 的 `~/.cow/.env` 不允许通过本工具写入，请使用 `env_config` 工具。
 
 ## 使用场景

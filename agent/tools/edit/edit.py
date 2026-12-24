@@ -223,11 +223,9 @@ class Edit(BaseTool):
             try:
                 final_bytes = encode_text(final_content, encoding, raw_content)
             except UnicodeEncodeError:
-                missing = ", ".join(
-                    f"{char!r} (U+{ord(char):04X})" for char in missing_characters(final_content, encoding)
-                )
                 return ToolResult.fail(
-                    f"Error: {path} is encoded in {encoding}, which has no {missing}. "
+                    f"Error: {path} is encoded in {encoding}, which has no "
+                    f"{missing_characters(final_content, encoding)}. "
                     f"The file was left unchanged - replace this in newText and retry."
                 )
 

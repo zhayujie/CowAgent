@@ -1,9 +1,10 @@
 """Text files in other encodings than UTF-8 are read as the text they hold, and
-an edit saves them in the encoding they have.
+the edit and write tools save them in the encoding they have.
 
 Excel saves a CSV in the code page of the system, GBK on Chinese Windows, and so
 do many programs that export bills and logs. The read and edit tools refused such
-a file as "not a valid text file", and the knowledge import stored it as garbage.
+a file as "not a valid text file", the write tool turned it into UTF-8, which
+Excel shows as garbage, and the knowledge import stored it as garbage.
 """
 
 import codecs
@@ -14,6 +15,7 @@ import pytest
 from agent.knowledge.service import KnowledgeService
 from agent.tools.edit.edit import Edit
 from agent.tools.read.read import Read
+from agent.tools.write.write import Write
 from common import text_encoding
 
 CSV = "姓名,部门,工资\n张三,研发部,12000\n李四,市场部,9800\n"
@@ -32,6 +34,15 @@ TEXTS = {
     "euc-kr": ("이름,부서,금액\n김철수,영업부,12000\n이영희,개발부,9800\n", "cp949", "cp949"),
     "utf-16-le": (CSV, "utf-16", "utf-16"),
 }
+
+
+both_tools = pytest.mark.parametrize("tool", [Edit, Write], ids=["edit", "write"])
+
+
+def add_text(tool, path, text, more):
+    """Append with the edit tool, or save all of the text again with the write tool."""
+    args = {"oldText": "", "newText": more} if tool is Edit else {"content": text + more}
+    return tool({"cwd": str(path.parent)}).execute({"path": path.name, **args})
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +86,25 @@ def test_edit_saves_the_file_in_its_own_encoding(tmp_path, monkeypatch, text, en
     assert path.read_bytes() == text.replace(last, last + "!").encode(encoding)
 
 
+@pytest.mark.parametrize("text, encoding, name", TEXTS.values(), ids=TEXTS)
+def test_write_saves_the_file_in_its_own_encoding(tmp_path, monkeypatch, text, encoding, name):
+    if name in ("cp949", "cp950", "euc_jp"):
+        # Files this short are only certain with a hint from the system.
+        monkeypatch.setattr(text_encoding, "system_code_page", lambda: name)
+    path = tmp_path / "file.csv"
+    path.write_bytes(text.encode(encoding))
+    header, *rows = text.splitlines(keepends=True)
+    content = "".join([header, *reversed(rows)])
+
+    result = Write({"cwd": str(tmp_path)}).execute({"path": "file.csv", "content": content})
+
+    assert result.status == "success", result.result
+    assert result.result["encoding"] == name
+    assert path.read_bytes() == content.encode(encoding)
+    assert result.result["bytes_written"] == len(content.encode(encoding))
+
+
+@both_tools
 @pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
 @pytest.mark.parametrize(
     "bom, encoding",
@@ -86,12 +116,12 @@ def test_edit_saves_the_file_in_its_own_encoding(tmp_path, monkeypatch, text, en
     ],
     ids=["gbk", "utf-8-bom", "utf-16-le", "utf-16-be"],
 )
-def test_edit_keeps_the_byte_order_mark_and_the_line_endings(tmp_path, bom, encoding, ending):
+def test_the_byte_order_mark_and_the_line_endings_stay(tmp_path, tool, bom, encoding, ending):
     path = tmp_path / "file.csv"
     path.write_bytes(bom + CSV.replace("\n", ending).encode(encoding))
     row = "王五,财务部,8800\n"
 
-    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": row})
+    result = add_text(tool, path, CSV, row)
 
     assert result.status == "success", result.result
     assert path.read_bytes() == bom + (CSV + row).replace("\n", ending).encode(encoding)
@@ -123,11 +153,12 @@ def test_a_few_names_are_edited_in_the_code_page_of_the_system(tmp_path, monkeyp
     assert (tmp_path / "names.txt").read_bytes() == "黄磊\n李杰\n".encode("gbk")
 
 
-def test_edit_refuses_a_file_whose_encoding_is_not_certain(tmp_path, monkeypatch):
+@both_tools
+def test_a_file_whose_encoding_is_not_certain_is_left_alone(tmp_path, monkeypatch, tool):
     monkeypatch.setattr(chardet, "detect", lambda data: {"encoding": "EUC-KR"})
     (tmp_path / "names.txt").write_bytes("黄磊\n".encode("gbk"))
 
-    result = Edit({"cwd": str(tmp_path)}).execute({"path": "names.txt", "oldText": "", "newText": "李杰\n"})
+    result = add_text(tool, tmp_path / "names.txt", "黄磊\n", "李杰\n")
 
     assert result.status == "error"
     assert "not certain (cp949 or gbk)" in result.result
@@ -156,6 +187,7 @@ def test_big5_text_is_not_taken_for_gb18030(tmp_path, monkeypatch):
     assert result.result["content"].startswith("1|這是一個測試檔案。")
 
 
+@both_tools
 @pytest.mark.parametrize(
     "text, encoding, new_text, missing",
     [
@@ -164,16 +196,117 @@ def test_big5_text_is_not_taken_for_gb18030(tmp_path, monkeypatch):
     ],
     ids=["gbk", "cp1251"],
 )
-def test_edit_names_the_characters_that_the_encoding_lacks(tmp_path, monkeypatch, text, encoding, new_text, missing):
+def test_the_characters_that_the_encoding_lacks_are_named(tmp_path, monkeypatch, tool, text, encoding, new_text, missing):
     monkeypatch.setattr(text_encoding, "system_code_page", lambda: encoding)
     path = tmp_path / "file.csv"
     path.write_bytes(text.encode(encoding))
 
-    result = Edit({"cwd": str(tmp_path)}).execute({"path": "file.csv", "oldText": "", "newText": new_text})
+    result = add_text(tool, path, text, new_text)
 
     assert result.status == "error"
     assert f"{encoding}, which has no {missing}." in result.result
     assert path.read_bytes() == text.encode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["gbk", "utf-8-sig", "utf-16"])
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("mcp.json", '{"name": "测试"}\n'),
+        ("config.yaml", "name: 测试\n"),
+        ("config.toml", 'name = "测试"\n'),
+        ("USER.md", "# 测试\n"),
+    ],
+)
+def test_formats_that_are_utf8_are_saved_without_a_byte_order_mark(tmp_path, name, text, encoding):
+    (tmp_path / name).write_bytes(text.encode(encoding))
+
+    result = Write({"cwd": str(tmp_path)}).execute({"path": name, "content": text + "\n"})
+
+    assert result.status == "success", result.result
+    assert (tmp_path / name).read_bytes() == (text + "\n").encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "name, old, new",
+    [
+        ("page.html", '<meta charset="gb2312">', '<meta charset="UTF-8">'),
+        ("page.html", '<meta charset="gb2312">', '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'),
+        ("style.css", '@charset "gbk";', '@charset "utf-8";'),
+        ("data.xml", '<?xml version="1.0" encoding="gb2312"?>', '<?xml version="1.0" encoding="UTF-8"?>'),
+        ("data.xml", '<?xml version="1.0" encoding="gb2312"?>', '<?xml version="1.0"?>'),
+        ("script.py", "# coding: gbk", "#!/usr/bin/env python\n# -*- coding: utf-8 -*-"),
+        ("script.py", "# coding: gbk", "open('names.csv', encoding='gbk')"),
+        ("run.bat", "@echo off", "@echo off\nchcp 65001 >nul"),
+    ],
+)
+def test_content_that_says_it_is_utf8_is_saved_as_utf8(tmp_path, name, old, new):
+    path = tmp_path / name
+    path.write_bytes(f"{old}\n{CSV}".encode("gbk"))
+    write = Write({"cwd": str(tmp_path)})
+
+    result = write.execute({"path": name, "content": f"{old}\n{CSV}{CSV}"})
+
+    assert result.result["encoding"] == "gbk"
+    assert path.read_bytes() == f"{old}\n{CSV}{CSV}".encode("gbk")
+
+    result = write.execute({"path": name, "content": f"{new}\n{CSV}"})
+
+    assert "encoding" not in result.result
+    assert path.read_bytes() == f"{new}\n{CSV}".encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "name, text, bom",
+    [
+        ("deploy", "#!/bin/sh\necho 测试\n", b""),
+        ("run.bat", "@echo off\necho 测试\n", b""),
+        # Windows PowerShell reads a script without the mark in the system's code page.
+        ("run.ps1", "# coding: utf-8\necho 测试\n", codecs.BOM_UTF8),
+    ],
+)
+def test_scripts_keep_the_byte_order_mark_only_where_it_does_no_harm(tmp_path, name, text, bom):
+    (tmp_path / name).write_bytes(text.encode("utf-8-sig"))
+
+    result = Write({"cwd": str(tmp_path)}).execute({"path": name, "content": text + "echo 完成\n"})
+
+    assert result.status == "success", result.result
+    assert (tmp_path / name).read_bytes() == bom + (text + "echo 完成\n").encode("utf-8")
+
+
+def test_ascii_content_needs_no_certain_encoding(tmp_path, monkeypatch):
+    monkeypatch.setattr(text_encoding, "system_code_page", lambda: "")
+    (tmp_path / "names.txt").write_bytes("黄磊\n".encode("gbk"))
+
+    result = Write({"cwd": str(tmp_path)}).execute({"path": "names.txt", "content": "Lei\n"})
+
+    assert result.status == "success", result.result
+    assert (tmp_path / "names.txt").read_bytes() == b"Lei\n"
+
+
+def test_a_long_list_of_missing_characters_is_cut(tmp_path):
+    (tmp_path / "file.csv").write_bytes(CSV.encode("gbk"))
+    emoji = "".join(map(chr, range(0x1F600, 0x1F61E)))
+
+    result = Write({"cwd": str(tmp_path)}).execute({"path": "file.csv", "content": CSV + emoji})
+
+    assert "'\U0001f609' (U+1F609) and 20 more. Nothing was written" in result.result
+    assert "U+FEFF" in result.result
+
+
+@pytest.mark.parametrize(
+    "original",
+    [CSV.encode("gbk"), CSV.encode("utf-8-sig"), CSV.encode("utf-16")],
+    ids=["gbk", "utf-8-bom", "utf-16"],
+)
+def test_content_with_its_own_byte_order_mark_is_saved_as_utf8(tmp_path, original):
+    (tmp_path / "file.csv").write_bytes(original)
+
+    result = Write({"cwd": str(tmp_path)}).execute({"path": "file.csv", "content": "\ufeff" + CSV})
+
+    assert result.status == "success", result.result
+    assert "encoding" not in result.result
+    assert (tmp_path / "file.csv").read_bytes() == CSV.encode("utf-8-sig")
 
 
 def test_knowledge_import_stores_the_text(text_file, tmp_path, monkeypatch):
@@ -219,6 +352,12 @@ def test_what_cannot_be_decoded_is_still_refused(tmp_path, monkeypatch, data, co
         assert result.status == "error"
         assert "not a valid text file" in result.result
     assert (tmp_path / "file.txt").read_bytes() == data
+
+    # The write tool replaces the whole file, whatever it was.
+    result = Write({"cwd": str(tmp_path)}).execute({"path": "file.txt", "content": "姓名\n"})
+
+    assert result.status == "success", result.result
+    assert (tmp_path / "file.txt").read_text(encoding="utf-8") == "姓名\n"
 
 
 def test_utf8_files_are_read_as_before(tmp_path):

@@ -1,4 +1,4 @@
-"""Decode text files that are not UTF-8, and encode them again after an edit.
+"""Decode text files that are not UTF-8, and encode them again after a change.
 
 Excel and many other programs save text in the code page of the system, which is
 GBK on Chinese Windows.
@@ -6,9 +6,10 @@ GBK on Chinese Windows.
 
 import codecs
 import locale
+import os
 import re
 import sys
-from typing import Iterator, List, Tuple
+from typing import Iterator, Tuple
 
 # What chardet calls the East Asian encodings, with the codec that knows all of
 # their characters, those that Windows added included.
@@ -33,6 +34,21 @@ _ENOUGH_BYTES = 200
 
 # Big5 text has these in GB18030. chardet 5 and 6 take some of it for GB2312.
 _PRIVATE_USE = re.compile("[\ue000-\uf8ff]")
+
+# Parsers of these formats expect UTF-8 without a byte order mark. CowAgent reads
+# its own Markdown files that way, too.
+_UTF8_FORMATS = (".json", ".yaml", ".yml", ".toml", ".md")
+
+# How a web page, a stylesheet and an XML file say that they are UTF-8. XML that
+# names no encoding is UTF-8, too.
+_SAYS_UTF8 = re.compile(
+    r"""<meta\s[^>]*charset\s*=\s*["']?utf-?8
+    | \A\s*@charset\s+["']utf-?8
+    | \A\s*<\?xml(?![^>]*\sencoding\s*=\s*["'](?!utf-?8))""",
+    re.IGNORECASE | re.VERBOSE,
+)
+# The line "# coding: gbk" of a Python or Ruby script (PEP 263).
+_CODING_LINE = re.compile(r"\A(?:.*\n)?[ \t]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
 
 
 def decode_text(data: bytes) -> Tuple[str, str]:
@@ -63,8 +79,27 @@ def is_certain(data: bytes, encoding: str) -> bool:
     return _count_non_ascii(_sample(data)) >= _ENOUGH_BYTES
 
 
+def needs_plain_utf8(path: str, text: str, encoding: str) -> bool:
+    """Whether a file with this text is broken unless it's UTF-8 without a byte order mark.
+
+    ``encoding`` is the one that the file has now.
+    """
+    extension, head = os.path.splitext(path)[1].lower(), text[:1024]
+    if extension in _UTF8_FORMATS:
+        return True
+    if encoding == "utf-8":
+        # A byte order mark breaks the first line of a script.
+        return extension in (".sh", ".bat", ".cmd") or text.startswith("#!")
+    if extension in (".py", ".rb"):
+        coding = _CODING_LINE.match(head)
+        return not coding or coding.group(1).lower() in ("utf-8", "utf8")
+    if extension in (".bat", ".cmd"):
+        return re.search(r"\bchcp\s+65001", head, re.IGNORECASE) is not None
+    return _SAYS_UTF8.search(head) is not None
+
+
 def encode_text(text: str, encoding: str, original: bytes) -> bytes:
-    """Encode the edited text of a file that decode_text decoded from ``original``.
+    """Encode the new text of a file that decode_text decoded from ``original``.
 
     The byte order mark stays, and every line that didn't change keeps its bytes.
     Raises UnicodeEncodeError for a character that the encoding doesn't have.
@@ -81,15 +116,16 @@ def encode_text(text: str, encoding: str, original: bytes) -> bytes:
     return b"\n".join(lines.get(line) or line.encode(encoding) for line in text.split("\n"))
 
 
-def missing_characters(text: str, encoding: str) -> List[str]:
-    """The characters of the text that the encoding doesn't have."""
+def missing_characters(text: str, encoding: str) -> str:
+    """The characters of the text that the encoding doesn't have, for a message."""
     missing = []
     for char in dict.fromkeys(text):
         try:
             char.encode(encoding)
         except UnicodeEncodeError:
-            missing.append(char)
-    return missing
+            missing.append(f"{char!r} (U+{ord(char):04X})")
+    shown = ", ".join(missing[:10])
+    return shown if len(missing) <= 10 else f"{shown} and {len(missing) - 10} more"
 
 
 def system_code_page() -> str:
