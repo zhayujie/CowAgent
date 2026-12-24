@@ -33,6 +33,7 @@ from common.expired_dict import ExpiredDict
 from common.log import logger
 from common.media_download import MAX_FILE_BYTES, MAX_IMAGE_BYTES, download_to_file, remove_download
 from common.singleton import singleton
+from common.utils import flatten_to_rgb
 from common.ws_client_compat import websocket_app_run_forever
 from config import conf
 
@@ -1314,7 +1315,7 @@ class WecomBotChannel(ChatChannel):
                 img.save(out_path, "PNG")
             else:
                 out_path = state_dir.tmp_file("wecom_fmt", ".jpg")
-                img.convert("RGB").save(out_path, "JPEG", quality=90)
+                flatten_to_rgb(img).save(out_path, "JPEG", quality=90)
             logger.info(f"[WecomBot] Image converted from {fmt} -> {out_path}")
             return out_path
         except Exception as e:
@@ -1330,9 +1331,7 @@ class WecomBotChannel(ChatChannel):
             # Bake the EXIF orientation into the pixels before
             # re-encoding: a bare re-save drops the tag, leaving a
             # portrait photo sideways in every viewer.
-            img = ImageOps.exif_transpose(Image.open(file_path))
-            if img.mode == "RGBA":
-                img = img.convert("RGB")
+            img = flatten_to_rgb(ImageOps.exif_transpose(Image.open(file_path)))
 
             out_path = state_dir.tmp_file("wecom_compressed", ".jpg")
             quality = 85
