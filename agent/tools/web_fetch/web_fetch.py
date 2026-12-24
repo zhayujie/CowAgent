@@ -209,6 +209,16 @@ def _parse_content_length(response: requests.Response) -> int:
         return 0
 
 
+def _unwrap_cdata(markup: str) -> str:
+    """Replace each CDATA section with its content.
+
+    Feeds usually wrap headlines and summaries in them, and HTMLParser drops
+    them silently as unknown declarations.
+    """
+    head, *sections = markup.split("<![CDATA[")
+    return head + "".join(section.replace("]]>", "", 1) for section in sections)
+
+
 # Stands in for a <pre> block while the text around it is normalized. Page text
 # can't contain it: the parser drops NUL characters, as browsers do.
 _PRE_MARK = "\0"
@@ -650,6 +660,8 @@ class WebFetch(BaseTool):
                 title = "Untitled"
                 text = html
             else:
+                if "xml" in media_type:
+                    html = _unwrap_cdata(html)
                 title = self._extract_title(html)
                 text = self._extract_text(html, response.url or url)
 
