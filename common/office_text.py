@@ -17,6 +17,7 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 
 
 def _open_package(file_path):
@@ -42,6 +43,8 @@ def _plain_docx_blocks(container):
     for element in container:
         if element.tag == f"{_W}p":
             yield _plain_docx_paragraph(element)
+            for box in _docx_text_boxes(element):
+                yield from _plain_docx_blocks(box)
         elif element.tag == f"{_W}sdt":
             content = element.find(f"{_W}sdtContent")
             if content is not None:
@@ -63,13 +66,25 @@ def _plain_docx_children(container, tag):
                 yield from _plain_docx_children(content, tag)
 
 
+def _docx_text_boxes(node):
+    """The w:txbxContent of each text box anchored in *node*, for both the ElementTree and lxml readers."""
+    for child in node:
+        if child.tag == f"{_W}txbxContent":
+            yield child
+        # Word saves a second copy of the box for older versions in mc:Fallback.
+        elif child.tag not in (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom"):
+            yield from _docx_text_boxes(child)
+
+
 def _plain_docx_paragraph(paragraph):
     parts = []
     # A tracked move keeps the old copy as ordinary w:t text, unlike a deletion's w:delText.
-    moved_away = {run for source in paragraph.iter(f"{_W}moveFrom") for run in source.iter(f"{_W}r")}
+    # Text boxes are read on their own, after the paragraph that anchors them.
+    skipped = {run for tag in (f"{_W}moveFrom", f"{_W}txbxContent")
+               for source in paragraph.iter(tag) for run in source.iter(f"{_W}r")}
     # Only what runs hold: a paragraph's own properties list tab stops as w:tab too.
     for run in paragraph.iter(f"{_W}r"):
-        if run in moved_away:
+        if run in skipped:
             continue
         for node in run:
             if node.tag == f"{_W}t":
@@ -142,6 +157,8 @@ def _iter_docx_blocks(container, parent):
     for element in container.iterchildren():
         if element.tag == qn("w:p"):
             yield _docx_paragraph_text(element, parent)
+            for box in _docx_text_boxes(element):
+                yield from _iter_docx_blocks(box, parent)
         elif element.tag == qn("w:sdt"):
             content = element.find(qn("w:sdtContent"))
             if content is not None:
