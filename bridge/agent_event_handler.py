@@ -38,6 +38,9 @@ class AgentEventHandler:
 
         if event_type == "turn_start":
             self._handle_turn_start(data)
+        elif event_type == "message_start":
+            # Repeated when the model call is retried: drop the failed attempt.
+            self.current_content = ""
         elif event_type == "message_update":
             self._handle_message_update(data)
         elif event_type == "message_end":

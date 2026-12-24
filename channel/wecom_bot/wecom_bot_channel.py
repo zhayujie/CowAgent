@@ -497,7 +497,8 @@ class WecomBotChannel(ChatChannel):
                 if not state:
                     return
 
-                if event_type == "turn_start":
+                # A repeated message_start is a retry: drop the failed attempt.
+                if event_type in ("turn_start", "message_start"):
                     state["current"] = ""
                 elif event_type == "message_update":
                     delta = edata.get("delta", "")
@@ -792,7 +793,8 @@ class WecomBotChannel(ChatChannel):
             if not state:
                 return
 
-            if event_type == "turn_start":
+            # A repeated message_start is a retry: drop the failed attempt.
+            if event_type in ("turn_start", "message_start"):
                 state["current"] = ""
 
             elif event_type == "message_update":

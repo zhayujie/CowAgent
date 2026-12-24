@@ -1518,7 +1518,7 @@ class FeiShuChanel(ChatChannel):
                 _create_and_send_card()
                 return
 
-            if event_type in ("turn_start", "reasoning_update"):
+            if event_type in ("turn_start", "message_start", "reasoning_update"):
                 with lock:
                     progress_state.consume(event)
                 return
@@ -1647,6 +1647,7 @@ class FeiShuChanel(ChatChannel):
         # current_text 只承载当前正在流式渲染的那张卡片的内容；message_end / agent_end
         # 时会把它定型并 reset。
         current_text = [""]                # 当前卡片正在累加的 LLM 输出
+        ended_len = [0]                    # Part of current_text from finished messages
         card_id = [None]                   # 当前流式卡片的实体 ID（每段独立）
         message_id = [None]                # 当前卡片发送后的消息 ID（仅日志用）
         # 占位发送是同步进行的，但用一个 in-flight 标记防止并发的多条 message_update
@@ -1920,7 +1921,12 @@ class FeiShuChanel(ChatChannel):
                 if disabled[0]:
                     return
 
-            if event_type == "message_update":
+            if event_type == "message_start":
+                # Repeated when the model call is retried: drop the failed attempt.
+                with lock:
+                    current_text[0] = current_text[0][:ended_len[0]]
+
+            elif event_type == "message_update":
                 delta = data.get("delta", "")
                 if not delta:
                     return
@@ -1965,11 +1971,14 @@ class FeiShuChanel(ChatChannel):
                 tool_calls = data.get("tool_calls", []) or []
                 if not tool_calls:
                     # 没有工具调用：本轮即最终回复，留给 agent_end 统一处理。
+                    with lock:
+                        ended_len[0] = len(current_text[0])
                     return
 
                 with lock:
                     text_to_finalize = current_text[0].rstrip()
                     current_text[0] = ""
+                    ended_len[0] = 0
 
                 if not text_to_finalize:
                     return
