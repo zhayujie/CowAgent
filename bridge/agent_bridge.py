@@ -2494,12 +2494,9 @@ class AgentBridge:
         except Exception as e:
             logger.debug(f"[AgentBridge] Context usage snapshot skipped: {e}")
 
-    # Marker used to identify scheduler-injected user messages so we can apply
-    # a sliding window without touching real user turns. The legacy prefix
-    # "Scheduled task" (written by the v2 PR) is also recognised when pruning,
-    # so old data can be aged out instead of leaking forever.
+    # As in ConversationStore, keep ambiguous legacy "Scheduled task" text:
+    # it can be an ordinary user question.
     _SCHEDULED_MARKER = "[SCHEDULED]"
-    _SCHEDULED_LEGACY_MARKERS = ("Scheduled task",)
 
     def remember_scheduled_output(
         self,
@@ -2698,7 +2695,7 @@ class AgentBridge:
             keep_last_n = 0
 
         if markers is None:
-            markers = (cls._SCHEDULED_MARKER,) + cls._SCHEDULED_LEGACY_MARKERS
+            markers = (cls._SCHEDULED_MARKER,)
         markers = tuple(markers)
 
         def _is_marker_user(msg) -> bool:
