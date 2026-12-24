@@ -17,6 +17,7 @@ function setup() {
         sessionId: 'sess-a',
         activeAgentId: 'agent-1',
         sessionActiveRequest: {},
+        historyEpoch: 0,
         streamBuffers: {},
         activeStreams: {},
         messagesDiv: { querySelector: () => null, innerHTML: '' },
