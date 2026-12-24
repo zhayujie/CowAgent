@@ -449,12 +449,39 @@ def test_speak_turn_streams_chunks(fake):
     assert chunks[-1]["segment_id"] == 1
 
 
-def test_cancel_stops_the_turn(fake):
-    transport, _, _ = fake
+def test_cancel_during_startup_does_not_send_a_prompt(fake, monkeypatch):
+    from agent.external.acp import AcpConnection
+
+    transport, work, entries = fake
+    entries[0]["share_assets"] = False
     cancel = threading.Event()
-    threading.Timer(0.5, cancel.set).start()
+    request = AcpConnection.request
+
+    def stop_during_startup(self, method, params, timeout=None):
+        result = request(self, method, params, timeout=timeout)
+        if method == "session/new":
+            cancel.set()
+        return result
+
+    monkeypatch.setattr(AcpConnection, "request", stop_during_startup)
+    target = work / "cancelled.txt"
+    result = transport.invoke(_request("fake", task=f"EDIT {target}", cancel=cancel))
+    assert cancel.is_set()
+    assert not result.ok and "cancelled" in result.error
+    assert not target.exists()
+    # The next turn is the first prompt for both CowAgent and the external engine.
+    assert transport.pool.sessions()[0].prompts == 0
+    assert "(prompt 1)" in transport.invoke(_request("fake")).content
+
+
+def test_cancel_stops_the_turn(fake):
+    transport, _, entries = fake
+    entries[0]["share_assets"] = False
+    cancel = threading.Event()
     started = time.monotonic()
-    result = transport.invoke(_request("fake", task="SLOW", cancel=cancel))
+    # SLOW emits one update before blocking. Cancel after dispatch even on slow startups.
+    result = transport.invoke(_request("fake", task="SLOW", cancel=cancel, timeout_seconds=5),
+                              on_event=lambda event: cancel.set())
     assert not result.ok and "cancelled" in result.error
     assert time.monotonic() - started < 8
     # The process survived the cancel and keeps its session.
