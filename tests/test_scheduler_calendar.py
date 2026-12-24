@@ -67,6 +67,12 @@ def test_slots_match_runs_and_the_rest_are_missed_or_scheduled():
     assert result["items"][0]["run"]["run_id"] == "r1"
 
 
+def test_an_early_run_does_not_fill_yesterdays_missed_slot():
+    runs = [{"task_id": "daily", "status": "done", "started_at": _ts(2026, 11, 24, 8, 59)}]
+    result = build_calendar([_schedule()], executions_from_runs(runs, set()), BOUNDS[:3], _ts(2026, 11, 24, 12))
+    assert _by_day(result) == {0: ["missed"], 1: ["done"]}
+
+
 def test_a_slot_just_passed_is_still_scheduled():
     now = _ts(2026, 11, 23, 9, 5)
     result = build_calendar([_schedule()], [], BOUNDS[:2], now)
