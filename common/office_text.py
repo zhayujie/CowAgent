@@ -197,11 +197,13 @@ def _unwrap_table_controls(table):
 
 
 def _docx_paragraph_text(element, parent):
-    """Include inline controls, tracked insertions, moves and cached fields without changing the source."""
+    """Include text that Word wraps inside a paragraph, such as controls and fields, without changing the source."""
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
 
-    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"), qn("w:moveTo"))
+    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"), qn("w:moveTo"),
+            # Smart tags of older Word versions, and the text direction of bidirectional text.
+            qn("w:smartTag"), qn("w:customXml"), qn("w:dir"), qn("w:bdo"))
     if any(element.find(".//" + tag) is not None for tag in tags):
         element = deepcopy(element)
         for control in list(element.iter(*tags)):
