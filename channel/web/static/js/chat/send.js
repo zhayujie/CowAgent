@@ -280,7 +280,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
     updateEditButtonsState();
     refreshSessionStatus();
     // Per-request event buffer used to rebuild the bubble on re-attach.
-    const buffer = streamBuffers[requestId] || { items: [], timestamp };
+    // A resumed reply only sees what came after its stored steps.
+    const buffer = streamBuffers[requestId] || { items: [], timestamp, partial: !!resume };
     streamBuffers[requestId] = buffer;
     // The conversation is free again once the answer is stored ("done"): with
     // auto TTS on, the stream stays open up to a minute longer for the audio,
@@ -962,6 +963,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
     }
 
     function connect() {
+        // A reconnect that was waiting while another stream took this reply over.
+        if (streamBuffers[requestId] !== buffer) return;
         const es = new EventSource(
             `/stream?request_id=${encodeURIComponent(requestId)}`
             + `&after_seq=${lastSeq}`
@@ -989,6 +992,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                 if (previousIndex >= 0) buffer.items.splice(previousIndex, 1);
             }
             if (buffer.items.length < 5000) buffer.items.push(item);
+            else buffer.partial = true;
+            if (item.type === 'resync_required' && resume) {
+                expiredResumes.set(requestId, resume.afterSeq || 0);
+            }
             if (seq) lastSeq = seq;
 
             // done is persisted before it is published. Remember that state

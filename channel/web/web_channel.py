@@ -80,7 +80,7 @@ from channel.web.api.sessions import (  # noqa: F401
     HistoryHandler, MessageDeleteHandler, PromptOptimizeHandler,
     SessionClearContextHandler, SessionCompactContextHandler,
     SessionContextUsageHandler, SessionDetailHandler, SessionSettingsHandler,
-    SessionTitleHandler, SessionsHandler, UserMessagesHandler,
+    RunningSessionsHandler, SessionTitleHandler, SessionsHandler, UserMessagesHandler,
 )
 from channel.web.api.skills import (  # noqa: F401
     McpServerTestHandler, McpServersHandler,
@@ -229,6 +229,7 @@ URLS = (
     '/api/agents/([^/]+)/avatar', 'AgentAvatarHandler',
     '/api/agents/([^/]+)/files/([^/]+)', 'AgentCoreFileHandler',
     '/api/sessions', 'SessionsHandler',
+    '/api/running_sessions', 'RunningSessionsHandler',
     '/api/sessions/(.*)/generate_title', 'SessionTitleHandler',
     '/api/prompt/optimize', 'PromptOptimizeHandler',
     '/api/sessions/(.*)/clear_context', 'SessionClearContextHandler',

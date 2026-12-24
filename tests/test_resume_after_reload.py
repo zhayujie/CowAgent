@@ -321,3 +321,29 @@ def test_other_sessions_stream_is_not_resumed(channel):
     channel.request_to_session["req"] = "s2"
 
     assert channel.resumable() is None
+
+
+def test_a_queued_turn_does_not_hide_the_running_one(store, channel):
+    _open_run(store, "r1", [_user("q")])
+    channel.on_event({"type": "agent_start", "data": {}})
+    channel.sse_streams["next"] = web_channel.SSEStreamState()
+    channel.request_to_session["next"] = "s1"
+    channel.request_to_agent["next"] = "primary"
+
+    assert channel.resumable()["request_id"] == "req"
+
+    channel._publish_sse_event("req", {"type": "done", "content": "answer"})
+    assert channel.resumable()["request_id"] == "next"
+
+
+def test_running_sessions_lists_only_replies_in_flight(channel):
+    for request_id, session_id in (("answered", "s2"), ("other", "s3")):
+        channel.sse_streams[request_id] = web_channel.SSEStreamState()
+        channel.request_to_session[request_id] = session_id
+        channel.request_to_agent[request_id] = "primary"
+    channel._publish_sse_event("answered", {"type": "done", "content": "answer"})
+
+    assert WebChannel.running_sessions(channel) == [
+        {"session_id": "s1", "agent_id": "primary", "request_id": "req"},
+        {"session_id": "s3", "agent_id": "primary", "request_id": "other"},
+    ]

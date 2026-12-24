@@ -437,7 +437,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       }
       // A navigator jump loads the pages it needs itself.
       if (useTimelineStore.getState().jumping) return
-      if (el.scrollTop < 40 && s?.historyHasMore && !loadingMore && !isStreaming) {
+      if (el.scrollTop < 40 && s?.historyHasMore && !loadingMore) {
         setLoadingMore(true)
         const prevHeight = el.scrollHeight
         const prevScrollTop = el.scrollTop
@@ -457,7 +457,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
           })
       }
     },
-    [activeId, cancelQueuedScroll, loadHistory, loadingMore, isStreaming, updateScrollButton]
+    [activeId, cancelQueuedScroll, loadHistory, loadingMore, updateScrollButton]
   )
 
   // A sent question only gets its seq once the turn is persisted, which leaves

@@ -259,6 +259,7 @@ function _fetchSessionPage(page, clear, onDone) {
 
             _renderSessionList();
             if (typeof onDone === 'function') onDone();
+            syncRunningSessions();
         })
         .catch(() => { _sessionLoading = false; });
 }
@@ -624,6 +625,13 @@ function _onSessionListScroll() {
     }
 })();
 
+// Drop this page's connection to a reply so that another can take it over.
+function detachLocalStream(requestId) {
+    const es = activeStreams[requestId];
+    if (es) { try { es.close(); } catch (_) {} delete activeStreams[requestId]; }
+    delete streamBuffers[requestId];
+}
+
 // Close the background EventSource, rebuild the bubble from the buffered
 // events (snapshot), then resume live streaming via a fresh connection that
 // reads the remaining tail from the backend replay log. Returns true if a stream
@@ -662,14 +670,19 @@ function _reattachStream(sid) {
         return false;
     }
 
+    // Replaying a partial buffer would drop the reply's earlier steps.
+    // loadHistory renders those and resumes the stream from there; until it
+    // does, the background connection stays up.
+    if (buffer.partial) return true;
+
     // Stop the background connection before rebuilding. Each new connection
     // resumes independently from its last accepted sequence number.
-    const oldEs = activeStreams[requestId];
-    if (oldEs) { try { oldEs.close(); } catch (_) {} delete activeStreams[requestId]; }
+    detachLocalStream(requestId);
 
     // Snapshot the buffered events into the replay, then start a fresh stream
     // that replays them and reconnects for the live tail.
     const replay = buffer.items.slice();
+    streamBuffers[requestId] = { ...buffer };
     startSSE(requestId, null, buffer.timestamp || new Date(), replay);
     return true;
 }

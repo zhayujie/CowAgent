@@ -896,6 +896,16 @@ class ApiClient {
     )
   }
 
+  /** Conversations with a reply in flight on the backend. */
+  async getRunningSessions(): Promise<Array<{ session_id: string; agent_id: string; request_id: string }>> {
+    const res = await this.request<{
+      status: string
+      sessions?: Array<{ session_id: string; agent_id: string; request_id: string }>
+    }>('/api/running_sessions')
+    if (res.status !== 'success') throw new Error('running sessions unavailable')
+    return res.sessions || []
+  }
+
   async deleteSession(sessionId: string, agentId?: string): Promise<ApiResult> {
     return this.request(this.scoped(`/api/sessions/${encodeURIComponent(sessionId)}`, agentId), {
       method: 'DELETE',

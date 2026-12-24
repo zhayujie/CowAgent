@@ -11,7 +11,7 @@ import { useUnreadStore } from './unreadStore'
 import { parseAttachmentMarkers } from '../lib/fileKind'
 import { handoffPayload } from '../lib/handoff'
 import { t } from '../i18n'
-import type { Artifact, ChatMessage, MessageStep, Attachment, StreamEvent, HistoryMessage, AgentBadge, ContextUsage } from '../types'
+import type { Artifact, ChatMessage, MessageStep, Attachment, StreamEvent, HistoryMessage, HistoryPage, AgentBadge, ContextUsage } from '../types'
 
 // Result of a synchronous context compaction (mirrors the backend payload).
 export interface CompactResult {
@@ -96,11 +96,18 @@ const SPEECH_TAIL_MS = 605_000
 const SPEECH_PENDING_DELAY_MS = 400
 
 // A reply running with no stream here (the window was reloaded mid-reply, or
-// its stream dropped while the backend went on) is followed by rereading the
-// history until it ends.
+// its stream dropped while the backend went on) picks its stream up again from
+// the last stored step. One without a stream to pick up is followed by
+// rereading the history until it ends.
 const FOLLOW_RUNNING_INTERVAL_MS = 3000
 const followTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 const followReloads = new Set<string>()
+// The last resume of each request. The same point is not retried at once, nor
+// ever again when the backend's event log no longer reaches back to it.
+const resumes = new Map<string, { afterSeq: number; at: number; expired?: boolean }>()
+// Requests the user stopped: one still winding down must not be picked up again.
+const stoppedRequests = new Set<string>()
+export const wasStopped = (requestId: string): boolean => stoppedRequests.has(requestId)
 
 const EMPTY: SessionRuntime = {
   messages: [],
@@ -339,6 +346,7 @@ function historyToMessage(m: HistoryMessage): ChatMessage {
     usage: m.usage,
     isCancelled: cancelled || undefined,
     runState: m.run_state,
+    runId: m.run_id,
     attachments: attachments.length > 0 ? attachments : undefined,
     artifacts: artifacts.length > 0 ? artifacts : undefined,
     scheduleTaskId: m.schedule_task_id || undefined,
@@ -378,8 +386,8 @@ export const useChatStore = create<ChatState>((set, get) => {
   }
 
   /** Attach an EventSource for a request and wire all SSE events to a bot message. */
-  const attachStream = (sid: string, requestId: string, botId: string) => {
-    const es = apiClient.createSSEStream(requestId)
+  const attachStream = (sid: string, requestId: string, botId: string, afterSeq?: number) => {
+    const es = apiClient.createSSEStream(requestId, afterSeq)
     streams[sid] = es
     // Known by the time the answer is in.
     void isVoiceReplyOn()
@@ -838,6 +846,14 @@ export const useChatStore = create<ChatState>((set, get) => {
           finishStream('done')
           break
 
+        // The event log no longer reaches back to where this stream left off.
+        case 'resync_required': {
+          const resumed = resumes.get(requestId)
+          if (resumed) resumed.expired = true
+          dropStream()
+          break
+        }
+
         case 'error':
           // The backend restarted and no longer knows this request: the reply
           // was cut off, not failed.
@@ -874,6 +890,62 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (ended) finishStream('done')
       else dropStream()
     }
+  }
+
+  /** Follow a reply the backend is still streaming, from its last stored step on.
+   *  False when there is none, or it can't be picked up right now. */
+  const resumeStream = (sid: string, live: HistoryPage['active_request']): boolean => {
+    if (!live?.request_id || stoppedRequests.has(live.request_id)) return false
+    const afterSeq = live.after_seq || 0
+    const prev = resumes.get(live.request_id)
+    if (prev?.afterSeq === afterSeq && (prev.expired || Date.now() - prev.at < FOLLOW_RUNNING_INTERVAL_MS)) return false
+    resumes.set(live.request_id, { afterSeq, at: Date.now() })
+
+    const msgs = get().sessions[sid]?.messages || []
+    const last = msgs[msgs.length - 1]
+    const stored = last?.role === 'assistant' && last.runState === 'running'
+    const owner = sessionOwner(sid)
+    const bubble: ChatMessage = stored
+      ? { ...last, runState: undefined, isStreaming: true }
+      : {
+          id: uid('assistant'),
+          role: 'assistant',
+          content: '',
+          timestamp: Date.now() / 1000,
+          steps: [],
+          isStreaming: true,
+          extras: owner ? { agent_id: owner } : undefined,
+        }
+    patchMessages(sid, (all) => [...(stored ? all.slice(0, -1) : all), bubble])
+    patchSession(sid, { isStreaming: true, requestId: live.request_id })
+    attachStream(sid, live.request_id, bubble.id, afterSeq)
+    return true
+  }
+
+  /** Reread the history in a while, to follow a reply that has no stream here. */
+  const followLater = (sid: string) => {
+    clearTimeout(followTimers[sid])
+    followTimers[sid] = setTimeout(() => {
+      delete followTimers[sid]
+      followReloads.add(sid)
+      void get().loadHistory(sid, 1)
+    }, FOLLOW_RUNNING_INTERVAL_MS)
+  }
+
+  /** A new turn owns the live bubbles, but a reply above it that was still
+   *  running without a stream has to show how it went on. */
+  const refreshFollowed = (sid: string, fresh: ChatMessage[]) => {
+    let running = false
+    patchMessages(sid, (msgs) =>
+      msgs.map((m) => {
+        if (m.runState !== 'running' || !m.runId) return m
+        const now = fresh.filter((f) => f.role === 'assistant' && f.runId === m.runId).pop()
+        if (!now) return m
+        if (now.runState === 'running') running = true
+        return { ...now, id: m.id }
+      })
+    )
+    if (running) followLater(sid)
   }
 
   /** Reload a session's history once the backend answers again, unless a new turn began. */
@@ -962,6 +1034,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     cancel: async (sid) => {
       const s = get().sessions[sid]
       if (!s?.requestId) return
+      stoppedRequests.add(s.requestId)
       // Optimistically stop the UI right away: mark the last assistant bubble
       // cancelled and free the input. The stream is detached from the session
       // rather than closed: nothing more it says is shown, but a step running
@@ -1066,9 +1139,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       const following = followReloads.delete(sid)
       try {
         const res = await apiClient.getHistory(sid, page, 20, sessionOwner(sid) || undefined, untilSeq)
-        // A turn sent while this was loading owns the live bubbles now.
-        if (page === 1 && get().sessions[sid]?.isStreaming) return true
         const uiMsgs = res.messages.flatMap(historyToMessages)
+        // A turn sent while this was loading owns the live bubbles now.
+        if (page === 1 && get().sessions[sid]?.isStreaming) {
+          if (following) refreshFollowed(sid, uiMsgs)
+          return true
+        }
         const current = get().sessions[sid]
         // Following a running reply rereads page 1 only; keep the older pages
         // the user already scrolled in rather than dropping back to 20 messages.
@@ -1086,14 +1162,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           const running = uiMsgs[uiMsgs.length - 1]?.runState === 'running'
           // A reply followed in the background (no stream here) just ended.
           if (following && !running) useUnreadStore.getState().mark(sid)
-          if (running) {
-            followTimers[sid] = setTimeout(() => {
-              delete followTimers[sid]
-              if (get().sessions[sid]?.isStreaming) return
-              followReloads.add(sid)
-              void get().loadHistory(sid, 1)
-            }, FOLLOW_RUNNING_INTERVAL_MS)
-          }
+          if (!resumeStream(sid, res.active_request) && (running || res.active_request)) followLater(sid)
         } else {
           // older page: prepend
           patchMessages(sid, (msgs) => [...uiMsgs, ...msgs])

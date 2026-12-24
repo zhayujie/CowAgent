@@ -464,6 +464,20 @@ class SessionsHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+class RunningSessionsHandler:
+    """Which conversations have a reply in flight, for the marks in a session
+    list. Reads memory only, so a client can poll it while there are any."""
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            return json.dumps({"status": "success", "sessions": WebChannel().running_sessions()})
+        except Exception as e:
+            logger.error(f"[WebChannel] Running sessions API error: {e}")
+            return json.dumps({"status": "error", "message": str(e)})
+
+
 class SessionDetailHandler:
     def DELETE(self, session_id: str):
         _require_auth()

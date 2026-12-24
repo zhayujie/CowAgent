@@ -236,6 +236,8 @@ export interface ChatMessage {
   isCancelled?: boolean
   /** A reply that never reached its answer: cut off (a crash, a quit) or still running. */
   runState?: RunState
+  /** The stored run this reply belongs to (history only). */
+  runId?: string
   error?: string
   /** The provider's own reply for a failed model call, folded under the message. */
   errorDetail?: string
@@ -461,6 +463,7 @@ export type StreamEventType =
   | 'cancelled'
   | 'voice_attach'
   | 'stream_end'
+  | 'resync_required'
   | 'error'
 
 export interface StreamEvent {
@@ -628,6 +631,7 @@ export interface HistoryMessage {
   usage?: MessageUsage
   /** Set on an assistant turn whose run stopped short of its answer. */
   run_state?: RunState
+  run_id?: string
   /** Set on a message a scheduled task sent into this conversation. */
   schedule_task_id?: string
   /** A pushed result with no visible question to regenerate. */

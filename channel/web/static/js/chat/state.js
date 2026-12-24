@@ -39,8 +39,12 @@ function updateEditButtonsState() {
         }
     });
 }
-let streamBuffers = {};   // request_id -> { items: [event...], timestamp } for re-attach replay
-const resumedRequests = new Set();  // in-flight replies picked up after a page load, at most once each
+// request_id -> { items: [event...], timestamp, partial } for re-attach replay.
+// `partial`: the items do not cover the whole reply, so it can't be rebuilt from them.
+let streamBuffers = {};
+// request_id -> stored point the server's event log no longer reaches back to;
+// resuming from there again would only be refused again.
+const expiredResumes = new Map();
 let isComposing = false;
 let appConfig = { use_agent: false, title: 'CowAgent', subtitle: '', providers: {}, api_bases: {} };
 

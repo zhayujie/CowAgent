@@ -162,6 +162,51 @@ window.addEventListener('focus', clearViewingUnread);
 document.addEventListener('visibilitychange', clearViewingUnread);
 
 // =====================================================================
+// Replies running without a stream here
+// =====================================================================
+// The page was reloaded mid-reply, or another client asked. Only their rows
+// need them: opening such a conversation picks its stream up (loadHistory).
+const _RUNNING_POLL_MS = 5000;
+const _runningElsewhere = new Map();   // runtimeSessionKey -> { sid, agentId }
+let _runningPollTimer = null;
+let _runningSync = 0;
+
+/** Ask the server what is running; asks again for as long as anything listed is. */
+function syncRunningSessions() {
+    clearTimeout(_runningPollTimer);
+    const sync = ++_runningSync;
+    // A reply streamed here when asked may be over by the time the answer is in.
+    const streamedHere = { ...sessionActiveRequest };
+    const again = () => {
+        if (_runningElsewhere.size) _runningPollTimer = setTimeout(syncRunningSessions, _RUNNING_POLL_MS);
+    };
+    return fetch('/api/running_sessions')
+        // A backend without this endpoint just shows no such marks.
+        .then(r => (r.ok ? r.json() : {}))
+        .then(data => {
+            if (sync !== _runningSync) return;
+            const listed = new Set(_sessionItems.map(s => s.session_id));
+            const before = new Map(_runningElsewhere);
+            _runningElsewhere.clear();
+            (Array.isArray(data.sessions) ? data.sessions : []).forEach(s => {
+                const key = runtimeSessionKey(s.session_id, s.agent_id || undefined);
+                if (!listed.has(s.session_id) || streamedHere[key] || sessionActiveRequest[key]) return;
+                _runningElsewhere.set(key, { sid: s.session_id, agentId: s.agent_id });
+            });
+            if (data.status === 'success') {
+                before.forEach(({ sid, agentId }, key) => {
+                    if (!_runningElsewhere.has(key) && !sessionActiveRequest[key] && listed.has(sid)) {
+                        markSessionUnread(sid, agentId);
+                    }
+                });
+            }
+            refreshSessionStatus();
+            again();
+        })
+        .catch(() => { if (sync === _runningSync) again(); });
+}
+
+// =====================================================================
 // Session row status
 // =====================================================================
 function _rowAgent(agentId) {
@@ -171,7 +216,7 @@ function _rowAgent(agentId) {
 /** 'running' | 'unread' | 'draft' | '' for one conversation, highest first. */
 function sessionStatusOf(sid, agentId) {
     const key = runtimeSessionKey(sid, _rowAgent(agentId));
-    if (sessionActiveRequest[key]) return 'running';
+    if (sessionActiveRequest[key] || _runningElsewhere.has(key)) return 'running';
     if (_unread.has(key)) return 'unread';
     // The open conversation's draft is right there in the composer.
     if (_drafts[key] && key !== runtimeSessionKey(sessionId)) return 'draft';
@@ -202,6 +247,8 @@ function applySessionStatus(item) {
 
 /** Repaint every row's status, plus the hint on collapsed project headers. */
 function refreshSessionStatus() {
+    // Streamed here now, so this page sees it end by itself.
+    _runningElsewhere.forEach((_, key) => { if (sessionActiveRequest[key]) _runningElsewhere.delete(key); });
     document.querySelectorAll('.session-item[data-session-id]').forEach(applySessionStatus);
     if (typeof _sessionGroups !== 'function' || _sessionGroupMode !== 'project') return;
     const groups = new Map(_sessionGroups().map(g => [g.key, g]));

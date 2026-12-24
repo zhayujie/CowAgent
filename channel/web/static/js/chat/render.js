@@ -1024,6 +1024,8 @@ function loadHistory(page, untilSeq) {
     if (historyLoading) return Promise.resolve();
     historyLoading = true;
     const historySessionId = sessionId;
+    const historyKey = runtimeSessionKey(historySessionId);
+    const requestAtLoad = page === 1 ? sessionActiveRequest[historyKey] : null;
     const epoch = historyEpoch;
 
     // A shared conversation labels each bubble with its author and paints the
@@ -1066,11 +1068,30 @@ function loadHistory(page, untilSeq) {
             // A reply this page already streams owns its unfinished turn, so the
             // stored copy stays out. Otherwise a reply still in flight on the
             // server (the page was reloaded mid-reply) is picked up once, and
-            // continues in the bubble of its stored steps.
-            const streamedHere = isFirstLoad && !!sessionActiveRequest[runtimeSessionKey(historySessionId)];
+            // continues in the bubble of its stored steps. So is one this page
+            // streams without having all of it (see _reattachStream).
+            const localRequest = isFirstLoad ? sessionActiveRequest[historyKey] : null;
+            const partialHere = !!localRequest && !!streamBuffers[localRequest]?.partial;
+            const streamedHere = !!localRequest && !partialHere;
             const active = isFirstLoad && !streamedHere ? data.active_request : null;
-            const resume = active && active.request_id && !resumedRequests.has(active.request_id) ? active : null;
+            const resume = active && active.request_id
+                && expiredResumes.get(active.request_id) !== (active.after_seq || 0) ? active : null;
             let resumeEl = null;
+
+            // The stored copy takes over: what the stream drew while this was
+            // loading would show the same reply twice.
+            if (requestAtLoad && !streamedHere) {
+                messagesDiv.querySelectorAll(`[data-request-id="${CSS.escape(requestAtLoad)}"]`)
+                    .forEach(el => el.remove());
+            }
+            // Nothing left to follow: the reply ended while this was loading.
+            if (partialHere && (!resume || resume.request_id !== localRequest)) {
+                detachLocalStream(localRequest);
+                delete sessionActiveRequest[historyKey];
+                refreshSessionStatus();
+                resetSendBtnSendMode();
+                onTurnSettled(historyKey, 'background');
+            }
 
             data.messages.forEach(msg => {
                 const hasContent = msg.content && msg.content.trim();
@@ -1155,7 +1176,7 @@ function loadHistory(page, untilSeq) {
             // no bubble of its own to write on (nothing stored yet, or a
             // teammate spoke last) it continues in a fresh one.
             if (resume) {
-                resumedRequests.add(resume.request_id);
+                detachLocalStream(resume.request_id);
                 setSendBtnCancelMode(resume.request_id);
                 startSSE(
                     resume.request_id,

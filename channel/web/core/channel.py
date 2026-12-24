@@ -676,8 +676,10 @@ class WebChannel(ChatChannel):
         transcript up to ``stored_seq`` and follow the stream after
         ``after_seq``. ``stored_seq`` is None before the run has started, when
         nothing of the reply is stored and the whole stream is to follow.
-        None when nothing is in flight.
+        None when nothing is in flight. A turn still waiting in the session
+        queue does not hide the one running ahead of it.
         """
+        waiting = None
         try:
             from agent.registry import get_agent_registry
             owner = get_agent_registry().get(agent_id).id
@@ -692,13 +694,35 @@ class WebChannel(ChatChannel):
                 continue
             with state.condition:
                 if state.closed or state.main_done or state.stream_complete:
-                    return None
-                return {
+                    break
+                live = {
                     "request_id": request_id,
                     "stored_seq": state.stored_seq,
                     "after_seq": state.stored_event_seq,
                 }
-        return None
+            if live["stored_seq"] is not None:
+                return live
+            waiting = waiting or live
+        return waiting
+
+    def running_sessions(self) -> List[dict]:
+        """Every reply still in flight, as ``{"session_id", "agent_id", "request_id"}``."""
+        with self._sse_streams_lock:
+            streams = list(self.sse_streams.items())
+        running = []
+        for request_id, state in streams:
+            session_id = self.request_to_session.get(request_id)
+            if not session_id:
+                continue
+            with state.condition:
+                if state.closed or state.main_done or state.stream_complete:
+                    continue
+            running.append({
+                "session_id": session_id,
+                "agent_id": self.request_to_agent.get(request_id) or "",
+                "request_id": request_id,
+            })
+        return running
 
     # ------------------------------------------------------------------
     # TTS auto-dispatch
