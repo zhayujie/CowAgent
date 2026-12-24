@@ -65,7 +65,7 @@ const CatalogModelSelector: React.FC<ModelSelectorProps> = ({ sessionId }) => {
     refresh(sessionId)
   }
 
-  const select = async (provider: string | null, nextModel: string | null) => {
+  const select = async (provider: string, nextModel: string) => {
     // Keep the menu open if the change fails, so the inline error is visible.
     const ok = await apply(sessionId, { provider, model: nextModel })
     if (ok) close()
@@ -111,7 +111,8 @@ const CatalogModelSelector: React.FC<ModelSelectorProps> = ({ sessionId }) => {
                 key={`${p.id}:${m}`}
                 type="button"
                 data-active-model={active ? '' : undefined}
-                onClick={() => select(active && pinned ? null : p.id, active && pinned ? null : m)}
+                // Clicking the pinned model again keeps it: a second click means "use this one".
+                onClick={() => (active && pinned ? close() : select(p.id, m))}
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left cursor-pointer transition-colors ${
                   active ? 'bg-accent-soft text-accent' : 'hover:bg-surface-2 text-content'
                 }`}

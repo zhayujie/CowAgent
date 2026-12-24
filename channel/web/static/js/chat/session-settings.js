@@ -294,11 +294,11 @@ function renderModelMenu() {
         parts.push(`<div class="composer-menu-title"${current}>${escapeHtml(localizedLabel(p.label))}</div>`);
         (p.models || []).forEach(m => {
             const active = m === activeModel && p.id === activeProvider;
-            // Clicking the already-pinned model clears the pin (back to global);
-            // "follow global" is no longer a separate row.
-            const arg = (active && pinned)
-                ? 'null, null'
-                : `'${_wsAttr(p.id)}','${_wsAttr(m)}'`;
+            // Clicking the pinned model again keeps it: a second click means
+            // "use this one", not "go back to the default".
+            const action = (active && pinned)
+                ? '_closeComposerMenus()'
+                : `selectSessionModel('${_wsAttr(p.id)}','${_wsAttr(m)}')`;
             const alias = _modelAlias([p], p.id, m);
             const body = alias
                 ? `<span class="composer-menu-name">${escapeHtml(alias)}</span>
@@ -306,7 +306,7 @@ function renderModelMenu() {
                 : `<span class="composer-menu-name">${escapeHtml(m)}</span>`;
             parts.push(`
                 <button class="composer-menu-item ${active ? 'active' : ''}"
-                        onclick="selectSessionModel(${arg})">
+                        onclick="${action}">
                     <i class="fas fa-microchip"></i>
                     <span class="composer-menu-body">
                         ${body}
@@ -329,7 +329,7 @@ function _scrollModelMenuToActive(menu) {
     menu.scrollTop = Math.max(0, offset - (menu.clientHeight - target.offsetHeight) / 2);
 }
 
-/** Pin a model for this session; pass nulls to follow the global model again. */
+/** Pin a model for this session. */
 async function selectSessionModel(provider, model) {
     _closeComposerMenus();
     await _applySessionSettings({ provider: provider, model: model });
