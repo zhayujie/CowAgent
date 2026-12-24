@@ -124,6 +124,10 @@ def test_pre_keeps_code_as_written(html, expected):
 @pytest.mark.parametrize(
     "html, base_url, expected",
     [
+        pytest.param('Before<img src="https://[broken/path"> after<img src="ok.png">',
+                     "https://example.org/", "Before after![](https://example.org/ok.png)", id="broken-src"),
+        pytest.param('Before<img data-src="https://[broken/path"> after', "",
+                     "Before after", id="broken-lazy-src"),
         pytest.param('<base href="https://cdn.example.org/assets/"><img src="chart.png">',
                      "https://example.org/news/", "![](https://cdn.example.org/assets/chart.png)", id="cdn-base"),
         pytest.param('<base target="_blank"><base href="../assets/"><base href="/ignored/"><img src="chart.png">',
