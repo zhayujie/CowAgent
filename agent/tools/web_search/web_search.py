@@ -1156,18 +1156,29 @@ class WebSearch(BaseTool):
     # Context.dev
     # ------------------------------------------------------------------
 
-    def _search_context(self, query: str, count: int) -> ToolResult:
+    # Shared freshness windows mapped to Context.dev's `freshness` values. Any other
+    # input (noLimit, custom date ranges, non-strings) sends no time filter.
+    _CONTEXT_FRESHNESS = {
+        "oneDay": "last_24_hours", "oneWeek": "last_week",
+        "oneMonth": "last_month", "oneYear": "last_year",
+    }
+
+    def _search_context(self, query: str, count: int, freshness: str = "noLimit") -> ToolResult:
         if len(query) > 500:
             return ToolResult.fail("Error: Context.dev search queries must be at most 500 characters.")
+        body = {
+            "query": query, "numResults": count,
+            "highlightsOptions": {"enabled": True, "maxCharacters": 1000},
+            "timeoutOpts": {"milliseconds": 25000, "behavior": "fail"},
+        }
+        window = self._CONTEXT_FRESHNESS.get(freshness) if isinstance(freshness, str) else None
+        if window:
+            body["freshness"] = window
         try:
             resp = requests.post(
                 "https://api.context.dev/v1/web/search",
                 headers={"Authorization": f"Bearer {_get_api_key('context')}", "Content-Type": "application/json"},
-                json={
-                    "query": query, "numResults": count,
-                    "highlightsOptions": {"enabled": True, "maxCharacters": 1000},
-                    "timeoutOpts": {"milliseconds": 25000, "behavior": "fail"},
-                },
+                json=body,
                 timeout=DEFAULT_TIMEOUT, allow_redirects=False,
             )
             if resp.status_code != 200:
