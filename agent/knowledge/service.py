@@ -107,10 +107,11 @@ class KnowledgeService:
         r'^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$',
         re.IGNORECASE,
     )
-    # An optional "— summary" suffix on an index line. Links are percent-encoded
-    # by _link(), so the path never contains ")", which lets the summary be
-    # matched non-greedily up to the end of the line.
-    INDEX_SUMMARY_RE = re.compile(r'\]\(([^)\s]+)\)\s*(?:—|–|--?)\s*(.+?)\s*$')
+    # Hand-written links can enclose paths with spaces or parentheses in <...>.
+    # Generated links percent-encode those characters.
+    INDEX_SUMMARY_RE = re.compile(
+        r'\]\((?:\s*<([^<>]+)>\s*|([^)\s]+))\)\s*(?:—|–|--?)\s*(.+?)\s*$'
+    )
     IMPORT_EXTENSIONS = {".md", ".txt"}
     MAX_IMPORT_FILES = 100
     MAX_IMPORT_FILE_SIZE = 10 * 1024 * 1024
@@ -395,11 +396,12 @@ class KnowledgeService:
             match = self.INDEX_SUMMARY_RE.search(line)
             if not match:
                 continue
-            target = unquote(match.group(1).strip())
+            bracketed, bare, summary = match.groups()
+            target = unquote(bracketed or bare)
             if target.startswith("./"):
                 target = target[2:]
             if target:
-                summaries[target] = match.group(2).strip()
+                summaries[target] = summary.strip()
         return summaries
 
     def _validate_document_paths(self, paths: Iterable[str]):
