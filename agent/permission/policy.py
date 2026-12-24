@@ -1081,7 +1081,9 @@ def _read_only_write_form(
 # `date`, `hostname` and `sysctl` print system state, and change it when given
 # a value: the clock, the host name, a kernel parameter. POSIX spellings only:
 # cmd's `date /t` and PowerShell's `date -Format` read the same words differently.
-_DATE_VALUE_FLAGS = frozenset({"-d", "--date", "-f", "--file", "-r", "--reference"})
+_DATE_VALUE_FLAGS = frozenset({"--date", "--file", "--reference", "--rfc-3339"})
+# A short cluster whose last letter takes the next word as its value, as in `date -ud @0`.
+_DATE_VALUE_CLUSTER_RE = re.compile(r"-[^dfrvIs]*[dfrv]")
 
 
 def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
@@ -1094,13 +1096,14 @@ def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
                 for letter in arg[1:]:
                     if letter == "s":
                         return arg
-                    if letter in "dfrI":
+                    if letter in "dfrvI":
                         break  # the rest of the word is this option's value
         # `date MMDDhhmm[[CC]YY]` sets the clock; only a `+FORMAT` operand prints.
         # BSD `date -j` parses the operand without setting anything.
         if any(_is_short_cluster(a) and "j" in a[1:] for a in args):
             return None
-        for operand in _operands(args, _DATE_VALUE_FLAGS):
+        clusters = {a for a in args if _DATE_VALUE_CLUSTER_RE.fullmatch(a)}
+        for operand in _operands(args, _DATE_VALUE_FLAGS | clusters):
             if not operand.startswith("+"):
                 return operand
         return None
