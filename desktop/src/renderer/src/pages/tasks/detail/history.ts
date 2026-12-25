@@ -5,7 +5,7 @@
 import apiClient from '../../../api/client'
 import { handoffPayload } from '../../../lib/handoff'
 import type { Attachment, ChatMessage, HistoryMessage, MessageStep } from '../../../types'
-import type { BoardApproval, BoardTaskDetail } from '../../../taskTypes'
+import type { BoardApproval, BoardTaskDetail, TaskPerson, TaskReply } from '../../../taskTypes'
 import { isActiveStatus } from '../taskFormat'
 
 // A decision's line in the transcript (agent/task/approval.py, and the
@@ -151,7 +151,7 @@ export interface AgentEntry {
 }
 
 export type TranscriptEntry =
-  | { kind: 'user'; key: string; text: string; at: number; queued?: boolean }
+  | { kind: 'user'; key: string; text: string; at: number; queued?: boolean; by?: TaskPerson }
   | AgentEntry
   | { kind: 'approval'; key: string; approval: BoardApproval }
 
@@ -178,6 +178,32 @@ export interface SentReply {
   taskId: number
   text: string
   at: number
+}
+
+// How much of `text` this reply is, from its start; 0 when it is not there.
+function replyLength(text: string, reply: TaskReply): number {
+  const said = userText(reply.text)
+  if (!said) return 0
+  const found = [said, `${reply.by.name}: ${said}`].find((s) => text === s || text.startsWith(`${s}\n\n`))
+  return found ? found.length : 0
+}
+
+/** What was sent, one entry per person: follow-ups that arrive together reach
+ *  the Agent as one message. `replies` is used up as they are found. */
+function userEntries(key: string, text: string, at: number, replies: TaskReply[], queued?: boolean): TranscriptEntry[] {
+  const out: TranscriptEntry[] = []
+  let rest = text
+  while (rest) {
+    const i = replies.findIndex((r) => replyLength(rest, r) > 0)
+    if (i < 0) break
+    const [reply] = replies.splice(i, 1)
+    out.push({
+      kind: 'user', key: `${key}:${out.length}`, text: userText(reply.text), at: reply.created_at, queued, by: reply.by,
+    })
+    rest = rest.slice(replyLength(rest, reply)).trim()
+  }
+  if (rest) out.push({ kind: 'user', key, text: rest, at, queued })
+  return out
 }
 
 /**
@@ -235,13 +261,14 @@ export function buildTranscript(
   }
 
   const entries: TranscriptEntry[] = []
+  const replies = (task.replies || []).slice()
   let liveKey: string | null = null
   let lastReply: AgentEntry | null = null
   let lastShownUser = ''
   for (let ri = 0; ri < rounds.length; ri++) {
     const r = rounds[ri]
     if (r.user && r.user !== lastShownUser) {
-      entries.push({ kind: 'user', key: `u:${ri}`, text: r.user, at: r.userAt })
+      entries.push(...userEntries(`u:${ri}`, r.user, r.userAt, replies))
       lastShownUser = r.user
     }
     for (const msg of r.replies) {
@@ -281,9 +308,9 @@ export function buildTranscript(
     sentSeen = true
   }
   if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
-    entries.push({ kind: 'user', key: 'pending-input', text: pendingText, at: Date.now() / 1000, queued: true })
+    entries.push(...userEntries('pending-input', pendingText, Date.now() / 1000, replies, true))
   } else if (shownSent) {
-    entries.push({ kind: 'user', key: 'sent-input', text: shownSent.text, at: shownSent.at })
+    entries.push({ kind: 'user', key: 'sent-input', text: shownSent.text, at: shownSent.at, by: task.me })
   }
   if (task.status === 'done' && lastReply) lastReply.result = true
 

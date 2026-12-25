@@ -572,7 +572,11 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
 
     for (const entry of transcript.entries) {
       if (entry.kind === 'user') {
-        items.push(<UserItem key={entry.key} text={entry.text} at={entry.at} queued={entry.queued} />)
+        items.push(
+          <UserItem
+            key={entry.key} text={entry.text} at={entry.at} queued={entry.queued} by={entry.by} shared={!!shownTask.me}
+          />
+        )
       } else if (entry.kind === 'approval') {
         items.push(
           <ApprovalItem key={entry.key} approval={entry.approval} agent={agent} onDecided={onApprovalDecided} />
@@ -660,7 +664,7 @@ const TaskDetailPage: React.FC<TaskDetailPageProps> = () => {
 
     for (const extra of appended) {
       if (extra.type === 'user') {
-        items.push(<UserItem key={extra.key} text={extra.text} at={extra.at} files={extra.files} />)
+        items.push(<UserItem key={extra.key} text={extra.text} at={extra.at} files={extra.files} by={shownTask.me} shared={!!shownTask.me} />)
       } else if (extra.type === 'pending') {
         items.push(<PendingItem key={extra.key} agent={agent} />)
       } else if (liveMsg && live && !live.entryKey) {

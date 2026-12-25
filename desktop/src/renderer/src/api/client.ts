@@ -32,6 +32,7 @@ import type {
   SyncAction,
 } from '../assetsTypes'
 import type {
+  AuthState,
   ConfigData,
   ChannelInfo,
   ChannelAccessView,
@@ -2142,14 +2143,14 @@ class ApiClient {
   // Auth (web_password) — placeholder for future use
   // ---------------------------------------------------------
 
-  async authCheck(): Promise<{ status: string; auth_required: boolean; authenticated?: boolean }> {
+  async authCheck(): Promise<AuthState> {
     return this.request('/auth/check')
   }
 
-  async authLogin(password: string): Promise<ApiResult & { token?: string; reason?: string; retry_after?: number }> {
+  async authLogin(password: string, username = ''): Promise<ApiResult & { token?: string; reason?: string; retry_after?: number }> {
     const res = await this.request<ApiResult & { token?: string; reason?: string; retry_after?: number }>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password, device: await deviceInfo() }),
+      body: JSON.stringify({ password, username, device: await deviceInfo() }),
     })
     if (res.status === 'success' && res.token) {
       this.setAuthToken(res.token)

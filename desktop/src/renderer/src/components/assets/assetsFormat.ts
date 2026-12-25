@@ -33,6 +33,11 @@ function kindLabel(kind: string): string {
   return label === key ? t('assets_kind_edit') : label
 }
 
+/** Who made a version, where that is known, and the device it was made on. */
+export function versionBy(v: Pick<AssetVersion, 'member' | 'device_name'>): string {
+  return [v.member, v.device_name].filter(Boolean).join(' · ')
+}
+
 export function versionTitle(v: Pick<AssetVersion, 'parents' | 'kind' | 'merged_from'> & { files: { path: string }[] }): string {
   const files = v.files || []
   if (isFirstVersion(v)) return tf('assets_kind_first', { n: files.length })

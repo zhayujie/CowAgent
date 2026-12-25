@@ -29,6 +29,7 @@ import AssetsConflictDialog from './components/assets/AssetsConflictDialog'
 import RemoteProblem, { type RemoteProblemReason } from './components/instances/RemoteProblem'
 import { checkRemote, useInstanceStore } from './store/instanceStore'
 import apiClient from './api/client'
+import type { AuthState } from './types'
 import { t } from './i18n'
 import ChatPage from './pages/ChatPage'
 import { VOICE_TOGGLE_EVENT } from './components/ChatInput'
@@ -46,6 +47,7 @@ import CustomPage, { CustomPageActions } from './pages/CustomPage'
 import MenuEditor from './components/MenuEditor'
 import { useAgentStore } from './store/agentStore'
 import { useMenuStore } from './store/menuStore'
+import { accountChanged, useAccountStore } from './store/accountStore'
 import { product } from '@product'
 
 const App: React.FC = () => {
@@ -106,6 +108,18 @@ const App: React.FC = () => {
     }
   }, [])
 
+  // Let the signed-in person in. When somebody else used this client last,
+  // their open conversation is not this person's to read: start a new one.
+  const admit = useCallback(
+    (res: AuthState | null) => {
+      const user = res?.user || null
+      useAccountStore.getState().setUser(user)
+      if (user && accountChanged(user, instance?.id || '')) useSessionStore.getState().newSession()
+      setAuthState('ok')
+    },
+    [instance],
+  )
+
   // Once the backend is ready, check whether a web_password is set. If so and
   // this session isn't authenticated, show the login gate before the app.
   useEffect(() => {
@@ -120,7 +134,13 @@ const App: React.FC = () => {
       void checkRemote(instance).then((problem) => {
         if (cancelled) return
         setRemoteProblem(problem)
-        if (!problem) setAuthState('ok')
+        if (problem) return
+        apiClient
+          .authCheck()
+          .catch(() => null)
+          .then((res) => {
+            if (!cancelled) admit(res)
+          })
       })
       return () => {
         cancelled = true
@@ -131,7 +151,8 @@ const App: React.FC = () => {
       .then((res) => {
         if (cancelled) return
         const needLogin = res.auth_required && !res.authenticated
-        setAuthState(needLogin ? 'need_login' : 'ok')
+        if (needLogin) setAuthState('need_login')
+        else admit(res)
       })
       .catch(() => {
         // If the check itself fails, don't hard-block the user — assume no auth
@@ -141,7 +162,7 @@ const App: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [ready, baseUrl, instance, authAttempt])
+  }, [ready, baseUrl, instance, authAttempt, admit])
 
   // A token can stop working while the app is open (the password was changed
   // in a browser, or it expired). Confirm with the backend before showing the
@@ -317,7 +338,7 @@ const App: React.FC = () => {
   }
 
   if (authState === 'need_login') {
-    return <LoginGate onAuthenticated={() => setAuthState('ok')} />
+    return <LoginGate onAuthenticated={() => void apiClient.authCheck().catch(() => null).then(admit)} />
   }
 
   // Optional gate from '@product', shown after the local auth check passes.

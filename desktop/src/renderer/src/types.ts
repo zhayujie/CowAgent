@@ -1517,3 +1517,20 @@ declare global {
     electronAPI?: ElectronAPI
   }
 }
+
+/** Who a client is signed in as (GET /auth/check). */
+export interface AccountUser {
+  id: string
+  name: string
+  username: string
+  role: 'owner' | 'admin' | 'member'
+}
+
+export interface AuthState {
+  status: string
+  auth_required: boolean
+  authenticated?: boolean
+  /** The instance has members, so signing in takes a username too. */
+  accounts?: boolean
+  user?: AccountUser
+}

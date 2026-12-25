@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { t } from '../i18n'
+import { useIsMember } from '../store/accountStore'
 import { product } from '@product'
 import BasicSettings from './settings/BasicSettings'
 import ModelsTab from './settings/ModelsTab'
@@ -16,6 +17,8 @@ type Tab = 'basic' | 'models' | 'devices'
 const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) => {
   const location = useLocation()
   const navigate = useNavigate()
+  // Of the settings a member gets the devices only.
+  const isMember = useIsMember()
   const modelsTabHidden = product.models?.hideModelsTab === true
   // Deep links: /settings?tab=models, /settings?focus=password. The tab also
   // lives in the URL so a remount (e.g. after a backend restart) keeps it.
@@ -55,8 +58,8 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
   }
 
   const tabs: { key: Tab; label: string }[] = [
-    { key: 'basic', label: t('settings_tab_basic') },
-    ...(modelsTabHidden ? [] : [{ key: 'models' as Tab, label: t('settings_tab_models') }]),
+    ...(isMember ? [] : [{ key: 'basic' as Tab, label: t('settings_tab_basic') }]),
+    ...(modelsTabHidden || isMember ? [] : [{ key: 'models' as Tab, label: t('settings_tab_models') }]),
     { key: 'devices', label: t('settings_tab_devices') },
   ]
 
@@ -75,7 +78,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
               key={tb.key}
               onClick={() => switchTab(tb.key)}
               className={`relative px-4 py-2.5 text-sm font-medium cursor-pointer transition-colors -mb-px border-b-2 ${
-                tab === tb.key
+                (isMember ? 'devices' : tab) === tb.key
                   ? 'text-accent border-accent'
                   : 'text-content-tertiary border-transparent hover:text-content-secondary'
               }`}
@@ -85,7 +88,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
           ))}
         </div>
 
-        {tab === 'devices' ? (
+        {tab === 'devices' || isMember ? (
           <DevicesTab onGoToPassword={goToPassword} onGoToIntegrations={() => navigate('/integrations?tab=settings')} />
         ) : tab === 'basic' || modelsTabHidden ? (
           <BasicSettings

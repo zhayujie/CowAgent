@@ -37,6 +37,7 @@ import { useInstanceStore } from '../store/instanceStore'
 import { useMenuStore } from '../store/menuStore'
 import { useTaskStore } from '../store/taskStore'
 import { groupLabel, itemIcon, itemLabel, itemRoute, itemShows } from '../lib/menu'
+import { memberMayOpen, useIsMember } from '../store/accountStore'
 import { product } from '@product'
 
 // Fallback shown when app.getVersion() is unavailable (dev/web preview). Keep
@@ -91,10 +92,12 @@ const NavRail: React.FC<NavRailProps> = ({ onLangChange }) => {
   // The Tasks entry's label and icon follow whether background tasks exist.
   useTaskStore((s) => s.enabled)
   const openMenuEditor = useMenuStore((s) => s.openEditor)
+  const isMember = useIsMember()
+  const shows = (item: MenuItem) => itemShows(item) && (!isMember || item.type !== 'builtin' || memberMayOpen(item.view))
   // Always draw by group — the built-in menu is "Chat" / "Manage" until the
   // user saves their own. Empty groups (e.g. footer-only Monitor) drop out.
   const sections: { group: MenuGroup; items: MenuItem[] }[] = menu.groups
-    .map((group) => ({ group, items: group.items.filter(itemShows) }))
+    .map((group) => ({ group, items: group.items.filter(shows) }))
     .filter((s) => s.items.length)
 
   const openItem = (item: MenuItem) => {
@@ -224,18 +227,20 @@ const NavRail: React.FC<NavRailProps> = ({ onLangChange }) => {
                 <div className="flex-1 min-w-0 px-3 pt-1 pb-1 text-[11px] font-medium text-content-tertiary truncate select-none">
                   {groupLabel(group)}
                 </div>
-                <Tooltip label={t('menu_edit')} placement="right">
-                  <button
-                    type="button"
-                    onClick={() => openMenuEditor()}
-                    aria-label={t('menu_edit')}
-                    className="flex-shrink-0 w-6 h-6 inline-flex items-center justify-center rounded-md
-                               text-content-tertiary opacity-0 group-hover/head:opacity-100 hover:opacity-100
-                               hover:bg-surface-2 hover:text-content cursor-pointer transition-opacity"
-                  >
-                    <SquarePen size={11} />
-                  </button>
-                </Tooltip>
+                {!isMember && (
+                  <Tooltip label={t('menu_edit')} placement="right">
+                    <button
+                      type="button"
+                      onClick={() => openMenuEditor()}
+                      aria-label={t('menu_edit')}
+                      className="flex-shrink-0 w-6 h-6 inline-flex items-center justify-center rounded-md
+                                 text-content-tertiary opacity-0 group-hover/head:opacity-100 hover:opacity-100
+                                 hover:bg-surface-2 hover:text-content cursor-pointer transition-opacity"
+                    >
+                      <SquarePen size={11} />
+                    </button>
+                  </Tooltip>
+                )}
               </div>
             )}
             <div className="space-y-0.5">
@@ -421,6 +426,7 @@ const FooterMenu: React.FC<{
   onCheckUpdate: () => void
   onOpenLink: (url: string) => void
 }> = ({ theme, checking, pendingUpdate, upToDate, themeId, themes, onThemeId, onThemesOpen, onAddTheme, onLogs, onEditMenu, onTheme, onLanguage, onCheckUpdate, onOpenLink }) => {
+  const isMember = useIsMember()
   const updateLabel = checking
     ? t('update_checking')
     : upToDate
@@ -476,8 +482,8 @@ const FooterMenu: React.FC<{
       trailing={getLang() === 'zh' ? 'EN' : '中'}
       onClick={onLanguage}
     />
-    <MenuItem icon={<SquarePen size={16} />} label={t('menu_edit')} onClick={onEditMenu} />
-    <MenuItem icon={<ScrollText size={16} />} label={t('menu_logs')} onClick={onLogs} />
+    {!isMember && <MenuItem icon={<SquarePen size={16} />} label={t('menu_edit')} onClick={onEditMenu} />}
+    {!isMember && <MenuItem icon={<ScrollText size={16} />} label={t('menu_logs')} onClick={onLogs} />}
   </div>
   )
 }

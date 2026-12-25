@@ -18,7 +18,7 @@ import { parseAttachmentMarkers } from '../../../lib/fileKind'
 import { relTime } from '../taskFormat'
 import { tint } from './status'
 import type { AgentProfile, Attachment, ChatMessage } from '../../../types'
-import type { BoardApproval } from '../../../taskTypes'
+import type { BoardApproval, TaskPerson } from '../../../taskTypes'
 
 export type Speaker = Pick<AgentProfile, 'id' | 'name' | 'avatar' | 'avatar_rev'> | null
 
@@ -93,21 +93,38 @@ const UserFiles: React.FC<{ files: Attachment[] }> = ({ files }) => {
   )
 }
 
-export const UserItem: React.FC<{ text: string; at: number; queued?: boolean; files?: Attachment[] }> = ({
+/** `by` is who wrote it, where that is known; `shared` whether the instance
+ *  has members, without whom it is "you". */
+export const UserItem: React.FC<{
+  text: string
+  at: number
+  queued?: boolean
+  files?: Attachment[]
+  by?: TaskPerson
+  shared?: boolean
+}> = ({
   text,
   at,
   queued,
   files,
+  by,
+  shared,
 }) => {
   const parsed = files ? { text, attachments: files } : parseAttachmentMarkers(text)
   return (
     <div className="group/item relative flex gap-3 pb-[18px]">
       <ThreadLine top="top-9" />
       <div className="relative z-[1] w-8 h-8 shrink-0 rounded-full flex items-center justify-center bg-surface-2 text-content-tertiary">
-        <User size={14} />
+        {by?.avatar ? (
+          <img src={by.avatar} alt="" referrerPolicy="no-referrer" className="w-8 h-8 rounded-full object-cover" />
+        ) : by?.name ? (
+          <AgentAvatar agent={{ id: `person:${by.id}`, name: by.name }} size={32} />
+        ) : (
+          <User size={14} />
+        )}
       </div>
       <div className="min-w-0 flex-1">
-        <ItemHead who={t('task_you')} what={t('task_followup')} when={formatTime(at)}>
+        <ItemHead who={by?.name || t(shared ? 'task_someone' : 'task_you')} what={t('task_followup')} when={formatTime(at)}>
           {queued && (
             <span className="inline-flex items-center gap-1 text-[11px] text-content-tertiary">
               <Clock size={11} />

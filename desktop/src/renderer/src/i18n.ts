@@ -1531,6 +1531,9 @@ const translations: Record<string, Record<string, string>> = {
     login_placeholder: '访问密码',
     login_submit: '进入',
     login_error: '密码错误，请重试',
+    login_error_account: '账号或密码错误，请重试',
+    login_title_account: '登录',
+    login_username: '账号',
     login_locked: '尝试次数过多，请 {n} 分钟后再试',
     login_checking: '验证中...',
     // slash command descriptions
@@ -3088,6 +3091,9 @@ const translations: Record<string, Record<string, string>> = {
     login_placeholder: 'Access password',
     login_submit: 'Enter',
     login_error: 'Wrong password, please try again',
+    login_error_account: 'Wrong username or password, please try again',
+    login_title_account: 'Sign in',
+    login_username: 'Username',
     login_locked: 'Too many attempts. Try again in {n} min',
     login_checking: 'Verifying...',
     // slash command descriptions

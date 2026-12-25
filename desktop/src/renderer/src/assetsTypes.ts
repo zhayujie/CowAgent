@@ -77,6 +77,8 @@ export interface AssetVersion {
   time: number
   device_name: string
   device_id: string
+  /** Who made the change, where the instance knows its people. */
+  member?: string
   kind: string
   summary: string
   parents: string[]

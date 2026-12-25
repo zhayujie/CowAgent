@@ -83,9 +83,24 @@ export interface BoardTaskRef {
 }
 
 /** The detail endpoint adds the full result, the input waiting for a round and its relations. */
+export interface TaskPerson {
+  id?: string
+  name?: string
+  avatar?: string
+}
+
+export interface TaskReply {
+  text: string
+  created_at: number
+  by: TaskPerson
+}
+
 export interface BoardTaskDetail extends BoardTask {
   result: string
   pending_display: string
+  /** Whoever is looking, and who sent the follow-ups; absent while the instance has a single user. */
+  me?: TaskPerson
+  replies?: TaskReply[]
   origin: Record<string, unknown>
   parent: BoardTaskRef | null
   children: BoardTaskRef[]

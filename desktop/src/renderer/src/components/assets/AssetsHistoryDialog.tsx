@@ -15,6 +15,7 @@ import {
   assetsTime,
   isFirstVersion,
   versionGraph,
+  versionBy,
   versionTitle,
   type GraphRow,
   type VersionGraph,
@@ -256,7 +257,7 @@ const AssetsHistoryDialog: React.FC = () => {
               )}
             </div>
             <div className="mt-px text-[11px] text-content-tertiary truncate">
-              {v.device_name} · {assetsTime(v.time)}
+              {versionBy(v)} · {assetsTime(v.time)}
             </div>
           </div>
         </button>
@@ -375,7 +376,7 @@ function Detail({
         <div className="min-w-0 flex-1">
           <div className="font-semibold text-content truncate">{versionTitle(v)}</div>
           <div className="mt-0.5 text-xs text-content-tertiary">
-            {v.device_name} · {when} · <span className="font-mono">{v.id.slice(0, 8)}</span>
+            {versionBy(v)} · {when} · <span className="font-mono">{v.id.slice(0, 8)}</span>
           </div>
         </div>
         {!first && !!v.files.length && (

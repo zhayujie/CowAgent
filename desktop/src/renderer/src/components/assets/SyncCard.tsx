@@ -24,6 +24,7 @@ import {
   buildSyncModel,
   syncErrorText,
   syncSubText,
+  versionBy,
   versionTitle,
   type SyncModel,
   type SyncNode,
@@ -251,7 +252,7 @@ function VersionRow({ v, onOpen }: { v: AssetVersion; onOpen: () => void }) {
         <div className="text-[12.5px] font-medium text-content truncate transition-colors group-hover:text-accent">
           {versionTitle(v)}
         </div>
-        <div className="mt-0.5 text-xs text-content-tertiary truncate">{v.device_name}</div>
+        <div className="mt-0.5 text-xs text-content-tertiary truncate">{versionBy(v)}</div>
       </div>
       <span className="flex-shrink-0 mt-px text-[11.5px] text-content-tertiary">{assetsAgo(v.time)}</span>
     </button>
