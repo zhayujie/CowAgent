@@ -24,6 +24,10 @@ skip a fixed VCS/dependency directory denylist so results stay comparable across
 backends. no_ignore=true lifts both. A search that finds nothing while such a
 directory is present says so, naming it - which is the only time the exclusion
 is worth a word.
+
+Tiers 1-3 take every file for UTF-8. Files in another encoding, such as the GBK
+of Excel on Chinese Windows, go through the Python scan afterwards (see
+_with_other_encodings).
 """
 
 import fnmatch
@@ -34,7 +38,7 @@ import stat
 import subprocess
 import sys
 import time
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, Callable, Iterable, Iterator, List, Optional, Tuple
 
 import regex as re  # not stdlib re: .search() takes a real per-call timeout, stdlib re has none
 
@@ -42,6 +46,7 @@ from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils.truncate import truncate_line
 from common.deployment import is_mobile
 from common.log import logger
+from common.text_encoding import decode_text
 from common.utils import expand_path
 
 # Short label per backend method, surfaced in a debug log so we can tell which
@@ -74,6 +79,14 @@ _SKIP_DIR_NAMES = {
     ".mypy_cache", ".pytest_cache", "dist", "build", ".next",
     "target", "vendor", ".tox", "coverage", ".idea",
 }
+
+# With one of these, an ASCII pattern can match other characters, too: //.*TODO
+_ANY_CHARACTER = re.compile(r"\.|\[\^|\\[DSWwpPuUxX]")
+
+# What grep says instead of showing lines that it can't decode: BSD grep and GNU
+# grep before 3.5 among the results, newer GNU grep on stderr.
+_GREP_BINARY_STDOUT = re.compile(r"^Binary file (.+) matches\n", re.MULTILINE)
+_GREP_BINARY_STDERR = re.compile(r"^grep: (.+): binary file matches$", re.MULTILINE)
 
 # PowerShell ends a single-quoted string at any of these, not only at the
 # ASCII apostrophe, and a doubled one stands for itself (matches read.py).
@@ -527,7 +540,7 @@ class SearchFiles(BaseTool):
 
     # ------------------------------------------------------------- rg backend
     def _backend_rg(self, opts: "_SearchOptions") -> "_BackendResult":
-        cmd = ["rg", "--null", "--line-number", "--no-heading", "--with-filename", "--color", "never"]
+        cmd = ["rg", "--null", "--color", "never"]
         # The other backends search hidden files and dirs (e.g. .github/), and
         # rg skips them by default, so opt in here. The globs below still keep
         # .git, .venv and the other skipped dirs out unless no_ignore is set.
@@ -538,23 +551,34 @@ class SearchFiles(BaseTool):
         if not opts.no_ignore:
             for d in _SKIP_DIR_NAMES:
                 cmd += ["--glob", f"!{d}"]
+        else:
+            cmd.append("--no-ignore")
+        if opts.file_glob and opts.file_glob != "*":
+            cmd += ["--glob", opts.file_glob]
+        # A dot matches any character, but no byte that isn't part of one, so
+        # this lists the text files with a line that isn't UTF-8.
+        not_utf8 = cmd + ["--max-filesize", str(MAX_FILE_BYTES), "-l", "--invert-match",
+                          "-e", "^.*$", "--", opts.root]
+        cmd += ["--line-number", "--no-heading", "--with-filename"]
         # Keep a bounded source preview instead of rg's omission placeholder;
         # truncate_line applies the same display limit as the other backends.
         cmd += ["--max-columns", "1000", "--max-columns-preview"]
         if opts.ignore_case:
             cmd.append("-i")
-        if opts.no_ignore:
-            cmd.append("--no-ignore")
-        if opts.file_glob and opts.file_glob != "*":
-            cmd += ["--glob", opts.file_glob]
         if opts.output_mode == "files":
             cmd.append("-l")
         elif opts.output_mode == "count":
             cmd.append("-c")
         # `--` guards patterns that begin with a dash.
         cmd += ["-e", opts.pattern, "--", opts.root]
-        rows, timed_out = self._run_external(cmd, opts)
-        return _BackendResult(rows, timed_out)
+        outcome = self._run_external(cmd, opts)
+
+        def files() -> List[str]:
+            proc = self._run(not_utf8, opts)
+            return proc.stdout.decode("utf-8", errors="replace").split("\0")[:-1] if proc else []
+
+        wide = _ANY_CHARACTER.search(opts.pattern) is not None
+        return self._with_other_encodings(outcome, opts, files, wide)
 
     # ------------------------------------------------------------ grep backend
     def _backend_grep(self, opts: "_SearchOptions") -> "_BackendResult":
@@ -586,8 +610,8 @@ class SearchFiles(BaseTool):
             cmd.append("-n")
         cmd += ["-e", opts.pattern, opts.root]
         # BSD grep ignores --null with -c; aggregate framed matching lines instead.
-        rows, timed_out = self._run_external(cmd, opts, count_from_content=opts.output_mode == "count")
-        return _BackendResult(rows, timed_out)
+        outcome = self._run_external(cmd, opts, count_from_content=opts.output_mode == "count")
+        return self._with_other_encodings(outcome, opts, lambda: self._walk_files(opts))
 
     # ------------------------------------------------ powershell backend (win)
     def _backend_powershell(self, opts: "_SearchOptions") -> "_BackendResult":
@@ -644,7 +668,7 @@ class SearchFiles(BaseTool):
             raise RuntimeError(
                 f"powershell exited {proc.returncode}: {detail[0] if detail else 'no output'}"
             )
-        return _BackendResult(rows, False)
+        return self._with_other_encodings(_BackendResult(rows), opts, lambda: self._walk_files(opts))
 
     def _parse_powershell(self, lines: List[str], opts: "_SearchOptions") -> List[dict]:
         """Parse Select-String's `path\\tline:content` and aggregate into the
@@ -682,16 +706,30 @@ class SearchFiles(BaseTool):
         return rows[:opts.max_results]
 
     # ----------------------------------------------- external runner + parser
+    def _run(self, cmd: List[str], opts: "_SearchOptions") -> Optional[subprocess.CompletedProcess]:
+        """Run rg or grep. None means that the time was up."""
+        remaining = max(0.1, opts.deadline - time.monotonic())
+        # LANGUAGE keeps grep's message about binary files in English.
+        env = {**os.environ, "LANGUAGE": "C"}
+        try:
+            return subprocess.run(cmd, capture_output=True, timeout=remaining, env=env)
+        except subprocess.TimeoutExpired:
+            return None
+
     def _run_external(
         self, cmd: List[str], opts: "_SearchOptions", count_from_content: bool = False,
-    ) -> Tuple[List[dict], bool]:
-        remaining = max(0.1, opts.deadline - time.monotonic())
-        try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=remaining)
-        except subprocess.TimeoutExpired:
-            return [], True
+    ) -> "_BackendResult":
+        proc = self._run(cmd, opts)
+        if proc is None:
+            return _BackendResult([], True)
         # Binary capture avoids universal-newline conversion inside filenames.
         output = (proc.stdout or b"").decode("utf-8", errors="replace")
+        undecoded = []
+        if cmd[0] == "grep":
+            messages = (proc.stderr or b"").decode("utf-8", errors="replace")
+            undecoded = _GREP_BINARY_STDOUT.findall(output) + _GREP_BINARY_STDERR.findall(messages)
+            # Left in the output, the message would become part of the next path.
+            output = _GREP_BINARY_STDOUT.sub("", output)
         rows = self._parse_null_output(output, opts, count_from_content)
         # Exit 1 is "no matches". Exit 2 with rows is a partial result (an
         # unreadable file); without rows it is a real failure, e.g. ripgrep
@@ -699,7 +737,33 @@ class SearchFiles(BaseTool):
         if not rows and proc.returncode not in (0, 1):
             diagnostic = (proc.stderr or b"").decode("utf-8", errors="replace").strip()[:1000]
             raise RuntimeError(f"search process exited {proc.returncode}: {diagnostic}")
-        return rows, False
+        return _BackendResult(rows, undecoded=undecoded)
+
+    def _with_other_encodings(
+        self, outcome: "_BackendResult", opts: "_SearchOptions", files: Callable[[], Iterable[str]],
+        wide: bool = False,
+    ) -> "_BackendResult":
+        """Search the files again that the backend took for UTF-8, but aren't.
+
+        In a GBK file, for example, it finds no Chinese word. What an ASCII pattern
+        finds there comes back as garbage, and grep only says that the file matches.
+        ``files`` lists the files of the search, at least those that aren't UTF-8.
+        ``wide`` asks for all of them with an ASCII pattern, too.
+        """
+        if outcome.timed_out:
+            return outcome
+        if (wide or not opts.pattern.isascii()) and len(outcome.rows) < opts.max_results:
+            candidates = files()
+        else:
+            base = opts.root if os.path.isdir(opts.root) else os.path.dirname(opts.root)
+            garbled = [os.path.join(base, row["file"])
+                       for row in outcome.rows if "\ufffd" in row.get("match", "")]
+            candidates = dict.fromkeys(outcome.undecoded + garbled)
+        extra = self._python_scan(candidates, opts, skip_utf8=True)
+        found = {row["file"] for row in extra.rows}
+        extra.rows += [row for row in outcome.rows if row["file"] not in found]
+        extra.rows = self._python_finalize(extra.rows, opts)
+        return extra
 
     def _parse_null_output(
         self, output: str, opts: "_SearchOptions", count_from_content: bool = False,
@@ -754,10 +818,10 @@ class SearchFiles(BaseTool):
 
     # ------------------------------------------------------- python fallback
     def _backend_python(self, opts: "_SearchOptions") -> "_BackendResult":
-        flags = re.IGNORECASE if opts.ignore_case else 0
-        compiled = re.compile(opts.pattern, flags)
-        rows: List[dict] = []
-        pattern_timeout = False
+        return self._python_scan(self._walk_files(opts), opts)
+
+    def _walk_files(self, opts: "_SearchOptions") -> Iterator[str]:
+        """The files to search, in a fixed order. Stops when the time is up."""
         root = opts.root
         file_globs = [_python_file_glob(pattern) for pattern in _expand_glob_braces(opts.file_glob)]
 
@@ -778,24 +842,39 @@ class SearchFiles(BaseTool):
             for filename in sorted(filenames):
                 if single_file and filename != single_file:
                     continue
-                if len(rows) >= opts.max_results:
-                    return _BackendResult(self._python_finalize(rows, opts), False, pattern_timeout)
                 if time.monotonic() >= opts.deadline:
-                    return _BackendResult(self._python_finalize(rows, opts), True, pattern_timeout)
+                    return
                 if opts.file_glob and opts.file_glob != "*" and not any(_matches_file_glob(self._rel(os.path.join(dirpath, filename), root), pattern) for pattern in file_globs):
                     continue
                 fp = os.path.join(dirpath, filename)
-                if self._is_credential_path(fp):
-                    continue
-                file_rows, hit_deadline, hit_pattern_timeout = self._python_scan_file(fp, compiled, opts)
+                if not self._is_credential_path(fp):
+                    yield fp
+
+    def _python_scan(
+        self, files: Iterable[str], opts: "_SearchOptions", skip_utf8: bool = False,
+    ) -> "_BackendResult":
+        """Search files whose encoding decode_text can tell."""
+        compiled = re.compile(opts.pattern, re.IGNORECASE if opts.ignore_case else 0)
+        rows: List[dict] = []
+        pattern_timeout = False
+        for fp in files:
+            if len(rows) >= opts.max_results:
+                return _BackendResult(self._python_finalize(rows, opts), False, pattern_timeout)
+            file_rows, hit_deadline, hit_pattern_timeout = self._python_scan_file(fp, compiled, opts, skip_utf8)
+            if file_rows and not self._is_credential_path(fp):
                 rows.extend(file_rows)
-                pattern_timeout = pattern_timeout or hit_pattern_timeout
-                if hit_deadline:
-                    return _BackendResult(self._python_finalize(rows, opts), True, pattern_timeout)
+            pattern_timeout = pattern_timeout or hit_pattern_timeout
+            if hit_deadline:
+                break
+        return _BackendResult(
+            self._python_finalize(rows, opts), time.monotonic() >= opts.deadline, pattern_timeout,
+        )
 
-        return _BackendResult(self._python_finalize(rows, opts), False, pattern_timeout)
-
-    def _python_scan_file(self, fp: str, compiled, opts: "_SearchOptions") -> Tuple[List[dict], bool, bool]:
+    def _python_scan_file(
+        self, fp: str, compiled, opts: "_SearchOptions", skip_utf8: bool = False,
+    ) -> Tuple[List[dict], bool, bool]:
+        if time.monotonic() >= opts.deadline:
+            return [], True, False
         try:
             info = os.stat(fp)
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
@@ -803,18 +882,19 @@ class SearchFiles(BaseTool):
         except OSError:
             return [], False, False
         try:
-            with open(fp, "r", encoding="utf-8-sig") as f:
-                content = f.read()
+            with open(fp, "rb") as f:
+                content, encoding = decode_text(f.read())
         except (UnicodeDecodeError, OSError):
+            return [], False, False
+        if skip_utf8 and encoding == "utf-8":
             return [], False, False
 
         out: List[dict] = []
         count = 0
-        lines = content.split("\n")
+        lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         if lines[-1] == "":
             lines.pop()  # Empty files and final newlines do not add a line.
-        for line_no, raw in enumerate(lines, start=1):
-            line = raw[:-1] if raw.endswith("\r") else raw
+        for line_no, line in enumerate(lines, start=1):
             if time.monotonic() >= opts.deadline:
                 return out, True, False
             try:
@@ -889,12 +969,13 @@ class SearchFiles(BaseTool):
 
 class _BackendResult:
     """What a backend returns: rows plus the signals _format turns into notices."""
-    __slots__ = ("rows", "timed_out", "pattern_timeout")
+    __slots__ = ("rows", "timed_out", "pattern_timeout", "undecoded")
 
-    def __init__(self, rows, timed_out=False, pattern_timeout=False):
+    def __init__(self, rows, timed_out=False, pattern_timeout=False, undecoded=()):
         self.rows = rows
         self.timed_out = timed_out
         self.pattern_timeout = pattern_timeout
+        self.undecoded = list(undecoded)  # files with a match that grep can't show
 
 
 class _SearchOptions:
