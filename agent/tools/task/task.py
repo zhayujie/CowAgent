@@ -418,6 +418,7 @@ class TaskTool(BaseTool):
         )
 
     def _follow(self, task: dict, message: str) -> ToolResult:
+        from agent.members import member_of
         from agent.task import store as st
         from agent.task.notify import task_link
         from agent.task.runner import reply_to_task
@@ -431,7 +432,7 @@ class TaskTool(BaseTool):
                 f"Task #{task['id']} is one run of a schedule; what it does next is not sent "
                 "back here. To change future runs, edit the schedule instead.",
             ))
-        text = _follow_text(reply_to_task(task["id"], message), task["id"])
+        text = _follow_text(reply_to_task(task["id"], message, member_of(self._run_context())), task["id"])
         if not text:
             return ToolResult.fail(i18n.t(
                 f"任务 #{task['id']} 现在没能接收这条补充，请稍后再试。",

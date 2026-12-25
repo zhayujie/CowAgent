@@ -789,8 +789,12 @@ class FeiShuChanel(ChatChannel):
         }
         approval_action = feishu_approval_card.parse_action(action)
         if approval_action is not None:
+            from agent.guest.contacts import person_behind
+
             response = feishu_approval_card.handle_action(
-                approval_action, callback_receivers, self.instance_id or ""
+                approval_action, callback_receivers, self.instance_id or "",
+                member=person_behind("feishu", self.instance_id or "feishu",
+                                     operator.get("open_id") or "", operator.get("union_id") or ""),
             )
             logger.info(
                 f"[FeiShu] approval card action handled, "

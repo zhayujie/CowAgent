@@ -14,6 +14,8 @@ import time
 
 import web
 
+from agent import members
+from channel.web.core import access
 from channel.web.core._common import _request_agent_id, _require_auth
 from common.log import logger
 from config import conf
@@ -25,7 +27,24 @@ _ALLOWED_ACTION_TYPES = ("send_message", "agent_task")
 
 # Origin, permissions and channel-specific delivery IDs are server-managed.
 _PROTECTED_ACTION_FIELDS = ("origin_session_id", "origin_agent_id", "permission_mode", "dingtalk_sender_staff_id",
-                            "by_admin")
+                            "by_admin", "member_id")
+
+
+def _set_people(action: dict, wanted: dict) -> None:
+    """Who a schedule's results go to (console-only schedules, which name no
+    chat) and who settles what its runs ask. Unknown members are dropped."""
+    from agent.task.targets import member_target
+    from agent.tools.scheduler.integration import is_console_only
+
+    for key in ("notify_member", "approver"):
+        action.pop(key, None)
+        if key == "notify_member" and not is_console_only(action):
+            continue
+        if key == "approver" and action.get("type") != "agent_task":
+            continue
+        person = member_target(str(wanted.get(key) or ""))
+        if person is not None:
+            action[key] = person["member_id"]
 
 
 def _resolve_instance_agent_id(instance_id: str) -> str:
@@ -111,10 +130,18 @@ class SchedulerHandler:
                 default_id = ""
             for task in tasks:
                 task["agent_id"] = effective_task_agent_id(task) or default_id
+                task["creator_name"] = _creator((task.get("action") or {}).get("member_id"))
             return json.dumps({"status": "success", "tasks": tasks}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] Scheduler API error: {e}")
             return json.dumps({"status": "error", "message": str(e)})
+
+
+def _creator(member_id: str) -> str:
+    """Who set a schedule up; "" while the instance has a single user."""
+    if not members.has_members():
+        return ""
+    return (members.get(member_id or "") or members.owner()).name
 
 
 def _runs_etag(runs) -> str:
@@ -198,6 +225,7 @@ class SchedulerRunsHandler:
                     run["trigger"] = extras.get("trigger", "")
                     run["output_preview"] = extras.get("output_preview", "")
                     run["background_task_id"] = extras.get("background_task_id")
+                    run["creator_name"] = _creator(run.get("user_id"))
                 _mark_board_tasks(runs)
                 return runs
 
@@ -320,6 +348,7 @@ class SchedulerCalendarHandler:
             schedules = store.list_tasks() if store is not None else []
             for task in schedules:
                 task["agent_id"] = effective_task_agent_id(task) or task.get("agent_id") or ""
+                task["creator_name"] = _creator((task.get("action") or {}).get("member_id"))
 
             board = []
             try:
@@ -634,6 +663,7 @@ class SchedulerUpdateHandler:
                         or action["receiver"]
                     )
                     # agent_id follows instance_id's live binding, so it needs no update here.
+                _set_people(action, dict(action))
                 updates["action"] = action
                 
                 # If schedule was not updated but action was, ensure next_run_at exists
@@ -905,6 +935,10 @@ class SchedulerCreateHandler:
                 if action_in.get("silent"):
                     action["silent"] = True
                 _set_task_model(action, action_in.get("model"), action_in.get("provider"))
+            _set_people(action, action_in)
+            person = access.current()
+            if members.has_members() and person.id:
+                action["member_id"] = person.id
 
             task_data = {
                 "id": str(uuid.uuid4())[:8],

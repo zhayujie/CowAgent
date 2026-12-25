@@ -8,6 +8,10 @@ Agent), are not offered. A task keeps its target in its origin: picking one
 swaps the origin's delivery fields and leaves the rest (the Agent, the
 permission mode, the conversation excerpt) alone. No target means the
 console only.
+
+A target may also be a member of the instance. It then reaches them in the
+chat they last used with a bot, looked up again before each run, and always in
+their inbox in the console.
 """
 
 from __future__ import annotations
@@ -239,12 +243,87 @@ def get_target(instance_id: str, receiver: str) -> Optional[Dict[str, Any]]:
     return _view(entry, bot or {})
 
 
+def member_chat(member_id: str) -> Optional[Dict[str, Any]]:
+    """The private chat that reaches a member: of the accounts they linked, the
+    one last heard from on a bot that is running. None when there is none."""
+    from agent import members
+    from agent.guest import store
+
+    linked = members.identities(member_id)
+    if not linked:
+        return None
+    accounts = {(i["source"], i["instance_id"], i["external_id"]) for i in linked}
+    people = {(i["source"], i["person_id"]) for i in linked if i["person_id"]}
+    bots = {b["instance_id"]: b for b in _bots()}
+    try:
+        rows = store.list_contacts(reachable=True)
+    except Exception as e:
+        logger.warning(f"[Task] Contacts unavailable: {e}")
+        return None
+    for row in rows:
+        if row["kind"] != "user" or row["instance_id"] not in bots:
+            continue
+        if ((row["source"], row["instance_id"], row["external_id"]) in accounts
+                or (row["source"], row.get("person_id") or None) in people):
+            entry = _directory().get(row["instance_id"], row["receiver"])
+            if entry:
+                return _view(entry, bots[row["instance_id"]])
+    return None
+
+
+def list_people() -> List[Dict[str, Any]]:
+    """The members a task can be for, once the instance has any."""
+    from agent import members
+
+    if not members.has_members():
+        return []
+    people = []
+    for person in members.list_members():
+        if person.disabled:
+            continue
+        chat = member_chat(person.id)
+        people.append({"id": person.id, "name": person.name, "channel_label": chat["channel_label"] if chat else ""})
+    return people
+
+
+def member_target(member_id: str) -> Optional[Dict[str, Any]]:
+    from agent import members
+
+    person = members.active(member_id) if member_id and members.has_members() else None
+    return {"member_id": person.id} if person is not None else None
+
+
+def reroute(origin: Optional[dict]) -> Dict[str, Any]:
+    """The origin with the chat that reaches its member now; as it is when it
+    is not for a member."""
+    origin = origin or {}
+    if not origin.get("notify_member"):
+        return origin
+    return apply_target(origin, {"member_id": origin["notify_member"]})
+
+
+def approval_origin(origin: Optional[dict]) -> Dict[str, Any]:
+    """Where an approval goes: to the approver when the task names one, else
+    where the task reports."""
+    origin = origin or {}
+    approver = member_target(origin.get("approver") or "")
+    if approver is None or approver["member_id"] == origin.get("notify_member"):
+        return origin
+    return apply_target(origin, approver)
+
+
 def find_target(text: str) -> Optional[Dict[str, Any]]:
     """The target a person means by ``text`` ("飞书", "产品群", "张三"), or None
-    when nothing or more than one thing fits."""
+    when nothing or more than one thing fits. A member's name wins over a chat's."""
     words = [w for w in str(text or "").lower().replace("·", " ").split() if w]
     if not words:
         return None
+    from agent import members
+
+    if members.has_members():
+        named = [m for m in members.list_members() if not m.disabled and m.name.lower() == " ".join(words)]
+        if len(named) == 1:
+            return {"member_id": named[0].id}
     hits = []
     for target in list_targets():
         hay = " ".join((target["name"], target["channel_label"], target["channel_type"],
@@ -267,9 +346,18 @@ def apply_target(origin: Optional[dict], target: Optional[dict]) -> Dict[str, An
     """``origin`` reporting to ``target`` instead; None means the console.
 
     A task that came from a console chat keeps reporting there when switched
-    to the console: that chat is the console.
+    to the console: that chat is the console. ``{"member_id": ...}`` is a
+    member, reached in their own chat when they have one.
     """
     origin = dict(origin or {})
+    origin.pop("notify_member", None)
+    if target is not None and target.get("member_id"):
+        for key in _DELIVERY_FIELDS:
+            origin.pop(key, None)
+        origin["notify_member"] = target["member_id"]
+        target = member_chat(target["member_id"])
+        if target is None:
+            return origin
     if target is None:
         if origin.get("channel_type") == "web":
             return origin
@@ -293,6 +381,14 @@ def describe(origin: Optional[dict]) -> Dict[str, Any]:
     """What the console shows for where a task reports."""
     origin = origin or {}
     channel_type = origin.get("channel_type") or ""
+    if origin.get("notify_member"):
+        from agent import members
+
+        person = members.active(origin["notify_member"])
+        if person is not None:
+            return {"console": not origin.get("receiver"), "label": person.name, "name": person.name,
+                    "member_id": person.id,
+                    "channel_label": channel_label(channel_type) if origin.get("receiver") else ""}
     if not channel_type or channel_type == "web" or not origin.get("receiver"):
         return {"console": True, "label": i18n.t("仅控制台", "Console only")}
     is_group = bool(origin.get("is_group"))

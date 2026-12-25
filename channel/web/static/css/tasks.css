@@ -245,6 +245,8 @@
     color: rgb(var(--cw-slate-400));
     min-width: 0;
 }
+.board-card-sub > * { flex-shrink: 0; white-space: nowrap; }
+.board-card-sub > .board-card-who { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .board-card-sub .sep { color: rgb(var(--cw-slate-300)); }
 .dark .board-card-sub .sep { color: rgb(var(--cw-slate-600)); }
 .board-card-sub i { font-size: 10px; }

@@ -170,7 +170,9 @@ function boardSourceChip(task) {
 
 function boardSourceInline(task) {
     const [icon, key] = BOARD_SOURCES[task.source] || BOARD_SOURCES.manual;
-    return `<i class="fas ${icon}"></i><span>${escapeHtml(t(key))}</span>`;
+    // With several people it says who, and the icon alone says how.
+    const who = task.creator && task.creator.name;
+    return `<i class="fas ${icon}" title="${escapeHtml(t(key))}"></i><span class="board-card-who">${escapeHtml(who || t(key))}</span>`;
 }
 
 // Who does the work. Shown on every card, a single-Agent install included:
@@ -300,7 +302,7 @@ function renderBoardCard(task, approvals) {
     }
 
     card.innerHTML = `
-        <button class="board-card-action${status === 'stopping' ? ' hidden' : ''}" title="${escapeHtml(t(active ? 'board_cancel_task' : 'board_delete'))}">
+        <button class="board-card-action${status === 'stopping' || task.can_manage === false ? ' hidden' : ''}" title="${escapeHtml(t(active ? 'board_cancel_task' : 'board_delete'))}">
             <i class="fas ${active ? 'fa-xmark' : 'fa-trash-can'}"></i>
         </button>
         <div class="board-card-head">${marker}<div class="board-card-title">${escapeHtml(task.title || '')}</div></div>
@@ -473,7 +475,7 @@ let boardCreateCheckpoints = null;
 function loadBoardTargets(force) {
     if (boardTargetsCache && !force) return Promise.resolve(boardTargetsCache);
     return boardFetchJSON('/api/tasks/targets').then(data => {
-        boardTargetsCache = { bots: data.bots || [] };
+        boardTargetsCache = { bots: data.bots || [], people: data.people || [] };
         return boardTargetsCache;
     });
 }
@@ -490,12 +492,16 @@ function loadBoardAvatars(force) {
     return boardAvatarsPromise;
 }
 
+// "@<id>" is a member, reached in the chat they last used; anything else is a
+// bot's chat.
 function boardTargetKey(target) {
+    if (target && target.member_id) return `@${target.member_id}`;
     return target && target.receiver ? `${target.instance_id || ''}\n${target.receiver}` : '';
 }
 
 function boardTargetFromKey(key) {
     if (!key) return null;
+    if (key.startsWith('@')) return { member_id: key.slice(1) };
     const [instance_id, receiver] = key.split('\n');
     return { instance_id, receiver };
 }
@@ -512,14 +518,33 @@ function initBoardCreateFields() {
     targetBox.innerHTML = '';
     boardCreateTarget = null;
     boardCreateCheckpoints = mountCheckpointEditor(document.getElementById('board-task-checkpoints'), [], () => {});
+    const approver = document.getElementById('board-task-approver');
+    approver._ddValue = '';
+    document.getElementById('board-task-approver-wrap').classList.add('hidden');
     let remembered = '';
     try { remembered = localStorage.getItem(BOARD_TARGET_STORE) || ''; } catch (_) { /* private mode */ }
     const mount = (current) => { boardCreateTarget = mountTargetPicker(targetBox, current, () => {}); };
     loadBoardTargets(true).then(cache => {
-        const chats = [].concat(...cache.bots.map(b => b.chats));
+        const chats = [].concat(...cache.bots.map(b => b.chats), cache.people.map(p => ({ member_id: p.id })));
+        document.getElementById('board-task-approver-wrap').classList.toggle('hidden', !cache.people.length);
+        mountApproverPicker(approver, '');
         mount(chats.find(c => boardTargetKey(c) === remembered) || null);
     }).catch(() => mount(null));
     mountBoardModelPicker(document.getElementById('board-task-model'));
+}
+
+function boardPersonOptions(people) {
+    return people.map(p => ({
+        value: p.id, label: p.name, hint: p.channel_label || t('board_target_inbox'),
+        ...boardChatGlyph(false),
+    }));
+}
+
+// Who settles what the task asks. Empty leaves it to whoever set it up.
+function mountApproverPicker(el, value, onChange) {
+    loadBoardTargets().then(cache => initDropdown(el,
+        [{ value: '', label: t('board_approver_default') }].concat(boardPersonOptions(cache.people)),
+        value, onChange || (() => {}))).catch(() => {});
 }
 
 // Empty runs the task on its Agent's own model; otherwise "<provider>\n<model>".
@@ -568,8 +593,9 @@ function boardDefaultChat(bot) {
 }
 
 // Where a task reports, picked in two steps: which bot, then which of the
-// chats it has had. `current` is the saved target ({instance_id, receiver,
-// label}) or null for the console only; onChange gets the same shape.
+// chats it has had; a member takes one step. `current` is the saved target
+// ({instance_id, receiver, label} or {member_id}) or null for the console
+// only; onChange gets the same shape.
 function mountTargetPicker(box, current, onChange) {
     if (!box) return null;
     box.innerHTML = `<div class="tp-row">${boardDropdownHtml('tp-bot')}${boardDropdownHtml('tp-chat hidden')}</div><p class="tp-hint hidden"></p>`;
@@ -578,8 +604,8 @@ function mountTargetPicker(box, current, onChange) {
     const hintEl = box.querySelector('.tp-hint');
     let bots = [];
     let avatars = {};
-    let botId = current && current.receiver ? (current.instance_id || '') : '';
     let key = boardTargetKey(current);
+    let botId = key.startsWith('@') ? key : current && current.receiver ? (current.instance_id || '') : '';
     const findBot = id => bots.find(b => b.instance_id === id);
     // Only what needs doing shows under the picker; how it works is in the
     // field's tooltip.
@@ -594,6 +620,11 @@ function mountTargetPicker(box, current, onChange) {
     };
 
     const paintChats = () => {
+        if (botId.startsWith('@')) {
+            chatEl.classList.add('hidden');
+            say('', '');
+            return;
+        }
         if (!botId) {
             chatEl.classList.add('hidden');
             say('fa-circle-info', bots.length ? '' : t('board_target_no_bots'));
@@ -631,15 +662,16 @@ function mountTargetPicker(box, current, onChange) {
     const draw = (force) => loadBoardTargets(force).then(cache => {
         bots = cache.bots;
         const options = [{ value: '', label: t('board_target_console'), hint: t('board_target_console_hint') }]
+            .concat(boardPersonOptions(cache.people).map(o => ({ ...o, value: `@${o.value}` })))
             .concat(bots.map(b => ({ value: b.instance_id, label: b.label, hint: t('board_target_bot_hint').replace('{n}', b.chats.length) })));
-        if (botId && !findBot(botId)) {
+        if (botId && !options.some(o => o.value === botId)) {
             options.push({ value: botId, label: (current && current.label) || botId, hint: t('board_target_bot_off_short') });
         }
         initDropdown(botEl, options, botId, (id) => {
             if (id === botId) return;
             botId = id;
-            const chat = id ? boardDefaultChat(findBot(id)) : null;
-            pick(chat ? boardTargetKey(chat) : '');
+            const chat = id && !id.startsWith('@') ? boardDefaultChat(findBot(id)) : null;
+            pick(id.startsWith('@') ? id : boardTargetKey(chat));
             paintChats();
         });
         paintChats();
@@ -738,6 +770,7 @@ function submitBoardTask() {
             title: document.getElementById('board-task-title').value.trim(),
             target: boardCreateTarget ? boardCreateTarget.target() : null,
             checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value() : [],
+            approver: getDropdownValue(document.getElementById('board-task-approver')) || '',
             agent_id: agentId,
             model: model || '',
             provider: model ? provider : '',

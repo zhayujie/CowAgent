@@ -89,10 +89,12 @@ def _pending_for(channel_type: str, receiver: str) -> List[dict]:
     ]
 
 
-def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "") -> Optional[str]:
+def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "", member=None,
+               is_group: bool = False) -> Optional[str]:
     """Handle a decision reply; return the confirmation to send, or None to let
     the message through to the agent as usual. ``quoted`` is the text of the
-    message the reply quotes, if any: quoting a card stands in for its number."""
+    message the reply quotes, if any: quoting a card stands in for its number.
+    ``member`` is who sent it, when known."""
     quoted = (quoted or "").strip()
     quoted_id = quoted_approval(quoted)
     parsed = parse(own_text(text, quoted), quoted=quoted_id is not None)
@@ -101,11 +103,12 @@ def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "") ->
     decision, approval_id, note, choice = parsed
     if approval_id is None:
         approval_id = quoted_id
-    return _decide(decision, approval_id, note, channel_type, receiver, choice)
+    return _decide(decision, approval_id, note, channel_type, receiver, choice, member, is_group)
 
 
 def _decide(decision: str, approval_id: Optional[int], note: str,
-            channel_type: str, receiver: str, choice: Optional[int] = None) -> Optional[str]:
+            channel_type: str, receiver: str, choice: Optional[int] = None,
+            member=None, is_group: bool = False) -> Optional[str]:
     try:
         mine = _pending_for(channel_type, receiver)
     except Exception as e:
@@ -125,10 +128,13 @@ def _decide(decision: str, approval_id: Optional[int], note: str,
         if target is None:
             return None
 
-    from agent.task.approval import DecisionError, decide
+    from agent.task.approval import DecisionError, decide, refusal
 
+    refused = refusal(member, target, is_group)
+    if refused:
+        return refused
     try:
-        outcome = decide(target["id"], decision, note=note, via=channel_type or "im", choice=choice)
+        outcome = decide(target["id"], decision, note=note, via=channel_type or "im", choice=choice, member=member)
     except DecisionError as e:
         return i18n.t(f"审批 #{target['id']} 无法处理：{e}", f"Approval #{target['id']} could not be settled: {e}")
     except Exception as e:

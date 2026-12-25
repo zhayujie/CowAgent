@@ -67,6 +67,7 @@ class RequestApprovalTool(BaseTool):
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         from agent.task import store as st
         from agent.task.approval import _task_id_of, checkpoint_message
+        from agent.task.targets import approval_origin
 
         agent = self.context
         session_id = str(getattr(agent, "_current_session_id", "") or "")
@@ -95,7 +96,7 @@ class RequestApprovalTool(BaseTool):
             summary=details,
             agent_id=str(getattr(agent, "_current_agent_id", "") or "") or task.get("agent_id", ""),
             session_id=session_id,
-            origin=task.get("origin") or {},
+            origin=approval_origin(task.get("origin")),
             options=options,
             note_hint=note_hint,
         )

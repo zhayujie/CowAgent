@@ -117,6 +117,18 @@ _SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status)",
     "CREATE INDEX IF NOT EXISTS idx_approvals_task ON approvals(task_id)",
     "CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals(session_id)",
+    # Who sent a task its follow-ups, where the instance knows its people. The
+    # transcript merges what arrives together and does not say.
+    """
+    CREATE TABLE IF NOT EXISTS task_replies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL DEFAULT 0,
+        member_id TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_task_replies_task ON task_replies(task_id)",
 )
 
 # Columns added after the first release, as (table, column, spec); each is
@@ -148,12 +160,23 @@ _ADDED_COLUMNS: tuple = (
     # with what it needs to do so as JSON.
     ("approvals", "kind", "TEXT NOT NULL DEFAULT ''"),
     ("approvals", "payload", "TEXT NOT NULL DEFAULT '{}'"),
+    # Who set the task up and who settled the approval, where the instance
+    # knows its people (see agent.members). The second is their name.
+    ("tasks", "member_id", "TEXT NOT NULL DEFAULT ''"),
+    # Who its result is for and who settles what it asks, when someone else
+    # than whoever set it up. All three copy the origin, for the inbox queries.
+    ("tasks", "notify_member_id", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "approver_id", "TEXT NOT NULL DEFAULT ''"),
+    ("approvals", "decided_by", "TEXT NOT NULL DEFAULT ''"),
 )
 
 # Indexes on added columns, created once the columns exist.
 _ADDED_INDEXES: tuple = (
     "CREATE INDEX IF NOT EXISTS idx_tasks_dedupe_key ON tasks(dedupe_key)",
     "CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id)",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_member ON tasks(member_id)",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_notify_member ON tasks(notify_member_id)",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_approver ON tasks(approver_id)",
 )
 
 _TASK_FIELDS = (
@@ -162,6 +185,46 @@ _TASK_FIELDS = (
     "pending_display", "result", "error", "error_kind", "run_count", "created_at", "updated_at",
     "started_at", "finished_at",
 )
+
+
+# Whose inbox a result or an approval lands in.
+_RESULT_FOR = "COALESCE(NULLIF(notify_member_id, ''), member_id)"
+_APPROVAL_FOR = "COALESCE(NULLIF(approver_id, ''), NULLIF(notify_member_id, ''), member_id)"
+
+
+def _origin_people(origin: Optional[dict]) -> Dict[str, str]:
+    origin = origin or {}
+    return {"notify_member_id": str(origin.get("notify_member") or ""),
+            "approver_id": str(origin.get("approver") or "")}
+
+
+def _inbox_where(inbox: Optional[dict], column: str) -> Tuple[str, List[Any]]:
+    """Rows for one inbox (see ``members.inbox_of``), or "" for all of them."""
+    if inbox and inbox.get("only"):
+        return f"{column} = ?", [inbox["only"]]
+    others = list((inbox or {}).get("but") or [])
+    if not others:
+        return "", []
+    return f"{column} NOT IN ({','.join('?' * len(others))})", others
+
+
+def _approval_inbox_where(inbox: Optional[dict]) -> Tuple[str, List[Any]]:
+    if inbox and inbox.get("only"):
+        return f"task_id IN (SELECT id FROM tasks WHERE {_APPROVAL_FOR} = ?)", [inbox["only"]]
+    others = list((inbox or {}).get("but") or [])
+    if not others:
+        return "", []
+    # Those of no task at all stay in: nobody else would see them.
+    marks = ",".join("?" * len(others))
+    return f"task_id NOT IN (SELECT id FROM tasks WHERE {_APPROVAL_FOR} IN ({marks}))", others
+
+
+def in_inbox(task: Dict[str, Any], inbox: Optional[dict]) -> bool:
+    """The same rule as ``_inbox_where`` for one task's result."""
+    if not inbox:
+        return True
+    person = task.get("notify_member_id") or task.get("member_id") or ""
+    return person == inbox["only"] if inbox.get("only") else person not in (inbox.get("but") or ())
 
 
 def _string_list(value: Any) -> List[str]:
@@ -252,8 +315,9 @@ class TaskStore:
                     """
                     INSERT INTO tasks (agent_id, title, prompt, status, source, schedule_id,
                                        origin, checkpoints, notify_level, dedupe_key, parent_id,
-                                       model, provider, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       model, provider, member_id, notify_member_id, approver_id,
+                                       created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         agent_id or "", (title or "").strip(), prompt or "", QUEUED,
@@ -261,7 +325,9 @@ class TaskStore:
                         json.dumps(origin or {}, ensure_ascii=False),
                         json.dumps(list(checkpoints or []), ensure_ascii=False), notify_level,
                         dedupe_key, int(parent_id or 0),
-                        (model or "").strip(), (provider or "").strip(), now, now,
+                        (model or "").strip(), (provider or "").strip(),
+                        str((origin or {}).get("member_id") or ""),
+                        *_origin_people(origin).values(), now, now,
                     ),
                 )
                 task_id = cur.lastrowid
@@ -442,6 +508,7 @@ class TaskStore:
         if not fields:
             return False
         if "origin" in fields and not isinstance(fields["origin"], str):
+            fields.update(_origin_people(fields["origin"]))
             fields["origin"] = json.dumps(fields["origin"] or {}, ensure_ascii=False)
         if "checkpoints" in fields and not isinstance(fields["checkpoints"], str):
             fields["checkpoints"] = json.dumps(list(fields["checkpoints"] or []), ensure_ascii=False)
@@ -494,6 +561,26 @@ class TaskStore:
                 return mode
             finally:
                 conn.close()
+
+    def add_reply(self, task_id: int, member_id: str, text: str) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("INSERT INTO task_replies (task_id, member_id, text, created_at) VALUES (?, ?, ?, ?)",
+                             (int(task_id), member_id, text, time.time()))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_replies(self, task_id: int) -> List[dict]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute("SELECT member_id, text, created_at FROM task_replies WHERE task_id = ? ORDER BY id",
+                                    (int(task_id),)).fetchall()
+            finally:
+                conn.close()
+        return [dict(r) for r in rows]
 
     @staticmethod
     def _queue_if_ready(conn, task_id: int) -> bool:
@@ -710,6 +797,7 @@ class TaskStore:
             try:
                 cur = conn.execute("DELETE FROM tasks WHERE id = ?", (int(task_id),))
                 conn.execute("DELETE FROM approvals WHERE task_id = ?", (int(task_id),))
+                conn.execute("DELETE FROM task_replies WHERE task_id = ?", (int(task_id),))
                 conn.commit()
                 return cur.rowcount > 0
             finally:
@@ -718,19 +806,23 @@ class TaskStore:
     # ---------------------------------------------------------- unread results
 
     @staticmethod
-    def _unread_where():
+    def _unread_where(inbox: Optional[dict] = None):
         """Finished (done or failed) within the window, after the user last
         opened it, and not set to stay silent. A task that runs again finishes
         later than it was read, so its new result counts as unread."""
-        return (
-            "status IN (?, ?) AND finished_at >= ? AND read_at < finished_at AND notify_level != ?",
-            [DONE, FAILED, time.time() - UNREAD_RESULT_DAYS * 86400, "silent"],
-        )
+        where = "status IN (?, ?) AND finished_at >= ? AND read_at < finished_at AND notify_level != ?"
+        params = [DONE, FAILED, time.time() - UNREAD_RESULT_DAYS * 86400, "silent"]
+        mine, people = _inbox_where(inbox, _RESULT_FOR)
+        if mine:
+            where, params = f"{where} AND {mine}", [*params, *people]
+        return where, params
 
     def list_unread_results(self, limit: int = 30,
-                            before: Optional[Tuple[float, int]] = None) -> List[Dict[str, Any]]:
-        """Latest finished first; ``before`` is the ``finished_at, id`` of the last one seen."""
-        where, params = self._unread_where()
+                            before: Optional[Tuple[float, int]] = None,
+                            inbox: Optional[dict] = None) -> List[Dict[str, Any]]:
+        """Latest finished first; ``before`` is the ``finished_at, id`` of the last one seen.
+        ``inbox`` keeps to one person's (see ``members.inbox_of``)."""
+        where, params = self._unread_where(inbox)
         if before is not None:
             where += " AND (finished_at < ? OR (finished_at = ? AND id < ?))"
             params.extend([float(before[0]), float(before[0]), int(before[1])])
@@ -745,8 +837,8 @@ class TaskStore:
                 conn.close()
         return [self._task_row(r) for r in rows]
 
-    def count_unread_results(self) -> int:
-        where, params = self._unread_where()
+    def count_unread_results(self, inbox: Optional[dict] = None) -> int:
+        where, params = self._unread_where(inbox)
         with self._lock:
             conn = self._connect()
             try:
@@ -754,12 +846,12 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def mark_read(self, task_id: Optional[int] = None) -> int:
+    def mark_read(self, task_id: Optional[int] = None, inbox: Optional[dict] = None) -> int:
         """Mark one task's result read, or every unread one when ``task_id`` is
         None. Leaves ``updated_at`` alone so the board keeps its order."""
         now = time.time()
         if task_id is None:
-            where, params = self._unread_where()
+            where, params = self._unread_where(inbox)
         else:
             where, params = "id = ? AND read_at < finished_at", [int(task_id)]
         with self._lock:
@@ -880,8 +972,10 @@ class TaskStore:
         task_id: Optional[int] = None,
         limit: int = 200,
         before_id: Optional[int] = None,
+        inbox: Optional[dict] = None,
     ) -> List[Dict[str, Any]]:
-        """Newest first; ``before_id`` is the id of the last one seen."""
+        """Newest first; ``before_id`` is the id of the last one seen.
+        ``inbox`` keeps to one person's (see ``members.inbox_of``)."""
         sql = "SELECT * FROM approvals"
         clauses, params = [], []
         if status:
@@ -893,6 +987,10 @@ class TaskStore:
         if before_id is not None:
             clauses.append("id < ?")
             params.append(int(before_id))
+        mine, people = _approval_inbox_where(inbox)
+        if mine:
+            clauses.append(mine)
+            params.extend(people)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY id DESC LIMIT ?"
@@ -905,13 +1003,16 @@ class TaskStore:
                 conn.close()
         return [self._approval_row(r) for r in rows]
 
-    def count_pending(self) -> int:
+    def count_pending(self, inbox: Optional[dict] = None) -> int:
+        sql, params = "SELECT COUNT(*) FROM approvals WHERE status = ?", [PENDING]
+        mine, people = _approval_inbox_where(inbox)
+        if mine:
+            sql += f" AND {mine}"
+            params.extend(people)
         with self._lock:
             conn = self._connect()
             try:
-                return conn.execute(
-                    "SELECT COUNT(*) FROM approvals WHERE status = ?", (PENDING,)
-                ).fetchone()[0]
+                return conn.execute(sql, params).fetchone()[0]
             finally:
                 conn.close()
 
@@ -948,6 +1049,7 @@ class TaskStore:
         choice: str = "",
         *,
         task_input: Optional[Tuple[str, str]] = None,
+        by: str = "",
     ) -> bool:
         """Commit the decision and its task input together, only once."""
         with self._lock:
@@ -956,10 +1058,10 @@ class TaskStore:
                 cur = conn.execute(
                     """
                     UPDATE approvals SET status = ?, decision_note = ?, decided_via = ?, choice = ?,
-                                         decided_at = ?
+                                         decided_by = ?, decided_at = ?
                     WHERE id = ? AND status = ?
                     """,
-                    (status, note or "", via or "", choice or "", time.time(), int(approval_id), PENDING),
+                    (status, note or "", via or "", choice or "", by or "", time.time(), int(approval_id), PENDING),
                 )
                 if cur.rowcount and task_input:
                     # complete_round must see either the pending card or its answer.

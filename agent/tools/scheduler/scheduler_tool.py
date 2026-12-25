@@ -20,6 +20,7 @@ from agent.tools.scheduler.time_utils import (
 )
 
 from agent.guest.contacts import created_by_admin, is_admin_turn
+from agent.members import member_of
 from agent.tools.base_tool import BaseTool, ToolResult
 from bridge.context import Context
 from common import i18n
@@ -297,6 +298,9 @@ class SchedulerTool(BaseTool):
                 "permission_mode": self._creator_permission_mode(context),
                 "by_admin": is_admin_turn(context),
             }
+            person = member_of(context)
+            if person is not None:
+                action["member_id"] = person.id
             # silent only applies to ai_task; fixed messages always deliver
             if kwargs.get("silent", False):
                 action["silent"] = True

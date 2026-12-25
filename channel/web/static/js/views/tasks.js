@@ -257,6 +257,7 @@ function renderRunCard(run) {
         <div class="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
             <i class="fas fa-clock"></i><span>${formatRunTime(run.started_at)}</span>
             ${duration ? `<span class="opacity-50">·</span><span>${t('records_duration')} ${duration}</span>` : ''}
+            ${run.creator_name ? `<span class="opacity-50">·</span><span title="${escapeHtml(t('board_meta_creator'))}">${escapeHtml(run.creator_name)}</span>` : ''}
         </div>`;
     card.addEventListener('click', () => openRunDetail(run, 'records'));
     const delBtn = card.querySelector('.run-delete-btn');
@@ -318,6 +319,7 @@ function showRunDetailModal(run) {
     meta.push(cell(t('record_detail_trigger'), escapeHtml(trigger)));
     meta.push(cell(t('record_detail_started'), escapeHtml(formatRunTime(run.started_at))));
     if (duration) meta.push(cell(t('record_detail_duration'), escapeHtml(duration)));
+    if (run.creator_name) meta.push(cell(t('board_meta_creator'), escapeHtml(run.creator_name)));
     if (ch.type) meta.push(cell(t('record_detail_channel_type'), escapeHtml(ch.type)));
     if (ch.name) meta.push(cell(t('record_detail_channel_name'), `<span class="break-all">${escapeHtml(ch.name)}</span>`));
     if (owner) meta.push(cell(t('record_detail_agent'), `<span class="inline-flex items-center gap-1.5">${agentAvatarHTML(owner, 16)}<span class="truncate max-w-[140px]">${escapeHtml(owner.name || owner.id)}</span></span>`));
@@ -538,6 +540,7 @@ function loadTasksView() {
                 <p class="text-xs text-slate-500 dark:text-slate-400 mb-2 line-clamp-2">${escapeHtml(taskContent)}</p>
                 <div class="flex items-center gap-4 text-xs text-slate-400 dark:text-slate-500">
                     <span><i class="fas fa-clock mr-1"></i>${currentLang === 'zh' ? '下次执行' : 'Next run'}: ${nextRun}</span>
+                    ${task.creator_name ? `<span class="truncate" title="${escapeHtml(t('board_meta_creator'))}"><i class="fas fa-user mr-1"></i>${escapeHtml(task.creator_name)}</span>` : ''}
                     <div class="flex-1"></div>
                     <button type="button" class="task-run-now px-2 py-1 rounded-md text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-500/10 transition-colors">
                         <i class="fas fa-play mr-1"></i>${t('task_run_now')}

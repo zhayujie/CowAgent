@@ -182,6 +182,7 @@ class TaskRunner:
                 return
             task["run_id"] = uuid.uuid4().hex
             task["pending_input"], task["pending_display"] = store.take_pending_input(task_id, task["run_id"])
+            self._find_member_chat(task)
             prompt = _build_prompt(task)
             logger.info(f"[Task] #{task_id} running (round {task.get('run_count')})")
             outcome = {}
@@ -201,6 +202,23 @@ class TaskRunner:
                 self._active.pop(task_id, None)
                 self._scheduled.discard(task_id)
             self._wake.set()
+
+    @staticmethod
+    def _find_member_chat(task: dict) -> None:
+        """A member may have linked an account, or moved to another, since the
+        task was set up."""
+        from agent.task.targets import reroute
+
+        origin = task.get("origin") or {}
+        if not origin.get("notify_member"):
+            return
+        try:
+            fresh = reroute(origin)
+            if fresh != origin:
+                st.get_task_store().update_task(task["id"], origin=fresh)
+                task["origin"] = fresh
+        except Exception as e:
+            logger.warning(f"[Task] Could not look up who #{task['id']} is for: {e}")
 
     def _finish(self, task: dict, reply, step_limit: int = 0) -> None:
         from bridge.reply import ReplyType
@@ -405,6 +423,7 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict
         # Lets the run end with nothing to report, as scheduled runs may.
         context["is_scheduled_task"] = True
     context["by_admin"] = created_by_admin(task.get("origin"))
+    context["member_id"] = (task.get("origin") or {}).get("member_id") or ""
     context["display"] = _round_display(task, prompt)
     from agent.task.origin import serving_web_channel
 
@@ -770,18 +789,36 @@ def cancel_task(task_id: int) -> bool:
     return True
 
 
-def reply_to_task(task_id: int, message: str) -> Optional[str]:
+def reply_to_task(task_id: int, message: str, member=None) -> Optional[str]:
     """Hand a task more instructions (from its detail view, a quoted notice or
     the conversation's task tool). Returns how it was
     taken: ``steer`` (read by the running round), ``queued`` (read when the
     next round starts) or ``reopened`` (a finished task carries on with its
-    full context)."""
+    full context). ``member`` is who sent it, where the instance knows its
+    people."""
     message = (message or "").strip()
     store = st.get_task_store()
     task = store.get_task(task_id)
     if not message or task is None:
         return None
-    status = task["status"]
+    from agent import members
+
+    told = message
+    if member is not None and members.has_members():
+        # The round runs as whoever set the task up; someone else speaking up
+        # is named to the Agent.
+        if member.id != ((task.get("origin") or {}).get("member_id") or members.OWNER_ID):
+            told = f"{member.name}: {message}"
+    else:
+        member = None
+    mode = _hand_over(store, task, told, message)
+    if mode and member is not None:
+        store.add_reply(task_id, member.id, message)
+    return mode
+
+
+def _hand_over(store, task: dict, message: str, display: str) -> Optional[str]:
+    task_id, status = task["id"], task["status"]
     # A round told to stop drops steered input as it exits; queued input is
     # what complete_round carries on with.
     if status == st.RUNNING and not get_runner().is_stopping(task_id):
@@ -797,7 +834,7 @@ def reply_to_task(task_id: int, message: str) -> Optional[str]:
     # settle meanwhile too. Resolve its current status in the same transaction
     # that records the follow-up: a task that just finished, or whose reply the
     # user stopped, reopens for it; one still stopping takes nothing.
-    mode = store.append_pending_input(task_id, message, reopen_finished=True)
+    mode = store.append_pending_input(task_id, message, display, reopen_finished=True)
     if mode == "reopened":
         wake_runner()
         logger.info(f"[Task] #{task_id} reopened with a follow-up")
@@ -808,13 +845,13 @@ _UNSET: Any = object()
 
 
 def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET,
-                   background: bool = True) -> Optional[dict]:
-    """Change where a task reports (``target``: a directory entry, or None
-    for the console) or what it checks with the user about. Open approvals follow
-    the new target and are announced there, off the caller's thread unless
+                   approver: Any = _UNSET, background: bool = True) -> Optional[dict]:
+    """Change where a task reports (``target``: a directory entry, a member, or
+    None for the console), what it checks with the user about, or who settles
+    that (``approver``: a member's id, or ""). Open approvals follow and are announced there, off the caller's thread unless
     ``background`` is False. Returns the task, or None."""
     from agent.task.checkpoints import normalize_checkpoints
-    from agent.task.targets import apply_target
+    from agent.task.targets import apply_target, approval_origin
 
     store = st.get_task_store()
     task = store.get_task(task_id)
@@ -823,6 +860,10 @@ def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET
     changes: Dict[str, Any] = {}
     if target is not _UNSET:
         changes["origin"] = apply_target(task.get("origin"), target)
+    if approver is not _UNSET:
+        origin = dict(changes.get("origin") or task.get("origin") or {})
+        origin.pop("approver", None)
+        changes["origin"] = {**origin, "approver": approver} if approver else origin
     if checkpoints is not _UNSET:
         changes["checkpoints"] = normalize_checkpoints(checkpoints)
     if not changes:
@@ -830,7 +871,7 @@ def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET
     store.update_task(task_id, **changes)
     task = store.get_task(task_id)
     if "origin" in changes:
-        moved = store.retarget_pending(task_id, task.get("origin") or {})
+        moved = store.retarget_pending(task_id, approval_origin(task.get("origin")))
         if moved and background:
             threading.Thread(target=_announce_moved, args=(moved, task), daemon=True,
                              name=f"task-retarget-{task_id}").start()

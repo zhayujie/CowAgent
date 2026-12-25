@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from common import i18n
 from common.log import logger
 
+from agent.members import Member
 from agent.task import store as st
 
 
@@ -62,6 +63,23 @@ class DecisionError(Exception):
     pass
 
 
+def refusal(member: Optional[Member], approval: dict, is_group: bool) -> str:
+    """Why this person may not settle an approval sent to an IM chat, or "".
+
+    A private chat is its owner's own. In a group anyone can press the button,
+    so once the instance has members it takes one of those the task leaves it
+    to (``members.may_approve``); before that everyone in the group may, as there is nobody to tell apart.
+    """
+    from agent import members
+
+    if not is_group or not members.has_members():
+        return ""
+    task = st.get_task_store().get_task(approval["task_id"]) if approval.get("task_id") else None
+    if members.may_approve(member, task):
+        return ""
+    return i18n.t("你不是这项任务的审批人", "This is for the task's approver to settle")
+
+
 def decide(
     approval_id: int,
     decision: str,
@@ -69,11 +87,15 @@ def decide(
     via: str = "web",
     background: bool = True,
     choice: Optional[int] = None,
+    member: Optional[Member] = None,
 ) -> Dict[str, Any]:
     """Settle one approval and set its task moving again.
 
     On an approval that offers options, approving picks one: ``choice`` is
     its index, and none picks the first, the recommended one.
+
+    ``member`` is the person deciding, where the instance knows its people;
+    their name stays on the approval.
 
     Record the decision and queue its input together. Waking the runner or
     carrying out an asset choice can then happen in the background.
@@ -98,12 +120,12 @@ def decide(
         decided = dict(approval, status=status, decision_note=note, choice=picked)
         task_input = checkpoint_message(decided), _decision_display(decided, approve, note)
     if not store.decide_approval(approval_id, status, note=note, via=via, choice=picked,
-                                 task_input=task_input):
+                                 task_input=task_input, by=member.name if member else ""):
         raise DecisionError("approval already settled")
     approval = store.get_approval(approval_id)
     task = store.get_task(approval["task_id"]) if task_input else None
     queued = bool(task and task["status"] == st.QUEUED)
-    logger.info(f"[Task] Approval #{approval_id} {status} via {via}")
+    logger.info(f"[Task] Approval #{approval_id} {status} via {via}" + (f" by {member.id}" if member else ""))
     if background:
         threading.Thread(target=_carry_out, args=(approval, approve, queued),
                          daemon=True, name=f"approval-{approval_id}").start()

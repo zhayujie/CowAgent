@@ -23,6 +23,17 @@ let selectedTaskInstanceId = '';
 // history, notification). It is stored as a Web action with no receiver.
 const TASK_CONSOLE_TARGET = '__console__';
 
+// "@<id>" there is a member: stored like console-only plus who it is for, and
+// sent to the chat that reaches them when it runs.
+function taskStaysInConsole() {
+    return selectedTaskInstanceId === TASK_CONSOLE_TARGET || selectedTaskInstanceId.startsWith('@');
+}
+
+function applyTaskPeople(action) {
+    action.notify_member = selectedTaskInstanceId.startsWith('@') ? selectedTaskInstanceId.slice(1) : '';
+    action.approver = getDropdownValue(document.getElementById('task-edit-approver')) || '';
+}
+
 function isConsoleOnlyAction(action) {
     return !!action && (action.channel_type || 'web') === 'web' && !String(action.receiver || '').trim();
 }
@@ -134,11 +145,13 @@ function loadTaskInstances(preselect) {
     Promise.all([
         fetch('/api/scheduler/instances').then(r => r.json()).catch(() => null),
         fetch('/api/scheduler/recipients').then(r => r.json()).catch(() => null),
-    ]).then(([instData, recData]) => {
+        loadBoardTargets(true).catch(() => ({ people: [] })),
+    ]).then(([instData, recData, { people }]) => {
         taskInstances = (instData && instData.status === 'success') ? (instData.instances || []) : [];
         taskAllRecipients = (recData && recData.status === 'success') ? (recData.recipients || []) : [];
 
-        const options = [consoleOption].concat(taskInstances.map(i => ({
+        const options = [consoleOption].concat(
+            boardPersonOptions(people).map(o => ({ value: `@${o.value}`, label: o.label, hint: o.hint })), taskInstances.map(i => ({
             value: i.instance_id,
             label: i.name || i.instance_id,
             // Right side shows the channel type (left is the instance name).
@@ -158,7 +171,7 @@ function loadTaskInstances(preselect) {
 // instance, the executing Agent for console-only.
 function applyTaskTarget(iid, preReceiver) {
     selectedTaskInstanceId = iid;
-    const consoleOnly = iid === TASK_CONSOLE_TARGET;
+    const consoleOnly = taskStaysInConsole();
     filterTaskRecipients(consoleOnly ? '' : iid, preReceiver);
     const pickable = consoleOnly && setupTaskAgentPicker();
     document.getElementById('task-edit-agent-wrap').classList.toggle('hidden', !pickable);
@@ -179,6 +192,8 @@ function syncTaskRunRow() {
     const agentShown = !document.getElementById('task-edit-agent-wrap').classList.contains('hidden');
     document.getElementById('task-edit-model-wrap').classList.toggle('hidden', !agentTask);
     document.getElementById('task-edit-run-row').classList.toggle('hidden', !agentTask && !agentShown);
+    loadBoardTargets().then(cache => document.getElementById('task-edit-approver-wrap')
+        .classList.toggle('hidden', !agentTask || !cache.people.length)).catch(() => {});
 }
 
 // Write the picked model into an agent task's action; empty clears it on save.
@@ -356,6 +371,7 @@ function openTaskCreateModal(preset) {
     // instance (an instance binds to one Agent).
     delete document.getElementById('task-edit-agent').dataset.ready;
     mountBoardModelPicker(document.getElementById('task-edit-model'));
+    mountApproverPicker(document.getElementById('task-edit-approver'), '');
     loadTaskInstances();
 
     updateTaskScheduleFields();
@@ -497,6 +513,7 @@ function openTaskEditModal(task) {
     initTaskActionDropdown(action.type || 'send_message');
     receiverInput.value = action.receiver || '';
     contentInput.value = action.content || action.task_description || '';
+    mountApproverPicker(document.getElementById('task-edit-approver'), action.approver || '');
     mountBoardModelPicker(document.getElementById('task-edit-model'),
         action.model ? `${action.provider || ''}\n${action.model}` : '');
 
@@ -516,7 +533,8 @@ function openTaskEditModal(task) {
     } else {
         document.getElementById('task-edit-channel-wrap').classList.add('hidden');
         document.getElementById('task-edit-instance-wrap').classList.remove('hidden');
-        loadTaskInstances(isConsoleOnlyAction(action) ? null : {
+        const member = isConsoleOnlyAction(action) && action.notify_member;
+        loadTaskInstances(member ? { instanceId: `@${member}` } : isConsoleOnlyAction(action) ? null : {
             instanceId: action.instance_id || action.channel_type || '',
             receiver: action.receiver || '',
         });
@@ -682,7 +700,7 @@ function saveTaskEdit() {
         }
         let action;
         let agentId = '';
-        if (selectedTaskInstanceId === TASK_CONSOLE_TARGET) {
+        if (taskStaysInConsole()) {
             action = { type: actionType, channel_type: 'web', receiver: '' };
             agentId = taskConsoleAgentId();
         } else {
@@ -710,6 +728,7 @@ function saveTaskEdit() {
             action.task_description = content;
         }
         applyTaskModel(action);
+        applyTaskPeople(action);
         saveBtn.disabled = true;
         fetch('/api/scheduler/create', {
             method: 'POST',
@@ -755,6 +774,7 @@ function saveTaskEdit() {
         action.task_description = content;
     }
     applyTaskModel(action);
+    applyTaskPeople(action);
     
     if (wasWeb) {
         // Web target isn't switchable: keep the original session receiver/channel.
@@ -763,7 +783,7 @@ function saveTaskEdit() {
         action.receiver_name = origAction.receiver_name || '';
         action.is_group = origAction.is_group || false;
         action.notify_session_id = origAction.notify_session_id || '';
-    } else if (selectedTaskInstanceId === TASK_CONSOLE_TARGET) {
+    } else if (taskStaysInConsole()) {
         action.channel_type = 'web';
         agentId = taskConsoleAgentId();
     } else {

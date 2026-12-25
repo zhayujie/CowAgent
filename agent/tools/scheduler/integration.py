@@ -787,6 +787,7 @@ def _record_scheduler_run(task: dict, agent_id: str, trigger: str = "scheduled",
         created = store.create_run(
             run_id,
             agent_id=agent_id or "",
+            user_id=str(action.get("member_id") or ""),
             session_id=session_id,
             task_id=str(task.get("id") or ""),
             task_source="scheduler",
@@ -841,6 +842,29 @@ def _task_permission_mode(task: dict, agent_id: str = None) -> str:
     return current
 
 
+def _for_member(task: dict, agent_id: str) -> dict:
+    """A task set to reach a member, with the chat that reaches them filled in.
+    Without one that can take a message now it stays console-only, and the
+    member finds it in their inbox."""
+    action = task.get("action") or {}
+    if not action.get("notify_member") or not is_console_only(action):
+        return task
+    try:
+        from agent.task.targets import member_chat
+
+        chat = member_chat(action["notify_member"])
+    except Exception as e:
+        logger.warning(f"[Scheduler] Task {task.get('id')}: could not look up its member: {e}")
+        return task
+    if not chat or not _is_channel_ready(chat["channel_type"], chat["receiver"], agent_id, chat["instance_id"]):
+        return task
+    return {**task, "action": {
+        **action, "channel_type": chat["channel_type"], "instance_id": chat["instance_id"],
+        "receiver": chat["receiver"], "receiver_name": chat["name"], "is_group": False,
+        "notify_session_id": chat["session_id"],
+    }}
+
+
 def _run_scheduled_task(
     task: dict, agent_bridge, agent_id: str, trigger: str = "scheduled"
 ) -> bool:
@@ -856,6 +880,7 @@ def _run_scheduled_task(
     so the closing ``finish_run`` can store a short ``output_preview`` on the
     run — a peek at "what did this send?" without opening the session.
     """
+    task = _for_member(task, agent_id)
     action = task.get("action", {})
     action_type = action.get("type")
     channel_type = _primary_channel_type(action.get("channel_type"))
@@ -1073,6 +1098,7 @@ def _execute_agent_task(
         context["is_scheduled_task"] = True
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
         context["by_admin"] = created_by_admin(action)
+        context["on_behalf_of"] = action.get("member_id") or ""
         
         try:
             # Each run starts clean: earlier runs of the task are not its context.
@@ -1357,6 +1383,7 @@ def _execute_skill_call(
         context["is_scheduled_task"] = True
         context["delegated_permission_mode"] = _task_permission_mode(task, agent_id)
         context["by_admin"] = created_by_admin(action)
+        context["on_behalf_of"] = action.get("member_id") or ""
 
         try:
             reply = agent_bridge.agent_reply(query, context=context, on_event=None, clear_history=True)

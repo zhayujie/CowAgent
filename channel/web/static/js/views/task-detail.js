@@ -346,9 +346,11 @@ function loadBoardTranscript(task, approvals, load) {
         let liveEl = null;
         let lastReply = null;
         let lastShownUser = '';
+        const replies = (task.replies || []).slice();
         rounds.forEach((r, ri) => {
             if (r.user && r.user !== lastShownUser) {
-                chat.appendChild(boardUserItem(r.user, new Date((r.userAt || 0) * 1000)));
+                boardUserParts(r.user, replies, new Date((r.userAt || 0) * 1000)).forEach(p =>
+                    chat.appendChild(boardUserItem(p.text, p.ts, false, null, p.by)));
                 lastShownUser = r.user;
             }
             r.replies.forEach(msg => {
@@ -374,9 +376,10 @@ function loadBoardTranscript(task, approvals, load) {
         let sent = boardDetailSentReply && boardDetailSentReply.taskId === task.id ? boardDetailSentReply : null;
         if (sent && lastUserText.includes(sent.text)) sent = boardDetailSentReply = null;
         if (pendingText && pendingText !== lastShownUser && pendingText !== lastUserText) {
-            chat.appendChild(boardUserItem(pendingText, new Date(), true));
+            boardUserParts(pendingText, replies, new Date()).forEach(p =>
+                chat.appendChild(boardUserItem(p.text, p.ts, true, null, p.by)));
         } else if (sent) {
-            chat.appendChild(boardUserItem(sent.text, sent.at, false, sent.files));
+            chat.appendChild(boardUserItem(sent.text, sent.at, false, sent.files, task.me));
         }
         if (task.status === 'done' && lastReply) markBoardResult(lastReply);
         // The run in progress reads as in a chat: its reply so far with dots
@@ -461,9 +464,35 @@ function boardItemHead(who, what, when, extra) {
     </div>`;
 }
 
-function boardUserItem(text, ts, queued, attachments) {
+// What was sent, one entry per person: follow-ups that arrive together reach
+// the Agent as one message. ``replies`` is used up as they are found.
+function boardUserParts(text, replies, ts) {
+    const parts = [];
+    let rest = text;
+    while (rest) {
+        const at = replies.findIndex(r => boardReplyLength(rest, r));
+        if (at < 0) break;
+        const reply = replies.splice(at, 1)[0];
+        parts.push({ text: boardUserText(reply.text), by: reply.by, ts: new Date(reply.created_at * 1000) });
+        rest = rest.slice(boardReplyLength(rest, reply)).trim();
+    }
+    if (rest) parts.push({ text: rest, by: null, ts });
+    return parts;
+}
+
+// How much of ``text`` this reply is, from its start; 0 when it is not there.
+function boardReplyLength(text, reply) {
+    const said = boardUserText(reply.text);
+    const found = [said, `${(reply.by || {}).name}: ${said}`]
+        .find(s => said && (text === s || text.startsWith(`${s}\n\n`)));
+    return found ? found.length : 0;
+}
+
+/** ``by`` is who wrote it, null when not known. Without members it is "you". */
+function boardUserItem(text, ts, queued, attachments, by) {
     const el = document.createElement('div');
     el.className = 'td-item is-user' + (queued ? ' is-queued' : '');
+    const known = by && by.name;
     const tag = queued ? `<span class="td-queued-tag"><i class="far fa-clock"></i>${escapeHtml(t('board_reply_waiting'))}</span>` : '';
     let body = text;
     if (!attachments) {
@@ -472,14 +501,19 @@ function boardUserItem(text, ts, queued, attachments) {
         attachments = parsed.attachments;
     }
     el.innerHTML = `
-        <div class="td-avatar is-user"><i class="fas fa-user"></i></div>
+        <div class="td-avatar is-user">${known ? memberAvatarHTML(by, 32) : '<i class="fas fa-user"></i>'}</div>
         <div class="td-item-main">
-            ${boardItemHead(t('task_you'), t('task_followup'), formatTime(ts), tag)}
+            ${boardItemHead(known ? by.name : t(boardDetailMe() ? 'task_someone' : 'task_you'), t('task_followup'), formatTime(ts), tag)}
             <div class="td-card msg-content">${userAttachmentsHtml(attachments)}${body ? renderMarkdown(body) : ''}</div>
         </div>`;
     el.querySelector('.td-card').dataset.rawText = text;
     applyHighlighting(el);
     return el;
+}
+
+/** Whoever is looking at the task; null while the instance has a single user. */
+function boardDetailMe() {
+    return (boardDetailTask && boardDetailTask.me) || null;
 }
 
 function boardLastUserText() {
@@ -575,6 +609,11 @@ function boardApprovalItem(appr, task) {
         <span>${escapeHtml(t('task_event_asked'))}</span>
         <span class="td-event-ref">#${appr.id}</span>`;
     const wrap = document.createElement('div');
+    if (appr.status === 'pending' && task.can_approve === false) {
+        wrap.innerHTML = boardEventHtml('fa-hand', 'is-pending', line,
+            `<div class="td-event-card"><div class="td-event-title">${escapeHtml(appr.label || '')}</div></div>`, appr.created_at);
+        return wrap.firstElementChild;
+    }
     if (appr.status === 'pending') {
         wrap.innerHTML = boardEventHtml('fa-hand', 'is-pending', line, '', appr.created_at);
         wrap.querySelector('.td-event-main').appendChild(renderApprovalBlock(appr));
@@ -583,7 +622,7 @@ function boardApprovalItem(appr, task) {
     const [cls, icon, key] = BOARD_APPROVAL_OUTCOME[appr.status] || BOARD_APPROVAL_OUTCOME.expired;
     const title = `<div class="td-event-title">${escapeHtml(appr.label || '')}</div>`;
     const summary = appr.summary ? `<div class="td-event-details msg-content">${renderMarkdown(appr.summary)}</div>` : '';
-    const outcome = [t(key), appr.choice || '', boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
+    const outcome = [t(key), appr.choice || '', appr.decided_by || '', boardViaLabel(appr.decided_via), appr.decided_at ? boardRelTime(appr.decided_at) : '']
         .filter(Boolean).map(escapeHtml).join(' · ');
     const note = appr.decision_note ? `<div class="td-event-note">${escapeHtml(appr.decision_note)}</div>` : '';
     wrap.innerHTML = boardEventHtml('fa-hand', cls, line, `
@@ -922,7 +961,7 @@ function renderBoardDetailHead(task) {
     ];
     boardDetailEl('sub').innerHTML = sub.join('<span class="sep">·</span>');
     const active = ['queued', 'running', 'waiting', 'stopping'].includes(task.status);
-    boardDetailEl('actions').classList.remove('hidden');
+    boardDetailEl('actions').classList.toggle('hidden', task.can_manage === false);
     boardDetailEl('cancel').classList.toggle('hidden', !active || task.status === 'stopping');
     boardDetailEl('retry').classList.toggle('hidden', active);
 }
@@ -1002,6 +1041,7 @@ function renderBoardDetailSide(task) {
         [t('record_detail_agent'), boardOwner(task.agent_id)],
         ...(task.model ? [[t('board_field_model'), escapeHtml(task.model)]] : []),
         [t('board_meta_source'), boardSourceChip(task)],
+        ...(task.creator && task.creator.name ? [[t('board_meta_creator'), escapeHtml(task.creator.name)]] : []),
         [t('board_meta_created'), escapeHtml(new Date(task.created_at * 1000).toLocaleString())],
     ];
     if (task.started_at) {
@@ -1034,7 +1074,7 @@ function renderBoardDetailSide(task) {
 // saved as they change. A scheduled run reports wherever its schedule says.
 function renderBoardDetailSettings(task) {
     const box = document.getElementById('bd-side-settings');
-    if (!box) return;
+    if (!box || task.can_manage === false) return;
     const taskId = task.id;
     const showTarget = task.source !== 'schedule';
     const tip = key => `<span class="cfg-tip" data-tip-float data-tip-wrap data-tooltip="${escapeHtml(t(key))}"><i class="fas fa-circle-question"></i></span>`;
@@ -1045,6 +1085,10 @@ function renderBoardDetailSettings(task) {
             </div>
             <div id="bd-target"></div>
         </div>` : ''}
+        <div class="bd-section hidden" id="bd-approver-section">
+            <div class="bd-section-head">${escapeHtml(t('board_field_approver'))}${tip('board_approver_tip')}<span class="bd-saved" id="bd-approver-saved"></span></div>
+            ${boardDropdownHtml('bd-approver')}
+        </div>
         <div class="bd-section">
             <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}${tip('board_checkpoints_tip')}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
             <div id="bd-checkpoints"></div>
@@ -1067,11 +1111,18 @@ function renderBoardDetailSettings(task) {
         });
     };
     if (showTarget) {
-        const picker = mountTargetPicker(document.getElementById('bd-target'), task.target && task.target.receiver ? task.target : null,
+        const picker = mountTargetPicker(document.getElementById('bd-target'), boardTargetKey(task.target) ? task.target : null,
             (target) => save({ target }, 'bd-target-saved'));
         const refresh = document.getElementById('bd-target-refresh');
         refresh.addEventListener('click', () => { if (picker) refreshBoardTargetsButton(refresh, picker.refresh); });
     }
+    loadBoardTargets().then(cache => {
+        const section = document.getElementById('bd-approver-section');
+        if (!section || !cache.people.length) return;
+        section.classList.remove('hidden');
+        mountApproverPicker(section.querySelector('.bd-approver'), (task.approver && task.approver.id) || '',
+            (approver) => save({ approver }, 'bd-approver-saved'));
+    }).catch(() => {});
     mountCheckpointEditor(document.getElementById('bd-checkpoints'),
         task.checkpoints || [],
         (value) => save(value, 'bd-ckpt-saved'));
@@ -1090,7 +1141,7 @@ function boardComposerMode(task) {
 
 function renderBoardDetailComposer(task) {
     const mode = boardComposerMode(task);
-    boardDetailEl('composer').classList.remove('hidden');
+    boardDetailEl('composer').classList.toggle('hidden', task.can_manage === false);
     boardDetailEl('hint').textContent = mode.hint ? t(mode.hint) : '';
     boardDetailEl('input').placeholder = t(mode.placeholder);
     updateBoardDetailSend();
@@ -1192,7 +1243,7 @@ function sendBoardDetailReply() {
     if (task.status !== 'running') {
         const chat = boardDetailEl('chat');
         chat.querySelectorAll('.td-pending').forEach(el => el.remove());
-        shown.push(chat.appendChild(boardUserItem(message, new Date(), false, files)), chat.appendChild(boardPendingItem(task)));
+        shown.push(chat.appendChild(boardUserItem(message, new Date(), false, files, task.me)), chat.appendChild(boardPendingItem(task)));
         scrollBoardDetailToEnd(true);
     }
     const attachments = files.map(f => ({ file_path: f.file_path, file_name: f.file_name, file_type: f.file_type }));
@@ -1211,7 +1262,7 @@ function sendBoardDetailReply() {
             // The round may already show this follow-up above the live reply
             // (queued just as the run took it); don't add a second copy below.
             if (files.length || boardLastUserText() !== message) {
-                boardDetailEl('chat').appendChild(boardUserItem(message, new Date(), false, files));
+                boardDetailEl('chat').appendChild(boardUserItem(message, new Date(), false, files, task.me));
             }
             scrollBoardDetailToEnd(true);
             return;

@@ -12,6 +12,8 @@ import time
 
 import web
 
+from agent import members
+from channel.web.core import access
 from channel.web.core._common import _attachment_refs, _get_workspace_root, _request_agent_id, _require_auth
 from common.log import logger
 
@@ -47,6 +49,40 @@ def _default_agent_id() -> str:
         return ""
 
 
+def _inbox():
+    """Whose results and approvals the caller's bell is about: their own. An
+    admin finds everyone's on the board."""
+    return members.inbox_of(access.current())
+
+
+def _may_settle(task: dict) -> bool:
+    """The board is shared to look at; acting on a task takes an admin, whoever
+    set it up or whoever it is for."""
+    return members.may_settle(access.current(), task)
+
+
+def _creator(origin: dict) -> dict:
+    """Who set a task up. Empty while the instance has a single user."""
+    if not members.has_members():
+        return {}
+    person = members.get(origin.get("member_id") or "") or members.owner()
+    return {"id": person.id, "name": person.name}
+
+
+def _person(member_id: str) -> dict:
+    """Someone as a task's activity shows them; empty once they are gone."""
+    from channel.web.api.members import avatar_of
+
+    person = members.get(member_id)
+    return {"id": person.id, "name": person.name, "avatar": avatar_of(person.id)} if person else {}
+
+
+def _approver(origin: dict) -> dict:
+    """Who a task leaves its approvals to; empty when it names nobody."""
+    person = members.active(origin.get("approver") or "") if origin.get("approver") else None
+    return {"id": person.id, "name": person.name} if person else {}
+
+
 def _task_card(task: dict) -> dict:
     """A task as the board shows it: no transcript, a short result."""
     from agent.task.targets import describe
@@ -55,6 +91,10 @@ def _task_card(task: dict) -> dict:
     origin = card.pop("origin", None) or {}
     card["origin_channel"] = origin.get("channel_type") or ""
     card["target"] = describe(origin)
+    card["creator"] = _creator(origin)
+    card["can_manage"] = _may_settle(task)
+    card["can_approve"] = members.may_approve(access.current(), task)
+    card["approver"] = _approver(origin)
     card["agent_id"] = card.get("agent_id") or _default_agent_id()
     result = card.get("result") or ""
     card["result_preview"] = " ".join(result.split())[:_RESULT_PREVIEW]
@@ -91,16 +131,25 @@ def _approval_view(approval: dict, titles: dict = None) -> dict:
 
 
 def _target_from(data: dict):
-    """The directory entry a request names as ``target``: None for the
-    console, False when it names one the directory does not know."""
-    from agent.task.targets import get_target
+    """The directory entry or member a request names as ``target``: None for
+    the console, False when it names one nobody knows."""
+    from agent.task.targets import get_target, member_target
 
     raw = data.get("target")
     if not raw:
         return None
     if not isinstance(raw, dict):
         return False
+    if raw.get("member_id"):
+        return member_target(str(raw["member_id"])) or False
     return get_target(str(raw.get("instance_id") or ""), str(raw.get("receiver") or "")) or False
+
+
+def _approver_from(data: dict) -> str:
+    """The member a request names as ``approver``, or "" for none."""
+    from agent.task.targets import member_target
+
+    return (member_target(str(data.get("approver") or "")) or {}).get("member_id", "")
 
 
 def _cursor(row: dict, field: str) -> str:
@@ -165,7 +214,7 @@ class TasksHandler:
                 cursor=_cursor(tasks[-1], "updated_at") if len(tasks) >= limit else None,
                 total=store.count_tasks(**filters),
                 counts=store.count_by_status(),
-                pending_approvals=store.count_pending(),
+                pending_approvals=store.count_pending(_inbox()),
             )
         except Exception as e:
             logger.error(f"[WebChannel] Tasks API error: {e}")
@@ -189,13 +238,17 @@ class TasksHandler:
             if target is False:
                 return _error("unknown notify target")
             agent_id = _request_agent_id(data) or _default_agent_id()
+            person = access.current()
+            origin = {"agent_id": agent_id, "by_admin": person.is_admin, "member_id": person.id}
+            if _approver_from(data):
+                origin["approver"] = _approver_from(data)
             notify_level = data.get("notify_level") or "all"
             task = create_task(
                 title=str(data.get("title") or "").strip()[:60],
                 prompt=prompt,
                 agent_id=agent_id,
                 source=st.SOURCE_MANUAL,
-                origin=apply_target({"agent_id": agent_id, "by_admin": True}, target),
+                origin=apply_target(origin, target),
                 checkpoints=normalize_checkpoints(data.get("checkpoints")),
                 notify_level=notify_level if notify_level in st.NOTIFY_LEVELS else "all",
                 dedupe_key=str(data.get("key") or "").strip()[:200],
@@ -222,9 +275,9 @@ class TaskTargetsHandler:
                 from agent.task.targets import chat_avatars
 
                 return _ok(avatars=chat_avatars())
-            from agent.task.targets import list_bots
+            from agent.task.targets import list_bots, list_people
 
-            return _ok(bots=list_bots())
+            return _ok(bots=list_bots(), people=list_people())
         except Exception as e:
             logger.error(f"[WebChannel] Task targets error: {e}")
             return _error(str(e))
@@ -308,9 +361,11 @@ class TaskSummaryHandler:
             wait = _int_param(params.wait, 0, 0, self._MAX_WAIT)
             etag = str(params.etag or "").strip()
             store = st.get_task_store()
+            mine = _inbox()
 
             def read():
-                pending, unread, counts = store.count_pending(), store.count_unread_results(), store.count_by_status()
+                pending, unread = store.count_pending(mine), store.count_unread_results(mine)
+                counts = store.count_by_status()
                 tag = f"{pending}|{unread}|" + ",".join(f"{k}:{counts[k]}" for k in sorted(counts))
                 return pending, unread, counts, tag
 
@@ -323,7 +378,7 @@ class TaskSummaryHandler:
             now = time.time()
             events = []
             if since > 0:
-                for appr in store.list_approvals(status=st.PENDING, limit=50):
+                for appr in store.list_approvals(status=st.PENDING, limit=50, inbox=mine):
                     if appr.get("created_at", 0) > since:
                         events.append({
                             "type": "approval", "id": appr["id"],
@@ -333,7 +388,7 @@ class TaskSummaryHandler:
                             "note_hint": appr.get("note_hint") or "",
                         })
                 for task in store.list_tasks(statuses=(st.DONE, st.FAILED), limit=30):
-                    if (task.get("finished_at") or 0) > since:
+                    if (task.get("finished_at") or 0) > since and st.in_inbox(task, mine):
                         events.append({
                             "type": "task_" + task["status"], "id": task["id"],
                             "title": task.get("title") or "", "source": task.get("source") or "",
@@ -367,7 +422,8 @@ class TaskInboxHandler:
             params = web.input(limit='30', before='')
             limit = _int_param(params.limit, 30, 1, 100)
             store = st.get_task_store()
-            tasks = store.list_unread_results(limit=limit, before=_parse_cursor(params.before))
+            mine = _inbox()
+            tasks = store.list_unread_results(limit=limit, before=_parse_cursor(params.before), inbox=mine)
             results = []
             for task in tasks:
                 text = task.get("error") if task["status"] == st.FAILED else task.get("result")
@@ -380,7 +436,7 @@ class TaskInboxHandler:
             return _ok(
                 results=results,
                 cursor=_cursor(tasks[-1], "finished_at") if len(tasks) >= limit else None,
-                unread=store.count_unread_results(),
+                unread=store.count_unread_results(mine),
             )
         except Exception as e:
             logger.error(f"[WebChannel] Task inbox error: {e}")
@@ -392,7 +448,7 @@ class TaskInboxHandler:
         try:
             from agent.task.store import get_task_store
 
-            return _ok(marked=get_task_store().mark_read())
+            return _ok(marked=get_task_store().mark_read(inbox=_inbox()))
         except Exception as e:
             logger.error(f"[WebChannel] Task inbox read error: {e}")
             return _error(str(e))
@@ -414,6 +470,10 @@ class TaskDetailHandler:
             view = _task_card(task)
             view["result"] = task.get("result") or ""
             view["pending_display"] = task.get("pending_display") or ""
+            if members.has_members():
+                view["me"] = _person(access.current().id)
+                view["replies"] = [{"text": r["text"], "created_at": r["created_at"], "by": _person(r["member_id"])}
+                                   for r in store.list_replies(task["id"])]
             view["origin"] = task.get("origin") or {}
             view["origin"].pop("context_summary", None)
             if task["status"] == st.WAITING:
@@ -433,8 +493,13 @@ class TaskActionHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             from agent.task import runner
+            from agent.task.store import get_task_store
 
             task_id = int(task_id)
+            if not access.current().is_admin and not _may_settle(get_task_store().get_task(task_id)):
+                if action == "read":
+                    return _ok()  # unread is its creator's to clear
+                raise access.forbidden()
             if action == "cancel":
                 ok = runner.cancel_task(task_id)
             elif action == "retry":
@@ -442,8 +507,6 @@ class TaskActionHandler:
             elif action == "delete":
                 ok = runner.delete_task(task_id)
             elif action == "read":
-                from agent.task.store import get_task_store
-
                 # Already read (or not finished) is not an error.
                 get_task_store().mark_read(task_id)
                 return _ok()
@@ -457,6 +520,8 @@ class TaskActionHandler:
                     changes["target"] = target
                 if "checkpoints" in data:
                     changes["checkpoints"] = data.get("checkpoints") or []
+                if "approver" in data:
+                    changes["approver"] = _approver_from(data)
                 task = runner.configure_task(task_id, **changes)
                 if task is None:
                     return _error("task not found")
@@ -466,14 +531,12 @@ class TaskActionHandler:
                 message = str(data.get("message") or "").strip()
                 attachments = data.get("attachments") or []
                 if attachments and isinstance(attachments, list):
-                    from agent.task.store import get_task_store
-
                     task = get_task_store().get_task(task_id)
                     root = _get_workspace_root(task["session_id"], task.get("agent_id") or None) if task else ""
                     refs = _attachment_refs(attachments, root)
                     if refs:
                         message = "\n".join([message, *refs] if message else refs)
-                mode = runner.reply_to_task(task_id, message)
+                mode = runner.reply_to_task(task_id, message, access.current())
                 if not mode:
                     return _error("task cannot take a message right now")
                 return _ok(mode=mode)
@@ -482,6 +545,8 @@ class TaskActionHandler:
             if not ok:
                 return _error("task is not in a state that allows this")
             return _ok()
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"[WebChannel] Task {action} error: {e}")
             return _error(str(e))
@@ -501,7 +566,8 @@ class ApprovalsHandler:
             except ValueError:
                 before_id = None
             store = st.get_task_store()
-            approvals = store.list_approvals(status=params.status or None, limit=limit, before_id=before_id)
+            approvals = store.list_approvals(status=params.status or None, limit=limit, before_id=before_id,
+                                             inbox=_inbox())
             task_ids = {a["task_id"] for a in approvals if a.get("task_id")}
             titles = {}
             for tid in task_ids:
@@ -524,6 +590,13 @@ class ApprovalDecideHandler:
         try:
             from agent.task.approval import DecisionError, decide
 
+            from agent.task.store import get_task_store
+
+            person = access.current()
+            if not person.is_admin:
+                approval = get_task_store().get_approval(int(approval_id)) or {}
+                if not members.may_approve(person, get_task_store().get_task(approval.get("task_id") or 0)):
+                    raise access.forbidden()
             data = _body()
             decision = data.get("decision")
             if decision not in ("approve", "reject"):
@@ -540,10 +613,13 @@ class ApprovalDecideHandler:
                     note=str(data.get("note") or "").strip(),
                     via="web",
                     choice=choice,
+                    member=person,
                 )
             except DecisionError as e:
                 return _error(str(e))
             return _ok(approval=_approval_view(outcome["approval"]))
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"[WebChannel] Approval decide error: {e}")
             return _error(str(e))

@@ -213,6 +213,40 @@ def test_a_paired_device_belongs_to_whoever_made_the_code(app):
 
 # -- tasks ----------------------------------------------------------------------------
 
+def _task(member_id="", **origin):
+    task = st._store.create_task("t", "do it", origin={"member_id": member_id, **origin})
+    return st._store.get_task(task["id"] if isinstance(task, dict) else task)
+
+
+def _approval(task):
+    made = st._store.create_approval(task["id"], "Send?", "body")
+    return made["id"] if isinstance(made, dict) else made
+
+
+def test_the_board_is_shared_but_a_task_is_its_creators(app):
+    lin, wu = _add(), _add("Wu", "wu")
+    task = _task(lin.id)
+    mine, other = Client(app, "secret-1", "lin"), Client(app, "secret-1", "wu")
+    card = other("GET", f"/api/tasks/{task['id']}")["task"]
+    assert card["creator"]["name"] == "Lin" and card["can_manage"] is False
+    assert other.status("POST", f"/api/tasks/{task['id']}/delete") == "403"
+    assert mine.status("POST", f"/api/tasks/{task['id']}/delete") == "200"
+
+
+def test_an_approval_is_settled_by_its_creator_or_an_admin(app):
+    lin, wu = _add(), _add("Wu", "wu")
+    aid = _approval(_task(lin.id))
+    other = Client(app, "secret-1", "wu")
+    assert other("GET", "/api/tasks/summary")["pending_approvals"] == 0
+    assert other.status("POST", f"/api/approvals/{aid}/decide", decision="approve") == "403"
+    mine = Client(app, "secret-1", "lin")
+    assert mine("GET", "/api/tasks/summary")["pending_approvals"] == 1
+    assert mine("POST", f"/api/approvals/{aid}/decide", decision="approve")["status"] == "success"
+    assert st._store.get_approval(aid)["decided_by"] == "Lin"
+
+
+# -- IM -----------------------------------------------------------------------------------
+
 def _ctx(text, sender="ou_1", group=False, instance="feishu", **extra):
     msg = SimpleNamespace(from_user_id="grp" if group else sender, from_user_nickname="N",
                           actual_user_id=sender if group else None, actual_user_nickname="N",
@@ -248,6 +282,19 @@ def test_a_linked_role_applies_to_the_turn(env):
     web_turn["member_id"] = members.OWNER_ID
     assert contacts.is_admin_turn(web_turn)
 
+
+def test_an_approval_in_a_group_takes_the_creator_or_an_admin(env):
+    lin, wu = _add(), _add("Wu", "wu")
+    task = _task(lin.id)
+    item = {"task_id": task["id"]}
+    assert approval.refusal(wu, item, True) and approval.refusal(None, item, True)
+    assert not approval.refusal(lin, item, True) and not approval.refusal(members.owner(), item, True)
+    assert not approval.refusal(None, item, False)
+    members.delete(lin.id), members.delete(wu.id)
+    assert not approval.refusal(None, item, True)
+
+
+# -- picking the account of someone who has talked to a bot ----------------------------------
 
 def _contact(external_id="ou_1", name="Lin W", instance="feishu", source="feishu", **extra):
     return store.touch_contact(source, instance, external_id=external_id, name=name, **extra)
@@ -316,6 +363,46 @@ def test_removing_a_member_takes_them_out_of_their_folder(env):
 
 # -- tasks for someone ---------------------------------------------------------------------
 
+def _origin_for(notify="", approver="", creator=""):
+    return {"agent_id": "default", "member_id": creator, "notify_member": notify, "approver": approver}
+
+
+def _task_for(**people):
+    return st._store.create_task(title="t", prompt="p", agent_id="default", origin=_origin_for(**people))
+
+
+def test_a_result_is_in_the_inbox_of_whom_it_is_for(app):
+    lin, wu = _add(), _add("Wu", "wu")
+    for task in (_task_for(notify=wu.id, creator=lin.id), _task_for()):
+        st._store.update_task(task["id"], status="done", result="r", finished_at=time.time())
+    count = {n: Client(app, p, u)("GET", "/api/tasks/summary")["unread_results"]
+             for n, p, u in (("owner", "owner-password", ""), ("lin", "secret-1", "lin"), ("wu", "secret-1", "wu"))}
+    assert count == {"owner": 1, "lin": 0, "wu": 1}
+    members.delete(wu.id)  # nobody is left to read it, so it is the owner's
+    assert Client(app, "owner-password")("GET", "/api/tasks/summary")["unread_results"] == 2
+
+
+def test_a_named_approver_settles_it(app):
+    lin, wu = _add(), _add("Wu", "wu")
+    aid = _approval(_task_for(creator=lin.id, approver=wu.id))
+    path = f"/api/approvals/{aid}/decide"
+    assert Client(app, "secret-1", "lin").status("POST", path, decision="approve") == "403"
+    assert Client(app, "secret-1", "wu")("POST", path, decision="approve")["status"] == "success"
+
+
+def test_a_task_for_a_member_reaches_the_chat_they_last_used(env, monkeypatch):
+    lin = _add()
+    monkeypatch.setattr(targets, "_bots", lambda: [{"instance_id": "feishu", "name": "Bot"}])
+    assert targets.apply_target({}, targets.member_target(lin.id)) == {"notify_member": lin.id}
+    _contact(receiver="chat_1")
+    members.link(lin.id, "feishu", "feishu", "ou_1")
+    origin = targets.apply_target({}, targets.find_target("Lin"))
+    assert (origin["notify_member"], origin["receiver"], origin["instance_id"]) == (lin.id, "chat_1", "feishu")
+    assert targets.describe(origin)["label"] == "Lin"
+
+
+# -- memory -----------------------------------------------------------------------------------
+
 def test_a_member_opens_the_teams_files_but_not_the_machines(app, env, monkeypatch):
     from urllib.parse import quote
 
@@ -354,3 +441,51 @@ def test_the_owners_conversations_are_closed_to_admins(app, monkeypatch):
     monkeypatch.setattr(access, "_session_exists", lambda sid: sid == "session_old")
     assert access.may_use_session(members.owner(), "session_old")
     assert not access.may_use_session(boss, "session_old") and access.may_use_session(boss, "session_new")
+
+
+def test_a_schedule_is_named_after_and_runs_for_whoever_set_it_up(app, env, monkeypatch):
+    from agent.tools.scheduler import integration
+    from channel.web.api import scheduler
+
+    lin = _add()
+    rows = [{"id": "a", "action": {"type": "agent_task", "member_id": lin.id}}, {"id": "b", "action": {}}]
+    monkeypatch.setattr(scheduler, "_global_task_store", lambda: SimpleNamespace(list_tasks=lambda agent_id=None: rows))
+    seen = Client(app, "owner-password")("GET", "/api/scheduler?agent_id=")["tasks"]
+    assert [r["creator_name"] for r in seen] == ["Lin", members.owner().name]
+
+    used = {}
+
+    class Bridge:
+        def agent_reply(self, prompt, context=None, **kwargs):
+            used["profile"] = members.profile_of(context)
+
+    for action, whose in (({"member_id": lin.id}, lin.id), ({}, ""), ({"member_id": lin.id, "is_group": True}, "")):
+        task = {"id": "t", "action": {"type": "agent_task", "task_description": "x", "receiver": "r",
+                                      "channel_type": "web", **action}}
+        integration._execute_agent_task(task, Bridge(), "default")
+        assert used.pop("profile") == whose
+
+
+def test_a_follow_up_keeps_who_sent_it(app, env, monkeypatch):
+    from agent.task.runner import create_task
+    from agent.task.store import get_task_store
+
+    monkeypatch.setattr("agent.task.runner.wake_runner", lambda: None)
+    owner = Client(app, "owner-password")
+    task = create_task(title="Report", prompt="Write it", agent_id="", origin={"member_id": members.OWNER_ID})
+    get_task_store().update_task(task["id"], status="done")
+    assert owner("POST", f"/api/tasks/{task['id']}/reply", message="Alone")["status"] == "success"
+    assert "replies" not in owner("GET", f"/api/tasks/{task['id']}")["task"]
+
+    lin = _add(role=members.ADMIN)
+    assert Client(app, "secret-1", "lin")("POST", f"/api/tasks/{task['id']}/reply", message="Shorter")["status"] == "success"
+    assert owner("POST", f"/api/tasks/{task['id']}/reply", message="Go on")["status"] == "success"
+    view = owner("GET", f"/api/tasks/{task['id']}")["task"]
+    assert view["me"]["id"] == members.OWNER_ID
+    assert [(r["text"], r["by"]["id"]) for r in view["replies"]] == [("Shorter", lin.id), ("Go on", members.OWNER_ID)]
+    # The Agent is told when it is not whoever set the task up.
+    stored = get_task_store().get_task(task["id"])
+    assert stored["pending_input"] == "Alone\n\nLin: Shorter\n\nGo on"
+    assert view["pending_display"] == "Alone\n\nShorter\n\nGo on"
+    get_task_store().delete_task(task["id"])
+    assert get_task_store().list_replies(task["id"]) == []

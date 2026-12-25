@@ -30,6 +30,11 @@ def origin_from_context(context: Optional[Context]) -> Dict[str, Any]:
             "agent_id": str(context.get("agent_id") or ""),
         }
         msg = context.get("msg")
+        from agent.members import member_of
+
+        person = member_of(context)
+        if person is not None:
+            origin["member_id"] = person.id
         staff_id = getattr(msg, "sender_staff_id", None) if msg is not None else None
         if staff_id:
             origin["dingtalk_sender_staff_id"] = staff_id
@@ -58,6 +63,9 @@ def origin_from_scheduled_action(action: dict, agent_id: str = "") -> Dict[str, 
         origin["silent"] = True
     if "by_admin" in action:
         origin["by_admin"] = bool(action["by_admin"])
+    for key in ("member_id", "notify_member", "approver"):
+        if action.get(key):
+            origin[key] = action[key]
     return origin
 
 

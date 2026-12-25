@@ -156,10 +156,10 @@ def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str, Option
     return name, aid, note, choice
 
 
-def handle_action(parsed: Tuple, callers: Set[str], instance_id: str) -> Dict[str, Any]:
+def handle_action(parsed: Tuple, callers: Set[str], instance_id: str, member=None) -> Dict[str, Any]:
     """Settle the approval a click names and answer with the card's new look."""
     from agent.task import store as st
-    from agent.task.approval import DecisionError, decide
+    from agent.task.approval import DecisionError, decide, refusal
 
     action, aid, note = parsed[:3]
     choice = parsed[3] if len(parsed) > 3 else None
@@ -174,8 +174,11 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str) -> Dict[st
     if approval["status"] != st.PENDING:
         return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
                         build_settled_card(approval, task))
+    refused = refusal(member, approval, bool(origin.get("is_group")))
+    if refused:
+        return _toast("error", refused)
     try:
-        outcome = decide(aid, action, note=note, via="feishu", choice=choice)
+        outcome = decide(aid, action, note=note, via="feishu", choice=choice, member=member)
     except DecisionError as e:
         fresh = store.get_approval(aid) or approval
         return _respond("info", str(e), build_settled_card(fresh, task))

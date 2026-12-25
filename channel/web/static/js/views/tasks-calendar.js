@@ -391,6 +391,7 @@ function openCalPop(anchor, item, schedule) {
         <div class="cal-pop-meta">${escapeHtml(when)} ${calTime(item.at)} · ${escapeHtml(t('cal_status_' + item.status))}</div>
         ${tip ? `<div class="cal-pop-tip">${escapeHtml(tip)}</div>` : ''}
         ${agent ? `<div class="cal-pop-agent">${agentAvatarHTML(agent, 16)}<span>${escapeHtml(agent.name || agent.id)}</span></div>` : ''}
+        ${schedule && schedule.creator_name ? `<div class="cal-pop-tip">${escapeHtml(t('board_meta_creator'))} ${escapeHtml(schedule.creator_name)}</div>` : ''}
         ${schedule ? `<div class="cal-pop-actions">
             <button type="button" class="cal-pop-btn" data-act="edit">${escapeHtml(t('cal_edit'))}</button>
             ${item.status === 'missed' ? `<button type="button" class="cal-pop-btn is-primary" data-act="run">${escapeHtml(t('task_run_now'))}</button>` : ''}
