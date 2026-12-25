@@ -588,3 +588,20 @@ def test_plugins_tab_dom_ids_and_route_are_wired():
     assert re.search(r"'/\(\?:[^']*skills[^']*'\s*\n\s*'\(\?:/\[a-z\]\+\)\?/\?'", web_py)
     # Ensure plugins API module is imported cleanly without touching live host
     assert hasattr(plugins_api, "PluginsHandler")
+
+
+def test_plugin_editor_unsaved_guards_are_wired():
+    root = os.path.join(os.path.dirname(__file__), "..", "channel", "web", "static", "js", "views")
+    doc_viewers = open(os.path.join(root, "doc-viewers.js"), encoding="utf-8").read()
+    skills_js = open(os.path.join(root, "skills.js"), encoding="utf-8").read()
+
+    guard_fn = re.search(r"function docGuardUnsaved\(next\)\s*\{.*?\n\}", doc_viewers, re.S)
+    assert guard_fn is not None
+    assert "pluginEditor.guard(next)" in guard_fn.group(0)
+    assert "memoryEditor.guard(next) && skillEditor.guard(next) && knowledgeEditor.guard(next)" in guard_fn.group(0)
+
+    assert "if (!memoryEditor.isDirty() && !skillEditor.isDirty() && !knowledgeEditor.isDirty()) return;" in doc_viewers
+    assert "typeof pluginEditor === 'undefined' || !pluginEditor.isDirty()" in doc_viewers
+    assert "pluginEditor.guard(closePluginDetail)" in skills_js
+    assert "pluginEditor.guard(() => selectPluginFile(path))" in skills_js
+
