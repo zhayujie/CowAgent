@@ -101,11 +101,17 @@ async function deletePersistedMessage(userSeq, options = {}) {
     }
 }
 
+/** The files a sent message carried, as the composer holds them. */
+function messageAttachments(msgEl) {
+    return JSON.parse(msgEl.dataset.attachments || '[]');
+}
+
 // Edit user message: extract content, remove this and subsequent messages, fill input
 async function editUserMessage(msgEl) {
     if (isCurrentSessionConversationActive()) return;
-    const rawContent = msgEl.dataset.rawContent;
-    if (!rawContent) return;
+    const rawContent = msgEl.dataset.rawContent || '';
+    const attachments = messageAttachments(msgEl);
+    if (!rawContent && !attachments.length) return;
 
     // Delete this message and ALL subsequent messages from database (cascade)
     // Must await to ensure delete completes before user sends a new message
@@ -135,8 +141,12 @@ async function editUserMessage(msgEl) {
         if (el && el.parentNode) el.parentNode.removeChild(el);
     });
 
-    // Fill input with the original content
+    // Fill input with the original content and files. Files already waiting
+    // in the composer stay.
     chatInput.value = rawContent;
+    const waiting = new Set(pendingAttachments.map(a => a.file_path));
+    pendingAttachments.push(...attachments.filter(a => !waiting.has(a.file_path)));
+    renderAttachmentPreview();
     chatInput.dispatchEvent(new Event("input", { bubbles: true }));
     chatInput.focus();
     chatInput.selectionStart = chatInput.selectionEnd = chatInput.value.length;
