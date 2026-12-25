@@ -46,8 +46,8 @@ cow restart
 
 Update code and restart the service. Automatically performs:
 
-1. Pull latest code (`git pull`)
-2. Stop current service
+1. Stop current service
+2. Pull latest code (`git pull`)
 3. Update Python dependencies
 4. Reinstall CLI
 5. Start service
@@ -57,7 +57,7 @@ cow update
 ```
 
 <Warning>
-  If `git pull` fails (e.g., uncommitted local changes), the update aborts and the service remains unaffected.
+  If `git pull` fails (e.g., uncommitted local changes), the update aborts. The service has already been stopped at that point; run `cow start` to start it again.
 </Warning>
 
 ## status
