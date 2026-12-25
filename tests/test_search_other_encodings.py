@@ -67,6 +67,14 @@ def test_shows_a_line_that_an_ascii_pattern_finds(tool):
     assert matches == [{"file": "bill.csv", "line": 3, "match": "李四,市场部,9800 total"}]
 
 
+def test_a_letter_pattern_still_reads_chinese_text_as_letters(tool, tmp_path):
+    # Byte by byte, "x" would stand at a word boundary, and "." for a third of a character.
+    (tmp_path / "words.txt").write_text("部x\na部b\n", encoding="utf-8")
+
+    assert search(tool, r"\bx", file_glob="words.txt")["matches"] == []
+    assert [row["line"] for row in search(tool, "a.b", file_glob="words.txt")["matches"]] == [2]
+
+
 @pytest.mark.parametrize("mode, key", [("content", "matches"), ("count", "counts")])
 def test_a_file_that_grep_cannot_show_does_not_spoil_the_next_path(tool, tmp_path, mode, key):
     # Of the picture and the GBK file, grep only says that they match. Some

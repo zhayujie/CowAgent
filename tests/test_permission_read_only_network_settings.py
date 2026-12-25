@@ -25,6 +25,13 @@ CHANGING_FORMS = [
     "ifconfig eth0 down",
     "ifconfig eth0 10.0.0.2 netmask 255.255.255.0",
     "ifconfig -a && ip link set eth0 down",
+    "ip link s eth0 down",
+    "ip link 2>/dev/null set eth0 down",
+    "ip addr 2>&1 flush dev eth0",
+    "ip r sa",
+    "ifconfig eth0 inet 10.0.0.2",
+    "ifconfig eth0 ether 02:00:00:00:00:01",
+    "ip addr > addresses.txt",
 ]
 
 
@@ -52,6 +59,18 @@ READING_FORMS = [
     "ifconfig -a",
     "ifconfig eth0",
     "ip addr | grep inet",
+    "ip addr 2>/dev/null",
+    "ip a 2>&1",
+    "ip -br a 2>/dev/null | head -5",
+    "ip a s",
+    "ip a s eth0 2>/dev/null",
+    "ip r s",
+    "ip addr sh",
+    "ip addr ls",
+    "ip link ls up",
+    "ip link sh eth0",
+    "ifconfig en0 2>/dev/null",
+    "ifconfig en0 inet",
 ]
 
 

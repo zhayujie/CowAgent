@@ -82,6 +82,8 @@ _SKIP_DIR_NAMES = {
 
 # With one of these, an ASCII pattern can match other characters, too: //.*TODO
 _ANY_CHARACTER = re.compile(r"\.|\[\^|\\[DSWwpPuUxX]")
+# These depend on whether the character next to them is a letter.
+_LETTER_CLASS = re.compile(r"\\[bB<>]|\[:")
 
 # What grep says instead of showing lines that it can't decode: BSD grep and GNU
 # grep before 3.5 among the results, newer GNU grep on stderr.
@@ -609,8 +611,13 @@ class SearchFiles(BaseTool):
         else:
             cmd.append("-n")
         cmd += ["-e", opts.pattern, opts.root]
+        # BSD grep skips a line that isn't UTF-8 without a word. Byte by byte it
+        # finds the line, and an ASCII pattern like this one matches the same text.
+        bytewise = (not pcre and opts.pattern.isascii()
+                    and not _ANY_CHARACTER.search(opts.pattern) and not _LETTER_CLASS.search(opts.pattern))
         # BSD grep ignores --null with -c; aggregate framed matching lines instead.
-        outcome = self._run_external(cmd, opts, count_from_content=opts.output_mode == "count")
+        outcome = self._run_external(
+            cmd, opts, count_from_content=opts.output_mode == "count", bytewise=bytewise)
         return self._with_other_encodings(outcome, opts, lambda: self._walk_files(opts))
 
     # ------------------------------------------------ powershell backend (win)
@@ -706,11 +713,15 @@ class SearchFiles(BaseTool):
         return rows[:opts.max_results]
 
     # ----------------------------------------------- external runner + parser
-    def _run(self, cmd: List[str], opts: "_SearchOptions") -> Optional[subprocess.CompletedProcess]:
+    def _run(
+        self, cmd: List[str], opts: "_SearchOptions", bytewise: bool = False,
+    ) -> Optional[subprocess.CompletedProcess]:
         """Run rg or grep. None means that the time was up."""
         remaining = max(0.1, opts.deadline - time.monotonic())
         # LANGUAGE keeps grep's message about binary files in English.
         env = {**os.environ, "LANGUAGE": "C"}
+        if bytewise:
+            env["LC_ALL"] = "C"
         try:
             return subprocess.run(cmd, capture_output=True, timeout=remaining, env=env)
         except subprocess.TimeoutExpired:
@@ -718,8 +729,9 @@ class SearchFiles(BaseTool):
 
     def _run_external(
         self, cmd: List[str], opts: "_SearchOptions", count_from_content: bool = False,
+        bytewise: bool = False,
     ) -> "_BackendResult":
-        proc = self._run(cmd, opts)
+        proc = self._run(cmd, opts, bytewise)
         if proc is None:
             return _BackendResult([], True)
         # Binary capture avoids universal-newline conversion inside filenames.

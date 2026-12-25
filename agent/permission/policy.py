@@ -1024,6 +1024,20 @@ def _operands(args: Sequence[str], value_flags: Iterable[str] = ()) -> List[str]
     return out
 
 
+def _without_redirects(args: Sequence[str]) -> List[str]:
+    """The words the program gets: no ``2>/dev/null`` or ``2>&1``."""
+    out: List[str] = []
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+        elif _is_operator(arg):
+            skip = True
+        elif not (arg.isdigit() and i + 1 < len(args) and _is_operator(args[i + 1])):
+            out.append(arg)
+    return out
+
+
 def _sed_write_form(args: Sequence[str]) -> Optional[str]:
     scripts, in_place, script_file, _ = _sed_invocation(args)
     if in_place or script_file:
@@ -1136,8 +1150,11 @@ def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
         return _ip_setting_form(args)
     if name == "ifconfig":
         # `ifconfig [-a] [IFACE]` prints; any word after the interface sets it
-        # (`ifconfig eth0 down`, `ifconfig eth0 10.0.0.2`).
+        # (`ifconfig eth0 down`, `ifconfig eth0 10.0.0.2`), except for a lone
+        # address family, which picks what is printed (`ifconfig en0 inet`).
         operands = _operands(args)
+        if len(operands) == 2 and operands[1] in ("inet", "inet6", "ether"):
+            return None
         return operands[1] if len(operands) > 1 else None
     return None
 
@@ -1145,10 +1162,14 @@ def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
 # `ip [OPTIONS] OBJECT [COMMAND ...]`. A bare object lists it; other commands
 # change the network configuration, and `ip netns exec` / `ip vrf exec` run
 # another program. ip matches commands by prefix in an order that differs per
-# object (`ip link s` is `set`), so only these words, spelled out, read.
+# object (`ip link s` is `set`), so only these words read.
 _IP_READ_COMMANDS = frozenset({
-    "show", "list", "lst", "get", "help", "showdump", "identify", "pids",
-    "list-id", "xstats", "afstats",
+    "show", "sh", "list", "lst", "ls", "l", "get", "help", "showdump", "identify",
+    "pids", "list-id", "xstats", "afstats",
+})
+# The objects for which `s` is `show`, as people type them.
+_IP_S_SHOWS = frozenset({
+    "a", "addr", "address", "r", "ro", "route", "ru", "rule", "n", "neigh",
 })
 _IP_VALUE_OPTIONS = frozenset({
     "-f", "-family", "-n", "-netns", "-l", "-loops", "-rc", "-rcvbuf",
@@ -1156,7 +1177,7 @@ _IP_VALUE_OPTIONS = frozenset({
 
 
 def _ip_setting_form(args: Sequence[str]) -> Optional[str]:
-    words = list(args)
+    words = _without_redirects(args)
     i = 0
     while i < len(words) and words[i].startswith("-"):
         opt = "-" + words[i].lstrip("-")
@@ -1167,6 +1188,8 @@ def _ip_setting_form(args: Sequence[str]) -> Optional[str]:
         return None  # `ip monitor` only watches
     command = words[i + 1] if i + 1 < len(words) else None
     if command is None or command.startswith("-") or command in _IP_READ_COMMANDS:
+        return None
+    if command == "s" and words[i] in _IP_S_SHOWS:
         return None
     return f"{words[i]} {command}"
 
