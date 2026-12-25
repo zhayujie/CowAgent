@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 import web
 
+from channel.web.core import access
 from channel.web.core._common import _build_preview_url, _require_auth
 from common.log import logger
 from common.moved_paths import rebase_moved_path
@@ -27,6 +28,20 @@ KIND_GROUPS = {
     # What a menu entry can show as a page of its own; mirrors MENU_KINDS in menu.py.
     "page": ["html", "markdown"],
 }
+
+
+# As many rows as a listing narrowed to one person's conversations may need.
+_ALL = 10 ** 6
+
+
+def _require_own(store, artifact_id: int) -> None:
+    """A member arranges what their own conversations produced."""
+    if access.current().is_admin:
+        return
+    mine = access.session_filter()
+    if not any(r["id"] == artifact_id and mine(r["session_id"])
+               for r in store.list_artifacts(limit=_ALL)["items"]):
+        raise access.forbidden()
 
 
 def _display_path(path: str, workspace: str) -> str:
@@ -118,14 +133,19 @@ class ArtifactsHandler:
             kinds = KIND_GROUPS.get(kind_group) if kind_group else None
 
             store = get_conversation_store(registry.get(require_enabled=False).workspace)
+            offset, limit = max(0, int(params.offset or 0)), max(1, int(params.limit or 60))
+            mine = access.session_filter()
             result = store.list_artifacts(
                 agent_ids=agent_ids,
                 kinds=kinds,
                 query=(params.q or "").strip(),
                 path=(params.path or "").strip(),
-                offset=int(params.offset or 0),
-                limit=int(params.limit or 60),
+                offset=0 if mine else offset,
+                limit=_ALL if mine else limit,
             )
+            if mine:
+                rows = [r for r in result["items"] if mine(r["session_id"])]
+                result = {"items": rows[offset:offset + limit], "has_more": len(rows) > offset + limit}
             items = [
                 _payload(row, profiles.get(row["agent_id"] or default_id), default_id)
                 for row in result["items"]
@@ -153,7 +173,8 @@ class ArtifactAddHandler:
             from agent.registry import get_agent_registry
 
             path = os.path.realpath(os.path.expanduser(str(data.get("path") or "").strip()))
-            if not data.get("path") or not os.path.isfile(path):
+            if not data.get("path") or not os.path.isfile(path) \
+                    or not (access.current().is_admin or access.is_team_path(path)):
                 return json.dumps({"status": "error", "message": "file not found"})
             session_id = str(data.get("session_id") or "").strip()
             if not session_id:
@@ -194,12 +215,16 @@ class ArtifactPinHandler:
             from agent.registry import get_agent_registry
 
             profile = get_agent_registry().get(data.get("agent_id") or None, require_enabled=False)
-            pinned_at = get_conversation_store(profile.workspace).set_artifact_pinned(
+            store = get_conversation_store(profile.workspace)
+            _require_own(store, artifact_id)
+            pinned_at = store.set_artifact_pinned(
                 artifact_id, bool(data.get("pinned")),
             )
             if pinned_at is None:
                 return json.dumps({"status": "error", "message": "artifact not found"})
             return json.dumps({"status": "success", "pinned_at": pinned_at})
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"[WebChannel] Artifact pin error: {e}")
             return json.dumps({"status": "error", "message": str(e)})
@@ -223,9 +248,13 @@ class ArtifactRenameHandler:
             from agent.registry import get_agent_registry
 
             profile = get_agent_registry().get(data.get("agent_id") or None, require_enabled=False)
-            if not get_conversation_store(profile.workspace).set_artifact_title(artifact_id, title):
+            store = get_conversation_store(profile.workspace)
+            _require_own(store, artifact_id)
+            if not store.set_artifact_title(artifact_id, title):
                 return json.dumps({"status": "error", "message": "artifact not found"})
             return json.dumps({"status": "success", "title": title}, ensure_ascii=False)
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"[WebChannel] Artifact rename error: {e}")
             return json.dumps({"status": "error", "message": str(e)})
@@ -244,8 +273,12 @@ class ArtifactDeleteHandler:
             from agent.registry import get_agent_registry
 
             profile = get_agent_registry().get(data.get("agent_id") or None, require_enabled=False)
-            removed = get_conversation_store(profile.workspace).delete_artifact(artifact_id)
+            store = get_conversation_store(profile.workspace)
+            _require_own(store, artifact_id)
+            removed = store.delete_artifact(artifact_id)
             return json.dumps({"status": "success", "removed": removed})
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"[WebChannel] Artifact delete error: {e}")
             return json.dumps({"status": "error", "message": str(e)})

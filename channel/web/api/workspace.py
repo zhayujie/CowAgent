@@ -13,6 +13,7 @@ import sys
 
 import web
 
+from channel.web.core import access
 from channel.web.core._common import (
     _build_preview_url,
     _is_path_allowed,
@@ -57,6 +58,10 @@ def _system_workspace_service(agent_id: str = None, rel_path: str = None):
     return WorkspaceService(root)
 
 
+def _may_open(svc, rel_path: str) -> bool:
+    return access.may_open(os.path.realpath(os.path.join(svc.root, rel_path)))
+
+
 def _decorate_entry(svc, entry: dict) -> dict:
     """Attach the URLs the frontend needs to preview or download an entry."""
     if entry.get("is_dir"):
@@ -76,7 +81,7 @@ class WorkspaceTreeHandler:
             params = web.input(path='', show_hidden='', session='', agent='', agent_id='')
             svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
             result = svc.list_dir(params.path, show_hidden=params.show_hidden == '1')
-            result["entries"] = [_decorate_entry(svc, e) for e in result["entries"]]
+            result["entries"] = [_decorate_entry(svc, e) for e in result["entries"] if _may_open(svc, e["path"])]
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except (ValueError, FileNotFoundError) as e:
             return json.dumps({"status": "error", "message": str(e)})
@@ -97,7 +102,7 @@ class WorkspaceSearchHandler:
                 limit = 30
             svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
             result = svc.search(params.q, limit=limit)
-            result["results"] = [_decorate_entry(svc, e) for e in result["results"]]
+            result["results"] = [_decorate_entry(svc, e) for e in result["results"] if _may_open(svc, e["path"])]
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] Workspace search error: {e}")
@@ -125,7 +130,8 @@ class WorkspaceResolveHandler:
             svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
             if os.path.isabs(os.path.expanduser(raw_path)):
                 abs_path = os.path.realpath(rebase_moved_path(os.path.expanduser(raw_path)))
-                if not _is_path_allowed(abs_path):
+                if not _is_path_allowed(abs_path) \
+                        or not (access.current().is_admin or access.is_team_path(abs_path)):
                     return json.dumps({"status": "error", "message": "Path not allowed"})
                 is_dir = os.path.isdir(abs_path)
                 if not is_dir and not os.path.isfile(abs_path):
@@ -152,6 +158,8 @@ class WorkspaceResolveHandler:
                     else:
                         raise
 
+            if not access.may_open(os.path.realpath(entry["abs_path"])):
+                raise FileNotFoundError("File not found")
             # A directory has nothing to serve; the client browses into it.
             if not entry["is_dir"]:
                 entry["raw_url"] = f"/api/file?path={quote(entry['abs_path'])}"
@@ -244,6 +252,8 @@ class WorkspaceReadHandler:
             if not raw_path:
                 return json.dumps({"status": "error", "message": "path is required"})
             svc, rel = _editable_target(raw_path, params.session or None, params.agent or params.agent_id or None)
+            if not _may_open(svc, rel):
+                raise FileNotFoundError("File not found")
             return json.dumps({"status": "success", **svc.read_text(rel)}, ensure_ascii=False)
         except (ValueError, FileNotFoundError) as e:
             return json.dumps({"status": "error", "message": str(e)})
@@ -283,6 +293,8 @@ class WorkspaceWriteHandler:
 
             agent_id = body.get("agent") or body.get("agent_id") or None
             svc, rel = _editable_target(raw_path, body.get("session") or None, agent_id)
+            if not _may_open(svc, rel):
+                raise FileNotFoundError("File not found")
             try:
                 result = svc.write_text(rel, content, expected_mtime=body.get("expected_mtime"))
             except WorkspaceConflictError as e:
@@ -357,6 +369,11 @@ class ProjectSelectHandler:
             if not session_id:
                 return json.dumps({"status": "error", "message": "session is required"})
             project_dir = body.get("project_dir")
+            # A member works in the projects there are; opening another folder
+            # of this machine is an admin's to do.
+            if project_dir and not access.current().is_admin \
+                    and not access.is_team_path(os.path.realpath(os.path.expanduser(str(project_dir)))):
+                raise ValueError("Only an admin can open another folder")
             applied = project_store.set_project_dir(
                 session_id, project_dir or None, agent_id
             )

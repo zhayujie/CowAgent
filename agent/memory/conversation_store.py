@@ -2374,6 +2374,16 @@ class ConversationStore:
                 conn.close()
         return [r[0] for r in rows]
 
+    def has_session(self, session_id: str) -> bool:
+        """Whether any Agent in this store has a conversation with this id."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                return conn.execute("SELECT 1 FROM sessions WHERE session_id = ? LIMIT 1",
+                                    (session_id,)).fetchone() is not None
+            finally:
+                conn.close()
+
     def list_session_births(self, channel_type: Optional[str] = None) -> List[tuple]:
         """Every session as ``(session_id, created_at)``, optionally filtered by channel.
 

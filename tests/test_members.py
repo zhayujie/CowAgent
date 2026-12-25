@@ -1,0 +1,356 @@
+# encoding:utf-8
+"""Several people on one instance: accounts, what each may do, and IM links.
+
+- without members nothing changes and nothing is written;
+- a member signs in with a username, sees their own conversations and tasks,
+  and is refused everything that is not listed for them;
+- removing, disabling or changing a password signs the person out;
+- an IM account is linked with a code or picked from the people a bot has
+  talked to, and an approval in a group takes an admin or whoever set the task
+  up, unless it names an approver;
+- members and Agents are sorted into folders;
+"""
+
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import config
+from agent import members, org
+from agent.guest import contacts, store
+from agent.members import MemberError
+from agent.task import approval, commands, targets
+from agent.task import store as st
+from bridge.context import Context, ContextType
+from channel.web.core import access
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("COW_DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+    monkeypatch.setitem(config.conf(), "web_password", "owner-password")
+    monkeypatch.setitem(config.conf(), "agent_workspace", str(tmp_path / "ws"))
+    monkeypatch.setattr(members, "_links", {})
+    monkeypatch.setattr(members, "_link_failures", [])
+    monkeypatch.setattr(contacts, "_policies", None)
+    monkeypatch.setattr(st, "_store", st.TaskStore(str(tmp_path / "tasks.db")), raising=False)
+    monkeypatch.setattr(st, "get_task_store", lambda: st._store)
+    return tmp_path
+
+
+@pytest.fixture
+def app(env):
+    from channel.web import web_channel
+    import web
+
+    return web.application(web_channel.URLS, vars(web_channel), autoreload=False)
+
+
+class Client:
+    def __init__(self, app, password="", username=""):
+        self.app, self.headers = app, {"Content-Type": "application/json"}
+        if password:
+            res = self("POST", "/auth/login", password=password, username=username)
+            self.login = res
+            if res.get("token"):
+                self.headers["Authorization"] = f"Bearer {res['token']}"
+
+    def raw(self, method, url, /, **body):
+        data = json.dumps(body) if method != "GET" else None
+        return self.app.request(url, method=method, headers=dict(self.headers), data=data)
+
+    def __call__(self, method, path, /, **body):
+        return json.loads(self.raw(method, path, **body).data)
+
+    def status(self, method, path, **body):
+        return self.raw(method, path, **body).status[:3]
+
+
+def _add(name="Lin", username="lin", role="member"):
+    return members.create(name, username, "secret-1", role)
+
+
+# -- accounts -------------------------------------------------------------------
+
+def test_an_instance_without_members_stores_nothing(app, env):
+    owner = Client(app, "owner-password")
+    assert owner("GET", "/auth/check")["user"]["role"] == "owner"
+    assert "accounts" not in Client(app)("GET", "/auth/check")
+    assert [m["role"] for m in owner("GET", "/api/members")["members"]] == ["owner"]
+    assert not members.has_members() and not list(env.rglob("members.db"))
+
+
+def test_a_member_signs_in_with_their_own_password(app):
+    owner = Client(app, "owner-password")
+    made = owner("POST", "/api/members", name="Lin", username="lin", password="secret-1")
+    assert made["member"]["role"] == "member"
+    assert Client(app)("GET", "/auth/check")["accounts"] is True
+
+    lin = Client(app, "secret-1", "LIN")
+    assert lin("GET", "/auth/check")["user"]["name"] == "Lin"
+    assert Client(app, "owner-password", "lin").login["reason"] == "wrong_password"
+    assert Client(app, "secret-1").login["reason"] == "wrong_password"
+    assert Client(app, "owner-password", "admin").login["status"] == "success"
+
+
+def test_a_username_is_taken_once(env):
+    _add()
+    with pytest.raises(MemberError):
+        _add("Other", "Lin")
+    with pytest.raises(MemberError):
+        _add("Other", "admin")
+
+
+def test_members_need_an_access_password(app, monkeypatch):
+    monkeypatch.setitem(config.conf(), "web_password", "")
+    made = Client(app)("POST", "/api/members", name="Lin", username="lin", password="secret-1")
+    assert made["reason"] == "password_required" and not members.has_members()
+
+
+@pytest.mark.parametrize("change", [{"disabled": True}, {"password": "secret-2"}, None])
+def test_losing_access_signs_a_member_out(app, change):
+    owner, lin_id = Client(app, "owner-password"), _add().id
+    lin = Client(app, "secret-1", "lin")
+    assert lin.status("GET", "/api/tasks") == "200"
+    if change is None:
+        assert owner("DELETE", f"/api/members/{lin_id}")["status"] == "success"
+    else:
+        assert owner("PATCH", f"/api/members/{lin_id}", **change)["status"] == "success"
+    assert lin.status("GET", "/api/tasks") == "401"
+    assert owner.status("GET", "/api/tasks") == "200"
+
+
+def test_changing_ones_own_password_takes_the_current_one(app):
+    _add()
+    lin, phone = Client(app, "secret-1", "lin"), Client(app, "secret-1", "lin")
+    assert lin("PATCH", "/api/members/me", password="secret-2")["reason"] == "wrong_password"
+    assert lin("PATCH", "/api/members/me", password="secret-2", current_password="secret-1")["status"] == "success"
+    assert lin.status("GET", "/api/tasks") == "200"
+    assert phone.status("GET", "/api/tasks") == "401"
+
+
+def test_the_owner_changing_the_password_leaves_members_signed_in(app, env):
+    _add()
+    (env / "data" / "config.json").write_text(json.dumps({"web_password": "owner-password"}))
+    owner, other, lin = Client(app, "owner-password"), Client(app, "owner-password"), Client(app, "secret-1", "lin")
+    assert owner("POST", "/config", updates={"web_password": "new-password"})["status"] == "success"
+    assert (owner.status("GET", "/api/tasks"), other.status("GET", "/api/tasks"),
+            lin.status("GET", "/api/tasks")) == ("200", "401", "200")
+    assert owner("POST", "/config", updates={"web_password": ""})["reason"] == "has_members"
+
+
+# -- what a member may do -----------------------------------------------------------
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/config"), ("GET", "/api/channels"), ("GET", "/api/models"),
+    ("GET", "/api/logs"), ("POST", "/api/skills"), ("POST", "/api/agents"), ("POST", "/api/members"),
+    ("POST", "/api/tasks/settings"), ("DELETE", "/api/members/m_000000000000"),
+])
+def test_running_the_instance_is_for_admins(app, method, path):
+    _add()
+    assert Client(app, "secret-1", "lin").status(method, path) == "403"
+
+
+def test_an_admin_member_runs_the_instance_but_not_the_owner(app):
+    _add(role="admin")
+    lin = Client(app, "secret-1", "lin")
+    assert lin.status("GET", "/api/channels") == "200"
+    assert lin("POST", "/api/members", name="Wu", username="wu", password="secret-1")["status"] == "success"
+    assert lin.status("PATCH", "/api/members/owner", name="x") == "403"
+    assert lin("DELETE", "/api/members/owner")["status"] == "error"
+
+
+def test_a_member_cannot_promote_themselves(app):
+    lin_id = _add().id
+    Client(app, "secret-1", "lin")("PATCH", "/api/members/me", role="admin", name="Lin B")
+    assert (members.get(lin_id).role, members.get(lin_id).name) == ("member", "Lin B")
+
+
+def test_a_member_is_not_shown_keys_or_other_usernames(app, monkeypatch):
+    _add()
+    monkeypatch.setitem(config.conf(), "open_ai_api_key", "sk-0123456789abcdef")
+    lin = Client(app, "secret-1", "lin")
+    seen = lin("GET", "/config")
+    assert seen["status"] == "success" and seen["api_keys"] == {} and not seen["web_password_masked"]
+    rows = {m["role"]: m for m in lin("GET", "/api/members")["members"]}
+    assert "username" in rows["member"] and "username" not in rows["owner"]
+
+
+def test_conversations_are_their_owners(app):
+    lin = _add()
+    wu = _add("Wu", "wu")
+    members.claim_session("session_a", lin.id)
+    boss = _add("Boss", "boss", "admin")
+    for other in (members.owner(), boss):
+        assert not access.may_use_session(other, "session_a")
+        assert access.may_use_session(other, "task_1") == access.may_use_session(wu, "task_1")
+    for signed_in in (Client(app, "owner-password"), Client(app, "secret-1", "boss")):
+        assert signed_in.status("GET", "/api/history?session_id=session_a") == "403"
+        assert signed_in.status("DELETE", "/api/sessions/session_a") == "403"
+        assert signed_in.status("GET", "/api/channels") == "200"
+    assert access.may_use_session(lin, "session_a") and access.may_use_session(lin, "session_new")
+    assert not access.may_use_session(wu, "session_a")
+    client = Client(app, "secret-1", "wu")
+    assert client.status("GET", "/api/history?session_id=session_a") == "403"
+    assert client.status("POST", "/message", session_id="session_a", message="hi") == "403"
+    assert client.status("DELETE", "/api/sessions/session_a") == "403"
+    members.delete(lin.id)
+    assert members.session_owner("session_a") == ""
+
+
+def test_a_paired_device_belongs_to_whoever_made_the_code(app):
+    _add()
+    made = Client(app, "secret-1", "lin")("POST", "/api/pairing", base_url="https://agent.example.com")
+    phone = Client(app)
+    paired = phone("POST", "/auth/pair", code=made["code"], device={"platform": "ios"})
+    phone.headers["Authorization"] = f"Bearer {paired['token']}"
+    assert phone("GET", "/auth/check")["user"]["name"] == "Lin"
+    assert phone.status("GET", "/api/channels") == "403"
+
+
+# -- tasks ----------------------------------------------------------------------------
+
+def _ctx(text, sender="ou_1", group=False, instance="feishu", **extra):
+    msg = SimpleNamespace(from_user_id="grp" if group else sender, from_user_nickname="N",
+                          actual_user_id=sender if group else None, actual_user_nickname="N",
+                          other_user_nickname="Team", is_group=group, union="on_1")
+    return Context(ContextType.TEXT, text, kwargs={
+        "channel_type": "feishu", "instance_id": instance, "isgroup": group,
+        "receiver": "grp" if group else sender, "session_id": sender, "msg": msg, **extra})
+
+
+CHANNEL = SimpleNamespace(contact_person_id=lambda msg: msg.union)
+
+
+def test_a_code_links_an_im_account_for_every_bot(env):
+    lin = _add()
+    command = members.new_link_code(lin.id)["command"]
+    in_group = contacts.resolve(_ctx(command, group=True), CHANNEL)
+    assert not in_group.member_id
+    assert "Lin" in contacts.resolve(_ctx(command), CHANNEL).reply
+    assert contacts.resolve(_ctx("hi"), CHANNEL).member_id == lin.id
+    assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2"), CHANNEL).member_id == lin.id
+    assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2")).member_id == ""
+    assert contacts.resolve(_ctx(command, sender="ou_9")).reply is None  # used up
+
+
+def test_a_linked_role_applies_to_the_turn(env):
+    lin, boss = _add(), _add("Boss", "boss", "admin")
+    members.link(lin.id, "feishu", "feishu", "ou_1")
+    members.link(boss.id, "feishu", "feishu", "ou_2")
+    assert contacts.resolve(_ctx("hi")).role == contacts.MEMBER
+    assert contacts.resolve(_ctx("hi", sender="ou_2")).role == contacts.ADMIN
+    web_turn = Context(ContextType.TEXT, "hi", kwargs={"channel_type": "web", "member_id": lin.id})
+    assert not contacts.is_admin_turn(web_turn)
+    web_turn["member_id"] = members.OWNER_ID
+    assert contacts.is_admin_turn(web_turn)
+
+
+def _contact(external_id="ou_1", name="Lin W", instance="feishu", source="feishu", **extra):
+    return store.touch_contact(source, instance, external_id=external_id, name=name, **extra)
+
+
+def test_a_contact_becomes_a_member_with_their_account_linked(app):
+    _contact(avatar="https://example.com/a.png", person_id="on_1")
+    _contact("web-visitor", "Visitor", instance="web", source="web")
+    store.touch_contact("feishu", "feishu", external_id="grp", name="Group", kind="group")
+    owner = Client(app, "owner-password")
+    listed = owner("GET", "/api/members/contacts")["contacts"]
+    assert [(c["name"], c["avatar"], c["member"]) for c in listed] == [("Lin W", "https://example.com/a.png", None)]
+    assert owner("GET", "/api/members/contacts?query=nobody")["contacts"] == []
+
+    pick = {"instance_id": "feishu", "id": "ou_1"}
+    made = owner("POST", "/api/members", name="Lin", username="lin", password="secret-1", contact=pick)["member"]
+    assert [(i["name"], i["avatar"]) for i in made["identities"]] == [("Lin W", "https://example.com/a.png")]
+    assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2"), CHANNEL).member_id == made["id"]
+    assert owner("GET", "/api/members/contacts")["contacts"][0]["member"]["name"] == "Lin"
+
+    wu = _add("Wu", "wu")
+    assert owner("POST", f"/api/members/{wu.id}/identities", **pick)["member"]["identities"]
+    assert not members.identities(made["id"])  # an account is one person's
+
+
+def test_an_unknown_contact_creates_no_member(app):
+    made = Client(app, "owner-password")("POST", "/api/members", name="Lin", username="lin", password="secret-1",
+                                         contact={"instance_id": "feishu", "id": "ou_404"})
+    assert made["reason"] == "not_found" and not members.has_members()
+
+
+def test_members_do_not_browse_contacts_or_link_without_a_code(app):
+    lin = _add()
+    _contact()
+    client = Client(app, "secret-1", "lin")
+    assert client.status("GET", "/api/members/contacts") == "403"
+    assert client.status("POST", f"/api/members/{lin.id}/identities", instance_id="feishu", id="ou_1") == "403"
+    assert client.status("POST", "/api/team/folders", name="Mine") == "403"
+
+
+# -- folders ------------------------------------------------------------------------------
+
+def test_a_folder_holds_members_and_agents(app):
+    lin, owner = _add(), Client(app, "owner-password")
+    sales = owner("POST", "/api/team/folders", name="Sales")["id"]
+    east = owner("POST", "/api/team/folders", name="East", parent_id=sales)["id"]
+    owner("POST", "/api/team/place", kind="member", id=lin.id, folder_id=sales)
+    owner("POST", "/api/team/place", kind="agent", id="default", folder_id=sales)
+    moved = owner("POST", "/api/team/place", kind="agent", id="default", folder_id=east)["org"]
+    assert sorted((p["kind"], p["folder_id"]) for p in moved["places"]) == [("agent", east), ("member", sales)]
+    assert owner("PATCH", f"/api/team/folders/{sales}", parent_id=east)["reason"] == "folder_loop"
+    assert owner("PATCH", f"/api/team/folders/{east}", name="North")["org"]["folders"][1]["name"] == "North"
+
+    left = owner("DELETE", f"/api/team/folders/{east}")["org"]
+    assert {p["folder_id"] for p in left["places"]} == {sales}
+    assert owner("DELETE", f"/api/team/folders/{sales}")["org"] == {"folders": [], "places": []}
+    assert Client(app, "secret-1", "lin")("GET", "/api/members")["org"] == {"folders": [], "places": []}
+
+
+def test_removing_a_member_takes_them_out_of_their_folder(env):
+    lin = _add()
+    org.place("member", lin.id, org.create_folder("Sales"))
+    members.delete(lin.id)
+    assert org.layout()["places"] == []
+
+
+# -- tasks for someone ---------------------------------------------------------------------
+
+def test_a_member_opens_the_teams_files_but_not_the_machines(app, env, monkeypatch):
+    from urllib.parse import quote
+
+    _add()
+    ws, home = env / "ws", env / "home"
+    monkeypatch.setitem(config.conf(), "web_file_serve_root", str(home))
+    ws.mkdir(exist_ok=True)
+    home.mkdir()
+    for path in (ws / "MEMORY.md", ws / "report.md", ws / "mcp.json", home / "private.txt"):
+        path.write_text("text", encoding="utf-8")
+    owner, lin = Client(app, "owner-password"), Client(app, "secret-1", "lin")
+
+    # Memory is the team's: anyone may read it and set it right.
+    assert lin.status("GET", "/api/memory") == "200"
+    assert lin("GET", "/api/workspace/read?path=MEMORY.md")["content"] == "text"
+    saved = lin.raw("POST", "/api/workspace/write", **{"path": "MEMORY.md", "content": "new"})
+    assert json.loads(saved.data)["status"] == "success" and (ws / "MEMORY.md").read_text() == "new"
+
+    # Keys are not, by name, in a listing or beside a file a preview link opens.
+    assert lin.status("GET", "/api/workspace/read?path=mcp.json") == "403"
+    names = {e["name"] for e in lin("GET", "/api/workspace/tree")["entries"]}
+    assert "report.md" in names and "mcp.json" not in names
+    link = lin("GET", "/api/workspace/resolve?path=report.md")["file"]["preview_url"]
+    assert app.request(link).status[:3] == "200"
+    assert app.request(link.replace("report.md", "mcp.json")).status[:3] == "404"
+    own = owner("GET", "/api/workspace/resolve?path=mcp.json")["file"]["preview_url"]
+    assert app.request(own).status[:3] == "200"
+
+    # Nor is the rest of the machine.
+    assert lin("GET", f"/api/workspace/resolve?path={quote(str(home / 'private.txt'))}")["status"] == "error"
+    assert lin("POST", "/api/projects/select", session="s1", project_dir=str(home))["status"] == "error"
+
+
+def test_the_owners_conversations_are_closed_to_admins(app, monkeypatch):
+    boss = _add("Boss", "boss", "admin")
+    monkeypatch.setattr(access, "_session_exists", lambda sid: sid == "session_old")
+    assert access.may_use_session(members.owner(), "session_old")
+    assert not access.may_use_session(boss, "session_old") and access.may_use_session(boss, "session_new")

@@ -170,7 +170,7 @@ class TestConsoleEditsMarkMemoryDirty(unittest.TestCase):
     def setUp(self):
         self.written = []
         self.dirty = []
-        self.service = SimpleNamespace(write_text=self._record_write)
+        self.service = SimpleNamespace(root="workspace", write_text=self._record_write)
 
     def _record_write(self, rel, content, expected_mtime=None):
         self.written.append(rel)

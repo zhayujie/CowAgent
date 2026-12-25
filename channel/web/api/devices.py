@@ -15,9 +15,10 @@ from urllib.parse import urlencode, urlsplit
 
 import web
 
+from agent import members
 from agent.guest.access import LoginLimiter
 from channel.web.api.integrations import is_loopback_host, lan_urls, public_url
-from channel.web.core import devices, identity, local_control, pairing
+from channel.web.core import access, devices, identity, local_control, pairing
 from channel.web.core._common import (
     _client_ip, _current_device_token, _is_password_enabled, _qr_data_uri,
     _require_auth, _set_auth_cookie,
@@ -146,12 +147,26 @@ def request_client_type(named=None) -> str:
     return describe_client()[1]
 
 
-def issue_password_device(info=None) -> str:
-    """Register the caller as a device signed in with the password; sets the
-    console cookie and returns the token for clients that send it back in a
+def _own_member_id() -> str:
+    """The member id to stamp on a device of the caller's; empty for the owner."""
+    person = access.current()
+    return "" if person.is_owner else person.id
+
+
+def _require_own_device(device_id: str) -> None:
+    """A member manages the devices they signed in, nobody else's."""
+    person = access.current()
+    if not person.is_admin and not any(
+            d["id"] == device_id and d["member_id"] == person.id for d in devices.list_devices()):
+        raise access.forbidden()
+
+
+def issue_password_device(info=None, member_id: str = "") -> str:
+    """Register the caller as a device signed in with a password, the access
+    password or a member's own; sets the console cookie and returns the token for clients that send it back in a
     header instead."""
     name, platform, version = describe_client(info)
-    device, token = devices.add(name, platform, version, ip=_client_ip(), via="password")
+    device, token = devices.add(name, platform, version, ip=_client_ip(), via="password", member_id=member_id)
     _set_auth_cookie(token)
     logger.info(f"[Devices] {device['name']} ({device['platform']}) signed in with the password")
     return token
@@ -191,7 +206,8 @@ class PairingHandler:
         urls = pairing_urls(str(data.get("base_url") or ""))
         if not urls:
             return _error("This instance only listens on this computer", "local_only")
-        p = pairing.create()
+        # ``cow pair`` has no session and pairs for the owner.
+        p = pairing.create("" if local_control.key_matches(web.ctx.env) else _own_member_id())
         link = pair_link(p.secret, urls)
         logger.info(f"[Devices] Pairing code created ({len(urls)} address(es))")
         return _json({
@@ -240,6 +256,9 @@ class AuthPairHandler:
         # Another CowAgent joining this one's asset sync: its token may sync
         # and nothing else.
         scope = "sync" if data.get("scope") == "sync" else ""
+        maker = members.active(p.member_id) if p.member_id else members.owner()
+        if maker is None or (scope and not maker.is_admin):
+            return _error("Only an admin can add a device that syncs assets", "forbidden")
         if scope:
             failure = _prepare_sync_hub()
             if failure:
@@ -249,7 +268,7 @@ class AuthPairHandler:
         origin = "" if scope else cross_site_origin(web.ctx.env)
         instance_id = str((data.get("device") or {}).get("instance_id") or "") if scope else ""
         device, token = devices.add(name, platform, version, ip=client, origin=origin, scope=scope,
-                                    instance_id=instance_id)
+                                    instance_id=instance_id, member_id=p.member_id)
         pairing.complete(p, device)
         logger.info(f"[Devices] Paired {device['name']} ({device['platform']}) from {client}"
                     + (" for asset sync" if scope else "")
@@ -276,9 +295,16 @@ def _prepare_sync_hub():
 class DevicesHandler:
     def GET(self):
         _require_auth()
+        person = access.current()
+        listed = devices.list_devices()
+        if person.is_admin:
+            for device in listed if members.has_members() else ():
+                device["member_name"] = members.name_of(device["member_id"])
+        else:
+            listed = [d for d in listed if d["member_id"] == person.id]
         return _json({
             "status": "success",
-            "devices": devices.list_devices(),
+            "devices": listed,
             "current": current_device_id(),
             "instance": _instance(),
             "password_set": _is_password_enabled(),
@@ -309,7 +335,9 @@ class DevicesRevokeOthersHandler:
     def POST(self):
         _require_auth()
         current = current_device_id()
-        removed = devices.remove_where(lambda d: d.get("id") != current)
+        person = access.current()
+        removed = devices.remove_where(
+            lambda d: d.get("id") != current and (person.is_admin or d.get("member_id") == person.id))
         logger.info(f"[Devices] Signed out {removed} other device(s)")
         return _json({"status": "success", "removed": removed})
 
@@ -321,6 +349,7 @@ class DeviceHandler:
             data = json.loads(web.data() or b"{}")
         except Exception:
             data = {}
+        _require_own_device(device_id)
         device = devices.rename(device_id, data.get("name"))
         if device is None:
             return _error("Device not found", "not_found")
@@ -328,6 +357,7 @@ class DeviceHandler:
 
     def DELETE(self, device_id):
         _require_auth()
+        _require_own_device(device_id)
         if not devices.remove(device_id):
             return _error("Device not found", "not_found")
         logger.info(f"[Devices] Removed device {device_id}")

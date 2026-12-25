@@ -643,6 +643,13 @@ class AgentDelegateTool(BaseTool):
         delegated_context["run_id"] = run_id
         delegated_context["parent_run_id"] = parent_run_id
         delegated_context["task_source"] = TASK_SOURCE
+        from agent.members import member_of
+
+        person = member_of(self.current_context)
+        if person is not None:
+            delegated_context["on_behalf_of"] = person.id
+            delegated_context["from_group"] = bool(
+                context_values.get("isgroup") or context_values.get("from_group"))
         inherited_mode = self._inherited_permission_mode(source.id)
         if inherited_mode:
             delegated_context["delegated_permission_mode"] = inherited_mode

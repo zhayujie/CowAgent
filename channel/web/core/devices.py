@@ -142,6 +142,12 @@ def _password_tag() -> str:
     return tag()
 
 
+def _member_active(member_id: str) -> bool:
+    from agent import members
+
+    return members.active(member_id) is not None
+
+
 def _last_active(device: dict) -> int:
     return max(int(device.get("last_seen_at") or 0), int(_active.get(device.get("id"), 0)))
 
@@ -162,6 +168,7 @@ def public(device: dict) -> dict:
         "scope": device.get("scope") or "",
         "instance_id": device.get("instance_id") or "",
         "origin": device.get("origin") or "",
+        "member_id": device.get("member_id") or "",
         "last_ip": device.get("last_ip") or "",
         "created_at": device.get("created_at"),
         "last_seen_at": seen,
@@ -170,9 +177,10 @@ def public(device: dict) -> dict:
 
 
 def add(name, platform, app_version="", ip="", origin="", via="pairing", scope="",
-        instance_id="") -> Tuple[dict, str]:
+        instance_id="", member_id="") -> Tuple[dict, str]:
     """Register a device; returns it and its token, which is never shown again.
-    ``instance_id`` is the id of a CowAgent that signs in, when it says."""
+    ``instance_id`` is the id of a CowAgent that signs in, when it says.
+    ``member_id`` is the member it signs in as; empty for the owner."""
     secret = secrets.token_urlsafe(32)
     now = int(time.time())
     device = {
@@ -189,7 +197,11 @@ def add(name, platform, app_version="", ip="", origin="", via="pairing", scope="
         "last_seen_at": now,
         "last_ip": str(ip or "")[:64],
     }
-    if device["via"] == "password":
+    if member_id:
+        # A member has a password of their own; the access password is not
+        # what let this device in.
+        device["member_id"] = member_id
+    elif device["via"] == "password":
         device["pw_tag"] = _password_tag()
     with _lock:
         doc = _load()
@@ -225,6 +237,8 @@ def verify(token: str, ip: str = "") -> Optional[dict]:
             return None
         now = time.time()
         if _expired(device, now):
+            return None
+        if device.get("member_id") and not _member_active(device["member_id"]):
             return None
         if device.get("pw_tag") and not constant_time_equals(device["pw_tag"], _password_tag()):
             return None

@@ -23,7 +23,7 @@ from channel.web.core._common import (
     _require_auth,
     _write_config_file_for_write,
 )
-from channel.web.core import identity
+from channel.web.core import access, identity
 from channel.web.core.providers import (
     PROVIDER_MODELS,
     legacy_custom_in_use,
@@ -180,6 +180,11 @@ class ConfigHandler:
                 # Whether "show in folder" can open this machine's file manager.
                 "can_reveal_files": _can_reveal_in_file_manager(),
             }
+            if not access.current().is_admin:
+                # Members chat with the Agents; how the models are reached is
+                # not theirs to see.
+                result.update(api_bases={}, api_keys={}, providers={}, web_password_masked="",
+                              can_reveal_files=False)
             # The desktop app runs on the local trusted machine, so it can edit
             # the real password in place (cursor at the end, delete to clear).
             # Browser access only ever sees the masked value.
@@ -239,6 +244,17 @@ class ConfigHandler:
                     merged.update(value)
                     value = merged
                 applied[key] = value
+
+            if "web_password" in applied and not applied["web_password"]:
+                from agent import members
+
+                if members.has_members():
+                    # Without a password everyone who gets here is the owner.
+                    return json.dumps({
+                        "status": "error", "reason": "has_members",
+                        "message": i18n.t("团队中还有其他成员，不能清除访问密码",
+                                          "The access password is needed while there are other members"),
+                    }, ensure_ascii=False)
 
             if not applied and not nested:
                 return json.dumps({"status": "error", "message": "no valid keys to update"})
@@ -331,7 +347,8 @@ class ConfigHandler:
 
                 current = caller_device
                 removed = devices.remove_where(
-                    lambda d: d.get("id") != current and (was_open or d.get("via") == "password"))
+                    lambda d: d.get("id") != current and (
+                        was_open or (d.get("via") == "password" and not d.get("member_id"))))
                 if removed:
                     logger.info(f"[WebChannel] Password changed, signed out {removed} device(s)")
                 if current:

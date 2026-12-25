@@ -46,6 +46,9 @@ KNOWN_COMMANDS = {
 # Commands that can only run from the CLI (terminal), not in chat.
 CLI_ONLY_COMMANDS = {"start", "stop", "restart"}
 
+# Commands that show or change how the instance is set up.
+ADMIN_COMMANDS = {"config", "skill", "logs", "memory", "install-browser"}
+
 # Commands that can only run from chat (need access to in-process memory)
 CHAT_ONLY_COMMANDS = set()  # context is allowed in both, but behaves differently
 
@@ -166,7 +169,13 @@ class CowCliPlugin(Plugin):
         if kind == "run":
             _, cmd, args = result
             logger.info(f"[CowCli] intercepted command: {cmd} {args}")
-            reply_text = self._dispatch(cmd, args, e_context)
+            from agent.members import member_of
+
+            person = member_of(e_context["context"])
+            if cmd in ADMIN_COMMANDS and person is not None and not person.is_admin:
+                reply_text = _t("需要管理员权限。", "Admin permission required.")
+            else:
+                reply_text = self._dispatch(cmd, args, e_context)
         elif kind == "ambiguous":
             reply_text = self._ambiguous_hint(token, result[1])
         else:  # "typo"

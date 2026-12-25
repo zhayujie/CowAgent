@@ -1078,6 +1078,10 @@ class WebChannel(ChatChannel):
             data = web.data()
             json_data = json.loads(data)
             session_id = json_data.get('session_id', f'session_{int(time.time())}')
+            from channel.web.core import access
+
+            sender = access.current()
+            access.claim_session(sender, session_id)
             from bridge.bridge import Bridge
             agent_bridge = Bridge().get_agent_bridge()
             resolved_agent_id = agent_bridge.agent_router.resolve(
@@ -1193,6 +1197,7 @@ class WebChannel(ChatChannel):
             context["receiver"] = session_id
             context["request_id"] = request_id
             context["agent_id"] = resolved_agent_id
+            context["member_id"] = sender.id
             # Which app it was sent from. The channel stays "web" for all of them.
             try:
                 from channel.web.api.devices import request_client_type

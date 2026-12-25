@@ -57,6 +57,10 @@ from channel.web.api.knowledge import (  # noqa: F401
     KnowledgeListHandler, KnowledgeReadHandler,
 )
 from channel.web.api.logs import LogsDownloadHandler, LogsHandler  # noqa: F401
+from channel.web.api.members import (  # noqa: F401
+    MemberContactsHandler, MemberHandler, MemberIdentitiesHandler, MemberIdentityHandler, MemberLinkHandler,
+    MembersHandler, TeamFolderHandler, TeamFoldersHandler, TeamPlaceHandler,
+)
 from channel.web.api.memory import (  # noqa: F401
     MemoryContentHandler, MemoryHandler,
 )
@@ -134,6 +138,15 @@ URLS = (
     '/api/device', 'DeviceSelfHandler',
     '/api/devices/revoke_others', 'DevicesRevokeOthersHandler',
     '/api/devices/(d_[0-9a-f]+)', 'DeviceHandler',
+    '/api/members', 'MembersHandler',
+    '/api/members/contacts', 'MemberContactsHandler',
+    '/api/members/([a-z0-9_]+)', 'MemberHandler',
+    '/api/members/([a-z0-9_]+)/link', 'MemberLinkHandler',
+    '/api/members/([a-z0-9_]+)/identities', 'MemberIdentitiesHandler',
+    '/api/members/([a-z0-9_]+)/identities/(\\d+)', 'MemberIdentityHandler',
+    '/api/team/folders', 'TeamFoldersHandler',
+    '/api/team/folders/([a-z0-9_]+)', 'TeamFolderHandler',
+    '/api/team/place', 'TeamPlaceHandler',
     '/api/assets/status', 'AssetsStatusHandler',
     '/api/assets/sync', 'AssetsSyncHandler',
     '/api/assets/log', 'AssetsLogHandler',

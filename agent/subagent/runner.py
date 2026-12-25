@@ -164,6 +164,7 @@ def _open_run(parent, run_id: str, template) -> Optional[Any]:
     if not workspace:
         return None
     try:
+        from agent.members import member_of
         from agent.memory import get_conversation_store
         from common.utils import current_agent_run_id
 
@@ -171,6 +172,7 @@ def _open_run(parent, run_id: str, template) -> Optional[Any]:
         store.create_run(
             run_id,
             agent_id=getattr(parent, "_current_agent_id", "") or "",
+            user_id=getattr(member_of(getattr(parent, "_current_context", None)), "id", ""),
             session_id=getattr(parent, "_current_session_id", "") or "",
             parent_run_id=current_agent_run_id() or "",
             extras={"subagent_type": template.name},

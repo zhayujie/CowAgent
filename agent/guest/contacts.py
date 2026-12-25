@@ -32,6 +32,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional
 
+from agent import members
 from agent.guest import store
 from common import i18n
 from common.log import logger
@@ -88,6 +89,8 @@ class Access:
     user_id: str = ""
     guest_profile: str = ""
     reply: Optional[str] = None
+    # The member of this instance the sender is linked to (see agent.members).
+    member_id: str = ""
 
 
 _current: contextvars.ContextVar[Optional[Access]] = contextvars.ContextVar("cow_channel_access", default=None)
@@ -290,6 +293,35 @@ def _try_claim(text: str, channel_type: str, instance_id: str, sender: str, name
 MESSAGE_DB_WAIT = 1.0
 
 
+def member_behind(context, channel=None):
+    """The member who sent a message, before its access has been resolved."""
+    if not members.has_members():
+        return None
+    known = members.member_of(context)
+    msg = context.get("msg")
+    if known is not None or msg is None:
+        return known
+    channel_type = str(context.get("channel_type") or "")
+    sender, _ = sender_of(msg, bool(context.get("isgroup", False)))
+    return person_behind(channel_type, str(context.get("instance_id") or channel_type), sender,
+                         person_id_of(channel, msg))
+
+
+def person_behind(channel_type: str, instance_id: str, sender: str, person_id: str = ""):
+    """The member an IM account is linked to. An admin of the channel who
+    linked none still counts as one, under the name the channel knows."""
+    if not members.has_members():
+        return None
+    member = members.find_by_identity(channel_type, instance_id, sender, person_id)
+    if member is not None or not sender:
+        return member
+    contact = store.get_contact(instance_id, sender) or {}
+    if contact.get("role") != ADMIN:
+        return None
+    return members.Member(id="", name=contact.get("alias") or contact.get("name") or "", username="",
+                          role=members.ADMIN)
+
+
 def is_admin_turn(context) -> bool:
     """Whether a turn comes from the owner: the console, terminal or chat API, a personal channel,
     an admin of an IM channel, or a task one of them set up."""
@@ -300,6 +332,11 @@ def is_admin_turn(context) -> bool:
     access = context.get("access")
     if access is not None:
         return access.role == ADMIN
+    if context.get("member_id"):
+        from agent import members
+
+        person = members.active(context.get("member_id"))
+        return person is not None and person.is_admin
     channel_type = str(context.get("channel_type") or "")
     return channel_type in _OWNER_CHANNELS or is_personal(channel_type)
 
@@ -428,12 +465,21 @@ def _resolve(context, channel=None) -> Optional[Access]:
     instance_id = str(context.get("instance_id") or channel_type)
     is_group = bool(context.get("isgroup", False))
     sender, name = sender_of(msg, is_group)
-    _record(context, channel, channel_type, instance_id, sender, name, is_group, person_id_of(channel, msg))
+    person_id = person_id_of(channel, msg)
+    _record(context, channel, channel_type, instance_id, sender, name, is_group, person_id)
 
     base = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group,
                   group_id=str(context.get("receiver") or "") if is_group else "")
+    if not is_group and isinstance(context.content, str):
+        answer = members.try_link(context.content, channel_type, instance_id, sender, person_id, name)
+        if answer is not None:
+            return replace(base, reply=answer)
+    member = members.find_by_identity(channel_type, instance_id, sender, person_id)
+    if member is not None:
+        members.note_person(channel_type, instance_id, sender, person_id)
     if is_personal(channel_type):
-        return _plugin_rewrite(replace(base, role=ADMIN), name, msg)
+        role = MEMBER if member is not None and not member.is_admin else ADMIN
+        return _plugin_rewrite(replace(base, role=role, member_id=member.id if member else ""), name, msg)
     if not is_group and isinstance(context.content, str):
         answer = _try_claim(context.content, channel_type, instance_id, sender, name)
         if answer is not None:
@@ -441,7 +487,11 @@ def _resolve(context, channel=None) -> Optional[Access]:
 
     policy = _policy(instance_id, channel_type)
     contact = store.get_contact(instance_id, sender) if sender else None
-    if contact and contact.get("role") == ADMIN:
+    if member is not None:
+        # Someone on the team is never a stranger, whatever others get here.
+        contact_admin = bool(contact) and contact.get("role") == ADMIN
+        access = replace(base, member_id=member.id, role=ADMIN if member.is_admin or contact_admin else MEMBER)
+    elif contact and contact.get("role") == ADMIN:
         access = replace(base, role=ADMIN)
     elif policy["others"] == GUEST:
         access = replace(base, role=GUEST)
@@ -666,6 +716,15 @@ def _seen_iso(ts: float) -> str:
     return datetime.fromtimestamp(float(ts or 0), timezone.utc).isoformat()
 
 
+def _member_view(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The member a contact is linked to, if any."""
+    if row["kind"] != "user" or row["source"] == "web":
+        return None
+    linked = members.find_identity(row["source"], row["instance_id"], row["external_id"], row.get("person_id") or "")
+    member = members.get(linked["member_id"]) if linked else None
+    return {"id": member.id, "name": member.name, "identity_id": linked["id"]} if member else None
+
+
 def contact_view(row: Dict[str, Any]) -> Dict[str, Any]:
     personal = is_personal(row["source"]) and row["kind"] == "user"
     return {
@@ -684,6 +743,7 @@ def contact_view(row: Dict[str, Any]) -> Dict[str, Any]:
         "personal": personal,
         "messages": row["messages"],
         "last_seen": row["last_seen"],
+        "member": _member_view(row),
     }
 
 

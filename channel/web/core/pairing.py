@@ -28,6 +28,8 @@ class Pairing:
     code: str
     expires_at: float
     device: Optional[dict] = None
+    # Who asked for the code: the device it lets in signs in as them.
+    member_id: str = ""
 
     @property
     def expired(self) -> bool:
@@ -62,13 +64,14 @@ def _prune(now: float) -> None:
         _pairings.pop(pid, None)
 
 
-def create() -> Pairing:
+def create(member_id: str = "") -> Pairing:
     now = time.time()
     pairing = Pairing(
         id="p_" + secrets.token_hex(8),
         secret=secrets.token_urlsafe(24),
         code=_short_code(),
         expires_at=now + TTL_SECONDS,
+        member_id=member_id,
     )
     with _lock:
         _prune(now)

@@ -1579,6 +1579,9 @@ class AgentBridge:
             )
             run_id = str((context.get("run_id") if context else "") or "") or uuid.uuid4().hex
             store = self.get_conversation_store(agent_id)
+            from agent.members import member_of
+
+            person = member_of(context)
             # An external system driving this work passes its own handle
             # through the context; a native turn leaves both empty.
             task_id = str((context.get("task_id") if context else "") or "")
@@ -1586,6 +1589,7 @@ class AgentBridge:
             store.create_run(
                 run_id,
                 agent_id=agent_id or "",
+                user_id=person.id if person is not None else "",
                 session_id=session_id or "",
                 parent_run_id=parent_run_id,
                 task_id=task_id,

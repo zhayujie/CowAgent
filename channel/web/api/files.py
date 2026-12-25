@@ -19,6 +19,7 @@ from email.utils import formatdate, parsedate_to_datetime
 
 import web
 
+from channel.web.core import access
 from channel.web.core._common import (
     _can_reveal_in_file_manager,
     _client_plays_growing_audio,
@@ -379,6 +380,8 @@ class FileServeHandler:
             file_path = os.path.realpath(rebase_moved_path(file_path))
             if not _is_path_allowed(file_path):
                 raise web.notfound()
+            if not access.current().is_admin and not access.is_team_path(file_path):
+                raise web.notfound()
             if not os.path.isfile(file_path):
                 raise web.notfound()
             content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
@@ -551,7 +554,9 @@ class PreviewHandler:
             full_path = os.path.realpath(os.path.join(base_dir, rel_path))
             base_real = os.path.realpath(base_dir)
             # Confine to the mounted directory, then to the globally allowed roots.
-            if os.path.commonpath([full_path, base_real]) != base_real:
+            if os.path.isfile(base_real) and rel_path == os.path.basename(base_dir):
+                full_path = base_real
+            elif os.path.commonpath([full_path, base_real]) != base_real or not access.may_preview(full_path):
                 raise web.notfound()
             if not _is_path_allowed(full_path) or not os.path.isfile(full_path):
                 raise web.notfound()

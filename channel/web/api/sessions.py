@@ -22,6 +22,7 @@ from agent.permission import (
     normalize_mode as permission_normalize_mode,
 )
 from channel.web.api.models import ModelsHandler
+from channel.web.core import access
 from channel.web.core._common import (
     _agent_badge,
     _build_artifact_payload,
@@ -33,7 +34,7 @@ from channel.web.core._common import (
 )
 from channel.web.core.channel import WebChannel
 from channel.web.core.providers import PROVIDER_MODELS, provider_model_names
-from common import const
+from common import const, i18n
 from common.log import logger
 from config import conf
 from models import model_catalog
@@ -275,9 +276,16 @@ def _add_space_summary(result: dict, births: Dict[str, tuple]) -> None:
     result["group_mode"] = "project" if len(spaces) > 1 else "time"
 
 
+def _keep_sessions(result: dict, mine) -> None:
+    """Drop the sessions of a listing that belong to someone else."""
+    result["sessions"] = [s for s in result.get("sessions") or [] if mine(s["session_id"])]
+    result["total"] = len(result["sessions"])
+
+
 def _page_of_space(sessions: List[dict], space: str, page: int, page_size: int) -> dict:
-    """One page of the sessions working in ``space``, already sorted."""
-    inside = [s for s in sessions if _space_key(s) == space]
+    """One page of the sessions working in ``space`` (all of them when it is
+    empty), already sorted."""
+    inside = [s for s in sessions if not space or _space_key(s) == space]
     offset = (max(1, page) - 1) * page_size
     return {
         "sessions": inside[offset:offset + page_size],
@@ -332,6 +340,7 @@ def _list_sessions_across_agents(page: int, page_size: int, space: str = "") -> 
     from common.state_dir import state_root_str
 
     take = max(1, page) * page_size
+    mine = access.session_filter()
     merged: List[dict] = []
     total = 0
     births: Dict[str, tuple] = {}
@@ -346,9 +355,13 @@ def _list_sessions_across_agents(page: int, page_size: int, space: str = "") -> 
         try:
             store = get_conversation_store(profile.workspace)
             agent_births = store.list_session_births(channel_type="web")
-            # A single space can draw its page from anywhere in the list.
-            rows = max(1, len(agent_births)) if space else take
+            # A single space, or one person's share of the list, can draw its
+            # page from anywhere in it.
+            rows = max(1, len(agent_births)) if space or mine else take
             chunk = store.list_sessions(channel_type="web", page=1, page_size=rows)
+            if mine:
+                agent_births = [b for b in agent_births if mine(b[0])]
+                _keep_sessions(chunk, mine)
             project_map = project_store.get_project_map(profile.id)
         except Exception as e:
             # One unreadable workspace must not blank out the whole list; the
@@ -442,8 +455,11 @@ class SessionsHandler:
             store = get_conversation_store(
                 _get_workspace_root(agent_id=agent_id)
             )
-            if space:
+            mine = access.session_filter()
+            if space or mine:
                 everything = store.list_sessions(channel_type="web", page=1, page_size=10 ** 9)
+                if mine:
+                    _keep_sessions(everything, mine)
                 _annotate_sessions_with_projects(store, everything, agent_id)
                 result = {**everything, **_page_of_space(everything["sessions"], space, page, page_size)}
             else:
@@ -711,6 +727,15 @@ def _session_model_catalog() -> List[dict]:
     return catalog
 
 
+def _modes_open_to_caller() -> list:
+    """Strictest first. A member may tighten a conversation, never open it
+    further than the instance's own setting."""
+    modes = list(permission_modes())
+    if access.current().is_admin:
+        return modes
+    return modes[:modes.index(permission_global_mode()) + 1]
+
+
 def _session_settings_state(session_id: str, agent_id: Optional[str]) -> dict:
     """Effective model + permission for a session, and what it can be changed to.
 
@@ -779,7 +804,7 @@ def _session_settings_state(session_id: str, agent_id: Optional[str]) -> dict:
             ),
             "source": "session" if prefs.get("permission") else "global",
             "global": global_permission,
-            "modes": list(permission_modes()),
+            "modes": _modes_open_to_caller(),
         },
         "team": _session_team_state(prefs, agent_id),
     }
@@ -882,6 +907,11 @@ class SessionSettingsHandler:
                 updates["permission"] = (
                     permission_normalize_mode(mode) if mode else None
                 )
+                if mode and updates["permission"] not in _modes_open_to_caller():
+                    return json.dumps({
+                        "status": "error", "reason": "forbidden",
+                        "message": i18n.t("需要管理员权限", "Admin permission required"),
+                    }, ensure_ascii=False)
             if "model" in body or "provider" in body:
                 model = (body.get("model") or "").strip() or None
                 provider = (body.get("provider") or "").strip() or None

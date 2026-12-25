@@ -421,15 +421,24 @@ def _check_auth():
     """Return True if request is authenticated or password not enabled."""
     if not _is_password_enabled():
         return True
+    return _signed_in_as() is not None
+
+
+def _signed_in_as() -> Optional[str]:
+    """The member id behind the credential this request carries, or None
+    without a valid one."""
+    from agent.members import OWNER_ID
+
     cookie = _get_cookie_token()
     for token in (cookie, _get_bearer_token(), _get_query_token()):
         if _verify_auth_token(token):
-            return True
-        if _verify_device_token(token):
+            return OWNER_ID
+        device = _console_device(token)
+        if device is not None:
             if token == cookie:
                 _refresh_auth_cookie(token)
-            return True
-    return False
+            return device.get("member_id") or OWNER_ID
+    return None
 
 
 def _current_device_token() -> str:
@@ -442,14 +451,18 @@ def _current_device_token() -> str:
     return ""
 
 
-def _verify_device_token(token: str) -> bool:
+def _console_device(token: str) -> Optional[dict]:
     from channel.web.core import devices
 
     if not token or not token.startswith(devices.TOKEN_PREFIX):
-        return False
+        return None
     device = devices.verify(token, ip=_client_ip())
     # A sync token only syncs; it never signs in to the console.
-    return device is not None and not device.get("scope")
+    return device if device is not None and not device.get("scope") else None
+
+
+def _verify_device_token(token: str) -> bool:
+    return _console_device(token) is not None
 
 
 def _qr_data_uri(data: str) -> str:
@@ -470,7 +483,8 @@ def _qr_data_uri(data: str) -> str:
 
 
 def _require_auth():
-    """Raise 401 if not authenticated. Call at the top of protected handlers."""
+    """Raise 401 if not authenticated, 403 if a member asks for something only
+    an admin may do. Call at the top of protected handlers."""
     if not _check_auth():
         # Log which credential the caller offered (never the value). A rejected
         # request is otherwise invisible in run.log, which makes client bugs —
@@ -491,6 +505,9 @@ def _require_auth():
         raise web.HTTPError("401 Unauthorized",
                             {"Content-Type": "application/json; charset=utf-8"},
                             json.dumps({"status": "error", "message": "Unauthorized"}))
+    from channel.web.core import access
+
+    access.authorize()
 
 
 # Localized text for /cancel system replies. Web is the only channel that
@@ -664,8 +681,13 @@ def _build_preview_url(abs_path: str) -> str:
     """
     Preview URL that mounts the file's *directory*, so relative assets
     referenced by an HTML page (./style.css, ./img/a.png) resolve correctly.
+    A file the rest of the team may not open gets a link to itself alone.
     """
+    from channel.web.core import access
+
     directory = os.path.dirname(abs_path)
+    if not access.may_preview(os.path.realpath(abs_path)):
+        directory = abs_path
     name = os.path.basename(abs_path)
     return f"/preview/{_encode_dir_token(directory)}/{quote(name)}"
 
