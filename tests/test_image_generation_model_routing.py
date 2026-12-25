@@ -108,3 +108,54 @@ def test_openai_provider_default_quality(monkeypatch, model, expected):
     monkeypatch.setattr(provider, "_create", fake_create)
     provider.generate("a cat")
     assert sent["quality"] == expected
+
+
+@pytest.mark.parametrize("version", ["2.1", "3"])
+@pytest.mark.parametrize("prefix", ["nano-banana-", "gemini-nano-banana-"])
+def test_gateway_banana_models_skip_native_gemini(monkeypatch, version, prefix):
+    monkeypatch.setenv("GEMINI_API_KEY", "native")
+    monkeypatch.setenv("LINKAI_API_KEY", "gateway")
+    monkeypatch.delenv("COWAGENT_API_KEY", raising=False)
+    providers = image_generation._build_providers(prefix + version)
+    assert [(label, p.model) for label, p in providers] == [
+        ("LinkAI", "gemini-nano-banana-" + version)
+    ]
+
+
+def test_banana_21_keeps_cowagent_support(monkeypatch):
+    monkeypatch.setenv("COWAGENT_API_KEY", "gateway")
+    monkeypatch.delenv("LINKAI_API_KEY", raising=False)
+    [(label, provider)] = image_generation._build_providers("nano-banana-2.1")
+    assert (label, provider.model) == ("CowAgent", "gemini-nano-banana-2.1")
+
+
+def test_banana_3_does_not_substitute_another_model(monkeypatch):
+    monkeypatch.delenv("LINKAI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "native")
+    monkeypatch.setenv("OPENAI_API_KEY", "other")
+    assert image_generation._build_providers("nano-banana-3") == []
+
+
+def test_native_banana_2_still_uses_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "native")
+    monkeypatch.setenv("LINKAI_API_KEY", "gateway")
+    [(label, provider)] = image_generation._build_providers("nano-banana-2")
+    assert (label, provider.model) == ("Gemini", "gemini-3.1-flash-image-preview")
+
+
+def test_explicit_banana_3_overrides_saved_native_provider(monkeypatch):
+    monkeypatch.setenv("SKILL_IMAGE_GENERATION_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "native")
+    monkeypatch.setenv("LINKAI_API_KEY", "gateway")
+    monkeypatch.setattr(image_generation.sys, "argv", [
+        "generate.py", '{"prompt":"paper airplane","model":"nano-banana-3"}'
+    ])
+
+    def capture(self, prompt, **kwargs):
+        assert self.model == "gemini-nano-banana-3"
+        raise SystemExit("reached LinkAI")
+
+    monkeypatch.setattr(image_generation.GeminiProvider, "generate", lambda *a, **kw: pytest.fail("unexpected Gemini request"))
+    monkeypatch.setattr(image_generation.LinkAIProvider, "generate", capture)
+    with pytest.raises(SystemExit, match="reached LinkAI"):
+        image_generation.main()

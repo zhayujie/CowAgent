@@ -26,6 +26,13 @@ Supported models (passed via `model` only when the user asks for a specific one)
 - **Qwen (DashScope)** — `qwen-image-2.0`, `qwen-image-2.0-pro`
 - **MiniMax** — `image-01`
 - **CowAgent** — `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-image`, `gemini-3-pro-image`, `seedream-5.0-pro`, `seedream-5.0-lite`
+- **LinkAI**: Nano Banana 3 (`gemini-nano-banana-3`) and Nano Banana 2.1 (`gemini-nano-banana-2.1`). The short names `nano-banana-3` and `nano-banana-2.1` also work.
+
+For Nano Banana 3, use LinkAI. Example input:
+
+```json
+{"provider": "linkai", "model": "gemini-nano-banana-3", "prompt": "A paper airplane above a pine forest"}
+```
 
 ## Usage
 
