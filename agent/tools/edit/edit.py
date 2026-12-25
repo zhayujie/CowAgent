@@ -85,7 +85,13 @@ class Edit(BaseTool):
         path = (args.get("path") or "").strip()
         old_text = args.get("oldText", "")
         new_text = args.get("newText", "")
-        replace_all = bool(args.get("replaceAll", False))
+        # A quoted "false" is truthy; read the flag strictly so a model that
+        # quotes it does not silently replace every occurrence.
+        replace_all = args.get("replaceAll", False)
+        if isinstance(replace_all, str):
+            replace_all = replace_all.strip().lower() in ("true", "1")
+        else:
+            replace_all = bool(replace_all)
         replacements_made = 1
         
         if not path:
