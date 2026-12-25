@@ -60,6 +60,27 @@ def test_env_assignment_prefix_is_skipped():
     assert interpret("VAR=1 grep x f", 1) == (False, "No matches found")
 
 
+@pytest.mark.parametrize("command", [
+    "grep -rn needle \\\n  src/ docs/",
+    r"grep foo\|bar file.txt",
+    r'grep "say \"hi|bye\"" file.txt',
+    r"grep a\;b file.txt",
+])
+def test_backslash_escaped_characters_do_not_split_the_command(monkeypatch, command):
+    monkeypatch.setattr("sys.platform", "linux")
+    assert interpret(command, 1) == (False, "No matches found")
+
+
+def test_backslash_is_literal_inside_single_quotes(monkeypatch):
+    monkeypatch.setattr("sys.platform", "linux")
+    assert interpret(r"echo 'a\'; grep x f", 1) == (False, "No matches found")
+
+
+def test_backslash_is_a_path_separator_on_windows(monkeypatch):
+    monkeypatch.setattr("sys.platform", "win32")
+    assert interpret('dir "C:\\tmp\\" | grep x', 1) == (False, "No matches found")
+
+
 @posix_only
 def test_grep_without_matches_reports_success(tmp_path):
     tool = Bash({"cwd": str(tmp_path)})
