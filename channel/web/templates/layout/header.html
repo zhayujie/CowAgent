@@ -116,6 +116,29 @@
                     <i class="fab fa-github text-lg"></i>
                 </a>
 
+                <!-- Who is signed in; shown once the instance has members (see account.js) -->
+                <div id="account-menu-wrap" class="relative hidden">
+                    <button id="account-btn" class="account-btn" onclick="toggleAccountMenu(event)" aria-haspopup="menu"></button>
+                    <div id="account-menu" class="account-menu hidden" role="menu">
+                        <div class="account-menu-head">
+                            <div id="account-menu-name" class="account-menu-name"></div>
+                            <div id="account-menu-role" class="account-menu-role"></div>
+                        </div>
+                        <button type="button" class="update-menu-item" role="menuitem" onclick="openMyAccount()">
+                            <span class="update-menu-icon"><i class="fas fa-user"></i></span>
+                            <span class="update-menu-label" data-i18n="account_mine">我的账号</span>
+                        </button>
+                        <button type="button" class="update-menu-item" role="menuitem" onclick="openMyDevices()">
+                            <span class="update-menu-icon"><i class="fas fa-mobile-screen-button"></i></span>
+                            <span class="update-menu-label" data-i18n="account_devices">我的设备</span>
+                        </button>
+                        <button type="button" class="update-menu-item" role="menuitem" onclick="handleLogout()">
+                            <span class="update-menu-icon"><i class="fas fa-sign-out-alt"></i></span>
+                            <span class="update-menu-label" data-i18n="logout">退出</span>
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Logout Button (hidden by default) -->
                 <button id="logout-btn-header" class="p-2 rounded-lg text-slate-500 dark:text-slate-400
                                                        hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/10 dark:hover:text-red-400

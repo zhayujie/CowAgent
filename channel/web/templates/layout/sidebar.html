@@ -135,7 +135,7 @@
                 <div id="update-menu" class="update-menu hidden" role="menu" aria-labelledby="sidebar-version">
                     <!-- Single update entry: "检查更新" turns into "立即更新" once a
                          newer version is found (mirrors the desktop NavRail). -->
-                    <button type="button" id="update-action-item" class="update-menu-item" role="menuitem" onclick="onUpdateActionClick()">
+                    <button type="button" id="update-action-item" data-admin-only class="update-menu-item" role="menuitem" onclick="onUpdateActionClick()">
                         <span class="update-menu-icon">
                             <i id="update-action-icon" class="fas fa-arrows-rotate"></i>
                             <span id="update-dot" class="update-dot hidden" aria-hidden="true"></span>
@@ -156,7 +156,7 @@
                         <span class="update-menu-label" data-i18n="theme_picker">主题</span>
                         <i class="fas fa-chevron-right update-menu-ext"></i>
                     </button>
-                    <button type="button" class="update-menu-item" role="menuitem" onclick="openMenuEditorFromFooter()">
+                    <button type="button" class="update-menu-item" role="menuitem" data-admin-only onclick="openMenuEditorFromFooter()">
                         <span class="update-menu-icon"><i class="fas fa-pen"></i></span>
                         <span class="update-menu-label" data-i18n="menu_edit">自定义菜单</span>
                     </button>
@@ -170,7 +170,7 @@
             <div class="color-theme-menu">
                 <div id="color-theme-list" class="color-theme-list"></div>
                 <div class="color-theme-divider"></div>
-                <button type="button" class="color-theme-item" onclick="openThemeAddModal()">
+                <button type="button" class="color-theme-item" data-admin-only onclick="openThemeAddModal()">
                     <span class="color-theme-plus"><i class="fas fa-plus"></i></span>
                     <span class="color-theme-name" data-i18n="theme_add">自定义主题…</span>
                 </button>

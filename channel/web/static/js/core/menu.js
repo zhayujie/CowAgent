@@ -117,6 +117,8 @@ function menuItemIcon(item) {
 /** Whether this console draws the entry: hidden pages and other clients' pages are skipped. */
 function menuShows(item) {
     if (item.type !== 'builtin') return true;
+    // A member's devices are the whole of the settings; the account menu has them.
+    if (!accountMayOpen(item.view) || (item.view === 'config' && !accountIsAdmin())) return false;
     return !!MENU_BUILTINS[item.view] && !item.hidden;
 }
 
@@ -148,7 +150,7 @@ function menuRenderSidebar() {
             <button class="menu-group-head w-full flex items-center gap-2 pl-3 pr-8 py-2 text-xs font-semibold uppercase tracking-wider text-neutral-500 hover:text-neutral-300 cursor-pointer transition-colors duration-150">
                 <i class="fas fa-chevron-right text-[10px] chevron"></i>${title}
             </button>
-            <button class="menu-group-edit" onclick="menuEditorOpen()" data-tip-key="menu_edit" data-tooltip="${escapeHtml(t('menu_edit'))}"
+            <button class="menu-group-edit" data-admin-only onclick="menuEditorOpen()" data-tip-key="menu_edit" data-tooltip="${escapeHtml(t('menu_edit'))}"
                     data-tip-float data-tooltip-pos="right" aria-label="${escapeHtml(t('menu_edit'))}"><i class="fas fa-pen"></i></button>
             <div class="menu-group-items pl-2">${items.map(_menuItemHTML).join('')}</div>
         </div>`;

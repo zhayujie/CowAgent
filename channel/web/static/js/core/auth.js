@@ -42,6 +42,20 @@ function toggleLoginPassword() {
 }
 window.toggleLoginPassword = toggleLoginPassword;
 
+const LOGIN_USERNAME_KEY = 'cow_login_username';
+
+/** With members around, signing in takes a username too. */
+function _showLoginUsername(shown) {
+    const input = document.getElementById('login-username');
+    input.classList.toggle('hidden', !shown);
+    input.placeholder = t('login_username');
+    if (!shown) return;
+    if (!input.value) input.value = localStorage.getItem(LOGIN_USERNAME_KEY) || '';
+    document.getElementById('login-password').placeholder = t('login_password');
+    document.getElementById('login-subtitle').textContent = t('login_subtitle_accounts');
+    if (!input.value) input.focus();
+}
+
 function showLoginScreen() {
     const overlay = document.getElementById('login-overlay');
     if (!overlay) return;
@@ -63,7 +77,9 @@ function showLoginScreen() {
 
     const form = document.getElementById('login-form');
     const pwdInput = document.getElementById('login-password');
+    const userInput = document.getElementById('login-username');
     pwdInput.focus();
+    fetch('/auth/check').then(r => r.json()).then(data => _showLoginUsername(!!data.accounts)).catch(() => {});
 
     form.onsubmit = function(e) {
         e.preventDefault();
@@ -77,13 +93,16 @@ function showLoginScreen() {
         fetch('/auth/login', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({password: pwd})
-        }).then(r => r.json()).then(data => {
+            body: JSON.stringify({password: pwd, username: userInput.value.trim()})
+        }).then(r => r.json()).then(async data => {
             if (data.status === 'success') {
+                if (userInput.value.trim()) localStorage.setItem(LOGIN_USERNAME_KEY, userInput.value.trim());
+                const known = await fetch('/auth/check').then(r => r.json()).catch(() => null);
+                if (!accountApply(known)) return;
                 overlay.classList.add('hidden');
                 document.getElementById('app').classList.remove('hidden');
                 const logoutBtn = document.getElementById('logout-btn-header');
-                if (logoutBtn) logoutBtn.classList.remove('hidden');
+                if (logoutBtn) logoutBtn.classList.toggle('hidden', accountShared);
                 // Now that the auth cookie is set, release the parked pollers.
                 openAuthGate();
                 initApp();
@@ -99,11 +118,11 @@ function showLoginScreen() {
                 errEl.classList.remove('hidden');
             } else {
                 if (currentLang === 'zh-Hant') {
-                    errEl.textContent = '密碼錯誤';
+                    errEl.textContent = userInput.value ? '帳號或密碼錯誤' : '密碼錯誤';
                 } else if (currentLang === 'zh') {
-                    errEl.textContent = '密码错误';
+                    errEl.textContent = userInput.value ? '账号或密码错误' : '密码错误';
                 } else {
-                    errEl.textContent = 'Wrong password';
+                    errEl.textContent = userInput.value ? 'Wrong username or password' : 'Wrong password';
                 }
                 errEl.classList.remove('hidden');
                 pwdInput.value = '';
@@ -154,6 +173,9 @@ window.fetch = function(...args) {
                 else showLoginScreen();
             }
         }
+        // Something a member may look at but not change.
+        const method = (args[1] && args[1].method) || 'GET';
+        if (response.status === 403 && method.toUpperCase() !== 'GET' && !accountIsAdmin()) _wsToast(t('account_forbidden'));
         return response;
     });
 };

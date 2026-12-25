@@ -50,7 +50,7 @@ async function _loadModelsState() {
 }
 
 async function refreshModelSetup() {
-    if (!document.getElementById('chat-main')) return;
+    if (!document.getElementById('chat-main') || !accountIsAdmin()) return;
     if (_ob && !document.getElementById('onboarding-panel')) _ob = null;
     let state;
     try {

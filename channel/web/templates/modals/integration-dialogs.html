@@ -196,6 +196,19 @@
                        class="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-600
                               bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
                               focus:outline-none focus:border-primary-500 transition-colors">
+                <div id="contact-edit-member-field" class="hidden">
+                    <label class="flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 mt-5 mb-1.5">
+                        <span data-i18n="members_title">成员</span>
+                        <span class="cfg-tip" data-tip-key="contacts_member_tip" data-tip-float data-tip-wrap><i class="fas fa-circle-question"></i></span>
+                    </label>
+                    <div id="contact-edit-member" class="cfg-dropdown" tabindex="0">
+                        <div class="cfg-dropdown-selected">
+                            <span class="cfg-dropdown-text">--</span>
+                            <i class="fas fa-chevron-down cfg-dropdown-arrow"></i>
+                        </div>
+                        <div class="cfg-dropdown-menu"></div>
+                    </div>
+                </div>
             </div>
             <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100 dark:border-white/5">
                 <button type="button" onclick="closeContactEditor()"

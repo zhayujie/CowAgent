@@ -26,60 +26,134 @@
 .agents-list-head > button {
     padding: 6px 12px; font-size: 12.5px; border-radius: 8px;
 }
-.agents-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-.agent-card {
+/* The team as a tree: folders holding people and Agents, a line each. */
+.team-row {
     position: relative;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 10px;
-    padding: 9px 10px;
-    cursor: pointer;
-    transition: background .12s, border-color .12s;
+    display: flex; align-items: center; gap: 9px;
+    height: 36px; margin-bottom: 1px;
+    padding: 0 8px 0 calc(8px + var(--depth, 0) * 16px);
+    border-radius: 8px; cursor: pointer;
+    font-size: 13px; color: rgb(var(--cw-slate-700));
+    transition: background .12s;
 }
-/* The status chip floats in the corner instead of taking a row of its own, so
-   the "default" card is the same height as the rest of the roster. */
-.agent-card-badge {
-    position: absolute;
-    top: 9px; right: 10px;
-    font-size: 9.5px;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: rgb(var(--cw-slate-100));
-    color: rgb(var(--cw-slate-500));
-    font-weight: 500;
+.dark .team-row { color: rgb(var(--cw-slate-200)); }
+.team-row:hover { background: rgb(var(--cw-slate-50)); }
+.dark .team-row:hover { background: rgba(255,255,255,.04); }
+.team-row.selected { background: rgb(var(--cw-primary-50)); }
+.dark .team-row.selected { background: rgb(var(--cw-primary-400) / .14); }
+.team-row.dim > :not(.team-row-more) { opacity: .5; }
+.team-row .agent-avatar { flex-shrink: 0; }
+.team-row-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-row-note {
+    flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; color: rgb(var(--cw-slate-400));
 }
-.agent-card-badge.agent-chip-on { background: rgb(var(--cw-primary-50)); color: rgb(var(--cw-accent-ink)); }
-.dark .agent-card-badge { background: rgba(255,255,255,.06); color: rgb(var(--cw-slate-400)); }
-.dark .agent-card-badge.agent-chip-on { background: rgb(var(--cw-primary-400) / .15); color: rgb(var(--cw-accent-ink)); }
-.agent-card:hover { background: rgb(var(--cw-slate-50)); }
-.dark .agent-card:hover { background: rgba(255,255,255,.04); }
-.agent-card.selected { background: rgb(var(--cw-primary-50)); border-color: transparent; }
-.dark .agent-card.selected { background: rgb(var(--cw-primary-400) / .14); }
-.agent-card.archived { opacity: .55; }
-.agent-card-top { display: flex; align-items: center; gap: 10px; padding-right: 44px; min-width: 0; }
-.agent-card-top .agent-avatar { flex-shrink: 0; }
-.agent-card-name { font-weight: 600; font-size: 13.5px; color: rgb(var(--cw-slate-800)); }
-.dark .agent-card-name { color: rgb(var(--cw-slate-100)); }
-.agent-card-id { font-size: 11px; color: rgb(var(--cw-slate-400)); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* One line of description under the name, ellipsised — keeps every row the same
-   compact height so the roster reads as a clean list, not a wall of cards. */
-.agent-card-desc {
-    margin-top: 3px;
-    font-size: 12px;
-    line-height: 1.4;
-    color: rgb(var(--cw-slate-500));
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.dark .team-row-note { color: rgb(var(--cw-slate-500)); }
+.team-row-badge { flex-shrink: 0; font-size: 11px; color: rgb(var(--cw-slate-400)); }
+.team-row-folder { height: 32px; gap: 7px; font-size: 12.5px; font-weight: 500; color: rgb(var(--cw-slate-500)); }
+.dark .team-row-folder { color: rgb(var(--cw-slate-400)); }
+.team-row-caret { width: 10px; font-size: 9px; text-align: center; color: rgb(var(--cw-slate-400)); transition: transform .12s; }
+.team-row-caret.open { transform: rotate(90deg); }
+.team-row-count { flex: 1; font-size: 12px; font-weight: 400; color: rgb(var(--cw-slate-400)); }
+.team-row-empty {
+    height: 28px; line-height: 28px; font-size: 12px;
+    padding-left: calc(8px + var(--depth, 0) * 16px); color: rgb(var(--cw-slate-300));
 }
-.dark .agent-card-desc { color: rgb(var(--cw-slate-400)); }
-.agent-card-desc-empty { color: rgb(var(--cw-slate-300)); }
-.dark .agent-card-desc-empty { color: rgb(var(--cw-slate-600)); }
-.agent-card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.dark .team-row-empty { color: rgb(var(--cw-slate-600)); }
+.team-group + .team-group { margin-top: 6px; }
+.team-group .team-group { margin-top: 0; }
+.team-group.drop { border-radius: 8px; box-shadow: inset 0 0 0 1.5px rgb(var(--cw-primary-400) / .6); }
+/* The menu button takes the badge's place while the row is pointed at. */
+.team-row-more {
+    display: none; flex-shrink: 0; width: 24px; height: 24px; border-radius: 6px;
+    align-items: center; justify-content: center; font-size: 12px; color: rgb(var(--cw-slate-400));
+}
+.team-row-more:hover { background: rgb(var(--cw-slate-200)); color: rgb(var(--cw-slate-600)); }
+.dark .team-row-more:hover { background: rgba(255,255,255,.1); color: rgb(var(--cw-slate-200)); }
+.team-row:hover .team-row-more, .team-row-more:focus-visible { display: inline-flex; }
+.team-row:hover .team-row-badge:has(+ .team-row-more) { display: none; }
+@media (hover: none) { .team-row-more { display: inline-flex; } }
+
+.team-menu {
+    position: fixed; z-index: 120; min-width: 168px; max-width: 260px; max-height: 320px; overflow-y: auto;
+    padding: 5px; border-radius: 10px; background: rgb(var(--cw-panel));
+    border: 1px solid rgb(var(--cw-slate-200)); box-shadow: 0 10px 30px rgba(15,23,42,.12);
+}
+.dark .team-menu { border-color: rgba(255,255,255,.1); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.team-menu-title { padding: 5px 9px 4px; font-size: 11.5px; color: rgb(var(--cw-slate-400)); }
+.team-menu-item {
+    display: flex; align-items: center; gap: 9px; width: 100%; height: 32px;
+    padding: 0 9px 0 calc(9px + var(--depth, 0) * 14px);
+    border-radius: 7px; font-size: 13px; text-align: left; color: rgb(var(--cw-slate-600));
+}
+.dark .team-menu-item { color: rgb(var(--cw-slate-300)); }
+.team-menu-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-menu-item i { width: 14px; font-size: 11px; text-align: center; color: rgb(var(--cw-slate-400)); }
+.team-menu-item:hover { background: rgb(var(--cw-slate-100)); }
+.dark .team-menu-item:hover { background: rgba(255,255,255,.06); }
+.team-menu-item.danger, .team-menu-item.danger i { color: #dc2626; }
+.dark .team-menu-item.danger, .dark .team-menu-item.danger i { color: #f87171; }
+
+/* Choosing whom of the people a bot has talked to a member is. */
+.member-pick { border: 1px solid rgb(var(--cw-slate-200)); border-radius: 10px; padding: 8px; }
+.dark .member-pick { border-color: rgba(255,255,255,.1); }
+.member-pick-list { max-height: 252px; overflow-y: auto; margin: 6px 0; }
+.member-pick-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 42px; padding: 0 8px; border-radius: 8px; text-align: left; }
+.member-pick-row:not(:disabled):hover { background: rgb(var(--cw-slate-50)); }
+.dark .member-pick-row:not(:disabled):hover { background: rgba(255,255,255,.04); }
+.member-pick-row:disabled { opacity: .5; cursor: default; }
+.member-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: rgb(var(--cw-slate-700)); }
+.dark .member-pick-name { color: rgb(var(--cw-slate-200)); }
+.member-pick-note { flex-shrink: 0; font-size: 12px; color: rgb(var(--cw-slate-400)); }
+.member-pick-empty { padding: 18px 8px; text-align: center; font-size: 12.5px; color: rgb(var(--cw-slate-400)); }
+.member-pick-foot { display: flex; justify-content: space-between; }
+
+
+/* One detail pane at a time: a person's, or an Agent's. */
+#member-detail.hidden, .agents-view.shows-member #agent-detail { display: none; }
+#member-detail-body { max-width: 560px; }
+.member-im-row {
+    display: flex; align-items: center; gap: 10px;
+    height: 40px; margin-bottom: 8px; padding: 0 6px 0 12px;
+    border: 1px solid rgb(var(--cw-slate-200)); border-radius: 10px;
+    font-size: 13px; color: rgb(var(--cw-slate-700));
+}
+.member-im-row > span { flex: 1; min-width: 0; }
+.dark .member-im-row { border-color: rgba(255,255,255,.1); color: rgb(var(--cw-slate-200)); }
+.member-link { padding: 12px 14px; border-radius: 10px; background: rgb(var(--cw-slate-50)); position: relative; }
+.dark .member-link { background: rgba(255,255,255,.04); }
+.member-link-code { display: flex; align-items: center; gap: 6px; }
+.member-link-code code { font-size: 17px; font-weight: 600; letter-spacing: .04em; color: rgb(var(--cw-slate-800)); }
+.dark .member-link-code code { color: rgb(var(--cw-slate-100)); }
+.member-link-cancel { position: absolute; top: 10px; right: 8px; }
+
+/* What only admins get; the server refuses it to members anyway. */
+.is-member [data-admin-only] { display: none !important; }
+
+/* A phone's header has no room for the links and signing out both. */
+@media (max-width: 640px) { header > a[target="_blank"] { display: none; } }
+
+/* The signed-in person, in the header. */
+.account-btn { display: flex; margin-left: 4px; border-radius: 50%; cursor: pointer; }
+.account-menu {
+    position: absolute; right: 0; top: calc(100% + 8px); z-index: 50;
+    min-width: 200px; padding: 5px;
+    border-radius: 10px; background: rgb(var(--cw-panel));
+    border: 1px solid rgb(var(--cw-slate-200));
+    box-shadow: 0 10px 30px rgba(15,23,42,.12);
+}
+.dark .account-menu { border-color: rgba(255,255,255,.1); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.account-menu.hidden { display: none; }
+.account-menu-head { padding: 7px 10px 9px; margin-bottom: 4px; border-bottom: 1px solid rgb(var(--cw-slate-100)); }
+.dark .account-menu-head { border-color: rgba(255,255,255,.07); }
+.account-menu-name { font-size: 13.5px; font-weight: 600; color: rgb(var(--cw-slate-800)); }
+.dark .account-menu-name { color: rgb(var(--cw-slate-100)); }
+.account-menu .update-menu-item { color: rgb(var(--cw-slate-600)); }
+.account-menu .update-menu-item:hover { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-800)); }
+.dark .account-menu .update-menu-item { color: rgb(var(--cw-slate-300)); }
+.dark .account-menu .update-menu-item:hover { background: rgba(255,255,255,.06); color: rgb(var(--cw-slate-100)); }
+.account-menu-role { margin-top: 1px; font-size: 12px; color: rgb(var(--cw-slate-400)); }
+
 .agent-chip {
     font-size: 10px;
     padding: 2px 7px;

@@ -943,6 +943,7 @@ function renderBotSpeakerButton(botEl, text) {
 let _ttsReadyPromise = null;
 let _ttsReadyTs = 0;
 function _isTtsReady() {
+    if (!accountIsAdmin()) return Promise.resolve(false);  // the model setup is not theirs to read
     // Cache for 30s to avoid hammering /api/models on every bubble.
     if (_ttsReadyPromise && Date.now() - _ttsReadyTs < 30000) {
         return _ttsReadyPromise;

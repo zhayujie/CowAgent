@@ -4,17 +4,21 @@
                 <div id="view-agents" class="view agents-view">
                     <div class="agents-list-pane">
                         <div class="agents-list-head">
-                            <div class="min-w-0">
-                                <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="agents_page_title">智能体团队</h2>
-                                <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="agents_page_desc">管理团队中的智能体成员</p>
-                            </div>
-                            <button onclick="openAgentCreateForm()"
-                                    class="px-4 py-2 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium whitespace-nowrap shrink-0">
-                                <i class="fas fa-plus mr-1.5"></i><span data-i18n="agents_create">创建智能体</span>
-                            </button>
+                            <h2 class="text-slate-800 dark:text-slate-100" data-i18n="agents_page_title">团队</h2>
+                            <button type="button" class="dev-icon-btn" data-admin-only onclick="openTeamAddMenu(event)" data-tip-key="team_add" data-tip-float><i class="fas fa-plus"></i></button>
                         </div>
-                        <div id="agents-grid" class="agents-grid"></div>
+                        <div id="team-tree"></div>
                     </div>
+
+                    <aside id="member-detail" class="agent-detail hidden">
+                        <div class="agent-detail-header">
+                            <button type="button" class="agent-detail-close" onclick="closeMemberDetail()">
+                                <i class="fas fa-times"></i>
+                            </button>
+                            <div id="member-detail-identity" class="agent-detail-identity"></div>
+                        </div>
+                        <div id="member-detail-body" class="agent-detail-pane"></div>
+                    </aside>
 
                     <aside id="agent-detail" class="agent-detail hidden">
                         <div class="agent-detail-header">
@@ -23,7 +27,7 @@
                             </button>
                             <div id="agent-detail-identity" class="agent-detail-identity"></div>
                         </div>
-                        <div class="agent-detail-tabs">
+                        <div class="agent-detail-tabs" data-admin-only>
                             <button type="button" class="agent-detail-tab active" data-tab="profile" onclick="selectAgentDetailTab('profile')" data-i18n="agents_tab_profile">概况</button>
                             <button type="button" class="agent-detail-tab" data-tab="skills" onclick="selectAgentDetailTab('skills')" data-i18n="agents_tab_skills">能力</button>
                             <button type="button" class="agent-detail-tab" data-tab="files" onclick="selectAgentDetailTab('files')" data-i18n="agents_tab_files">核心文件</button>

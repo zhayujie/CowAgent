@@ -13,7 +13,7 @@
                                        bg-primary-50 dark:bg-primary-900/30 text-primary-500"></div>
                     <div class="flex-1 overflow-y-auto p-6">
                         <div class="max-w-4xl mx-auto">
-                            <div class="flex items-center justify-between mb-6">
+                            <div data-admin-only class="flex items-center justify-between mb-6">
                                 <div>
                                     <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="config_title">配置管理</h2>
                                     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="config_desc">管理模型和 Agent 配置</p>
@@ -21,7 +21,7 @@
                             </div>
 
                             <!-- Tabs: 基础配置 / 模型配置 / 集成配置 / 设备 -->
-                            <div class="flex items-center justify-between gap-3 mb-6">
+                            <div data-admin-only class="flex items-center justify-between gap-3 mb-6">
                                 <div class="flex items-center bg-slate-100 dark:bg-white/10 rounded-lg p-0.5 w-max">
                                     <button id="config-tab-basic" onclick="switchConfigTab('basic')"
                                             class="config-tab px-4 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors duration-150 active">
@@ -329,7 +329,7 @@
 
                                 <!-- Data sync: memory, skills, rules and knowledge kept the same
                                      across devices. views/assets.js -->
-                                <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-6">
+                                <div data-admin-only class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-6">
                                     <div class="flex items-center gap-3">
                                         <div class="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center flex-shrink-0">
                                             <i class="fas fa-rotate text-blue-700 dark:text-blue-300 text-sm"></i>

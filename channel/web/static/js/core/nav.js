@@ -32,7 +32,8 @@ function _switchToView(viewId) {
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     const target = document.getElementById('view-' + viewId);
     if (target) target.classList.add('active');
-    const meta = VIEW_META[viewId];
+    let meta = VIEW_META[viewId];
+    if (viewId === 'config' && !accountIsAdmin()) meta = { ...meta, page: 'account_devices' };
     const artifactsBtn = document.getElementById('artifacts-toggle-btn');
     if (artifactsBtn) {
         artifactsBtn.classList.toggle('hidden', viewId !== 'chat' && viewId !== 'artifacts');
@@ -50,7 +51,7 @@ function _switchToView(viewId) {
     if (viewId === 'chat' && typeof clearViewingUnread === 'function') clearViewingUnread();
     // The Agent detail is a fixed drawer, so it would otherwise hang over
     // whatever view you navigate to. It only belongs to the Agent Team page.
-    if (viewId !== 'agents') closeAgentDetail();
+    if (viewId !== 'agents') { closeAgentDetail(); closeMemberDetail(); }
     if (viewId === 'agents') {
         // The team page is a wide two-pane workbench; the history panel on top
         // of it would leave the detail cramped. Tuck it away on entry and put it
@@ -59,6 +60,7 @@ function _switchToView(viewId) {
         _sessionPanelWasOpen = sessionPanelOpen;
         if (sessionPanelOpen) closeSessionPanel(true);
         loadAgentCatalog();
+        loadMembers();
     } else if (leavingAgents && _sessionPanelWasOpen) {
         _sessionPanelWasOpen = false;
         openSessionPanel();
@@ -196,6 +198,8 @@ window.addEventListener('resize', () => {
 // below refused to leave the current view, which is what lets the router put
 // the address bar back after a Back it could not honour.
 function navigateTo(viewId, tab) {
+    if (!accountMayOpen(viewId)) { viewId = 'chat'; tab = ''; }
+    if (viewId === 'config' && !accountIsAdmin()) tab = 'devices';
     // An open document editor is about to be replaced by another view, which
     // would drop the edit with nothing on screen to say so.
     if (!docGuardUnsaved(() => navigateTo(viewId, tab))) return false;

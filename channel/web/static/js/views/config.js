@@ -689,7 +689,7 @@ function saveSecurityConfig() {
 }
 
 function loadConfigView() {
-    const models = fetch('/api/models').then(r => r.json()).catch(() => null);
+    const models = accountIsAdmin() ? fetch('/api/models').then(r => r.json()).catch(() => null) : Promise.resolve(null);
     fetch('/config').then(r => r.json()).then(async data => {
         if (data.status !== 'success') return;
         const state = await models;

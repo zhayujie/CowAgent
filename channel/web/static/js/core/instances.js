@@ -19,7 +19,8 @@ const INSTANCE_RELOAD_FLAG = 'cow_instance_reload';
 // What the console remembers about the data of the device it talks to.
 // Each device keeps its own copy, so switching back lands where it was.
 const INSTANCE_SCOPED_KEYS = ['cow_active_agent', 'cow_default_agent', 'cow_memory_agent', 'cow_knowledge_agent',
-    'cow_menu_cache', 'cow_collapsed_projects', 'cow_notified_run_ids', 'cow_manual_run_origin', 'cow_message_queues'];
+    'cow_menu_cache', 'cow_collapsed_projects', 'cow_notified_run_ids', 'cow_manual_run_origin', 'cow_message_queues',
+    'cow_account'];
 const INSTANCE_SCOPED_PREFIXES = ['cow_session_id'];
 
 const instanceStatus = {};   // id -> 'checking' | 'online' | 'offline' | 'other'
@@ -239,6 +240,14 @@ function _instanceSwapScoped(fromId, toId) {
         Object.keys(restore).forEach(key => localStorage.setItem(key, restore[key]));
     } catch (_) {}
     localStorage.removeItem(stash);
+}
+
+/** Forget what this browser kept about the instance in use, but for ``keep``. */
+function instanceClearScoped(keep) {
+    Object.keys(localStorage)
+        .filter(key => INSTANCE_SCOPED_KEYS.includes(key) || INSTANCE_SCOPED_PREFIXES.some(p => key.startsWith(p)))
+        .filter(key => !keep.includes(key))
+        .forEach(key => localStorage.removeItem(key));
 }
 
 /** Point the console at another device ('' for the one that served it) and reload. */

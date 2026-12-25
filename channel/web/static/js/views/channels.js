@@ -954,7 +954,7 @@ function renderContacts() {
     list.innerHTML = rows.map((c, i) => {
         const name = c.name || _contactDefaultName(c);
         const tag = text => `<span class="flex-shrink-0 text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-400">${escapeHtml(text)}</span>`;
-        const badge = c.role === 'admin' ? tag(t('contacts_admin')) : (c.kind === 'group' ? tag(t('contacts_group')) : '');
+        const badge = c.member ? tag(`${t('members_role_member')} · ${c.member.name}`) : c.role === 'admin' ? tag(t('contacts_admin')) : (c.kind === 'group' ? tag(t('contacts_group')) : '');
         // Under a name the owner gave, the one the channel reports.
         const reported = c.alias && c.channel_name && c.channel_name !== c.alias ? c.channel_name : '';
         return `<div class="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[.03] transition-colors" data-index="${i}">
@@ -1038,8 +1038,35 @@ function openContactEditor(index) {
         : _contactAccounts(c).map(a => `${_contactBotName(a.instance_id)} · ${a.id}`)
     ).map(line => `<span class="block break-all">${escapeHtml(line)}</span>`).join('');
     _renderContactEditAvatar();
+    _initContactEditMember(c);
     overlay.classList.remove('hidden');
     setTimeout(() => input.focus(), 30);
+}
+
+// Which member this person is: nobody, an existing one, or a new account made
+// after saving.
+async function _initContactEditMember(c) {
+    const field = document.getElementById('contact-edit-member-field');
+    const linkable = c.kind === 'user' && c.channel_type !== 'web';
+    field.classList.toggle('hidden', !linkable);
+    if (!linkable) return;
+    const edit = _contactEdit;
+    edit.member = c.member ? c.member.id : '';
+    await loadMembers();
+    if (_contactEdit !== edit) return;
+    const people = membersList.filter(m => !m.disabled || m.id === edit.member);
+    initDropdown(document.getElementById('contact-edit-member'), [
+        { value: '', label: t('contacts_member_none') },
+        { value: 'new', label: t('contacts_member_new') },
+        ...people.map(m => ({ value: m.id, label: m.name })),
+    ], edit.member, v => { edit.member = v; });
+}
+
+async function _saveContactMember({ c, member }) {
+    const now = c.member ? c.member.id : '';
+    if (member === undefined || member === now || member === 'new') return;
+    if (member) await _membersFetch(`/${member}/identities`, 'POST', { instance_id: c.instance_id, id: c.id });
+    else await _membersFetch(`/${now}/identities/${c.member.identity_id}`, 'DELETE');
 }
 
 function closeContactEditor() {
@@ -1092,8 +1119,13 @@ async function saveContactEditor() {
                 name: document.getElementById('contact-edit-name').value.trim(), avatar: edit.avatar}) });
         const data = await res.json();
         if (data.status !== 'success') throw new Error(data.message || t('channels_save_error'));
+        await _saveContactMember(edit);
+        const name = document.getElementById('contact-edit-name').value.trim() || edit.c.channel_name;
         closeContactEditor();
         fetchContacts();
+        if (edit.member === 'new') {
+            openMemberCreateForm({ ...edit.c, name, avatar: edit.avatar || edit.c.channel_avatar });
+        }
     } catch (e) {
         _wsToast(e.message || t('channels_save_error'));
     } finally {

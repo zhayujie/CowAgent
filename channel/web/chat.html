@@ -200,6 +200,8 @@
 
 <!--#include templates/modals/rename-dialog.html-->
 
+<!--#include templates/modals/member-create.html-->
+
 <!--#include templates/modals/folder-picker.html-->
 
 <!--#include templates/modals/vendor.html-->
@@ -237,7 +239,9 @@
     <script defer src="/assets/js/core/confirm.js"></script>
     <script defer src="/assets/js/core/notify.js"></script>
     <script defer src="/assets/js/core/nav.js"></script>
-    <!-- Right after nav.js: draws the sidebar at load time, and nav.js's
+    <!-- Who is signed in; menu.js asks it which entries to draw. -->
+    <script defer src="/assets/js/core/account.js"></script>
+    <!-- After nav.js: draws the sidebar at load time, and nav.js's
          click handler and view switch call into it. -->
     <script defer src="/assets/js/core/menu.js"></script>
     <!-- After nav.js, whose navigateTo it drives and whose VIEW_META it
@@ -274,6 +278,8 @@
     <script defer src="/assets/js/chat/model-setup.js"></script>
     <script defer src="/assets/js/chat/session-status.js"></script>
 
+    <script defer src="/assets/js/views/members.js"></script>
+    <script defer src="/assets/js/views/team-tree.js"></script>
     <script defer src="/assets/js/views/sessions.js"></script>
     <script defer src="/assets/js/views/config.js"></script>
     <script defer src="/assets/js/views/models.js"></script>

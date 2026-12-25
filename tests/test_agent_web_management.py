@@ -18,7 +18,7 @@ def test_console_has_agent_cards_not_a_tenant_switcher():
     # where you compose and manage the Agents you work with.
     assert 'data-view="agents"' in html
     assert 'id="view-agents"' in html
-    assert 'id="agents-grid"' in html
+    assert 'id="team-tree"' in html
     assert 'id="agent-core-editor"' in html
     assert 'id="composer-agent-btn"' in html
     # The core-file picker is the same dropdown component used elsewhere in the

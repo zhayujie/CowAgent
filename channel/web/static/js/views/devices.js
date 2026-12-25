@@ -29,8 +29,8 @@ let devicesBrowsersOpen = false;
 
 function loadDevicesView() {
     _loadDevices();
-    loadAssetsSync();
-    fetch('/api/integrations').then(r => r.json()).then(data => {
+    if (accountIsAdmin()) loadAssetsSync();
+    if (accountIsAdmin()) fetch('/api/integrations').then(r => r.json()).then(data => {
         if (data.status === 'success') devicesNet = data;
         renderDevicesPage();
     }).catch(() => {});
@@ -40,7 +40,7 @@ function loadDevicesView() {
     devicesRefreshTimer = setInterval(() => {
         if (document.getElementById('config-panel-devices')?.offsetParent === null) return stopDevicesView();
         if (!devicesRenaming) _loadDevices();
-        loadAssetsSync();
+        if (accountIsAdmin()) loadAssetsSync();
     }, DEVICES_REFRESH_MS);
 }
 
@@ -108,7 +108,7 @@ function renderDevicesSelf() {
     const name = devicesRenaming === 'self'
         ? _devicesNameInput(_devicesName(), "onSelfRenameKey(event)", 'commitSelfRename()')
         : `<span class="truncate">${escapeHtml(_devicesName())}</span>`
-            + (info.managed ? '' : _devicesIconBtn('fas fa-pen', 'devices_rename_device', 'startSelfRename()'));
+            + (info.managed || !accountIsAdmin() ? '' : _devicesIconBtn('fas fa-pen', 'devices_rename_device', 'startSelfRename()'));
     const sub = [
         t(remote ? 'devices_operating_remote' : 'devices_this_device'),
         remote ? _instanceHost(remote.url) : '',

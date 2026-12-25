@@ -36,7 +36,8 @@ instanceBoot().then(() => fetch('/auth/check').then(r => r.json()).then(data => 
         // called from the login handler), so they don't spam 401s meanwhile.
         showLoginScreen();
     } else {
-        if (data.auth_required || instanceActive()) {
+        if (!accountApply(data)) return;
+        if ((data.auth_required && !accountShared) || instanceActive()) {
             const logoutBtn = document.getElementById('logout-btn-header');
             if (logoutBtn) logoutBtn.classList.remove('hidden');
         }

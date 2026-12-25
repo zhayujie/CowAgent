@@ -137,7 +137,8 @@ Two rules for includes:
 | `modals/knowledge-dialog.html` | Knowledge create/rename/delete dialog |
 | `modals/skill-add.html` | Add skill: install from a market or an upload after a preview, or write a new one from a form (attachments picked as files or as a folder) |
 | `modals/confirm-dialog.html` | Static confirm dialog |
-| `modals/rename-dialog.html` | Channel instance rename |
+| `modals/rename-dialog.html` | One name to type: a channel instance, a team folder |
+| `modals/member-create.html` | Add a member, optionally as someone who has talked to a bot |
 | `modals/folder-picker.html` | Project folder picker |
 | `modals/vendor.html` | Vendor credentials and model catalog editor |
 | `modals/custom-provider.html` | Custom OpenAI-compatible provider |
@@ -309,6 +310,7 @@ auth), see `tests/test_web_console_routing.py`.
 | `core/confirm.js` | Scripted confirm dialog shared by the views |
 | `core/notify.js` | Task completion notifications and notification permission |
 | `core/nav.js` | `navigateTo` view switching and each view's lazy-load hook |
+| `core/account.js` | Who is signed in and which views they may open, the account menu. Loads before `menu.js`, which asks it while drawing the sidebar |
 | `core/menu.js` | The sidebar drawn from the default or saved menu (a group header's pencil opens the editor), and the custom pages it opens |
 | `core/router.js` | Address-bar routing: parsing and writing `/view/tab`, Back/Forward; see above |
 | `core/instances.js` | Other CowAgent devices this browser can switch to: the device switcher at the top of the sidebar (hideable from the menu editor, never while a remote device is in use), the connect dialog with its failure diagnosis, the problem overlay. A remote device is reached through the `static/instance-sw.js` worker, which forwards backend calls with that device's token only after its discovery id matches the one stored at pairing; `instanceUrl()` / `instanceOrigin()` give the address for links and iframes |
@@ -341,6 +343,8 @@ auth), see `tests/test_web_console_routing.py`.
 |---|---|
 | `views/sessions.js` | Session history panel: list, pin, rename, project grouping |
 | `views/agents.js` | Agent list, detail drawer, avatars, core files |
+| `views/members.js` | The people on the team page: detail, adding someone, linking IM accounts |
+| `views/team-tree.js` | The team page's list: members and Agents in folders, moving them, its menus |
 | `views/config.js` | Basic settings tab |
 | `views/models.js` | Models tab: vendors, capability cards, fallback chain, model catalog |
 | `views/models-custom-provider.js` | Add/edit dialog for custom OpenAI-compatible providers |

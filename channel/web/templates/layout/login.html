@@ -7,6 +7,12 @@
                 <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" id="login-subtitle">请输入密码以访问控制台</p>
             </div>
             <form id="login-form" class="space-y-4" onsubmit="return false;">
+                <input id="login-username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"
+                       class="hidden w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-white/10
+                              bg-panel text-slate-800 dark:text-slate-200
+                              placeholder-slate-400 dark:placeholder-slate-500
+                              focus:outline-none focus:ring-2 focus:ring-primary-400/50 focus:border-primary-400
+                              transition-all duration-150 text-sm">
                 <div class="relative">
                     <input id="login-password" type="password" autocomplete="current-password"
                            placeholder="Password"

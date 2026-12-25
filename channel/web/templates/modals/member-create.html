@@ -1,0 +1,12 @@
+    <!-- Add a member: from the team page, or from someone on the users page -->
+    <div id="member-create-form" class="agent-modal hidden">
+        <div class="agent-modal-card">
+            <h3 class="agent-modal-title" data-i18n="members_add">添加成员</h3>
+            <div id="member-create-body" class="agent-modal-body"></div>
+            <div class="agent-modal-foot">
+                <span id="member-create-status" class="agent-field-hint text-red-500 mr-auto"></span>
+                <button onclick="closeMemberCreateForm()" class="agent-btn agent-btn-text" data-i18n="cancel">取消</button>
+                <button id="member-create-ok" onclick="createMember()" class="agent-btn agent-btn-primary" data-i18n="members_add">添加成员</button>
+            </div>
+        </div>
+    </div>

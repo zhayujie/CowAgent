@@ -143,12 +143,12 @@ function loadAgentCatalog() {
             // Two-pane workbench: on a wide screen, land on the first Agent so the
             // right pane is never a blank placeholder. On a phone the list shows
             // first (the detail is a sheet), so leave nothing selected there.
-            if (!selectedAdminAgentId && currentView === 'agents'
+            if (!selectedAdminAgentId && !selectedMemberId && currentView === 'agents'
                     && agentCatalog.length && window.innerWidth > 900) {
                 openAgentDetail((enabledAgents()[0] || agentCatalog[0]).id);
                 return data;
             }
-            renderAgentsGrid();
+            renderTeam();
             if (selectedAdminAgentId) renderAgentDetail();
             else closeAgentDetail();
             renderComposerIdentity();
@@ -169,40 +169,11 @@ function loadAgentCatalog() {
         });
 }
 
-function renderAgentsGrid() {
-    const grid = document.getElementById('agents-grid');
-    if (!grid) return;
-    if (!agentCatalog.length) {
-        grid.innerHTML = `<div class="col-span-full text-sm text-slate-400 py-16 text-center">${escapeHtml(t('agents_empty'))}</div>`;
-        return;
-    }
-    grid.innerHTML = agentCatalog.map(agent => {
-        const selected = agent.id === selectedAdminAgentId;
-        const desc = (agent.description || '').trim();
-        // Status chips float in the top-right corner so a "default" or
-        // "archived" card is exactly as tall as every other card.
-        const corner = agent.id === defaultAgentId
-            ? `<span class="agent-card-badge agent-chip-on">${escapeHtml(t('agents_default'))}</span>`
-            : (!agent.enabled ? `<span class="agent-card-badge">${escapeHtml(t('agents_archived'))}</span>` : '');
-        return `<div class="agent-card${selected ? ' selected' : ''}${agent.enabled ? '' : ' archived'}" onclick="openAgentDetail('${escapeHtml(agent.id)}')">
-            ${corner}
-            <div class="agent-card-top">
-                ${agentAvatarHTML(agent, 32)}
-                <div class="min-w-0 flex-1">
-                    <div class="agent-card-name truncate">${escapeHtml(agent.name)}${agent.engine
-                        ? `<span class="agent-engine-tag" data-tooltip="${escapeHtml(t('agents_engine_external'))}">${engineCardDot(agent.id)}${escapeHtml(engineLabel(agent.engine))}</span>`
-                        : ''}</div>
-                    <div class="agent-card-desc">${desc ? escapeHtml(desc) : `<span class="agent-card-desc-empty">${escapeHtml(t('agents_no_desc'))}</span>`}</div>
-            </div>
-            </div>
-        </div>`;
-    }).join('');
-}
-
 function openAgentDetail(agentId) {
+    closeMemberDetail();
     selectedAdminAgentId = agentId;
     document.getElementById('agent-detail')?.classList.remove('hidden');
-    renderAgentsGrid();
+    renderTeam();
     renderAgentDetail();
     // Reset the core-file picker to a clean state per Agent, rather than
     // carrying over whichever file/view mode was left selected for the
@@ -210,7 +181,8 @@ function openAgentDetail(agentId) {
     const fileDd = document.getElementById('agent-core-file');
     if (fileDd) fileDd._ddValue = 'AGENT.md';
     setAgentCoreViewMode('edit');
-    loadAgentCoreFile();
+    if (accountIsAdmin()) loadAgentCoreFile();
+    else selectAgentDetailTab('profile');
     // The model picker is drawn from the same catalog the composer uses, which
     // depends on which providers have keys. Re-render once it has arrived.
     if (!_sessCfg) refreshSessionSettings().then(() => {
@@ -226,7 +198,7 @@ function closeAgentDetail() {
         // The empty pane's placeholder text (desktop two-pane layout).
         detail.setAttribute('data-empty-label', t('agents_select_hint'));
     }
-    renderAgentsGrid();
+    renderTeam();
 }
 
 function selectAgentDetailTab(tab) {
@@ -345,6 +317,15 @@ function renderAgentDetail() {
                 </button>
             </div>
         </div>`;
+    if (!accountIsAdmin()) {
+        profile.innerHTML = `
+            ${agent.description ? `<div class="agent-field">
+                <label class="agent-field-label">${escapeHtml(t('agents_description'))}</label>
+                <div class="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line">${escapeHtml(agent.description)}</div>
+            </div>` : ''}
+            <button type="button" onclick="startChatWithAgent('${escapeHtml(agent.id)}')" class="agent-btn agent-btn-primary">${escapeHtml(t('agents_chat'))}</button>`;
+        return;
+    }
     const isDefault = agent.id === defaultAgentId;
     const external = !!agent.engine;
     const runtimeFields = external ? `
@@ -995,7 +976,7 @@ function _engineCheckDone(prefix, key, result, seq) {
     if (seq && (engineChecks[key] || {}).seq !== seq) return;
     engineChecks[key] = { state: 'done', result };
     renderEngineStatus(prefix, key);
-    renderAgentsGrid();
+    renderTeam();
 }
 
 function checkEngine(prefix, key) {
@@ -1423,7 +1404,7 @@ function uploadAgentAvatar(agentId, file) {
             if (data.revision) rosterRevision = data.revision;
             const agent = findAgent(agentId);
             if (agent) agent.avatar = 'image';
-            renderAgentsGrid();
+            renderTeam();
             if (selectedAdminAgentId === agentId) renderAgentDetail();
             renderComposerIdentity();
             refreshBubbleAvatars();
