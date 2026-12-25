@@ -928,6 +928,9 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
                 self.send_group_message(target.conversation_id, text, robot_code)
             else:
                 self.send_single_message(target.sender_staff_id, text, robot_code)
+            # The scheduler retries a failed send with this same reply; once the
+            # text is out, a retry should only redo the upload.
+            reply.text_content = None
 
         file_path = reply.content
         if file_path.startswith("file://"):
