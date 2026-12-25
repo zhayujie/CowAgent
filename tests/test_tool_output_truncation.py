@@ -94,3 +94,30 @@ def test_head_content_ending_in_newline_that_fills_max_lines_is_not_truncated():
     assert result.content == content
     assert result.total_lines == 3
 
+
+@pytest.mark.parametrize("prefix", ["", "first\n"])
+@pytest.mark.parametrize("line,max_bytes", [("12345", 5), ("€€", 6)])
+@pytest.mark.parametrize("max_lines", [1, 2000])
+def test_final_line_exact_max_bytes_with_trailing_newline_is_not_dropped(
+    prefix, line, max_bytes, max_lines
+):
+    result = truncate_tail(prefix + line + "\n", max_lines=max_lines, max_bytes=max_bytes)
+
+    assert result.truncated is True
+    assert result.content == line
+    assert result.output_bytes == max_bytes
+    assert result.output_lines == 1
+    assert result.last_line_partial is False
+    assert result.truncated_by == "bytes"
+
+
+def test_trailing_newline_byte_cut_is_not_relabelled_as_line_truncation():
+    # Output has 4 lines with trailing newline; max_lines=2 allows 2 lines, but
+    # max_bytes=3 can only fit "d\n" (2 bytes), so truncation was by bytes.
+    result = truncate_tail("a\nb\nc\nd\n", max_lines=2, max_bytes=3)
+
+    assert result.truncated is True
+    assert result.content == "d\n"
+    assert result.truncated_by == "bytes"
+    assert result.last_line_partial is False
+
