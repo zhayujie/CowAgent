@@ -17,6 +17,7 @@ from typing import List, Optional
 
 import web
 
+from channel.web.core import access
 from channel.web.core._common import (
     _first_value,
     _get_workspace_root,
@@ -198,6 +199,12 @@ def _mcp_workspace(source=None) -> str:
     return _get_workspace_root(agent_id=agent_id)
 
 
+def _credit(agent_id: str) -> None:
+    from common import state_dir
+
+    access.credit(str(state_dir.skills_dir(base=_get_workspace_root(agent_id=agent_id or None))))
+
+
 def _skill_service(agent_id: str = ''):
     """
     A SkillService over the skills the console manages.
@@ -373,6 +380,7 @@ class SkillsHandler:
                         "message": "built-in skills cannot be deleted",
                     })
                 service.delete({"name": name})
+                _credit(agent_id)
             elif action == "preview":
                 from cli.commands.skill import stage_skill
 
@@ -401,6 +409,7 @@ class SkillsHandler:
                     service = _skill_service(staged["agent_id"])
                     service.manager.refresh_skills()
                     _record_staged_fields(staged["dir"], installed, service)
+                    _credit(staged["agent_id"])
                 finally:
                     _staging.discard(body.get("token"))
                 logger.info(f"[WebChannel] Skills installed: {installed}")
@@ -426,6 +435,7 @@ class SkillsHandler:
                 meta = body.get("meta")
                 if isinstance(meta, dict) and len(result.installed) == 1:
                     service.record_install(result.installed[0], meta)
+                _credit(agent_id)
                 return json.dumps({
                     "status": "success",
                     "installed": result.installed,
@@ -577,6 +587,7 @@ class SkillCreateHandler:
                 "body": _first_value(params, "body", ""),
                 "files": _uploaded_files(params, SkillService.MAX_UPLOAD_FILE_SIZE),
             })
+            _credit(_scoped_agent_id(params))
             logger.info(f"[WebChannel] Skill created: {result['name']} "
                         f"({len(result['files'])} bundled file(s))")
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
@@ -722,6 +733,7 @@ class SkillContentHandler:
             except WorkspaceConflictError as e:
                 return json.dumps({"status": "error", "code": "conflict", "message": str(e)})
 
+            _credit(_request_agent_id(body))
             logger.info(f"[WebChannel] Skill saved: {name}/{result['path']} "
                         f"({result['size']} bytes)")
             return json.dumps({"status": "success", **result}, ensure_ascii=False)

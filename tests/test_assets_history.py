@@ -1156,3 +1156,54 @@ def test_a_joined_device_still_shows_its_group_after_a_restart(tmp_path, monkeyp
     assert again.status()["group"] == group
     again.leave()
     assert svc.AssetService(s.root, tmp_path / "assets").state["group"] is None
+
+
+# ---------------------------------------------------------------- who changed it
+
+def test_a_version_carries_the_name_of_whoever_changed_it(tmp_path):
+    repo = make(tmp_path, "mac")
+    write(repo.root, "MEMORY.md", "one")
+    write(repo.root, "knowledge/index.md", "- a")
+    repo.snapshot()
+    write(repo.root, "MEMORY.md", "two")
+    write(repo.root, "RULE.md", "by hand")
+    write(repo.root, "knowledge/notes/b.md", "b")
+    write(repo.root, "knowledge/index.md", "- a\n- b")
+    assert repo.credit("Lin", [str(repo.root / "MEMORY.md")])
+    assert repo.credit("Wu <x>", [str(repo.root / "knowledge")])
+    assert not repo.credit("Lin", ["/etc/hosts", str(repo.root / "config.json")])
+    repo.snapshot("dream")
+
+    versions, _ = repo.log(limit=3)
+    made = {v["member"]: ([f["path"] for f in v["files"]], v["kind"]) for v in versions}
+    assert made == {"": (["RULE.md"], "dream"), "Lin": (["MEMORY.md"], "edit"),
+                    "Wu x": (["knowledge/index.md", "knowledge/notes/b.md"], "edit")}
+    assert {(v["device_name"], v["device_id"]) for v in versions} == {("mac", "mac")}
+    assert [d["name"] for d in repo.authors()] == ["mac"]
+    assert [v["member"] for v in repo.log(member="Lin")[0]] == ["Lin"]
+    assert repo.snapshot() is None
+
+    # What a command wrote goes by when; a file somebody is on record for stays theirs.
+    write(repo.root, "AGENT.md", "new")
+    write(repo.root, "RULE.md", "new")
+    repo.credit("Lin", [str(repo.root / "RULE.md")])
+    assert repo.credit_since("Wu", time.time() - 1)
+    repo.snapshot()
+    assert {v["member"]: v["files"][0]["path"] for v in repo.log(limit=2)[0]} == {"Lin": "RULE.md", "Wu": "AGENT.md"}
+
+    # A name is used up by the version it went into.
+    write(repo.root, "MEMORY.md", "three")
+    repo.snapshot()
+    assert repo.log(limit=1)[0][0]["member"] == ""
+    lin = repo.log(member="Lin")[0][0]["id"].encode()
+    repo.restore("MEMORY.md", lin, by="Wu")
+    assert repo.log(limit=1)[0][0]["member"] == "Wu"
+
+
+def test_a_commit_made_elsewhere_keeps_its_author(tmp_path):
+    from agent.assets.repo import _device_and_person
+    from dulwich.objects import Commit
+
+    c = Commit()
+    c.author, c.committer = b"Ann <ann@example.com>", b"GitHub <noreply@github.com>"
+    assert _device_and_person(c) == ("Ann", "ann", "")

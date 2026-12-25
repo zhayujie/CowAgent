@@ -11,6 +11,10 @@
             <div class="flex items-center gap-3 px-5 py-3.5 border-b border-slate-100 dark:border-white/5 flex-shrink-0">
                 <i class="fas fa-clock-rotate-left text-slate-400"></i>
                 <h3 class="font-semibold text-slate-800 dark:text-slate-100" data-i18n="assets_history">改动记录</h3>
+                <div id="assets-history-member" class="cfg-dropdown cfg-dropdown-sm assets-member-pick hidden" tabindex="0">
+                    <div class="cfg-dropdown-selected"><span class="cfg-dropdown-text">--</span><i class="fas fa-chevron-down cfg-dropdown-arrow"></i></div>
+                    <div class="cfg-dropdown-menu"></div>
+                </div>
                 <span id="assets-history-filter" class="hidden"></span>
                 <div class="flex-1"></div>
                 <button type="button" onclick="closeAssetsHistory()" class="dev-icon-btn"><i class="fas fa-xmark"></i></button>

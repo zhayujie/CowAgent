@@ -198,6 +198,14 @@ def session_filter() -> Optional[Callable[[str], bool]]:
     return lambda sid: owners.get(sid) == person.id
 
 
+def credit(*paths: str) -> None:
+    """The caller changed these files or folders through the console."""
+    if members.has_members():
+        from agent.assets import service as assets
+
+        assets.credit(current().name, paths)
+
+
 def is_private_path(path: str) -> bool:
     name = os.path.basename(str(path or "").rstrip("/\\")).lower()
     if name in _PRIVATE_NAMES or name.endswith(_PRIVATE_SUFFIXES):

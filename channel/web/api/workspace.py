@@ -307,6 +307,7 @@ class WorkspaceWriteHandler:
             if indexes_rel_path(rel):
                 _mark_memory_dirty(agent_id)
 
+            access.credit(os.path.join(str(svc.root), rel))
             logger.info(f"[WebChannel] Workspace file saved: {result['path']} ({result['size']} bytes)")
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except (ValueError, FileNotFoundError) as e:

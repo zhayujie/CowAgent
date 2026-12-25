@@ -13,7 +13,9 @@ import os
 
 import web
 
+from channel.web.core import access
 from channel.web.core._common import (
+    _get_workspace_root,
     _live_channel_manager,
     _raw_web_input,
     _read_uploaded_file_bytes,
@@ -394,6 +396,7 @@ class AgentCoreFileHandler:
                 body.get("content"),
                 body.get("revision", ""),
             )
+            access.credit(os.path.join(_get_workspace_root(agent_id=agent_id), filename))
             try:
                 from bridge.bridge import Bridge
                 agent_bridge = getattr(Bridge(), "_agent_bridge", None)

@@ -106,6 +106,16 @@ def _author_parts(author: bytes) -> Tuple[str, str]:
     return (m.group(1), m.group(2)) if m else (text, "")
 
 
+def _device_and_person(c: Commit) -> Tuple[str, str, str]:
+    """The device a version was recorded on, by name and id, and the member
+    who made the change, or ""."""
+    author, device_id = _author_parts(c.author)
+    committer = _author_parts(c.committer)
+    if author == committer[0] or not c.author.endswith(b"@cowagent>") or committer[1] != device_id:
+        return author, device_id, ""
+    return committer[0], device_id, author
+
+
 def summarize(paths: Iterable[str]) -> str:
     paths = sorted(paths)
     if not paths:
@@ -125,6 +135,9 @@ class AssetRepo:
         self._stat: Dict[str, Tuple[int, int, int, bytes]] = {}
         self._stat_dirty = False
         self._over_cap = 0
+        # Asset path, or a folder of them -> who changed it, until recorded.
+        self._credits: Dict[str, str] = {}
+        self._credits_lock = threading.Lock()
         if (self.git_dir / "HEAD").is_file():
             self.repo = Repo(str(self.git_dir))
             self._stat = self._load_stat()
@@ -317,14 +330,64 @@ class AssetRepo:
 
     # ------------------------------------------------------------ writing
 
+    def credit(self, name: str, paths: Iterable[str]) -> bool:
+        """Remember who just changed these files or folders (full paths), so
+        the version that records the change carries their name."""
+        root = os.path.realpath(self.root)
+        mine = {}
+        for path in paths:
+            rel = os.path.relpath(os.path.realpath(path), root).replace(os.sep, "/")
+            if manifest.is_asset_path(rel) or os.path.isdir(path) and manifest.is_asset_path(f"{rel}/x.md"):
+                mine[rel] = name
+        with self._credits_lock:
+            self._credits.update(mine)
+        return bool(mine)
+
+    def credit_since(self, name: str, since: float) -> bool:
+        """The same for whatever was written from ``since`` on, by a command
+        that does not say what it touches. Files already credited keep their name."""
+        found = {}
+        for rel, path in manifest.iter_assets(self.root):
+            try:
+                if path.stat().st_mtime >= since:
+                    found[rel] = name
+            except OSError:
+                continue
+        with self._credits_lock:
+            self._credits = {**found, **self._credits}
+        return bool(found)
+
+    def _by_person(self, changed: List[str], credits: Dict[str, str]) -> List[Tuple[str, List[str]]]:
+        """The changed paths, grouped by who made them; "" for nobody known.
+        A file generated from others goes with whoever changed those."""
+        who: Dict[str, str] = {}
+        for path in changed:
+            places = [path[:i] for i, ch in enumerate(path) if ch == "/"] + [path]
+            who[path] = next((credits[p] for p in reversed(places) if p in credits), "")
+        for path in changed:
+            prefix = manifest.generated_in(path)
+            if who[path] or prefix is None:
+                continue
+            folder = f"{prefix}/knowledge/" if prefix else "knowledge/"
+            who[path] = next((who[p] for p in changed if who[p] and p.startswith(folder)), "")
+        groups: Dict[str, List[str]] = {}
+        for path in changed:
+            groups.setdefault(who[path], []).append(path)
+        return sorted(groups.items())
+
     def make_commit(self, entries: Entries, parents: List[bytes], kind: str,
                     summary: str, trailers: Optional[Dict[str, str]] = None,
-                    when: Optional[int] = None) -> bytes:
+                    when: Optional[int] = None, by: str = "") -> bytes:
         tree = commit_tree(self.store, [(p.encode("utf-8"), sha, mode) for p, (mode, sha) in sorted(entries.items())])
         c = Commit()
         c.tree = tree
         c.parents = parents
         c.author = c.committer = self.author
+        # The device stays the committer, and its id stays in the author, which
+        # is where an older version of a synced device looks for it.
+        by = re.sub(r"[<>\r\n]", "", by).strip()
+        if by:
+            c.author = f"{by} <{_author_parts(self.author)[1]}@cowagent>".encode("utf-8")
         c.author_time = c.commit_time = int(when or time.time())
         c.author_timezone = c.commit_timezone = time.localtime().tm_gmtoff
         lines = [f"{KIND_TRAILER}: {kind}"] + [f"{k}: {v}" for k, v in (trailers or {}).items() if v]
@@ -341,6 +404,8 @@ class AssetRepo:
         version, or None when nothing did. Only a sync supplies ``restored``
         to also fill in previously skipped files and report the writes."""
         with self.lock:
+            with self._credits_lock:
+                credits, self._credits = self._credits, {}
             head = self.head()
             old = self.entries(head)
             previous = self._deferred()
@@ -378,7 +443,17 @@ class AssetRepo:
             if not head and not new:
                 return None
             changed = [p for p in set(old) | set(new) if old.get(p) != new.get(p)]
-            sha = self.make_commit(new, [head] if head else [], kind, summarize(changed))
+            groups = self._by_person(changed, credits)
+            if len(groups) > 1 and any(p.startswith(f"{q}/") for p in changed for q in changed):
+                groups = [("", changed)]  # a file became a folder: one step, or neither
+            sha, now = head, dict(old)
+            for by, paths in groups:
+                for path in paths:
+                    if path in new:
+                        now[path] = new[path]
+                    else:
+                        now.pop(path, None)
+                sha = self.make_commit(now, [sha] if sha else [], "edit" if by else kind, summarize(paths), by=by)
             self.set_head(sha, head)
             return sha
 
@@ -448,13 +523,14 @@ class AssetRepo:
 
     def describe(self, sha: bytes, with_files: bool = True) -> dict:
         c = self.commit(sha)
-        name, device_id = _author_parts(c.author)
+        name, device_id, member = _device_and_person(c)
         trailers = _trailers(c.message)
         view = {
             "id": sha.decode("ascii"),
             "time": c.commit_time,
             "device_name": name,
             "device_id": device_id,
+            "member": member,
             "kind": trailers.get(KIND_TRAILER, "edit"),
             "summary": c.message.decode("utf-8", "replace").split("\n", 1)[0],
             "parents": [p.decode("ascii") for p in c.parents],
@@ -462,7 +538,7 @@ class AssetRepo:
             "reverts": trailers.get(REVERT_TRAILER, ""),
         }
         if len(c.parents) > 1 and c.parents[1] in self.store:
-            view["merged_from"] = _author_parts(self.commit(c.parents[1]).author)[0]
+            view["merged_from"] = _device_and_person(self.commit(c.parents[1]))[0]
         if with_files:
             view["files"] = [{"path": path, "status": status} for path, status, _, _ in self.changes(sha)]
         return view
@@ -481,10 +557,19 @@ class AssetRepo:
             out.append((path, status, ch.old.sha if ch.old else None, ch.new.sha if ch.new else None))
         return sorted(out)
 
-    def log(self, limit: int = 30, offset: int = 0, path: str = "") -> Tuple[List[dict], bool]:
+    def log(self, limit: int = 30, offset: int = 0, path: str = "",
+            member: str = "") -> Tuple[List[dict], bool]:
         head = self.head()
         if not head:
             return [], False
+        if member:
+            shas = []
+            for entry in Walker(self.store, [head], paths=[path.encode("utf-8")] if path else None):
+                if _device_and_person(entry.commit)[2] == member:
+                    shas.append(entry.commit.id)
+                    if len(shas) > offset + limit:
+                        break
+            return [self.describe(s) for s in shas[offset:offset + limit]], len(shas) > offset + limit
         # Unfiltered, every version comes before the ones it was built on, so
         # the devices' lines can be drawn from the parents.
         kwargs = {"paths": [path.encode("utf-8")]} if path else {"order": ORDER_TOPO}
@@ -520,7 +605,7 @@ class AssetRepo:
             # A merge only carried the change over; the edit is further back.
             if len(entry.commit.parents) > 1:
                 continue
-            return entry.commit.commit_time, _author_parts(entry.commit.author)[0]
+            return entry.commit.commit_time, _device_and_person(entry.commit)[0]
         return 0, ""
 
     def authors(self, limit: int = 300) -> List[dict]:
@@ -532,7 +617,7 @@ class AssetRepo:
         seen: Dict[str, dict] = {}
         for entry in Walker(self.store, [head], max_entries=limit):
             c = entry.commit
-            name, device_id = _author_parts(c.author)
+            name, device_id, _ = _device_and_person(c)
             key = device_id or name
             item = seen.setdefault(key, {"id": device_id, "name": name, "last_at": c.commit_time, "dream_at": 0})
             if not item["dream_at"] and _trailers(c.message).get(KIND_TRAILER) == "dream":
@@ -541,7 +626,7 @@ class AssetRepo:
 
     # ------------------------------------------------------------ undo
 
-    def revert(self, sha: bytes) -> Optional[bytes]:
+    def revert(self, sha: bytes, by: str = "") -> Optional[bytes]:
         """Undo one version's changes, keeping everything changed since.
         All or nothing: a file edited again since that version (and not
         mergeable) stops the whole revert."""
@@ -583,7 +668,7 @@ class AssetRepo:
             self.apply(current, target)
             changed = [p for p in set(current) | set(target) if current.get(p) != target.get(p)]
             new_sha = self.make_commit(target, [head], "revert", "Revert " + summarize(changed),
-                                       {REVERT_TRAILER: sha.decode("ascii")})
+                                       {REVERT_TRAILER: sha.decode("ascii")}, by=by)
             self.set_head(new_sha, head)
             return new_sha
 
@@ -602,16 +687,16 @@ class AssetRepo:
             view["current"] = current.decode("utf-8", "replace")
         return view
 
-    def restore(self, path: str, sha: bytes, kind: str = "restore") -> Optional[bytes]:
+    def restore(self, path: str, sha: bytes, kind: str = "restore", by: str = "") -> Optional[bytes]:
         """Put one file back the way it was in a version (absent there means
         removing it)."""
         self._abs(path)
         if self._not_here(path):
             raise AssetError(f"Not kept on this device: {path}", "not_here")
         wanted = self.entries(sha).get(path)
-        return self.write_files({path: wanted}, kind)
+        return self.write_files({path: wanted}, kind, by)
 
-    def write_files(self, files: Dict[str, Optional[Tuple[int, bytes]]], kind: str) -> Optional[bytes]:
+    def write_files(self, files: Dict[str, Optional[Tuple[int, bytes]]], kind: str, by: str = "") -> Optional[bytes]:
         with self.lock:
             self.snapshot()
             head = self.head()
@@ -625,7 +710,7 @@ class AssetRepo:
             if target == current:
                 return None
             self.apply(current, target)
-            new_sha = self.make_commit(target, [head] if head else [], kind, summarize(files))
+            new_sha = self.make_commit(target, [head] if head else [], kind, summarize(files), by=by)
             self.set_head(new_sha, head)
             return new_sha
 

@@ -561,3 +561,16 @@ def test_a_follow_up_keeps_who_sent_it(app, env, monkeypatch):
     assert view["pending_display"] == "Alone\n\nShorter\n\nGo on"
     get_task_store().delete_task(task["id"])
     assert get_task_store().list_replies(task["id"]) == []
+
+
+def test_files_a_turn_changed(tmp_path):
+    from agent.protocol.artifact import written_files
+
+    def call(n, name, args, result, error=False):
+        return [{"role": "assistant", "content": [{"type": "tool_use", "id": n, "name": name, "input": args}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": n, "content": result, "is_error": error}]}]
+
+    messages = (call("1", "edit", {"path": "MEMORY.md"}, "done") + call("2", "write", {"path": "no.md"}, "failed", True)
+                + call("3", "bash", {}, json.dumps({"files_written": ["/abs/knowledge/a.md"]}))
+                + call("4", "read", {"path": "RULE.md"}, "text"))
+    assert written_files(messages, str(tmp_path)) == [str(tmp_path / "MEMORY.md"), "/abs/knowledge/a.md"]

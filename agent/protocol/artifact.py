@@ -505,6 +505,32 @@ def collect_message_artifacts(messages: List[Dict], workspace_root: str) -> List
     return list(found.values())
 
 
+def written_files(messages: List[Dict], root: str) -> List[str]:
+    """Full paths of every file these messages' tools changed, the Agent's own
+    notes included."""
+    results, paths = _tool_results(messages), []
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+            continue
+        paths += reported_files(msg.get("extras"))
+        content = msg.get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict) or block.get("type") != "tool_use":
+                continue
+            result = results.get(block.get("id", ""))
+            if not result or result["is_error"]:
+                continue
+            name, args = block.get("name"), block.get("input")
+            if name in ("write", "edit"):
+                data = _result_json(result["content"])
+                path = (data.get("path") if isinstance(data, dict) else "") or (
+                    args.get("path") if isinstance(args, dict) else "")
+                paths += [str(path)] if path else []
+            elif name in ("bash", "agent_delegate"):
+                paths += command_files_from_result(result["content"])
+    return [os.path.join(root, expand_path(p)) for p in paths]
+
+
 def artifact_root_for(
     session_id: str,
     agent_id: Optional[str] = None,

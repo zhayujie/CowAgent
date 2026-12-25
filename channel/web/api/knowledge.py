@@ -6,9 +6,11 @@ new documents.
 
 import gzip
 import json
+import os
 
 import web
 
+from channel.web.core import access
 from channel.web.core._common import (
     _first_value,
     _get_workspace_root,
@@ -117,10 +119,12 @@ class KnowledgeActionHandler:
             # Answer once the files are written; the reindex - a full scan,
             # possibly an embedding call, possibly a wait on the index the
             # Agent is using - runs behind the response.
+            root = _get_workspace_root(agent_id=_request_agent_id(body))
             result = KnowledgeService(
-                _get_workspace_root(agent_id=_request_agent_id(body)),
+                root,
                 reindex_in_background=True,
             ).dispatch(action, payload)
+            access.credit(os.path.join(root, "knowledge"))
             return json.dumps({
                 "status": "success" if result["code"] < 300 else "error",
                 **result,
@@ -179,14 +183,16 @@ class KnowledgeImportHandler:
                     "content": content,
                 })
 
+            root = _get_workspace_root(agent_id=agent_id)
             result = KnowledgeService(
-                _get_workspace_root(agent_id=agent_id),
+                root,
                 reindex_in_background=True,
             ).dispatch("import_documents", {
                 "target_category": target_category,
                 "conflict_strategy": conflict_strategy,
                 "files": files,
             })
+            access.credit(os.path.join(root, "knowledge"))
             return json.dumps({
                 "status": "success" if result["code"] < 300 else "error",
                 **result,

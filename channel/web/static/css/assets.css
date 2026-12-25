@@ -6,6 +6,7 @@
 
 .assets-history { width: min(1180px, calc(100vw - 32px)); height: min(820px, calc(100vh - 48px)); }
 
+.assets-member-pick { width: 132px; }
 .assets-history-list {
     width: 288px;
     flex-shrink: 0;

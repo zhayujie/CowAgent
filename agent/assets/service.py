@@ -748,6 +748,22 @@ def release(kind: str) -> None:
         logger.debug(f"[Assets] Could not record a {kind} change: {e}")
 
 
+def credit(name: str, paths, since: float = 0) -> None:
+    """``name`` changed these files or folders, and with ``since`` whatever was
+    written from then on. Recorded soon, before somebody else changes the same ones."""
+    service = _service
+    if service is None or not name:
+        return
+    try:
+        noted = service.repo.credit(name, paths)
+        if since:
+            noted = service.repo.credit_since(name, since) or noted
+        if noted:
+            service.kick()
+    except Exception as e:
+        logger.debug(f"[Assets] Could not note who made a change: {e}")
+
+
 def may_consolidate() -> bool:
     """Whether this device does the wholesale memory rewrites. Read from the
     settings file, so asking never sets history up."""

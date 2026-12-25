@@ -1125,6 +1125,8 @@ class AgentBridge:
         )
         if persisted and not asked and user_persisted_out is not None:
             user_persisted_out.append(True)
+        if context is not None:
+            self._credit_changes(context, turn, session_id, peer.id, 0)
         reply = Reply(ReplyType.TEXT, content)
         reply.output_truncated = result.output_truncated
         return reply
@@ -1570,6 +1572,25 @@ class AgentBridge:
             memory.flush_manager.speaker = agent._speaker
         if person and agent.workspace_dir:
             user_profile.ensure(str(agent.workspace_dir), person, agent._speaker)
+
+    @staticmethod
+    def _credit_changes(context: Context, messages: list, session_id: str, agent_id: str, since: float) -> None:
+        """Put the member a turn is from on the files it changed since then."""
+        try:
+            from agent import members
+            from agent.assets import service as assets
+            from agent.protocol.artifact import artifact_root_for, written_files
+
+            person = members.member_of(context) if members.has_members() else None
+            if person is not None:
+                paths = written_files(messages, artifact_root_for(session_id, agent_id))
+                # A command does not say which of the Agent's own files it wrote.
+                ran = any(isinstance(b, dict) and b.get("name") in ("bash", "python", "subagent")
+                          for m in messages if isinstance(m.get("content"), list) for b in m["content"])
+                if paths or ran:
+                    assets.credit(person.name, paths, since if ran else 0)
+        except Exception as e:
+            logger.debug(f"[AgentBridge] Could not note who changed files: {e}")
 
     def _begin_run(self, session_id: str, agent_id: str, context: Context = None):
         """Open a run for this turn and make its id the ambient one.
@@ -2386,6 +2407,8 @@ class AgentBridge:
                     if user_seq is not None:
                         event_handler.handle_event({"type": "user_stored", "data": {"user_seq": user_seq}})
 
+            step_from = [time.time()]
+
             def write_reply(messages: list):
                 # Stamp every reply with its author, the owner's included. In a
                 # shared conversation a guest reconstructs "who said what" from
@@ -2405,6 +2428,8 @@ class AgentBridge:
                     )
                     if persisted is False:
                         raise RuntimeError("conversation write failed; step remains pending")
+                    self._credit_changes(context, messages, session_id, resolved_agent_id, step_from[0])
+                    step_from[0] = time.time()
 
             writer = StepWriter(write_reply, skip_query=pre_persisted) if session_id else None
 

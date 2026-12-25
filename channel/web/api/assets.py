@@ -13,6 +13,8 @@ import re
 
 import web
 
+from agent import members
+from channel.web.core import access
 from channel.web.core._common import _require_auth
 from common.log import logger
 
@@ -114,22 +116,28 @@ class AssetsSyncHandler:
         return _ok(sync=_status(service))
 
 
+def _caller() -> str:
+    """Who asks, by name; "" while the instance has a single user."""
+    return access.current().name if members.has_members() else ""
+
+
 class AssetsLogHandler:
-    """GET ?limit=&offset=&path=: versions, newest first."""
+    """GET ?limit=&offset=&path=&member=: versions, newest first."""
 
     def GET(self):
         _require_auth()
         service = _service()
         if service is None:
             return _unavailable()
-        params = web.input(limit="30", offset="0", path="")
+        params = web.input(limit="30", offset="0", path="", member="")
         limit = _int(params.limit, 30, 1, 100)
         offset = _int(params.offset, 0, 0, 100000)
         path = str(params.path or "").strip()
         try:
             if offset == 0:
                 service.repo.snapshot()
-            versions, more = service.repo.log(limit=limit, offset=offset, path=path)
+            versions, more = service.repo.log(limit=limit, offset=offset, path=path,
+                                              member=str(params.member or "").strip())
         except Exception as e:
             logger.error(f"[Assets] History failed: {e}")
             return _error(str(e), "error")
@@ -164,7 +172,7 @@ class AssetsVersionHandler:
         if _body().get("action") != "revert":
             return _error("Unknown action", "invalid")
         try:
-            new = service.repo.revert(_sha(sha))
+            new = service.repo.revert(_sha(sha), by=_caller())
         except AssetError as e:
             return _error(str(e), e.reason, paths=e.paths)
         except LocalChanged:
@@ -188,7 +196,7 @@ class AssetsRestoreHandler:
 
         data = _body()
         try:
-            new = service.repo.restore(str(data.get("path") or ""), _sha(data.get("version")))
+            new = service.repo.restore(str(data.get("path") or ""), _sha(data.get("version")), by=_caller())
         except AssetError as e:
             return _error(str(e), e.reason)
         except LocalChanged:

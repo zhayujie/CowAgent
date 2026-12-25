@@ -651,7 +651,7 @@ function _syncVersionsHtml(versions) {
             <span class="sync-event-icon"><i class="fas ${_assetsIcon(v)}"></i></span>
             <div class="min-w-0 flex-1 text-left">
                 <div class="sync-event-route"><span class="truncate">${escapeHtml(_assetsTitle(v))}</span></div>
-                <div class="sync-event-what">${escapeHtml(v.device_name || '')}</div>
+                <div class="sync-event-what">${escapeHtml(_assetsBy(v))}</div>
             </div>
             <span class="sync-event-time">${escapeHtml(_assetsAgo(v.time))}</span>
         </button>`).join('');
@@ -817,11 +817,27 @@ function removeSyncDevice(id) {
 // ---------------------------------------------------------------------------
 
 function openAssetsHistory(path) {
-    assetsHistory = { versions: [], more: false, path: path || '', selected: '', loading: false, detail: null };
+    assetsHistory = { versions: [], more: false, path: path || '', member: '', selected: '', loading: false, detail: null };
     document.getElementById('assets-history-overlay').classList.remove('hidden');
     document.getElementById('assets-history-detail').innerHTML = '';
     _renderAssetsFilter();
+    _renderAssetsMembers();
     _loadAssetsHistory();
+}
+
+/** Whose changes to list, once the instance has members. */
+function _renderAssetsMembers() {
+    const el = document.getElementById('assets-history-member');
+    el.classList.toggle('hidden', !accountShared);
+    if (!accountShared) return;
+    const show = people => initDropdown(el,
+        [{ value: '', label: t('assets_everyone') }, ...people.map(m => ({ value: m.name, label: m.name }))],
+        assetsHistory.member, name => {
+            assetsHistory.member = name;
+            filterAssetsHistory(assetsHistory.path);
+        });
+    show(membersList);
+    if (!membersList.length) _membersFetch('').then(data => show(data.members || [])).catch(() => {});
 }
 
 function closeAssetsHistory() {
@@ -854,6 +870,7 @@ function _loadAssetsHistory() {
     const offset = assetsHistory.versions.length;
     const query = new URLSearchParams({ limit: '40', offset: String(offset) });
     if (assetsHistory.path) query.set('path', assetsHistory.path);
+    if (assetsHistory.member) query.set('member', assetsHistory.member);
     const list = document.getElementById('assets-history-list');
     if (!offset) list.innerHTML = `<div class="py-10 text-center text-slate-400"><i class="fas fa-spinner fa-spin"></i></div>`;
     fetch(`/api/assets/log?${query}`).then(r => r.json()).then(data => {
@@ -874,6 +891,11 @@ function _loadAssetsHistory() {
 /** A device's first version: everything it had when its history began. */
 function _assetsIsFirst(v) {
     return !(v.parents || []).length;
+}
+
+/** Who made a version, where that is known, and the device it was made on. */
+function _assetsBy(v) {
+    return [v.member, v.device_name].filter(Boolean).join(' · ');
 }
 
 function _assetsIcon(v) {
@@ -910,7 +932,7 @@ const ASSETS_COLORS = 6;
 /** Where each version sits among the lines, or null where there is only one
     line (a single device, or a list narrowed to one file). */
 function _assetsGraph(versions) {
-    if (assetsHistory.path || !versions.some(v => (v.parents || []).length > 1)) return null;
+    if (assetsHistory.path || assetsHistory.member || !versions.some(v => (v.parents || []).length > 1)) return null;
     const byId = Object.fromEntries(versions.map(v => [v.id, v]));
     const colors = {};
     const devices = [];
@@ -997,7 +1019,7 @@ function _renderAssetsList() {
                 <i class="fas ${_assetsIcon(v)} assets-item-icon is-${escapeHtml(v.kind)}"></i>
                 <div class="min-w-0 flex-1">
                     <div class="assets-item-title"><span class="truncate">${escapeHtml(_assetsTitle(v))}</span>${conflict}</div>
-                    <div class="assets-item-meta">${escapeHtml(v.device_name)} · ${escapeHtml(_assetsTime(v.time))}</div>
+                    <div class="assets-item-meta">${escapeHtml(_assetsBy(v))} · ${escapeHtml(_assetsTime(v.time))}</div>
                 </div>
             </button>`;
     }).join('');
@@ -1074,7 +1096,7 @@ function _renderAssetsDetail(v) {
         <div class="assets-detail-head">
             <div class="min-w-0 flex-1">
                 <div class="font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(_assetsTitle(v))}</div>
-                <div class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">${escapeHtml(v.device_name)} · ${escapeHtml(when)} · <span class="font-mono">${v.id.slice(0, 8)}</span></div>
+                <div class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">${escapeHtml(_assetsBy(v))} · ${escapeHtml(when)} · <span class="font-mono">${v.id.slice(0, 8)}</span></div>
             </div>
             ${first || !v.files.length ? '' : `<button onclick="confirmAssetsRevert('${v.id}')" class="${ASSETS_BTN}"><i class="fas fa-rotate-left mr-1.5"></i>${escapeHtml(t('assets_revert'))}</button>`}
         </div>
