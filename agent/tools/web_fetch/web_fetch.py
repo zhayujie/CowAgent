@@ -299,8 +299,12 @@ class _PageTextParser(HTMLParser):
                     if v and v.strip() and not v.strip().lower().startswith("data:")), "")
         if not src:
             return
-        url = urljoin(self.base_url, src) if self.base_url else src
-        if urlparse(url).scheme not in ("http", "https") or url in self.seen_images:
+        try:
+            url = urljoin(self.base_url, src) if self.base_url else src
+            scheme = urlparse(url).scheme
+        except ValueError:
+            return
+        if scheme not in ("http", "https") or url in self.seen_images:
             return
         self.seen_images.add(url)
         alt = re.sub(r"[\[\]\s]+", " ", attrs.get("alt") or "").strip()
