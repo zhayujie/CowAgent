@@ -1,9 +1,8 @@
 """A one-time task must not be created for a time that has already passed.
 
-The service deletes a one-time task whose next run is beyond its catch-up
-window in the past (SchedulerService._is_task_due), with only a server-side
-log; the creation path never checked, so an elapsed reminder was stored,
-confirmed, then silently dropped on the first tick.
+The service does not run a one-time task whose next run is beyond its catch-up
+window in the past (SchedulerService._is_task_due); the creation path never
+checked, so an elapsed reminder was stored and confirmed, then never fired.
 """
 
 from datetime import datetime, timedelta
