@@ -25,7 +25,10 @@ async function regenerateResponse(botMsgEl) {
     // (because /message will create a fresh user message + new bot reply)
     // Must await to ensure delete completes before /message is sent
     const owner = chatTurnOwner();
-    const regenAddressed = addressedAgentId(userContent);
+    const regenAddressedList = typeof addressedAgentIds === 'function'
+        ? addressedAgentIds(userContent)
+        : [];
+    const regenAddressed = regenAddressedList[0] || addressedAgentId(userContent);
     const userSeq = prevEl.dataset.seq;
     if (userSeq && !await deletePersistedMessage(userSeq, { delete_user: true })) return;
 
@@ -43,6 +46,7 @@ async function regenerateResponse(botMsgEl) {
     }
     const body = { ...owner, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
     if (regenAddressed) body.speaker_agent_id = regenAddressed;
+    if (regenAddressedList.length > 1) body.speaker_agent_ids = regenAddressedList;
     postChatTurn(body, loadingEl, timestamp);
 }
 
@@ -121,10 +125,15 @@ function dispatchMessage(text, attachments, spoken) {
     dispatchingKeys.add(dispatchKey);
 
     const body = { ...chatTurnOwner(), message: text, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
-    // Naming somebody hands them the turn. Sent explicitly because the composer
-    // already knows who it wrote, and the server re-checks it either way.
-    const addressed = addressedAgentId(text);
+    // Naming one or more teammates hands them the turn in order. Sent
+    // explicitly because the composer already knows who it wrote, and the
+    // server re-checks it either way.
+    const addressedList = typeof addressedAgentIds === 'function'
+        ? addressedAgentIds(text)
+        : [];
+    const addressed = addressedList[0] || addressedAgentId(text);
     if (addressed) body.speaker_agent_id = addressed;
+    if (addressedList.length > 1) body.speaker_agent_ids = addressedList;
     if (spoken) body.is_voice = true;
     if (attachments.length > 0) {
         body.attachments = attachments.map(a => ({
@@ -250,7 +259,12 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
             reasoningText = '';
         }
         if (botEl && contentEl) {
-            if (accumulatedText.trim()) contentEl.innerHTML = renderMarkdown(accumulatedText);
+            if (accumulatedText.trim()) {
+                contentEl.innerHTML = renderMarkdown(accumulatedText);
+                contentEl.dataset.rawMd = accumulatedText;
+                const copyBtn = botEl.querySelector('.copy-msg-btn');
+                if (copyBtn) copyBtn.style.display = '';
+            }
             contentEl.classList.remove('sse-streaming');
             applyHighlighting(botEl);
         }
@@ -855,6 +869,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                 if (!botEl && finalText) {
                     if (loadingEl) { loadingEl.remove(); loadingEl = null; }
                     addBotMessage(finalText, new Date((item.timestamp || Date.now() / 1000) * 1000), requestId);
+                } else if (!botEl) {
+                    if (loadingEl) { loadingEl.remove(); loadingEl = null; }
                 } else if (botEl) {
                     contentEl.classList.remove('sse-streaming');
                     if (finalText) contentEl.innerHTML = renderMarkdown(finalText);

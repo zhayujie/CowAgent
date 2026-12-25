@@ -2,21 +2,20 @@ import React, { useMemo } from 'react'
 import type { AgentBadge } from '../types'
 import { useAgentStore, selectMultiAgent } from '../store/agentStore'
 import { useSessionSettingsStore, selectSharedConversation } from '../store/sessionSettingsStore'
-import { leadingMention } from '../lib/mentions'
+import { leadingMentions } from '../lib/mentions'
 import AgentAvatar from './AgentAvatar'
 
 /**
- * Renders a plain-text message with the `@name` it is addressed to turned into
- * an Agent chip (avatar + name), the way the web console does in group chats.
- * Only active when the open conversation is a group (more than one Agent);
- * otherwise the text is shown unchanged, so a solo chat and a single-Agent
- * install look exactly as before.
+ * Renders a plain-text message with every leading `@name` it is addressed to
+ * turned into an Agent chip (avatar + name), the way the web console does in
+ * group chats. Only active when the open conversation is a group (more than
+ * one Agent); otherwise the text is shown unchanged, so a solo chat and a
+ * single-Agent install look exactly as before.
  *
- * The roster is the conversation's own (owner + members). A leading `@teammate`
- * is how a turn is handed to another Agent, so making it read as a chip — not a
- * pasted id — is what makes the direction of a message obvious at a glance. Any
- * other `@name` stays as typed: nobody receives it, and a chip would say
- * otherwise.
+ * The roster is the conversation's own (owner + members). Leading `@teammate`
+ * mentions hand turns to those Agents in order, so making them read as chips
+ * — not pasted ids — makes the routing obvious at a glance. Any non-leading
+ * `@name` stays as typed: nobody receives it, and a chip would say otherwise.
  */
 const MentionText: React.FC<{ text: string; onAccent?: boolean }> = ({ text, onAccent }) => {
   const multiAgent = useAgentStore(selectMultiAgent)
@@ -35,14 +34,16 @@ const MentionText: React.FC<{ text: string; onAccent?: boolean }> = ({ text, onA
     return list
   }, [multiAgent, shared, agents, activeAgentId, team])
 
-  const mention = useMemo(() => leadingMention(text, roster), [roster, text])
+  const mentions = useMemo(() => leadingMentions(text, roster), [roster, text])
 
-  if (!mention) return <>{text}</>
-  const { agent, start, end } = mention
-  return (
-    <>
-      {text.slice(0, start)}
+  if (!mentions.length) return <>{text}</>
+  const parts: React.ReactNode[] = []
+  let cursor = 0
+  mentions.forEach(({ agent, start, end }, idx) => {
+    if (start > cursor) parts.push(text.slice(cursor, start))
+    parts.push(
       <span
+        key={`${agent.id}-${idx}`}
         className={`inline-flex items-center gap-1 align-middle rounded-full pl-0.5 pr-1.5 py-px font-medium ${
           onAccent ? 'bg-white/25 text-inherit' : 'bg-accent-soft text-accent'
         }`}
@@ -50,9 +51,11 @@ const MentionText: React.FC<{ text: string; onAccent?: boolean }> = ({ text, onA
         <AgentAvatar agent={agent} size={16} />
         <span className="whitespace-nowrap">{agent.name || agent.id}</span>
       </span>
-      {text.slice(end)}
-    </>
-  )
+    )
+    cursor = end
+  })
+  if (cursor < text.length) parts.push(text.slice(cursor))
+  return <>{parts}</>
 }
 
 export default MentionText

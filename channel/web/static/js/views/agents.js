@@ -14,6 +14,9 @@ let selectedCoreRevision = '';
 let installedSkills = [];
 // What may follow a leading "@name"; keep in sync with _SEPARATORS in agent/team_addressing.py.
 const MENTION_BOUNDARY = '(?=[\\s,，:：、。！？；!?;]|$)';
+// What may separate consecutive leading "@name" mentions; keep in sync with
+// _CHAIN_SEPARATORS in agent/team_addressing.py.
+const MENTION_CHAIN_SEP = /^[\s,，、;；]+/;
 
 function findAgent(agentId) {
     return agentCatalog.find(a => a.id === agentId) || null;
@@ -1700,14 +1703,14 @@ function liveSpeakerAgent(requestId) {
     return findAgent(id) || null;
 }
 
-/** Turn the mention that hands a message over into a chip: the teammate's face,
- *  then their name. Any other "@name" in `text` stays as typed, because nobody
- *  receives it and a chip would say otherwise. Runs on the rendered bubble
- *  rather than on the markdown source. */
+/** Turn every leading mention that hands a message over into a chip: the
+ *  teammate's face, then their name. Any other "@name" in `text` stays as
+ *  typed, because nobody receives it and a chip would say otherwise. Runs on
+ *  the rendered bubble rather than on the markdown source. */
 function highlightMentions(root, text) {
     if (!root || sessionRoster().length < 2) return;
-    const mention = addressedMention(text);
-    if (!mention) return;
+    const mentions = addressedMentions(text);
+    if (!mentions.length) return;
     // Attachment names come before the text in the same bubble.
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
         acceptNode: node => !node.nodeValue.trim()
@@ -1715,16 +1718,56 @@ function highlightMentions(root, text) {
             ? NodeFilter.FILTER_REJECT
             : NodeFilter.FILTER_ACCEPT,
     });
-    const node = walker.nextNode();
-    if (!node) return;
-    const value = node.nodeValue.trimStart();
-    if (!value.startsWith(mention.written)) return;
-    const { agent } = mention;
-    const tag = document.createElement('span');
-    tag.className = 'mention-tag';
-    tag.innerHTML = `<span class="mention-tag-face">${agentAvatarHTML(agent, 16)}</span><span class="mention-tag-name">${escapeHtml(agent.name || agent.id)}</span>`;
-    node.parentNode.insertBefore(tag, node);
-    node.nodeValue = value.slice(mention.written.length);
+    const textNodes = [];
+    let current;
+    while ((current = walker.nextNode())) textNodes.push(current);
+    if (!textNodes.length) return;
+
+    // Walk through the leading mentions in order across leading text nodes
+    // (multiple nodes when newlines split the address list across <br>/blocks).
+    let nodeIdx = 0;
+    let nodeText = textNodes[0].nodeValue.trimStart();
+    let offset = 0;
+    const ops = new Map();
+    for (let i = 0; i < mentions.length; i++) {
+        const mention = mentions[i];
+        if (i > 0) {
+            while (nodeIdx < textNodes.length) {
+                const sepMatch = nodeText.slice(offset).match(MENTION_CHAIN_SEP);
+                if (sepMatch) offset += sepMatch[0].length;
+                if (offset < nodeText.length) break;
+                nodeIdx++;
+                if (nodeIdx >= textNodes.length) break;
+                nodeText = textNodes[nodeIdx].nodeValue;
+                offset = 0;
+            }
+        }
+        if (nodeIdx >= textNodes.length) break;
+        if (!nodeText.slice(offset).startsWith(mention.written)) break;
+        if (!ops.has(nodeIdx)) ops.set(nodeIdx, { text: nodeText, spans: [] });
+        ops.get(nodeIdx).spans.push({
+            start: offset,
+            end: offset + mention.written.length,
+            agent: mention.agent,
+        });
+        offset += mention.written.length;
+    }
+
+    ops.forEach(({ text: src, spans }, idx) => {
+        const node = textNodes[idx];
+        const frag = document.createDocumentFragment();
+        let cursor = 0;
+        for (const { start, end, agent } of spans) {
+            if (start > cursor) frag.appendChild(document.createTextNode(src.slice(cursor, start)));
+            const tag = document.createElement('span');
+            tag.className = 'mention-tag';
+            tag.innerHTML = `<span class="mention-tag-face">${agentAvatarHTML(agent, 16)}</span><span class="mention-tag-name">${escapeHtml(agent.name || agent.id)}</span>`;
+            frag.appendChild(tag);
+            cursor = end;
+        }
+        if (cursor < src.length) frag.appendChild(document.createTextNode(src.slice(cursor)));
+        node.parentNode.replaceChild(frag, node);
+    });
 }
 
 function renderComposerIdentity() {
@@ -1873,11 +1916,14 @@ function sessionRoster() {
     return roster;
 }
 
-/** The mention that hands a message to a teammate, as `{ agent, written }`, or
- *  null for nobody. Mirrors the server's rule: a leading mention only. */
-function addressedMention(text) {
-    const stripped = String(text || '').replace(/^\s+/, '');
-    if (!stripped.startsWith('@')) return null;
+/** Every leading mention that hands a message to a teammate, as
+ *  `{ agent, written, start, end }` in order. Mirrors the server's rule in
+ *  agent/team_addressing.py: leading mentions only, separated by chain
+ *  separators (whitespace, commas, enumeration commas, semicolons). */
+function addressedMentions(text) {
+    const raw = String(text || '');
+    const stripped = raw.replace(/^\s+/, '');
+    if (!stripped.startsWith('@')) return [];
     const labels = [];
     sessionRoster().forEach(agent => {
         [agent.name, agent.id].forEach(label => {
@@ -1885,24 +1931,61 @@ function addressedMention(text) {
         });
     });
     labels.sort((a, b) => b[0].length - a[0].length);
-    for (const [label, agent] of labels) {
-        const re = new RegExp('^@' + label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + MENTION_BOUNDARY, 'i');
-        // The owner is addressable too; the server treats "@owner" as the owner
-        // simply taking the turn, so no special-casing here.
-        const match = stripped.match(re);
-        if (match) return { agent, written: match[0] };
+    const patterns = labels.map(([label, agent]) => ([
+        new RegExp('^@' + label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + MENTION_BOUNDARY, 'i'),
+        agent,
+    ]));
+
+    let pos = raw.length - stripped.length;
+    const results = [];
+    while (pos < raw.length && raw[pos] === '@') {
+        const rest = raw.slice(pos);
+        let hit = null;
+        for (const [re, agent] of patterns) {
+            const match = rest.match(re);
+            if (match) {
+                hit = { agent, written: match[0], start: pos, end: pos + match[0].length };
+                break;
+            }
+        }
+        if (!hit) break;
+        results.push(hit);
+        pos = hit.end;
+        const sep = raw.slice(pos).match(MENTION_CHAIN_SEP);
+        if (!sep) break;
+        pos += sep[0].length;
     }
-    return null;
+    return results;
+}
+
+/** The first leading mention that hands a message to a teammate, as
+ *  `{ agent, written }`, or null for nobody. */
+function addressedMention(text) {
+    const mentions = addressedMentions(text);
+    return mentions.length ? mentions[0] : null;
+}
+
+/** Distinct teammate ids addressed at the start of `text`, preserving order. */
+function addressedAgentIds(text) {
+    const seen = new Set();
+    const ids = [];
+    for (const mention of addressedMentions(text)) {
+        const id = mention.agent && mention.agent.id;
+        if (id && !seen.has(id)) {
+            seen.add(id);
+            ids.push(id);
+        }
+    }
+    return ids;
 }
 
 function addressedAgentId(text) {
-    const mention = addressedMention(text);
-    return mention ? mention.agent.id : '';
+    const ids = addressedAgentIds(text);
+    return ids.length ? ids[0] : '';
 }
 
 function mentionedAgentIds(text) {
-    const id = addressedAgentId(text);
-    return id ? [id] : [];
+    return addressedAgentIds(text);
 }
 
 function currentTeamIds() {
