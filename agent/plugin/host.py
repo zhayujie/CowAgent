@@ -33,13 +33,21 @@ from common import runtime_identity
 
 from agent.plugin.context import (
     MODIFY_EVENTS,
+    MODIFY_PERMISSION,
     Command,
     Hook,
     PluginContext,
     PluginError,
     Scope,
 )
-from agent.plugin.manifest import ID_RE, KNOWN_PERMISSIONS, Manifest, ManifestError, load_manifest
+from agent.plugin.manifest import (
+    ID_RE,
+    KNOWN_PERMISSIONS,
+    Manifest,
+    ManifestError,
+    find_manifest,
+    load_manifest,
+)
 
 HOOK_TIMEOUT = 2.0
 COMMAND_TIMEOUT = 30.0
@@ -207,6 +215,11 @@ class PluginHost:
 
     # -- lifecycle -------------------------------------------------------
 
+    def entry_relpath(self, rec: PluginRecord) -> str:
+        """Relative path of the plugin's entry module within ``rec.dir``."""
+        init_file = rec.dir / "__init__.py"
+        return rec.manifest.entry or ("__init__.py" if init_file.is_file() else "main.py")
+
     def _import(self, rec: PluginRecord) -> types.ModuleType:
         plugin_id = rec.manifest.id
         pkg_name = f"{_MODULE_PREFIX}.{plugin_id.replace('-', '_')}"
@@ -218,7 +231,7 @@ class PluginHost:
             sys.modules[_MODULE_PREFIX] = root
 
         init_file = rec.dir / "__init__.py"
-        entry = rec.manifest.entry or ("__init__.py" if init_file.is_file() else "main.py")
+        entry = self.entry_relpath(rec)
         entry_file = (rec.dir / entry).resolve()
         if not entry_file.is_file() or rec.dir.resolve() not in entry_file.parents:
             raise PluginError(f"entry file not found: {entry}")
@@ -316,6 +329,23 @@ class PluginHost:
     def reload(self, plugin_id: str) -> Tuple[bool, str]:
         self.discover()
         return self.enable(plugin_id, persist=False)
+
+    def set_config(self, plugin_id: str, config: Dict[str, Any]) -> Tuple[bool, str]:
+        """Persist config overrides for ``plugin_id`` and reload if enabled."""
+        if not isinstance(config, dict):
+            return False, "config must be a mapping"
+        with self._lock:
+            rec = self.records.get(plugin_id)
+            if rec is None:
+                self.discover()
+                rec = self.records.get(plugin_id)
+            if rec is None:
+                return False, f"plugin '{plugin_id}' not found"
+            was_enabled = rec.enabled
+        self._write_state(lambda p: p.setdefault(plugin_id, {}).update(config=copy.deepcopy(config)))
+        if was_enabled:
+            return self.reload(plugin_id)
+        return True, ""
 
     def _revoke(self, plugin_id: str):
         scope = self._scopes.pop(plugin_id, None)
@@ -612,6 +642,151 @@ class PluginHost:
                 },
             })
         return rows
+
+    def describe_detail(self, plugin_id: str) -> Optional[dict]:
+        """Structured inspection view of one plugin: provides, gates, triggers and logic."""
+        from agent.plugin.admin import _format_permissions
+
+        with self._lock:
+            rec = self.records.get(plugin_id)
+            if rec is None:
+                return None
+            scope = self._scopes.get(plugin_id) or Scope()
+            entry_rel = self.entry_relpath(rec)
+            entry_path = (rec.dir / entry_rel).resolve()
+            entry_exists = entry_path.is_file() and rec.dir.resolve() in entry_path.parents
+            manifest_path = find_manifest(rec.dir)
+            saved_config = self._saved(plugin_id).get("config")
+            effective_config = self._config_for(rec)
+            hooks_info = [
+                {
+                    "event": h.event,
+                    "mode": "modify" if h.modify else "observe",
+                    "required_permission": (
+                        MODIFY_PERMISSION.get(h.event, "hook.modify") if h.modify else None
+                    ),
+                    "channel": h.channel,
+                    "handler": _callable_name(h.fn),
+                }
+                for h in scope.hooks
+            ]
+            commands_info = [
+                {
+                    "name": cmd.name,
+                    "help": cmd.help,
+                    "handler": _callable_name(cmd.fn),
+                }
+                for _, cmd in sorted(scope.commands.items())
+            ]
+            permission_summary = _format_permissions(self, plugin_id)
+            return {
+                "id": plugin_id,
+                "name": rec.manifest.title,
+                "version": rec.manifest.version,
+                "description": rec.manifest.description,
+                "author": rec.manifest.author,
+                "builtin": rec.builtin,
+                "enabled": rec.enabled,
+                "error": rec.error,
+                "failures": rec.failures,
+                "requires": list(rec.manifest.requires),
+                "default_enabled": rec.manifest.default_enabled,
+                "editable": not rec.builtin,
+                "permissions": list(rec.manifest.permissions),
+                "permission_summary": permission_summary,
+                "provides": {
+                    "tools": sorted(scope.tools),
+                    "commands": sorted(scope.commands),
+                    "hooks": sorted({h.event for h in scope.hooks}),
+                    "skills": len(scope.skill_dirs),
+                    "mcp": [s.get("name") for s in scope.mcp_servers],
+                    "channels": sorted(scope.channels),
+                    "providers": sorted(scope.providers),
+                    "agents": sorted({*scope.subagents, *scope.engines}),
+                    "devices": sorted(scope.devices),
+                },
+                "gates": {
+                    "permissions": list(rec.manifest.permissions),
+                    "permission_summary": permission_summary,
+                    "writes": rec.manifest.writes,
+                    "unknown_permissions": sorted(set(rec.manifest.permissions) - KNOWN_PERMISSIONS),
+                    "hooks": hooks_info,
+                },
+                "triggers": {
+                    "events": sorted({h.event for h in scope.hooks}),
+                    "channels": sorted({h.channel for h in scope.hooks if h.channel}),
+                    "hooks": hooks_info,
+                    "config_schema": _config_schema(rec.manifest),
+                    "config": effective_config,
+                    "config_overrides": copy.deepcopy(saved_config) if isinstance(saved_config, dict) else {},
+                },
+                "logic": {
+                    "entry": entry_rel,
+                    "entry_exists": entry_exists,
+                    "manifest_file": manifest_path.name if manifest_path else "",
+                    "editable": not rec.builtin,
+                    "handlers": {
+                        "hooks": hooks_info,
+                        "commands": commands_info,
+                        "tools": sorted(scope.tools),
+                    },
+                },
+            }
+
+    def describe_all_details(self) -> List[dict]:
+        """Structured inspection view of every discovered plugin."""
+        with self._lock:
+            ids = sorted(self.records)
+        rows = []
+        for plugin_id in ids:
+            detail = self.describe_detail(plugin_id)
+            if detail is not None:
+                rows.append(detail)
+        return rows
+
+
+def _callable_name(fn: Any) -> str:
+    name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None)
+    if name:
+        return str(name)
+    return type(fn).__name__
+
+
+def _infer_config_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return "string"
+
+
+def _config_schema(manifest: Manifest) -> List[dict]:
+    fields: List[dict] = []
+    for key, spec in manifest.config.items():
+        if isinstance(spec, dict) and ("default" in spec or "title" in spec or "type" in spec or "description" in spec):
+            default_val = spec.get("default")
+            fields.append({
+                "key": key,
+                "title": str(spec.get("title") or key),
+                "description": str(spec.get("description") or ""),
+                "type": str(spec.get("type") or _infer_config_type(default_val)),
+                "default": copy.deepcopy(default_val),
+            })
+        else:
+            fields.append({
+                "key": key,
+                "title": key,
+                "description": "",
+                "type": _infer_config_type(spec),
+                "default": copy.deepcopy(spec),
+            })
+    return fields
 
 
 def _snapshot(fields: dict) -> dict:

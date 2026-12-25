@@ -681,6 +681,31 @@
 }
 .dark .cap-empty-icon { background: rgba(120,53,15,0.2); color: #FBBF24; }
 
+/* Badges and metadata chips inside the Capabilities > Plugins tab */
+.plugin-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.45rem;
+    border-radius: 9999px;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.plugin-badge-on { background: #ECFDF5; color: #059669; }
+.dark .plugin-badge-on { background: rgba(16,185,129,0.16); color: #34D399; }
+.plugin-badge-off { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-500)); }
+.dark .plugin-badge-off { background: rgba(255,255,255,0.08); color: rgb(var(--cw-slate-400)); }
+.plugin-badge-muted { background: rgb(var(--cw-slate-100)); color: rgb(var(--cw-slate-500)); }
+.dark .plugin-badge-muted { background: rgba(255,255,255,0.08); color: rgb(var(--cw-slate-400)); }
+.plugin-badge-warn { background: #FEF3C7; color: #B45309; }
+.dark .plugin-badge-warn { background: rgba(245,158,11,0.18); color: #FBBF24; }
+.plugin-badge-info { background: #EFF6FF; color: #2563EB; }
+.dark .plugin-badge-info { background: rgba(59,130,246,0.18); color: #60A5FA; }
+.plugin-badge-danger { background: #FEE2E2; color: #DC2626; }
+.dark .plugin-badge-danger { background: rgba(239,68,68,0.18); color: #F87171; }
+
 /* Segmented tabs inside the capability dialogs */
 .cap-tabs {
     display: inline-flex;
