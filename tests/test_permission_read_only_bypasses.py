@@ -151,6 +151,13 @@ FLAG_WRITES = [
     # bat runs its --pager command once paging is on
     "bat --paging=always --pager P f",
     "bat --pager=P f",
+    # bat writes its config file and its syntax/theme cache
+    "bat --generate-config-file",
+    "bat cache --build",
+    "bat cache --build --source src --target out",
+    "bat cache -b",
+    "bat cache --clear",
+    "bat cache -c",
 ]
 
 
@@ -192,6 +199,10 @@ FLAG_READS = [
     "yq '.a' f.yaml",
     "bat --paging=never f",
     "bat -p f",
+    "bat cache",
+    "bat ./cache --plain",
+    "bat f cache --plain",
+    "bat --config-file",
 ]
 
 
