@@ -57,6 +57,8 @@ function saveComposerDraft() {
 function swapComposerDraft() {
     const nextKey = runtimeSessionKey(sessionId);
     if (nextKey === _draftKey) return;
+    if (typeof voiceInput !== 'undefined') voiceInput.stop();
+    if (typeof composerSpoken !== 'undefined') composerSpoken = false;
     saveComposerDraft();
     _draftKey = nextKey;
     const draft = _drafts[nextKey];
@@ -86,6 +88,14 @@ function fileFinishedUpload(key, attachment) {
     }
     const draft = _drafts[key] || (_drafts[key] = { text: '', attachments: [] });
     draft.attachments.push(attachment);
+    _schedulePersistDrafts();
+    refreshSessionStatus();
+}
+
+/** Rewrite the draft text of a conversation the composer is not showing. */
+function updateSessionDraftText(key, rewrite) {
+    const draft = _drafts[key] || (_drafts[key] = { text: '', attachments: [] });
+    draft.text = rewrite(draft.text);
     _schedulePersistDrafts();
     refreshSessionStatus();
 }

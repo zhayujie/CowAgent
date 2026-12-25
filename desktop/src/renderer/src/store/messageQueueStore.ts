@@ -24,6 +24,8 @@ export interface QueuedMessage {
   id: string
   text: string
   attachments: Attachment[]
+  /** Dictated, so its reply may be read out. */
+  spoken?: boolean
 }
 
 interface SessionQueue {
@@ -39,7 +41,7 @@ interface MessageQueueState {
 
   setViewing: (sid: string | null) => void
   /** False when the list is already full. */
-  enqueue: (sid: string, text: string, attachments: Attachment[]) => boolean
+  enqueue: (sid: string, text: string, attachments: Attachment[], spoken?: boolean) => boolean
   remove: (sid: string, id: string) => void
   /** Remove a waiting message and hand it back, e.g. to edit it in the composer. */
   take: (sid: string, id: string) => QueuedMessage | null
@@ -71,7 +73,7 @@ function readQueues(): Record<string, SessionQueue> {
     for (const [sid, q] of Object.entries(stored && typeof stored === 'object' ? stored : {})) {
       const items = (Array.isArray((q as SessionQueue)?.items) ? (q as SessionQueue).items : [])
         .filter((i) => i && typeof i.id === 'string' && typeof i.text === 'string')
-        .map((i) => ({ id: i.id, text: i.text, attachments: Array.isArray(i.attachments) ? i.attachments : [] }))
+        .map((i) => ({ id: i.id, text: i.text, attachments: Array.isArray(i.attachments) ? i.attachments : [], ...(i.spoken ? { spoken: true } : {}) }))
       if (items.length) queues[sid] = { items, paused: true }
     }
   } catch {
@@ -111,7 +113,7 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => {
     if (!q || q.paused || !q.items.length || viewing !== sid || isBusy(sid)) return
     const [next, ...rest] = q.items
     setQueue(sid, { ...q, items: rest })
-    void useChatStore.getState().send(sid, next.text, next.attachments)
+    void useChatStore.getState().send(sid, next.text, next.attachments, undefined, undefined, next.spoken)
   }
 
   onTurnEnd((sid, outcome) => {
@@ -136,10 +138,10 @@ export const useMessageQueueStore = create<MessageQueueState>((set, get) => {
 
     setViewing: (sid) => set({ viewing: sid }),
 
-    enqueue: (sid, text, attachments) => {
+    enqueue: (sid, text, attachments, spoken) => {
       const q = get().queues[sid] || { items: [], paused: false }
       if (q.items.length >= MESSAGE_QUEUE_MAX) return false
-      const item: QueuedMessage = { id: `q${Date.now().toString(36)}_${++seq}`, text, attachments }
+      const item: QueuedMessage = { id: `q${Date.now().toString(36)}_${++seq}`, text, attachments, ...(spoken ? { spoken } : {}) }
       setQueue(sid, { ...q, items: [...q.items, item] })
       return true
     },

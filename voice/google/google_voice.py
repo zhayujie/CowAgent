@@ -27,7 +27,7 @@ class GoogleVoice(Voice):
             logger.info("[Google] voiceToText text={} voice file name={}".format(text, voice_file))
             return Reply(ReplyType.TEXT, text)
         except speech_recognition.UnknownValueError:
-            return Reply(ReplyType.ERROR, "抱歉，我听不懂")
+            return Reply(ReplyType.ERROR, "抱歉，我听不懂", no_speech=True)
         except speech_recognition.RequestError as e:
             return Reply(ReplyType.ERROR, "抱歉，无法连接到 Google 语音识别服务；{0}".format(e))
         except Exception as e:

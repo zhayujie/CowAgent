@@ -23,9 +23,11 @@ class ReplyType(Enum):
 
 
 class Reply:
-    def __init__(self, type: ReplyType = None, content=None):
+    def __init__(self, type: ReplyType = None, content=None, no_speech: bool = False):
         self.type = type
         self.content = content
+        # Set on an ASR error when the recording was processed but holds no words.
+        self.no_speech = no_speech
 
     def __str__(self):
         return "Reply(type={}, content={})".format(self.type, self.content)

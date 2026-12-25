@@ -58,6 +58,7 @@ function sendMessage() {
     // Do NOT branch on sendBtnMode here: Enter should always send (so
     // typing "/cancel" submits normally). Cancel is wired only to the
     // send button's pointer click — see send-btn listener above.
+    if (typeof voiceInput !== 'undefined' && voiceInput.deferSend()) return;
 
     const rawText = chatInput.value.trim();
     const quoteText = typeof getComposerQuote === 'function' ? getComposerQuote() : '';
@@ -76,7 +77,9 @@ function sendMessage() {
     }
 
     const attachments = [...pendingAttachments];
-    if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText })) return;
+    const spoken = typeof composerSpoken !== 'undefined' && composerSpoken;
+    if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText, spoken })) return;
+    if (spoken) composerSpoken = false;
 
     if (rawText) {
         inputHistory.push(rawText);
@@ -92,12 +95,13 @@ function sendMessage() {
     saveComposerDraft();
     if (queued) return;
 
-    dispatchMessage(text, attachments);
+    dispatchMessage(text, attachments, spoken);
 }
 
 // Post one user turn and stream its reply. The composer is not touched here:
 // a waiting message goes out through this too, while the user may be typing.
-function dispatchMessage(text, attachments) {
+// `spoken`: the text was dictated, so the reply may be read out.
+function dispatchMessage(text, attachments, spoken) {
     const ws = document.getElementById('welcome-screen');
     const isFirstMessage = !!ws;
     if (ws) ws.remove();
@@ -121,6 +125,7 @@ function dispatchMessage(text, attachments) {
     // already knows who it wrote, and the server re-checks it either way.
     const addressed = addressedAgentId(text);
     if (addressed) body.speaker_agent_id = addressed;
+    if (spoken) body.is_voice = true;
     if (attachments.length > 0) {
         body.attachments = attachments.map(a => ({
             file_path: a.file_path,

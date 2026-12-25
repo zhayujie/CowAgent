@@ -46,8 +46,9 @@ interface ChatState {
   ensureSession: (sid: string) => void
 
   /** `display` is shown for the turn instead of `text`, which the agent still gets.
-   *  `voiceUrl` sends `text` as the transcript of that recording. */
-  send: (sid: string, text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => Promise<void>
+   *  `voiceUrl` sends `text` as the transcript of that recording, `spoken` as
+   *  dictated text without one. */
+  send: (sid: string, text: string, attachments: Attachment[], display?: string, voiceUrl?: string, spoken?: boolean) => Promise<void>
   cancel: (sid: string) => Promise<void>
   regenerate: (sid: string, botMessageId: string) => Promise<void>
   editUserMessage: (sid: string, messageId: string) => { text: string; attachments: Attachment[] } | null
@@ -947,7 +948,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!get().sessions[sid]) patchSession(sid, { ...EMPTY })
     },
 
-    send: async (sid, text, attachments, display, voiceUrl) => {
+    send: async (sid, text, attachments, display, voiceUrl, spoken) => {
       const userMsg: ChatMessage = {
         id: uid('user'),
         role: 'user',
@@ -986,7 +987,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           agentId: owner || undefined,
           speakerAgentId: addressed && addressed !== owner ? addressed : undefined,
           display: display || undefined,
-          isVoice: !!voiceUrl,
+          isVoice: spoken || !!voiceUrl,
         })
         // The server is the authority on who took the turn; repaint the live
         // bubble if it resolved the mention differently than we guessed.

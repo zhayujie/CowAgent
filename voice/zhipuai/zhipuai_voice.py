@@ -69,7 +69,7 @@ class ZhipuAIVoice(Voice):
             text = (payload.get("text") or "").strip()
             if not text:
                 logger.error(f"[ZhipuAIVoice] voiceToText empty text: {payload}")
-                return Reply(ReplyType.ERROR, "我暂时还无法听清您的语音，请稍后再试吧~")
+                return Reply(ReplyType.ERROR, "我暂时还无法听清您的语音，请稍后再试吧~", no_speech=True)
 
             logger.info(f"[ZhipuAIVoice] voiceToText model={model} text={text}")
             return Reply(ReplyType.TEXT, text)

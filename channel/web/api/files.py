@@ -192,15 +192,19 @@ class UploadHandler:
 
 class VoiceAsrHandler:
     """Receive a mic recording, persist it under uploads/ and run ASR.
-    Returns {status, text, audio_url} so the UI can render a playback bubble."""
+    Returns {status, text, audio_url} so the UI can render a playback bubble.
+    With ``transient=1`` (dictation into the composer) only the text matters:
+    the recording is deleted once recognised and no audio_url is returned."""
     def POST(self):
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
 
         saved_path = None
+        transient = False
         try:
             params = _raw_web_input()
             agent_id = _scoped_agent_id(params)
+            transient = str(params.get("transient") or "") == "1"
             file_obj = params.get("file")
             if file_obj is None:
                 return json.dumps({"status": "error", "message": "no audio file"})
@@ -219,7 +223,7 @@ class VoiceAsrHandler:
                 f.write(file_obj.file.read() if hasattr(file_obj, "file") else file_obj.value)
 
             suffix = f"?agent_id={agent_id}" if agent_id else ""
-            audio_url = f"/uploads/{saved_name}{suffix}"
+            audio_url = "" if transient else f"/uploads/{saved_name}{suffix}"
 
             from bridge.bridge import Bridge
             reply = Bridge().fetch_voice_to_text(saved_path)
@@ -237,6 +241,9 @@ class VoiceAsrHandler:
                     "text": reply.content or "",
                     "audio_url": audio_url,
                 })
+            if transient and reply.no_speech:
+                # A pause or some noise between sentences, not a failure.
+                return json.dumps({"status": "success", "text": "", "audio_url": ""})
             return json.dumps({
                 "status": "error",
                 "message": reply.content or "ASR failed",
@@ -245,6 +252,12 @@ class VoiceAsrHandler:
         except Exception as e:
             logger.exception(f"[VoiceAsrHandler] failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})
+        finally:
+            if transient and saved_path:
+                try:
+                    os.remove(saved_path)
+                except OSError as e:
+                    logger.debug(f"[VoiceAsrHandler] could not delete the recording: {e}")
 
 
 class VoiceTtsHandler:

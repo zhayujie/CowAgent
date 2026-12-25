@@ -69,7 +69,7 @@ function shouldQueueMessage(text) {
     return isConversationBusy(runtimeSessionKey(sessionId)) && !_bypassesQueue(text);
 }
 
-/** `parts` ({ raw, quote }) keeps a quoted message editable as it was written. */
+/** `parts`: { raw, quote } keep a quoted message editable as it was written, `spoken` marks dictated text. */
 function enqueueMessage(text, attachments, parts) {
     const key = runtimeSessionKey(sessionId);
     const queued = _queueOf(key);
@@ -82,6 +82,7 @@ function enqueueMessage(text, attachments, parts) {
         item.raw = parts.raw || '';
         item.quote = parts.quote;
     }
+    if (parts && parts.spoken) item.spoken = true;
     _queueOf(key, true).items.push(item);
     _persistMessageQueues();
     renderMessageQueue();
@@ -226,7 +227,7 @@ function _drainMessageQueue() {
     if (!queue.items.length) delete messageQueues[key];
     _persistMessageQueues();
     renderMessageQueue();
-    dispatchMessage(next.text, next.attachments);
+    dispatchMessage(next.text, next.attachments, next.spoken);
 }
 
 function toggleMessageQueue() {

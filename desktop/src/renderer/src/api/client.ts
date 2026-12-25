@@ -2077,7 +2077,8 @@ class ApiClient {
   // Voice
   // ---------------------------------------------------------
 
-  async voiceAsr(audio: File | Blob): Promise<{ status: string; text?: string; audio_url?: string; message?: string }> {
+  // The backend drops the recording once it is recognised.
+  async voiceAsr(audio: File | Blob): Promise<{ status: string; text?: string; message?: string }> {
     const formData = new FormData()
     // Match the file suffix to the actual container so the backend picks the
     // right extension (mirrors the web console's mic upload).
@@ -2091,6 +2092,7 @@ class ApiClient {
     const name =
       audio instanceof File && audio.name ? audio.name : `recording.${extByMime[mime] || 'webm'}`
     formData.append('file', audio, name)
+    formData.append('transient', '1')
     return this.postFormData('/api/voice/asr', formData)
   }
 
