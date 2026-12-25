@@ -405,6 +405,10 @@ class AgentLLMModel(LLMModel):
         for prefix, btype in self._MODEL_PREFIX_MAP:
             if lowered_model.startswith(prefix):
                 return btype
+        # Like Bridge.__init__: with use_azure_chatgpt the model is an Azure
+        # deployment name, served by the Azure bot rather than the OpenAI one.
+        if conf().get("use_azure_chatgpt", False):
+            return const.CHATGPTONAZURE
         return const.OPENAI
 
     def _normalized_reasoning_effort(self):
