@@ -112,8 +112,12 @@ def encode_text(text: str, encoding: str, original: bytes) -> bytes:
         return original[:2] + text.encode("utf-16-be" if big_endian else "utf-16-le")
     # Some characters have two codes in Shift_JIS and Big5, and Python doesn't
     # always write the one Windows does (the first character of 髙橋, a surname).
-    lines = {line.decode(encoding): line for line in original.split(b"\n")}
-    return b"\n".join(lines.get(line) or line.encode(encoding) for line in text.split("\n"))
+    # Keep each occurrence: equal text can have different original bytes.
+    lines = {}
+    for line in reversed(original.split(b"\n")):
+        lines.setdefault(line.decode(encoding), []).append(line)
+    return b"\n".join(lines[line].pop() if lines.get(line) else line.encode(encoding)
+                      for line in text.split("\n"))
 
 
 def missing_characters(text: str, encoding: str) -> str:
