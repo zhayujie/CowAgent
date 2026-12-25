@@ -246,7 +246,7 @@ available_setting = {
     # Slack config (Socket Mode, no public IP required)
     "slack_bot_token": "",  # Bot User OAuth Token, like xoxb-...
     "slack_app_token": "",  # App-Level Token (generated after enabling Socket Mode), like xapp-...
-    "slack_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply in thread, recommended) | mention_only(@ only) | all(every message)
+    "slack_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply in a thread the bot is in, recommended) | mention_only(@ only) | all(every message)
     # Discord config (Gateway connection, no public IP required)
     "discord_token": "",  # Discord Bot Token (generated on the Bot page of the Developer Portal)
     "discord_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply to bot, recommended) | mention_only(@ only) | all(every message)
