@@ -523,12 +523,21 @@ class WebSearch(BaseTool):
 
     @staticmethod
     def _qianfan_build_freshness_filter(freshness: str) -> Optional[Dict[str, Any]]:
-        if not freshness or freshness == "noLimit":
-            return None
-        delta_days = {"oneDay": 1, "oneWeek": 7, "oneMonth": 30, "oneYear": 365}.get(freshness)
-        if not delta_days:
+        if not isinstance(freshness, str) or not freshness or freshness == "noLimit":
             return None
         from datetime import datetime, timedelta
+        delta_days = {"oneDay": 1, "oneWeek": 7, "oneMonth": 30, "oneYear": 365}.get(freshness)
+        if not delta_days:
+            # Date range form: "2025-01-01..2025-02-01", both ends inclusive.
+            start, sep, end = freshness.partition("..")
+            try:
+                after = datetime.strptime(start.strip(), "%Y-%m-%d").date()
+                before = datetime.strptime(end.strip(), "%Y-%m-%d").date()
+            except ValueError:
+                return None
+            if not sep or after > before:
+                return None
+            return {"range": {"page_time": {"gte": after.isoformat(), "lte": before.isoformat()}}}
         now = datetime.now()
         end_date = (now + timedelta(days=1)).strftime("%Y-%m-%d")
         start_date = (now - timedelta(days=delta_days)).strftime("%Y-%m-%d")
