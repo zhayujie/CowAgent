@@ -222,6 +222,49 @@ def _strip_leading_think(text: str) -> str:
     return "" if text.lstrip().startswith("<think>") else text
 
 
+_FENCE_LINE = re.compile(r"^\s*(`{3,})\s*([^`]*?)\s*$")
+_WRAPPER_LANGUAGES = ("", "markdown", "md", "text", "txt", "plaintext")
+
+
+def _drop_wrapping_fence(text: str) -> str:
+    """Remove the code fence a model puts around its answer, not the ones in it.
+
+    The prompts show the output format inside a fence, so models often repeat
+    it. Once the answer is cut at its section markers, only the closing fence
+    may be left at the end, or that one and the opening fence of the next
+    section. Code blocks that belong to the text stay as they are.
+    """
+    lines = text.strip().splitlines()
+    pairs = {}  # closing line -> opening line
+    open_fences = []  # (line, length)
+    for i, line in enumerate(lines):
+        match = _FENCE_LINE.match(line)
+        if not match:
+            continue
+        length, language = len(match.group(1)), match.group(2)
+        if not language and open_fences and length >= open_fences[-1][1]:
+            pairs[i] = open_fences.pop()[0]
+        else:
+            open_fences.append((i, length))
+    unclosed = {i for i, _ in open_fences}
+
+    start, end = 0, len(lines)
+    while end > start:
+        last = end - 1
+        if not lines[last].strip():
+            end = last
+        elif last in unclosed:
+            end = last
+        elif last in pairs and not any(line.strip() for line in lines[pairs[last] + 1:last]):
+            end = pairs[last]
+        else:
+            break
+    if end > start and pairs.get(end - 1) == start:
+        if _FENCE_LINE.match(lines[start]).group(2).lower() in _WRAPPER_LANGUAGES:
+            start, end = start + 1, end - 1
+    return "\n".join(lines[start:end]).strip()
+
+
 class MemoryFlushManager:
     """
     Manages memory flush operations.
@@ -483,10 +526,7 @@ class MemoryFlushManager:
         if "[MEMORY]" in raw:
             raw = raw[:raw.index("[MEMORY]")].strip()
 
-        # Remove markdown code fences
-        raw = raw.replace("```", "").strip()
-
-        return raw
+        return _drop_wrapping_fence(raw)
 
     def create_daily_summary(
         self,
@@ -747,18 +787,18 @@ class MemoryFlushManager:
     @staticmethod
     def _parse_dream_output(raw: str) -> tuple:
         """Parse LLM output into (new_memory, dream_diary)."""
-        raw = raw.strip().replace("```", "")
+        raw = raw.strip()
         new_memory = ""
         dream_diary = ""
 
         if "[MEMORY]" in raw:
             start = raw.index("[MEMORY]") + len("[MEMORY]")
             end = raw.index("[DREAM]") if "[DREAM]" in raw else len(raw)
-            new_memory = raw[start:end].strip()
+            new_memory = _drop_wrapping_fence(raw[start:end])
 
         if "[DREAM]" in raw:
             start = raw.index("[DREAM]") + len("[DREAM]")
-            dream_diary = raw[start:].strip()
+            dream_diary = _drop_wrapping_fence(raw[start:])
 
         return new_memory, dream_diary
 
