@@ -170,6 +170,10 @@ def build_calendar(schedules: List[dict], executions: List[dict],
             k = first
             while k < len(mine) and mine[k]["at"] < window_end:
                 if id(mine[k]) not in used and mine[k]["trigger"] != "manual":
+                    # Outside catch-up, leave an early start for the next slot.
+                    if (i + 1 < len(slots) and mine[k]["at"] > at + CATCH_UP_SECONDS
+                            and mine[k]["at"] >= slots[i + 1] - EARLY_SECONDS):
+                        break
                     match = mine[k]
                     break
                 k += 1
