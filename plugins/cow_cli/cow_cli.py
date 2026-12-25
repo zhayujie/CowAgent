@@ -919,6 +919,7 @@ class CowCliPlugin(Plugin):
     def _resolve_bot_type_for_model(model_name: str) -> str:
         """Resolve bot_type from model name, matching AgentBridge mapping."""
         from common import const
+        from config import conf
         _EXACT = {
             "wenxin": const.BAIDU, "wenxin-4": const.BAIDU,
             "xunfei": const.XUNFEI, const.QWEN: const.QWEN_DASHSCOPE,
@@ -950,6 +951,10 @@ class CowCliPlugin(Plugin):
         for prefix, btype in _PREFIX:
             if lowered_model.startswith(prefix):
                 return btype
+        # With use_azure_chatgpt the model is an Azure deployment name, served
+        # by the Azure bot (same fallback as Bridge.__init__).
+        if conf().get("use_azure_chatgpt", False):
+            return const.CHATGPTONAZURE
         return const.OPENAI
 
     # ------------------------------------------------------------------
