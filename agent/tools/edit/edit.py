@@ -9,7 +9,7 @@ from typing import Dict, Any
 
 from agent.tools.base_tool import BaseTool, ToolResult
 from common.atomic_write import write_bytes_atomic
-from common.text_encoding import decode_text, encode_text, is_certain, missing_characters
+from common.text_encoding import decode_text, encode_text, is_certain, missing_characters, needs_plain_utf8
 from common.utils import expand_path
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.utils.diff import (
@@ -219,6 +219,13 @@ class Edit(BaseTool):
             
             # Restore original line endings
             final_content = restore_line_endings(new_content, original_ending)
+
+            # The change can make the file say that it is UTF-8, for example with a
+            # new charset in a web page. Then it has to be UTF-8 from now on.
+            if needs_plain_utf8(absolute_path, final_content, encoding) and not needs_plain_utf8(
+                absolute_path, content, encoding
+            ):
+                encoding, raw_content = 'utf-8', b''
 
             # Save the file in its own encoding: Excel reads a CSV in the code
             # page of the system, so a GBK one would be garbled as UTF-8.

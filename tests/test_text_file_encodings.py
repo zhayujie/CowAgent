@@ -257,6 +257,43 @@ def test_content_that_says_it_is_utf8_is_saved_as_utf8(tmp_path, name, old, new)
 
 
 @pytest.mark.parametrize(
+    "name, old, new",
+    [
+        ("page.html", '<meta charset="gb2312">', '<meta charset="UTF-8">'),
+        ("data.xml", '<?xml version="1.0" encoding="gb2312"?>', '<?xml version="1.0" encoding="UTF-8"?>'),
+        ("script.py", "# coding: gbk", "# coding: utf-8"),
+        ("run.bat", "@echo off", "@echo off\nchcp 65001 >nul"),
+    ],
+)
+def test_an_edit_that_makes_a_file_say_it_is_utf8_saves_it_as_utf8(tmp_path, name, old, new):
+    path = tmp_path / name
+    path.write_bytes(f"{old}\n{CSV}".encode("gbk"))
+    edit = Edit({"cwd": str(tmp_path)})
+
+    result = edit.execute({"path": name, "oldText": "张三", "newText": "李四"})
+
+    assert result.result["encoding"] == "gbk"
+    text = f"{old}\n{CSV}".replace("张三", "李四")
+    assert path.read_bytes() == text.encode("gbk")
+
+    result = edit.execute({"path": name, "oldText": old, "newText": new})
+
+    assert result.status == "success", result.result
+    assert "encoding" not in result.result
+    assert path.read_bytes() == text.replace(old, new).encode("utf-8")
+
+
+def test_an_edit_keeps_the_encoding_of_a_format_that_is_usually_utf8(tmp_path):
+    path = tmp_path / "notes.md"
+    path.write_bytes(f"# 笔记\n{CSV}".encode("gbk"))
+
+    result = Edit({"cwd": str(tmp_path)}).execute({"path": "notes.md", "oldText": "# 笔记", "newText": "# 记录"})
+
+    assert result.result["encoding"] == "gbk"
+    assert path.read_bytes() == f"# 记录\n{CSV}".encode("gbk")
+
+
+@pytest.mark.parametrize(
     "name, text, bom",
     [
         ("deploy", "#!/bin/sh\necho 测试\n", b""),
