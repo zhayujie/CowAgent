@@ -42,6 +42,8 @@ class ChatService:
         model_override: tuple = None,
         show_output_limit_notice: bool = False,
         permission_mode: str = None,
+        caller_tools: list = None,
+        tool_results: list = None,
     ):
         """
         Run the agent for *query* and stream results back via *send_chunk_fn*.
@@ -70,7 +72,14 @@ class ChatService:
             clients that only render text chunks
         :param permission_mode: mode a team turn runs under instead of the
             conversation's own, for a turn handed over by a remote caller
+        :param caller_tools: tools the caller runs itself, offered instead of the
+            Agent's own. A call to one ends the run with a ``caller_tool_calls``
+            chunk. Needs ``persist=False`` and a session no other request uses
+        :param tool_results: tool_result blocks answering the calls *transcript*
+            ends with; the run carries on from them instead of from *query*
         """
+        if caller_tools is not None and persist:
+            raise ValueError("caller_tools needs persist=False")
         # The conversation belongs to ``resolved_agent_id`` (its owner); only the
         # voice answering this turn may differ. Same model as agent_reply.
         resolved_agent_id = self.agent_bridge._resolve_agent_id(agent_id)
@@ -140,6 +149,9 @@ class ChatService:
         if transcript is not None:
             with agent.messages_lock:
                 agent.messages = list(transcript)
+        if caller_tools is not None:
+            from agent.protocol.caller_tools import use_caller_tools
+            use_caller_tools(agent, caller_tools)
         # Lasts until the next fetch of this runtime re-applies the
         # conversation's own settings.
         if model_override and hasattr(getattr(agent, "model", None), "set_session_override"):
@@ -235,6 +247,12 @@ class ChatService:
                     # After tool_calls are executed the next content will be
                     # a new segment; collect tool results until turn_end.
                     state.pending_tool_results = []
+
+            elif event_type == "caller_tool_calls":
+                send_chunk_fn({
+                    "chunk_type": "caller_tool_calls",
+                    "tool_calls": data.get("tool_calls") or [],
+                })
 
             elif event_type == "agent_end" and data.get("output_truncated"):
                 if channel_type in ("openai_api", "agent"):
@@ -465,7 +483,10 @@ class ChatService:
                     f"session={session_id}"
                 )
                 return
-            executor.run_stream(model_query)
+            if tool_results:
+                executor.run_stream(model_query, tool_results=tool_results)
+            else:
+                executor.run_stream(model_query)
         except Exception:
             # Keep the steps finished before the failure.
             writer.step()

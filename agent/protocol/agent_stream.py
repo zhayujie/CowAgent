@@ -15,6 +15,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import List, Dict, Any, Optional, Callable, Tuple
 
+from agent.protocol.caller_tools import can_hand_over
 from agent.protocol.cancel import AgentCancelledError
 from agent.protocol.models import LLMRequest, LLMModel
 from agent.protocol.message_utils import (
@@ -1399,12 +1400,14 @@ class AgentStreamExecutor:
                     del self.messages[idx]
                 return
 
-    def run_stream(self, user_message: str) -> str:
+    def run_stream(self, user_message: str, tool_results: Optional[List[Dict]] = None) -> str:
         """
         Execute streaming reasoning loop
         
         Args:
             user_message: User message
+            tool_results: tool_result blocks answering the calls the history ends
+                with. The run carries on from them instead of a user message.
             
         Returns:
             Final response text
@@ -1412,7 +1415,7 @@ class AgentStreamExecutor:
         # Add user message (Claude format - use content blocks for consistency)
         self.run_user_message = {
             "role": "user",
-            "content": [
+            "content": list(tool_results) if tool_results else [
                 {
                     "type": "text",
                     "text": user_message
@@ -1637,6 +1640,18 @@ class AgentStreamExecutor:
                         break
 
                 logger.info(f"🔧 {format_tool_calls_for_log(tool_calls, self.tools)}")
+
+                if can_hand_over(tool_calls, self.tools):
+                    self._drain_and_close_steering()
+                    self._emit_event("caller_tool_calls", {"tool_calls": tool_calls})
+                    self._emit_event("turn_end", {
+                        "turn": turn,
+                        "has_tool_calls": True,
+                        "tool_count": len(tool_calls),
+                        "stop_reason": stop_reason
+                    })
+                    finished_with_answer = True
+                    break
 
                 # Execute tools
                 tool_results = []
