@@ -138,6 +138,9 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
                 count=True, user_id="" if is_group else _user_id(channel, msg),
             )
             _complete_profile(channel, row)
+            if not name and row and not row.get("name"):
+                _complete_chat_names(channel, channel_type, instance_id,
+                                     _chat_id(msg, is_group, receiver))
         if is_group and receiver:
             group_name = str(getattr(msg, "other_user_nickname", "") or "").strip()
             row = store.touch_contact(
@@ -173,16 +176,27 @@ def _complete_profile(channel, row: Optional[Dict[str, Any]]) -> None:
     if row is None or not callable(lookup):
         return
     key = (row["instance_id"], row["kind"], row["external_id"])
+    _submit_profile_job(_profile_tried, PROFILE_RETRY, key, _fetch_profile, lookup, dict(row))
+
+
+def _profile_executor():
+    """The shared look-up pool, created on first use. Caller holds _profile_lock."""
+    global _profile_pool
+    if _profile_pool is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _profile_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="contact-profile")
+    return _profile_pool
+
+
+def _submit_profile_job(tried: Dict[tuple, float], retry: float, key: tuple, fn, *args) -> None:
+    """Run a look-up off the message path, at most once per retry window per key."""
     now = time.time()
     with _profile_lock:
-        if now - _profile_tried.get(key, 0) < PROFILE_RETRY:
+        if now - tried.get(key, 0) < retry:
             return
-        _profile_tried[key] = now
-        global _profile_pool
-        if _profile_pool is None:
-            from concurrent.futures import ThreadPoolExecutor
-            _profile_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="contact-profile")
-    _profile_pool.submit(_fetch_profile, lookup, dict(row))
+        tried[key] = now
+        pool = _profile_executor()
+    pool.submit(fn, *args)
 
 
 def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
@@ -194,6 +208,52 @@ def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
             store.update_contact_profile(row["id"], name=name, avatar=avatar)
     except Exception as e:
         logger.debug(f"[Contacts] Profile lookup failed for {row['external_id']}: {e}")
+
+
+# A channel may also know the people of a chat: ``chat_member_names(chat_id)``
+# returns {external_id: name}, cached by the channel. That is how a member of
+# another organization gets a name, because the contact API refuses them
+# (Feishu 41050) while the chat's member list still names them. Asked while a
+# sender has no name; one answer names every unnamed member of the chat, and
+# only an empty answer is throttled so it is not asked again on every message.
+CHAT_NAME_RETRY = 600
+_chat_names_tried: Dict[tuple, float] = {}
+
+
+def _chat_id(msg: Any, is_group: bool, receiver: str) -> str:
+    """The chat a message came from: a group's id, or for a direct message the
+    chat it belongs to when the channel records one on the message."""
+    if is_group:
+        return receiver
+    return str(getattr(msg, "chat_id", "") or "").strip()
+
+
+def _complete_chat_names(channel, channel_type: str, instance_id: str, chat_id: str) -> None:
+    lookup = getattr(channel, "chat_member_names", None)
+    if not chat_id or not callable(lookup):
+        return
+    key = (instance_id, chat_id)
+    with _profile_lock:
+        if time.time() - _chat_names_tried.get(key, 0) < CHAT_NAME_RETRY:
+            return
+        pool = _profile_executor()
+    pool.submit(_fill_chat_names, lookup, channel_type, instance_id, chat_id, key)
+
+
+def _fill_chat_names(lookup, channel_type: str, instance_id: str, chat_id: str, key: tuple) -> None:
+    try:
+        names = lookup(chat_id) or {}
+        if not names:
+            with _profile_lock:
+                _chat_names_tried[key] = time.time()
+            logger.info(f"[Contacts] No member names came back for {channel_type} chat {chat_id}; "
+                        f"unnamed members keep their ids")
+            return
+        filled = store.fill_contact_names(channel_type, instance_id, names)
+        if filled:
+            logger.info(f"[Contacts] Named {filled} unnamed member(s) of {channel_type} chat {chat_id}")
+    except Exception as e:
+        logger.debug(f"[Contacts] Chat member names failed for {chat_id}: {e}")
 
 
 # --- claim codes -------------------------------------------------------------
