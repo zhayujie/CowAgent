@@ -497,6 +497,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     }
     const trimmed = text.trim()
     if (compacting || (!trimmed && attachments.length === 0)) return
+    // Sent now, the message would miss a file that is still uploading.
+    if (uploading && !isStreaming) {
+      flashMicError(t('queue_uploading'))
+      return
+    }
     if (!submitOrQueue(trimmed, attachments, spokenRef.current)) return
     spokenRef.current = false
     setText('')
@@ -843,7 +848,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   // While a reply runs, a non-empty composer sends into the waiting list and an
   // empty one stops the reply, so one button covers send, queue and stop.
   const showStop = isStreaming && !hasContent
-  const canSend = hasContent && !compacting && !(isStreaming && uploading)
+  const canSend = hasContent && !compacting && !uploading
 
   return (
     <div className="composer-bar flex-shrink-0 border-t border-default bg-surface px-4 py-3">
