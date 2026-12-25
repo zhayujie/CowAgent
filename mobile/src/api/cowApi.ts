@@ -218,6 +218,7 @@ export async function sendMessage(
       agent_id: agentId,
       attachments: extra.attachments?.length ? extra.attachments : undefined,
       is_voice: extra.isVoice || undefined,
+      client_type: deviceInfo().platform,
     },
   });
 }

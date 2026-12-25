@@ -1208,6 +1208,12 @@ class WebChannel(ChatChannel):
             context["receiver"] = session_id
             context["request_id"] = request_id
             context["agent_id"] = resolved_agent_id
+            # Which app it was sent from. The channel stays "web" for all of them.
+            try:
+                from channel.web.api.devices import request_client_type
+                context["client_type"] = request_client_type(json_data.get("client_type"))
+            except Exception as e:
+                logger.debug(f"[WebChannel] Client type unknown: {e}")
             # Addressing a teammate hands them the turn. The conversation still
             # belongs to `resolved_agent_id`, so this only changes who answers.
             # The composer already knows who it wrote; parsing the text is the

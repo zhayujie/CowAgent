@@ -1296,6 +1296,8 @@ class AgentBridge:
                 parent_run_id=parent_run_id,
                 task_id=task_id,
                 task_source=task_source,
+                channel_type=str((context.get("channel_type") if context else "") or ""),
+                client_type=str((context.get("client_type") if context else "") or ""),
             )
             # Set last: once the ambient id changes, the caller owes us a reset.
             token = set_agent_run_id(run_id)

@@ -130,6 +130,22 @@ def describe_client(info=None) -> Tuple[str, str, str]:
     return name or (product.group(0) if product else "Device"), platform or "other", version
 
 
+def request_client_type(named=None) -> str:
+    """The app this request comes from, as one of ``devices.PLATFORMS``.
+
+    Current apps name themselves. Older ones are known by the device they
+    signed in as, and without a sign-in by their request headers.
+    """
+    if isinstance(named, str) and named in devices.PLATFORMS:
+        return named
+    device = devices.verify(_current_device_token())
+    if device and device.get("platform") not in (None, "", "other"):
+        return device["platform"]
+    if web.ctx.env.get("HTTP_X_COW_DESKTOP_TOKEN"):
+        return "desktop"
+    return describe_client()[1]
+
+
 def issue_password_device(info=None) -> str:
     """Register the caller as a device signed in with the password; sets the
     console cookie and returns the token for clients that send it back in a

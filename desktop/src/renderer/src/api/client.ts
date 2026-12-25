@@ -585,6 +585,7 @@ class ApiClient {
     if (agentId) body.agent_id = agentId
     if (opts?.speakerAgentId) body.speaker_agent_id = opts.speakerAgentId
     if (opts?.display) body.display = opts.display
+    body.client_type = 'desktop'
     return this.request('/message', {
       method: 'POST',
       body: JSON.stringify(body),

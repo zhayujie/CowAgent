@@ -126,6 +126,17 @@ CREATE INDEX IF NOT EXISTS idx_runs_task
     ON runs (task_source, task_id);
 """
 
+# Added after the runs table first shipped; CREATE TABLE IF NOT EXISTS never
+# adds them to an existing table. Empty on runs recorded before that.
+# channel_type is the channel the turn came in through. client_type is the app
+# behind it (web / desktop / ios / android / harmony): every console client
+# shares the "web" channel, which delivery and session lists rely on, so the
+# app is told apart here and never by a new channel_type.
+_RUNS_ADDED_COLUMNS = (
+    ("channel_type", "TEXT NOT NULL DEFAULT ''"),
+    ("client_type", "TEXT NOT NULL DEFAULT ''"),
+)
+
 # Artifacts are auxiliary too: an index of the user-facing files conversations
 # produced, so they can be browsed in one place instead of session by session.
 # One logical row per (agent_id, path), kept unique by record_artifacts inside
@@ -1486,6 +1497,7 @@ class ConversationStore:
         (
             run_id, agent_id, user_id, session_id, parent_run_id,
             task_id, task_source, status, started_at, ended_at, error, raw_extras,
+            channel_type, client_type,
         ) = row
         try:
             extras = json.loads(raw_extras) if raw_extras else {}
@@ -1506,11 +1518,14 @@ class ConversationStore:
             "ended_at": ended_at,
             "error": error,
             "extras": extras,
+            "channel_type": channel_type,
+            "client_type": client_type,
         }
 
     _RUN_COLUMNS = (
         "run_id, agent_id, user_id, session_id, parent_run_id, "
-        "task_id, task_source, status, started_at, ended_at, error, extras"
+        "task_id, task_source, status, started_at, ended_at, error, extras, "
+        "channel_type, client_type"
     )
 
     def create_run(
@@ -1526,6 +1541,8 @@ class ConversationStore:
         status: str = "running",
         extras: Optional[Dict[str, Any]] = None,
         started_at: Optional[float] = None,
+        channel_type: str = "",
+        client_type: str = "",
     ) -> bool:
         """Record the start of a run. Idempotent: a second call with the same
         run_id is ignored so a retried entry point does not duplicate the row.
@@ -1552,12 +1569,13 @@ class ConversationStore:
                         INSERT OR IGNORE INTO runs
                             (run_id, agent_id, user_id, session_id, parent_run_id,
                              task_id, task_source, status, started_at, ended_at,
-                             error, extras)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?)
+                             error, extras, channel_type, client_type)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)
                         """,
                         (
                             run_id, agent_id, user_id, session_id, parent_run_id,
                             task_id, task_source, status, now, extras_json,
+                            channel_type, client_type,
                         ),
                     )
                     return cur.rowcount > 0
@@ -1859,7 +1877,7 @@ class ConversationStore:
         extras = detail.pop("extras", {}) or {}
         detail["task_name"] = extras.get("task_name", "")
         detail["action_type"] = extras.get("action_type", "")
-        detail["channel_type"] = extras.get("channel_type", "")
+        detail["channel_type"] = extras.get("channel_type") or run["channel_type"]
         detail["instance_id"] = extras.get("instance_id", "")
         detail["trigger"] = extras.get("trigger", "")
         detail["output_preview"] = extras.get("output_preview", "")
@@ -2638,6 +2656,16 @@ class ConversationStore:
         try:
             self._retire_incompatible_runs_table(conn)
             conn.executescript(_RUNS_DDL)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+            for name, decl in _RUNS_ADDED_COLUMNS:
+                if name in cols:
+                    continue
+                try:
+                    conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {decl}")
+                except sqlite3.OperationalError as e:
+                    # Another process opening the same file got there first.
+                    if "duplicate column" not in str(e).lower():
+                        raise
             conn.commit()
             self._runs_ready = True
         except Exception as e:
@@ -3362,16 +3390,22 @@ def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> 
             if "runs" in src_tables:
                 # runs already carry agent_id (uuid run_id never collides);
                 # backfill only the empties to this source's owner.
+                run_cols = {row[1] for row in conn.execute("PRAGMA src.table_info(runs)")}
+                channel_type, client_type = (
+                    name if name in run_cols else "''" for name, _ in _RUNS_ADDED_COLUMNS
+                )
                 conn.execute(
-                    """
+                    f"""
                     INSERT OR IGNORE INTO runs
                         (run_id, agent_id, user_id, session_id, parent_run_id,
-                         task_id, task_source, status, started_at, ended_at, error, extras)
+                         task_id, task_source, status, started_at, ended_at, error, extras,
+                         channel_type, client_type)
                     SELECT run_id,
                            CASE WHEN COALESCE(agent_id, '') = '' THEN ? ELSE agent_id END,
                            user_id, session_id, parent_run_id,
                            task_id, task_source, status, started_at, ended_at,
-                           COALESCE(error, ''), COALESCE(extras, '')
+                           COALESCE(error, ''), COALESCE(extras, ''),
+                           {channel_type}, {client_type}
                     FROM src.runs
                     """,
                     (agent_id,),
