@@ -109,13 +109,17 @@ def ensure_workspace(workspace_dir: str, create_templates: bool = True) -> Works
     )
 
 
-def load_context_files(workspace_dir: str, files_to_load: Optional[List[str]] = None) -> List[ContextFile]:
+def load_context_files(workspace_dir: str, files_to_load: Optional[List[str]] = None,
+                       user_id: str = "") -> List[ContextFile]:
     """
     Load the workspace context files.
 
     Args:
         workspace_dir: workspace directory
         files_to_load: list of files (relative paths) to load; if None, load all standard files
+        user_id: the member whose USER.md to load instead of the owner's (see
+            agent.user_profile). Setting the Agent up is the owner's to do, so
+            theirs come without BOOTSTRAP.md.
 
     Returns:
         A list of ContextFile objects.
@@ -129,13 +133,17 @@ def load_context_files(workspace_dir: str, files_to_load: Optional[List[str]] = 
             DEFAULT_MEMORY_FILENAME,     # Long-term memory (frozen snapshot)
             DEFAULT_BOOTSTRAP_FILENAME,  # Only exists when onboarding is incomplete
         ]
+        if user_id:
+            files_to_load.remove(DEFAULT_BOOTSTRAP_FILENAME)
     
+    from agent import user_profile
     from agent.tools.utils.credentials import is_credential_path
 
     context_files = []
     
     for filename in files_to_load:
-        filepath = os.path.join(workspace_dir, filename)
+        path = user_profile.path_of(user_id) if filename == DEFAULT_USER_FILENAME else filename
+        filepath = os.path.join(workspace_dir, path)
         
         if not os.path.exists(filepath):
             continue
@@ -167,7 +175,7 @@ def load_context_files(workspace_dir: str, files_to_load: Optional[List[str]] = 
                 content = _truncate_memory_content(content)
             
             context_files.append(ContextFile(
-                path=filename,
+                path=path,
                 content=content
             ))
             

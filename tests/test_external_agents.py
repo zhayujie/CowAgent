@@ -179,7 +179,7 @@ def test_extra_roots_are_writable_outside_read_only():
 def test_session_opens_with_where_web_pages_go(tmp_path, monkeypatch):
     from agent.external import assets
 
-    monkeypatch.setattr(assets, "_core_files", lambda workspace: [])
+    monkeypatch.setattr(assets, "_core_files", lambda workspace, user_id="": [])
     monkeypatch.setattr(assets, "_skills_context", lambda agent_id: "")
     monkeypatch.setattr("common.publish.build_publish_prompt", lambda ws: [f"pages go to {ws}/websites"])
     spec = parse_spec({"id": "codex", "command": "y", "workspace": str(tmp_path), "share_assets": False})

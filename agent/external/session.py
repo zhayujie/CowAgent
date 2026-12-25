@@ -347,6 +347,9 @@ class ExternalSession:
         self._busy = threading.Lock()
         self._turn: Optional[Turn] = None
         self._exchanges: List[dict] = []
+        # The member this conversation is with, by name; "" for the owner or a
+        # group. Notes made from it say so.
+        self.speaker = ""
         self._exchanges_lock = threading.Lock()
         self.prompts = 0
         self.resumed = False
@@ -632,7 +635,10 @@ class ExternalSession:
 
     def exchanges(self) -> List[dict]:
         with self._exchanges_lock:
-            return list(self._exchanges)
+            turns = list(self._exchanges)
+        if not self.speaker:
+            return turns
+        return [{**t, "content": f"{self.speaker}: {t['content']}"} if t["role"] == "user" else t for t in turns]
 
     def close(self) -> None:
         conn, self._conn, self._session_id = self._conn, None, None

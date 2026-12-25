@@ -137,11 +137,12 @@ def _publish_rules(spec) -> str:
         return ""
 
 
-def session_context(spec) -> str:
+def session_context(spec, user_id: str = "") -> str:
     """What opens a session: the Agent's core files, the shared long-term
     memory and knowledge index when it shares CowAgent's data, the skills
-    picked for it, and where its web pages and shared files go."""
-    parts = _core_files(spec.workspace)
+    picked for it, and where its web pages and shared files go. In a member's
+    conversation the profile is that member's."""
+    parts = _core_files(spec.workspace, user_id)
     root = memory_root(spec)
     if root:
         parts += _shared_memory(root)
@@ -156,7 +157,7 @@ def session_context(spec) -> str:
     return "Context from CowAgent, as of the start of this session:\n\n" + "\n\n".join(parts)
 
 
-def _core_files(workspace: str) -> List[str]:
+def _core_files(workspace: str, user_id: str = "") -> List[str]:
     from agent.prompt.workspace import (
         DEFAULT_AGENT_FILENAME, DEFAULT_RULE_FILENAME, DEFAULT_USER_FILENAME, load_context_files,
     )
@@ -164,13 +165,13 @@ def _core_files(workspace: str) -> List[str]:
     if not workspace:
         return []
     names = [DEFAULT_AGENT_FILENAME, DEFAULT_USER_FILENAME, DEFAULT_RULE_FILENAME]
-    files = {os.path.basename(f.path): f.content for f in load_context_files(workspace, names)}
+    files = {os.path.basename(f.path): f.content for f in load_context_files(workspace, names, user_id=user_id)}
     if DEFAULT_USER_FILENAME not in files:
         # Created before it had a profile of its own: the operator's.
         default_ws = _default_workspace()
         if default_ws:
             files.update({DEFAULT_USER_FILENAME: f.content
-                          for f in load_context_files(default_ws, [DEFAULT_USER_FILENAME])})
+                          for f in load_context_files(default_ws, [DEFAULT_USER_FILENAME], user_id=user_id)})
     return [files[name] for name in names if name in files]
 
 

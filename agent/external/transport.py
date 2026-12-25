@@ -287,12 +287,27 @@ class _SessionPool:
 
 
 def _new_session(spec: ExternalAgentSpec, mode: str, cwd: str, root: str, context: str,
-                 write_roots: Optional[List[str]] = None) -> ExternalSession:
+                 write_roots: Optional[List[str]] = None, speaker: str = "") -> ExternalSession:
     from agent.external import assets, tools
 
-    return ExternalSession(spec, mode, cwd, child_env(spec), protected_paths(), root=root,
-                           context=context, tools=tools.bridge(), memory_root=assets.memory_root(spec),
-                           write_roots=write_roots)
+    session = ExternalSession(spec, mode, cwd, child_env(spec), protected_paths(), root=root,
+                              context=context, tools=tools.bridge(), memory_root=assets.memory_root(spec),
+                              write_roots=write_roots)
+    session.speaker = speaker
+    return session
+
+
+def _introduce(spec: ExternalAgentSpec, person: str) -> str:
+    """The name of the member a turn is from, whose USER.md is made ready."""
+    if not person:
+        return ""
+    from agent import members, user_profile
+    from agent.external import assets
+
+    name, workspace = members.name_of(person), spec.workspace or assets._default_workspace()
+    if workspace:
+        user_profile.ensure(workspace, person, name)
+    return name
 
 
 def _inside(path: str, root: str) -> bool:
@@ -370,14 +385,16 @@ class ExternalAgentTransport(PeerTransport):
 
             # Read every turn, so an edited persona or a new memory reaches it
             # on the next turn rather than whenever the session ends.
-            context = assets.session_context(spec)
+            speaker = _introduce(spec, request.profile_of)
+            context = assets.session_context(spec, request.profile_of)
             # Its web pages go to its websites/ dir (see session_context), which
             # lies outside cwd when the conversation works in a project.
             publish = assets.publish_dir(spec)
             extra_roots = [publish] if publish and not _inside(publish, cwd) else []
             session = self.pool.acquire(
                 spec, request.root_session_id, mode, cwd,
-                factory=lambda: _new_session(spec, mode, cwd, request.root_session_id, context, extra_roots),
+                factory=lambda: _new_session(spec, mode, cwd, request.root_session_id, context, extra_roots,
+                                             speaker),
                 context=context,
             )
         except Exception as e:

@@ -344,12 +344,14 @@ class Agent:
         try:
             from agent.prompt import load_context_files, PromptBuilder
 
+            # Set while a member other than the owner is talking.
+            member = getattr(self, "_profile_of", "")
             if self.skill_manager:
                 self.skill_manager.refresh_skills(use_cache=True)
 
             context_files = None
             if self.workspace_dir and not self.skip_context_files:
-                context_files = load_context_files(self.workspace_dir)
+                context_files = load_context_files(self.workspace_dir, user_id=member)
 
             try:
                 from common import i18n
@@ -369,6 +371,10 @@ class Agent:
                 project_dir=self.project_dir,
                 permission_mode=self.effective_permission_mode(),
             )
+            if member and self.workspace_dir:
+                from agent.user_profile import point_to
+
+                full = point_to(full, self.workspace_dir, member)
             if self.extra_system_suffix:
                 full = f"{full}\n\n{self.extra_system_suffix}"
             return full

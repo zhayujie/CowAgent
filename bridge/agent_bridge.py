@@ -1008,6 +1008,7 @@ class AgentBridge:
         task_override: Optional[str] = None,
         user_persisted_out: Optional[list] = None,
         context: Context = None,
+        profile_of: str = "",
     ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
@@ -1055,6 +1056,7 @@ class AgentBridge:
             mode=MODE_SPEAK,
             history=tuple(self._shared_history(session_id, owner.id)),
             permission_mode=permission_mode,
+            profile_of=profile_of,
             cancel=cancel_event,
         )
         logger.info(
@@ -1553,6 +1555,21 @@ class AgentBridge:
             else:
                 cleaned.append(message)
         return cleaned
+
+    @staticmethod
+    def _introduce(agent, context: Context) -> None:
+        """Tell the Agent who this turn is from: their USER.md, and their name
+        in what it notes down (see ``members.profile_of``)."""
+        from agent import members, user_profile
+
+        person = members.profile_of(context)
+        agent._profile_of = person
+        agent._speaker = members.name_of(person) if person else ""
+        memory = getattr(agent, "memory_manager", None)
+        if memory:
+            memory.flush_manager.speaker = agent._speaker
+        if person and agent.workspace_dir:
+            user_profile.ensure(str(agent.workspace_dir), person, agent._speaker)
 
     def _begin_run(self, session_id: str, agent_id: str, context: Context = None):
         """Open a run for this turn and make its id the ambient one.
@@ -2095,6 +2112,8 @@ class AgentBridge:
         run_status = "done"
         run_error = ""
         try:
+            from agent.members import profile_of
+
             # Extract session_id from context for user isolation
             if context:
                 session_id = context.kwargs.get("session_id") or context.get("session_id")
@@ -2165,6 +2184,7 @@ class AgentBridge:
                     task_override=model_query_override,
                     user_persisted_out=user_persisted_out,
                     context=context,
+                    profile_of=profile_of(context),
                 )
                 if channel_type == "web":
                     context["output_truncated"] = getattr(reply, "output_truncated", False)
@@ -2186,6 +2206,7 @@ class AgentBridge:
                         task_override=model_query_override,
                         user_persisted_out=user_persisted_out,
                         context=context,
+                        profile_of=profile_of(context),
                     )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
@@ -2324,6 +2345,7 @@ class AgentBridge:
             agent._current_session_id = session_id
             agent._current_agent_id = resolved_agent_id
             agent._current_context = context
+            self._introduce(agent, context)
 
             # Bound the in-memory context for scheduler sessions before each run.
             # Scheduler sessions are stable per-task and append every trigger,

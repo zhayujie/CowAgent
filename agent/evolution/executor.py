@@ -91,8 +91,9 @@ def _builtin_skill_names() -> set:
         return set()
 
 
-def _build_transcript(messages: List[dict], max_chars: int = 12000) -> str:
-    """Render the session messages into a compact text transcript."""
+def _build_transcript(messages: List[dict], max_chars: int = 12000, user: str = "") -> str:
+    """Render the session messages into a compact text transcript. ``user``
+    names who is talking when several people share the Agent."""
     lines: List[str] = []
     for msg in messages:
         role = msg.get("role", "")
@@ -102,7 +103,7 @@ def _build_transcript(messages: List[dict], max_chars: int = 12000) -> str:
         text = _extract_text(content)
         if not text.strip():
             continue
-        speaker = "User" if role == "user" else "Assistant"
+        speaker = (user or "User") if role == "user" else "Assistant"
         lines.append(f"{speaker}: {text.strip()}")
     transcript = "\n".join(lines)
     # Keep the most RECENT context if oversized (tail is most relevant).
@@ -457,7 +458,7 @@ def run_evolution_for_session(
         if done > total_msgs:
             done = 0  # history was trimmed/reset; start fresh
         new_messages = all_messages[done:]
-        transcript = _build_transcript(new_messages)
+        transcript = _build_transcript(new_messages, user=getattr(agent, "_speaker", ""))
         if not transcript.strip():
             # Routine no-op: the per-minute scan hits every idle session. Advance
             # the cursor so we don't re-scan the same tail; no log (pure noise).
@@ -549,6 +550,8 @@ def run_evolution_for_session(
         # that _select_tools()/_guard_tools() intentionally withheld. Without this
         # flag the review boundary would be re-opened on the first LLM turn.
         review_agent._evolution_restricted = True
+        # The conversation's person, so the review reads the right USER.md.
+        review_agent._profile_of = getattr(agent, "_profile_of", "")
         # Reuse the live model so it follows the user's configured model.
         review_agent.model = agent.model
         # Inject the evolution task brief AFTER the full system prompt: the agent

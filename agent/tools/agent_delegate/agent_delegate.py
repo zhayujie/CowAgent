@@ -733,6 +733,7 @@ class AgentDelegateTool(BaseTool):
         the run happens elsewhere. The teammate is sent the whole team as
         profiles so it can name them on its own roster and hand work onward.
         """
+        from agent.members import profile_of
         from agent.multiagent import InvokeRequest, PeerAgent, get_transport, resolve_teammate
 
         transport = get_transport()
@@ -757,6 +758,7 @@ class AgentDelegateTool(BaseTool):
             peers=tuple(p for p in peers if p is not None),
             timeout_seconds=policy.timeout_seconds,
             permission_mode=self._inherited_permission_mode(source.id) or "",
+            profile_of=profile_of(self.current_context),
             cancel=self.cancel_event,
         )
         started_at = time.monotonic()

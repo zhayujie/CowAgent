@@ -296,6 +296,9 @@ class MemoryFlushManager:
         self._daily_inflight_hashes: set = set()  # Day-level hashes dispatched, not yet settled
         self._last_dream_input_hash: str = ""  # "{date}:{daily_hash}" of last dream, for dedup
         self._last_flush_thread: Optional[threading.Thread] = None
+        # Whose conversation this is when several people share the memory, so a
+        # note says who it is about. "" for the owner.
+        self.speaker = ""
     
     def get_today_memory_file(self, user_id: Optional[str] = None, ensure_exists: bool = False) -> Path:
         """Get today's memory file path: memory/YYYY-MM-DD.md"""
@@ -843,17 +846,17 @@ class MemoryFlushManager:
                     # keeping. No text at all is a failed answer, e.g. a
                     # thinking model that ran out of output budget.
                     logger.warning("[MemoryFlush] LLM returned no summary text, using fallback")
-                    return self._extract_summary_fallback(messages, max_messages) or None
+                    return self._extract_summary_fallback(messages, max_messages, self.speaker) or None
                 if not _is_empty_sentinel(summary):
                     return summary.strip()
                 logger.info("[MemoryFlush] LLM returned empty sentinel, skipping write")
                 return ""
             except Exception as e:
                 logger.warning(f"[MemoryFlush] LLM summarization failed, using fallback: {e}")
-                return self._extract_summary_fallback(messages, max_messages) or None
+                return self._extract_summary_fallback(messages, max_messages, self.speaker) or None
         else:
             logger.info("[MemoryFlush] No LLM model available, using rule-based fallback")
-            return self._extract_summary_fallback(messages, max_messages)
+            return self._extract_summary_fallback(messages, max_messages, self.speaker)
 
     def _format_conversation_for_summary(self, messages: List[Dict], max_messages: int = 0) -> str:
         """Format messages into readable conversation text for LLM summarization."""
@@ -866,7 +869,7 @@ class MemoryFlushManager:
                 continue
             text = text.strip()
             if role == "user":
-                lines.append(f"用户: {text[:500]}")
+                lines.append(f"{self.speaker or '用户'}: {text[:500]}")
             elif role == "assistant":
                 lines.append(f"助手: {text[:500]}")
         return "\n".join(lines)
@@ -962,13 +965,14 @@ class MemoryFlushManager:
         return text.split("\n")[0].strip()[:max_len]
 
     @staticmethod
-    def _extract_summary_fallback(messages: List[Dict], max_messages: int = 0) -> str:
+    def _extract_summary_fallback(messages: List[Dict], max_messages: int = 0, speaker: str = "") -> str:
         """
         Rule-based summary of discarded messages.
         Format: "用户问了X; 助手回答了Y" per event, compact and readable.
         """
         msgs = messages if max_messages == 0 else messages[-max_messages * 2:]
 
+        who = speaker or "用户"
         events: List[str] = []
         current_user_text = ""
         for msg in msgs:
@@ -985,13 +989,13 @@ class MemoryFlushManager:
             elif role == "assistant" and current_user_text:
                 reply_summary = MemoryFlushManager._extract_first_meaningful_line(text)
                 if reply_summary:
-                    events.append(f"- 用户: {current_user_text} → 回复: {reply_summary}")
+                    events.append(f"- {who}: {current_user_text} → 回复: {reply_summary}")
                 else:
-                    events.append(f"- 用户: {current_user_text}")
+                    events.append(f"- {who}: {current_user_text}")
                 current_user_text = ""
 
         if current_user_text:
-            events.append(f"- 用户: {current_user_text}")
+            events.append(f"- {who}: {current_user_text}")
 
         return "\n".join(events[:10])
     

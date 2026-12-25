@@ -9,6 +9,7 @@
   talked to, and an approval in a group takes an admin or whoever set the task
   up, unless it names an approver;
 - members and Agents are sorted into folders;
+- memory is shared; each member has a USER.md of their own.
 """
 
 import json
@@ -18,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 import config
-from agent import members, org
+from agent import members, org, user_profile
 from agent.guest import contacts, store
 from agent.members import MemberError
 from agent.task import approval, commands, targets
@@ -402,6 +403,77 @@ def test_a_task_for_a_member_reaches_the_chat_they_last_used(env, monkeypatch):
 
 
 # -- memory -----------------------------------------------------------------------------------
+
+def test_whose_profile_a_turn_reads(env):
+    lin, boss = _add(), _add("Boss", "boss", "admin")
+
+    def scope(**kwargs):
+        return members.profile_of(Context(ContextType.TEXT, "hi", kwargs=kwargs))
+
+    assert scope() == "" and scope(member_id=members.OWNER_ID) == ""
+    assert scope(member_id=lin.id) == lin.id and scope(member_id=boss.id) == boss.id
+    assert scope(member_id=lin.id, isgroup=True) == ""
+    assert scope(on_behalf_of=lin.id) == lin.id and scope(on_behalf_of=lin.id, from_group=True) == ""
+    assert not contacts.is_admin_turn(Context(ContextType.TEXT, "hi", kwargs={
+        "channel_type": "agent", "on_behalf_of": boss.id}))
+
+
+def test_only_the_profile_is_ones_own(tmp_path):
+    from agent.prompt import load_context_files
+
+    for name in ("AGENT.md", "USER.md", "RULE.md", "MEMORY.md", "BOOTSTRAP.md"):
+        (tmp_path / name).write_text(f"shared {name}", encoding="utf-8")
+    user_profile.ensure(str(tmp_path), "m_1", "Lin")
+    files = {f.path: f.content for f in load_context_files(str(tmp_path), user_id="m_1")}
+    assert set(files) == {"AGENT.md", "RULE.md", "MEMORY.md", "memory/users/m_1/USER.md"}
+    assert "Lin" in files["memory/users/m_1/USER.md"] and files["MEMORY.md"] == "shared MEMORY.md"
+
+    prompt = f"{tmp_path}/USER.md, `USER.md`, {tmp_path}/MEMORY.md, memory/YYYY-MM-DD.md"
+    mine = user_profile.point_to(prompt, str(tmp_path), "m_1")
+    assert mine == (f"{tmp_path}/memory/users/m_1/USER.md, `memory/users/m_1/USER.md`, "
+                    f"{tmp_path}/MEMORY.md, memory/YYYY-MM-DD.md")
+    assert user_profile.point_to(mine, str(tmp_path), "m_1") == mine
+
+    path = tmp_path / user_profile.path_of("m_1")
+    path.write_text("edited", encoding="utf-8")
+    user_profile.ensure(str(tmp_path), "m_1", "Lin")
+    assert path.read_text(encoding="utf-8") == "edited"
+
+
+def test_shared_notes_say_whose_conversation_they_come_from(tmp_path):
+    from agent.evolution.executor import _build_transcript
+    from agent.external.session import ExternalSession
+    from agent.memory.summarizer import MemoryFlushManager
+
+    said = [{"role": "user", "content": "Reports go out on Mondays"}, {"role": "assistant", "content": "Noted."}]
+    notes = MemoryFlushManager(tmp_path)
+    assert "用户: Reports" in notes._format_conversation_for_summary(said)
+    notes.speaker = "Lin"
+    assert "Lin: Reports" in notes._format_conversation_for_summary(said)
+    assert "Lin: Reports" in notes._summarize_messages(said)
+    assert "User: Reports" in _build_transcript(said) and "Lin: Reports" in _build_transcript(said, user="Lin")
+
+    import threading
+
+    session = ExternalSession.__new__(ExternalSession)
+    session._exchanges, session._exchanges_lock, session.speaker = said, threading.Lock(), ""
+    assert session.exchanges() == said
+    session.speaker = "Lin"
+    assert session.exchanges()[0]["content"].startswith("Lin: ") and said[0]["content"].startswith("Reports")
+
+
+def test_a_turn_introduces_whoever_sent_it(env, tmp_path):
+    from bridge.agent_bridge import AgentBridge
+
+    lin = _add()
+    notes = SimpleNamespace(speaker="")
+    agent = SimpleNamespace(workspace_dir=str(tmp_path), memory_manager=SimpleNamespace(flush_manager=notes))
+    AgentBridge._introduce(agent, Context(ContextType.TEXT, "hi", kwargs={"member_id": lin.id}))
+    assert (agent._profile_of, notes.speaker) == (lin.id, "Lin")
+    assert "Lin" in (tmp_path / user_profile.path_of(lin.id)).read_text(encoding="utf-8")
+    AgentBridge._introduce(agent, Context(ContextType.TEXT, "hi", kwargs={"member_id": lin.id, "isgroup": True}))
+    assert (agent._profile_of, notes.speaker) == ("", "")
+
 
 def test_a_member_opens_the_teams_files_but_not_the_machines(app, env, monkeypatch):
     from urllib.parse import quote

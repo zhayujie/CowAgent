@@ -79,6 +79,9 @@ class InvokeRequest:
     ``permission_mode`` is the calling Agent's mode; the far side may only
     narrow its own mode with it. Empty leaves the far side's default.
 
+    ``profile_of`` is the member the turn is from, whose USER.md it reads; ""
+    for the owner. A transport to another device has no use for it.
+
     ``cancel`` is set when the caller's own turn is cancelled; a transport
     that can stop the teammate early should watch it.
     """
@@ -97,6 +100,7 @@ class InvokeRequest:
     mode: str = MODE_DELEGATE
     history: Tuple[dict, ...] = ()
     permission_mode: str = ""
+    profile_of: str = ""
     cancel: Any = field(default=None, compare=False, repr=False)
 
 
