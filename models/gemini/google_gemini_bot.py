@@ -158,8 +158,18 @@ class GoogleGeminiBot(Bot):
             return base.rstrip('/')
         return "https://generativelanguage.googleapis.com"
 
+    @staticmethod
+    def _drop_unanswered_query(session):
+        """Forget the query a failed call left in the session.
+
+        The error text is not the model's answer: keeping it as an assistant
+        turn would send it back to the model with every later request.
+        """
+        if session.messages and session.messages[-1].get("role") == "user":
+            session.messages.pop()
+
     def reply(self, query, context: Context = None) -> Reply:
-        session_id = None
+        session = None
         try:
             if context.type != ContextType.TEXT:
                 logger.warn(f"[Gemini] Unsupported message type, type={context.type}")
@@ -180,7 +190,7 @@ class GoogleGeminiBot(Bot):
             if isinstance(response, dict) and response.get("error"):
                 error_message = response.get("message", "Failed to invoke [Gemini] api!")
                 logger.error(f"[Gemini] API error: {error_message}")
-                self.sessions.session_reply(error_message, session_id)
+                self._drop_unanswered_query(session)
                 return Reply(ReplyType.ERROR, error_message)
 
             choices = response.get("choices", []) if isinstance(response, dict) else []
@@ -200,14 +210,14 @@ class GoogleGeminiBot(Bot):
                     logger.warning(f"[Gemini] Safety rating: {category} - {probability}")
 
             error_message = "No valid response generated due to safety constraints."
-            self.sessions.session_reply(error_message, session_id)
+            self._drop_unanswered_query(session)
             return Reply(ReplyType.ERROR, error_message)
                     
         except Exception as e:
             logger.error(f"[Gemini] Error generating response: {str(e)}", exc_info=True)
             error_message = "Failed to invoke [Gemini] api!"
-            if session_id:
-                self.sessions.session_reply(error_message, session_id)
+            if session is not None:
+                self._drop_unanswered_query(session)
             return Reply(ReplyType.ERROR, error_message)
             
     def _convert_to_gemini_messages(self, messages: list):
