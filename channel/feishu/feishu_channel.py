@@ -1131,6 +1131,9 @@ class FeiShuChanel(ChatChannel):
                 logger.info(f"[FeiShu] Sending text before file: {reply.text_content[:50]}...")
                 text_reply = Reply(ReplyType.TEXT, reply.text_content)
                 self._send(text_reply, context)
+                # A failed upload raises and ChatChannel._send retries this
+                # send(); clear the text so the retry does not post it again.
+                reply.text_content = None
                 import time
                 time.sleep(0.3)  # 短暂延迟，确保文本先到达
 
