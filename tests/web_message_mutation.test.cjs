@@ -158,6 +158,24 @@ test('regenerating across a switch resends to the original session without paint
     assert.equal(s.events.includes('bot:add'), false);
 });
 
+test('regenerating removes the replies of every teammate, but not a pushed result', async () => {
+    const s = setup();
+    const bot = seq => {
+        const el = { role: 'bot', dataset: { seq }, classList: s.nodes[1].classList,
+            get nextElementSibling() { return s.nodes[s.nodes.indexOf(el) + 1] || null; },
+            get previousElementSibling() { return s.nodes[s.nodes.indexOf(el) - 1] || null; },
+            remove() { s.nodes.splice(s.nodes.indexOf(el), 1); } };
+        return el;
+    };
+    const pushed = bot('2.6');
+    pushed.dataset.standalone = '1';
+    s.nodes.splice(2, 0, bot('2.5'), pushed);
+    s.respond();
+    await s.context.regenerateResponse(s.nodes[2]);
+    await settle();
+    assert.deepEqual(s.ids(), ['2.6', '3', '4']);
+});
+
 test('a standalone task result cannot regenerate an unrelated question', async () => {
     const chat = setup();
     const result = chat.nodes[3];

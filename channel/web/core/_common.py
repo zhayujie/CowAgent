@@ -1015,6 +1015,12 @@ def _addressed_agent_id(text: str, roster: List[dict]) -> str:
     return addressed_agent_id(text, roster)
 
 
+def _addressed_agent_ids(text: str, roster: List[dict]) -> List[str]:
+    from agent.team_addressing import addressed_agent_ids
+
+    return addressed_agent_ids(text, roster)
+
+
 def _live_channel_manager():
     """Return the running ChannelManager, or None if the app is not up yet.
 

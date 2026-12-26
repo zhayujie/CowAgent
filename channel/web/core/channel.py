@@ -28,7 +28,7 @@ from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, check_prefix
 from channel.web.core import providers
 from channel.web.core._common import (
-    _addressed_agent_id, _attachment_refs, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
+    _addressed_agent_ids, _attachment_refs, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
     _client_plays_growing_audio,
     _desktop_token_matches, _first_value, _get_upload_dir, _get_workspace_root,
     IMAGE_EXTENSIONS, _is_loopback_request, _is_password_enabled,
@@ -262,8 +262,9 @@ class WebChannel(ChatChannel):
                 # Absolutize workspace-relative media so images/videos the agent
                 # embedded render for non-default agents too. Only affects the
                 # displayed copy; TTS below still reads the original text.
-                display_content = content
-                if reply.type == ReplyType.TEXT and content:
+                multi_streamed = bool(getattr(reply, "multi_speaker_streamed", False))
+                display_content = "" if multi_streamed else content
+                if not multi_streamed and reply.type == ReplyType.TEXT and content:
                     try:
                         display_content = _rewrite_relative_media(
                             content, _get_workspace_root(session_id, agent_id)
@@ -286,7 +287,7 @@ class WebChannel(ChatChannel):
                 # blocked; the resulting audio URL is pushed via a follow-up
                 # `voice_attach` SSE event and persisted to messages.extras.
                 tts_pending = False
-                if reply.type == ReplyType.TEXT and content.strip():
+                if not multi_streamed and reply.type == ReplyType.TEXT and content.strip():
                     tts_pending = self._maybe_dispatch_auto_tts(
                         request_id, session_id, content, context
                     )
@@ -635,18 +636,18 @@ class WebChannel(ChatChannel):
                     publish(payload)
 
             elif event_type in ("agent_start", "turn_end"):
-                self._mark_stored_point(request_id, advance_only=event_type == "turn_end")
+                self._mark_stored_point(request_id)
 
         return on_event
 
-    def _mark_stored_point(self, request_id: str, advance_only: bool) -> None:
+    def _mark_stored_point(self, request_id: str) -> None:
         """Record where the stored transcript and the event log line up.
 
         The run starts after its query is stored, and each step is stored
         before turn_end is announced, so at either moment the newest stored
-        message and the newest event describe the same point. A step that did
-        not get stored leaves the transcript where it was; the earlier mark
-        then stays, rather than one that would skip the missing step.
+        message and the newest event describe the same point. When nothing new
+        was stored (a lost step, or the next teammate just starting) the earlier
+        mark stays, rather than one that would skip what is only in the log.
         """
         with self._sse_streams_lock:
             state = self.sse_streams.get(request_id)
@@ -664,7 +665,7 @@ class WebChannel(ChatChannel):
         if stored_seq is None:
             return
         with state.condition:
-            if advance_only and state.stored_seq is not None and stored_seq <= state.stored_seq:
+            if state.stored_seq is not None and stored_seq <= state.stored_seq:
                 return
             state.stored_seq = stored_seq
             state.stored_event_seq = state.next_seq - 1
@@ -676,6 +677,7 @@ class WebChannel(ChatChannel):
         transcript up to ``stored_seq`` and follow the stream after
         ``after_seq``. ``stored_seq`` is None before the run has started, when
         nothing of the reply is stored and the whole stream is to follow.
+        ``next_speaker`` is set when a teammate has taken the floor since then.
         None when nothing is in flight. A turn still waiting in the session
         queue does not hide the one running ahead of it.
         """
@@ -700,6 +702,9 @@ class WebChannel(ChatChannel):
                     "stored_seq": state.stored_seq,
                     "after_seq": state.stored_event_seq,
                 }
+                if any(item["type"] == "peer_start" and item["seq"] > state.stored_event_seq
+                       for item, _ in state.events):
+                    live["next_speaker"] = True
             if live["stored_seq"] is not None:
                 return live
             waiting = waiting or live
@@ -1214,16 +1219,36 @@ class WebChannel(ChatChannel):
                 context["client_type"] = request_client_type(json_data.get("client_type"))
             except Exception as e:
                 logger.debug(f"[WebChannel] Client type unknown: {e}")
-            # Addressing a teammate hands them the turn. The conversation still
-            # belongs to `resolved_agent_id`, so this only changes who answers.
-            # The composer already knows who it wrote; parsing the text is the
-            # fallback for a mention typed by hand or replayed from history.
+            # Addressing one or more teammates hands them the turn in order.
+            # The conversation still belongs to `resolved_agent_id`, so this
+            # only changes who answers. The composer may pass explicit ids;
+            # parsing the text is the fallback for mentions typed by hand or
+            # sent by older clients.
             roster = _session_roster(session_id, resolved_agent_id)
-            addressed = (json_data.get("speaker_agent_id") or "").strip()
-            if not addressed or not any(item["id"] == addressed for item in roster):
-                addressed = _addressed_agent_id(typed_prompt, roster)
-            if addressed and addressed != resolved_agent_id:
-                context["speaker_agent_id"] = addressed
+            roster_ids = {item["id"] for item in roster}
+            raw_speakers = json_data.get("speaker_agent_ids")
+            addressed_list = []
+            if isinstance(raw_speakers, list):
+                for item in raw_speakers:
+                    sid = str(item or "").strip()
+                    if sid and sid in roster_ids and sid not in addressed_list:
+                        addressed_list.append(sid)
+            if not addressed_list:
+                parsed = _addressed_agent_ids(typed_prompt, roster)
+                if len(parsed) > 1:
+                    addressed_list = parsed
+                else:
+                    single = (json_data.get("speaker_agent_id") or "").strip()
+                    if single and single in roster_ids:
+                        addressed_list = [single]
+                    elif parsed:
+                        addressed_list = parsed
+            if len(addressed_list) > 1:
+                context["speaker_agent_ids"] = addressed_list
+                if addressed_list[0] != resolved_agent_id:
+                    context["speaker_agent_id"] = addressed_list[0]
+            elif len(addressed_list) == 1 and addressed_list[0] != resolved_agent_id:
+                context["speaker_agent_id"] = addressed_list[0]
             if is_voice_input:
                 # Web channel runs its own TTS post-pipeline via
                 # _maybe_dispatch_auto_tts; don't set desire_rtype here or
@@ -1245,14 +1270,17 @@ class WebChannel(ChatChannel):
 
             threading.Thread(target=self.produce, args=(context,)).start()
 
-            return json.dumps({
+            response_payload = {
                 "status": "success",
                 "request_id": request_id,
                 "stream": use_sse,
                 # Lets the live bubble carry the right name and face while the
                 # reply streams, before any of it has been persisted.
                 "speaker": context.get("speaker_agent_id") or "",
-            })
+            }
+            if len(addressed_list) > 1:
+                response_payload["speakers"] = addressed_list
+            return json.dumps(response_payload)
 
         except Exception as e:
             logger.error(f"Error processing message: {e}")

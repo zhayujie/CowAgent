@@ -10,7 +10,7 @@ import { isVoiceReplyOn, playSpeech } from '../lib/speech'
 import { useUnreadStore } from './unreadStore'
 import { parseAttachmentMarkers } from '../lib/fileKind'
 import { handoffPayload } from '../lib/handoff'
-import { leadingMention } from '../lib/mentions'
+import { leadingMentions } from '../lib/mentions'
 import { t } from '../i18n'
 import type { Artifact, ChatMessage, MessageStep, Attachment, StreamEvent, HistoryMessage, HistoryPage, AgentBadge, ContextUsage } from '../types'
 
@@ -965,7 +965,15 @@ export const useChatStore = create<ChatState>((set, get) => {
       // Empty in single-Agent mode, so those replies keep the product logo
       // exactly as before.
       const owner = sessionOwner(sid)
-      const addressed = (owner && leadingMention(text, sessionRoster(sid))?.agent.id) || ''
+      const addressedIds: string[] = []
+      if (owner) {
+        for (const m of leadingMentions(text, sessionRoster(sid))) {
+          if (m.agent.id && !addressedIds.includes(m.agent.id)) {
+            addressedIds.push(m.agent.id)
+          }
+        }
+      }
+      const addressed = addressedIds[0] || ''
       const speakerAgentId = addressed || owner
       const botMsg: ChatMessage = {
         id: botId,
@@ -986,6 +994,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           attachments: attachments.length ? attachments : undefined,
           agentId: owner || undefined,
           speakerAgentId: addressed && addressed !== owner ? addressed : undefined,
+          speakerAgentIds: addressedIds.length > 1 ? addressedIds : undefined,
           display: display || undefined,
           isVoice: spoken || !!voiceUrl,
         })

@@ -146,6 +146,32 @@ def test_prune_scheduled_pairs_keeps_newest_and_count_in_sync():
         store.close_thread_connection()
 
 
+def _by(agent_id, message):
+    return {**message, "extras": {"agent_id": agent_id}}
+
+
+def test_teammates_answering_one_message_keep_their_own_replies(tmp_path):
+    tool_use = {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "bash", "input": {}}]}
+    tool_result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "up"}]}
+    with _closing(ConversationStore(tmp_path / "index.db")) as store:
+        store.append_messages("s", [
+            _user("@Ops @Dev status?"),
+            _by("ops", tool_use), _by("ops", tool_result), _by("ops", _assistant("ops here")),
+            _by("dev", _assistant("dev here")),
+            _user("thanks"), _by("dev", _assistant("welcome")),
+        ])
+        turns = store.load_history_page("s")["messages"]
+
+        assert [(t["content"], (t.get("extras") or {}).get("agent_id")) for t in turns] == [
+            ("@Ops @Dev status?", None), ("ops here", "ops"), ("dev here", "dev"),
+            ("thanks", None), ("welcome", "dev"),
+        ]
+        # A tool call and its result stay in the reply of the one who made it.
+        assert [s["type"] for s in turns[1]["steps"]] == ["tool", "content"]
+        assert turns[1]["steps"][0]["result"] == "up"
+        assert [s["type"] for s in turns[2]["steps"]] == ["content"]
+
+
 def test_hidden_task_prompts_leave_standalone_replies_in_history(tmp_path):
     with _closing(ConversationStore(tmp_path / "index.db")) as store:
         store.append_messages("s", [
