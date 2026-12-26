@@ -137,10 +137,12 @@ class Send(BaseTool):
         channels render it inline without downloading it locally.
         """
         # Infer file type from the URL path extension (ignore query string).
-        from urllib.parse import urlparse
+        from urllib.parse import unquote, urlparse
         url_path = urlparse(url).path
         file_ext = Path(url_path).suffix.lower()
-        file_name = Path(url_path).name or "file"
+        # The path is percent-encoded; decode it so a name with spaces or
+        # non-ASCII characters reaches the user as written, not as "%20".
+        file_name = Path(unquote(url_path)).name or "file"
 
         if file_ext in self.image_extensions:
             file_type = "image"
