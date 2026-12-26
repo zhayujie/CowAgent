@@ -636,18 +636,18 @@ class WebChannel(ChatChannel):
                     publish(payload)
 
             elif event_type in ("agent_start", "turn_end"):
-                self._mark_stored_point(request_id, advance_only=event_type == "turn_end")
+                self._mark_stored_point(request_id)
 
         return on_event
 
-    def _mark_stored_point(self, request_id: str, advance_only: bool) -> None:
+    def _mark_stored_point(self, request_id: str) -> None:
         """Record where the stored transcript and the event log line up.
 
         The run starts after its query is stored, and each step is stored
         before turn_end is announced, so at either moment the newest stored
-        message and the newest event describe the same point. A step that did
-        not get stored leaves the transcript where it was; the earlier mark
-        then stays, rather than one that would skip the missing step.
+        message and the newest event describe the same point. When nothing new
+        was stored (a lost step, or the next teammate just starting) the earlier
+        mark stays, rather than one that would skip what is only in the log.
         """
         with self._sse_streams_lock:
             state = self.sse_streams.get(request_id)
@@ -665,7 +665,7 @@ class WebChannel(ChatChannel):
         if stored_seq is None:
             return
         with state.condition:
-            if advance_only and state.stored_seq is not None and stored_seq <= state.stored_seq:
+            if state.stored_seq is not None and stored_seq <= state.stored_seq:
                 return
             state.stored_seq = stored_seq
             state.stored_event_seq = state.next_seq - 1
@@ -677,6 +677,7 @@ class WebChannel(ChatChannel):
         transcript up to ``stored_seq`` and follow the stream after
         ``after_seq``. ``stored_seq`` is None before the run has started, when
         nothing of the reply is stored and the whole stream is to follow.
+        ``next_speaker`` is set when a teammate has taken the floor since then.
         None when nothing is in flight. A turn still waiting in the session
         queue does not hide the one running ahead of it.
         """
@@ -701,6 +702,9 @@ class WebChannel(ChatChannel):
                     "stored_seq": state.stored_seq,
                     "after_seq": state.stored_event_seq,
                 }
+                if any(item["type"] == "peer_start" and item["seq"] > state.stored_event_seq
+                       for item, _ in state.events):
+                    live["next_speaker"] = True
             if live["stored_seq"] is not None:
                 return live
             waiting = waiting or live

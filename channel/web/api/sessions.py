@@ -1252,8 +1252,9 @@ class HistoryHandler:
                 last = messages[-1] if messages else {}
                 running = last.get("role") == "assistant" and last.get("run_state") == "running"
                 # Before the run starts there is nothing stored to line up
-                # with; once it has, only its own unfinished turn is followed.
-                if running or live["stored_seq"] is None:
+                # with; once it has, only its own unfinished turn is followed,
+                # or the teammate answering after a finished one.
+                if running or live["stored_seq"] is None or live.get("next_speaker"):
                     result["active_request"] = {
                         "request_id": live["request_id"],
                         "after_seq": live["after_seq"],

@@ -25,6 +25,7 @@ function setup(content, files) {
             get previousElementSibling() { return at(-1); },
             get nextElementSibling() { return at(1); },
             querySelector: () => null,
+            remove() { list.removeChild(el); },
         };
         return el;
     };

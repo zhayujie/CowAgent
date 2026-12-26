@@ -33,9 +33,15 @@ async function regenerateResponse(botMsgEl) {
     const userSeq = prevEl.dataset.seq;
     if (userSeq && !await deletePersistedMessage(userSeq, { delete_user: true })) return;
 
-    // Remove both the old user message and bot message from DOM
-    if (prevEl.parentNode) prevEl.parentNode.removeChild(prevEl);
-    if (botMsgEl.parentNode) botMsgEl.parentNode.removeChild(botMsgEl);
+    // Remove the old user message and every reply to it from DOM: several
+    // teammates may have answered. A pushed result in between stays.
+    let nextEl = prevEl.nextElementSibling;
+    while (nextEl && !nextEl.classList.contains('user-message-group')) {
+        const el = nextEl;
+        nextEl = el.nextElementSibling;
+        if (el.classList.contains('bot-message-group') && !el.dataset.standalone) el.remove();
+    }
+    prevEl.remove();
 
     // The original turn was deleted even if the user switched chats while
     // waiting. Complete its replacement without drawing in the new chat.
