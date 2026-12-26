@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 import plugins
+from agent.memory.conversation_store import ConversationStore
 from agent.registry import AgentProfile, AgentRegistry
 from agent.routing import AgentRouter
 from bridge.agent_bridge import AgentBridge
@@ -23,7 +24,15 @@ finally:
 
 
 @pytest.fixture
-def runtimes(monkeypatch, tmp_path):
+def stores(tmp_path):
+    stores = {key: ConversationStore(tmp_path / "history.db", agent_id=key) for key in ("main", "second")}
+    for key, store in stores.items():
+        store.append_messages("shared", [{"role": "user", "content": key}])
+    return stores
+
+
+@pytest.fixture
+def runtimes(monkeypatch, tmp_path, stores):
     bridge = AgentBridge.__new__(AgentBridge)
     bridge.agent_registry = AgentRegistry([
         AgentProfile(key, key, str(tmp_path / key)) for key in ("main", "second")
@@ -41,6 +50,7 @@ def runtimes(monkeypatch, tmp_path):
         for count, key in enumerate(("main", "second"), 1)
     }
     bridge._agent_instances = {(key, "shared"): agent for key, agent in agents.items()}
+    bridge.get_conversation_store = lambda agent_id=None: stores[agent_id or "main"]
     monkeypatch.setattr(Bridge(), "_agent_bridge", bridge)
     return agents
 
@@ -90,3 +100,22 @@ def test_context_clear_alias_uses_the_bound_agent(runtimes):
 def test_invalid_explicit_route_does_not_clear_default(runtimes):
     run_command("/clear", {"agent_id": "missing"})
     assert len(runtimes["main"].messages) == 1
+
+
+@pytest.mark.parametrize("command", ["/clear", "/context clear"])
+@pytest.mark.parametrize("route,target", [
+    ({"agent_id": "second"}, "second"),
+    ({}, "main"),
+    (None, "main"),
+])
+def test_a_cleared_conversation_is_not_restored(runtimes, stores, command, route, target):
+    # What a runtime rebuilt after a restart would load.
+    other = "main" if target == "second" else "second"
+    untouched = stores[other].load_messages("shared")
+    run_command(command, route)
+    assert stores[target].load_messages("shared") == []
+    assert stores[other].load_messages("shared") == untouched
+
+    later = [{"role": "user", "content": "a new topic"}]
+    stores[target].append_messages("shared", later)
+    assert stores[target].load_messages("shared") == later

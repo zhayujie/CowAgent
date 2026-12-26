@@ -684,7 +684,7 @@ class CowCliPlugin(Plugin):
         sub = args.strip().lower()
         if sub == "clear":
             # Kept for backward compatibility; /clear is the preferred form.
-            return self._context_clear(agent, session_id)
+            return self._context_clear(agent, session_id, e_context)
         else:
             return self._context_info(agent, session_id)
 
@@ -692,7 +692,7 @@ class CowCliPlugin(Plugin):
         """Clear the current conversation context (alias of /context clear)."""
         session_id = self._get_session_id(e_context, fallback=session_id)
         agent = self._get_agent(session_id, e_context)
-        return self._context_clear(agent, session_id)
+        return self._context_clear(agent, session_id, e_context)
 
     def _context_info(self, agent, session_id: str) -> str:
         if not agent:
@@ -765,13 +765,23 @@ class CowCliPlugin(Plugin):
             f"Older conversation was summarized; recent turns are kept as-is.",
         )
 
-    def _context_clear(self, agent, session_id: str) -> str:
+    def _context_clear(self, agent, session_id: str, e_context: EventContext = None) -> str:
         if not agent:
             return _t("⚠️ Agent 未初始化", "⚠️ Agent not initialized")
 
         with agent.messages_lock:
             count = len(agent.messages)
             agent.messages.clear()
+
+        # A runtime rebuilt later (a restart, an edited Agent) restores the stored
+        # conversation from its context boundary, so that has to move as well.
+        try:
+            from bridge.bridge import Bridge
+            agent_bridge = Bridge().get_agent_bridge()
+            agent_id = agent_bridge.route_context(e_context["context"]) if e_context is not None else None
+            agent_bridge.get_conversation_store(agent_id).clear_context(session_id)
+        except Exception as e:
+            logger.warning(f"[CowCli] stored context of session={session_id} not cleared: {e}")
 
         return _t(f"✅ 已清除当前对话上下文 ({count} 条消息)", f"✅ Conversation context cleared ({count} messages)")
 
