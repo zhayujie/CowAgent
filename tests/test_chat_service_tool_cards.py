@@ -190,3 +190,8 @@ def test_run_without_persist_stores_nothing(runtime, monkeypatch):
 
     service.run("q", "s1", lambda chunk: None)
     assert writes
+
+
+def test_critical_stop_surfaces_as_one_chat_failure(runtime):
+    with pytest.raises(RuntimeError, match="guard stopped"):
+        _run([("agent_end", {"termination_reason": "critical_error", "final_response": "guard stopped"})])
