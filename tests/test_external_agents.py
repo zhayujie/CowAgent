@@ -11,11 +11,14 @@ import pytest
 from agent.external import permission, probe
 from agent.external.spec import (
     PRESETS,
+    find_program,
     keep_masked_env,
     load_specs,
     masked_engine,
     normalise_engine,
+    outdated,
     parse_spec,
+    preset_catalog,
     registry_specs,
 )
 from agent.external.transport import (
@@ -125,6 +128,51 @@ def test_preset_env_is_overridden_by_engine_env():
     assert spec.env["GEMINI_CLI_TRUST_WORKSPACE"] == "true"
     spec = parse_spec({"id": "g", "preset": "gemini", "env": {"GEMINI_CLI_TRUST_WORKSPACE": "false", "A": "1"}})
     assert spec.env == {"GEMINI_CLI_TRUST_WORKSPACE": "false", "A": "1"}
+
+
+def test_antigravity_preset_keeps_to_its_own_sign_in_and_asks_first():
+    spec = parse_spec({"id": "agy", "preset": "antigravity"})
+    assert spec.command == ["agy", "acp"] and spec.name == "Antigravity"
+    assert spec.writable == ["~/.gemini"] and spec.env == {}
+    for mode in (READ_ONLY, WORKSPACE_WRITE, FULL_ACCESS):
+        assert spec.preferred_modes(mode) == ["default"]
+    # CowAgent's Gemini key is neither offered nor linked
+    entry = next(p for p in preset_catalog() if p["id"] == "antigravity")
+    assert entry["env_names"] == [] and entry["config_env"] == {}
+
+
+def _program(directory, name):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / (f"{name}.bat" if os.name == "nt" else name)
+    path.write_text("")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_program_is_found_where_its_installer_puts_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("TOOL_HOME", str(tmp_path / "vendor"))
+    preset = {"command": ["tool-x", "acp"], "search_dirs": ["$UNSET_TOOL_HOME/bin", "$TOOL_HOME/bin"]}
+    assert find_program("tool-x", preset) is None
+    vendor = _program(tmp_path / "vendor" / "bin", "tool-x")
+    _program(tmp_path / "vendor" / "bin", "other")
+    assert os.path.normcase(find_program("tool-x", preset)) == os.path.normcase(vendor)
+    # only the preset's own program is looked for there
+    assert find_program("other", preset) is None
+    assert find_program("tool-x") is None
+    # PATH comes first
+    on_path = _program(tmp_path / "bin", "tool-x")
+    assert os.path.normcase(find_program("tool-x", preset)) == os.path.normcase(on_path)
+
+
+def test_outdated_compares_versions_as_numbers():
+    preset = {"name": "Tool", "min_version": "1.5.16", "update": "tool update"}
+    message = outdated(preset, "1.5.9")
+    assert "1.5.9 is too old" in message and "1.5.16" in message and "`tool update`" in message
+    assert outdated(preset, "0.9")
+    for version in ("1.5.16", "1.5.16-beta", "v1.6", "2.0.0", "", None, "dev"):
+        assert outdated(preset, version) == ""
+    assert outdated({"name": "Tool"}, "0.1") == ""
 
 
 def test_custom_command_and_bad_entries():
@@ -859,6 +907,63 @@ def test_check_reports_a_missing_program(monkeypatch):
     assert result["program"] == "claude-agent-acp"
     assert result["installable"] is False and result["npm"] is False
     assert probe.check({"protocol": "acp", "command": "nope-acp"})["status"] == probe.NOT_INSTALLED
+
+
+def test_check_shows_the_vendor_installer_without_running_it(monkeypatch):
+    monkeypatch.setattr("agent.external.spec.find_program", lambda *a: None)
+    monkeypatch.setattr("agent.external.probe.find_program", lambda *a: None)
+    result = probe.check({"protocol": "acp", "preset": "antigravity"})
+    assert result["status"] == probe.NOT_INSTALLED and result["program"] == "agy"
+    assert result["installable"] is False
+    assert result["install_hint"] == PRESETS["antigravity"]["install_hint"][os.name]
+    assert probe.check({"protocol": "acp", "preset": "opencode"})["install_hint"] == ""
+    with pytest.raises(ValueError):
+        probe.start_install("antigravity")
+
+
+@pytest.fixture
+def agy(tmp_path, monkeypatch):
+    """The antigravity preset, with a fake ``agy`` only in its installer's directory."""
+    if os.name == "nt":
+        pytest.skip("the stand-in is a shell script")
+    monkeypatch.setattr("agent.security.sandbox.wrap", lambda *a, **k: None)
+    home = tmp_path / "vendor"
+    program = _program(home, "agy")
+    with open(program, "w") as f:
+        f.write(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_AGENT}" "$@"\n')
+    monkeypatch.setitem(PRESETS, "antigravity", {**PRESETS["antigravity"], "search_dirs": [str(home)]})
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    def engine(version):
+        return {"protocol": "acp", "preset": "antigravity",
+                "env": {"FAKE_ACP_VERSION": version, "FAKE_ACP_MODES": "ask"}}
+
+    return engine
+
+
+def test_antigravity_runs_from_outside_path(agy):
+    from channel.web.api.agents import _engine_action
+
+    result = probe.check(agy("1.5.16"))
+    assert result["status"] == probe.READY, result
+    assert result["agent"]["version"] == "1.5.16" and "mode=default" in result["reply"]
+    listed = {p["id"]: p for p in _engine_action("list_engines", {}, None)["presets"]}
+    assert listed["antigravity"]["installed"] is True
+
+
+def test_antigravity_too_old_says_how_to_update(agy):
+    result = probe.check(agy("1.5.15"))
+    assert result["status"] == probe.ERROR
+    assert "1.5.15 is too old" in result["message"] and "`agy update`" in result["message"]
+
+
+def test_antigravity_sign_in_is_its_own(agy):
+    engine = agy("1.6.3")
+    engine["env"]["FAKE_ACP_AUTH"] = "1"
+    result = probe.check(engine)
+    assert result["status"] == probe.NEEDS_LOGIN
+    assert "run `agy acp --login`" in result["message"] and "API key" not in result["message"]
+    assert result["login"] == "agy acp --login" and result["env_keys"] == [] and result["sign_in"] == ""
 
 
 def test_check_runs_a_prompt_and_reports_sign_in(monkeypatch):

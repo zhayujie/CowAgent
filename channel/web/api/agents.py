@@ -185,13 +185,13 @@ def _engine_action(action: str, body: dict, service) -> dict:
     import shutil
 
     from agent.external import probe
-    from agent.external.spec import get_preset, keep_masked_env, normalise_engine, preset_catalog
+    from agent.external.spec import find_program, get_preset, keep_masked_env, normalise_engine, preset_catalog
 
     if action == "list_engines":
         presets = preset_catalog()
         for item in presets:
-            command = get_preset(item["id"]).get("command") or [""]
-            item["installed"] = bool(shutil.which(command[0]))
+            preset = get_preset(item["id"])
+            item["installed"] = bool(find_program((preset.get("command") or [""])[0], preset))
         return {"presets": presets, "npm": bool(shutil.which("npm"))}
     if action == "engine_job":
         job = probe.job(str(body.get("job_id") or ""))

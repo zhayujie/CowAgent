@@ -39,6 +39,10 @@ _ENV_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 # the console can run for it instead. ``config_env`` maps the
 # variables it reads to CowAgent's own model settings, offered when one is set;
 # ``model`` is CowAgent's model, passed only when it is of ``model_prefix``.
+# A program without a package CowAgent can install has ``install_hint``
+# instead: the vendor's own command per ``os.name``, shown and never run.
+# ``search_dirs`` is where that installer puts it, looked in besides PATH.
+# ``min_version`` is the oldest one that works, ``update`` how to get a newer.
 _ASKING = ["default"]
 PRESETS: Dict[str, dict] = {
     "claude-code": {
@@ -95,6 +99,27 @@ PRESETS: Dict[str, dict] = {
         "login": "opencode auth login",
         "env_keys": [],
     },
+    # Reached only through its own ACP server: Google's terms rule out using
+    # its credentials, or the program as a plain model proxy, from elsewhere.
+    # No ``env_keys``: it ignores GEMINI_API_KEY until ACP ``authenticate``
+    # selects it, which would replace the user's own saved sign-in.
+    "antigravity": {
+        "name": "Antigravity",
+        "description": "Coding agent: reads and edits code, runs commands, works through multi-step changes.",
+        "command": ["agy", "acp"],
+        "install_hint": {
+            "posix": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "nt": "irm https://antigravity.google/cli/install.ps1 | iex",
+        },
+        "search_dirs": ["~/.local/bin", "$LOCALAPPDATA/agy/bin"],
+        # Before it, a turn stalled when a sub agent asked for permission.
+        "min_version": "1.5.16",
+        "update": "agy update",
+        "writable": ["~/.gemini"],
+        "modes": {"read-only": _ASKING, "workspace-write": _ASKING, "full-access": _ASKING},
+        "login": "agy acp --login",
+        "env_keys": [],
+    },
 }
 
 
@@ -117,6 +142,38 @@ def all_presets() -> Dict[str, dict]:
     for name, preset in plugin.agent_engines().items():
         presets.setdefault(name, preset)
     return presets
+
+
+def find_program(name: str, preset: Optional[Mapping] = None) -> Optional[str]:
+    """Where ``name`` is: on PATH, or where its preset's installer puts it.
+
+    A desktop app or a service often runs without the shell profile that
+    installer extends, so PATH alone would miss an installed program.
+    """
+    found = shutil.which(name)
+    preset = preset or {}
+    if found or name != (preset.get("command") or [""])[0]:
+        return found
+    dirs = [os.path.expanduser(os.path.expandvars(d)) for d in preset.get("search_dirs") or []]
+    dirs = [d for d in dirs if os.path.isabs(d)]
+    return shutil.which(name, path=os.pathsep.join(dirs)) if dirs else None
+
+
+def _version(text) -> Optional[tuple]:
+    match = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(text or "").strip())
+    return tuple(int(part or 0) for part in match.groups()) if match else None
+
+
+def outdated(preset: Mapping, version) -> str:
+    """Why a program reporting ``version`` is too old for its preset, or "".
+
+    One that reports no readable version is given the benefit of the doubt.
+    """
+    wanted, have = _version(preset.get("min_version")), _version(version)
+    if not wanted or not have or have >= wanted:
+        return ""
+    how = f"; run `{preset['update']}` in a terminal" if preset.get("update") else ""
+    return f"{preset.get('name')} {version} is too old, {preset['min_version']} or later is needed{how}"
 
 
 @dataclass(frozen=True)

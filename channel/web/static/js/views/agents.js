@@ -606,10 +606,10 @@ const ENGINE_CUSTOM = '__custom';
 // The create form's own runtime, listed first in the same picker.
 const ENGINE_BUILTIN = '__builtin';
 const ENGINE_PERMISSIONS = ['read-only', 'workspace-write', 'full-access'];
-const ENGINE_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode' };
+const ENGINE_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode', antigravity: 'Antigravity' };
 const ENGINE_ICONS = {
     [ENGINE_BUILTIN]: 'cowagent', 'claude-code': 'claudeAPI', codex: 'codex',
-    gemini: 'gemini', opencode: 'opencode', [ENGINE_CUSTOM]: 'custom',
+    gemini: 'gemini', opencode: 'opencode', antigravity: 'antigravity', [ENGINE_CUSTOM]: 'custom',
 };
 // Single-colour marks, inverted in dark mode to stay visible.
 const ENGINE_ICONS_DARK_INVERT = new Set(['opencode', 'custom']);
@@ -957,6 +957,7 @@ function renderEngineStatus(prefix, key) {
         } else if (r.status === 'not_installed') {
             dot = 'bad'; text = t('agents_engine_not_installed').replace('{program}', r.program || '');
             if (r.installable) actions = button('installEngine', t('agents_engine_install'), 'fa-download', true) + checkBtn;
+            else if (r.install_hint) extra = t('agents_engine_install_hint').replace('{command}', () => r.install_hint);
             else extra = r.npm ? t('agents_engine_not_on_path') : t('agents_engine_need_npm');
             if (r.fallback) { dot = 'warn'; extra = t('agents_engine_fallback'); }
         } else if (r.status === 'needs_login') {

@@ -20,6 +20,7 @@ const ENGINE_NAMES: Record<string, string> = {
   codex: 'Codex',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
+  antigravity: 'Antigravity',
 }
 // Variables each preset may read, so switching engines drops the previous
 // one's keys even when the catalog omits env_names.
@@ -55,6 +56,7 @@ interface EngineCheckResult {
   program?: string
   installable?: boolean
   npm?: boolean
+  install_hint?: string
   fallback?: boolean
   login?: string
   env_keys?: string[]
@@ -598,7 +600,9 @@ const EngineStatus: React.FC<{
       dot = 'bg-danger'
       text = t('agents_engine_not_installed').replace('{program}', r.program || '')
       installable = !!r.installable
-      if (!installable) extra = (r.npm ?? catalog?.npm) ? t('agents_engine_not_on_path') : t('agents_engine_need_npm')
+      if (!installable && r.install_hint) {
+        extra = t('agents_engine_install_hint').replace('{command}', () => r.install_hint || '')
+      } else if (!installable) extra = (r.npm ?? catalog?.npm) ? t('agents_engine_not_on_path') : t('agents_engine_need_npm')
       if (r.fallback) {
         dot = 'bg-amber-500'
         extra = t('agents_engine_fallback')

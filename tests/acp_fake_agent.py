@@ -7,6 +7,7 @@ The prompt text picks the behaviour:
   anything else reply "echo: <text> (prompt N)"
 FAKE_ACP_AUTH=1 makes session/new fail as "not signed in".
 initialize fails without clientInfo.version, as Gemini CLI's does.
+FAKE_ACP_VERSION is the version it reports.
 FAKE_ACP_MODES=ask offers modes "auto" (current) and "default";
 FAKE_ACP_MODES=auto offers only "auto".
 FAKE_ACP_CAPS=full advertises session/resume, systemPrompt and HTTP MCP
@@ -167,6 +168,7 @@ def main():
                 continue
             send({"jsonrpc": "2.0", "id": request_id, "result": {
                 "protocolVersion": 1, "agentCapabilities": _CAPS.get(os.environ.get("FAKE_ACP_CAPS"), {}),
+                "agentInfo": {"name": "fake", "version": os.environ.get("FAKE_ACP_VERSION", "")},
                 "authMethods": []}})
         elif method in ("session/resume", "session/load"):
             log(method, params)

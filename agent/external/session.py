@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
@@ -21,7 +20,7 @@ from common.log import logger
 
 from agent.external import permission, resume
 from agent.external.acp import AUTH_REQUIRED, PROTOCOL_VERSION, AcpConnection, AcpError, text_of
-from agent.external.spec import ExternalAgentSpec
+from agent.external.spec import ExternalAgentSpec, find_program, get_preset, outdated
 
 STARTUP_TIMEOUT = 180.0
 CANCEL_GRACE = 10.0
@@ -371,7 +370,7 @@ class ExternalSession:
 
     def _argv(self) -> List[str]:
         argv = list(self.spec.command)
-        exe = shutil.which(argv[0])
+        exe = find_program(argv[0], get_preset(self.spec.preset))
         if exe is None:
             hint = " Install it from the Agent's engine settings." if self.spec.preset else ""
             raise AcpError(f"'{argv[0]}' was not found on PATH.{hint}")
@@ -413,6 +412,9 @@ class ExternalSession:
                     raise AcpError(f"unsupported protocol version {version!r}")
                 info = init.get("agentInfo")
                 self.agent_info = dict(info) if isinstance(info, dict) else {}
+                too_old = outdated(get_preset(self.spec.preset), self.agent_info.get("version"))
+                if too_old:
+                    raise AcpError(too_old)
                 caps = init.get("agentCapabilities")
                 caps = caps if isinstance(caps, dict) else {}
                 params = self._session_params(caps)
@@ -572,6 +574,10 @@ class ExternalSession:
 
     def _explain(self, error: AcpError) -> AcpError:
         if error.code == AUTH_REQUIRED or "authentication required" in str(error).lower():
+            preset = get_preset(self.spec.preset)
+            if preset.get("login") and not preset.get("env_keys"):
+                return AcpError(f"{self.spec.name} is not signed in; run `{preset['login']}` in a terminal",
+                                code=error.code)
             return AcpError(f"{self.spec.name} is not signed in; sign in with its own CLI "
                             f"or set its API key in the Agent's engine settings", code=error.code)
         return error
