@@ -522,3 +522,22 @@ def test_macos_names_keys_and_finds_system_apps():
     assert macos.parse_keys("cmd+nope") is None
     assert macos.find_app_bundle("Finder").endswith("Finder.app")
     assert macos.bundle_of("/Applications/A.app/Contents/MacOS/A") == "/Applications/A.app"
+
+
+@pytest.mark.parametrize("value", ["false", "False", " false ", "0"])
+def test_a_quoted_false_double_is_a_single_click(mac, value):
+    # double is a JSON boolean, but models sometimes quote it; bool("false") is True.
+    tool = _tool()
+    tool.execute({"action": "screen"})
+    tool.execute({"action": "click", "element": 1, "double": value})
+    assert mac.calls[-1] == ("perform", "AXPress")
+    tool.execute({"action": "click", "element": 2, "double": value})
+    assert mac.calls[-1] == ("click_at", 120, 110, False)
+
+
+@pytest.mark.parametrize("value", ["true", "True", "1", True])
+def test_a_true_double_double_clicks(mac, value):
+    tool = _tool()
+    tool.execute({"action": "screen"})
+    tool.execute({"action": "click", "element": 1, "double": value})
+    assert mac.calls[-1] == ("click_at", 120, 110, True)
