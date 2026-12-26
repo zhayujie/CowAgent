@@ -20,6 +20,7 @@ const ENGINE_NAMES: Record<string, string> = {
   codex: 'Codex',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
+  atomcode: 'AtomCode',
 }
 // Variables each preset may read, so switching engines drops the previous
 // one's keys even when the catalog omits env_names.

@@ -17,7 +17,7 @@ description: "将 Claude Code、Codex、Gemini CLI、OpenCode 等外部 Agent �
 
 在「智能体团队」中点击「创建智能体」，在「Agent 引擎」中选择外部 Agent：
 
-1. 选择 Claude Code、Codex、Gemini CLI、OpenCode，或通过「自定义命令」填写其他支持 ACP 的程序（如 `goose acp`）。
+1. 选择 Claude Code、Codex、Gemini CLI、OpenCode、AtomCode，或通过「自定义命令」填写其他支持 ACP 的程序（如 `goose acp`）。
 2. 点击「检测」确认是否可用。未安装时可「一键安装」（需要 Node.js）；未登录时见下方 [登录](#login)。
 3. 按需设置工作目录、默认权限和环境变量后创建。
 
@@ -35,6 +35,7 @@ description: "将 Claude Code、Codex、Gemini CLI、OpenCode 等外部 Agent �
 | Codex | 点击「用 ChatGPT 登录」，在浏览器打开链接并输入代码 | `OPENAI_API_KEY` |
 | Gemini CLI | 终端运行 `gemini`，选择 Login with Google | `GEMINI_API_KEY` |
 | OpenCode | 终端运行 `opencode auth login` | — |
+| AtomCode | 终端运行 `atomcode login`，或在 `~/.atomcode/config.toml` 中配置模型服务 | — |
 
 API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 Key」复用已配置的 Key。
 
@@ -60,7 +61,7 @@ API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 K
 | 字段 | 说明 |
 | --- | --- |
 | `protocol` | 接入协议，目前为 `acp` |
-| `preset` | 内置预设：`claude-code`、`codex`、`gemini`、`opencode` |
+| `preset` | 内置预设：`claude-code`、`codex`、`gemini`、`opencode`、`atomcode` |
 | `command` / `args` | 不使用预设时，指定启动 ACP 服务的命令，如 `"command": ["goose", "acp"]` |
 | `cwd` | 工作目录。默认使用会话绑定的项目目录，未绑定时使用该 Agent 的工作空间 |
 | `permission_mode` | 权限上限：`read-only`、`workspace-write`（默认）、`full-access` |
@@ -82,6 +83,8 @@ API Key 填在「环境变量」中，也可点击「关联 CowAgent 的模型 K
 - 每次放行只对当次操作有效。
 
 被拒绝的操作会附在结果中返回。启动时会将外部 Agent 切换到需要询问的会话模式（如 Claude Code 的 `default`），无法切换时拒绝启动。
+
+AtomCode 只在它判断有风险的操作前请求许可。在 `workspace-write` 下，工作目录内的文件修改和许多命令会直接执行，CowAgent 不会检查；如需限制其写入范围，请开启下述沙箱。在 `read-only` 下，它以自身的 `plan` 模式运行，禁止修改文件和执行命令。
 
 开启 `agent_security.sandbox` 后，外部进程运行在系统沙箱中，只能写入工作目录和其状态目录（如 `~/.claude`），网络访问不受 `sandbox_network` 限制。
 
