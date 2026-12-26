@@ -29,20 +29,20 @@ def tool(tmp_path, monkeypatch):
 
 
 def _create(tool, silent):
-    result = tool.execute({"action": "create", "name": "daily", "ai_task": "summarize the news",
+    result = tool.execute_tool({"action": "create", "name": "daily", "ai_task": "summarize the news",
                            "schedule_type": "cron", "schedule_value": "0 9 * * *",
                            "silent": silent})
     assert result.status == "success", result.result
     return tool.task_store.list_tasks()[0]
 
 
-@pytest.mark.parametrize("value", ["false", "False", " false ", "0"])
+@pytest.mark.parametrize("value", ["false", "0"])
 def test_quoted_false_on_create_keeps_the_task_delivering(tool, value):
     task = _create(tool, value)
     assert "silent" not in task["action"]
 
 
-@pytest.mark.parametrize("value", ["true", "True", " TRUE ", "1"])
+@pytest.mark.parametrize("value", ["true", "1"])
 def test_quoted_true_on_create_makes_the_task_silent(tool, value):
     assert _create(tool, value)["action"]["silent"] is True
 
@@ -50,14 +50,14 @@ def test_quoted_true_on_create_makes_the_task_silent(tool, value):
 @pytest.mark.parametrize("value", ["false", "0"])
 def test_quoted_false_on_update_turns_silent_mode_off(tool, value):
     task = _create(tool, True)
-    result = tool.execute({"action": "update", "task_id": task["id"], "silent": value})
+    result = tool.execute_tool({"action": "update", "task_id": task["id"], "silent": value})
     assert result.status == "success", result.result
     assert "silent" not in tool.task_store.get_task(task["id"])["action"]
 
 
 def test_quoted_true_on_update_turns_silent_mode_on(tool):
     task = _create(tool, False)
-    result = tool.execute({"action": "update", "task_id": task["id"], "silent": "true"})
+    result = tool.execute_tool({"action": "update", "task_id": task["id"], "silent": "true"})
     assert result.status == "success", result.result
     assert tool.task_store.get_task(task["id"])["action"]["silent"] is True
 

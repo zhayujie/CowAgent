@@ -1,3 +1,4 @@
+import math
 from enum import Enum
 from typing import Any, Optional
 from common.log import logger
@@ -57,11 +58,32 @@ def _as_int(value) -> Optional[int]:
     return None
 
 
+def _as_number(value) -> Optional[float]:
+    """A number argument: accepts "0.3", refuses booleans, NaN and infinity."""
+    whole = _as_int(value)
+    if whole is not None or isinstance(value, bool):
+        return whole
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _as_bool(value) -> bool:
     """A boolean argument as a bool: a quoted "false" is not true."""
     if isinstance(value, str):
         return value.strip().lower() in ("true", "1", "yes", "on")
     return bool(value)
+
+
+# JSON schema type -> (converter, how an error names it). A list type such as
+# ["number", "null"] is left alone.
+_COERCE = {
+    "integer": (_as_int, "an integer"),
+    "number": (_as_number, "a number"),
+    "boolean": (_as_bool, "a boolean"),
+}
 
 
 def is_tool_available(tool) -> bool:
@@ -209,7 +231,7 @@ class BaseTool:
             return ToolResult.fail(f"Error: {type(e).__name__}: {e}")
 
     def _coerce_args(self, params):
-        """Models often quote integers and booleans ("offset": "2", "kill": "false");
+        """Models often quote numbers and booleans ("offset": "2", "kill": "false");
         convert every argument that the schema declares as one, so each tool only
         checks its own range."""
         properties = (self.params or {}).get("properties") or {}
@@ -218,15 +240,12 @@ class BaseTool:
         coerced = dict(params)
         for name, value in params.items():
             kind = (properties.get(name) or {}).get("type")
-            if value is None or kind not in ("integer", "boolean"):
+            if value is None or not isinstance(kind, str) or kind not in _COERCE:
                 continue
-            if kind == "boolean":
-                coerced[name] = _as_bool(value)
-                continue
-            number = _as_int(value)
-            if number is None:
-                return params, f"Error: {name} must be an integer, got {value!r}"
-            coerced[name] = number
+            convert, expected = _COERCE[kind]
+            coerced[name] = convert(value)
+            if coerced[name] is None:
+                return params, f"Error: {name} must be {expected}, got {value!r}"
         return coerced, None
 
     def execute(self, params: dict) -> ToolResult:

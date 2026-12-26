@@ -7,7 +7,7 @@ import uuid
 from typing import Any, Dict, Optional
 
 from agent.guest.contacts import is_admin_turn
-from agent.tools.base_tool import BaseTool, ToolResult, _as_bool
+from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.computer.activity import activity
 from common.deployment import is_desktop, is_mobile
 from common.log import logger
@@ -243,7 +243,7 @@ class Computer(BaseTool):
 
     def _do_click(self, system, args) -> ToolResult:
         self._target(system)
-        double = _as_bool(args.get("double"))
+        double = bool(args.get("double"))
         if args.get("x") is not None and args.get("y") is not None:
             point = self._shot_point(args)
             self._announce(_state.app_name, "click", "", point)

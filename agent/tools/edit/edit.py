@@ -7,7 +7,7 @@ import os
 import threading
 from typing import Dict, Any
 
-from agent.tools.base_tool import BaseTool, ToolResult, _as_bool
+from agent.tools.base_tool import BaseTool, ToolResult
 from common.atomic_write import write_bytes_atomic
 from common.text_encoding import decode_text, encode_text, is_certain, missing_characters, needs_plain_utf8
 from common.utils import expand_path
@@ -85,7 +85,7 @@ class Edit(BaseTool):
         path = (args.get("path") or "").strip()
         old_text = args.get("oldText", "")
         new_text = args.get("newText", "")
-        replace_all = _as_bool(args.get("replaceAll", False))
+        replace_all = bool(args.get("replaceAll", False))
         replacements_made = 1
         
         if not path:

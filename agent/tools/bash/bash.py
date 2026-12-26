@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Dict, Any, Tuple
 
-from agent.tools.base_tool import BaseTool, ToolResult, _as_bool
+from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.bash import background, exit_codes
 from agent.tools.bash.decode import decode_output
 from agent.tools.utils.credentials import DENIED_MESSAGE, credential_paths
@@ -222,12 +222,12 @@ SAFETY:
         """
         command = (args.get("command") or "").strip()
         timeout = args.get("timeout", self.default_timeout)
-        run_in_background = _as_bool(args.get("run_in_background", False))
+        run_in_background = bool(args.get("run_in_background", False))
         bash_id = (args.get("bash_id") or "").strip()
 
         # Reading from or killing a background command needs no command string.
         if bash_id:
-            return self._background_followup(bash_id, _as_bool(args.get("kill", False)))
+            return self._background_followup(bash_id, bool(args.get("kill", False)))
 
         if not command:
             return ToolResult.fail("Error: command parameter is required")
