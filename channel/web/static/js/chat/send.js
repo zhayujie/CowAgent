@@ -15,8 +15,9 @@ async function regenerateResponse(botMsgEl) {
         return;
     }
 
-    const userContent = prevEl.dataset.rawContent;
-    if (!userContent) {
+    const userContent = prevEl.dataset.rawContent || '';
+    const attachments = messageAttachments(prevEl);
+    if (!userContent && !attachments.length) {
         console.warn('No content in preceding user message');
         return;
     }
@@ -41,13 +42,24 @@ async function regenerateResponse(botMsgEl) {
     const timestamp = new Date();
     let loadingEl = null;
     if (isCurrentTurnOwner(owner)) {
-        addUserMessage(userContent, timestamp);
+        addUserMessage(userContent, timestamp, attachments);
         loadingEl = addLoadingIndicator();
     }
     const body = { ...owner, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    if (attachments.length) body.attachments = attachmentPayload(attachments);
     if (regenAddressed) body.speaker_agent_id = regenAddressed;
     if (regenAddressedList.length > 1) body.speaker_agent_ids = regenAddressedList;
     postChatTurn(body, loadingEl, timestamp);
+}
+
+// What the server needs of each attached file.
+function attachmentPayload(attachments) {
+    return attachments.map(a => ({
+        file_path: a.file_path,
+        file_name: a.file_name,
+        file_type: a.file_type,
+        file_count: a.file_count,
+    }));
 }
 
 function chatTurnOwner() {
@@ -73,14 +85,14 @@ function sendMessage() {
         : rawText;
 
     const queued = shouldQueueMessage(text);
-    // An upload still in flight has no path yet; a waiting message could not
-    // pick it up later.
-    if (queued && uploadingCount > 0) {
+    // An upload still in flight has no path yet, so the message would leave
+    // without its file. Only stopping and steering don't wait for it.
+    if (pendingAttachments.some(a => a._uploading) && !_bypassesQueue(text)) {
         _wsToast(t('queue_uploading'));
         return;
     }
 
-    const attachments = [...pendingAttachments];
+    const attachments = pendingAttachments.filter(a => !a._uploading);
     const spoken = typeof composerSpoken !== 'undefined' && composerSpoken;
     if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText, spoken })) return;
     if (spoken) composerSpoken = false;
@@ -93,7 +105,7 @@ function sendMessage() {
 
     chatInput.value = '';
     resetComposerHeight();
-    pendingAttachments = [];
+    pendingAttachments = pendingAttachments.filter(a => a._uploading);
     renderAttachmentPreview();
     if (typeof clearComposerQuote === 'function') clearComposerQuote();
     saveComposerDraft();
@@ -135,14 +147,7 @@ function dispatchMessage(text, attachments, spoken) {
     if (addressed) body.speaker_agent_id = addressed;
     if (addressedList.length > 1) body.speaker_agent_ids = addressedList;
     if (spoken) body.is_voice = true;
-    if (attachments.length > 0) {
-        body.attachments = attachments.map(a => ({
-            file_path: a.file_path,
-            file_name: a.file_name,
-            file_type: a.file_type,
-            file_count: a.file_count,
-        }));
-    }
+    if (attachments.length > 0) body.attachments = attachmentPayload(attachments);
 
     postChatTurn(body, loadingEl, timestamp, titleInfo, dispatchKey);
 }

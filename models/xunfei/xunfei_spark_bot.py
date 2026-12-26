@@ -94,6 +94,10 @@ class XunFeiBot(Bot):
                 logger.info(
                     f"[XunFei-API] response={content}, time={t2 - t1}s, usage={usage}"
                 )
+                if not content:
+                    # Spark closes the socket without a chunk when it rejects the request.
+                    session.drop_unanswered_query()
+                    return Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
                 self.sessions.session_reply(content, session_id,
                                             usage.get("total_tokens"))
                 return Reply(ReplyType.TEXT, content)

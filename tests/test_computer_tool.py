@@ -522,3 +522,12 @@ def test_macos_names_keys_and_finds_system_apps():
     assert macos.parse_keys("cmd+nope") is None
     assert macos.find_app_bundle("Finder").endswith("Finder.app")
     assert macos.bundle_of("/Applications/A.app/Contents/MacOS/A") == "/Applications/A.app"
+
+
+def test_a_quoted_false_double_is_a_single_click(mac):
+    tool = _tool()
+    tool.execute_tool({"action": "screen"})
+    tool.execute_tool({"action": "click", "element": 2, "double": "false"})
+    assert mac.calls[-1] == ("click_at", 120, 110, False)
+    tool.execute_tool({"action": "click", "element": 2, "double": "true"})
+    assert mac.calls[-1] == ("click_at", 120, 110, True)

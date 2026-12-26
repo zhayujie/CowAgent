@@ -373,6 +373,39 @@ def test_profiles_are_looked_up_at_most_once_a_day(env):
     assert store.get_contact("feishu", "u3")["name"] == "Carol"
 
 
+def test_a_chat_names_its_unnamed_members_from_its_member_list(env):
+    asked = []
+    live = SimpleNamespace(
+        contact_profile=lambda *a: None,
+        chat_member_names=lambda chat_id: asked.append(chat_id) or {
+            "u1": "Alice", "u2": "Robert", "u3": "Carol"},
+    )
+    contacts.resolve(_ctx("@bot hi", sender="u1", group=True, receiver="chat1"), live)
+    assert store.get_contact("feishu", "u1")["name"] == "Alice"
+
+    # A member who writes later in the same window is still named: the channel
+    # serves the cached member list, so no new API call is needed.
+    contacts.resolve(_ctx("@bot hi", sender="u2", group=True, receiver="chat1"), live)
+    assert store.get_contact("feishu", "u2")["name"] == "Robert"
+
+    # A name the message carried is not overwritten by the member list.
+    contacts.resolve(_ctx("@bot hi", sender="u3", name="Carol C", group=True, receiver="chat1"), live)
+    assert store.get_contact("feishu", "u3")["name"] == "Carol C"
+
+
+def test_a_direct_chat_names_an_external_sender_from_its_member_list(env):
+    asked = []
+    live = SimpleNamespace(
+        contact_profile=lambda *a: None,
+        chat_member_names=lambda chat_id: asked.append(chat_id) or {"ou_ext": "External"},
+    )
+    msg = SimpleNamespace(from_user_id="ou_ext", from_user_nickname=None, actual_user_id=None,
+                          is_group=False, chat_id="oc_direct")
+    contacts.resolve(_ctx("hi", sender="ou_ext", msg=msg), live)
+    assert asked == ["oc_direct"]
+    assert store.get_contact("feishu", "ou_ext")["name"] == "External"
+
+
 def test_the_directory_spans_channels_and_guest_pages(env):
     contacts.resolve(_ctx("hi", sender="u1", name="Alice"))
     contacts.resolve(_ctx("hi", sender="d1", name="Dan", channel_type="dingtalk", instance="dingtalk"))

@@ -159,7 +159,7 @@ class GoogleGeminiBot(Bot):
         return "https://generativelanguage.googleapis.com"
 
     def reply(self, query, context: Context = None) -> Reply:
-        session_id = None
+        session = None
         try:
             if context.type != ContextType.TEXT:
                 logger.warn(f"[Gemini] Unsupported message type, type={context.type}")
@@ -180,7 +180,7 @@ class GoogleGeminiBot(Bot):
             if isinstance(response, dict) and response.get("error"):
                 error_message = response.get("message", "Failed to invoke [Gemini] api!")
                 logger.error(f"[Gemini] API error: {error_message}")
-                self.sessions.session_reply(error_message, session_id)
+                session.drop_unanswered_query()
                 return Reply(ReplyType.ERROR, error_message)
 
             choices = response.get("choices", []) if isinstance(response, dict) else []
@@ -200,14 +200,14 @@ class GoogleGeminiBot(Bot):
                     logger.warning(f"[Gemini] Safety rating: {category} - {probability}")
 
             error_message = "No valid response generated due to safety constraints."
-            self.sessions.session_reply(error_message, session_id)
+            session.drop_unanswered_query()
             return Reply(ReplyType.ERROR, error_message)
                     
         except Exception as e:
             logger.error(f"[Gemini] Error generating response: {str(e)}", exc_info=True)
             error_message = "Failed to invoke [Gemini] api!"
-            if session_id:
-                self.sessions.session_reply(error_message, session_id)
+            if session is not None:
+                session.drop_unanswered_query()
             return Reply(ReplyType.ERROR, error_message)
             
     def _convert_to_gemini_messages(self, messages: list):

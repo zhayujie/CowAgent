@@ -55,7 +55,7 @@ CowAgent is multi-model, multi-channel and multi-agent, lightweight and built to
 | [Sync](https://docs.cowagent.ai/memory/sync) | Every change to memory, knowledge, skills and settings is versioned with diffs and undo, and synced across devices |
 | [Skills & Tools](https://docs.cowagent.ai/skills/index) | 10+ built-in tools with native MCP integration; install skills from [Skill Hub](https://skills.cowagent.ai/), GitHub or ClawHub, or create them in conversation |
 | [Automation](https://docs.cowagent.ai/tools/computer) | Operates apps on macOS, Windows and Android: reads the interface, then clicks, types and scrolls step by step |
-| [Channels](https://docs.cowagent.ai/channels/index) | Integrates with Web, WeChat, Feishu, DingTalk, WeCom, QQ, Official Accounts, Telegram, and Slack |
+| [Channels](https://docs.cowagent.ai/channels/index) | Integrates with Web, Telegram, Slack, Discord, WeChat, Feishu, DingTalk, WeCom, QQ, and Official Accounts |
 | Multimodal | First-class support for text, images, voice, and files — recognition, generation, and delivery |
 | [Models](https://docs.cowagent.ai/models/index) | Claude, GPT, Gemini, DeepSeek, Qwen, GLM, Kimi, MiniMax, Doubao, and more — swap providers from the Web console with one click |
 | [Deploy](https://docs.cowagent.ai/guide) | One-line installer, desktop client (macOS / Windows) and mobile app (iOS / Android / HarmonyOS, public beta), managed from one Web console |

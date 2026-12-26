@@ -54,6 +54,7 @@ function setup({ active = false, persisted = true } = {}) {
         addUserMessage(content) { events.push('user:add'); node('user', null, content); },
         addBotMessage() { events.push('bot:add'); }, addLoadingIndicator() { return { remove() {} }; },
         addressedAgentId: () => '', rememberLiveSpeaker() {}, setLoadingSpeaker() {},
+        pendingAttachments: [], renderAttachmentPreview() {},
         loadingContainers: {}, Date, setTimeout,
     });
     const source = name => fs.readFileSync(path.join(ROOT, 'channel/web/static/js/chat', name), 'utf8');

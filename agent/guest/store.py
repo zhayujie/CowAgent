@@ -773,6 +773,26 @@ def update_contact_profile(contact_id: int, *, name: str = "", avatar: str = "")
         )
 
 
+def fill_contact_names(source: str, instance_id: str, names: Dict[str, str]) -> int:
+    """Name the contacts of one channel instance that have no name yet, from a
+    {external_id: name} map (a chat's member list). Returns how many rows were
+    named; a name already stored is never overwritten."""
+    filled = 0
+    with _db(write=True) as conn:
+        for external_id, name in names.items():
+            external_id = str(external_id or "").strip()
+            name = str(name or "").strip()
+            if not external_id or not name:
+                continue
+            cur = conn.execute(
+                "UPDATE guest_contacts SET name = ? WHERE source = ? AND instance_id = ?"
+                " AND kind = 'user' AND external_id = ? AND name = ''",
+                (name, source, instance_id, external_id),
+            )
+            filled += cur.rowcount or 0
+    return filled
+
+
 def set_contact_alias(instance_id: str, external_id: str, kind: str, *, alias: str,
                       alias_avatar: str) -> Optional[Dict[str, Any]]:
     """The name and avatar the owner gave a contact; empty falls back to the channel's."""

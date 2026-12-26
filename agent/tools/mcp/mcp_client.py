@@ -1266,10 +1266,12 @@ class McpClient:
             "clientInfo": {"name": "CowAgent", "version": "1.0"},
         }
         self._handshake_error = None
-        # Temporarily mark as initialized so _send_request doesn't block
-        self._initialized = True
         try:
             resp = self._send_request("initialize", init_params)
+            self._raise_for_rpc_error(resp)
+            # Unlike a tool's return value, InitializeResult must be an object.
+            if not isinstance(resp.get("result"), dict):
+                raise RuntimeError("MCP initialize response must contain a result object")
         except Exception as e:
             self._initialized = False
             self._handshake_error = e
@@ -1278,14 +1280,8 @@ class McpClient:
                 logger.warning(f"[MCP:{self.name}] Handshake initialize failed: {e}")
             return False
 
-        if "error" in resp:
-            self._initialized = False
-            self.last_error = f"handshake error: {resp['error']}"
-            if log_failure:
-                logger.warning(f"[MCP:{self.name}] Handshake error: {resp['error']}")
-            return False
-
         self._send_notification("notifications/initialized", {})
+        self._initialized = True
         logger.debug(f"[MCP:{self.name}] Handshake complete")
         return True
 

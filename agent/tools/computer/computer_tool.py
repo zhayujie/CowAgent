@@ -243,17 +243,18 @@ class Computer(BaseTool):
 
     def _do_click(self, system, args) -> ToolResult:
         self._target(system)
+        double = bool(args.get("double"))
         if args.get("x") is not None and args.get("y") is not None:
             point = self._shot_point(args)
             self._announce(_state.app_name, "click", "", point)
             self._front(system)
-            system.click_at(*point, double=bool(args.get("double")))
+            system.click_at(*point, double=double)
             return self._screen(system, f"Clicked at ({args.get('x')}, {args.get('y')}).", settle=True)
         node = self._element(args)
         self._announce(_state.app_name, "click", node.label, node.center)
         self._front(system)
-        if args.get("double") or not system.press(node):
-            system.click_at(*node.center, double=bool(args.get("double")))
+        if double or not system.press(node):
+            system.click_at(*node.center, double=double)
         return self._screen(system, f"Clicked {system.describe(node)}.", settle=True)
 
     def _do_type(self, system, args) -> ToolResult:

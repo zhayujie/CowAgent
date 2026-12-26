@@ -6,6 +6,7 @@ when files differ. Reporting those as tool failures both misleads the model
 and feeds the consecutive-failure circuit breaker.
 """
 
+import sys
 from typing import Optional, Tuple
 
 # base command -> (exit code that is informational, what it means)
@@ -33,6 +34,12 @@ def _last_segment(command: str) -> Tuple[str, bool]:
     index = 0
     while index < len(command):
         char = command[index]
+        # POSIX shells: a backslash outside single quotes escapes the next
+        # character (\|, \", line continuation). In cmd.exe it is a path
+        # separator.
+        if char == "\\" and quote != "'" and sys.platform != "win32":
+            index += 2
+            continue
         if quote:
             if char == quote:
                 quote = ""

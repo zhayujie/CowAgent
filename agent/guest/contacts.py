@@ -138,6 +138,9 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
                 count=True, user_id="" if is_group else _user_id(channel, msg),
             )
             _complete_profile(channel, row)
+            if not name and row and not row.get("name"):
+                chat_id = receiver if is_group else str(getattr(msg, "chat_id", "") or "").strip()
+                _complete_chat_names(channel, channel_type, instance_id, chat_id)
         if is_group and receiver:
             group_name = str(getattr(msg, "other_user_nickname", "") or "").strip()
             row = store.touch_contact(
@@ -178,11 +181,18 @@ def _complete_profile(channel, row: Optional[Dict[str, Any]]) -> None:
         if now - _profile_tried.get(key, 0) < PROFILE_RETRY:
             return
         _profile_tried[key] = now
-        global _profile_pool
+    _submit(_fetch_profile, lookup, dict(row))
+
+
+def _submit(fn, *args) -> None:
+    """Run a look-up off the message path."""
+    global _profile_pool
+    with _profile_lock:
         if _profile_pool is None:
             from concurrent.futures import ThreadPoolExecutor
             _profile_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="contact-profile")
-    _profile_pool.submit(_fetch_profile, lookup, dict(row))
+        pool = _profile_pool
+    pool.submit(fn, *args)
 
 
 def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
@@ -194,6 +204,25 @@ def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
             store.update_contact_profile(row["id"], name=name, avatar=avatar)
     except Exception as e:
         logger.debug(f"[Contacts] Profile lookup failed for {row['external_id']}: {e}")
+
+
+def _complete_chat_names(channel, channel_type: str, instance_id: str, chat_id: str) -> None:
+    """Name the unnamed members of a chat from its member list, which also names
+    people of another organization. ``chat_member_names(chat_id)`` returns
+    {external_id: name}; the channel caches it, an empty answer included."""
+    lookup = getattr(channel, "chat_member_names", None)
+    if chat_id and callable(lookup):
+        _submit(_fill_chat_names, lookup, channel_type, instance_id, chat_id)
+
+
+def _fill_chat_names(lookup, channel_type: str, instance_id: str, chat_id: str) -> None:
+    try:
+        names = lookup(chat_id)
+        filled = store.fill_contact_names(channel_type, instance_id, names) if names else 0
+        if filled:
+            logger.info(f"[Contacts] Named {filled} unnamed member(s) of {channel_type} chat {chat_id}")
+    except Exception as e:
+        logger.debug(f"[Contacts] Chat member names failed for {chat_id}: {e}")
 
 
 # --- claim codes -------------------------------------------------------------

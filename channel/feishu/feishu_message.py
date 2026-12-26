@@ -78,6 +78,8 @@ class FeishuMessage(ChatMessage):
         self.access_token = access_token
         self.domain = domain.rstrip("/")
         self.msg_id = msg.get("message_id")
+        # Lets the contact directory look up a sender's name in the member list.
+        self.chat_id = msg.get("chat_id") or ""
         self.create_time = msg.get("create_time")
         self.is_group = is_group
         self.attachment_cache_key = attachment_cache_key

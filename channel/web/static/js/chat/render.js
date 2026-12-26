@@ -73,20 +73,26 @@ function createUserMessageEl(content, timestamp, attachments) {
             </div>
         </div>
     `;
-    // Store raw content for editing
+    // Store raw content and files for editing and regenerating. A file sent
+    // before its upload finished has no path to send again.
     el.dataset.rawContent = content || '';
+    const files = (attachments || []).filter(a => a.file_path);
+    if (files.length) el.dataset.attachments = JSON.stringify(files);
     highlightMentions(el.querySelector('.msg-content'), content);
     return el;
+}
+
+// History replay recovers attachments from prompt markers, which carry only
+// the local file_path — route it through /api/file.
+function attachmentImageSrc(a) {
+    return (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
 }
 
 function userAttachmentsHtml(attachments) {
     if (!attachments || !attachments.length) return '';
     const items = attachments.map(a => {
         if (a.file_type === 'image') {
-            // History replay recovers attachments from prompt markers, which
-            // carry only the local file_path — route it through /api/file.
-            const src = (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
-            return `<img src="${src}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
+            return `<img src="${attachmentImageSrc(a)}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
         }
         const icon = a.file_type === 'video'
             ? 'fa-film'

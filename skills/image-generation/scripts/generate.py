@@ -534,6 +534,20 @@ class LinkAIProvider(ImageProvider):
 # Gemini provider (Nano Banana family — gemini-*-image-*)
 # ---------------------------------------------------------------------------
 
+# These gateway IDs share the Gemini prefix but are not native Gemini models.
+_GATEWAY_BANANA_MODELS = {
+    "gemini-nano-banana-2.1": ("CowAgent", "LinkAI"),
+    "gemini-nano-banana-3": ("LinkAI",),
+}
+
+
+def _gateway_banana_id(model: str) -> str:
+    name = (model or "").lower()
+    if name.startswith("nano-banana-"):
+        name = "gemini-" + name
+    return name if name in _GATEWAY_BANANA_MODELS else ""
+
+
 # Friendly aliases → real Gemini model id
 _GEMINI_MODEL_ALIASES = {
     "nano-banana": "gemini-2.5-flash-image",
@@ -1215,7 +1229,15 @@ def _build_providers(model: str, provider_id: str = "") -> list[tuple[str, Image
     #   1. Explicit `provider_id` (UI-persisted, supports custom model names).
     #   2. Model-name prefix inference.
     pref = _PROVIDER_ID_TO_LABEL.get(provider_id) if provider_id else None
-    if not pref:
+    gateway_model = _gateway_banana_id(model)
+    if gateway_model:
+        model = gateway_model
+        supported = _GATEWAY_BANANA_MODELS[model]
+        if not pref:
+            pref = next((p for p in supported if keys[p]), None)
+        if pref not in supported or not keys[pref]:
+            return []
+    elif not pref:
         pref = _preferred_provider(model)
 
     # If a specific model is requested and its native provider has no key,
@@ -1298,6 +1320,12 @@ def main():
     # Provider hint persisted by the Models UI; lets users pin a vendor for
     # custom model names that prefix-inference can't recognize.
     provider_id = args.get("provider") or os.environ.get("SKILL_IMAGE_GENERATION_PROVIDER") or ""
+    gateway_model = _gateway_banana_id(model)
+    if gateway_model and args.get("model") and not args.get("provider"):
+        # A saved default for another model must not force a native Gemini request.
+        saved = _PROVIDER_ID_TO_LABEL.get(provider_id)
+        if saved and saved not in _GATEWAY_BANANA_MODELS[gateway_model]:
+            provider_id = ""
     quality = args.get("quality")
     size = args.get("size")
     aspect_ratio = args.get("aspect_ratio")
@@ -1322,6 +1350,10 @@ def main():
                     "Update it in the Models settings before retrying."
                 )
             }, ensure_ascii=False))
+            sys.exit(1)
+        if gateway_model:
+            supported = " or ".join(_GATEWAY_BANANA_MODELS[gateway_model])
+            print(json.dumps({"error": f"Select and configure {supported} for {gateway_model}."}))
             sys.exit(1)
         target = f"model '{model}'" if model else "image generation"
         print(json.dumps({

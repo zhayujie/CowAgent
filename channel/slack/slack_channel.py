@@ -66,6 +66,8 @@ class SlackChannel(ChatChannel):
         self._loop_thread = None
         # Idempotent dedup; Slack retries event delivery on slow ack
         self._received_msgs = ExpiredDict(60 * 60 * 1)
+        # (channel, thread_ts) -> whether the bot takes part in that thread
+        self._bot_threads = ExpiredDict(60 * 60 * 24)
 
         # Disable group whitelist / prefix checks (we handle triggering ourselves
         # in _should_reply_in_channel), aligned with telegram / feishu channels.
@@ -220,6 +222,9 @@ class SlackChannel(ChatChannel):
             if self._received_msgs.get(msg_uid):
                 return
             self._received_msgs[msg_uid] = True
+            if is_group:
+                # The reply goes into this thread, so its next messages are for the bot too.
+                self._bot_threads[(channel_id, event.get("thread_ts") or ts)] = True
 
             # Parse type + download media if needed, one entry per shared file.
             parsed = [self._parse_event(event, i) for i in range(len(event.get("files") or [None]))]
@@ -406,8 +411,38 @@ class SlackChannel(ChatChannel):
             return True
         if mode == "mention_only":
             return False
-        # mention_or_reply: follow up only within an existing thread
-        return bool(event.get("thread_ts"))
+        # mention_or_reply: follow up only within a thread the bot is in
+        thread_ts = event.get("thread_ts")
+        if not thread_ts:
+            return False
+        if self.bot_user_id and f"<@{self.bot_user_id}>" in (event.get("text") or ""):
+            return True
+        # Slack names the author of the thread's first message in every reply.
+        if self.bot_user_id and event.get("parent_user_id") == self.bot_user_id:
+            return True
+        return self._is_bot_in_thread(event.get("channel", ""), thread_ts)
+
+    def _is_bot_in_thread(self, channel_id: str, thread_ts: str) -> bool:
+        """Whether the bot wrote or was mentioned in a thread.
+
+        Slack is asked once per thread, for the ones from before a restart; the
+        bot only joins a thread later through _handle_event, which records it.
+        """
+        key = (channel_id, thread_ts)
+        known = self._bot_threads.get(key)
+        if known is not None:
+            return known
+        try:
+            reply = self._client.conversations_replies(channel=channel_id, ts=thread_ts, limit=999)
+            messages = reply.get("messages") or []
+        except Exception as e:
+            # E.g. a missing history scope. A thread that goes silent would be worse.
+            logger.warning(f"[Slack] cannot read thread {thread_ts} of {channel_id}, replying anyway: {e}")
+            return True
+        mention = f"<@{self.bot_user_id}>"
+        found = any(m.get("user") == self.bot_user_id or mention in (m.get("text") or "") for m in messages)
+        self._bot_threads[key] = found
+        return found
 
     def _strip_at_mention(self, content: str) -> str:
         """Strip <@BOT_USER_ID> from channel text."""

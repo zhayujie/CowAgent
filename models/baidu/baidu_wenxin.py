@@ -78,10 +78,11 @@ class BaiduWenxinBot(Bot):
             access_token = self.get_access_token()
             if access_token == 'None':
                 logger.warn("[BAIDU] access token 获取失败")
+                session.drop_unanswered_query()
                 return {
                     "total_tokens": 0,
                     "completion_tokens": 0,
-                    "content": 0,
+                    "content": "出错了: access token 获取失败，请检查 baidu_wenxin_api_key 和 baidu_wenxin_secret_key",
                     }
             url = "https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/" + session.model + "?access_token=" + access_token
             headers = {
