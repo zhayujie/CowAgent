@@ -81,7 +81,6 @@ class _SpawnView:
             self.card_ids = [uuid.uuid4().hex[:12] for _ in tasks]
         else:
             self.card_ids = [getattr(tool, "tool_call_id", None) or uuid.uuid4().hex[:12]]
-        self._closed = set()
         # Files each sub agent wrote, by task. Sub agents run on their own
         # threads, so this is written from several at once.
         self._files: dict = {}
@@ -102,14 +101,6 @@ class _SpawnView:
                 "arguments": {"goal": self.tasks[index].goal},
             })
             return
-        # A task cancelled on timeout settles twice: once when the timeout is
-        # declared, once when the run it belongs to notices. The first is the
-        # one that explains what happened. Those two arrive on different
-        # threads, so claiming the task has to be one step.
-        with self._lock:
-            if index in self._closed:
-                return
-            self._closed.add(index)
         completed = state.get("status") == "completed"
         self.tool.emit_event("tool_execution_end", {
             "tool_call_id": self.card_ids[index],

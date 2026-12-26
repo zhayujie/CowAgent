@@ -120,6 +120,8 @@ class SubagentRunRecordTest(unittest.TestCase):
         worker_finished = threading.Event()
         stop = threading.Event()
         results = []
+        states = []
+        events = []
         failures = []
         original_open = runner._open_run
         original_one = runner._run_one
@@ -132,8 +134,10 @@ class SubagentRunRecordTest(unittest.TestCase):
 
         class Child:
             def run_stream(self, *args, **kwargs):
+                kwargs["on_event"]({"type": "tool_execution_start"})
                 entered.set()
                 release.wait(5)
+                kwargs["on_event"]({"type": "tool_execution_end"})
                 if late_error:
                     raise RuntimeError("late failure")
                 return "late answer"
@@ -151,6 +155,8 @@ class SubagentRunRecordTest(unittest.TestCase):
                     {"general-purpose": _template()},
                     runner.SubagentSettings(timeout_seconds=5 if cancel else 0.2),
                     cancel_event=stop,
+                    on_state=lambda index, state: states.append((index, state)),
+                    on_event=lambda index, event: events.append((index, event["type"])),
                 ))
             except Exception as exc:
                 failures.append(exc)
@@ -168,6 +174,8 @@ class SubagentRunRecordTest(unittest.TestCase):
                 self.assertFalse(supervisor.is_alive())
                 self.assertEqual(failures, [])
                 self.assertEqual(results[0]["status"], "cancelled" if cancel else "timeout")
+                self.assertEqual(states[-1], (0, results[0]))
+                reported = list(states)
                 if not slow_open:
                     row = self.store.list_runs()[0]
                     self.assertEqual(row["status"], "cancelled" if cancel else "timeout")
@@ -181,6 +189,9 @@ class SubagentRunRecordTest(unittest.TestCase):
                 self.assertIsNotNone(row_after["ended_at"])
                 if not slow_open:
                     self.assertEqual(row_after, row)
+                self.assertEqual(states, reported)
+                self.assertEqual([s for _, s in states if s["status"] != "running"], results)
+                self.assertEqual(events, [] if slow_open else [(0, "tool_execution_start")])
             finally:
                 release.set()
                 supervisor.join(3)
