@@ -85,6 +85,16 @@ class MemorySearchTool(BaseTool):
         if not query:
             return ToolResult.fail("Error: query parameter is required")
 
+        # The base tool only coerces "integer" arguments; a model that quotes
+        # this "number" ("0.3") would otherwise fail the score comparison.
+        if min_score is not None:
+            try:
+                if isinstance(min_score, bool):
+                    raise TypeError
+                min_score = float(min_score)
+            except (TypeError, ValueError):
+                return ToolResult.fail(f"Error: min_score must be a number, got {min_score!r}")
+
         try:
             date_from = self._parse_date(args.get("date_from"))
             date_to = self._parse_date(args.get("date_to"))
