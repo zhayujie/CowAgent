@@ -1235,6 +1235,17 @@ class AgentBridge:
             count=1,
         )
 
+    def _shows_speaker_labels(self, session_id: str, host_agent_id: str, speaker_agent_id: str) -> bool:
+        """Whether this turn's transcript carries speaker labels to copy.
+
+        Only a team conversation (a teammate speaking, or teammates on the
+        session) shows them. A solo reply that starts with the Agent's own
+        name or id, e.g. an AWS ``[default]`` profile, is real content.
+        """
+        return speaker_agent_id != host_agent_id or bool(
+            self._session_members(session_id, host_agent_id)
+        )
+
     def _strip_speaker_prefix_from_messages(self, messages: list) -> list:
         labels = self._roster_speaker_labels()
         if not labels:
@@ -2031,7 +2042,8 @@ class AgentBridge:
                 # as unattributed, and a guest would mistake the owner's persona
                 # ("I am Gray…") for its own and answer in that voice.
                 messages = self._attribute_to_speaker(messages, speaker_agent_id)
-                messages = self._strip_speaker_prefix_from_messages(messages)
+                if self._shows_speaker_labels(session_id, resolved_agent_id, speaker_agent_id):
+                    messages = self._strip_speaker_prefix_from_messages(messages)
                 if messages:
                     persisted = self._persist_messages(
                         session_id,
@@ -2154,7 +2166,9 @@ class AgentBridge:
             # changes take effect on the user's next message.
             self._schedule_mcp_hot_reload(agent)
 
-            if isinstance(response, str):
+            if isinstance(response, str) and self._shows_speaker_labels(
+                session_id, resolved_agent_id, speaker_agent_id
+            ):
                 response = self._strip_speaker_prefix(
                     response, self._roster_speaker_labels()
                 )
