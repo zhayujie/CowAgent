@@ -480,21 +480,37 @@ class GuestVoiceHandler:
         if ext not in (".webm", ".ogg", ".opus", ".mp4", ".m4a", ".mp3", ".wav"):
             ext = ".webm"
         fd, path = tempfile.mkstemp(prefix="guest_voice_", suffix=ext)
+        wav_path = None
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(content)
             from bridge.bridge import Bridge
             from bridge.reply import ReplyType
 
-            reply = Bridge().fetch_voice_to_text(path)
+            # Baidu, Ali, Xunfei and Tencent read WAV only, and chat channels
+            # convert every voice message before recognition; do the same for
+            # the browser's recording. Keep the original if the conversion is
+            # unavailable (no pydub/ffmpeg).
+            stt_path = path
+            if ext != ".wav":
+                wav_path = os.path.splitext(path)[0] + ".wav"
+                try:
+                    from voice.audio_convert import any_to_wav
+                    any_to_wav(path, wav_path)
+                    stt_path = wav_path
+                except Exception as e:
+                    logger.warning(f"[GuestShare] could not convert the recording to wav, using it as is: {e}")
+            reply = Bridge().fetch_voice_to_text(stt_path)
         except Exception as e:
             logger.warning(f"[GuestShare] ASR failed for {state.slug}: {e}")
             reply = None
         finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+            for p in (path, wav_path):
+                if p:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
         if reply is None or reply.type != ReplyType.TEXT or not (reply.content or "").strip():
             _fail(502, "Could not recognise the recording.", "voice_failed")
         return _json({"status": "success", "text": reply.content.strip()})
