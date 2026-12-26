@@ -205,6 +205,9 @@ class Channel(object):
             # Normal mode
             return Bridge().fetch_reply_content(query, context)
 
+    def build_media_reply(self, context, path, prompt, kind):
+        return Bridge().try_media_reply(context, path, prompt, kind)
+
     def build_voice_to_text(self, voice_file) -> Reply:
         return Bridge().fetch_voice_to_text(voice_file)
 

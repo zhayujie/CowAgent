@@ -217,6 +217,11 @@ class Bridge(object):
     def fetch_reply_content(self, query, context: Context) -> Reply:
         return self.get_bot("chat").reply(query, context)
 
+    def try_media_reply(self, context, path, prompt, kind):
+        if self.get_bot_type("chat") not in (const.OPENAI, const.CHATGPT):
+            return None
+        return self.get_bot("chat").try_media_reply(context, path, prompt, kind)
+
     def fetch_voice_to_text(self, voiceFile) -> Reply:
         chain = self._voice_to_text_chain()
         for provider in chain[:-1]:

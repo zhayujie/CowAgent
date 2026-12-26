@@ -257,6 +257,7 @@ class OpenAIHTTPClient:
         extra_query: Optional[Dict[str, str]] = None,
         path: str = "/responses",
         stream: bool = False,
+        allow_redirects: bool = True,
         **payload,
     ):
         """POST /responses (OpenAI Responses API).
@@ -283,6 +284,7 @@ class OpenAIHTTPClient:
             extra_headers=extra_headers,
             extra_query=extra_query,
             stream=stream,
+            allow_redirects=allow_redirects,
         )
 
     def completions(
@@ -356,6 +358,7 @@ class OpenAIHTTPClient:
         proxy: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         extra_query: Optional[Dict[str, str]] = None,
+        allow_redirects: bool = True,
     ):
         base = (api_base or self.api_base).rstrip("/") if api_base else self.api_base
         url = f"{base}{path}" if path.startswith("/") else f"{base}/{path}"
@@ -379,6 +382,7 @@ class OpenAIHTTPClient:
                 proxies=proxies,
                 timeout=req_timeout,
                 params=extra_query,
+                allow_redirects=allow_redirects,
             )
 
         try:
@@ -389,6 +393,7 @@ class OpenAIHTTPClient:
                 timeout=req_timeout,
                 proxies=proxies,
                 params=extra_query,
+                allow_redirects=allow_redirects,
             )
         except requests.exceptions.Timeout as e:
             raise OpenAIHTTPError(408, {}, f"Request timed out: {e}")
@@ -421,6 +426,7 @@ class OpenAIHTTPClient:
         proxies: Optional[Dict[str, str]],
         timeout: float,
         params: Optional[Dict[str, str]] = None,
+        allow_redirects: bool = True,
     ) -> Generator[Dict[str, Any], None, None]:
         """Stream SSE response and yield parsed JSON chunks.
 
@@ -438,6 +444,7 @@ class OpenAIHTTPClient:
                 proxies=proxies,
                 stream=True,
                 params=params,
+                allow_redirects=allow_redirects,
             )
         except requests.exceptions.Timeout as e:
             yield self._make_error_chunk(408, f"Request timed out: {e}")

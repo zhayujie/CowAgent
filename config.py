@@ -35,6 +35,7 @@ available_setting = {
     "open_ai_api_base": "https://api.openai.com/v1",
     # openai api protocol: "auto" (Responses only for models that require it), "chat" (/chat/completions) or "responses" (/responses)
     "open_ai_api_type": "auto",
+    "open_ai_native_media": False,  # Opt in to sending Telegram audio and video to OpenAI in chat mode.
     "claude_api_base": "https://api.anthropic.com/v1",  # claude api base
     # Prompt cache TTL for the system prompt + tools in agent mode: "1h" or "5m".
     # Use "5m" if the endpoint rejects the 1h TTL; the conversation always uses 5m.

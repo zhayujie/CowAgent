@@ -28,6 +28,26 @@ OpenAI offers the most complete coverage and can simultaneously serve text chat,
 | `open_ai_api_type` | Optional API protocol, defaults to `auto` (only the `gpt-6` series, including `gpt-6.1` / `gpt-6.2`, uses the Responses API, others use Chat Completions). If your endpoint no longer serves `/chat/completions`, set it to `responses` to send all requests to `/responses`; `chat` always uses `/chat/completions`. For Docker deployments, set it via the `OPEN_AI_API_TYPE` environment variable |
 | `bot_type` | Not required when using OpenAI's official models; set to `openai` when accessing other providers via the compatible protocol |
 
+### Telegram audio and video in chat mode
+
+For private Telegram chats, add the following to `config.json` and restart CowAgent. Use an authorized Telegram account, a direct OpenAI API key and `ffprobe` on PATH. This feature is off by default.
+
+```json
+{
+  "agent": false,
+  "bot_type": "openai",
+  "model": "gpt-6.3-astra",
+  "open_ai_api_type": "responses",
+  "open_ai_native_media": true
+}
+```
+
+Send a voice note or audio attachment (OGG, WAV or MP3) to have the model hear the original recording. Send one MP4 video with a question in its caption, or send the video and ask in the next text message. Ordinary file documents and mixed batches keep the existing attachment behavior.
+
+- Enabling this sends recordings directly to OpenAI. [Audio](https://developers.openai.com/api/docs/guides/audio-understanding) is inline. [Video](https://developers.openai.com/api/docs/guides/tools-video-understanding) uses the Files API and server-side `video_read`. CowAgent requests deletion after the turn and sets a one-hour expiry on upload. Local video files follow the channel's usual temporary-file policy.
+- The local limit is 20 MiB per file. Recordings are limited to 20 minutes and an estimated 64 MiB of decoded PCM16. If probing fails or the input is unsupported, audio follows the configured ASR path and video stays a file reference. Agent mode, groups, other providers, custom API bases and forced Chat Completions keep their original behavior.
+- Media requests use `store: false`. Chat history retains a marker, the question and the answer. Follow-up turns do not resend the attachment. Send it again for a fresh analysis. A timeout or ambiguous failure returns an error without retrying the media.
+
 ## Codex (ChatGPT Subscription)
 
 The **Codex** provider calls GPT models through your ChatGPT subscription, with no API key, and is intended for personal use. CowAgent sends requests through the official Codex CLI, while conversation history and tool calls are still managed by CowAgent under the existing permission settings.
