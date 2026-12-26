@@ -125,6 +125,13 @@ class McpHttpStatusError(IOError):
         self.code = code
 
 
+def _iter_sse_lines(stream):
+    """Ignore one leading UTF-8 BOM per stream and tolerate stray bytes."""
+    for index, raw_line in enumerate(stream):
+        encoding = "utf-8-sig" if index == 0 else "utf-8"
+        yield raw_line.decode(encoding, errors="replace").rstrip("\n\r")
+
+
 def _response_socket(resp):
     """The socket under a urlopen() response, or None when not reachable."""
     try:
@@ -655,16 +662,13 @@ class McpClient:
         deadline = time.monotonic() + _SSE_DISCOVERY_TIMEOUT
         resp = urllib.request.urlopen(req, timeout=10)
         try:
-            lines = iter(resp)
-            for raw_line in lines:
+            lines = _iter_sse_lines(resp)
+            for line in lines:
                 if time.monotonic() > deadline:
                     raise TimeoutError(
                         f"[MCP:{self.name}] No endpoint event within "
                         f"{_SSE_DISCOVERY_TIMEOUT}s of opening the SSE stream"
                     )
-                # errors="replace" to match _sse_read_loop: a stray byte in the
-                # endpoint event must not fail server initialization.
-                line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
                 if line.startswith("data:"):
                     data = line[len("data:"):].strip()
                     # Some servers send JSON with a "uri" or plain path
@@ -695,8 +699,7 @@ class McpClient:
         """Hand each JSON-RPC response on the stream to its waiting request."""
         event, data_buf = "message", []
         try:
-            for raw_line in lines:
-                line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
+            for line in lines:
                 if line == "":
                     if data_buf and event == "message":
                         self._sse_deliver("\n".join(data_buf))
@@ -1157,15 +1160,12 @@ class McpClient:
         effective = timeout if timeout is not None else self._timeout
         deadline = time.monotonic() + effective
         data_buf: list = []
-        for raw_line in resp:
+        for line in _iter_sse_lines(resp):
             if time.monotonic() > deadline:
                 raise TimeoutError(
                     f"[MCP:{self.name}] streamable-http SSE response read "
                     f"timed out after {effective}s"
                 )
-            # errors="replace" to match _sse_read_loop: one stray byte in a
-            # stream must not fail the whole tools/call.
-            line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
             if line == "":
                 # End of an SSE event, attempt to parse accumulated data
                 if data_buf:
