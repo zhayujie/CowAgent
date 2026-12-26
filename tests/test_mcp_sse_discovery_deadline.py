@@ -127,6 +127,20 @@ def test_endpoint_event_is_discovered_before_the_deadline():
     assert stream.lines_read == 3
 
 
+def test_initial_bom_does_not_hide_the_endpoint():
+    client = _client()
+    stream = _FakeStream([
+        b"\xef\xbb\xbfdata: /messages?sessionId=abc\n",
+        b"event: endpoint\n",
+        b"\n",
+    ])
+
+    with patch("urllib.request.urlopen", return_value=stream):
+        endpoint = client._sse_discover_endpoint()
+
+    assert endpoint == "http://mcp.test/messages?sessionId=abc"
+
+
 def test_keepalives_do_not_break_discovery_that_finishes_in_time(monkeypatch):
     """Keepalives are legitimate, so bailing on the first one would satisfy the
     test above while breaking every real server, which warms the stream for a

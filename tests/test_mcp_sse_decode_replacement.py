@@ -7,6 +7,8 @@ initialization — failed outright. _sse_read_loop already decodes the same
 bytes with errors="replace"; these tests pin the other two readers to the
 same behavior.
 """
+from codecs import BOM_UTF8
+
 from agent.tools.mcp.mcp_client import McpClient
 
 
@@ -34,3 +36,21 @@ def test_a_stray_byte_inside_the_data_line_still_parses_the_json():
         b"\n",
     ]
     assert _client()._read_sse_response(iter(stream), 9)["result"] == {"v": 1}
+
+
+def test_initial_bom_does_not_hide_the_first_response():
+    stream = [
+        BOM_UTF8 + 'data: {"jsonrpc":"2.0","id":7,"result":"a\ufeffb"}\r\n'.encode(),
+        b"\r\n",
+    ]
+    assert _client()._read_sse_response(iter(stream), 7)["result"] == "a\ufeffb"
+
+
+def test_only_one_bom_at_the_start_of_the_stream_is_ignored():
+    other = BOM_UTF8 + b'data: {"jsonrpc":"2.0","id":7,"result":"wrong"}\n'
+    stream = [
+        BOM_UTF8 + other, b"\n",
+        other, b"\n",
+        b'data: {"jsonrpc":"2.0","id":7,"result":"ok"}\n', b"\n",
+    ]
+    assert _client()._read_sse_response(iter(stream), 7)["result"] == "ok"
