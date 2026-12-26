@@ -2078,6 +2078,7 @@ class AgentBridge:
             try:
                 if scoped_session_id:
                     steer_inbox = get_steer_registry().register(scoped_session_id)
+                event_handler.start_progress(cancel_event)
                 # Use agent's run_stream method with event handler
                 response = agent.run_stream(
                     user_message=model_query,
@@ -2099,6 +2100,7 @@ class AgentBridge:
                     writer.step()
                 raise
             finally:
+                event_handler.finish_progress()
                 # Clear the mid-run flag so idle scans can review this session.
                 try:
                     from agent.evolution.trigger import mark_run_active

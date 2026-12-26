@@ -44,6 +44,14 @@ Once authorized, the integration completes and you can start chatting. A bot ass
   Due to WeChat platform limits, the bot can only send proactive messages within 24 hours of the user's last message. After that, scheduled task pushes will fail until the user sends any message again.
 </Note>
 
+### Checking a long task
+
+Send `/progress` on its own to check the oldest active local agent run in this chat. It answers immediately, even while a tool is running, without calling the model or using up pending attachments. You get the elapsed time, whether a tool is running and the age of the last tool event, or an idle reply. It does not include tool names, arguments, output, or reasoning.
+
+To also receive reminders, set `"weixin_progress_interval": 120` in `config.json` and restart. This example waits for two minutes of silence. The default is `0` (off). Use whole seconds up to 86400, with a minimum delay of 30 seconds. An intermediate text or status reply restarts the wait.
+
+With reminders enabled, up to three reminders share a seven-message allowance with intermediate text. Text that would exceed the allowance after splitting is skipped to leave room for the final answer. With reminders off, the usual text batching is unchanged. Scheduled tasks and delegated runs do not send reminders.
+
 ## 3. Login
 
 ### QR code login

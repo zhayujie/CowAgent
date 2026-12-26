@@ -251,6 +251,7 @@ available_setting = {
     "discord_token": "",  # Discord Bot Token (generated on the Bot page of the Developer Portal)
     "discord_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply to bot, recommended) | mention_only(@ only) | all(every message)
     # WeChat config
+    "weixin_progress_interval": 0,  # seconds of silence before a reminder (0 disables, minimum 30)
     "weixin_token": "",  # bot_token obtained after WeChat login; leave empty to auto scan-login on startup
     "weixin_base_url": "https://ilinkai.weixin.qq.com",  # Weixin ilink API base URL
     "weixin_cdn_base_url": "https://novac2c.cdn.weixin.qq.com/c2c",  # CDN base URL
