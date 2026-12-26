@@ -47,6 +47,17 @@ def strict_url_guard(allowed_domains: Optional[Iterable[str]] = None):
         _STRICT_GUARD.reset(token)
 
 
+@contextmanager
+def public_url_guard():
+    """Require public addresses on every hop without dropping an outer allowlist."""
+    guard = _STRICT_GUARD.get() or {"domains": ()}
+    token = _STRICT_GUARD.set(dict(guard, require_public=True))
+    try:
+        yield
+    finally:
+        _STRICT_GUARD.reset(token)
+
+
 def host_allowed(hostname: str, domains: Iterable[str]) -> bool:
     """Whether ``hostname`` is one of ``domains`` or a subdomain of one."""
     host = (hostname or "").strip().lower().rstrip(".")
@@ -123,8 +134,8 @@ def validate_url_safe(url: str) -> Optional[tuple]:
     No-op when SSRF protection is disabled (the default). When enabled:
 
     - A host on ``strict_url_guard``'s domain allowlist is trusted by name.
-      Local DNS is not consulted: proxies often return a synthetic address
-      for every name, which is not the host the request will reach.
+      Unless public_url_guard is active, local DNS is skipped because
+      proxies may return synthetic addresses.
     - Any other host is resolved and every address must be public.
     - A URL whose host is a literal non-public IP is always refused.
 
@@ -162,13 +173,16 @@ def validate_url_safe(url: str) -> Optional[tuple]:
     if guard and guard["domains"]:
         if not host_allowed(hostname, guard["domains"]):
             raise ValueError(f"Host {hostname} is not in the allowed domain list")
-        return None
+        if not guard.get("require_public"):
+            return None
 
     try:
         addr_infos = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
     except socket.gaierror:
         raise ValueError(f"Cannot resolve hostname: {hostname}")
 
+    if not addr_infos and guard and guard.get("require_public"):
+        raise ValueError("No addresses found for host")
     for family, _, _, _, sockaddr in addr_infos:
         assert_public_ip(sockaddr[0])
     return tuple(dict.fromkeys(info[4][0] for info in addr_infos)) or None

@@ -81,6 +81,18 @@ Extract 获取页面的默认超时时间为 30 秒，CowAgent 的读取超时�
 Extract 通过请求 URL 传递 `api_key`。保存或分享 HTTP 客户端或代理的日志（包括警告）前，请隐去密钥。
 CowAgent 在发送前按配置检查 URL；PDF 等文档链接仍由本地下载和解析。
 
+## Context.dev 抓取后端（可选）
+
+将 `tools.web_fetch.provider` 设为 `"context"`，即可通过
+[Context.dev](https://docs.context.dev/api-reference/web-scraping/scrape)
+将公开网页提取为 Markdown。此后端复用 `tools.web_search.context_api_key`，
+未设置时读取环境变量 `CONTEXT_DEV_API_KEY`。只设置密钥不会改变默认的 `"direct"` 模式。
+
+页面网址将发送给 Context.dev，可能消耗账户额度。请勿提交包含敏感信息的网址。
+含有登录凭据、查询字符串、片段或常见密钥路径的网址会被拒绝。所有解析出的地址均须为公网地址。
+远程页面跳转由 Context.dev 处理。响应上限为 4 MiB。缺少密钥或请求失败时将返回错误。
+PDF 等已识别的文档仍在本地下载和解析。将后端改回 `"direct"` 即可停用。
+
 ## TinyFish Fetch 后端（可选）
 
 将 `tools.web_fetch.provider` 设为 `"tinyfish"`，通过

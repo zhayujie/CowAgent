@@ -88,6 +88,83 @@ Extract sends `api_key` in the request URL. Redact it before storing or sharing 
 CowAgent applies its configured URL safety checks before sending the URL;
 document URLs such as PDFs still use the local download and parser.
 
+## Context.dev scrape backend (opt-in)
+
+Set `tools.web_fetch.provider` to `"context"` to send public page URLs to
+Context.dev for Markdown extraction.
+
+```json
+{
+  "tools": {
+    "web_fetch": { "provider": "context" }
+  }
+}
+```
+
+CowAgent reuses `tools.web_search.context_api_key`, falling back to the
+`CONTEXT_DEV_API_KEY` environment variable. Setting a key alone leaves
+`web_fetch` on `direct`. Search can use a different provider.
+
+Each page request sends the URL to `https://api.context.dev/v1/web/scrape`
+with bearer authentication and may consume credits. Use only public URLs
+that are safe to share. CowAgent rejects user credentials, query strings,
+fragments and common secret paths. Never put secrets in a URL, even in a
+path that looks public. All resolved addresses must be public even when
+global SSRF protection is off. Context.dev handles remote navigation.
+Recognized documents such as PDFs still use the local downloader.
+
+CowAgent refuses API redirects, limits the response to 4 MiB and reads
+Markdown from `markdown.data` only on success. Missing keys, failed requests
+and invalid responses return an error without retrying through another backend.
+
+### Offline example
+
+Run this from the repository root with the project dependencies installed.
+It calls the real `web_fetch` tool with a fixture key and a simulated API response.
+
+```bash
+python - <<'PY'
+from unittest.mock import patch
+from requests import Response
+from agent.tools.web_fetch import web_fetch
+
+config = {"tools": {"web_fetch": {"provider": "context"},
+                    "web_search": {"context_api_key": "offline-example"}}}
+reply = Response()
+reply.status_code = 200
+reply._content = b'{"markdown":{"status":"success","data":"# Example"}}'
+reply._content_consumed = True
+with patch.object(web_fetch, "conf", return_value=config), \
+        patch("requests.adapters.HTTPAdapter.send", return_value=reply):
+    result = web_fetch.WebFetch().execute({"url": "https://93.184.216.34/article"})
+    assert result.status == "success", result.result
+    print(result.result)
+PY
+```
+
+### Live example
+
+Provide `CONTEXT_DEV_API_KEY` through your secret manager. Run this from the
+repository root to make one [Context.dev scrape request](https://docs.context.dev/api-reference/web-scraping/scrape)
+using your account credits. The setting applies only to this process.
+
+```bash
+python - <<'PY'
+from agent.tools.web_fetch.web_fetch import WebFetch
+from config import conf
+
+conf()["tools"] = {"web_fetch": {"provider": "context"}}
+result = WebFetch().execute({"url": "https://docs.python.org/3/library/calendar.html"})
+if result.status != "success":
+    raise SystemExit(result.result)
+print(result.result[:500])
+PY
+```
+
+Look for the Python calendar documentation in the output. To disable this
+backend in a persistent configuration, set `tools.web_fetch.provider` back
+to `"direct"`. This leaves search settings unchanged.
+
 ## TinyFish Fetch backend (opt-in)
 
 Set `tools.web_fetch.provider` to `"tinyfish"` to read the page through
