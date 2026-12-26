@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Dict, Any, Tuple
 
-from agent.tools.base_tool import BaseTool, ToolResult
+from agent.tools.base_tool import BaseTool, ToolResult, _as_bool
 from agent.tools.bash import background, exit_codes
 from agent.tools.bash.decode import decode_output
 from agent.tools.utils.credentials import DENIED_MESSAGE, credential_paths
@@ -25,13 +25,6 @@ from common.deployment import is_desktop
 
 class _Cancelled(Exception):
     """Raised inside the wait loop when the user cancelled the run."""
-
-
-def _flag(value) -> bool:
-    """A boolean argument; a quoted "false" is truthy, so read strings strictly."""
-    if isinstance(value, str):
-        return value.strip().lower() in ("true", "1")
-    return bool(value)
 
 
 class Bash(BaseTool):
@@ -229,12 +222,12 @@ SAFETY:
         """
         command = (args.get("command") or "").strip()
         timeout = args.get("timeout", self.default_timeout)
-        run_in_background = _flag(args.get("run_in_background", False))
+        run_in_background = _as_bool(args.get("run_in_background", False))
         bash_id = (args.get("bash_id") or "").strip()
 
         # Reading from or killing a background command needs no command string.
         if bash_id:
-            return self._background_followup(bash_id, _flag(args.get("kill", False)))
+            return self._background_followup(bash_id, _as_bool(args.get("kill", False)))
 
         if not command:
             return ToolResult.fail("Error: command parameter is required")

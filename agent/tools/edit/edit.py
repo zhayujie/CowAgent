@@ -7,7 +7,7 @@ import os
 import threading
 from typing import Dict, Any
 
-from agent.tools.base_tool import BaseTool, ToolResult
+from agent.tools.base_tool import BaseTool, ToolResult, _as_bool
 from common.atomic_write import write_bytes_atomic
 from common.text_encoding import decode_text, encode_text, is_certain, missing_characters, needs_plain_utf8
 from common.utils import expand_path
@@ -85,13 +85,7 @@ class Edit(BaseTool):
         path = (args.get("path") or "").strip()
         old_text = args.get("oldText", "")
         new_text = args.get("newText", "")
-        # A quoted "false" is truthy; read the flag strictly so a model that
-        # quotes it does not silently replace every occurrence.
-        replace_all = args.get("replaceAll", False)
-        if isinstance(replace_all, str):
-            replace_all = replace_all.strip().lower() in ("true", "1")
-        else:
-            replace_all = bool(replace_all)
+        replace_all = _as_bool(args.get("replaceAll", False))
         replacements_made = 1
         
         if not path:

@@ -20,19 +20,12 @@ from agent.tools.scheduler.time_utils import (
 )
 
 from agent.guest.contacts import created_by_admin, is_admin_turn
-from agent.tools.base_tool import BaseTool, ToolResult
+from agent.tools.base_tool import BaseTool, ToolResult, _as_bool
 from bridge.context import Context
 from common import i18n
 from common.log import logger
 
 SCHEDULE_LINK_PREFIX = "#schedule-"
-
-
-def _flag(value) -> bool:
-    """Read a boolean argument; a quoted "false" must not count as true."""
-    if isinstance(value, str):
-        return value.strip().lower() in ("true", "1")
-    return bool(value)
 
 
 class _SchedulerError(str):
@@ -305,7 +298,7 @@ class SchedulerTool(BaseTool):
                 "by_admin": is_admin_turn(context),
             }
             # silent only applies to ai_task; fixed messages always deliver
-            if _flag(kwargs.get("silent", False)):
+            if _as_bool(kwargs.get("silent", False)):
                 action["silent"] = True
         
         # 针对钉钉单聊，额外存储 sender_staff_id
@@ -555,7 +548,7 @@ class SchedulerTool(BaseTool):
                 return _SchedulerError("错误: 该任务是 AI 任务，请用 ai_task 修改内容")
             action["content"] = message
         if kwargs.get("silent") is not None and action.get("type") == "agent_task":
-            if _flag(kwargs.get("silent")):
+            if _as_bool(kwargs.get("silent")):
                 action["silent"] = True
             else:
                 action.pop("silent", None)
