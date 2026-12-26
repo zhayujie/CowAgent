@@ -81,7 +81,7 @@ def _init_legacy_provider():
 
     if embedding_provider is None:
         linkai_api_key = conf().get("linkai_api_key", "") or os.environ.get("LINKAI_API_KEY", "")
-        linkai_api_base = conf().get("linkai_api_base", "https://api.link-ai.tech")
+        linkai_api_base = (conf().get("linkai_api_base") or "https://api.link-ai.tech").strip().rstrip("/")
         if linkai_api_key and linkai_api_key not in ["", "YOUR API KEY", "YOUR_API_KEY"]:
             try:
                 model = "text-embedding-3-small"
