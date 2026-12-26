@@ -48,7 +48,7 @@ class Util:
         try:
             headers = {"Authorization": "Bearer " + conf().get("linkai_api_key")}
             # do http request
-            base_url = conf().get("linkai_api_base", "https://api.link-ai.tech")
+            base_url = (conf().get("linkai_api_base") or "https://api.link-ai.tech").strip().rstrip("/")
             params = {"app_code": app_code}
             res = requests.get(url=base_url + "/v1/app/info", params=params, headers=headers, timeout=(5, 10))
             ok, data, _message = Util.parse_linkai_response(res)

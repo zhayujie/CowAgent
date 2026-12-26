@@ -69,7 +69,7 @@ class LinkSummary:
         }
 
     def base_url(self):
-        return conf().get("linkai_api_base", "https://api.link-ai.tech")
+        return (conf().get("linkai_api_base") or "https://api.link-ai.tech").strip().rstrip("/")
 
     def headers(self):
         return {"Authorization": "Bearer " + conf().get("linkai_api_key")}
