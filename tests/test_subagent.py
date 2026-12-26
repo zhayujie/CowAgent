@@ -572,9 +572,11 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
     release = threading.Event()
     worker_finished = threading.Event()
 
+    terminal = []
+
     def on_state(_index, state):
-        if state.get("status") in ("cancelled", "completed", "failed"):
-            worker_finished.set()
+        if state["status"] != "running":
+            terminal.append(state)
 
     class _Stuck:
         def __init__(self, **kwargs):
@@ -594,7 +596,10 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
 
     def _tracked_run_one(*args, **kwargs):
         entered.set()
-        return run_one(*args, **kwargs)
+        try:
+            return run_one(*args, **kwargs)
+        finally:
+            worker_finished.set()
 
     monkeypatch.setattr(runner_module, "_run_one", _tracked_run_one)
 
@@ -612,6 +617,7 @@ def test_a_timed_out_call_returns_without_waiting_for_the_worker(parent, workspa
     # abandoned worker into the next test after monkeypatch restores Agent.
     assert worker_finished.wait(timeout=5) or not entered.is_set()
 
+    assert terminal == results
     assert results[0]["status"] == "timeout"
     assert elapsed < 5, f"run_tasks blocked for {elapsed:.1f}s waiting on the abandoned worker"
 
@@ -826,8 +832,7 @@ def test_a_sub_agent_that_overruns_its_budget_is_still_closed(spawn_tool, worksp
     assert len(ends) == len(starts) == 2
     assert all(d["status"] == "error" for d in ends)
     assert all("timeout_seconds" in d["result"] for d in ends)
-    # The abandoned worker settles later and reports again; the entry has
-    # already been closed with the reason that actually explains it.
+    # The abandoned worker settling later must not close the entry again.
     time.sleep(0.5)
     assert len([d for kind, d in events if kind == "tool_execution_end"]) == 2
 
