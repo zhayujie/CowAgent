@@ -297,6 +297,10 @@ class FeiShuChanel(ChatChannel):
     STALE_MSG_MAX_AGE_S = 600
     # How long to wait before retrying the bot open_id lookup after a failure.
     BOT_OPEN_ID_RETRY_INTERVAL_S = 60
+    # How long a chat's member names are reused. One call names every unnamed
+    # member of the chat, including people of another tenant the contact API
+    # refuses (41050), so it must not run on every message.
+    MEMBER_NAMES_TTL_S = 600
 
     def __init__(self):
         super().__init__()
@@ -314,6 +318,8 @@ class FeiShuChanel(ChatChannel):
         self.feishu_domain = FEISHU_DOMAIN
         self._bot_open_id = None  # cached bot open_id for @-mention matching
         self._bot_open_id_fetched_at = 0.0  # last lookup attempt, for retry backoff
+        # chat_id -> (open_id -> name, expires_at), see chat_member_names().
+        self._chat_member_names = {}
         # When this channel started serving. Set in startup(); 0 means "unknown",
         # which lets every message through rather than dropping it silently.
         self._startup_ts = 0.0
@@ -2083,6 +2089,43 @@ class FeiShuChanel(ChatChannel):
         user = data.get("user") or {}
         avatar = user.get("avatar") or {}
         return {"name": user.get("name") or "", "avatar": avatar.get("avatar_72") or ""} if user else None
+
+    def chat_member_names(self, chat_id: str) -> dict:
+        """The people of a chat by open_id (needs im:chat:readonly or
+        im:chat.members:read). Members of another tenant are named here even
+        though the contact API refuses them; the list carries no avatar. Cached
+        per chat so a busy group is asked once per window."""
+        chat_id = str(chat_id or "").strip()
+        if not chat_id:
+            return {}
+        cache = getattr(self, "_chat_member_names", None)
+        if cache is None:
+            cache = self._chat_member_names = {}
+        now = time.time()
+        cached = cache.get(chat_id)
+        if cached and now < cached[1]:
+            return cached[0]
+        names: dict = {}
+        page_token = ""
+        while True:
+            params = {"member_id_type": "open_id", "page_size": 100}
+            if page_token:
+                params["page_token"] = page_token
+            data = self._open_api_get(f"/open-apis/im/v1/chats/{chat_id}/members", params)
+            if not data:
+                break
+            for item in data.get("items") or []:
+                member_id = str(item.get("member_id") or "").strip()
+                name = str(item.get("name") or "").strip()
+                if member_id and name:
+                    names[member_id] = name
+            page_token = str(data.get("page_token") or "").strip()
+            if not data.get("has_more") or not page_token:
+                break
+        cache[chat_id] = (names, now + self.MEMBER_NAMES_TTL_S)
+        if not names:
+            logger.info(f"[FeiShu] Chat member names unavailable for {chat_id}; unnamed members keep their ids")
+        return names
 
     def suggest_admin(self) -> Optional[dict]:
         """The app's owner, when it is a member of the organization."""
