@@ -1,5 +1,6 @@
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -518,6 +519,72 @@ def test_delegate_serializes_hands_off_to_the_same_target_session():
     assert order.index(("end", _query_for("first", order))) < order.index(
         ("start", _query_for("second", order))
     )
+
+
+def test_parent_stop_leaves_a_busy_relay_without_waiting_for_its_owner(monkeypatch):
+    import agent.tools.agent_delegate.agent_delegate as delegate
+
+    busy = threading.Lock()
+    waiting = threading.Event()
+
+    def acquire(timeout):
+        waiting.set()
+        return busy.acquire(timeout=timeout)
+
+    lock = SimpleNamespace(acquire=acquire, release=busy.release)
+    monkeypatch.setattr(delegate, "_relay_lock", lambda session_id: lock)
+    bridge = FakeBridge()
+    tool = _tool(bridge, {"timeout_seconds": 5})
+    tool.cancel_event = threading.Event()
+    args = {"agent_id": "research", "task": "queued"}
+    results = []
+    waiter = threading.Thread(target=lambda: results.append(tool.execute(args)))
+    try:
+        with busy:
+            waiter.start()
+            assert waiting.wait(2)
+            tool.cancel_event.set()
+            waiter.join(1)
+            assert not waiter.is_alive()
+            assert results[0].status == "error"
+            assert "cancel" in results[0].result.lower()
+            assert busy.locked()
+            assert not bridge.calls
+    finally:
+        waiter.join(2)
+    assert _tool(bridge).execute(args).status == "success"
+
+
+@pytest.mark.parametrize("waited", [4.95, 5.0])
+def test_waiting_for_a_teammate_counts_toward_the_local_budget(monkeypatch, waited):
+    import agent.tools.agent_delegate.agent_delegate as delegate
+
+    # Model the time spent queued without making the test wait five seconds.
+    now = 100.0
+    held = threading.Lock()
+
+    def acquire(timeout):
+        nonlocal now
+        now += waited
+        return held.acquire(timeout=timeout)
+
+    lock = SimpleNamespace(acquire=acquire, release=held.release)
+    monkeypatch.setattr(delegate, "_relay_lock", lambda session_id: lock)
+    monkeypatch.setattr(delegate, "time", SimpleNamespace(monotonic=lambda: now))
+
+    class WaitingBridge(FakeBridge):
+        def agent_reply(self, query, context=None, on_event=None):
+            self.calls.append(query)
+            event = get_cancel_registry().get_event(f"research::{context['request_id']}")
+            event.wait(1)
+            return Reply(ReplyType.TEXT, "late answer")
+
+    bridge = WaitingBridge()
+    result = _tool(bridge, {"timeout_seconds": 5}).execute({"agent_id": "research", "task": "queued"})
+    assert result.status == "error"
+    assert ("time budget" if waited < 5 else "timed out waiting") in result.result
+    assert len(bridge.calls) == (1 if waited < 5 else 0)
+    assert not held.locked()
 
 
 def _query_for(task, order):
