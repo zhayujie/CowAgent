@@ -4,6 +4,7 @@ the sync token checked on every request."""
 import os
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 import pytest
@@ -153,3 +154,17 @@ def test_only_sync_tokens_get_in(tmp_path, server, token):
     with pytest.raises(SyncError) as e:
         sync_round(a, Remote(url, "cow", token))
     assert e.value.reason == "auth"
+
+
+def test_a_repository_out_of_reach_is_told_from_a_device_out_of_reach():
+    # A closed port: nothing answers, which is not the same as a wrong token.
+    probe = make_server("127.0.0.1", 0, None)
+    port = probe.server_port
+    probe.server_close()
+    service = SimpleNamespace(_ensure_free=lambda: None)
+
+    with pytest.raises(SyncError) as failed:
+        AssetService.use_git(service, f"http://127.0.0.1:{port}/me/notes.git", "", "secret-token")
+
+    assert failed.value.reason == "git_unreachable"
+    assert "secret-token" not in str(failed.value)
