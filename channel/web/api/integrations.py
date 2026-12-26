@@ -36,6 +36,7 @@ from channel.web.core._common import (
     _require_auth,
     _write_config_file_for_write,
 )
+from channel.web.core import relay
 from common.deployment import is_app_bundled, is_managed, is_mobile
 
 _PUBLIC_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?(/[A-Za-z0-9._~\-/]*)?$")
@@ -229,6 +230,13 @@ def lan_urls(host: str = None, port: int = None) -> List[str]:
     return [f"{_listen['scheme']}://{f'[{ip}]' if ':' in ip else ip}:{port}" for ip in ips]
 
 
+def local_url() -> str:
+    """Where this machine itself reaches the console."""
+    host = _listen["host"]
+    host = {"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    return f"{_listen['scheme']}://{f'[{host}]' if ':' in host else host}:{_listen['port']}"
+
+
 def listen_host() -> str:
     return _listen["host"]
 
@@ -279,6 +287,7 @@ def _state(host: str = None, port: int = None) -> dict:
         "public_url": public_url(),
         "public_url_fixed": _public_url_fixed(),
         "lan_urls": [] if proxied else lan_urls(host, port),
+        "relay_url": relay.public_url(),
         "listen": {"host": host, "port": port},
         "listen_fixed": _listen_fixed(),
         # The desktop and mobile apps own their backend's port.

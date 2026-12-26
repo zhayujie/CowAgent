@@ -317,7 +317,7 @@ const DevicesTab: React.FC<{
 
   // Whoever runs a managed device controls how it is reached and what it is called.
   const managed = !!list?.instance?.managed
-  const reachable = !!instance || managed || !net || openElsewhere(net.public_url) || lan.length > 0
+  const reachable = !!instance || managed || !net || openElsewhere(net.public_url) || !!net.relay_url || lan.length > 0
   const accessNotice = !!net && !managed && (!reachable || !net.password_set)
   const current = list?.current || ''
   // This computer is listed only on a remote device, where it can disconnect.

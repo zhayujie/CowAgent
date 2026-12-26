@@ -51,6 +51,11 @@ export function isPublicCleartext(raw: string): boolean {
   return !(host === 'localhost' || !host.includes('.') || /\.(local|lan|home\.arpa|internal)$/.test(host));
 }
 
+/** What a gateway or relay answers while the server behind it is away. */
+export function isServerAway(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -195,7 +200,7 @@ export class HttpClient {
       // The token travels in the header. Letting the login cookie into the native
       // cookie jar would hand it to every page the WebView opens on this server.
       res = await fetch(this.url(path), {...init, credentials: 'omit', signal: controller.signal});
-      this.onReach?.(baseUrl, true);
+      this.onReach?.(baseUrl, !isServerAway(res.status));
     } catch (e) {
       this.onReach?.(baseUrl, false);
       if (this.identity) {

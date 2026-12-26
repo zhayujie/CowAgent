@@ -17,7 +17,7 @@ import web
 
 from agent.guest.access import LoginLimiter
 from channel.web.api.integrations import is_loopback_host, lan_urls, public_url
-from channel.web.core import devices, identity, local_control, pairing
+from channel.web.core import devices, identity, local_control, pairing, relay
 from channel.web.core._common import (
     _client_ip, _current_device_token, _is_password_enabled, _qr_data_uri,
     _require_auth, _set_auth_cookie,
@@ -74,8 +74,14 @@ def _usable(url: str, origin_only: bool = False) -> str:
 
 
 def pairing_urls(seen_at: str = "") -> list:
-    """Addresses worth trying from another device, most likely first."""
-    candidates = [_usable(public_url()), _usable(seen_at, origin_only=True)] + lan_urls()
+    """Addresses worth trying from another device, most likely first.
+
+    A device keeps using the one it paired at, so an address that works from
+    any network comes before those of the local one.
+    """
+    if relay.is_relay_address(seen_at):
+        seen_at = ""
+    candidates = [_usable(public_url()), relay.public_url(), _usable(seen_at, origin_only=True)] + lan_urls()
     urls = []
     for url in candidates:
         url = (url or "").rstrip("/")

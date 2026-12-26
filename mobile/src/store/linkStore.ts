@@ -1,6 +1,6 @@
 import {AppState} from 'react-native';
 import {create} from 'zustand';
-import {http} from '../api/http';
+import {http, isServerAway} from '../api/http';
 import {activeServer, useServerStore} from './serverStore';
 
 const PROBE_TIMEOUT_MS = 5000;
@@ -65,8 +65,8 @@ async function probe(): Promise<void> {
   const controller = new AbortController();
   const cut = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
-    await fetch(`${baseUrl}/api/health`, {credentials: 'omit', signal: controller.signal});
-    report(baseUrl, true);
+    const res = await fetch(`${baseUrl}/api/health`, {credentials: 'omit', signal: controller.signal});
+    report(baseUrl, !isServerAway(res.status));
   } catch {
     report(baseUrl, false);
   } finally {

@@ -320,6 +320,8 @@ available_setting = {
     # port would be open to visitors.
     "guest_share": {},
     "web_public_url": "",  # Address shown in API examples, share links and embed code; empty uses the page's own
+    "relay_url": "",  # Relay (see `cow relay`) that makes this instance reachable from any network, e.g. "https://relay.example.com"; needs relay_key and web_password
+    "relay_key": "",  # Key of that relay
     "device_name": "",  # Name other devices show for this one; empty uses the computer's name
     "websites_base_url": "",  # Public URL prefix a static server exposes the Agent's websites/ dir at; empty disables published links
     "mcp_oauth_redirect_base": "",  # Base URL for MCP OAuth callback (e.g. http://your-ip:9899); empty uses local web console

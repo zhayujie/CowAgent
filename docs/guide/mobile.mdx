@@ -116,6 +116,35 @@ If you cannot scan, choose "Enter an address" and fill in the address and pairin
 
 For details, see [Device Management](/guide/devices).
 
+### Connect from Any Network with a Relay
+
+When CowAgent sits on a home or office network without a public address, a relay makes it reachable from anywhere. Both CowAgent and the phone connect out to the relay, so no port has to be opened on your network. You need one machine with a public address and a domain for the relay; the app needs no extra setup.
+
+1. On the public machine, start the relay with a key of your own (at least 16 characters; run `cow relay` without one to get a new key):
+
+   ```bash
+   export COW_RELAY_KEY=your-relay-key
+   cow relay --certfile fullchain.pem --keyfile privkey.pem
+   ```
+
+   It listens on port `9890`. To use an HTTPS reverse proxy such as Nginx instead, run `cow relay --host 127.0.0.1 --behind-proxy`, and have the proxy support WebSocket, turn off buffering, and set `X-Real-IP`.
+
+2. In `config.json` of your CowAgent, set the following and run `cow restart`:
+
+   ```json
+   {
+     "web_password": "your access password",
+     "relay_url": "https://relay.example.com:9890",
+     "relay_key": "your-relay-key"
+   }
+   ```
+
+3. Generate a pairing code as usual. It now carries the relay address, which works on every network. Devices paired earlier keep their old address, so pair them again.
+
+<Note>
+  The relay does not store requests, but they pass through it unencrypted, so only use one run by you or by someone you trust. CowAgent stays off the relay until an access password is set. The relay address is for the app and other CowAgent clients; the Web console page itself cannot be opened there.
+</Note>
+
 ### Connect to a Cloud Instance
 
 Without a computer or server, you can connect to an instance on [CowAgent Cloud](/guide/cloud): in the cloud console, open the "···" menu at the top right of the instance card, click "Devices", and scan the pairing QR code with the app. Cloud instances have a public address, so the phone can use them from any network, wherever you are.

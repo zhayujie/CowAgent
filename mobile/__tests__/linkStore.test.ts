@@ -50,6 +50,13 @@ async function advance(ms: number) {
   await flush();
 }
 
+it('counts a relay or gateway answering for an absent device as no answer', async () => {
+  fetchMock.mockImplementation(async () => ({ok: false, status: 503}) as Response);
+  await checkLinkNow();
+  await advance(2000);
+  expect(useLinkStore.getState().down).toBe(true);
+});
+
 it('calls the device unreachable only after a second failed check', async () => {
   reachable = false;
   http.onReach?.(home.baseUrl, false);

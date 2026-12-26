@@ -19,7 +19,7 @@ const DEVICES_BTN = 'px-3 py-1.5 rounded-lg border border-slate-200 dark:border-
 let devicesList = [];
 let devicesCurrent = '';
 let devicesInstance = null;  // { id, name, version, managed }
-let devicesNet = null;       // /api/integrations: public_url, lan_urls, password_set
+let devicesNet = null;       // /api/integrations: public_url, relay_url, lan_urls, password_set
 let devicesLoadFailed = false;
 let devicePairing = null;    // { pairing_id, code, link, urls, qr_image, expiresAt, expired }
 let devicePairTimer = null;
@@ -248,7 +248,7 @@ function _devicesReachable() {
     if (!net || (devicesInstance && devicesInstance.managed)) return true;
     let publicHost = '';
     try { publicHost = net.public_url ? new URL(net.public_url).hostname.replace(/^\[|\]$/g, '') : ''; } catch (e) {}
-    return !!((publicHost && !_isLoopback(publicHost)) || (net.lan_urls || []).length || !_isLoopback(_devicesHost()));
+    return !!((publicHost && !_isLoopback(publicHost)) || net.relay_url || (net.lan_urls || []).length || !_isLoopback(_devicesHost()));
 }
 
 function _devicesHint(icon, tone, text, extra) {
