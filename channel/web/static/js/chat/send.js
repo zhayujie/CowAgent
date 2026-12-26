@@ -15,8 +15,9 @@ async function regenerateResponse(botMsgEl) {
         return;
     }
 
-    const userContent = prevEl.dataset.rawContent;
-    if (!userContent) {
+    const userContent = prevEl.dataset.rawContent || '';
+    const attachments = messageAttachments(prevEl);
+    if (!userContent && !attachments.length) {
         console.warn('No content in preceding user message');
         return;
     }
@@ -38,12 +39,23 @@ async function regenerateResponse(botMsgEl) {
     const timestamp = new Date();
     let loadingEl = null;
     if (isCurrentTurnOwner(owner)) {
-        addUserMessage(userContent, timestamp);
+        addUserMessage(userContent, timestamp, attachments);
         loadingEl = addLoadingIndicator();
     }
     const body = { ...owner, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    if (attachments.length) body.attachments = attachmentPayload(attachments);
     if (regenAddressed) body.speaker_agent_id = regenAddressed;
     postChatTurn(body, loadingEl, timestamp);
+}
+
+// What the server needs of each attached file.
+function attachmentPayload(attachments) {
+    return attachments.map(a => ({
+        file_path: a.file_path,
+        file_name: a.file_name,
+        file_type: a.file_type,
+        file_count: a.file_count,
+    }));
 }
 
 function chatTurnOwner() {
@@ -126,14 +138,7 @@ function dispatchMessage(text, attachments, spoken) {
     const addressed = addressedAgentId(text);
     if (addressed) body.speaker_agent_id = addressed;
     if (spoken) body.is_voice = true;
-    if (attachments.length > 0) {
-        body.attachments = attachments.map(a => ({
-            file_path: a.file_path,
-            file_name: a.file_name,
-            file_type: a.file_type,
-            file_count: a.file_count,
-        }));
-    }
+    if (attachments.length > 0) body.attachments = attachmentPayload(attachments);
 
     postChatTurn(body, loadingEl, timestamp, titleInfo, dispatchKey);
 }
