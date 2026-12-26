@@ -40,7 +40,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(contacts, "_suggestions", {})
     monkeypatch.setattr(contacts, "_policies", None)
     monkeypatch.setattr(contacts, "_profile_tried", {})
-    monkeypatch.setattr(contacts, "_chat_names_tried", {})
     monkeypatch.setattr(contacts, "_profile_pool", SimpleNamespace(submit=lambda fn, *a: fn(*a)))
     root = guests_root()
     try:
@@ -405,16 +404,6 @@ def test_a_direct_chat_names_an_external_sender_from_its_member_list(env):
     contacts.resolve(_ctx("hi", sender="ou_ext", msg=msg), live)
     assert asked == ["oc_direct"]
     assert store.get_contact("feishu", "ou_ext")["name"] == "External"
-
-
-def test_a_chat_refusing_member_names_is_asked_once_per_window(env):
-    asked = []
-    live = SimpleNamespace(contact_profile=lambda *a: None,
-                           chat_member_names=lambda chat_id: asked.append(chat_id) or {})
-    contacts.resolve(_ctx("hi", sender="ou_ext", group=True, receiver="chat_refused"), live)
-    contacts.resolve(_ctx("hi again", sender="ou_ext", group=True, receiver="chat_refused"), live)
-    assert asked == ["chat_refused"]
-    assert store.get_contact("feishu", "ou_ext")["name"] == ""
 
 
 def test_the_directory_spans_channels_and_guest_pages(env):

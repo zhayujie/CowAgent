@@ -78,9 +78,7 @@ class FeishuMessage(ChatMessage):
         self.access_token = access_token
         self.domain = domain.rstrip("/")
         self.msg_id = msg.get("message_id")
-        # The chat, group or direct: the contact directory asks its member list
-        # for a sender's name when the contact API refuses them (external
-        # tenants answer 41050 there).
+        # Lets the contact directory look up a sender's name in the member list.
         self.chat_id = msg.get("chat_id") or ""
         self.create_time = msg.get("create_time")
         self.is_group = is_group

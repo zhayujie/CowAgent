@@ -297,9 +297,7 @@ class FeiShuChanel(ChatChannel):
     STALE_MSG_MAX_AGE_S = 600
     # How long to wait before retrying the bot open_id lookup after a failure.
     BOT_OPEN_ID_RETRY_INTERVAL_S = 60
-    # How long a chat's member names are reused. One call names every unnamed
-    # member of the chat, including people of another tenant the contact API
-    # refuses (41050), so it must not run on every message.
+    # How long a chat's member names are reused.
     MEMBER_NAMES_TTL_S = 600
 
     def __init__(self):
@@ -2092,17 +2090,10 @@ class FeiShuChanel(ChatChannel):
 
     def chat_member_names(self, chat_id: str) -> dict:
         """The people of a chat by open_id (needs im:chat:readonly or
-        im:chat.members:read). Members of another tenant are named here even
-        though the contact API refuses them; the list carries no avatar. Cached
-        per chat so a busy group is asked once per window."""
-        chat_id = str(chat_id or "").strip()
-        if not chat_id:
-            return {}
-        cache = getattr(self, "_chat_member_names", None)
-        if cache is None:
-            cache = self._chat_member_names = {}
+        im:chat.members:read), including members of another tenant, whom the
+        contact API refuses (41050)."""
         now = time.time()
-        cached = cache.get(chat_id)
+        cached = self._chat_member_names.get(chat_id)
         if cached and now < cached[1]:
             return cached[0]
         names: dict = {}
@@ -2122,7 +2113,7 @@ class FeiShuChanel(ChatChannel):
             page_token = str(data.get("page_token") or "").strip()
             if not data.get("has_more") or not page_token:
                 break
-        cache[chat_id] = (names, now + self.MEMBER_NAMES_TTL_S)
+        self._chat_member_names[chat_id] = (names, now + self.MEMBER_NAMES_TTL_S)
         if not names:
             logger.info(f"[FeiShu] Chat member names unavailable for {chat_id}; unnamed members keep their ids")
         return names

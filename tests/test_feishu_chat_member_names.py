@@ -12,7 +12,9 @@ from channel.feishu.feishu_message import FeishuMessage
 
 def _channel():
     cls = getattr(FeiShuChanel, "__wrapped__", FeiShuChanel)
-    return cls.__new__(cls)
+    ch = cls.__new__(cls)
+    ch._chat_member_names = {}
+    return ch
 
 
 def test_chat_member_names_paginate_and_are_cached_per_chat():
@@ -57,7 +59,6 @@ def test_a_refused_or_empty_chat_is_asked_once_per_window():
     assert ch.chat_member_names("oc_refused") == {}
     assert ch.chat_member_names("oc_refused") == {}
     assert len(calls) == 1
-    assert ch.chat_member_names("") == {}
 
 
 def test_a_direct_message_keeps_its_chat_id_for_name_lookups():

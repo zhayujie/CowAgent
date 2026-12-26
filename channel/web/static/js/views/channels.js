@@ -642,8 +642,7 @@ async function _channelAccessCall(action, extra) {
 }
 
 // A contact's avatar, or the first letter of its name when the channel gave
-// none. The id is not used: an IM id is an open_id starting with "o", which
-// would show the same letter for every contact the channel could not name.
+// none. Not of its id: those all start with the same letter on some channels.
 function contactAvatarHTML(c, size) {
     const px = `width:${size}px;height:${size}px`;
     const initial = escapeHtml(((c.name || '').trim()[0] || '?').toUpperCase());
