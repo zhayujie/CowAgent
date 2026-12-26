@@ -256,11 +256,8 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                     if total_tokens == 0:
                         reply = Reply(ReplyType.ERROR, reply_content)
                     elif not reply_content:
-                        # A refusal (or any answer without text) still reports the
-                        # input tokens. Don't save an empty assistant turn: the API
-                        # rejects it, so every later request in the session failed.
-                        if session.messages and session.messages[-1].get("role") == "user":
-                            session.messages.pop()
+                        # E.g. a refusal. The API rejects an empty assistant turn in later requests.
+                        session.drop_unanswered_query()
                         reply = Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
                     else:
                         self.sessions.session_reply(reply_content, session_id, total_tokens)

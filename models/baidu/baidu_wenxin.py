@@ -78,11 +78,7 @@ class BaiduWenxinBot(Bot):
             access_token = self.get_access_token()
             if access_token == 'None':
                 logger.warn("[BAIDU] access token 获取失败")
-                # The channel drops a reply whose content is falsy, so an
-                # integer 0 here meant the user got no answer at all. Return a
-                # message and drop the unanswered query from the session.
-                if session.messages and session.messages[-1].get("role") == "user":
-                    session.messages.pop()
+                session.drop_unanswered_query()
                 return {
                     "total_tokens": 0,
                     "completion_tokens": 0,
