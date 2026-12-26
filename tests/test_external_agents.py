@@ -834,6 +834,96 @@ def test_stop_reaches_an_engine_answering_through_the_bridge(
     assert not cancels.has_active("s1")
 
 
+@pytest.fixture
+def engine_chat(tmp_path, clean_transports, monkeypatch):
+    """ask(text, answer) runs one turn of the engine Agent "claude" through the
+    bridge on a real store; answer() stands in for the engine."""
+    import agent.external as external
+    from agent.registry import set_agent_registry
+    from bridge.agent_bridge import AgentBridge
+    from bridge.context import Context, ContextType
+
+    registry = _roster(tmp_path, {"id": "claude", "name": "Claude", "workspace": str(tmp_path / "claude"),
+                                  "engine": {"protocol": "acp", "command": "x"}})
+    bridge = object.__new__(AgentBridge)
+    bridge.agent_registry = registry
+    monkeypatch.setattr(bridge, "route_context", lambda context: "claude")
+    monkeypatch.setattr(external, "ensure_installed", lambda: None)
+    requests = []
+
+    class _Engine(_Stub):
+        def invoke(self, request, on_event=None):
+            requests.append(request)
+            return answer[0]()
+
+    answer = [None]
+    set_transport(_Engine("engine", ["claude"]))
+    set_agent_registry(registry)
+    store = bridge.get_conversation_store("claude")
+
+    def ask(text, reply_with):
+        answer[0] = reply_with
+        events = []
+        context = Context(ContextType.TEXT, text, kwargs={})
+        context["session_id"] = "s1"
+        context["channel_type"] = "web"
+        context["request_id"] = "r1"
+        context["on_event"] = events.append
+        return bridge.agent_reply(text, context=context), events
+
+    def history():
+        return [(m["role"], m["content"][0]["text"]) for m in store.load_messages("s1")]
+
+    yield ask, history, store, requests
+    set_agent_registry(None)
+
+
+def test_a_question_to_an_engine_is_stored_while_it_works(engine_chat):
+    ask, history, _, requests = engine_chat
+    during = []
+
+    def work():
+        during.append(history())
+        return InvokeResult(status="done", content="renamed")
+
+    ask("rename the fields", work)
+    assert during == [[("user", "rename the fields")]]
+    assert history() == [("user", "rename the fields"), ("assistant", "renamed")]
+    # The engine gets the question as its task, not as earlier history too.
+    assert requests[0].task == "rename the fields" and requests[0].history == ()
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_failed_or_stopped_engine_turn_keeps_its_question(engine_chat, stopped):
+    from agent.protocol import get_cancel_registry
+
+    ask, history, store, _ = engine_chat
+    ask("first", lambda: InvokeResult(status="done", content="answer"))
+
+    def fail():
+        if stopped:
+            get_cancel_registry().cancel_request("r1")
+        return InvokeResult.failed("it broke", "claude", "Claude")
+
+    _, events = ask("second", fail)
+    assert history() == [("user", "first"), ("assistant", "answer"), ("user", "second")]
+    # Edit, retry and delete address the turn by this seq. Without it they
+    # would get the one of the turn before.
+    assert {"type": "user_stored", "data": {"user_seq": 2}} in events
+    assert store.get_latest_pair_seqs("s1")["user_seq"] == 2
+
+
+def test_an_engine_reply_does_not_bring_back_a_deleted_conversation(engine_chat):
+    ask, history, store, _ = engine_chat
+
+    def work():
+        store.clear_session("s1")
+        return InvokeResult(status="done", content="too late")
+
+    ask("sort the list", work)
+    assert history() == []
+
+
 def test_nothing_is_installed_without_engine_agents(tmp_path, clean_transports, monkeypatch):
     import agent.external as external
     from agent.registry import set_agent_registry

@@ -1004,7 +1004,7 @@ class AgentBridge:
     def _speak_on_peer(
         self, query: str, session_id: str, host_agent_id: str, peer,
         channel_type: str = "", show_output_limit_notice: bool = False, on_event=None,
-        request_id: str = None,
+        request_id: str = None, context: Context = None,
     ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
@@ -1066,6 +1066,14 @@ class AgentBridge:
                 on_event(relayed)
 
         try:
+            # Stored before the teammate runs, as for a local run, so a page
+            # reload, a failure or a stop does not lose the question. The
+            # request already holds the history without it.
+            asked = self._pre_persist_user_message(session_id, query, context, False, owner.id)
+            if asked and on_event:
+                user_seq = self._latest_user_seq(session_id, owner.id)
+                if user_seq is not None:
+                    on_event({"type": "user_stored", "data": {"user_seq": user_seq}})
             result = get_transport().invoke(request, on_event=forward if on_event else None)
         finally:
             cancels.unregister(cancel_key)
@@ -1080,10 +1088,9 @@ class AgentBridge:
         content = result.content or ""
         # The turn happened in this conversation, so it belongs in its record;
         # nothing local ran to write it down.
-        turn = [
-            {"role": "user", "content": [{"type": "text", "text": query}]},
-            *(result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]),
-        ]
+        turn = list(result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}])
+        if not asked:
+            turn.insert(0, {"role": "user", "content": [{"type": "text", "text": query}]})
         if result.files:
             closing = next((m for m in reversed(turn) if m.get("role") == "assistant"), None)
             if closing is not None:
@@ -1100,7 +1107,7 @@ class AgentBridge:
 
                 content += output_limit_notice()
         self._persist_messages(
-            session_id, self._attribute_to_speaker(turn, peer.id), channel_type, owner.id
+            session_id, self._attribute_to_speaker(turn, peer.id), channel_type, owner.id, not asked
         )
         reply = Reply(ReplyType.TEXT, content)
         reply.output_truncated = result.output_truncated
@@ -1847,7 +1854,7 @@ class AgentBridge:
                     query, session_id, resolved_agent_id, remote_speaker,
                     channel_type=channel_type, show_output_limit_notice=show_output_limit_notice,
                     on_event=context.get("on_event") if context else None,
-                    request_id=request_id,
+                    request_id=request_id, context=context,
                 )
                 if channel_type == "web":
                     context["output_truncated"] = getattr(reply, "output_truncated", False)
@@ -1864,7 +1871,7 @@ class AgentBridge:
                         query, session_id, resolved_agent_id, owner_engine,
                         channel_type=(context.get("channel_type") or "") if context else "",
                         on_event=context.get("on_event") if context else None,
-                        request_id=request_id,
+                        request_id=request_id, context=context,
                     )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
