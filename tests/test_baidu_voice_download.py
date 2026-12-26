@@ -32,7 +32,7 @@ def _voice():
     """Build a BaiduVoice without ``__init__``: it reads -- or creates -- the
     provider's ``config.json`` inside the repo."""
     voice = BaiduVoice.__new__(BaiduVoice)
-    voice.lang, voice.spd, voice.pit, voice.vol = "zh", 5, 5, 5
+    voice.lang, voice.spd, voice.pit, voice.vol, voice.per = "zh", 5, 5, 5, 0
     voice._get_access_token = lambda: "token"
     return voice
 

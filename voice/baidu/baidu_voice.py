@@ -110,7 +110,7 @@ class BaiduVoice(Voice):
         payload = {
             "text":            text,
             "format":          "mp3-16k",
-            "voice":           0,
+            "voice":           self.per,
             "lang":            self.lang,
             "speed":           self.spd,
             "pitch":           self.pit,
