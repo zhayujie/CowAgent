@@ -161,18 +161,26 @@ class DashscopeBot(Bot):
             dashscope.api_key = self.api_key
             self._apply_base_url()
             model = dashscope_models.get(self.model_name, self.model_name)
+            # Same sampling settings as call_with_tools(), so `temperature` and
+            # `top_p` in config.json apply outside agent mode too.
+            sampling = {
+                "temperature": conf().get("temperature", 0.85),
+                "top_p": conf().get("top_p", 0.8),
+            }
             if self._is_multimodal_model(self.model_name):
                 mm_messages = self._prepare_messages_for_multimodal(session.messages)
                 response = MultiModalConversation.call(
                     model=model,
                     messages=mm_messages,
-                    result_format="message"
+                    result_format="message",
+                    **sampling
                 )
             else:
                 response = self.client.call(
                     model,
                     messages=session.messages,
-                    result_format="message"
+                    result_format="message",
+                    **sampling
                 )
             if response.status_code == HTTPStatus.OK:
                 resp_dict = self._response_to_dict(response)
