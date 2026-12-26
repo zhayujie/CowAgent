@@ -806,6 +806,7 @@ class ModelsHandler:
             "gpt-image-2.6-flare",
             "gpt-image-2.6-sunburst",
             {"value": "gemini-nano-banana-2.1", "hint": "Nano Banana 2.1"},
+            {"value": "gemini-nano-banana-3", "hint": "Nano Banana 3"},
             "gpt-image-2",
             {"value": "gemini-3.1-flash-image-preview", "hint": "Nano Banana 2"},
             {"value": "gemini-3-pro-image-preview",     "hint": "Nano Banana Pro"},
