@@ -33,17 +33,19 @@ function loadSkillsView() {
     loadToolsSection();
     loadMcpSection();
     loadSkillsSection();
+    loadPluginsSection();
 }
 
 function switchSkillsTab(tab) {
-    if (!['skills', 'mcp', 'tools'].includes(tab)) tab = 'skills';
+    if (!['skills', 'mcp', 'tools', 'plugins'].includes(tab)) tab = 'skills';
     skillsTab = tab;
-    ['skills', 'mcp', 'tools'].forEach(name => {
+    ['skills', 'mcp', 'tools', 'plugins'].forEach(name => {
         document.getElementById(`skills-tab-${name}`)?.classList.toggle('active', name === tab);
         document.getElementById(`skills-pane-${name}`)?.classList.toggle('hidden', name !== tab);
     });
     document.getElementById('skill-add-btn')?.classList.toggle('hidden', tab !== 'skills');
     document.getElementById('mcp-add-btn')?.classList.toggle('hidden', tab !== 'mcp');
+    document.getElementById('plugins-refresh-btn')?.classList.toggle('hidden', tab !== 'plugins');
     routeNoteTab('skills', tab);
 }
 
@@ -70,6 +72,7 @@ function bindSkillsConfigUi() {
     if (jsonEl) jsonEl.placeholder = MCP_JSON_PLACEHOLDER;
 
     bindSkillAddUi();
+    bindPluginsUi();
 
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
@@ -2334,5 +2337,814 @@ async function postSkillCreate(formData) {
     closeSkillAdd();
     _wsToast(`${t('skill_new_created')}: ${data.name}`);
     loadSkillsSection([data.name]);
+}
+
+// ---------------------------------------------------------------------
+// Plugins tab (hooks, triggers, gates, logic, config and source editor)
+// ---------------------------------------------------------------------
+
+const PLUGIN_WRITE_PERMISSIONS = new Set(['fs.write', 'shell', 'send']);
+const PLUGIN_GATE_PERMISSIONS = new Set(['hook.modify', 'identity']);
+
+let _pluginsCache = [];
+let _pluginsDir = '';
+let _pluginDetail = null;
+let _pluginFiles = [];
+let _pluginConfigJsonMode = false;
+let _pluginReadSeq = 0;
+
+function bindPluginsUi() {
+    const on = (id, evt, fn) => document.getElementById(id)?.addEventListener(evt, fn);
+    on('plugins-refresh-btn', 'click', () => loadPluginsSection());
+    on('plugin-config-save-btn', 'click', savePluginConfig);
+    on('plugin-config-mode-btn', 'click', togglePluginConfigMode);
+    on('plugin-detail-reload', 'click', () => {
+        if (_pluginDetail) reloadPlugin(_pluginDetail.id);
+    });
+    on('plugin-detail-remove', 'click', () => {
+        if (_pluginDetail) confirmRemovePlugin(_pluginDetail);
+    });
+    on('plugin-detail-toggle', 'click', () => {
+        if (_pluginDetail) togglePluginEnabled(_pluginDetail);
+    });
+}
+
+function pluginPermissionBadgeClass(perm) {
+    if (PLUGIN_WRITE_PERMISSIONS.has(perm)) return 'plugin-badge plugin-badge-warn';
+    if (PLUGIN_GATE_PERMISSIONS.has(perm)) return 'plugin-badge plugin-badge-info';
+    return 'plugin-badge plugin-badge-muted';
+}
+
+function pluginProvidesChips(provides) {
+    if (!provides || typeof provides !== 'object') return [];
+    const chips = [];
+    const listKeys = ['tools', 'commands', 'mcp', 'channels', 'providers', 'agents', 'devices'];
+    listKeys.forEach(key => {
+        const items = provides[key];
+        if (Array.isArray(items) && items.length) {
+            chips.push(`${key}: ${items.join(', ')}`);
+        }
+    });
+    if (typeof provides.skills === 'number' && provides.skills > 0) {
+        chips.push(`skills: ${provides.skills}`);
+    }
+    return chips;
+}
+
+function loadPluginsSection() {
+    const emptyEl = document.getElementById('plugins-empty');
+    const listEl = document.getElementById('plugins-list');
+    const badge = document.getElementById('plugins-count-badge');
+    const dirHint = document.getElementById('plugins-dir-hint');
+    if (!emptyEl || !listEl) return Promise.resolve();
+
+    return fetch('/api/plugins').then(r => r.json()).then(data => {
+        if (data.status !== 'success') {
+            _pluginsCache = [];
+            listEl.classList.add('hidden');
+            emptyEl.classList.remove('hidden');
+            const title = emptyEl.querySelector('p');
+            if (title) { title.dataset.i18n = 'plugins_load_failed'; title.textContent = t('plugins_load_failed'); }
+            const desc = emptyEl.querySelectorAll('p')[1];
+            if (desc) { desc.removeAttribute('data-i18n'); desc.textContent = data.message || ''; }
+            if (dirHint) dirHint.classList.add('hidden');
+            return;
+        }
+        _pluginsCache = data.plugins || [];
+        _pluginsDir = data.plugin_dir || '';
+        if (badge) {
+            badge.textContent = _pluginsCache.length;
+            badge.classList.toggle('hidden', _pluginsCache.length === 0);
+        }
+        renderPluginsList();
+    }).catch(() => {
+        listEl.classList.add('hidden');
+        emptyEl.classList.remove('hidden');
+        const title = emptyEl.querySelector('p');
+        if (title) { title.dataset.i18n = 'plugins_load_failed'; title.textContent = t('plugins_load_failed'); }
+    });
+}
+
+function renderPluginsList() {
+    const emptyEl = document.getElementById('plugins-empty');
+    const listEl = document.getElementById('plugins-list');
+    const dirHint = document.getElementById('plugins-dir-hint');
+    if (!emptyEl || !listEl) return;
+
+    listEl.innerHTML = '';
+    if (!_pluginsCache.length) {
+        listEl.classList.add('hidden');
+        emptyEl.classList.remove('hidden');
+        const title = emptyEl.querySelector('p');
+        if (title) { title.dataset.i18n = 'plugins_empty'; title.textContent = t('plugins_empty'); }
+        const desc = emptyEl.querySelectorAll('p')[1];
+        if (desc) { desc.dataset.i18n = 'plugins_empty_hint'; desc.textContent = t('plugins_empty_hint'); }
+        if (dirHint) {
+            dirHint.textContent = _pluginsDir ? `${t('plugin_dir_label')}: ${_pluginsDir}` : '';
+            dirHint.classList.toggle('hidden', !_pluginsDir);
+        }
+        return;
+    }
+
+    emptyEl.classList.add('hidden');
+    listEl.classList.remove('hidden');
+    _pluginsCache.forEach(plugin => {
+        const card = document.createElement('div');
+        card.className = 'bg-panel rounded-xl border border-slate-200 dark:border-white/10 '
+            + 'p-4 flex items-start gap-3 transition-opacity cursor-pointer '
+            + 'hover:border-slate-300 dark:hover:border-white/20';
+        card.dataset.pluginId = plugin.id;
+        renderPluginCard(card, plugin);
+        listEl.appendChild(card);
+    });
+}
+
+function renderPluginCard(card, plugin) {
+    const enabled = !!plugin.enabled;
+    const iconColor = enabled ? 'text-primary-500' : 'text-slate-300 dark:text-slate-600';
+    const trackClass = enabled ? 'bg-primary-400' : 'bg-slate-200 dark:bg-slate-700';
+    const thumbTranslate = enabled ? 'translate-x-3' : 'translate-x-0.5';
+    const gates = plugin.gates || {};
+    const triggers = plugin.triggers || {};
+    const logic = plugin.logic || {};
+    const perms = gates.permissions || plugin.permissions || [];
+    const hooks = triggers.hooks || gates.hooks || [];
+    const provides = pluginProvidesChips(plugin.provides);
+
+    const permHtml = perms.length
+        ? perms.map(p => `<span class="${pluginPermissionBadgeClass(p)} font-mono">${escapeHtml(p)}</span>`).join('')
+        : `<span class="plugin-badge plugin-badge-muted">${escapeHtml(t('plugin_no_permissions'))}</span>`;
+
+    const hookHtml = hooks.map(h => {
+        const isModify = h.mode === 'modify';
+        const modeLabel = isModify ? t('plugin_hook_modify') : t('plugin_hook_observe');
+        const modeCls = isModify ? 'plugin-badge plugin-badge-warn' : 'plugin-badge plugin-badge-muted';
+        const ch = h.channel ? ` @${h.channel}` : '';
+        return `<span class="${modeCls} font-mono">${escapeHtml(h.event + ch)} · ${escapeHtml(modeLabel)}</span>`;
+    }).join('');
+
+    const providesHtml = provides.length
+        ? `<div class="text-[11px] text-slate-400 dark:text-slate-500 mt-2 truncate">${escapeHtml(provides.join(' · '))}</div>`
+        : '';
+
+    const entryHtml = logic.entry
+        ? `<span class="text-[11px] font-mono text-slate-400 dark:text-slate-500">${escapeHtml(logic.entry)}</span>`
+        : '';
+
+    const errorHtml = plugin.error
+        ? `<div class="mt-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 px-2.5 py-1.5 text-[11px] font-mono text-red-600 dark:text-red-300 line-clamp-2">${escapeHtml(plugin.error)}</div>`
+        : '';
+
+    card.innerHTML = `
+        <div class="w-9 h-9 rounded-lg bg-primary-50 dark:bg-primary-900/20 flex items-center justify-center flex-shrink-0">
+            <i class="fas fa-puzzle-piece ${iconColor} text-sm"></i>
+        </div>
+        <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 mb-1">
+                <span class="font-medium text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(plugin.name || plugin.id)}</span>
+                <span class="text-[11px] font-mono text-slate-400 dark:text-slate-500 flex-shrink-0">v${escapeHtml(plugin.version || '0.0.0')}</span>
+                ${plugin.builtin ? `<span class="plugin-badge plugin-badge-muted flex-shrink-0">${escapeHtml(t('plugin_builtin_badge'))}</span>` : ''}
+                <span class="flex-1"></span>
+                <button
+                    type="button"
+                    data-plugin-reload
+                    class="flex-shrink-0 p-1 -mx-0.5 -mt-1.5 -mb-1 rounded text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-300 transition-colors"
+                    title="${escapeHtml(t('plugin_reload'))}"
+                >
+                    <i class="fas fa-arrows-rotate text-[10px]"></i>
+                </button>
+                <button
+                    type="button"
+                    data-plugin-edit
+                    class="flex-shrink-0 p-1 -mx-0.5 -mt-1.5 -mb-1 rounded text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-300 transition-colors"
+                    title="${escapeHtml(t('plugin_edit_hint'))}"
+                >
+                    <i class="fas fa-pen text-[10px]"></i>
+                </button>
+                ${!plugin.builtin ? `
+                <button
+                    type="button"
+                    data-plugin-remove
+                    class="flex-shrink-0 p-1 -mx-0.5 -mt-1.5 -mb-1 rounded text-slate-300 dark:text-slate-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                    title="${escapeHtml(t('plugin_remove'))}"
+                >
+                    <i class="fas fa-trash text-[10px]"></i>
+                </button>` : ''}
+                <button
+                    type="button"
+                    role="switch"
+                    data-plugin-switch
+                    aria-checked="${enabled}"
+                    class="relative inline-flex h-4 w-7 flex-shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${trackClass}"
+                    title="${escapeHtml(t(enabled ? 'plugin_click_disable' : 'plugin_click_enable'))}"
+                >
+                    <span class="inline-block h-3 w-3 mt-0.5 rounded-full bg-white shadow transform transition-transform duration-200 ease-in-out ${thumbTranslate}"></span>
+                </button>
+            </div>
+            <p class="text-xs text-slate-400 dark:text-slate-500 line-clamp-2">${escapeHtml(plugin.description || '--')}</p>
+            <div class="flex flex-wrap items-center gap-1.5 mt-2.5">${permHtml}${hookHtml}</div>
+            ${providesHtml}
+            ${entryHtml ? `<div class="mt-1.5 flex items-center gap-1.5"><i class="fas fa-code text-[10px] text-slate-300 dark:text-slate-600"></i>${entryHtml}</div>` : ''}
+            ${errorHtml}
+        </div>`;
+
+    card.title = t('plugin_open_hint');
+    card.onclick = () => openPluginDetail(plugin.id);
+
+    const reloadBtn = card.querySelector('[data-plugin-reload]');
+    if (reloadBtn) {
+        reloadBtn.onclick = (e) => {
+            e.stopPropagation();
+            reloadPlugin(plugin.id);
+        };
+    }
+    const editBtn = card.querySelector('[data-plugin-edit]');
+    if (editBtn) {
+        editBtn.onclick = (e) => {
+            e.stopPropagation();
+            openPluginDetail(plugin.id, { edit: true });
+        };
+    }
+    const removeBtn = card.querySelector('[data-plugin-remove]');
+    if (removeBtn) {
+        removeBtn.onclick = (e) => {
+            e.stopPropagation();
+            confirmRemovePlugin(plugin);
+        };
+    }
+    const sw = card.querySelector('[data-plugin-switch]');
+    if (sw) {
+        sw.onclick = (e) => {
+            e.stopPropagation();
+            togglePluginEnabled(plugin);
+        };
+    }
+}
+
+function togglePluginEnabled(plugin) {
+    if (!plugin || !plugin.id) return;
+    if (plugin.enabled) {
+        runPluginAction(plugin.id, 'disable', t('plugin_disabled_ok'));
+        return;
+    }
+    const summary = plugin.permission_summary
+        || (plugin.gates && plugin.gates.permission_summary)
+        || t('plugin_no_permissions');
+    showConfirmDialog({
+        title: `${t('plugin_enable_confirm_title')}: ${plugin.name || plugin.id}`,
+        message: `${t('plugin_enable_confirm_msg')}\n\n${summary}`,
+        okText: t('plugin_enable_confirm_ok'),
+        tone: (plugin.gates && plugin.gates.writes) ? 'danger' : 'primary',
+        onConfirm: () => runPluginAction(plugin.id, 'enable', t('plugin_enabled_ok')),
+    });
+}
+
+function reloadPlugin(pluginId) {
+    return runPluginAction(pluginId, 'reload', t('plugin_reloaded_ok'));
+}
+
+function confirmRemovePlugin(plugin) {
+    if (!plugin || plugin.builtin) return;
+    const msg = t('plugin_remove_confirm_msg').replace('{name}', plugin.name || plugin.id);
+    showConfirmDialog({
+        title: t('plugin_remove_confirm_title'),
+        message: msg,
+        okText: t('plugin_remove'),
+        tone: 'danger',
+        onConfirm: async () => {
+            try {
+                const res = await fetch(`/api/plugins/${encodeURIComponent(plugin.id)}`, { method: 'DELETE' });
+                const data = await res.json();
+                if (data.status !== 'success') {
+                    _wsToast(data.message || t('plugin_action_failed'));
+                    return;
+                }
+                _wsToast(t('plugin_removed_ok'));
+                if (_pluginDetail && _pluginDetail.id === plugin.id) {
+                    resetPluginDetail();
+                }
+                loadPluginsSection();
+            } catch (_) {
+                _wsToast(t('plugin_action_failed'));
+            }
+        },
+    });
+}
+
+async function runPluginAction(pluginId, action, successText) {
+    const card = document.querySelector(`[data-plugin-id="${CSS.escape(pluginId)}"]`);
+    if (card) card.style.opacity = '0.5';
+    try {
+        const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/${action}`, { method: 'POST' });
+        const data = await res.json();
+        if (card) card.style.opacity = '1';
+        if (data.status !== 'success') {
+            _wsToast(data.message || t('plugin_action_failed'));
+            if (data.plugin && _pluginDetail && _pluginDetail.id === pluginId) {
+                _pluginDetail = data.plugin;
+                renderPluginDetailMeta();
+            }
+            loadPluginsSection();
+            return;
+        }
+        _wsToast(successText);
+        if (data.plugin && _pluginDetail && _pluginDetail.id === pluginId) {
+            _pluginDetail = data.plugin;
+            renderPluginDetailMeta();
+            renderPluginConfigEditor();
+        }
+        loadPluginsSection();
+    } catch (_) {
+        if (card) card.style.opacity = '1';
+        _wsToast(t('plugin_action_failed'));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Plugin detail panel: gates, triggers, logic, config and source editor
+// ---------------------------------------------------------------------
+
+async function pluginReadSource(pluginId, path) {
+    const query = path ? `?path=${encodeURIComponent(path)}` : '';
+    const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/source${query}`);
+    const data = await res.json();
+    if (data.status !== 'success') throw new Error(data.message || 'read failed');
+    return data.source;
+}
+
+async function pluginWriteSource(pluginId, path, content, expectedMtime) {
+    const res = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/source`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: path || '', content, expected_mtime: expectedMtime }),
+    });
+    const data = await res.json();
+    if (data.status === 'success') {
+        if (data.plugin && _pluginDetail && _pluginDetail.id === pluginId) {
+            _pluginDetail = data.plugin;
+            renderPluginDetailMeta();
+            renderPluginConfigEditor();
+        }
+        if (_pluginDetail && _pluginDetail.enabled) {
+            _wsToast(t('plugin_source_saved_reload_hint'));
+        }
+        return {
+            status: 'success',
+            mtime: data.source ? data.source.mtime : null,
+            size: data.source ? data.source.size : 0,
+        };
+    }
+    return data;
+}
+
+function pluginReadonlyReason(source) {
+    if (!source) return 'ws_edit_unsupported';
+    if (source.editable) return null;
+    if (source.builtin) return 'plugin_builtin_readonly';
+    if (source.binary) return 'plugin_file_not_text';
+    return docUneditableReason(source);
+}
+
+function pluginViewerTitle() {
+    const doc = pluginEditor.current();
+    if (!doc) return '';
+    return doc.path ? `${doc.pluginId}/${doc.path}` : doc.pluginId;
+}
+
+function pluginRenderSourceBody(doc) {
+    const el = document.getElementById('plugin-viewer-content');
+    if (!el) return;
+    if (doc.binary) {
+        el.innerHTML = `
+            <div class="py-12 flex flex-col items-center gap-2 text-slate-400 dark:text-slate-500">
+                <i class="fas fa-file-circle-question text-xl"></i>
+                <span class="text-sm">${escapeHtml(t('plugin_file_not_text'))}</span>
+            </div>`;
+        return;
+    }
+    const filename = (doc.path || '').split('/').pop();
+    const ext = filename.includes('.') ? filename.split('.').pop().toLowerCase() : '';
+    el.innerHTML = '<div class="msg-content"><pre><code'
+        + (ext ? ` class="language-${escapeHtml(ext)}"` : '') + '>'
+        + `${escapeHtml(doc.content || '')}</code></pre></div>`;
+    applyHighlighting(el);
+}
+
+const pluginEditor = createDocEditor({
+    body: () => document.getElementById('plugin-viewer-content'),
+    buttons: () => ({
+        edit: document.getElementById('plugin-btn-edit'),
+        save: document.getElementById('plugin-btn-save'),
+        cancel: document.getElementById('plugin-btn-cancel'),
+    }),
+    read: (doc) => pluginReadSource(doc.pluginId, doc.path),
+    write: (doc, content, mtime) => pluginWriteSource(doc.pluginId, doc.path, content, mtime),
+    render: (doc) => pluginRenderSourceBody(doc),
+    canEdit: (doc) => !doc.readonlyKey,
+    refusal: pluginReadonlyReason,
+    onState: (state) => docRenderTitle('plugin-viewer-title', pluginViewerTitle(), state),
+});
+
+function pluginShowReadonlyBadge(readonlyKey) {
+    const badge = document.getElementById('plugin-viewer-readonly');
+    if (!badge) return;
+    badge.classList.toggle('hidden', !readonlyKey);
+    if (!readonlyKey) return;
+    badge.dataset.i18n = readonlyKey;
+    badge.textContent = t(readonlyKey);
+    badge.title = t(readonlyKey);
+}
+
+function openPluginDetail(pluginId, opts) {
+    const startEditing = !!(opts && opts.edit);
+    const mine = ++_pluginReadSeq;
+    fetch(`/api/plugins/${encodeURIComponent(pluginId)}`).then(r => r.json()).then(data => {
+        if (mine !== _pluginReadSeq) return;
+        if (data.status !== 'success' || !data.plugin) {
+            _wsToast(`${t('plugin_load_failed')}: ${data.message || ''}`);
+            return;
+        }
+        _pluginDetail = data.plugin;
+        _pluginFiles = data.files || [];
+        const schema = (_pluginDetail.triggers && _pluginDetail.triggers.config_schema) || [];
+        _pluginConfigJsonMode = schema.length === 0;
+
+        document.getElementById('skills-panel-list')?.classList.add('hidden');
+        document.getElementById('skills-panel-viewer')?.classList.add('hidden');
+        document.getElementById('skills-panel-plugin-detail')?.classList.remove('hidden');
+
+        renderPluginDetailMeta();
+        renderPluginConfigEditor();
+
+        const src = data.source;
+        if (src) {
+            const readonlyKey = pluginReadonlyReason(src);
+            pluginShowReadonlyBadge(readonlyKey);
+            pluginEditor.open({
+                pluginId,
+                path: src.path || '',
+                content: src.content || '',
+                binary: !!src.binary,
+                readonlyKey,
+            });
+            if (startEditing && !readonlyKey) pluginEditor.start();
+        } else {
+            pluginShowReadonlyBadge(null);
+            pluginEditor.forget();
+            const contentEl = document.getElementById('plugin-viewer-content');
+            if (contentEl) contentEl.innerHTML = '';
+        }
+        renderPluginFilesTree();
+    }).catch(e => {
+        if (mine === _pluginReadSeq) _wsToast(`${t('plugin_load_failed')}: ${e.message}`);
+    });
+}
+
+function rerenderPluginDetail() {
+    if (!_pluginDetail) return;
+    if (document.getElementById('skills-panel-plugin-detail')?.classList.contains('hidden')) return;
+    renderPluginDetailMeta();
+    renderPluginConfigEditor();
+    renderPluginFilesTree();
+}
+
+function renderPluginDetailMeta() {
+    const plugin = _pluginDetail;
+    if (!plugin) return;
+
+    const titleEl = document.getElementById('plugin-detail-title');
+    if (titleEl) titleEl.textContent = `${plugin.name || plugin.id} (${plugin.id})`;
+    const versionEl = document.getElementById('plugin-detail-version');
+    if (versionEl) versionEl.textContent = `v${plugin.version || '0.0.0'}`;
+    const descEl = document.getElementById('plugin-detail-desc');
+    if (descEl) descEl.textContent = plugin.description || '';
+
+    const statusEl = document.getElementById('plugin-detail-status');
+    if (statusEl) {
+        statusEl.className = plugin.enabled ? 'plugin-badge plugin-badge-on' : 'plugin-badge plugin-badge-off';
+        statusEl.textContent = t(plugin.enabled ? 'plugin_status_enabled' : 'plugin_status_disabled');
+    }
+    document.getElementById('plugin-detail-builtin')?.classList.toggle('hidden', !plugin.builtin);
+    document.getElementById('plugin-detail-remove')?.classList.toggle('hidden', !!plugin.builtin);
+
+    const toggleBtn = document.getElementById('plugin-detail-toggle');
+    if (toggleBtn) {
+        toggleBtn.innerHTML = plugin.enabled
+            ? `<i class="fas fa-pause text-xs"></i><span>${escapeHtml(t('skill_disable'))}</span>`
+            : `<i class="fas fa-play text-xs"></i><span>${escapeHtml(t('skill_enable'))}</span>`;
+    }
+
+    const errEl = document.getElementById('plugin-detail-error');
+    if (errEl) {
+        errEl.textContent = plugin.error || '';
+        errEl.classList.toggle('hidden', !plugin.error);
+    }
+
+    // Gates section
+    const gatesEl = document.getElementById('plugin-detail-gates');
+    if (gatesEl) {
+        const gates = plugin.gates || {};
+        const perms = gates.permissions || [];
+        const permsHtml = perms.length
+            ? `<div class="flex flex-wrap gap-1.5">${perms.map(p => `<span class="${pluginPermissionBadgeClass(p)} font-mono">${escapeHtml(p)}</span>`).join('')}</div>`
+            : `<div class="text-slate-400 dark:text-slate-500">${escapeHtml(t('plugin_no_permissions'))}</div>`;
+        const writesHtml = gates.writes
+            ? `<div><span class="plugin-badge plugin-badge-warn"><i class="fas fa-shield-halved text-[10px]"></i>${escapeHtml(t('plugin_writes_badge'))}</span></div>`
+            : '';
+        const hookGates = (gates.hooks || []).map(h => {
+            const isMod = h.mode === 'modify';
+            const cls = isMod ? 'plugin-badge plugin-badge-warn' : 'plugin-badge plugin-badge-muted';
+            const modeLabel = isMod ? t('plugin_hook_modify') : t('plugin_hook_observe');
+            const req = h.required_permission ? ` (${h.required_permission})` : '';
+            return `<div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-slate-600 dark:text-slate-300 truncate">${escapeHtml(h.event)}</span>
+                <span class="${cls} font-mono">${escapeHtml(modeLabel + req)}</span>
+            </div>`;
+        }).join('');
+        gatesEl.innerHTML = permsHtml + writesHtml
+            + `<div class="text-[11px] text-slate-400 dark:text-slate-500">${escapeHtml(gates.permission_summary || '')}</div>`
+            + (hookGates ? `<div class="pt-1.5 border-t border-slate-100 dark:border-white/10 space-y-1.5">${hookGates}</div>` : '');
+    }
+
+    // Triggers section
+    const triggersEl = document.getElementById('plugin-detail-triggers');
+    if (triggersEl) {
+        const triggers = plugin.triggers || {};
+        const hooks = triggers.hooks || [];
+        if (!hooks.length) {
+            const emptyKey = plugin.enabled ? 'plugin_no_hooks' : 'plugin_hooks_disabled_hint';
+            triggersEl.innerHTML = `<div class="text-slate-400 dark:text-slate-500">${escapeHtml(t(emptyKey))}</div>`;
+        } else {
+            triggersEl.innerHTML = hooks.map(h => {
+                const isMod = h.mode === 'modify';
+                const modeLabel = isMod ? t('plugin_hook_modify') : t('plugin_hook_observe');
+                const modeCls = isMod ? 'plugin-badge plugin-badge-warn' : 'plugin-badge plugin-badge-muted';
+                const channelText = h.channel || t('plugin_all_channels');
+                return `<div class="rounded-lg bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2 space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-mono font-medium text-slate-700 dark:text-slate-200">${escapeHtml(h.event)}</span>
+                        <span class="${modeCls}">${escapeHtml(modeLabel)}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-slate-500 font-mono">
+                        <span>${escapeHtml(channelText)}</span>
+                        <span class="truncate">${escapeHtml(h.handler || '')}</span>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+    }
+
+    // Logic & provides section
+    const logicEl = document.getElementById('plugin-detail-logic');
+    if (logicEl) {
+        const logic = plugin.logic || {};
+        const chips = pluginProvidesChips(plugin.provides);
+        const cmds = (logic.handlers && logic.handlers.commands) || [];
+        const cmdHtml = cmds.length
+            ? `<div class="pt-1.5 border-t border-slate-100 dark:border-white/10 space-y-1">${cmds.map(c =>
+                `<div class="text-[11px] font-mono text-slate-600 dark:text-slate-300">/${escapeHtml(c.name)}${c.help ? ` <span class="text-slate-400 dark:text-slate-500">— ${escapeHtml(c.help)}</span>` : ''}</div>`
+            ).join('')}</div>`
+            : '';
+        logicEl.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400 dark:text-slate-500">${escapeHtml(t('plugin_entry_label'))}</span>
+                <span class="font-mono text-slate-700 dark:text-slate-200 truncate">${escapeHtml(logic.entry || '--')}</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-400 dark:text-slate-500">${escapeHtml(t('plugin_manifest_label'))}</span>
+                <span class="font-mono text-slate-700 dark:text-slate-200 truncate">${escapeHtml(logic.manifest_file || '--')}</span>
+            </div>
+            <div class="pt-1.5 border-t border-slate-100 dark:border-white/10">
+                ${chips.length
+                    ? `<div class="flex flex-wrap gap-1.5">${chips.map(ch => `<span class="plugin-badge plugin-badge-muted font-mono">${escapeHtml(ch)}</span>`).join('')}</div>`
+                    : `<div class="text-slate-400 dark:text-slate-500">${escapeHtml(t('plugin_provides_empty'))}</div>`}
+            </div>
+            ${cmdHtml}`;
+    }
+}
+
+function renderPluginConfigEditor() {
+    const plugin = _pluginDetail;
+    const formEl = document.getElementById('plugin-config-form');
+    const jsonWrap = document.getElementById('plugin-config-json-wrap');
+    const jsonEl = document.getElementById('plugin-config-json');
+    const modeBtn = document.getElementById('plugin-config-mode-btn');
+    const emptyHint = document.getElementById('plugin-config-empty-hint');
+    const errEl = document.getElementById('plugin-config-error');
+    if (!plugin || !formEl || !jsonWrap || !jsonEl) return;
+
+    if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+    const triggers = plugin.triggers || {};
+    const schema = triggers.config_schema || [];
+    const current = triggers.config || {};
+
+    if (modeBtn) {
+        modeBtn.classList.toggle('hidden', schema.length === 0);
+        modeBtn.textContent = _pluginConfigJsonMode ? t('plugin_config_form_mode') : t('plugin_config_raw_json');
+    }
+
+    if (_pluginConfigJsonMode || schema.length === 0) {
+        formEl.classList.add('hidden');
+        jsonWrap.classList.remove('hidden');
+        if (emptyHint) emptyHint.classList.toggle('hidden', schema.length > 0);
+        jsonEl.value = JSON.stringify(current, null, 2);
+        return;
+    }
+
+    jsonWrap.classList.add('hidden');
+    formEl.classList.remove('hidden');
+    formEl.innerHTML = '';
+
+    schema.forEach(field => {
+        const row = document.createElement('div');
+        row.className = 'grid sm:grid-cols-[12rem_1fr] gap-2 items-start';
+        const val = Object.prototype.hasOwnProperty.call(current, field.key) ? current[field.key] : field.default;
+
+        const labelWrap = document.createElement('div');
+        labelWrap.innerHTML = `<div class="text-xs font-medium text-slate-700 dark:text-slate-200">${escapeHtml(field.title || field.key)}</div>`
+            + `<div class="text-[11px] font-mono text-slate-400 dark:text-slate-500">${escapeHtml(field.key)}</div>`
+            + (field.description ? `<div class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">${escapeHtml(field.description)}</div>` : '');
+        row.appendChild(labelWrap);
+
+        let input;
+        if (field.type === 'boolean') {
+            input = document.createElement('input');
+            input.type = 'checkbox';
+            input.checked = !!val;
+            input.className = 'mt-1 h-4 w-4 rounded border-slate-300 dark:border-white/20 accent-primary-500';
+        } else if (field.type === 'object' || field.type === 'array') {
+            input = document.createElement('textarea');
+            input.rows = 3;
+            input.spellcheck = false;
+            input.value = JSON.stringify(val ?? (field.type === 'array' ? [] : {}), null, 2);
+            input.className = 'w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-3 py-1.5 font-mono text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-primary-400';
+        } else {
+            input = document.createElement('input');
+            input.type = (field.type === 'integer' || field.type === 'number') ? 'number' : 'text';
+            if (field.type === 'number') input.step = 'any';
+            input.value = val === null || val === undefined ? '' : String(val);
+            input.className = 'w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-primary-400';
+        }
+        input.dataset.pluginConfigKey = field.key;
+        input.dataset.pluginConfigType = field.type || 'string';
+        row.appendChild(input);
+        formEl.appendChild(row);
+    });
+}
+
+function togglePluginConfigMode() {
+    _pluginConfigJsonMode = !_pluginConfigJsonMode;
+    renderPluginConfigEditor();
+}
+
+function readPluginConfigValues() {
+    const plugin = _pluginDetail;
+    const triggers = (plugin && plugin.triggers) || {};
+    const schema = triggers.config_schema || [];
+    if (_pluginConfigJsonMode || schema.length === 0) {
+        const raw = document.getElementById('plugin-config-json')?.value || '{}';
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error(t('plugin_config_invalid_json'));
+        }
+        return parsed;
+    }
+    const result = Object.assign({}, triggers.config_overrides || {});
+    document.querySelectorAll('#plugin-config-form [data-plugin-config-key]').forEach(el => {
+        const key = el.dataset.pluginConfigKey;
+        const type = el.dataset.pluginConfigType;
+        if (type === 'boolean') {
+            result[key] = !!el.checked;
+        } else if (type === 'integer') {
+            if (el.value === '') {
+                result[key] = null;
+            } else {
+                const n = Number(el.value);
+                if (!Number.isInteger(n)) throw new Error(`${key}: invalid integer`);
+                result[key] = n;
+            }
+        } else if (type === 'number') {
+            if (el.value === '') {
+                result[key] = null;
+            } else {
+                const n = Number(el.value);
+                if (!Number.isFinite(n)) throw new Error(`${key}: invalid number`);
+                result[key] = n;
+            }
+        } else if (type === 'object' || type === 'array') {
+            result[key] = JSON.parse(el.value || (type === 'array' ? '[]' : '{}'));
+        } else {
+            result[key] = el.value;
+        }
+    });
+    return result;
+}
+
+async function savePluginConfig() {
+    if (!_pluginDetail) return;
+    const errEl = document.getElementById('plugin-config-error');
+    const btn = document.getElementById('plugin-config-save-btn');
+    if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+    let config;
+    try {
+        config = readPluginConfigValues();
+    } catch (e) {
+        if (errEl) {
+            errEl.textContent = e.message || t('plugin_config_invalid_json');
+            errEl.classList.remove('hidden');
+        }
+        return;
+    }
+
+    setButtonBusy(btn, true);
+    try {
+        const res = await fetch(`/api/plugins/${encodeURIComponent(_pluginDetail.id)}/config`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ config }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') {
+            if (errEl) {
+                errEl.textContent = data.message || t('plugin_action_failed');
+                errEl.classList.remove('hidden');
+            }
+            return;
+        }
+        _pluginDetail = data.plugin || _pluginDetail;
+        renderPluginDetailMeta();
+        renderPluginConfigEditor();
+        loadPluginsSection();
+        _wsToast(t('plugin_config_saved'));
+    } catch (_) {
+        if (errEl) {
+            errEl.textContent = t('plugin_action_failed');
+            errEl.classList.remove('hidden');
+        }
+    } finally {
+        setButtonBusy(btn, false);
+    }
+}
+
+function renderPluginFilesTree() {
+    const tree = document.getElementById('plugin-files-tree');
+    if (!tree) return;
+    const current = pluginEditor.current()?.path;
+    tree.innerHTML = '';
+    _pluginFiles.forEach(file => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'skill-file-row' + (file.path === current ? ' active' : '')
+            + (file.is_dir ? ' skill-file-dir' : '');
+        row.style.paddingLeft = `${6 + file.depth * 13}px`;
+        row.title = file.path;
+        row.innerHTML = '<span class="skill-file-caret"></span>'
+            + `<i class="fas ${file.is_dir ? 'fa-folder-open' : 'fa-file-code'} skill-file-icon"></i>`
+            + `<span class="flex-1 min-w-0 truncate">${escapeHtml(file.name)}</span>`
+            + (file.is_dir ? '' : `<span class="skill-file-size">${escapeHtml(formatBytes(file.size))}</span>`);
+        if (!file.is_dir) {
+            row.onclick = () => selectPluginFile(file.path);
+        }
+        tree.appendChild(row);
+    });
+}
+
+function selectPluginFile(path) {
+    if (!_pluginDetail) return;
+    const doc = pluginEditor.current();
+    if (doc && doc.path === path) return;
+    if (!pluginEditor.guard(() => selectPluginFile(path))) return;
+
+    const pluginId = _pluginDetail.id;
+    const mine = ++_pluginReadSeq;
+    pluginReadSource(pluginId, path).then(src => {
+        if (mine !== _pluginReadSeq) return;
+        const readonlyKey = pluginReadonlyReason(src);
+        pluginShowReadonlyBadge(readonlyKey);
+        pluginEditor.open({
+            pluginId,
+            path: src.path || path,
+            content: src.content || '',
+            binary: !!src.binary,
+            readonlyKey,
+        });
+        renderPluginFilesTree();
+    }).catch(e => {
+        if (mine === _pluginReadSeq) _wsToast(`${t('plugin_load_failed')}: ${e.message}`);
+    });
+}
+
+function closePluginDetail() {
+    if (!pluginEditor.guard(closePluginDetail)) return;
+    resetPluginDetail();
+    loadPluginsSection();
+}
+
+function resetPluginDetail() {
+    pluginEditor.forget();
+    _pluginDetail = null;
+    _pluginFiles = [];
+    document.getElementById('skills-panel-plugin-detail')?.classList.add('hidden');
+    document.getElementById('skills-panel-list')?.classList.remove('hidden');
 }
 

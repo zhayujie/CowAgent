@@ -1,5 +1,5 @@
                 <!-- ====================================================== -->
-                <!-- VIEW: Capabilities (tools, MCP, skills)                 -->
+                <!-- VIEW: Capabilities (tools, MCP, skills, plugins)        -->
                 <!-- ====================================================== -->
                 <div id="view-skills" class="view">
                     <div class="flex-1 overflow-y-auto p-6">
@@ -9,10 +9,10 @@
                             <div id="skills-panel-list">
                                 <div class="mb-6">
                                     <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="skills_title">能力</h2>
-                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="skills_desc">管理 Agent 可以调用的内置工具、MCP 工具和技能</p>
+                                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="skills_desc">管理 Agent 可以调用的内置工具、MCP 工具、技能和插件</p>
                                 </div>
 
-                                <!-- Tabs: skills / MCP / built-in tools, each with its own actions -->
+                                <!-- Tabs: skills / MCP / built-in tools / plugins, each with its own actions -->
                                 <div class="flex items-center justify-between gap-3 mb-5">
                                     <div class="flex items-center bg-slate-100 dark:bg-white/10 rounded-lg p-0.5 w-max">
                                         <button id="skills-tab-skills" onclick="switchSkillsTab('skills')"
@@ -27,6 +27,10 @@
                                                 class="config-tab px-4 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors duration-150">
                                             <i class="fas fa-wrench mr-1.5"></i><span data-i18n="skills_tab_tools">工具</span><span id="tools-count-badge" class="cap-tab-count hidden"></span>
                                         </button>
+                                        <button id="skills-tab-plugins" onclick="switchSkillsTab('plugins')"
+                                                class="config-tab px-4 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors duration-150">
+                                            <i class="fas fa-puzzle-piece mr-1.5"></i><span data-i18n="skills_tab_plugins">插件</span><span id="plugins-count-badge" class="cap-tab-count hidden"></span>
+                                        </button>
                                     </div>
                                     <button type="button" id="skill-add-btn" class="cap-action-btn">
                                         <i class="fas fa-plus text-[10px]"></i>
@@ -35,6 +39,10 @@
                                     <button type="button" id="mcp-add-btn" class="cap-action-btn hidden">
                                         <i class="fas fa-plus text-[10px]"></i>
                                         <span data-i18n="mcp_add">添加 MCP</span>
+                                    </button>
+                                    <button type="button" id="plugins-refresh-btn" class="cap-action-btn hidden">
+                                        <i class="fas fa-arrows-rotate text-[10px]"></i>
+                                        <span data-i18n="plugins_refresh">刷新</span>
                                     </button>
                                 </div>
 
@@ -64,6 +72,16 @@
                                         <span data-i18n="tools_loading">加载工具中...</span>
                                     </div>
                                     <div id="tools-list" class="grid gap-3 sm:grid-cols-2 hidden"></div>
+                                </section>
+
+                                <section id="skills-pane-plugins" class="hidden">
+                                    <div id="plugins-empty" class="cap-empty">
+                                        <div class="cap-empty-icon"><i class="fas fa-puzzle-piece"></i></div>
+                                        <p class="text-sm font-medium text-slate-600 dark:text-slate-300" data-i18n="plugins_loading">加载插件中...</p>
+                                        <p class="text-xs text-slate-400 dark:text-slate-500 mt-1" data-i18n="plugins_loading_desc">插件加载后将显示在此处</p>
+                                        <p id="plugins-dir-hint" class="hidden text-[11px] font-mono text-slate-400 dark:text-slate-500 mt-2 break-all"></p>
+                                    </div>
+                                    <div id="plugins-list" class="grid gap-4 sm:grid-cols-2 hidden"></div>
                                 </section>
                             </div>
 
@@ -124,6 +142,110 @@
                                         </div>
                                         <div id="skill-viewer-content"
                                              class="flex-1 min-w-0 px-8 py-6 overflow-y-auto text-sm text-slate-700 dark:text-slate-200"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Panel: plugin detail / config & source editor (replaces list) -->
+                            <div id="skills-panel-plugin-detail" class="hidden space-y-5">
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <button type="button" onclick="closePluginDetail()"
+                                            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm
+                                                   text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10
+                                                   border border-slate-200 dark:border-white/10 transition-colors cursor-pointer">
+                                        <i class="fas fa-arrow-left text-xs"></i>
+                                        <span data-i18n="plugin_back">返回列表</span>
+                                    </button>
+                                    <div class="flex-1 min-w-0">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <h2 id="plugin-detail-title" class="text-base font-semibold text-slate-800 dark:text-slate-100 truncate"></h2>
+                                            <span id="plugin-detail-version" class="text-xs font-mono text-slate-400 dark:text-slate-500"></span>
+                                            <span id="plugin-detail-status" class="plugin-badge"></span>
+                                            <span id="plugin-detail-builtin" class="hidden plugin-badge plugin-badge-muted" data-i18n="plugin_builtin_badge">内置</span>
+                                        </div>
+                                        <p id="plugin-detail-desc" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5"></p>
+                                    </div>
+                                    <div class="flex items-center gap-2 flex-shrink-0">
+                                        <button type="button" id="plugin-detail-toggle" class="doc-action-btn"></button>
+                                        <button type="button" id="plugin-detail-reload" class="doc-action-btn">
+                                            <i class="fas fa-arrows-rotate text-xs"></i>
+                                            <span data-i18n="plugin_reload">重载</span>
+                                        </button>
+                                        <button type="button" id="plugin-detail-remove" class="doc-action-btn text-red-500 hover:text-red-600 hidden">
+                                            <i class="fas fa-trash text-xs"></i>
+                                            <span data-i18n="plugin_remove">移除</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div id="plugin-detail-error" class="hidden rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/80 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300 font-mono break-all"></div>
+
+                                <div class="grid gap-4 md:grid-cols-3">
+                                    <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4">
+                                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-2.5" data-i18n="plugin_section_gates">门控与权限</h3>
+                                        <div id="plugin-detail-gates" class="space-y-2 text-xs"></div>
+                                    </div>
+                                    <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4">
+                                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-2.5" data-i18n="plugin_section_triggers">触发条件与钩子</h3>
+                                        <div id="plugin-detail-triggers" class="space-y-2 text-xs"></div>
+                                    </div>
+                                    <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4">
+                                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-2.5" data-i18n="plugin_section_logic">逻辑与提供项</h3>
+                                        <div id="plugin-detail-logic" class="space-y-2 text-xs"></div>
+                                    </div>
+                                </div>
+
+                                <!-- Manifest config editor -->
+                                <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4">
+                                    <div class="flex items-center justify-between gap-3 mb-3">
+                                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500" data-i18n="plugin_section_config">清单配置</h3>
+                                        <div class="flex items-center gap-2">
+                                            <button type="button" id="plugin-config-mode-btn" class="cap-link-btn hidden"></button>
+                                            <button type="button" id="plugin-config-save-btn" class="doc-action-btn doc-action-btn-primary">
+                                                <i class="fas fa-check text-xs"></i>
+                                                <span data-i18n="plugin_config_save">保存配置</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div id="plugin-config-form" class="space-y-3"></div>
+                                    <div id="plugin-config-json-wrap" class="hidden">
+                                        <p id="plugin-config-empty-hint" class="hidden text-xs text-slate-400 dark:text-slate-500 mb-2" data-i18n="plugin_config_empty">清单未声明配置字段，可在下方以 JSON 编辑覆盖值</p>
+                                        <textarea id="plugin-config-json" rows="6" spellcheck="false"
+                                                  class="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-3 py-2 font-mono text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-primary-400"></textarea>
+                                    </div>
+                                    <p id="plugin-config-error" class="hidden text-xs text-red-500 mt-2"></p>
+                                </div>
+
+                                <!-- Source & manifest viewer / editor -->
+                                <div>
+                                    <div class="flex items-center gap-3 mb-3">
+                                        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500" data-i18n="plugin_section_source">插件源码与清单</h3>
+                                        <span id="plugin-viewer-title" class="flex-1 min-w-0 text-xs font-mono text-slate-600 dark:text-slate-300 truncate"></span>
+                                        <span id="plugin-viewer-readonly"
+                                              class="hidden truncate max-w-[40%] px-2 py-0.5 rounded-full text-xs bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-400"
+                                              data-i18n="plugin_builtin_readonly">内置插件不可编辑</span>
+                                        <button type="button" id="plugin-btn-edit" onclick="pluginEditor.start()" class="doc-action-btn hidden">
+                                            <i class="fas fa-pen text-xs"></i>
+                                            <span data-i18n="ws_edit">编辑</span>
+                                        </button>
+                                        <button type="button" id="plugin-btn-save" onclick="pluginEditor.save()" class="doc-action-btn doc-action-btn-primary hidden">
+                                            <i class="fas fa-check text-xs"></i>
+                                            <span data-i18n="ws_edit_save">保存 (Ctrl+S)</span>
+                                        </button>
+                                        <button type="button" id="plugin-btn-cancel" onclick="pluginEditor.cancel()" class="doc-action-btn hidden">
+                                            <i class="fas fa-xmark text-xs"></i>
+                                            <span data-i18n="ws_edit_cancel">退出编辑</span>
+                                        </button>
+                                    </div>
+                                    <div class="skill-viewer-card flex bg-panel rounded-xl border border-slate-200 dark:border-white/10 overflow-hidden">
+                                        <div id="plugin-files-panel"
+                                             class="w-56 flex-shrink-0 flex flex-col min-h-0 border-r border-slate-100 dark:border-white/10 bg-slate-50/60 dark:bg-white/[0.02]">
+                                            <div class="flex-shrink-0 px-3 pt-3 pb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500"
+                                                 data-i18n="plugin_files_title">插件文件</div>
+                                            <div id="plugin-files-tree" class="flex-1 min-h-0 pb-2 overflow-y-auto"></div>
+                                        </div>
+                                        <div id="plugin-viewer-content"
+                                             class="flex-1 min-w-0 px-6 py-5 overflow-y-auto text-sm text-slate-700 dark:text-slate-200"></div>
                                     </div>
                                 </div>
                             </div>

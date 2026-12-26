@@ -68,6 +68,11 @@ from channel.web.api.openai_compat import (  # noqa: F401
 from channel.web.api.pages import (  # noqa: F401
     AssetsHandler, ChatHandler, HealthHandler, InstanceWorkerHandler, RootHandler,
 )
+from channel.web.api.plugins import (  # noqa: F401
+    PluginConfigHandler, PluginDetailHandler, PluginDisableHandler,
+    PluginEnableHandler, PluginReloadHandler, PluginRemoveHandler,
+    PluginSourceHandler, PluginsHandler,
+)
 from channel.web.api.phone import PHONE_URLS, PhoneAnswerHandler, PhonePollHandler  # noqa: F401
 from channel.web.api.computer import COMPUTER_URLS, ComputerActivityHandler, ComputerStopHandler  # noqa: F401
 from channel.web.api.scheduler import (  # noqa: F401
@@ -195,6 +200,14 @@ URLS = (
     '/api/skills/files', 'SkillFilesHandler',
     '/api/skills/create', 'SkillCreateHandler',
     '/api/skills/upload', 'SkillUploadHandler',
+    '/api/plugins', 'PluginsHandler',
+    '/api/plugins/([^/]+)/enable', 'PluginEnableHandler',
+    '/api/plugins/([^/]+)/disable', 'PluginDisableHandler',
+    '/api/plugins/([^/]+)/reload', 'PluginReloadHandler',
+    '/api/plugins/([^/]+)/remove', 'PluginRemoveHandler',
+    '/api/plugins/([^/]+)/config', 'PluginConfigHandler',
+    '/api/plugins/([^/]+)/source', 'PluginSourceHandler',
+    '/api/plugins/([^/]+)', 'PluginDetailHandler',
     '/api/memory', 'MemoryHandler',
     '/api/memory/content', 'MemoryContentHandler',
     '/api/knowledge/list', 'KnowledgeListHandler',
