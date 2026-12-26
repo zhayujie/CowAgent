@@ -20,6 +20,7 @@ from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, DeliveryUncertainError, check_prefix
 from channel.channel_instances import is_local_instance_id
+from channel.weixin import task_result
 from channel.weixin.weixin_api import (
     WeixinApi, upload_media_to_cdn,
     DEFAULT_BASE_URL, CDN_BASE_URL,
@@ -905,6 +906,13 @@ class WeixinChannel(ChatChannel):
         from channel.file_cache import get_file_cache
         file_cache = get_file_cache()
 
+        # Use the normal routing path without consuming pending attachments.
+        if task_result.is_request(wx_msg):
+            self.produce(self._compose_context(
+                ContextType.TEXT, wx_msg.content, isgroup=False, msg=wx_msg, no_need_at=True,
+            ))
+            return
+
         if wx_msg.ctype == ContextType.IMAGE:
             if hasattr(wx_msg, "image_path") and wx_msg.image_path:
                 file_cache.add(session_id, wx_msg.image_path, file_type="image")
@@ -963,6 +971,32 @@ class WeixinChannel(ChatChannel):
             stamp_speaker_from_channel(self, context, wx_msg.content)
             self.produce(context)
 
+    def handle_task_result(self, context, agent_id):
+        """Read only from the conversation selected for this inbound turn."""
+        from agent.guest import contacts
+
+        msg = context.get("msg")
+        if not task_result.is_request(msg):
+            return False
+        if (not agent_id or context.get("agent_id") != agent_id
+                or context.get("bound_agent_id", agent_id) != agent_id
+                or not msg.context_token or not msg.from_user_id
+                or context.get("receiver") != msg.from_user_id or context.get("isgroup")):
+            return True
+        access = contacts.resolve(context, self)
+        if (not access or access.role != contacts.ADMIN or access.reply is not None
+                or access.sender_id != msg.from_user_id):
+            return True
+        try:
+            text = task_result.result_text(context, msg.content)
+        except Exception:
+            logger.warning("[Weixin] Could not look up background task result")
+            text = i18n.t("暂时无法查询任务，请稍后重试。", "Task lookup unavailable. Try again later.")
+        # Send as literal text, as for the original push. Do not extract
+        # images or files from a stored reply, or run it through the agent.
+        self.send(Reply(ReplyType.TEXT, text), context)
+        return True
+
     # ── _compose_context ───────────────────────────────────────────────
 
     def _compose_context(self, ctype: ContextType, content, **kwargs):
@@ -979,6 +1013,8 @@ class WeixinChannel(ChatChannel):
         context["receiver"] = cmsg.other_user_id
 
         if ctype == ContextType.TEXT:
+            if task_result.is_request(cmsg):
+                return context
             img_match_prefix = check_prefix(content, conf().get("image_create_prefix"))
             if img_match_prefix:
                 content = content.replace(img_match_prefix, "", 1)
