@@ -114,7 +114,19 @@ class MemorySearchTool(BaseTool):
                 results = run(None, None)
                 notice = "No daily memory found in the given date range; showing results from all dates.\n"
             
-            if not results:
+            remote = []
+            backend = getattr(self.memory_manager, "hindsight", None)
+            if backend and not self.user_id and not (date_from or date_to) and "min_score" not in args:
+                # Hindsight has no comparable local relevance score. Keep each
+                # ranking intact and reserve at least half the slots for local hits.
+                config = self.memory_manager.config
+                limit = max_results or config.max_results
+                slots = max(limit - len(results), limit // 2)
+                if slots > 0:
+                    remote = backend.recall(query, slots, config.snippet_max_chars)
+                    results = results[:limit - len(remote)]
+
+            if not results and not remote:
                 # Return clear message that no memories exist yet
                 # This prevents infinite retry loops
                 return ToolResult.success(
@@ -124,7 +136,7 @@ class MemorySearchTool(BaseTool):
                 )
             
             # Format results
-            output = [f"{notice}Found {len(results)} relevant memories:\n"]
+            output = [f"{notice}Found {len(results) + len(remote)} relevant memories:\n"]
 
             # The knowledge section of the prompt names this root too, but it is
             # skipped entirely when there is no index.md, and these paths are
@@ -138,6 +150,9 @@ class MemorySearchTool(BaseTool):
                 output.append(f"   Score: {result.score:.3f}")
                 output.append(f"   Snippet: {result.snippet}")
             
+            for i, snippet in enumerate(remote, len(results) + 1):
+                output.append(f"\n{i}. Hindsight\n   Snippet: {snippet}")
+
             return ToolResult.success("\n".join(output))
             
         except Exception as e:

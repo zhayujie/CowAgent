@@ -23,6 +23,32 @@ Search historical memory and knowledge base content with hybrid keyword and vect
 | `date_from` | string | No | `YYYY-MM-DD`; only daily memory files on or after this date are searched. `MEMORY.md` and knowledge pages are not filtered |
 | `date_to` | string | No | `YYYY-MM-DD`; only daily memory files on or before this date are searched. If the range contains no daily memory, results from all dates are returned |
 
+### Optional Hindsight memory
+
+To recall facts from an existing [Hindsight](https://github.com/hindsightai/hindsight) bank,
+set these environment variables before starting CowAgent. Use the absolute path of the
+Agent workspace that may access the bank.
+
+```sh
+export COW_HINDSIGHT_WORKSPACE="$HOME/cow"
+export COW_HINDSIGHT_URL="http://127.0.0.1:8888"
+export COW_HINDSIGHT_BANK="my-agent"
+```
+
+For a hosted service, use its HTTPS base URL and supply the bearer token through
+`COW_HINDSIGHT_API_KEY`. Only loopback addresses may use HTTP. Bank names can contain
+letters, digits, underscores and hyphens.
+
+Shared searches send the query to Hindsight. Everyone with access to that Agent's shared
+search can see facts from the bank. Searches with a user ID, date range or explicit
+`min_score` stay local. Hindsight results appear after local matches and count toward
+`max_results`. At least half the slots are reserved for local matches when available.
+
+By default CowAgent sends no summaries. Set `COW_HINDSIGHT_RETAIN=1` to also send each
+new shared summary after CowAgent saves it locally. Private summaries, existing files
+and manual edits are excluded. Remote retention is best effort. Local edits and deletions
+do not change the bank. Unset `COW_HINDSIGHT_WORKSPACE` and restart to disable the integration.
+
 ## memory_get
 
 Read the content of a specific memory or knowledge file.

@@ -159,6 +159,11 @@ class MemoryManager:
         
         self._dirty = False
     
+    @property
+    def hindsight(self):
+        """Share the same workspace bank for recall and summary retention."""
+        return self.flush_manager.hindsight
+
     def _init_workspace(self):
         """Initialize workspace directories"""
         memory_dir = self.config.get_memory_dir()
