@@ -416,6 +416,9 @@ available_setting = {
     "reasoning_effort": "high",  # Provider-native reasoning depth; allowed values depend on the active provider/model
     "reasoning_effort_by_model": {},  # Per-model effort intent: {"<provider>:<model>": "<value>"}; overrides the global key per model
     "knowledge": True,  # whether to enable the knowledge base feature
+    # Other workspace paths to keep a local version history of, e.g. ["projects", "scripts/*.py"].
+    # Relative to each agent's workspace; never synced. Empty means off.
+    "assets_workspace_paths": [],
     # Self-evolution: review idle conversations to learn memory/skills. Flat keys.
     "self_evolution_enabled": True,         # switch to enable/disable self-evolution
     "self_evolution_idle_minutes": 10,      # idle time before a session is reviewed

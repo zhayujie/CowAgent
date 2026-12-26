@@ -83,6 +83,8 @@ class AssetService:
         self._held = 0
         self._held_lock = threading.Lock()
         self._retrying = False
+        self._workspace = None
+        self._workspace_lock = threading.Lock()
         # ``group``: the devices syncing with the one this device joined, as
         # that device last described them. Kept in the settings, so a restart
         # shows them before its first round reaches that device.
@@ -167,6 +169,34 @@ class AssetService:
             url = url.rstrip("/") + GIT_PATH
         return Remote(url, cred.get("username") or "", cred.get("password") or "")
 
+    # ------------------------------------------------------------ workspace files
+
+    def workspace(self):
+        """History of the other workspace files the user listed, or None while
+        none are. Read from the config each time, so a change takes effect
+        without a restart."""
+        from agent.assets.workspace import WorkspaceRepo, parse_paths
+        from config import conf
+
+        paths = parse_paths(conf().get("assets_workspace_paths"))
+        if not paths:
+            return None
+        with self._workspace_lock:
+            if self._workspace is None:
+                self._workspace = WorkspaceRepo(self.root, self.base / "workspace.git", paths, author=self.repo.author)
+            elif self._workspace.paths != paths:
+                self._workspace.set_paths(paths)
+            return self._workspace
+
+    def record_workspace(self) -> None:
+        """Record the listed workspace files; a failure here never stops sync."""
+        try:
+            repo = self.workspace()
+            if repo is not None:
+                repo.snapshot()
+        except Exception as e:
+            logger.warning(f"[Assets] Could not record workspace files: {e}")
+
     # ------------------------------------------------------------ running
 
     def start(self, bridge=None) -> None:
@@ -235,8 +265,11 @@ class AssetService:
                 self.repo.snapshot()
         else:
             self.sync_now()
+        self.record_workspace()
         with self._round_lock:
             self.repo.compact()
+            if self._workspace is not None:
+                self._workspace.compact()
             if (self.hub_path / "HEAD").is_file():
                 from agent.assets.repo import compact
                 from dulwich.repo import Repo
@@ -713,8 +746,26 @@ def renamed() -> None:
         return
     try:
         _service.repo.author = _author()
+        if _service._workspace is not None:
+            _service._workspace.author = _service.repo.author
     except Exception as e:
         logger.debug(f"[Assets] Could not take the new device name: {e}")
+
+
+def turn_ended() -> None:
+    """An Agent finished a turn: record the workspace files it changed as a
+    version of their own, whichever tool changed them. In the background, as
+    a first pass over a large workspace takes a while."""
+    service = _service
+    if service is None:
+        return
+    try:
+        from config import conf
+
+        if conf().get("assets_workspace_paths"):
+            threading.Thread(target=service.record_workspace, daemon=True, name="assets-workspace").start()
+    except Exception as e:
+        logger.debug(f"[Assets] Could not record a turn: {e}")
 
 
 def hold() -> bool:
