@@ -17,7 +17,7 @@ description: "Claude Code、Codex、Gemini CLI、OpenCode などの外部 Agent 
 
 **Agent Team** で **New Agent** をクリックし、**Agent engine** で **External agent** を選びます。
 
-1. Claude Code、Codex、Gemini CLI、OpenCode から選ぶか、**Custom command** でその他の ACP 対応プログラム（例: `goose acp`）を指定します。
+1. Claude Code、Codex、Gemini CLI、OpenCode、AtomCode から選ぶか、**Custom command** でその他の ACP 対応プログラム（例: `goose acp`）を指定します。
 2. **Check** をクリックして使えるかを確認します。未インストールの場合は **Install** でインストールできます（Node.js が必要）。未サインインの場合は、下記の [サインイン](#login) を参照してください。
 3. 必要に応じて作業ディレクトリ、デフォルトの権限、環境変数を設定して作成します。
 
@@ -35,6 +35,7 @@ description: "Claude Code、Codex、Gemini CLI、OpenCode などの外部 Agent 
 | Codex | **Sign in with ChatGPT** をクリックし、ブラウザでリンクを開いてコードを入力 | `OPENAI_API_KEY` |
 | Gemini CLI | ターミナルで `gemini` を実行し、Login with Google を選択 | `GEMINI_API_KEY` |
 | OpenCode | ターミナルで `opencode auth login` を実行 | — |
+| AtomCode | ターミナルで `atomcode login` を実行、または `~/.atomcode/config.toml` にプロバイダーを設定 | — |
 
 API キーは **Environment variables** に設定するか、**Use CowAgent's model key** をクリックして設定済みのキーを再利用できます。
 
@@ -60,7 +61,7 @@ API キーは **Environment variables** に設定するか、**Use CowAgent's mo
 | フィールド | 説明 |
 | --- | --- |
 | `protocol` | 接続プロトコル。現在は `acp` |
-| `preset` | 組み込みプリセット: `claude-code`、`codex`、`gemini`、`opencode` |
+| `preset` | 組み込みプリセット: `claude-code`、`codex`、`gemini`、`opencode`、`atomcode` |
 | `command` / `args` | プリセットを使わない場合に、ACP サーバーを起動するコマンドを指定します。例: `"command": ["goose", "acp"]` |
 | `cwd` | 作業ディレクトリ。デフォルトは会話に紐付いたプロジェクトのディレクトリで、紐付けがなければその Agent のワークスペース |
 | `permission_mode` | 権限の上限: `read-only`、`workspace-write`（デフォルト）、`full-access` |
@@ -82,6 +83,8 @@ API キーは **Environment variables** に設定するか、**Use CowAgent's mo
 - 許可はその 1 回の操作にのみ有効です。
 
 拒否された操作は結果に含めて返されます。起動時に外部 Agent を確認を求めるセッションモード（Claude Code の場合は `default`）に切り替え、切り替えられない場合は起動しません。
+
+AtomCode は、リスクがあると判断した操作の前にのみ許可を求めます。`workspace-write` では、作業ディレクトリ内のファイル変更や多くのコマンドが許可を求めずに実行され、CowAgent はそれらを確認しません。書き込み先を制限するには、下記のサンドボックスを有効にしてください。`read-only` では AtomCode の `plan` モードで動作し、ファイルの変更とコマンドの実行はブロックされます。
 
 `agent_security.sandbox` を有効にすると、外部プロセスは OS のサンドボックス内で動作し、作業ディレクトリと自身の状態ディレクトリ（`~/.claude` など）にのみ書き込めます。ネットワークアクセスは `sandbox_network` の制限を受けません。
 

@@ -606,10 +606,10 @@ const ENGINE_CUSTOM = '__custom';
 // The create form's own runtime, listed first in the same picker.
 const ENGINE_BUILTIN = '__builtin';
 const ENGINE_PERMISSIONS = ['read-only', 'workspace-write', 'full-access'];
-const ENGINE_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode' };
+const ENGINE_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', opencode: 'OpenCode', atomcode: 'AtomCode' };
 const ENGINE_ICONS = {
     [ENGINE_BUILTIN]: 'cowagent', 'claude-code': 'claudeAPI', codex: 'codex',
-    gemini: 'gemini', opencode: 'opencode', [ENGINE_CUSTOM]: 'custom',
+    gemini: 'gemini', opencode: 'opencode', atomcode: 'atomcode', [ENGINE_CUSTOM]: 'custom',
 };
 // Single-colour marks, inverted in dark mode to stay visible.
 const ENGINE_ICONS_DARK_INVERT = new Set(['opencode', 'custom']);
