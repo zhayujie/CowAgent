@@ -81,14 +81,14 @@ function sendMessage() {
         : rawText;
 
     const queued = shouldQueueMessage(text);
-    // An upload still in flight has no path yet; a waiting message could not
-    // pick it up later.
-    if (queued && uploadingCount > 0) {
+    // An upload still in flight has no path yet, so the message would leave
+    // without its file. Only stopping and steering don't wait for it.
+    if (pendingAttachments.some(a => a._uploading) && !_bypassesQueue(text)) {
         _wsToast(t('queue_uploading'));
         return;
     }
 
-    const attachments = [...pendingAttachments];
+    const attachments = pendingAttachments.filter(a => !a._uploading);
     const spoken = typeof composerSpoken !== 'undefined' && composerSpoken;
     if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText, spoken })) return;
     if (spoken) composerSpoken = false;
@@ -101,7 +101,7 @@ function sendMessage() {
 
     chatInput.value = '';
     resetComposerHeight();
-    pendingAttachments = [];
+    pendingAttachments = pendingAttachments.filter(a => a._uploading);
     renderAttachmentPreview();
     if (typeof clearComposerQuote === 'function') clearComposerQuote();
     saveComposerDraft();

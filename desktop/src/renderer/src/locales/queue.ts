@@ -17,7 +17,7 @@ const strings: { zh: Record<string, string>; en: Record<string, string> } = {
     queue_attach_only: '（仅附件）',
     queue_full: '最多可等待 {count} 条消息',
     queue_edit_busy: '请先发送或清空输入框中的内容',
-    queue_uploading: '附件仍在上传，请稍后再加入等待列表',
+    queue_uploading: '附件仍在上传，请稍后再发送',
     steer_failed: '引导失败：{error}',
   },
   en: {
