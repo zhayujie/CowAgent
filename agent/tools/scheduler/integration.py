@@ -652,6 +652,9 @@ def _deliver_result(channel, reply, context, task: dict, output_sink: dict = Non
     """
     from channel.chat_channel import DeliveryUncertainError
 
+    action = task.get("action") or {}
+    if action.get("channel_type") == "weixin":
+        context["notify_session_id"] = action.get("notify_session_id")
     attempts = len(_DELIVERY_RETRY_DELAYS) + 1
     for attempt in range(attempts):
         try:
@@ -1161,6 +1164,8 @@ def _execute_send_message(
         
         # Create context for sending message
         context = Context(ContextType.TEXT, content)
+        if channel_type == "weixin":
+            context["notify_session_id"] = action.get("notify_session_id")
         context["receiver"] = receiver
         context["isgroup"] = is_group
         context["session_id"] = receiver
@@ -1457,6 +1462,6 @@ def attach_scheduler_to_tool(tool, context: Context = None):
                 context.get("receiver"),
                 name=tool._get_receiver_name(context),
                 is_group=context.get("isgroup", False),
-                session_id=context.get("session_id"),
+                session_id=context.get("dm_base_session") or context.get("session_id"),
                 instance_id=context.get("instance_id") or "",
             )

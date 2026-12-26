@@ -18,6 +18,7 @@ import requests
 
 from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
+from channel import im_sessions
 from channel.chat_channel import ChatChannel, DeliveryUncertainError, check_prefix
 from channel.channel_instances import is_local_instance_id
 from channel.weixin.weixin_api import (
@@ -221,6 +222,8 @@ class WeixinChannel(ChatChannel):
         # mutation that races with disk persistence.
         self._context_tokens = {}
         self._context_tokens_lock = threading.Lock()
+        self._receive_lock = threading.Lock()
+        self._send_lock = threading.Lock()
         self._received_msgs = ExpiredDict(60 * 60 * 7.1)
         # session_id -> deadline(ts) until which an inbound image/file is
         # expected to finish downloading into the file cache. Lets a text
@@ -836,6 +839,16 @@ class WeixinChannel(ChatChannel):
         """
         def is_media(m):
             return m.get("message_type", 0) == 1 and self._raw_msg_has_media(m)
+        if conf().get("weixin_dm_sessions"):
+            # Never move an attachment across a switch in the same poll.
+            ordered = []
+            start = 0
+            for index, msg in enumerate(msgs):
+                if self._session_command(msg):
+                    ordered.extend(sorted(msgs[start:index], key=is_media, reverse=True))
+                    ordered.append(msg)
+                    start = index + 1
+            return ordered + sorted(msgs[start:], key=is_media, reverse=True)
         media = [m for m in msgs if is_media(m)]
         rest = [m for m in msgs if not is_media(m)]
         return media + rest
@@ -864,6 +877,68 @@ class WeixinChannel(ChatChannel):
                 return
             time.sleep(PENDING_MEDIA_POLL_S)
 
+    @staticmethod
+    def _session_command(raw):
+        from channel.weixin.weixin_message import ITEM_TEXT
+
+        # Only an explicit, standalone text item may change the cursor.
+        items = raw.get("item_list") or []
+        if len(items) == 1 and items[0].get("type") == ITEM_TEXT and not items[0].get("ref_msg"):
+            text = (items[0].get("text_item") or {}).get("text") or ""
+            if im_sessions.is_command(text):
+                return text
+        return ""
+
+    def _session_route(self, raw, sender):
+        from agent.guest import contacts
+        from agent.workspace.session_prefs import resolve_permission
+        from bridge.bridge import Bridge
+        from channel.channel_instances import scoped_session_id
+
+        route = Context(ContextType.TEXT, "", {
+            "receiver": sender, "session_id": sender, "channel_type": self.channel_type, "isgroup": False,
+        })
+        self.stamp_instance_context(route)
+        self.prepare_project_context(route)
+        base = route["session_id"]
+        instance = route.get("instance_id") or self.channel_type
+        command = self._session_command(raw)
+        try:
+            agent = Bridge().get_agent_bridge().route_context(route)
+            if command:
+                route.content = command
+                route["msg"] = WeixinMessage(raw)
+                access = contacts.resolve(route, self)
+                if not access or access.role != contacts.ADMIN or access.reply is not None:
+                    return None
+            scope = (self.channel_type, instance, agent, base)
+            sid, answer = im_sessions.select(scope, command)
+            route["dm_base_session"] = base
+            if sid:
+                if route.get("_instance_session_scoped"):
+                    sid = scoped_session_id(instance, sid)
+                route["session_id"] = sid
+                route["delegated_permission_mode"] = resolve_permission(base, agent)
+                route["delegated_project_origin"] = (base, agent)
+            # A quote can include the entire result or an attachment. Do not
+            # forward a different topic's bubble to the currently active agent.
+            for item in raw.get("item_list", []):
+                ref = item.get("ref_msg")
+                if ref:
+                    quoted = ref.get("message_item", {}).get("text_item", {}).get("text", "")
+                    if not quoted.startswith(f"[#{im_sessions.number(sid)}] "):
+                        answer = i18n.t("请切回原会话或直接发送文字。",
+                                        "Switch to the original session or send plain text.")
+        except Exception:
+            # Never silently fall back to the original transcript on a read failure.
+            logger.exception("[Weixin] Cannot resolve the DM session")
+            answer = i18n.t("无法读取会话，请重试。", "Session unavailable. Please retry.")
+        if answer:
+            # A title is literal user text, not a model reply with media references.
+            self._send(Reply(ReplyType.TEXT, answer), route)
+            return None
+        return route
+
     def _process_message(self, raw_msg: dict):
         """Parse a single inbound message and produce to the handling queue."""
         msg_type = raw_msg.get("message_type", 0)
@@ -871,17 +946,29 @@ class WeixinChannel(ChatChannel):
             return
 
         msg_id = str(raw_msg.get("message_id", raw_msg.get("seq", "")))
-        if self._received_msgs.get(msg_id):
-            return
-        self._received_msgs[msg_id] = True
-
         from_user = raw_msg.get("from_user_id", "")
+        sessions = conf().get("weixin_dm_sessions", False)
+        if sessions and (not from_user or not msg_id):
+            return
+        with self._receive_lock:
+            key = (from_user, msg_id) if sessions else msg_id
+            if self._received_msgs.get(key):
+                return
+            self._received_msgs[key] = True
         context_token = raw_msg.get("context_token", "")
 
         if context_token and from_user:
             self._update_context_token(from_user, context_token)
 
+        route = {"isgroup": False}
         session_id = from_user
+        if sessions:
+            snapshot = self._session_route(raw_msg, from_user)
+            if snapshot is None:
+                return
+            route = snapshot.kwargs
+            # The file cache is process-wide, even for unnamespaced legacy chats.
+            session_id = (self._login_key(), route["agent_id"], route["session_id"])
         # Mark media as in-flight *before* the (slow) synchronous download so a
         # text message from the same user that is processed first can wait for
         # it (see _wait_for_pending_media).
@@ -900,6 +987,16 @@ class WeixinChannel(ChatChannel):
 
         logger.info(f"[Weixin] Received: from={from_user} ctype={wx_msg.ctype} "
                      f"content={str(wx_msg.content)[:50]}")
+
+        if sessions and not has_media and wx_msg.ctype == ContextType.TEXT:
+            # Control messages should never consume the next turn's uploads.
+            from agent.task.commands import own_text, parse, quoted_approval
+
+            quote = wx_msg.quoted_content
+            text = own_text(wx_msg.content, quote)
+            if text.startswith("/") or parse(text, quoted=quoted_approval(quote) is not None):
+                self._enqueue_message(wx_msg, route)
+                return
 
         # File cache logic
         from channel.file_cache import get_file_cache
@@ -937,7 +1034,7 @@ class WeixinChannel(ChatChannel):
                 # can arrive in a separate poll batch); wait briefly so its path
                 # gets attached instead of the agent answering without the image.
                 self._wait_for_pending_media(session_id, file_cache)
-            cached_files = file_cache.get(session_id)
+            cached_files = file_cache.pop(session_id)
             if cached_files:
                 refs = []
                 for fi in cached_files:
@@ -949,14 +1046,16 @@ class WeixinChannel(ChatChannel):
                     else:
                         refs.append(f"[文件: {fpath}]")
                 wx_msg.content = wx_msg.content + "\n" + "\n".join(refs)
-                file_cache.clear(session_id)
 
+        self._enqueue_message(wx_msg, route)
+
+    def _enqueue_message(self, wx_msg, route):
         context = self._compose_context(
             wx_msg.ctype,
             wx_msg.content,
-            isgroup=False,
             msg=wx_msg,
             no_need_at=True,
+            **route,
         )
         if context:
             from agent.team_addressing import stamp_speaker_from_channel
@@ -966,6 +1065,7 @@ class WeixinChannel(ChatChannel):
     # ── _compose_context ───────────────────────────────────────────────
 
     def _compose_context(self, ctype: ContextType, content, **kwargs):
+        selected = kwargs.get("session_id")
         context = Context(ctype, content)
         context.kwargs = kwargs
         if "channel_type" not in context:
@@ -977,6 +1077,9 @@ class WeixinChannel(ChatChannel):
         cmsg = context["msg"]
         context["session_id"] = cmsg.from_user_id
         context["receiver"] = cmsg.other_user_id
+        if context.get("dm_base_session"):
+            # Voice transcription re-composes this context on the worker.
+            context["session_id"] = selected
 
         if ctype == ContextType.TEXT:
             img_match_prefix = check_prefix(content, conf().get("image_create_prefix"))
@@ -1000,6 +1103,15 @@ class WeixinChannel(ChatChannel):
     # ── Send reply ─────────────────────────────────────────────────────
 
     def send(self, reply: Reply, context: Context):
+        sid = context.get("notify_session_id") or context.get("session_id")
+        topic = im_sessions.number(sid)
+        if conf().get("weixin_dm_sessions") or topic != 1:
+            # Keep a media bubble next to its label even if two runs finish together.
+            with self._send_lock:
+                return self._send_bubbles(reply, context, f"[#{topic}] ")
+        return self._send_bubbles(reply, context, "")
+
+    def _send_bubbles(self, reply, context, label):
         receiver = context.get("receiver", "")
         msg = context.get("msg")
         context_token = self._get_context_token(receiver, msg)
@@ -1019,18 +1131,20 @@ class WeixinChannel(ChatChannel):
         # splits their text off before we get here, and doing it again would
         # duplicate the bubble.
         text_content = getattr(reply, "text_content", "") or ""
+        if reply.type in (ReplyType.IMAGE_URL, ReplyType.IMAGE):
+            text_content = ""
         caption_sent = False
-        if text_content and reply.type not in (ReplyType.TEXT, ReplyType.IMAGE_URL, ReplyType.IMAGE):
+        if (text_content or label) and reply.type != ReplyType.TEXT:
             try:
-                self._send_text(text_content, receiver, context_token)
+                self._send_text(label + text_content, receiver, context_token)
             except DeliveryUncertainError as e:
                 # The caption may be out: do not repeat it, but still send the media.
                 logger.error(str(e))
-            caption_sent = True
+            caption_sent = bool(text_content)
             time.sleep(0.3)
 
         if reply.type == ReplyType.TEXT:
-            self._send_text(reply.content, receiver, context_token)
+            self._send_text(reply.content, receiver, context_token, label=label)
         elif reply.type in (ReplyType.IMAGE_URL, ReplyType.IMAGE):
             self._send_image(reply.content, receiver, context_token,
                              caption_sent=caption_sent)
@@ -1051,7 +1165,7 @@ class WeixinChannel(ChatChannel):
                             caption_sent=caption_sent)
         else:
             logger.warning(f"[Weixin] Unsupported reply type: {reply.type}, fallback to text")
-            self._send_text(str(reply.content), receiver, context_token)
+            self._send_text(label + str(reply.content), receiver, context_token)
 
     def _get_context_token(self, receiver: str, msg=None) -> str:
         """Get the context_token for a receiver, required for all sends."""
@@ -1121,7 +1235,7 @@ class WeixinChannel(ChatChannel):
             "[Weixin] {} refused for receiver={}: {}".format(kind, receiver, reason)
         )
 
-    def _send_text(self, text: str, receiver: str, context_token: str):
+    def _send_text(self, text: str, receiver: str, context_token: str, label: str = ""):
         """Send ``text`` in chunks, raising when the platform refused all of them.
 
         A silent return means "delivered" to the scheduler, which then deletes a
@@ -1134,13 +1248,16 @@ class WeixinChannel(ChatChannel):
         raising ``send()`` from the first chunk, which would repeat every chunk
         that already went out.
         """
-        chunks = self._split_text(text, TEXT_CHUNK_LIMIT)
+        limit = TEXT_CHUNK_LIMIT
+        if label and not conf().get("weixin_dm_sessions"):
+            limit = max(1, limit - len(label))
+        chunks = self._split_text(text, limit)
         rejected = 0
         read_timeout = None
         reason = ""
         for i, chunk in enumerate(chunks):
             try:
-                resp = self.api.send_text(receiver, chunk, context_token)
+                resp = self.api.send_text(receiver, label + chunk, context_token)
                 if self._check_send_response(resp, receiver):
                     logger.debug(
                         f"[Weixin] Text chunk {i+1}/{len(chunks)} sent to "
@@ -1176,6 +1293,10 @@ class WeixinChannel(ChatChannel):
     @staticmethod
     def _split_text(text: str, limit: int) -> list:
         """Split text into chunks, preferring to break at paragraph or line boundaries."""
+        # Reserve room for the largest topic label in both the send path and
+        # any callers counting bubbles against the Weixin delivery budget.
+        if conf().get("weixin_dm_sessions") and limit == TEXT_CHUNK_LIMIT:
+            limit = max(1, limit - im_sessions.LABEL_WIDTH)
         if len(text) <= limit:
             return [text]
         chunks = []
