@@ -55,7 +55,7 @@ CowAgent はマルチモデル・マルチチャネル・マルチエージェ�
 | [バージョンと同期](https://docs.cowagent.ai/ja/memory/sync) | 記憶・知識・Skill・Agent 設定の変更はすべてバージョン管理され、差分確認と取り消しが可能。複数デバイス間で同期 |
 | [Skill とツール](https://docs.cowagent.ai/ja/skills/index) | 10+ の組み込みツールと MCP に対応。Skill は [Skill Hub](https://skills.cowagent.ai/)、GitHub、ClawHub からインストール、または対話で作成 |
 | [自動操作](https://docs.cowagent.ai/ja/tools/computer) | macOS、Windows、Android 上のアプリを操作。画面を読み取り、クリック・入力・スクロールで段階的にタスクを完了 |
-| [チャネル](https://docs.cowagent.ai/ja/channels/index) | 一つの Agent で Web、WeChat、Feishu、DingTalk、WeCom、QQ、公式アカウント、Telegram、Slack を同時にサポート |
+| [チャネル](https://docs.cowagent.ai/ja/channels/index) | 一つの Agent で Web、Telegram、Slack、Discord、WeChat、Feishu、DingTalk、WeCom、QQ、公式アカウントを同時にサポート |
 | マルチモーダル | テキスト・画像・音声・ファイルをフルサポート — 認識・生成・双方向送受信 |
 | [モデル](https://docs.cowagent.ai/ja/models/index) | Claude、GPT、Gemini、DeepSeek、GLM、Qwen、Kimi、MiniMax、Doubao など、設定 1 行で切り替え可能 |
 | [デプロイ](https://docs.cowagent.ai/ja/guide) | ワンラインインストーラー、デスクトップクライアント（macOS / Windows）、モバイルアプリ（iOS / Android / HarmonyOS、公開ベータ版）。Web コンソールで一元管理 |
@@ -171,6 +171,9 @@ CowAgent は主要な LLM プロバイダーすべてに対応しています。
 | チャネル | テキスト | 画像 | ファイル | 音声 | グループ |
 | --- | :-: | :-: | :-: | :-: | :-: |
 | [Web コンソール](https://docs.cowagent.ai/ja/channels/web)（デフォルト） | ✅ | ✅ | ✅ | ✅ | |
+| [Telegram](https://docs.cowagent.ai/ja/channels/telegram) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Slack](https://docs.cowagent.ai/ja/channels/slack) | ✅ | ✅ | ✅ | | ✅ |
+| [Discord](https://docs.cowagent.ai/ja/channels/discord) | ✅ | ✅ | ✅ | | ✅ |
 | [WeChat](https://docs.cowagent.ai/ja/channels/weixin) | ✅ | ✅ | ✅ | ✅ | |
 | [Feishu / Lark](https://docs.cowagent.ai/ja/channels/feishu) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [DingTalk](https://docs.cowagent.ai/ja/channels/dingtalk) | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -179,9 +182,6 @@ CowAgent は主要な LLM プロバイダーすべてに対応しています。
 | [WeCom App](https://docs.cowagent.ai/ja/channels/wecom) | ✅ | ✅ | ✅ | ✅ | |
 | [WeChat カスタマーサービス](https://docs.cowagent.ai/ja/channels/wechat-kf) | ✅ | ✅ | ✅ | ✅ | |
 | [WeChat 公式アカウント](https://docs.cowagent.ai/ja/channels/wechatmp) | ✅ | ✅ | | ✅ | |
-| [Telegram](https://docs.cowagent.ai/ja/channels/telegram) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Slack](https://docs.cowagent.ai/ja/channels/slack) | ✅ | ✅ | ✅ | | ✅ |
-| [Discord](https://docs.cowagent.ai/ja/channels/discord) | ✅ | ✅ | ✅ | | ✅ |
 
 > Feishu と WeCom Bot は **Web コンソール内で QR コードをスキャンするだけで接続**できます — パブリック IP は不要です。詳細は [チャネル概要](https://docs.cowagent.ai/ja/channels/index) を参照してください。
 
