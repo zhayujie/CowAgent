@@ -1053,8 +1053,10 @@ class Vision(BaseTool):
 
         data = resp.json()
 
-        if data.get("error"):
-            msg = data["error"].get("message", "Unknown API error")
+        error = data.get("error")
+        if error:
+            # Some OpenAI-compatible servers send the error as a plain string.
+            msg = error.get("message", "Unknown API error") if isinstance(error, dict) else str(error)
             raise VisionAPIError(f"API error - {msg}")
 
         if provider.use_responses:
