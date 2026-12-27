@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from common.time_check import time_checker
+from config import Config
 
 
 class TimeCheckerTest(unittest.TestCase):
@@ -38,6 +39,15 @@ class TimeCheckerTest(unittest.TestCase):
             clock.now.return_value = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
             handler(object())
             self.assertEqual(calls, ["handled"])
+
+    def test_non_string_service_hours_are_rejected_without_dispatch(self):
+        for key, value in (("chat_start_time", None), ("chat_stop_time", 1800)):
+            with self.subTest(key=key):
+                settings = Config({"chat_time_module": True, key: value})
+                calls = []
+                with patch("common.time_check.config.conf", return_value=settings):
+                    self._handler(calls)(object())
+                self.assertEqual(calls, [])
 
     def test_invalid_24th_hour_stop_time_is_rejected_without_crashing(self):
         calls = []
