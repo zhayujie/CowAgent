@@ -26,6 +26,8 @@ import random
 import re
 import time
 from abc import ABC, abstractmethod
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from typing import List, Optional
 from urllib.parse import urlparse
 
@@ -65,13 +67,21 @@ class EmbeddingRateLimitError(ValueError):
 
 
 def _retry_after(response) -> Optional[float]:
-    """Seconds the server asked to wait: a numeric Retry-After header, else the
-    retryDelay of a google.rpc.RetryInfo detail in the error body."""
+    """Read Retry-After (seconds or HTTP-date), falling back to Google RetryInfo."""
+    value = response.headers.get("Retry-After", "")
     try:
-        delay = float(response.headers.get("Retry-After", ""))
+        delay = float(value)
         return delay if delay >= 0 else None
     except (TypeError, ValueError):
         pass
+    if isinstance(value, str) and value:
+        try:
+            deadline = parsedate_to_datetime(value)
+            if deadline.tzinfo is None:  # The legacy asctime form is also UTC.
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            return max(0.0, deadline.timestamp() - time.time())
+        except (ValueError, OverflowError, OSError):
+            pass
     try:
         body = response.json()
     except Exception:
