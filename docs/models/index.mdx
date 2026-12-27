@@ -37,3 +37,13 @@ A snapshot of each provider's capabilities. "Text" refers to the main chat model
 <img width="900" src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/web-console-models-config.png" />
 
 **Option 2:** Edit `config.json` manually and fill in the model name and API key for the selected provider. Every model also supports OpenAI-compatible access — just set `bot_type` to `openai` and configure `open_ai_api_base` and `open_ai_api_key`.
+
+## Request Retries
+
+Model calls retry retryable failures, including HTTP 429 rate limits, according to `chat_max_retries` in `config.json`:
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `chat_max_retries` | Additional attempts for the primary streaming call. `0` disables retries; must be a non-negative integer. | `3` |
+
+Each streaming call reads the setting once, and fallback models still get one attempt each. For example, set it to `0` to fail over to a fallback model or surface the error without waiting through the built-in backoff.
