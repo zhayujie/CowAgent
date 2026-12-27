@@ -426,7 +426,10 @@ class SearchFiles(BaseTool):
         ignore_case = bool(args.get("ignore_case", False))
         no_ignore = bool(args.get("no_ignore", False))
 
-        max_results = args.get("max_results", DEFAULT_MAX_RESULTS)
+        max_results = args.get("max_results")
+        if max_results is None:
+            # Models send an explicit null for an optional argument too.
+            max_results = DEFAULT_MAX_RESULTS
         if isinstance(max_results, float) and not max_results.is_integer():
             return ToolResult.fail(f"Error: max_results must be an integer, got: {max_results!r}")
         try:
