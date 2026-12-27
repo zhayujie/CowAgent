@@ -240,7 +240,13 @@ class TextChunker:
 
         result: List[TextChunk] = []
         for blk in blocks:
-            content = '\n\n'.join(s['text'] for s in blk)
+            # A nonzero part continues the same hard-split line. Folding it
+            # back into this block must not insert a paragraph inside a word.
+            content = blk[0]['text']
+            for seg in blk[1:]:
+                if not seg.get('part'):
+                    content += '\n\n'
+                content += seg['text']
             start_line = blk[0]['start_line']           # already 1-based
             end_line = blk[-1]['end_line']               # already 1-based
             result.append(TextChunk(text=content, start_line=start_line, end_line=end_line,
