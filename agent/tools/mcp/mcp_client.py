@@ -284,7 +284,16 @@ class McpClient:
             self._raise_for_rpc_error(resp)
             result = resp.get("result") or {}
             content = result.get("content", [])
-            parts = [item.get("text", "") for item in content if item.get("type") == "text"]
+            parts = []
+            for item in content:
+                if item.get("type") == "text":
+                    parts.append(item.get("text", ""))
+                elif item.get("type") == "resource":
+                    # An embedded text resource carries the payload itself
+                    # (e.g. a file's contents); binary blobs are skipped.
+                    resource = item.get("resource") or {}
+                    if isinstance(resource.get("text"), str):
+                        parts.append(resource["text"])
             text = "\n".join(parts)
             if not parts and "structuredContent" in result:
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
