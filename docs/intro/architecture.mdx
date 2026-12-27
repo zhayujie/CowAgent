@@ -35,6 +35,10 @@ When Agent mode is enabled, CowAgent runs as an autonomous agent with the follow
 5. **Update Memory & Knowledge** — Store important information in long-term memory and organize structured knowledge into the knowledge base
 6. **Return Result** — Send execution results back to the user
 
+## Request Cancellation
+
+Stopping a running turn from the console or `/cancel` interrupts the active model call. If the provider has not sent response headers yet or is mid-stream, CowAgent closes the in-flight HTTP connection (including TLS connections and requests routed through a proxy) so the upstream request does not keep running unobserved. Any partial assistant text already received is kept, and cancellation never triggers a retry or fallback. DNS lookup and connection/TLS handshake setup are not interrupted by the socket watcher; the cancel token is checked when the connection or next read completes.
+
 ## Workspace {#workspace}
 
 ### System Workspace {#system-workspace}

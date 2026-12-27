@@ -28,6 +28,7 @@ from agent.tools.base_tool import BaseTool, ToolResult, is_tool_available, rende
 from agent.tools.utils.credentials import redact_secrets
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
+from common.stream_cancel import cancellable_chunks
 from common.i18n import t as _t
 
 # Optional: repair malformed JSON args from non-strict providers (e.g. unescaped quotes in long content).
@@ -2275,16 +2276,19 @@ class AgentStreamExecutor:
         try:
             stream = self.model.call_stream(request)
 
-            # Probe cancel every N chunks to bound reaction time without
-            # checking on every token.
+            # Probe steering periodically; cancellation also interrupts the
+            # blocking provider read through the bound cancel event.
             _cancel_probe_counter = 0
             _CANCEL_PROBE_EVERY = 8
 
-            for chunk in _iter_with_cancel(stream, self.cancel_event):
+            for chunk in _iter_with_cancel(
+                cancellable_chunks(stream, self.cancel_event), self.cancel_event
+            ):
                 _cancel_probe_counter += 1
-                if chunk is _STREAM_CANCELLED or _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
+                cancelled = self.cancel_event is not None and self.cancel_event.is_set()
+                if chunk is _STREAM_CANCELLED or cancelled or _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
                     _cancel_probe_counter = 0
-                    if self.cancel_event is not None and self.cancel_event.is_set():
+                    if cancelled:
                         # Persist partial text only; tool_use args may be
                         # truncated mid-stream and would fail validation.
                         logger.info("[Agent] cancel detected mid-stream, aborting LLM call")

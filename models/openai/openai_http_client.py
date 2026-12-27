@@ -429,8 +429,20 @@ class OpenAIHTTPClient:
             - Error chunks: ``{"error": True, "message": str, "status_code": int}``
               followed by termination of the generator.
         """
+        from common.stream_cancel import stream_cancel, stream_session
+
+        if stream_cancel.get() is None:
+            yield from self._read_stream(requests, url, headers, payload, proxies, timeout, params)
+            return
         try:
-            resp = requests.post(
+            with stream_session() as session:
+                yield from self._read_stream(session, url, headers, payload, proxies, timeout, params)
+        except requests.exceptions.RequestException as e:
+            yield self._make_error_chunk(0, f"Request failed: {e}")
+
+    def _read_stream(self, session, url, headers, payload, proxies, timeout, params):
+        try:
+            resp = session.post(
                 url,
                 headers=headers,
                 json=payload,
