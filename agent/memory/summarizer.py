@@ -519,8 +519,8 @@ class MemoryFlushManager:
         # Strip [DAILY] marker
         if "[DAILY]" in raw:
             start = raw.index("[DAILY]") + len("[DAILY]")
-            end = raw.index("[MEMORY]") if "[MEMORY]" in raw else len(raw)
-            raw = raw[start:end].strip()
+            end = raw.find("[MEMORY]", start)
+            raw = raw[start : end if end != -1 else len(raw)].strip()
 
         # Remove stray [MEMORY] section entirely
         if "[MEMORY]" in raw:
@@ -793,12 +793,14 @@ class MemoryFlushManager:
 
         if "[MEMORY]" in raw:
             start = raw.index("[MEMORY]") + len("[MEMORY]")
-            end = raw.index("[DREAM]") if "[DREAM]" in raw else len(raw)
-            new_memory = _drop_wrapping_fence(raw[start:end])
+            end = raw.find("[DREAM]", start)
+            new_memory = _drop_wrapping_fence(raw[start : end if end != -1 else len(raw)])
 
         if "[DREAM]" in raw:
             start = raw.index("[DREAM]") + len("[DREAM]")
-            dream_diary = _drop_wrapping_fence(raw[start:])
+            # Only the first [MEMORY] is a marker, a later one is text of the diary.
+            end = raw.find("[MEMORY]")
+            dream_diary = _drop_wrapping_fence(raw[start : end if end > start else len(raw)])
 
         return new_memory, dream_diary
 
