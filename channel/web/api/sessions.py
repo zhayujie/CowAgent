@@ -632,6 +632,32 @@ def _session_model_catalog() -> List[dict]:
             "models": models,
         })
 
+    # Legacy single-provider custom config (bot_type="custom" with top-level
+    # custom_api_base/custom_api_key) has no presets and no custom_providers
+    # entry, so the loops above never surface it and the session picker is
+    # empty. Offer the active model plus any enabled fallback-chain models
+    # on the same provider, deduplicated.
+    if active_provider == "custom" and active_model:
+        models = [active_model]
+        fallback = local_config.get("chat_fallback") or {}
+        if isinstance(fallback, dict) and fallback.get("enabled"):
+            chain = fallback.get("chain")
+            if not isinstance(chain, list):
+                chain = [fallback]
+            for item in chain:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("provider") or "").strip() != "custom":
+                    continue
+                name = str(item.get("model") or "").strip()
+                if name and name not in models:
+                    models.append(name)
+        catalog.append({
+            "id": "custom",
+            "label": PROVIDER_MODELS["custom"]["label"],
+            "models": models,
+        })
+
     # User-defined OpenAI-compatible providers carry their own credentials, so
     # offer any that have a key on file (or are the active provider). Their model
     # list combines the provider's configured default with the globally active
