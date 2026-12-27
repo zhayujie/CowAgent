@@ -221,7 +221,10 @@ SAFETY:
         :return: Command output or error
         """
         command = (args.get("command") or "").strip()
-        timeout = args.get("timeout", self.default_timeout)
+        timeout = args.get("timeout")
+        if timeout is None:
+            # Models send an explicit null for an optional argument too.
+            timeout = self.default_timeout
         run_in_background = bool(args.get("run_in_background", False))
         bash_id = (args.get("bash_id") or "").strip()
 
