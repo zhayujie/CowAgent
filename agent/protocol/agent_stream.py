@@ -560,6 +560,17 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
     return last
 
 
+def _streamed_tool_name(parts: List[str], tools: dict) -> str:
+    """Join name fragments unless the provider repeated or expanded a known name."""
+    # Wait for all the deltas. Two consecutive "l"s can start "llm_search".
+    joined = "".join(parts)
+    if len(parts) < 2 or not tools or joined in tools:
+        return joined
+    if parts[-1] in tools and all(right.startswith(left) for left, right in zip(parts, parts[1:])):
+        return parts[-1]
+    return joined
+
+
 # Yielded by _iter_with_cancel when a cancel arrived while no chunk was coming.
 _STREAM_CANCELLED = object()
 _CANCEL_POLL_SECONDS = 0.5
@@ -2422,7 +2433,7 @@ class AgentStreamExecutor:
                                 tool_calls_buffer[index] = {
                                     "index": tc_delta.get("index"),
                                     "id": "",
-                                    "name": "",
+                                    "name": [],
                                     "arguments": ""
                                 }
 
@@ -2432,7 +2443,7 @@ class AgentStreamExecutor:
                             if "function" in tc_delta:
                                 func = tc_delta["function"]
                                 if func.get("name"):
-                                    tool_calls_buffer[index]["name"] = func["name"]
+                                    tool_calls_buffer[index]["name"].append(func["name"])
                                 if func.get("arguments"):
                                     tool_calls_buffer[index]["arguments"] += func["arguments"]
 
@@ -2715,6 +2726,7 @@ class AgentStreamExecutor:
         tool_calls = []
         for idx in sorted(tool_calls_buffer.keys()):
             tc = tool_calls_buffer[idx]
+            name = _streamed_tool_name(tc["name"], self.tools)
 
             # Ensure tool call has a valid ID (some providers return empty/None IDs)
             tool_id = tc.get("id") or ""
@@ -2723,14 +2735,14 @@ class AgentStreamExecutor:
                 tool_id = f"call_{uuid.uuid4().hex[:24]}"
 
             args_str = tc.get("arguments") or ""
-            arguments, parse_err = _parse_tool_args(args_str, stop_reason, tc["name"])
+            arguments, parse_err = _parse_tool_args(args_str, stop_reason, name)
             if parse_err:
                 logger.error(
-                    f"Tool args parse failed for {tc['name']} ({len(args_str)} chars): {parse_err}"
+                    f"Tool args parse failed for {name} ({len(args_str)} chars): {parse_err}"
                 )
                 tool_calls.append({
                     "id": tool_id,
-                    "name": tc["name"],
+                    "name": name,
                     "arguments": {},
                     "_parse_error": parse_err,
                 })
@@ -2738,7 +2750,7 @@ class AgentStreamExecutor:
 
             tool_calls.append({
                 "id": tool_id,
-                "name": tc["name"],
+                "name": name,
                 "arguments": arguments
             })
 

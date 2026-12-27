@@ -1,8 +1,41 @@
 """Streamed tool-call deltas land in one buffer slot per call, with or without `index`."""
 
 import json
+from types import SimpleNamespace
 
-from agent.protocol.agent_stream import _parse_tool_args, _tool_call_slot
+import pytest
+
+from agent.protocol.agent_stream import AgentStreamExecutor, _parse_tool_args, _tool_call_slot
+
+
+@pytest.mark.parametrize("names, expected", [
+    (["docs_", "search"], "docs_search"),
+    (["do", "cs_", "search"], "docs_search"),
+    (["l", "l", "m_search"], "llm_search"),
+    (["docs_search", "docs_search"], "docs_search"),
+    (["do", "docs_", "docs_search"], "docs_search"),
+])
+def test_stream_preserves_tool_names_across_interleaved_calls(names, expected):
+    def stream(request):
+        first = {"index": 0, "id": "a", "function": {"name": names[0], "arguments": '{"q":'}}
+        other = {"index": 1, "id": "b", "function": {"name": "search", "arguments": '{"q":"other"}'}}
+        yield {"choices": [{"delta": {"tool_calls": [first, other]}}]}
+        for name in names[1:]:
+            part = {"index": 0, "function": {"name": name}}
+            yield {"choices": [{"delta": {"tool_calls": [part]}}]}
+        end = {"index": 0, "function": {"arguments": '"docs"}'}}
+        yield {"choices": [{"delta": {"tool_calls": [end]}, "finish_reason": "tool_calls"}]}
+
+    tools = [SimpleNamespace(name=name, description="", params={}) for name in (expected, "search")]
+    executor = AgentStreamExecutor(
+        agent=SimpleNamespace(), model=SimpleNamespace(model="test", call_stream=stream),
+        system_prompt="", tools=tools,
+    )
+    _, calls, _ = executor._call_llm_stream()
+    assert [(c["id"], c["name"], c["arguments"]) for c in calls] == [
+        ("a", expected, {"q": "docs"}),
+        ("b", "search", {"q": "other"}),
+    ]
 
 
 def _collect(deltas):
