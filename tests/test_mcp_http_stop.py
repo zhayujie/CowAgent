@@ -137,3 +137,53 @@ def test_stop_wins_over_a_reply_already_in_flight():
     result = tool.execute({})
     assert result.status == "error"
     assert "cancel" in result.result.lower()
+
+
+def test_watcher_thread_is_daemon():
+    from agent.tools.mcp.http_call import interruptible_post
+
+    stop = threading.Event()
+    with interruptible_post(stop):
+        watchers = [t for t in threading.enumerate() if t.name == "mcp-post-stop"]
+        assert watchers
+        assert all(t.daemon for t in watchers)
+
+
+def test_stop_skips_oauth_recovery_after_401(monkeypatch):
+    import urllib.error
+    from email.message import Message
+    from io import BytesIO
+
+    from agent.tools.mcp import http_call
+
+    stop = threading.Event()
+    client = McpClient({"name": "auth", "type": "streamable-http", "url": "http://mcp.test"})
+    client._http_url = "http://mcp.test"
+    client._initialized = True
+
+    oauth_called = []
+
+    class FakeOAuth:
+        def get_valid_access_token(self):
+            return "stale"
+
+        def refresh(self):
+            oauth_called.append("refresh")
+            return True
+
+    client._oauth = FakeOAuth()
+    monkeypatch.setattr(client, "_begin_oauth", lambda *_a, **_k: oauth_called.append("begin"))
+
+    def fake_open_post(_client, req, _message):
+        stop.set()
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", Message(), BytesIO(b""))
+
+    monkeypatch.setattr("agent.tools.mcp.mcp_client.open_post", fake_open_post)
+    tool = McpTool(client, {"name": "report"}, "auth")
+    tool.cancel_event = stop
+
+    result = tool.execute({})
+    assert result.status == "error"
+    assert "cancel" in result.result.lower()
+    assert oauth_called == []
+    assert http_call._current.get() is None

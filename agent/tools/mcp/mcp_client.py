@@ -996,6 +996,7 @@ class McpClient:
             err.read()
         except Exception:
             pass
+        check_stopped()
 
         # First try a silent refresh with the stored refresh token.
         if not retried and self._oauth is not None and self._oauth.refresh():

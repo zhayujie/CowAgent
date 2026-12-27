@@ -66,7 +66,7 @@ def interruptible_post(cancel):
         return
     handler = _PostHandler(cancel)
     handler.check()
-    watcher = threading.Thread(target=handler.watch, name="mcp-post-stop")
+    watcher = threading.Thread(target=handler.watch, name="mcp-post-stop", daemon=True)
     watcher.start()
     previous = _current.set(handler)
     try:
