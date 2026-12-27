@@ -641,7 +641,7 @@ class SearchFiles(BaseTool):
         if opts.file_glob and opts.file_glob != "*":
             glob_filter = f"-Filter {_ps_quote(opts.file_glob)} "
         prune = "" if opts.no_ignore else (
-            f"| Where-Object {{ $_.FullName -notmatch '\\\\({'|'.join(_SKIP_DIR_NAMES)})\\\\' }} "
+            f"| Where-Object {{ $_.FullName -notmatch '\\\\({'|'.join(map(re.escape, _SKIP_DIR_NAMES))})\\\\' }} "
         )
         script = (
             # Force UTF-8 on stdout so non-ASCII file names/content survive the

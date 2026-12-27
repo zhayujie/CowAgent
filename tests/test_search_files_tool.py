@@ -629,6 +629,13 @@ def test_backend_parity_match_after_form_feed(backend_tool, tmp_path):
     assert _matches(result) == [{"file": "pages.txt", "line": 1, "match": "first page\fMATCH on second page"}]
 
 
+def test_backend_parity_skip_directory_names_are_literal(backend_tool, tmp_path):
+    _write(tmp_path, "xidea/note.txt", "MATCH")
+    _write(tmp_path, ".idea/ignored.txt", "MATCH")
+    result = backend_tool.execute({"pattern": "MATCH", "output_mode": "files"})
+    assert result.result["files"] == ["xidea/note.txt"]
+
+
 def test_backend_parity_files_mode(backend_tool, tmp_path):
     _fixture_tree(tmp_path)
     result = backend_tool.execute({"pattern": "MATCH", "output_mode": "files"})
