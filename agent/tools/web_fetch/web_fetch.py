@@ -769,7 +769,12 @@ class WebFetch(BaseTool):
             file_size = os.path.getsize(local_path)
             header = f"[Document: {filename} | Size: {format_size(file_size)} | Saved to: {local_path}]\n\n"
 
-            if truncation.truncated:
+            if truncation.first_line_exceeds_limit:
+                # Bound the slice before encoding and drop any incomplete final character.
+                limit = truncation.max_bytes
+                result_text = text[:limit].encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+                header += "[Content truncated: showing a partial first line]\n\n"
+            elif truncation.truncated:
                 header += f"[Content truncated: showing {truncation.output_lines} of {truncation.total_lines} lines]\n\n"
 
             return ToolResult.success(header + result_text)
