@@ -72,6 +72,17 @@ class TestLongSectionIsSplit(unittest.TestCase):
         self.assertEqual(chunks[0].text, line)
         self.assertEqual((chunks[0].start_line, chunks[0].end_line), (1, 1))
 
+    def test_dropped_whitespace_part_keeps_separator(self):
+        md = "# Title\nword\n" + " " * BUDGET + "tail"
+        chunks = self.c.chunk_markdown(md)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0].text, "# Title\nword\n\ntail")
+
+        gapped = "a" * BUDGET + " " * BUDGET + "tail"
+        chunks = self.c.chunk_markdown(gapped)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0].text, "a" * BUDGET + "\n\ntail")
+
     def test_sections_within_budget_are_unchanged(self):
         md = "\n".join([
             "# A", "a" * 1000,
