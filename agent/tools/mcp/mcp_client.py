@@ -17,6 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Optional
 
+from agent.tools.mcp.http_call import check_stopped, open_post, wait_for_event
 from common.log import logger
 from common.deployment import is_desktop, is_mobile
 
@@ -785,7 +786,7 @@ class McpClient:
                 return direct
             remaining = deadline - time.monotonic()
             try:
-                msg = waiter.get(timeout=max(remaining, 0))
+                msg = wait_for_event(waiter, max(remaining, 0))
             except queue.Empty:
                 raise TimeoutError(
                     f"[MCP:{self.name}] SSE response timed out after {self._timeout}s"
@@ -812,7 +813,7 @@ class McpClient:
             headers={"Content-Type": "application/json", **self._http_headers},
         )
         try:
-            resp = urllib.request.urlopen(req, timeout=30)
+            resp = open_post(self, req, message)
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -995,6 +996,7 @@ class McpClient:
             err.read()
         except Exception:
             pass
+        check_stopped()
 
         # First try a silent refresh with the stored refresh token.
         if not retried and self._oauth is not None and self._oauth.refresh():
@@ -1055,7 +1057,7 @@ class McpClient:
         )
 
         try:
-            resp = urllib.request.urlopen(req, timeout=30)
+            resp = open_post(self, req, message)
         except urllib.error.HTTPError as e:
             # 401 is the spec-compliant "needs authorization" signal.
             if e.code == 401 and not self._has_static_auth():
@@ -1076,6 +1078,7 @@ class McpClient:
                     e.read()
                 except Exception:
                     pass
+                check_stopped()
                 self._replace_expired_http_session(sid)
                 return self._streamable_http_post(
                     message,

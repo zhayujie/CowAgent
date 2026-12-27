@@ -3049,6 +3049,9 @@ class AgentStreamExecutor:
             return result
 
         tool = tool_override or self.tools.get(tool_name)
+        if tool_override is None and getattr(tool, "isolate_call_context", False) is True:
+            # Keep per-call signals separate, as for parallel calls.
+            tool = copy.copy(tool)
         start_event = {
             "tool_call_id": tool_id,
             "tool_name": tool_name,
