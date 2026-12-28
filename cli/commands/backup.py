@@ -129,7 +129,12 @@ def _iter_workspace_files(
     pruned = {Path(path).resolve() for path in (pruned_dirs or ())}
     if not workspace.is_dir():
         return
-    for current, dirnames, filenames in os.walk(str(workspace), followlinks=False):
+
+    def on_error(error: OSError) -> None:
+        # A skipped subtree would silently publish an incomplete backup or rollback.
+        raise error
+
+    for current, dirnames, filenames in os.walk(str(workspace), onerror=on_error, followlinks=False):
         current_path = Path(current)
         dirnames[:] = [
             name for name in dirnames
