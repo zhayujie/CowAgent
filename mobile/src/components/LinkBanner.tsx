@@ -15,6 +15,7 @@ export function LinkBanner() {
   const styles = useStyles();
   const down = useLinkStore(s => s.down);
   const checking = useLinkStore(s => s.checking);
+  const searching = useLinkStore(s => s.searching);
   const problem = useServerStore(s => s.problem);
 
   if (!down) {
@@ -22,7 +23,7 @@ export function LinkBanner() {
   }
   const server = activeServer();
   const name = server?.name || (server ? hostOf(server.baseUrl) : '');
-  const hint = server?.local ? tr('link_local_hint') : problem || tr('link_down_hint');
+  const hint = server?.local ? tr('link_local_hint') : searching ? tr('link_searching') : problem || tr('link_down_hint');
   return (
     <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} style={styles.wrap}>
       <View style={styles.card} accessibilityLiveRegion="polite">

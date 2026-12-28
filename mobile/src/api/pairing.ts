@@ -17,6 +17,8 @@ export interface PairResult {
   name: string;
   /** The id the device answers discovery with; its token goes nowhere else. */
   instanceId: string;
+  /** Every address the pairing offer listed, `baseUrl` included. */
+  urls: string[];
 }
 
 /** Answer of `GET /.well-known/cowagent`. */
@@ -194,6 +196,7 @@ export async function redeem(target: PairTarget): Promise<PairResult> {
       token: res.token,
       name: res.instance?.name || baseUrl.replace(/^https?:\/\//, ''),
       instanceId: res.instance?.id || info.id || '',
+      urls: target.urls.map(normalizeBaseUrl),
     };
   }
   throw lastError;

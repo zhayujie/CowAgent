@@ -40,7 +40,7 @@ beforeEach(async () => {
   globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
     const local = url.startsWith(LOCAL_URL);
-    if (!local && network === 'elsewhere') {
+    if (!local && (network === 'elsewhere' || !url.startsWith(home.baseUrl))) {
       throw new TypeError('Network request failed');
     }
     const stranger = !local && network === 'stranger';
