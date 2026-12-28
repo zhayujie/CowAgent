@@ -457,6 +457,18 @@ def _usage_from_extras(raw_extras: Any) -> Optional[Dict[str, Any]]:
     return usage if isinstance(usage, dict) and usage else None
 
 
+def _voice_urls(rows: List[tuple]) -> List[str]:
+    urls = []
+    for (raw,) in rows:
+        try:
+            voice = json.loads(raw).get("voice")
+            if voice.get("url"):
+                urls.append(voice["url"])
+        except (ValueError, AttributeError):
+            continue
+    return urls
+
+
 def _group_into_display_turns(
     rows: List[tuple],
     include_thinking: bool = True,
@@ -564,6 +576,9 @@ def _group_into_display_turns(
                 display = u_extras.get("display") or _steering_display(text)
                 if isinstance(display, str) and display:
                     turn["display"] = display
+                voice = u_extras.get("voice")
+                if isinstance(voice, dict) and voice.get("url"):
+                    turn["extras"] = {"voice": voice}
                 if user_seq is not None:
                     turn["_seq"] = user_seq
                 turns.append(turn)
@@ -1161,12 +1176,19 @@ class ConversationStore:
         return result
 
     def clear_session(self, session_id: str) -> None:
-        """Delete all messages and the session record for a given session_id."""
+        """Delete all messages and the session record for a given session_id,
+        along with the voice messages recorded in it."""
+        recordings = []
         with self._lock:
             conn = self._connect()
             try:
                 with conn:
                     aid = self._agent_id
+                    recordings = _voice_urls(conn.execute(
+                        "SELECT extras FROM messages WHERE agent_id = ? AND session_id = ? "
+                        "AND role = 'user' AND extras LIKE '%\"voice\"%'",
+                        (aid, session_id),
+                    ).fetchall())
                     conn.execute(
                         "DELETE FROM messages WHERE agent_id = ? AND session_id = ?",
                         (aid, session_id),
@@ -1177,6 +1199,9 @@ class ConversationStore:
                     )
             finally:
                 conn.close()
+        if recordings:
+            from voice.recordings import remove
+            remove(recordings, self._agent_id or None)
 
     def delete_message_pair(self, session_id: str, user_seq: int, delete_user: bool = True, cascade: bool = False) -> int:
         """Delete a user message and/or its corresponding assistant reply.

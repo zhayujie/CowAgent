@@ -998,7 +998,7 @@ class FeiShuChanel(ChatChannel):
                 # 文件下载失败时主动通知用户，避免静默丢失
                 self._notify_download_failed(feishu_msg, is_group, receive_id_type, e)
                 return
-            file_cache.add(cache_key, feishu_msg.content, file_type='file')
+            file_cache.add(cache_key, feishu_msg.content, file_type='video' if feishu_msg.is_video else 'file')
             logger.info(f"[FeiShu] File cached: {feishu_msg.content}")
             return
 

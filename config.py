@@ -168,6 +168,7 @@ available_setting = {
     "always_reply_voice": False,  # whether to always reply with voice
     "voice_to_text": "openai",  # speech recognition engine: openai,baidu,google,azure,xunfei,ali
     "text_to_voice": "openai",  # TTS engine: openai,baidu,google,azure,xunfei,ali,pytts(offline),elevenlabs,edge(online)
+    "voice_native_audio": False,  # also send the recording of a voice message to a main model that takes audio
     "text_to_voice_model": "tts-1",
     "tts_voice_id": "alloy",
     "tts_max_chars": 1000,  # longest text spoken per reply in the web console and apps, cut at a sentence end; 0 for no limit

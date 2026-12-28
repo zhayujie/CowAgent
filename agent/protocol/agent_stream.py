@@ -18,6 +18,7 @@ from typing import List, Dict, Any, Optional, Callable, Tuple
 from agent.protocol.caller_tools import can_hand_over
 from agent.protocol.cancel import AgentCancelledError
 from agent.protocol.models import LLMRequest, LLMModel
+from agent.protocol.run_media import RunMedia
 from agent.protocol.message_utils import (
     sanitize_claude_messages,
     compress_turn_to_text_only,
@@ -31,6 +32,7 @@ from common.const import SILENT_REPLY_MARKER
 from common.log import logger
 from common.stream_cancel import cancellable_chunks
 from common.i18n import t as _t
+from common.utils import expand_path
 
 # Optional: repair malformed JSON args from non-strict providers (e.g. unescaped quotes in long content).
 try:
@@ -79,6 +81,7 @@ _RE_HTTP_400 = re.compile(r"\b400\b")
 # Same treatment for the rate-limit status: "1429" / "4294967295" are counts,
 # not HTTP 429.
 _RE_HTTP_429 = re.compile(r"\b429\b")
+_RE_SERVER_ERROR = re.compile(r"\b50[0-4]\b")
 
 _CONTEXT_OVERFLOW_MARKERS = (
     "context length exceeded", "maximum context length", "prompt is too long",
@@ -263,7 +266,7 @@ def format_tool_calls_for_log(tool_calls, tools) -> str:
 
 
 # Image references the channels append to the user query, e.g. "[图片: tmp/a.png]".
-_IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]")
+_IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]", re.IGNORECASE)
 _IMAGE_ATTACHED = (
     "If the task requires image analysis, use the images attached to this request directly. "
     "Use the vision tool only if you need an image that is not attached. "
@@ -272,6 +275,7 @@ _IMAGE_ATTACHED = (
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
 _TOOL_IMAGE_ATTACHED = "The image from the tool result above is attached: "
 _TOOL_IMAGE_AGAIN = "This screenshot is attached again below; look at it yourself."
+_IMAGE_ALREADY_ATTACHED = "This image is already attached to the user's message; look at it directly."
 
 
 def _holds_tool_result(msg: Dict[str, Any], tool_use_id: str) -> bool:
@@ -657,6 +661,9 @@ class AgentStreamExecutor:
 
     # Set per run in __init__; the default covers executors built without it.
     cancel_event = None
+
+    # Audio and video the main model takes itself, one per run (see RunMedia).
+    _run_media: Optional[RunMedia] = None
 
     def __init__(
             self,
@@ -1440,6 +1447,7 @@ class AgentStreamExecutor:
         self._tool_images = []
         self._tool_image_blocks = {}
         self._tool_image_paths = set()
+        self._run_media = RunMedia(self)
         try:
             from agent.security import outbound
             self._outbound_grants = outbound.take_refused(self.agent)
@@ -1935,6 +1943,8 @@ class AgentStreamExecutor:
             # cancel, an exception, or a run that ended on a tool turn. The
             # hint is not part of the conversation, so no exit may keep it.
             self._drop_pending_loop_hint()
+            if self._run_media is not None:
+                self._run_media.close()
             final_response = final_response.strip() if final_response else final_response
             if cancelled:
                 # Emit before agent_end so channels can mark UI as cancelled
@@ -2227,6 +2237,8 @@ class AgentStreamExecutor:
         # Prepare messages
         messages = self._prepare_messages()
         sent_images = getattr(self, "_images_in_request", False)
+        run_media = self._run_media
+        sent_media = run_media is not None and run_media.in_request
         turns = self._identify_complete_turns()
         logger.info(f"Sending {len(messages)} messages ({len(turns)} turns) to LLM")
 
@@ -2498,6 +2510,24 @@ class AgentStreamExecutor:
             self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
+
+            # Same for audio and video, dropped before the images: far fewer
+            # models take them, and they are the larger part of the request.
+            # A 400 is a refusal even when worded like an outage ("audio_input_unavailable").
+            # A relay may answer them with a server error, so one that repeats counts too.
+            if sent_media and (not _is_retryable_error(error_str_lower)
+                               or _RE_HTTP_400.search(error_str_lower)
+                               or (retry_count and _RE_SERVER_ERROR.search(error_str_lower))):
+                run_media.disabled = True
+                logger.warning(f"[Agent] Request with audio/video failed, retrying without it: {e}")
+                return self._call_llm_stream(
+                    retry_on_empty=retry_on_empty,
+                    retry_count=retry_count,
+                    max_retries=max_retries,
+                    _overflow_stage=_overflow_stage,
+                    _on_fallback=_on_fallback,
+                    _exhausted=_exhausted,
+                )
 
             # The model may not accept images after all. Retry without them before
             # the classification below, which could read the rejection as a broken
@@ -3137,7 +3167,9 @@ class AgentStreamExecutor:
             # Execute tool
             start_time = time.time()
             try:
-                result: ToolResult = self._screenshot_again(tool_name, arguments) or tool.execute_tool(arguments)
+                result: ToolResult = (self._image_again(tool_name, arguments)
+                                      or (self._run_media and self._run_media.read(tool_name, arguments, tool_id))
+                                      or tool.execute_tool(arguments))
             finally:
                 tool.progress_callback = None
                 tool.cancel_event = None
@@ -3850,10 +3882,18 @@ class AgentStreamExecutor:
         not as a message. The AgentLLMModel will handle this.
         """
         # Don't add system message here - it will be handled separately by the LLM adapter
+        messages = self._messages_with_images()
+        if self._run_media is None or not self._run_media.start_request():
+            return [msg for parts in messages for msg in parts]
+        return [msg for original, parts in zip(self.messages, messages)
+                for msg in self._run_media.add(original, parts)]
+
+    def _messages_with_images(self) -> List[List[Dict[str, Any]]]:
+        """What each history message is sent as, with the images that go along."""
         images = self._run_image_blocks()
         self._images_in_request = False
         if "vision" not in (self.tools or {}):
-            return self.messages
+            return [[msg] for msg in self.messages]
 
         # Only the request that answers the tool result carries its image (and its retries):
         # once the model has replied it has looked, and resending it every turn costs as much again.
@@ -3862,6 +3902,7 @@ class AgentStreamExecutor:
         self._tool_image_blocks = {path: block for path, block in self._tool_image_blocks.items() if path in kept}
         prepared = []
         for msg in self.messages:
+            parts = []
             content = msg.get("content")
             held = [path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)]
             if msg is self.run_user_message and images and isinstance(content, list):
@@ -3879,7 +3920,7 @@ class AgentStreamExecutor:
                 if shown:
                     # A message of its own: most providers take images only in user content,
                     # not in a tool's result.
-                    prepared.append(msg)
+                    parts.append(msg)
                     msg = {"role": "user", "content": shown}
                     self._images_in_request = True
             elif msg.get("role") == "user" and _IMAGE_MARKER_RE.search(_user_text(content)):
@@ -3889,7 +3930,8 @@ class AgentStreamExecutor:
                     msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_NOT_ATTACHED}]}
                 else:
                     msg = {**msg, "content": f"{content}\n{_IMAGE_NOT_ATTACHED}"}
-            prepared.append(msg)
+            parts.append(msg)
+            prepared.append(parts)
         return prepared
 
     def _replied_since(self, tool_use_id: str) -> bool:
@@ -3931,17 +3973,33 @@ class AgentStreamExecutor:
                 return None
         return self._tool_image_blocks[path]
 
-    def _screenshot_again(self, tool_name: str, arguments: Dict) -> Optional[ToolResult]:
-        """A screenshot a tool took in this run, asked about through vision: shown to the main
-        model again, which looked at it before, instead of described by a separate call."""
+    def _image_again(self, tool_name: str, arguments: Dict) -> Optional[ToolResult]:
+        """A vision call on an image the main model is given itself, answered without a
+        separate call: the user's own are in every request of this run, and a screenshot
+        a tool took is shown again."""
         if tool_name != "vision" or self._run_images_disabled:
             return None
         path = str((arguments or {}).get("image") or "").strip()
-        if not path or os.path.normpath(path) not in self._tool_image_paths:
+        if not path:
+            return None
+        if self._is_run_image(path):
+            return ToolResult.success(_IMAGE_ALREADY_ATTACHED)
+        if os.path.normpath(path) not in self._tool_image_paths:
             return None
         if self._native_vision(any_vision_model=True) is None:
             return None
         return ToolResult.success(_TOOL_IMAGE_AGAIN, image=path)
+
+    def _is_run_image(self, path: str) -> bool:
+        """Whether ``path`` is one of the user's images this run's requests carry."""
+        if not self._run_images or self.run_start_index() is None or not self._run_image_blocks():
+            return False
+        cwd = getattr(self.tools["vision"], "cwd", None) or os.getcwd()
+
+        def located(ref):
+            return ref if ref.startswith(("http://", "https://", "data:")) \
+                else os.path.normpath(os.path.join(cwd, expand_path(ref)))
+        return located(path) in {located(ref) for ref in self._run_images}
 
     def _run_image_blocks(self) -> Dict[str, Dict[str, Any]]:
         """Image blocks for the query's attached images, when the main model

@@ -117,7 +117,7 @@ class Read(BaseTool):
     """Tool for reading file contents"""
     
     name: str = "read"
-    description: str = f"Read or inspect file contents. For text/PDF/Word/Excel/PPT files, returns content (truncated to {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB). Each line is prefixed with its line number as `12|content` - these prefixes are display aids for locating lines and are NOT part of the file, so strip them whenever you reuse the content (in edit's oldText/newText, when writing it elsewhere, or when quoting it to the user). For images/videos/audio, returns metadata only (file info, size, type). Use offset/limit for large text files."
+    description: str = f"Read or inspect file contents. For text/PDF/Word/Excel/PPT files, returns content (truncated to {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB). Each line is prefixed with its line number as `12|content` - these prefixes are display aids for locating lines and are NOT part of the file, so strip them whenever you reuse the content (in edit's oldText/newText, when writing it elsewhere, or when quoting it to the user). For images, returns metadata only (file info, size, type). For audio/video, gives the media itself or a transcript when available, otherwise metadata. Use offset/limit for large text files."
     
     params: dict = {
         "type": "object",
@@ -149,7 +149,7 @@ class Read(BaseTool):
         # File type categories
         self.image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.ico'}
         self.video_extensions = {'.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.webm', '.m4v'}
-        self.audio_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma'}
+        self.audio_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma', '.oga', '.opus', '.amr'}
         self.binary_extensions = {'.exe', '.dll', '.so', '.dylib', '.bin', '.dat', '.db', '.sqlite'}
         self.archive_extensions = {'.zip', '.tar', '.gz', '.rar', '.7z', '.bz2', '.xz'}
         self.pdf_extensions = {'.pdf'}
@@ -241,11 +241,11 @@ class Read(BaseTool):
         if file_ext in self.image_extensions:
             return self._read_image(absolute_path, file_ext)
         
-        # Check if video/audio/binary/archive - return metadata only
+        # Video/binary/archive - metadata only; audio adds its transcript
         if file_ext in self.video_extensions:
             return self._return_file_metadata(absolute_path, "video", file_size)
         if file_ext in self.audio_extensions:
-            return self._return_file_metadata(absolute_path, "audio", file_size)
+            return self._read_audio(absolute_path, path, file_size, offset, limit)
         if file_ext in self.binary_extensions or file_ext in self.archive_extensions:
             return self._return_file_metadata(absolute_path, "binary", file_size)
         
@@ -439,6 +439,22 @@ class Read(BaseTool):
         
         return ToolResult.success(result)
     
+    def _read_audio(self, absolute_path: str, display_path: str, file_size: int, offset, limit) -> ToolResult:
+        """The file's metadata with what is said in it, or why that is missing."""
+        result = self._return_file_metadata(absolute_path, "audio", file_size)
+        from agent.tools.read.transcript import TranscriptError, transcribe
+        try:
+            lines = transcribe(absolute_path, self.is_cancelled)
+        except (TranscriptError, OSError) as e:
+            result.result["transcript_error"] = str(e)
+            return result
+        page, error = self._paginate(lines, offset, limit, display_path)
+        if error:
+            return ToolResult.fail(error)
+        result.result["transcript"] = page.pop("content")
+        result.result.update(page)
+        return result
+
     def _read_image(self, absolute_path: str, file_ext: str) -> ToolResult:
         """
         Read image file - always return metadata only (images should be sent, not read into context)

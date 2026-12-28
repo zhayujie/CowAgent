@@ -114,7 +114,7 @@ export interface ChatMessage {
   scheduleTaskId?: string;
   /** A reply: its own seq in the stored conversation, where speech made for it is kept. */
   botSeq?: number;
-  /** A reply read aloud: the server-relative URL of its audio. */
+  /** The server-relative URL of its audio: a reply read aloud, or the recording a user message came from. */
   audioUrl?: string;
   /** The server may still be making speech for this reply: its stream stays open after the answer. */
   voicing?: boolean;
@@ -186,7 +186,7 @@ interface ChatState {
     sessionId: string,
     text: string,
     agentId?: string | null,
-    opts?: {attachments?: MessageAttachment[]; voice?: boolean; replaceId?: string},
+    opts?: {attachments?: MessageAttachment[]; voice?: boolean; voiceUrl?: string; replaceId?: string},
   ) => Promise<void>;
   /** Holds the place of a voice message until its text is known; returns the bubble's id. */
   addTranscribing: (sessionId: string) => string;
@@ -313,7 +313,7 @@ export function fromHistoryMessage(m: HistoryMessage, index: number): ChatMessag
   const id = `h-${m._seq ?? index}-${m.created_at}`;
   if (m.role === 'user') {
     const {text, attachments} = splitAttachments(m.content ?? '');
-    return [{id, role: 'user', content: text, attachments}];
+    return [{id, role: 'user', content: text, attachments, audioUrl: m.extras?.voice?.url || undefined}];
   }
   const raw = m.steps ?? [];
   const runState = m.run_state;
@@ -1087,6 +1087,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         content: text,
         createdAt: nowSeconds(),
         attachments,
+        audioUrl: opts.voiceUrl,
       };
       const ownerId = agentId ?? useAgentStore.getState().currentId;
       const botMsg: ChatMessage = {
@@ -1123,6 +1124,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             file_type: a.kind,
           })),
           isVoice: opts.voice,
+          voiceUrl: opts.voiceUrl,
         });
         // Stopped before the server named the request: cancel it now, show nothing of it.
         if (ctl.stopped) {
@@ -1205,7 +1207,11 @@ export const useChatStore = create<ChatState>((set, get) => {
           [sessionId]: (s.messages[sessionId] ?? []).filter(m => !drop.has(m.id)),
         },
       }));
-      await get().send(sessionId, user.content, agentId, {attachments: user.attachments});
+      await get().send(sessionId, user.content, agentId, {
+        attachments: user.attachments,
+        voice: !!user.audioUrl,
+        voiceUrl: user.audioUrl,
+      });
       return 'ok';
     },
 

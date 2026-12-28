@@ -161,9 +161,10 @@ export interface HistoryMessage {
   artifacts?: FilePayload[];
   /**
    * `agent_id` names the Agent that answered, which matters in a shared conversation.
-   * `audio` is the reply read aloud, once speech was made for it.
+   * `audio` is the reply read aloud, once speech was made for it. `voice` is the
+   * recording a user message was transcribed from.
    */
-  extras?: {agent_id?: string; audio?: {url?: string; kind?: string}};
+  extras?: {agent_id?: string; audio?: {url?: string; kind?: string}; voice?: {url?: string}};
   /** Set on an assistant turn without a final answer: still running, or failed / cut off. */
   run_state?: RunState;
   /** The scheduled task that sent this assistant message. */

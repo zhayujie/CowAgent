@@ -245,7 +245,7 @@ def test_vision_on_an_earlier_screenshot_shows_it_again_to_the_main_model(worksp
 def test_vision_on_an_image_no_tool_took_still_runs(workspace):
     ex = _executor(workspace, _Model())
     _start_run(ex, "describe it")
-    assert ex._screenshot_again("vision", {"image": str(workspace / "tmp" / "photo.png")}) is None
+    assert ex._image_again("vision", {"image": str(workspace / "tmp" / "photo.png")}) is None
 
 
 def test_vision_still_describes_a_screenshot_once_images_were_rejected(workspace):
@@ -253,9 +253,9 @@ def test_vision_still_describes_a_screenshot_once_images_were_rejected(workspace
     _start_run(ex, "operate the app")
     path = str(workspace / "tmp" / "photo.png")
     ex._tool_image_paths.add(path)
-    assert ex._screenshot_again("vision", {"image": path}) is not None
+    assert ex._image_again("vision", {"image": path}) is not None
     ex._run_images_disabled = True
-    assert ex._screenshot_again("vision", {"image": path}) is None
+    assert ex._image_again("vision", {"image": path}) is None
 
 
 def test_a_tool_image_goes_to_a_main_model_that_sees_even_with_another_vision_model(workspace, monkeypatch):

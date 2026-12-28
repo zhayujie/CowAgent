@@ -277,6 +277,7 @@ function historyToMessage(m: HistoryMessage): ChatMessage {
       timestamp: m.created_at,
       userSeq: m._seq,
       attachments,
+      voiceUrl: (m.extras?.voice as { url?: string } | undefined)?.url || undefined,
     }
   }
 
@@ -996,7 +997,8 @@ export const useChatStore = create<ChatState>((set, get) => {
           speakerAgentId: addressed && addressed !== owner ? addressed : undefined,
           speakerAgentIds: addressedIds.length > 1 ? addressedIds : undefined,
           display: display || undefined,
-          isVoice: spoken || !!voiceUrl,
+          voiceUrl: voiceUrl || undefined,
+          isVoice: spoken,
         })
         // The server is the authority on who took the turn; repaint the live
         // bubble if it resolved the mention differently than we guessed.

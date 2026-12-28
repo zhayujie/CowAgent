@@ -625,7 +625,7 @@ export function ChatScreen({route, navigation}: Props) {
   }, [tailKey]);
 
   const send = useCallback(
-    (text: string, voice?: {replaceId: string}) => {
+    (text: string, voice?: {replaceId: string; url?: string}) => {
       const chat = useChatStore.getState();
       // The store would drop this one silently.
       const own = !!chat.active[sessionId];
@@ -641,6 +641,7 @@ export function ChatScreen({route, navigation}: Props) {
         .send(sessionId, text, useAgentStore.getState().currentId, {
           attachments: files,
           voice: !!voice,
+          voiceUrl: voice?.url,
           replaceId: voice?.replaceId,
         })
         .catch(() => undefined);
@@ -759,7 +760,7 @@ export function ChatScreen({route, navigation}: Props) {
         const res = await transcribeVoice(rec, agentParam(useAgentStore.getState().currentId));
         const text = res.text?.trim();
         if (text) {
-          send(text, {replaceId: placeholder});
+          send(text, {replaceId: placeholder, url: res.audio_url});
           return;
         }
         chat.removeMessage(sessionId, placeholder);

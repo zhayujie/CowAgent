@@ -94,7 +94,8 @@ export const useSpeechStore = create<SpeechState>((set, get) => ({
     } catch (e) {
       if (own === ticket) {
         set({playingId: null});
-        showToast(failure(e));
+        // A user's recording is only kept for a while.
+        showToast(message.role === 'user' ? tr('chat_recording_failed') : failure(e));
       }
     }
   },

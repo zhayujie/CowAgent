@@ -202,7 +202,7 @@ export async function sendMessage(
   sessionId: string,
   message: string,
   agentId?: string,
-  extra: {attachments?: OutgoingAttachment[]; isVoice?: boolean} = {},
+  extra: {attachments?: OutgoingAttachment[]; isVoice?: boolean; voiceUrl?: string} = {},
 ) {
   return http.request<SendMessageResult>('/message', {
     body: {
@@ -212,6 +212,7 @@ export async function sendMessage(
       agent_id: agentId,
       attachments: extra.attachments?.length ? extra.attachments : undefined,
       is_voice: extra.isVoice || undefined,
+      voice_url: extra.voiceUrl,
       client_type: deviceInfo().platform,
     },
   });

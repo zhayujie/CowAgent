@@ -553,6 +553,9 @@ class ApiClient {
     opts?: {
       stream?: boolean
       attachments?: Attachment[]
+      /** `message` is the transcript of this recording. */
+      voiceUrl?: string
+      /** `message` was dictated; implied by `voiceUrl`. */
       isVoice?: boolean
       lang?: string
       /** The conversation's owner Agent; defaults to the active one. */
@@ -582,7 +585,8 @@ class ApiClient {
       message,
       stream: opts?.stream ?? true,
       attachments: opts?.attachments,
-      is_voice: opts?.isVoice ?? false,
+      is_voice: !!(opts?.isVoice || opts?.voiceUrl),
+      voice_url: opts?.voiceUrl,
       lang: opts?.lang,
     }
     if (agentId) body.agent_id = agentId

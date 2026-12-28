@@ -17,6 +17,7 @@ async function regenerateResponse(botMsgEl) {
 
     const userContent = prevEl.dataset.rawContent || '';
     const attachments = messageAttachments(prevEl);
+    const voiceUrl = prevEl.dataset.voiceUrl;
     if (!userContent && !attachments.length) {
         console.warn('No content in preceding user message');
         return;
@@ -48,13 +49,15 @@ async function regenerateResponse(botMsgEl) {
     const timestamp = new Date();
     let loadingEl = null;
     if (isCurrentTurnOwner(owner)) {
-        addUserMessage(userContent, timestamp, attachments);
+        if (voiceUrl) addUserVoiceMessage(voiceUrl, userContent, timestamp);
+        else addUserMessage(userContent, timestamp, attachments);
         loadingEl = addLoadingIndicator();
     }
     const body = { ...owner, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
     if (attachments.length) body.attachments = attachmentPayload(attachments);
     if (regenAddressed) body.speaker_agent_id = regenAddressed;
     if (regenAddressedList.length > 1) body.speaker_agent_ids = regenAddressedList;
+    if (voiceUrl) Object.assign(body, { is_voice: true, voice_url: voiceUrl });
     postChatTurn(body, loadingEl, timestamp);
 }
 

@@ -11,6 +11,7 @@ import {
   faMinus,
   faRotateRight,
   faShare,
+  faPlay,
   faStop,
   faVolumeHigh,
   faXmark,
@@ -173,6 +174,20 @@ function SpeakButton({message, sessionId}: {message: ChatMessage; sessionId?: st
   );
 }
 
+/** Plays the recording a spoken message was transcribed from. */
+function RecordingButton({message}: {message: ChatMessage}) {
+  const t = useTheme();
+  const playing = useSpeechStore(s => s.playingId === message.id);
+  return (
+    <ActionButton
+      icon={playing ? faStop : faPlay}
+      color={playing ? t.accent : undefined}
+      label={tr(playing ? 'chat_recording_stop' : 'chat_recording_play')}
+      onPress={() => useSpeechStore.getState().toggle(null, message)}
+    />
+  );
+}
+
 export const MessageItem = memo(MessageItemImpl);
 
 /** The server copy of a picture the user sent, which the viewer shows and the save options fetch. */
@@ -256,6 +271,7 @@ function UserTurn({message, onEdit}: {message: ChatMessage; onEdit?: (message: C
       )}
       {(!!message.createdAt || !!message.content) && !message.transcribing && (
         <View style={[styles.metaRow, styles.userMetaRow]}>
+          {!!message.audioUrl && <RecordingButton message={message} />}
           {!!message.content && <CopyButton text={message.content} />}
           {!!message.createdAt && <Text style={styles.meta}>{clockTime(message.createdAt)}</Text>}
         </View>
