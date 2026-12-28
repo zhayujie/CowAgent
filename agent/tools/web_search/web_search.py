@@ -313,7 +313,10 @@ class WebSearch(BaseTool):
             return ToolResult.fail("Error: 'query' parameter is required")
 
         count = args.get("count", 10)
-        freshness = args.get("freshness", "noLimit")
+        freshness = args.get("freshness")
+        if freshness is None:
+            # Models send an explicit null for an optional argument too.
+            freshness = "noLimit"
         summary = args.get("summary", False)
         if not isinstance(count, int) or count < 1 or count > 50:
             count = 10
