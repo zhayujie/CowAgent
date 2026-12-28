@@ -269,10 +269,16 @@ class TaskStore:
                     "UPDATE tasks SET session_id = ? WHERE id = ?",
                     (session_id or task_session_id(task_id), task_id),
                 )
+                # The scheduler falls back to inline execution if creation raises.
+                # Read back the task before commit so a failed read rolls back the enqueue.
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                task = self._task_row(row)
+                if task is None:
+                    raise RuntimeError(f"Could not read back new task #{task_id}")
                 conn.commit()
+                return task
             finally:
                 conn.close()
-        return self.get_task(task_id)
 
     def get_task(self, task_id: int) -> Optional[Dict[str, Any]]:
         with self._lock:
