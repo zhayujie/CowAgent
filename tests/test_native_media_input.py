@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent.protocol import run_media
-from agent.protocol.agent_stream import _IMAGE_ALREADY_ATTACHED, AgentStreamExecutor
+from agent.protocol.agent_stream import _TOOL_IMAGE_AGAIN, AgentStreamExecutor
 from agent.tools.read.read import Read
 from agent.tools.vision.vision import Vision
 from config import conf
@@ -198,14 +198,15 @@ def test_the_recording_of_a_spoken_message_is_sent_only_when_switched_on(workspa
     assert (run_media._RECORDING_ATTACHED in _texts(sent)) is enabled
 
 
-def test_vision_on_the_users_own_image_is_answered_without_a_call(workspace):
+def test_vision_on_the_users_own_image_shows_it_without_a_separate_call(workspace):
     (workspace / "p.png").write_bytes(
         b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
         b"\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7V\xbd\xfa\x00\x00\x00\x00IEND\xaeB`\x82")
     ex = _executor(workspace, _Model())
     _start(ex, f"what is this\n[image: {workspace}/p.png]")
     ex._prepare_messages()
-    assert ex._image_again("vision", {"image": "p.png"}).result == _IMAGE_ALREADY_ATTACHED
+    again = ex._image_again("vision", {"image": "p.png"})
+    assert again.result == _TOOL_IMAGE_AGAIN and again.image == "p.png"
     assert ex._image_again("vision", {"image": "other.png"}) is None
 
 
