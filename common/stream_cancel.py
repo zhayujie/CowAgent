@@ -1,3 +1,5 @@
+"""Close the in-flight provider HTTP connection when a model call is cancelled."""
+
 import socket
 import threading
 from contextvars import ContextVar

@@ -34,6 +34,7 @@ import requests
 
 from common.log import logger
 from common.deployment import is_desktop
+from common.stream_cancel import stream_cancel, stream_session
 
 
 DEFAULT_API_BASE = "https://api.openai.com/v1"
@@ -429,8 +430,6 @@ class OpenAIHTTPClient:
             - Error chunks: ``{"error": True, "message": str, "status_code": int}``
               followed by termination of the generator.
         """
-        from common.stream_cancel import stream_cancel, stream_session
-
         if stream_cancel.get() is None:
             yield from self._read_stream(requests, url, headers, payload, proxies, timeout, params)
             return
