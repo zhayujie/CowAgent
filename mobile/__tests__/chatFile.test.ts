@@ -19,6 +19,23 @@ describe('splitFilePaths', () => {
     expect(splitFilePaths('see ~/cow/报告.md')).toEqual(['see ', {path: '~/cow/报告.md'}]);
   });
 
+  it.each([
+    'отчёты/итоги.md',
+    '/home/anna/Документы/2026/report.md',
+    'C:\\Users\\Müller\\Berichte\\bericht.docx',
+    'informes/año_2026.pdf',
+    'báo_cáo/tổng_kết.md',
+    '보고서/요약.md',
+  ])('keeps %s whole, also with decomposed accents', path => {
+    expect(splitFilePaths(`Saved: ${path}, done`)).toEqual(['Saved: ', {path}, ', done']);
+    expect(codeFilePath(path.normalize('NFD'))).toBe(path.normalize('NFD'));
+  });
+
+  it('leaves a word that touches the path outside it', () => {
+    expect(splitFilePaths('보고서/요약.md에 저장')).toEqual([{path: '보고서/요약.md'}, '에 저장']);
+    expect(splitFilePaths('ファイルはreports/a.mdに保存')).toEqual(['ファイルは', {path: 'reports/a.md'}, 'に保存']);
+  });
+
   it('leaves prose, bare names and URLs alone', () => {
     expect(splitFilePaths('打开 report.html 看看')).toBeNull();
     expect(splitFilePaths('https://example.com/docs/page.html')).toBeNull();
