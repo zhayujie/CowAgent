@@ -13,6 +13,7 @@ No real network is used: the ``safe_get`` seam is stubbed throughout.
 import pytest
 import requests
 
+from agent.tools.utils.truncate import DEFAULT_MAX_BYTES
 from agent.tools.web_fetch import web_fetch as web_fetch_module
 from agent.tools.web_fetch.web_fetch import WebFetch
 
@@ -99,3 +100,19 @@ def test_successful_download_keeps_the_file(tmp_path, serve):
     assert len(saved) == 1
     assert saved[0].read_bytes() == b"hello world"
     assert "hello world" in result.result
+
+
+def test_oversized_first_line_keeps_the_file_and_shows_a_utf8_prefix(tmp_path, serve):
+    # Only the first byte of the next character fits in the preview.
+    prefix = "x" * (DEFAULT_MAX_BYTES - 1)
+    payload = (prefix + "界\nnext record").encode("utf-8")
+    serve(Response(chunks=[payload]))
+    tool = WebFetch(config={"cwd": str(tmp_path)})
+
+    result = tool.execute({"url": "https://example.com/events.log"})
+
+    assert result.status == "success"
+    saved, = (tmp_path / "tmp").iterdir()
+    assert saved.read_bytes() == payload
+    assert result.result.endswith("\n\n" + prefix)
+    assert "partial first line" in result.result
