@@ -83,9 +83,11 @@ CowAgent 分为国内站和全球站两个站点，账号和 API Key 互不通�
 ```json
 {
   "voice_to_text": "cowagent",
-  "voice_to_text_model": "deepseek-asr"
+  "voice_to_text_model": "qwen-audio-3.1-asr-flash-message"
 }
 ```
+
+`qwen-audio-3.1-asr-flash-message`（默认）和 `seed-asr-2.0` 支持流式，语音输入边说边出文字；`deepseek-asr` 和 `seed-asr` 在说完后识别。
 
 ## 语音合成
 

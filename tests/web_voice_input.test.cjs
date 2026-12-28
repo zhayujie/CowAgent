@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const SOURCE = fs.readFileSync(
-    path.join(__dirname, '..', 'channel/web/static/js/chat/voice-input.js'), 'utf8');
+// LiveDictation has its tests in desktop/tests/live-dictation.test.mjs. Here the
+// browser has no AudioWorklet, so everything goes through VoiceDictation.
+const SOURCE = ['voice-input.js', 'voice-live.js'].map(name => fs.readFileSync(
+    path.join(__dirname, '..', 'channel/web/static/js/chat', name), 'utf8')).join('\n');
 
 const settle = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -20,7 +22,7 @@ function setup({ value = '', caret } = {}) {
     const states = [];
     const tips = [];
     const micBtn = Object.assign(element(), {
-        addEventListener: (type, fn) => { listeners.click = fn; },
+        addEventListener: (type, fn) => { listeners[type] = fn; },
         setAttribute: (name, state) => states.push(state),
     });
     const onInput = [];
@@ -47,7 +49,7 @@ function setup({ value = '', caret } = {}) {
     const drafts = {};
     const sent = [];
     const ctx = vm.createContext({
-        console: { warn: (tag, message) => tips.push(message) }, Blob, FormData, Float32Array, Promise, Math, Event,
+        console: { warn: (tag, message) => tips.push(message) }, Blob, FormData, Float32Array, Promise, Math, Event, performance,
         document: { getElementById: () => micBtn, body: {}, activeElement: null, createElement: element },
         navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
         window: {
@@ -84,6 +86,7 @@ function setup({ value = '', caret } = {}) {
             while (answered < requests.length) requests[answered++].reply({ status: 'success', text });
             await settle(10);
         },
+        press: (type, event) => listeners[type](event),
         click: async () => { listeners.click(); await settle(5); },
         hear: async (level, ms) => {
             meter.level = level;
@@ -118,6 +121,19 @@ test('a sentence is corrected while it is spoken, and is not sent', async () => 
     await env.click();
     assert.equal(env.requests.length, 3, 'the silent tail is not recognised');
     assert.deepEqual(env.sent, []);
+});
+
+test('a mouse press opens the microphone, and the click that follows does not stop it', async () => {
+    const env = setup();
+    env.press('pointerdown', { pointerType: 'mouse', button: 0 });
+    assert.equal(env.states.at(-1), 'mic_starting_title');
+    await env.click();
+    assert.equal(env.recorders.length, 1);
+    assert.equal(env.states.at(-1), 'mic_recording_title');
+    env.press('pointerdown', { pointerType: 'mouse', button: 0 });
+    await env.click();
+    assert.equal(env.recorders.length, 1);
+    assert.equal(env.recorders[0].state, 'inactive', 'the next press stops it');
 });
 
 test('sentences keep their order when results do not', async () => {
@@ -238,7 +254,7 @@ for (const [name, pause] of [['during a short pause', 1000], ['after a long paus
         const before = env.requests.length;
         await env.click();
         assert.equal(env.requests.length, before);
-        assert.deepEqual(env.states, ['mic_idle_title', 'mic_recording_title', 'mic_idle_title']);
+        assert.deepEqual(env.states, ['mic_idle_title', 'mic_starting_title', 'mic_recording_title', 'mic_idle_title']);
         assert.equal(env.chatInput.value, '写好了。');
         assert.deepEqual(env.tips, []);
     });

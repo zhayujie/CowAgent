@@ -500,6 +500,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
+.cap-provider-badge {
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgb(var(--cw-primary-600) / 0.1);
+    color: rgb(var(--cw-primary-600));
+    font-size: 11px;
+    font-weight: 500;
+}
+.dark .cap-provider-badge {
+    color: rgb(var(--cw-primary-300));
+}
 .cap-provider-gear {
     margin-left: auto;
     padding-left: 12px;

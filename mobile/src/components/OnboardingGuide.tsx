@@ -1,11 +1,11 @@
 import {faArrowUpRightFromSquare, faChevronDown} from '@fortawesome/free-solid-svg-icons';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {getModels, setChatModel, setProviderCredential} from '../api/cowApi';
 import {getLang, tr, trf} from '../i18n';
 import {openWebPage} from '../navigation/openWeb';
-import type {ProviderEntry} from '../protocol/resources';
+import type {ModelsState, ProviderEntry} from '../protocol/resources';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {AvoidKeyboard, useRevealFocused} from './AvoidKeyboard';
@@ -24,10 +24,10 @@ const TOTAL_STEPS = 2;
 const COWAGENT_PROVIDER_ID = 'cowagent';
 const CUSTOM_MODEL = '\u0000custom';
 
-/** Providers set up with a key, the CowAgent model service first. */
-const chatProviders = (providers: ProviderEntry[]) =>
+/** Chat providers set up with a key, the CowAgent model service first. */
+const chatProviders = ({providers, capabilities}: ModelsState) =>
   providers
-    .filter(p => !p.is_custom && !!p.api_key_field)
+    .filter(p => !p.is_custom && !!p.api_key_field && (capabilities.chat?.providers?.includes(p.id) ?? true))
     .sort((a, b) => Number(b.id === COWAGENT_PROVIDER_ID) - Number(a.id === COWAGENT_PROVIDER_ID));
 
 /** Same rule as the models page: a provider not set up yet starts on the preset for the UI language. */
@@ -63,7 +63,7 @@ export function OnboardingGuide({agentId, onDone}: {agentId?: string; onDone: ()
   const [model, setModel] = useState('');
   const [customModel, setCustomModel] = useState(false);
   const [picking, setPicking] = useState<'provider' | 'model' | null>(null);
-  const options = useMemo(() => chatProviders(providers ?? []), [providers]);
+  const options = providers ?? [];
   const provider = options.find(p => p.id === providerId);
   const models = provider ? modelsOf(provider) : [];
   const typedModel = customModel || (!!provider && !models.length);
@@ -90,8 +90,8 @@ export function OnboardingGuide({agentId, onDone}: {agentId?: string; onDone: ()
 
   const load = () =>
     getModels().then(state => {
-      const list = chatProviders(state.providers);
-      setProviders(state.providers);
+      const list = chatProviders(state);
+      setProviders(list);
       return list;
     });
 

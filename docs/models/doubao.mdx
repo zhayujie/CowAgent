@@ -54,6 +54,23 @@ To manually specify a Vision model:
 
 Available models: `seedream-5.0-lite`, `seedream-4.5`.
 
+## Speech-to-Text (ASR)
+
+```json
+{
+  "voice_to_text": "volcengine",
+  "volcengine_speech_api_key": "YOUR_API_KEY"
+}
+```
+
+| Parameter | Description |
+| --- | --- |
+| `voice_to_text` | Set to `volcengine` to enable Doubao speech recognition |
+| `volcengine_speech_api_key` | An API key from the [Doubao Speech console](https://console.volcengine.com/speech/app), where speech recognition 2.0 has to be enabled. For an app of the older console, use `APP_ID:ACCESS_TOKEN`. The `ark_api_key` does not work for speech |
+| `voice_to_text_model` | Optional, defaults to `volc.seedasr.sauc.duration` (streaming speech recognition 2.0) |
+
+Voice input is transcribed live, with the text appearing while you speak. `voice_hotwords` and `voice_input_polish` work as described for [Qwen](/models/qwen).
+
 ## Embedding
 
 ```json

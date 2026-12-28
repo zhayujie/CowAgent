@@ -61,16 +61,20 @@ Vision モデルを手動で指定したい場合：
 ```json
 {
   "voice_to_text": "dashscope",
-  "voice_to_text_model": "qwen3-asr-flash"
+  "voice_to_text_model": "qwen-audio-3.1-asr-flash-message"
 }
 ```
 
 | パラメータ | 説明 |
 | --- | --- |
 | `voice_to_text` | `dashscope` に設定すると Tongyi Qianwen ASR が有効になります |
-| `voice_to_text_model` | 任意。デフォルトは `qwen3-asr-flash` |
+| `voice_to_text_model` | 任意。デフォルトは `qwen-audio-3.1-asr-flash-message`（ストリーミング、話しながら表示）。`qwen3-asr-flash` を指定するとストリーミングは無効になります |
+| `voice_hotwords` | 任意。リアルタイム音声入力で正確に認識させたい名前や用語。例：`["Kubernetes", "Milvus"]` |
+| `voice_input_polish` | 任意。デフォルトは `true`。リアルタイム音声入力でフィラーや繰り返しを取り除きます |
 
 認証情報は `dashscope_api_key` を自動的に再利用します。1 ファイルあたり 10MB 未満、長さ 300 秒以内を推奨します。
+
+Web コンソール、デスクトップクライアント、iOS / Android アプリの音声入力は、話しながらテキストが表示されます。WebSocket 経由で `qwen-audio-3.1-asr-flash-message` を使用し、追加の設定は不要です。このモデルはリアルタイム音声専用で、音声メッセージなどの音声ファイルは `qwen3-asr-flash` で認識します。
 
 ## 音声合成
 

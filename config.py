@@ -169,6 +169,8 @@ available_setting = {
     "voice_to_text": "openai",  # speech recognition engine: openai,baidu,google,azure,xunfei,ali
     "text_to_voice": "openai",  # TTS engine: openai,baidu,google,azure,xunfei,ali,pytts(offline),elevenlabs,edge(online)
     "voice_native_audio": False,  # also send the recording of a voice message to a main model that takes audio
+    "voice_hotwords": [],  # names and terms voice input should recognise, e.g. ["CowAgent", "Kubernetes"]; for ASR engines that transcribe live
+    "voice_input_polish": True,  # drop filler words and repetitions from live voice input
     "text_to_voice_model": "tts-1",
     "tts_voice_id": "alloy",
     "tts_max_chars": 1000,  # longest text spoken per reply in the web console and apps, cut at a sentence end; 0 for no limit
@@ -281,6 +283,8 @@ available_setting = {
     # Doubao (Volcano Ark) platform config
     "ark_api_key": "",
     "ark_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+    # Doubao speech recognition: an API key of the speech console, or "APP_ID:ACCESS_TOKEN" of the older one
+    "volcengine_speech_api_key": "",
     # ModelScope community platform config
     "modelscope_api_key": "",
     "modelscope_base_url": "https://api-inference.modelscope.cn/v1/chat/completions",
@@ -618,6 +622,7 @@ CONFIG_TO_ENV = {
     "moonshot_base_url": "MOONSHOT_API_BASE",
     "ark_api_key": "ARK_API_KEY",
     "ark_base_url": "ARK_API_BASE",
+    "volcengine_speech_api_key": "VOLCENGINE_SPEECH_API_KEY",
     "dashscope_api_key": "DASHSCOPE_API_KEY",
     "dashscope_api_base": "DASHSCOPE_API_BASE",
     # Channel credentials (used by skills that check env vars)

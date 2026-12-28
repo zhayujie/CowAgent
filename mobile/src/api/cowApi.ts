@@ -243,6 +243,17 @@ export async function transcribeVoice(file: PickedFile, agentId?: string) {
   );
 }
 
+export interface LiveVoiceAnswer {
+  id?: string;
+  sentences?: {text: string; final: boolean}[];
+  audio_url?: string;
+}
+
+/** Starts a recording that is transcribed as it goes on, or with `/<id>` adds audio to it. */
+export async function postLiveVoice(path: string, body: Record<string, unknown>, timeoutMs: number) {
+  return http.request<LiveVoiceAnswer>(`/api/voice/live${path}`, {body, timeoutMs});
+}
+
 /**
  * Reads a text aloud with the server's speech model. With the reply's seq the
  * server also stores the audio on it, so history plays it without asking again.

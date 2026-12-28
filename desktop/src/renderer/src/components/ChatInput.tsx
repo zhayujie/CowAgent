@@ -21,7 +21,8 @@ import apiClient from '../api/client'
 import { PaperPlaneIcon } from './icons'
 import { WORKSPACE_DRAG_TYPE } from './FileTree'
 import { iconFor, colorFor } from '../lib/fileKind'
-import { Dictation, createSpokenText, type DictationState, type SpokenText } from '../lib/dictation'
+import { Dictation, createSpokenText, type DictationHooks, type DictationState, type SpokenText } from '../lib/dictation'
+import { LiveDictation, dropLiveSession, openLiveSession, type LivePost } from '../lib/liveDictation'
 import WorkspaceSelector from './WorkspaceSelector'
 import PermissionSelector from './PermissionSelector'
 import ModelSelector from './ModelSelector'
@@ -56,7 +57,7 @@ interface SlashCommand {
 interface DictationSession {
   sid: string
   text: SpokenText
-  run: Dictation | null
+  run: Dictation | LiveDictation | null
   stopped: boolean
   sendAfter: boolean
 }
@@ -193,11 +194,17 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
       sendAfter: false,
     }
     dictationRef.current = session
+    const since = performance.now()
+    setMicState('starting')
+    const post: LivePost = (path, body, timeoutMs) => apiClient.voiceLive(path, body, timeoutMs)
+    const opening = openLiveSession(post)
     let stream: MediaStream
     try {
       const granted = await window.electronAPI?.requestMicAccess?.()
       if (granted === false) {
         dictationRef.current = null
+        setMicState('idle')
+        void dropLiveSession(opening, post)
         flashMicError(t('mic_permission_denied'))
         return
       }
@@ -206,6 +213,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
       // Surface the concrete failure name so a denied/missing-device/insecure
       // context can be told apart instead of always blaming permissions.
       dictationRef.current = null
+      setMicState('idle')
+      void dropLiveSession(opening, post)
       flashMicError(`${t('mic_permission_denied')} (${(e as Error).name || 'Error'})`)
       return
     }
@@ -213,19 +222,25 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     if (session.stopped) {
       stream.getTracks().forEach((track) => track.stop())
       dictationRef.current = null
+      setMicState('idle')
+      void dropLiveSession(opening, post)
       if (session.sendAfter && draftSidRef.current === sid && textareaRef.current) handleSubmitRef.current()
       return
     }
     try {
-      session.run = new Dictation(stream, {
+      const hooks: DictationHooks = {
         transcribe,
         onText: (id, spoken, final) => writeSpoken(session, id, spoken, final),
         onState: setMicState,
         onError: (e) => flashMicError(e.message || t('mic_error')),
-      })
+      }
+      session.run = (await LiveDictation.open(stream, opening, post, hooks, since)) || new Dictation(stream, hooks)
+      // Stopped while the microphone was being connected.
+      if (session.stopped) void finishDictation(session)
     } catch (e) {
       stream.getTracks().forEach((track) => track.stop())
       dictationRef.current = null
+      setMicState('idle')
       flashMicError(`${t('mic_error')}: ${(e as Error).message}`)
     }
   }
@@ -234,6 +249,10 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     const session = dictationRef.current
     if (!session || session.stopped) return
     session.stopped = true
+    if (session.run) await finishDictation(session)
+  }
+
+  const finishDictation = async (session: DictationSession) => {
     if (!session.run) return
     const { heard, wrote, failed } = await session.run.finish()
     dictationRef.current = null
@@ -249,6 +268,17 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   const toggleMic = () => {
     if (dictationRef.current) void stopDictation()
     else void startDictation()
+  }
+  // A mouse opens the microphone as the button goes down, not up: every bit
+  // counts for the first word. The click that follows is part of that press.
+  const micPressedRef = useRef(false)
+  const pressMic = (e: React.PointerEvent) => {
+    micPressedRef.current = e.pointerType === 'mouse' && e.button === 0 && !dictationRef.current
+    if (micPressedRef.current) toggleMic()
+  }
+  const clickMic = () => {
+    if (!micPressedRef.current) toggleMic()
+    micPressedRef.current = false
   }
   const toggleMicRef = useRef(toggleMic)
   toggleMicRef.current = toggleMic
@@ -1110,23 +1140,26 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
                     ? t('mic_recording_title')
                     : micState === 'busy'
                       ? t('mic_busy_title')
-                      : t('mic_idle_title')
+                      : micState === 'starting'
+                        ? t('mic_starting_title')
+                        : t('mic_idle_title')
                 }
               >
                 <button
-                  onClick={toggleMic}
+                  onPointerDown={pressMic}
+                  onClick={clickMic}
                   disabled={micState === 'busy'}
                   className={`w-8 h-8 flex items-center justify-center rounded-btn cursor-pointer transition-colors disabled:cursor-not-allowed ${
                     micState === 'recording'
                       ? 'text-red-500 animate-pulse hover:text-red-600'
-                      : micState === 'busy'
+                      : micState !== 'idle'
                         ? 'text-accent'
                         : 'text-content-tertiary hover:text-accent hover:bg-accent-soft'
                   }`}
                 >
                   {micState === 'recording' ? (
                     <Square size={12} className="fill-current" />
-                  ) : micState === 'busy' ? (
+                  ) : micState !== 'idle' ? (
                     <Loader2 size={16} className="animate-spin" />
                   ) : (
                     <Mic size={16} />

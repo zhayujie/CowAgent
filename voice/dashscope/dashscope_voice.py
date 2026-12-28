@@ -16,6 +16,7 @@ from common.tmp_dir import TmpDir
 from config import conf
 from models.dashscope.dashscope_bot import DashscopeBot
 from voice import audio_convert
+from voice.dashscope.live_asr import is_live_model
 from voice.voice import Voice
 
 
@@ -52,6 +53,9 @@ class DashScopeVoice(Voice):
             DashscopeBot._apply_base_url()
 
             model = conf().get("voice_to_text_model") or DEFAULT_ASR_MODEL
+            if is_live_model(model):
+                # Only takes live audio; a file goes to the regular model.
+                model = DEFAULT_ASR_MODEL
             abs_path = os.path.abspath(voice_file)
             file_uri = f"file://{abs_path}"
 
