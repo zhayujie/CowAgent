@@ -122,11 +122,8 @@ class ImageSearch(BaseTool):
     name: str = "image_search"
     external_content: bool = True
     description: str = (
-        "Search the web for images. Give `query` to search by text, or `image` (an HTTP(S) URL or a "
-        "local file path) to search by image, optionally with `region` to focus on part of it and "
-        "`query` to refine the match. Each result has the image link, a thumbnail link, the page it "
-        "appears on, a snippet, the site and the date. To show an image to the user, put it in the "
-        "reply as ![title](imageUrl). Image links expire after about 7 days."
+        "Search the web for images by text (`query`) or by a reference image (`image`). "
+        "To show a result to the user, write ![title](imageUrl) in the reply."
     )
 
     params: dict = {
@@ -134,18 +131,15 @@ class ImageSearch(BaseTool):
         "properties": {
             "query": {
                 "type": "string",
-                "description": "Text to search for. Required without `image`; with `image` it is an optional hint "
-                               "(for example \"same style poster\").",
+                "description": "Text to search for. With `image`, an optional hint.",
             },
             "image": {
                 "type": "string",
-                "description": "Reference image for search by image: an HTTP(S) URL or a local file path. "
-                               "JPEG, PNG, GIF (first frame) or WebP, 10-8192 px per side, at most 32 MiB.",
+                "description": "Reference image: an HTTP(S) URL or a local file path.",
             },
             "region": {
                 "type": "object",
-                "description": "Only with `image`. Part of the image to search, in relative coordinates from 0 to 1. "
-                               "Omitted edges default to the whole image; x_max must exceed x_min and y_max exceed y_min.",
+                "description": "Part of `image` to search, in relative coordinates from 0 to 1.",
                 "properties": {
                     "x_min": {"type": "number"},
                     "y_min": {"type": "number"},
