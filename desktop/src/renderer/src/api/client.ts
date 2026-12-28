@@ -560,6 +560,8 @@ class ApiClient {
       /** A teammate addressed for this turn (group chat); the owner still owns
        *  the conversation, this only changes who answers. */
       speakerAgentId?: string
+      /** Multiple teammates addressed in order (multi-@ group chat). */
+      speakerAgentIds?: string[]
       /** Shown for this turn instead of `message`, which the agent still gets in full. */
       display?: string
     }
@@ -569,6 +571,7 @@ class ApiClient {
     stream: boolean
     inline_reply?: string
     speaker?: string
+    speakers?: string[]
     message?: string
   }> {
     // Route to a specific Agent when asked, else the active one. Empty (legacy
@@ -584,6 +587,9 @@ class ApiClient {
     }
     if (agentId) body.agent_id = agentId
     if (opts?.speakerAgentId) body.speaker_agent_id = opts.speakerAgentId
+    if (opts?.speakerAgentIds && opts.speakerAgentIds.length > 1) {
+      body.speaker_agent_ids = opts.speakerAgentIds
+    }
     if (opts?.display) body.display = opts.display
     body.client_type = 'desktop'
     return this.request('/message', {

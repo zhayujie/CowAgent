@@ -1114,3 +1114,411 @@ def test_a_pinned_registry_does_not_outlive_its_test(tmp_path, monkeypatch):
     before = get_agent_registry().get(require_enabled=False).workspace
     monkeypatch.setitem(conf(), "agent_workspace", str(tmp_path / "solo"))
     assert get_agent_registry().get(require_enabled=False).workspace != before
+
+
+class TestMultiMentionFanOut:
+    """Offline tests for sequential multi-@ fan-out in one shared transcript."""
+
+    class _StubAgent:
+        def __init__(self, agent_id, workspace_dir, responder):
+            self.agent_id = agent_id
+            self.workspace_dir = workspace_dir
+            self.messages = []
+            self.messages_lock = threading.RLock()
+            self.tools = []
+            self.model = SimpleNamespace(channel_type="", session_id="", agent_id=agent_id)
+            self._responder = responder
+            self._last_run_new_messages = []
+
+        def run_stream(
+            self,
+            user_message,
+            on_event=None,
+            clear_history=False,
+            cancel_event=None,
+            steer_inbox=None,
+            allow_empty_response=False,
+            on_executor=None,
+            show_output_limit_notice=False,
+        ):
+            result = self._responder(self, user_message, on_event)
+            if isinstance(result, dict) and result.get("cancelled"):
+                if cancel_event is not None:
+                    cancel_event.set()
+                if on_event:
+                    on_event({"type": "agent_cancelled", "data": {"final_response": "_(Cancelled)_"}})
+                return "_(Cancelled)_"
+            if on_event and result:
+                on_event({"type": "message_update", "data": {"delta": result}})
+            self._last_run_new_messages = [
+                {"role": "user", "content": [{"type": "text", "text": user_message}]},
+                {"role": "assistant", "content": [{"type": "text", "text": result}]},
+            ]
+            if on_event:
+                on_event({"type": "agent_end", "data": {"final_response": result}})
+            return result
+
+    def _setup_bridge(self, tmp_path, monkeypatch, responders):
+        from agent.memory import clear_conversation_store_cache
+        from agent.workspace import session_prefs
+        from config import conf
+
+        registry = AgentRegistry.from_config(
+            {
+                "default_agent_id": "primary",
+                "agents": [
+                    {"id": "primary", "name": "CowAgent", "workspace": str(tmp_path / "primary")},
+                    {"id": "ops", "name": "Ops", "workspace": str(tmp_path / "ops")},
+                    {"id": "dev", "name": "Dev", "workspace": str(tmp_path / "dev")},
+                ],
+            }
+        )
+        set_agent_registry(registry)
+        monkeypatch.setitem(conf(), "conversation_persistence", True)
+        monkeypatch.setattr(
+            session_prefs,
+            "get_prefs",
+            lambda sid, aid: {"members": ["ops", "dev"]} if sid == "chat" else {},
+        )
+        monkeypatch.setattr(session_prefs, "set_prefs", lambda *a, **kw: None)
+        clear_conversation_store_cache()
+
+        bridge = object.__new__(AgentBridge)
+        bridge.agent_registry = registry
+        bridge.agent_router = SimpleNamespace(
+            resolve=lambda explicit_agent_id=None, **kw: explicit_agent_id or "primary",
+            resolve_context=lambda ctx=None: (ctx.get("agent_id") if ctx else None) or "primary",
+        )
+        bridge._agent_instances = {}
+        bridge._default_agents = {}
+        bridge._agents_lock = threading.RLock()
+        bridge.agents = {}
+        bridge.default_agent = None
+        bridge._context_usage = {}
+        bridge._context_usage_lock = threading.RLock()
+        bridge._run_stores = {}
+        bridge._run_stores_lock = threading.RLock()
+        bridge._schedule_mcp_hot_reload = lambda agent: None
+        bridge._begin_run = lambda *a, **kw: (None, None, None)
+        bridge._end_run = lambda *a, **kw: None
+
+        real_init = AgentInitializer(bridge=None, agent_bridge=bridge)
+
+        def _init_agent(session_id=None, agent_id=None, host_agent_id=None, **kw):
+            profile = registry.get(agent_id)
+            stub = self._StubAgent(profile.id, profile.workspace, responders[profile.id])
+            if session_id and host_agent_id:
+                host_ws = registry.get(host_agent_id).workspace
+                real_init._restore_conversation_history(stub, session_id, host_ws, host_agent_id)
+            return stub
+
+        bridge.initializer = SimpleNamespace(
+            initialize_agent=_init_agent,
+            _restore_conversation_history=real_init._restore_conversation_history,
+        )
+        return bridge
+
+    def test_sequential_local_fanout_shares_one_transcript_and_one_user_message(self, tmp_path, monkeypatch):
+        from agent.memory import get_conversation_store
+        from bridge.reply import ReplyType
+
+        seen_calls = []
+
+        def primary_resp(agent, prompt, _on_event):
+            seen_calls.append(("primary", prompt, list(agent.messages)))
+            return "primary checked"
+
+        def ops_resp(agent, prompt, _on_event):
+            seen_calls.append(("ops", prompt, list(agent.messages)))
+            return "ops checked"
+
+        bridge = self._setup_bridge(
+            tmp_path, monkeypatch, {"primary": primary_resp, "ops": ops_resp, "dev": lambda *a: "dev"}
+        )
+        ctx = _Ctx(
+            session_id="chat",
+            agent_id="primary",
+            channel_type="web",
+            speaker_agent_ids=["primary", "ops"],
+        )
+        ctx.kwargs = {}
+
+        events = []
+        reply = bridge.agent_reply("@CowAgent @Ops check status", context=ctx, on_event=events.append)
+
+        assert reply.type == ReplyType.TEXT
+        assert getattr(reply, "multi_speaker_streamed", False) is True
+        assert [c[0] for c in seen_calls] == ["primary", "ops"]
+        # Both agents receive the stripped body, not the leading @chain envelope.
+        assert [c[1] for c in seen_calls] == ["check status", "check status"]
+        # The second speaker sees the first speaker's attributed reply in shared history.
+        ops_history_texts = [
+            m["content"][0]["text"] for m in seen_calls[1][2] if isinstance(m.get("content"), list)
+        ]
+        assert any("CowAgent(@primary)：primary checked" in t for t in ops_history_texts)
+
+        # Shared transcript has exactly ONE user message + two attributed replies.
+        stored = get_conversation_store(str(tmp_path / "primary")).load_messages(
+            "chat", with_authors=True
+        )
+        assert [(m["role"], m.get("agent_id")) for m in stored] == [
+            ("user", None),
+            ("assistant", "primary"),
+            ("assistant", "ops"),
+        ]
+        assert stored[0]["content"][0]["text"] == "@CowAgent @Ops check status"
+        assert stored[1]["content"][0]["text"] == "primary checked"
+        assert stored[2]["content"][0]["text"] == "ops checked"
+
+        # SSE events: primary delta -> peer_message_start(ops) -> ops delta -> peer_message_end(ops).
+        types = [e["type"] for e in events]
+        assert "peer_message_start" in types
+        assert "peer_message_end" in types
+        p_start = types.index("peer_message_start")
+        p_end = types.index("peer_message_end")
+        assert events[p_start]["data"]["agent_id"] == "ops"
+        assert events[p_end]["data"]["agent_id"] == "ops"
+        assert events[p_end]["data"]["status"] == "done"
+        deltas_before = [e["data"]["delta"] for e in events[:p_start] if e["type"] == "message_update"]
+        deltas_during = [e["data"]["delta"] for e in events[p_start:p_end] if e["type"] == "message_update"]
+        assert deltas_before == ["primary checked"]
+        assert deltas_during == ["ops checked"]
+
+    def test_error_in_first_speaker_is_isolated_from_remaining_speakers(self, tmp_path, monkeypatch):
+        from agent.memory import get_conversation_store
+
+        def failing_primary(agent, prompt, _on_event):
+            raise RuntimeError("boom")
+
+        def healthy_ops(agent, prompt, _on_event):
+            return "ops still answered"
+
+        bridge = self._setup_bridge(
+            tmp_path, monkeypatch, {"primary": failing_primary, "ops": healthy_ops, "dev": lambda *a: "dev"}
+        )
+        ctx = _Ctx(
+            session_id="chat",
+            agent_id="primary",
+            channel_type="web",
+            speaker_agent_ids=["primary", "ops"],
+        )
+        ctx.kwargs = {}
+
+        events = []
+        reply = bridge.agent_reply("@CowAgent @Ops check status", context=ctx, on_event=events.append)
+
+        assert len(reply.turn_replies) == 2
+        assert reply.turn_replies[0][3] is True   # primary failed
+        assert reply.turn_replies[1][3] is False  # ops succeeded
+        assert reply.turn_replies[1][2].content == "ops still answered"
+
+        # Transcript still has exactly 1 user turn + ops's reply.
+        stored = get_conversation_store(str(tmp_path / "primary")).load_messages(
+            "chat", with_authors=True
+        )
+        assert [(m["role"], m.get("agent_id")) for m in stored] == [
+            ("user", None),
+            ("assistant", "ops"),
+        ]
+        # Primary failure was surfaced as a delta without closing the stream.
+        assert not any(e["type"] == "error" for e in events)
+        assert any(
+            e["type"] == "message_update" and "boom" in e["data"].get("delta", "")
+            for e in events
+        )
+        assert any(
+            e["type"] == "message_update" and e["data"].get("delta") == "ops still answered"
+            for e in events
+        )
+
+    def test_cancellation_stops_remaining_speakers(self, tmp_path, monkeypatch):
+        called = []
+
+        def cancelled_primary(agent, prompt, _on_event):
+            called.append("primary")
+            return {"cancelled": True}
+
+        def ops_resp(agent, prompt, _on_event):
+            called.append("ops")
+            return "should not run"
+
+        bridge = self._setup_bridge(
+            tmp_path, monkeypatch, {"primary": cancelled_primary, "ops": ops_resp, "dev": lambda *a: "dev"}
+        )
+        ctx = _Ctx(
+            session_id="chat",
+            agent_id="primary",
+            channel_type="web",
+            speaker_agent_ids=["primary", "ops"],
+        )
+        ctx.kwargs = {}
+
+        reply = bridge.agent_reply("@CowAgent @Ops stop", context=ctx, on_event=lambda e: None)
+        assert reply.cancelled is True
+        assert called == ["primary"]
+
+    def test_mixed_local_and_remote_acp_peer_fanout(self, tmp_path, monkeypatch):
+        from agent.memory import get_conversation_store
+        from agent.multiagent import InvokeResult, PeerAgent
+
+        remote_requests = []
+
+        class _StubTransport:
+            def invoke(self, request, on_event=None):
+                remote_requests.append(request)
+                if on_event:
+                    on_event({"type": "chunk", "data": {"chunk_type": "content", "content": "hermes says hi"}})
+                return InvokeResult(
+                    status="done",
+                    content="hermes says hi",
+                    agent_id="hermes_acp",
+                    agent_name="Hermes",
+                )
+
+        peer_obj = PeerAgent(id="hermes_acp", name="Hermes")
+        bridge = self._setup_bridge(
+            tmp_path,
+            monkeypatch,
+            {
+                "primary": lambda a, p, cb: "cow says hi",
+                "ops": lambda *a: "ops",
+                "dev": lambda *a: "dev",
+            },
+        )
+        monkeypatch.setattr("agent.multiagent.get_transport", lambda: _StubTransport())
+        monkeypatch.setattr("agent.multiagent.peer", lambda pid: peer_obj if pid == "hermes_acp" else None)
+        monkeypatch.setattr(
+            "agent.multiagent.resolve_teammate",
+            lambda pid: peer_obj if pid == "hermes_acp" else None,
+        )
+
+        ctx = _Ctx(
+            session_id="chat",
+            agent_id="primary",
+            channel_type="web",
+            speaker_agent_ids=["primary", "hermes_acp"],
+        )
+        ctx.kwargs = {}
+
+        events = []
+        reply = bridge.agent_reply("@CowAgent @Hermes hello", context=ctx, on_event=events.append)
+
+        assert getattr(reply, "multi_speaker_streamed", False) is True
+        assert len(remote_requests) == 1
+        assert remote_requests[0].target_id == "hermes_acp"
+        assert remote_requests[0].task == "hello"
+        # Remote peer receives shared history including primary's reply.
+        assert any(
+            h.get("role") == "assistant" and h.get("agent_id") == "primary" and h.get("text") == "cow says hi"
+            for h in remote_requests[0].history
+        )
+
+        # Shared transcript has 1 user turn + primary reply + hermes_acp reply.
+        stored = get_conversation_store(str(tmp_path / "primary")).load_messages(
+            "chat", with_authors=True
+        )
+        assert [(m["role"], m.get("agent_id")) for m in stored] == [
+            ("user", None),
+            ("assistant", "primary"),
+            ("assistant", "hermes_acp"),
+        ]
+
+    def test_non_sse_channel_emits_extra_replies_in_order(self, tmp_path, monkeypatch):
+        bridge = self._setup_bridge(
+            tmp_path,
+            monkeypatch,
+            {"primary": lambda *a: "first reply", "ops": lambda *a: "second reply", "dev": lambda *a: "dev"},
+        )
+        ctx = _Ctx(
+            session_id="chat",
+            agent_id="primary",
+            channel_type="feishu",
+            speaker_agent_ids=["primary", "ops"],
+        )
+        ctx.kwargs = {}
+
+        reply = bridge.agent_reply("@CowAgent @Ops report", context=ctx)
+        assert reply.content == "[CowAgent] first reply"
+        extras = getattr(reply, "extra_replies", [])
+        assert len(extras) == 1
+        assert extras[0].content == "[Ops] second reply"
+
+    def test_web_channel_post_message_and_sse_done_for_multi_mention(self, tmp_path, monkeypatch):
+        from channel.web import web_channel
+
+        WebChannelCls = dict(zip(
+            web_channel.WebChannel.__code__.co_freevars,
+            (cell.cell_contents for cell in web_channel.WebChannel.__closure__),
+        ))["cls"]
+
+        ch = WebChannelCls.__new__(WebChannelCls)
+        ch.channel_type = "web"
+        ch.request_to_session = {}
+        ch.request_to_agent = {}
+        ch.session_queues = {}
+        ch.sse_streams = {}
+        ch._sse_streams_lock = threading.Lock()
+        ch._generate_request_id = lambda: "req-multi-1"
+        ch._generate_msg_id = lambda: "msg-1"
+        ch._session_queue_key = lambda sid, aid=None: sid
+        ch._fetch_latest_pair_seqs = lambda sid, aid=None: {"user_seq": 1, "bot_seq": 3}
+
+        captured_contexts = []
+        ch.produce = lambda context: captured_contexts.append(context)
+
+        bridge = self._setup_bridge(
+            tmp_path,
+            monkeypatch,
+            {"primary": lambda *a: "p", "ops": lambda *a: "o", "dev": lambda *a: "d"},
+        )
+        monkeypatch.setattr(
+            "bridge.bridge.Bridge",
+            lambda: SimpleNamespace(get_agent_bridge=lambda: bridge),
+        )
+        monkeypatch.setattr(
+            "channel.web.core.channel._session_roster",
+            lambda sid, aid: [
+                {"id": "primary", "name": "CowAgent", "avatar": ""},
+                {"id": "ops", "name": "Ops", "avatar": ""},
+            ],
+        )
+        # Run produce synchronously in test instead of spawning a detached thread.
+        class _ImmediateThread:
+            def __init__(self, target, args=()):
+                self._target = target
+                self._args = args
+            def start(self):
+                self._target(*self._args)
+
+        monkeypatch.setattr("channel.web.core.channel.threading.Thread", _ImmediateThread)
+        monkeypatch.setattr(
+            "channel.web.core.channel.web.data",
+            lambda: json.dumps({
+                "session_id": "chat",
+                "agent_id": "primary",
+                "message": "@CowAgent @Ops check logs",
+                "stream": True,
+            }).encode("utf-8"),
+        )
+
+        raw_resp = ch.post_message()
+        resp = json.loads(raw_resp)
+        assert resp["status"] == "success"
+        assert resp["speakers"] == ["primary", "ops"]
+        assert resp["speaker"] == ""
+        assert len(captured_contexts) == 1
+        ctx = captured_contexts[0]
+        assert ctx["speaker_agent_ids"] == ["primary", "ops"]
+
+        # Verify SSE send emits empty done content for multi_speaker_streamed so
+        # Web/Desktop clients do not duplicate or overwrite streamed bubbles.
+        from bridge.reply import Reply, ReplyType
+
+        multi_reply = Reply(ReplyType.TEXT, "CowAgent: p\n\nOps: o")
+        multi_reply.multi_speaker_streamed = True
+        ch.send(multi_reply, ctx)
+        sse_events = [item for item, _ in ch.sse_streams["req-multi-1"].events]
+        done_events = [e for e in sse_events if e["type"] == "done"]
+        assert len(done_events) == 1
+        assert done_events[0]["content"] == ""
+        assert any(e["type"] == "stream_end" for e in sse_events)

@@ -479,7 +479,8 @@ def _group_into_display_turns(
     and the final answer appear inside the same bubble.
 
     Grouping rules:
-    - A visible user message starts a new group.
+    - A visible user message starts a new group, and so does a change of
+      author: teammates answering one message in turn each keep their own reply.
     - tool_result user messages are internal; their content is attached to the
       matching tool_use entry via tool_use_id and they never become own turns.
     - All assistant messages within a group are merged:
@@ -494,6 +495,7 @@ def _group_into_display_turns(
     groups: List[tuple] = []
     cur_user: Optional[tuple] = None
     cur_rest: List[tuple] = []
+    cur_author = ""
     started = False
 
     for row in rows:
@@ -521,8 +523,15 @@ def _group_into_display_turns(
                 groups.append((cur_user, cur_rest))
             cur_user = (content, created_at, extras, seq, run_id or "")
             cur_rest = []
+            cur_author = ""
             started = True
         else:
+            author = extras.get("agent_id") if role == "assistant" else ""
+            if author:
+                if started and cur_author and author != cur_author:
+                    groups.append((cur_user, cur_rest))
+                    cur_user, cur_rest = None, []
+                cur_author = author
             cur_rest.append((role, content, created_at, extras, seq, run_id or ""))
 
     if started:
@@ -539,9 +548,9 @@ def _group_into_display_turns(
     # A run a steer split into several groups is still going only in its last.
     last_group_of_run = {run_id: i for i, run_id in enumerate(group_runs) if run_id}
 
+    standalone = False
     for group_index, (user_row, rest) in enumerate(groups):
-        # User turn
-        standalone = False
+        # User turn. A later speaker's group has none and keeps `standalone`.
         if user_row:
             content, created_at, u_extras, user_seq, _u_run = user_row
             text = _extract_display_text(content)
