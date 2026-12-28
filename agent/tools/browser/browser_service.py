@@ -2126,6 +2126,9 @@ class BrowserService:
 
     def _do_scroll(self, direction, amount, ref=None, selector=None) -> Dict[str, Any]:
         page = self._current_page()
+        direction = (direction.strip().lower() if isinstance(direction, str) else "") or "down"
+        if amount is None:
+            amount = 500
         delta_map = {
             "down": (0, amount),
             "up": (0, -amount),
