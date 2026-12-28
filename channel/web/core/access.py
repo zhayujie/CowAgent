@@ -34,6 +34,7 @@ _READ = (
     r"/api/menu",
     r"/api/pairing/[^/]+",
     r"/api/projects",
+    r"/api/running_sessions",
     r"/api/scheduler(?:/(?:runs|runs/detail|upcoming|calendar|instances))?",
     r"/api/sessions(?:/.*)?",
     r"/api/skills",

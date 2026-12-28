@@ -488,7 +488,11 @@ class RunningSessionsHandler:
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
-            return json.dumps({"status": "success", "sessions": WebChannel().running_sessions()})
+            running = WebChannel().running_sessions()
+            mine = access.session_filter()
+            if mine:
+                running = [s for s in running if mine(s["session_id"])]
+            return json.dumps({"status": "success", "sessions": running})
         except Exception as e:
             logger.error(f"[WebChannel] Running sessions API error: {e}")
             return json.dumps({"status": "error", "message": str(e)})

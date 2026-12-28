@@ -508,6 +508,23 @@ def test_a_member_opens_the_teams_files_but_not_the_machines(app, env, monkeypat
     assert lin("POST", "/api/projects/select", session="s1", project_dir=str(home))["status"] == "error"
 
 
+def test_running_replies_are_listed_to_whose_conversation_it_is(app, monkeypatch):
+    from channel.web.api import sessions
+
+    running = [{"session_id": s, "agent_id": "", "request_id": s} for s in ("session_lin", "session_owner")]
+    monkeypatch.setattr(sessions, "WebChannel", lambda: SimpleNamespace(running_sessions=lambda: running))
+
+    def listed(*signed_in):
+        return [s["session_id"] for s in Client(app, *signed_in)("GET", "/api/running_sessions")["sessions"]]
+
+    assert listed("owner-password") == ["session_lin", "session_owner"]
+    members.claim_session("session_lin", _add().id)
+    _add("Boss", "boss", "admin")
+    assert listed("secret-1", "lin") == ["session_lin"]
+    assert listed("owner-password") == ["session_owner"]
+    assert listed("secret-1", "boss") == []
+
+
 def test_the_owners_conversations_are_closed_to_admins(app, monkeypatch):
     boss = _add("Boss", "boss", "admin")
     monkeypatch.setattr(access, "_session_exists", lambda sid: sid == "session_old")
