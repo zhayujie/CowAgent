@@ -701,7 +701,7 @@ class WebSearch(BaseTool):
         if resp.status_code == 402:
             return ToolResult.fail("Error: DeepSeek API — insufficient balance. Top up at https://platform.deepseek.com")
         if resp.status_code == 429:
-            return ToolResult.fail("Error: DeepSeek Search API rate limit reached (5 QPS per account).")
+            return ToolResult.fail("Error: DeepSeek Search API rate limit reached (100 QPS per account, shared with image search).")
         if resp.status_code != 200:
             return ToolResult.fail(f"Error: DeepSeek Search API returned HTTP {resp.status_code}: {resp.text[:200]}")
 
