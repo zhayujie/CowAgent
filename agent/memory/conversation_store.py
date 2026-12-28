@@ -18,6 +18,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -705,6 +706,15 @@ def page_window(page: Any, page_size: Any, default_page_size: int,
         page_size = default_page_size
     page_size = max(1, page_size)
     return max(1, page), min(page_size, cap) if cap else page_size
+
+
+def _search_key(text: Any) -> str:
+    """The form in which a search compares ``text``, in Python and as an SQL function.
+
+    SQLite's own LIKE and LOWER() know upper and lower case for ASCII only, and
+    a file named on macOS may spell é or й as two characters.
+    """
+    return unicodedata.normalize("NFC", str(text or "")).casefold()
 
 
 class _ReusableConnection:
@@ -2524,9 +2534,8 @@ class ConversationStore:
             where.append("a.path = ?")
             args.append(path)
         if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where.append("(a.path LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\')")
-            args.extend([f"%{escaped}%"] * 2)
+            where.append("(instr(search_key(a.path), ?) OR instr(search_key(a.title), ?))")
+            args.extend([_search_key(query)] * 2)
         clause = "WHERE " + " AND ".join(where)
         limit = max(1, min(int(limit), 200))
         offset = max(0, int(offset))
@@ -3039,6 +3048,7 @@ class ConversationStore:
         )
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.create_function("search_key", 1, _search_key)
         return conn
 
 
