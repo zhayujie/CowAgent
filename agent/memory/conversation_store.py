@@ -18,6 +18,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -479,7 +480,8 @@ def _group_into_display_turns(
     and the final answer appear inside the same bubble.
 
     Grouping rules:
-    - A visible user message starts a new group.
+    - A visible user message starts a new group, and so does a change of
+      author: teammates answering one message in turn each keep their own reply.
     - tool_result user messages are internal; their content is attached to the
       matching tool_use entry via tool_use_id and they never become own turns.
     - All assistant messages within a group are merged:
@@ -494,6 +496,7 @@ def _group_into_display_turns(
     groups: List[tuple] = []
     cur_user: Optional[tuple] = None
     cur_rest: List[tuple] = []
+    cur_author = ""
     started = False
 
     for row in rows:
@@ -521,8 +524,15 @@ def _group_into_display_turns(
                 groups.append((cur_user, cur_rest))
             cur_user = (content, created_at, extras, seq, run_id or "")
             cur_rest = []
+            cur_author = ""
             started = True
         else:
+            author = extras.get("agent_id") if role == "assistant" else ""
+            if author:
+                if started and cur_author and author != cur_author:
+                    groups.append((cur_user, cur_rest))
+                    cur_user, cur_rest = None, []
+                cur_author = author
             cur_rest.append((role, content, created_at, extras, seq, run_id or ""))
 
     if started:
@@ -539,9 +549,9 @@ def _group_into_display_turns(
     # A run a steer split into several groups is still going only in its last.
     last_group_of_run = {run_id: i for i, run_id in enumerate(group_runs) if run_id}
 
+    standalone = False
     for group_index, (user_row, rest) in enumerate(groups):
-        # User turn
-        standalone = False
+        # User turn. A later speaker's group has none and keeps `standalone`.
         if user_row:
             content, created_at, u_extras, user_seq, _u_run = user_row
             text = _extract_display_text(content)
@@ -932,7 +942,7 @@ class ConversationStore:
         Returns:
             True when the messages were written. An empty batch, a missing
             session with ``create_if_missing=False``, or a non-default Agent
-            on a database with legacy keys returns False.
+            with legacy keys or an unresolved history import returns False.
         """
         if not messages:
             return False
@@ -943,10 +953,12 @@ class ConversationStore:
 
         # The source may already own seq 0..N in this session. Wait before
         # taking the store lock or allocating the first live sequence number.
-        if self._agent_id:
-            pending = _pending_imports.get((self._db_path, self._agent_id))
-            if pending is not None:
-                pending.wait()
+        if self._agent_id and not _ensure_history_imported(self):
+            logger.error(
+                f"[ConversationStore] Cannot save messages for Agent '{self._agent_id}' "
+                "until its history import succeeds."
+            )
+            return False
 
         now = int(time.time())
         with self._lock:
@@ -3172,6 +3184,33 @@ def clear_conversation_store_cache() -> None:
 
 _CONV_TABLES = ("sessions", "messages", "runs")
 _pending_imports: Dict[tuple, threading.Event] = {}
+_failed_imports: Dict[tuple, str] = {}
+
+
+def _ensure_history_imported(store: ConversationStore) -> bool:
+    """Retry a failed copy before a live write can take a source sequence."""
+    key = (store._db_path, store._agent_id)
+    pending = _pending_imports.get(key)
+    if pending is not None and key not in _failed_imports:
+        pending.wait()
+    if key not in _failed_imports:
+        return True
+
+    # A new attempt can start on another writer or at startup. Join it
+    # without holding either store lock, or claim one retry for this append.
+    with _store_lock:
+        source = _failed_imports.get(key)
+        if source is None:
+            return True
+        pending = _pending_imports.get(key)
+        if pending is None:
+            ready = threading.Event()
+            _pending_imports[key] = ready
+    if pending is None:
+        _merge_secondary_agents(store, {key: (source, ready)})
+    else:
+        pending.wait()
+    return key not in _failed_imports
 
 
 def _mark_migration_done(conn: sqlite3.Connection, key: str, value: str = "") -> None:
@@ -3211,6 +3250,7 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
       id, then rename the source tables aside (never drop). This reads other
       Agents' files on a background thread. A live append waits for its own
       Agent's import so it cannot claim a sequence number from the old file.
+      A failed copy can be retried by the next writer or at the next startup.
 
     Safe to call any number of times; both levels are guarded by their own
     idempotency checks.
@@ -3280,52 +3320,53 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
     if not pending:
         return
 
-    def merge():
-        try:
-            _merge_secondary_agents(default_store, pending)
-        finally:
-            # Also unblock writers if opening the database failed.
-            with _store_lock:
-                for key, (_, event) in pending.items():
-                    event.set()
-                    del _pending_imports[key]
-
     if kickoff_async:
         try:
-            threading.Thread(target=merge, name="conv-merge", daemon=True).start()
+            threading.Thread(
+                target=_merge_secondary_agents, args=(default_store, pending),
+                name="conv-merge", daemon=True,
+            ).start()
             return
         except Exception as e:
             logger.warning(f"[ConvMigrate] Could not start merge worker, importing inline: {e}")
-    merge()
+    _merge_secondary_agents(default_store, pending)
 
 
 def _merge_secondary_agents(global_store: ConversationStore, pending: dict) -> None:
     """Copy each source once and release its writers before the next import."""
-    for (_, agent_id), (src_path, ready) in pending.items():
+    for key, (src_path, ready) in pending.items():
+        _, agent_id = key
         marker = f"merged_agent:{agent_id}"
-        with global_store._lock:
-            conn = global_store._raw_connect()
-            try:
-                if _migration_done(conn, marker):
-                    continue
-                _merge_one_agent(conn, src_path, agent_id)
-                _mark_migration_done(conn, marker, src_path)
-                conn.commit()
-                logger.info(
-                    f"[ConvMigrate] merged conversations for agent '{agent_id}' "
-                    f"from {src_path}"
-                )
-            except Exception as e:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
-                logger.warning(
-                    f"[ConvMigrate] merge for agent '{agent_id}' failed "
-                    f"({e}); source left intact, will retry next start"
-                )
-            finally:
-                conn.close()
+        success = False
+        try:
+            with global_store._lock, closing(global_store._raw_connect()) as conn:
+                if not _migration_done(conn, marker):
+                    # ATTACH would create an empty file if the source went
+                    # missing between the initial discovery and a retry.
+                    if not Path(src_path).is_file():
+                        raise FileNotFoundError(src_path)
+                    _merge_one_agent(conn, src_path, agent_id)
+                    _mark_migration_done(conn, marker, src_path)
+                    conn.commit()
+                    logger.info(
+                        f"[ConvMigrate] merged conversations for agent '{agent_id}' "
+                        f"from {src_path}"
+                    )
+                success = True
+        except Exception as e:
+            logger.warning(
+                f"[ConvMigrate] merge for agent '{agent_id}' failed "
+                f"({e}); will retry before the next append or at startup"
+            )
+        finally:
+            # Publish the outcome before releasing even a writer that arrived
+            # while opening the global database was still in progress.
+            with _store_lock:
+                if success:
+                    _failed_imports.pop(key, None)
+                else:
+                    _failed_imports[key] = src_path
+                del _pending_imports[key]
                 ready.set()
 
 

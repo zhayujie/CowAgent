@@ -34,6 +34,7 @@ from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, tru
 from agent.tools.utils.url_safety import validate_url_safe, safe_get
 from common.log import logger
 from common.media_download import MediaTooLargeError, read_response, save_response
+from common.pdf_text import pdf_page_text
 from config import conf
 
 
@@ -677,7 +678,12 @@ class WebFetch(BaseTool):
             response.encoding = self._detect_encoding(response)
             html = response.text
             media_type = content_type.split(";", 1)[0].strip().lower()
-            if media_type in ("text/plain", "application/json"):
+            # Markdown, CSV and other text formats are returned as served: the
+            # page parser drops anything shaped like a tag ("List<String>") and
+            # collapses spacing and indentation.
+            if media_type == "application/json" or (
+                media_type.startswith("text/") and "html" not in media_type and "xml" not in media_type
+            ):
                 title = "Untitled"
                 text = html
             else:
@@ -805,8 +811,8 @@ class WebFetch(BaseTool):
         reader = PdfReader(file_path)
         text_parts = []
         for page_num, page in enumerate(reader.pages, 1):
-            page_text = page.extract_text()
-            if page_text and page_text.strip():
+            page_text = pdf_page_text(page)
+            if page_text.strip():
                 text_parts.append(f"--- Page {page_num}/{len(reader.pages)} ---\n{page_text}")
 
         return "\n\n".join(text_parts)

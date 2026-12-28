@@ -37,3 +37,7 @@ A snapshot of each provider's capabilities. "Text" refers to the main chat model
 <img width="900" src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/web-console-models-config.png" />
 
 **Option 2:** Edit `config.json` manually and fill in the model name and API key for the selected provider. Every model also supports OpenAI-compatible access — just set `bot_type` to `openai` and configure `open_ai_api_base` and `open_ai_api_key`.
+
+## Request Retries
+
+Set `chat_max_retries` in `config.json` (default `3`) to change how many times a failed main-model call is retried. `0` disables retries, so a fallback model (if configured) or the error comes up immediately.

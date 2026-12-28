@@ -17,6 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Optional
 
+from agent.tools.mcp.http_call import check_stopped, open_post, wait_for_event
 from common.log import logger
 from common.deployment import is_desktop, is_mobile
 
@@ -123,6 +124,13 @@ class McpHttpStatusError(IOError):
     def __init__(self, message: str, code: int):
         super().__init__(message)
         self.code = code
+
+
+def _iter_sse_lines(stream):
+    """Ignore one leading UTF-8 BOM per stream and tolerate stray bytes."""
+    for index, raw_line in enumerate(stream):
+        encoding = "utf-8-sig" if index == 0 else "utf-8"
+        yield raw_line.decode(encoding, errors="replace").rstrip("\n\r")
 
 
 def _response_socket(resp):
@@ -283,7 +291,16 @@ class McpClient:
             self._raise_for_rpc_error(resp)
             result = resp.get("result") or {}
             content = result.get("content", [])
-            parts = [item.get("text", "") for item in content if item.get("type") == "text"]
+            parts = []
+            for item in content:
+                if item.get("type") == "text":
+                    parts.append(item.get("text", ""))
+                elif item.get("type") == "resource":
+                    # An embedded text resource carries the payload itself
+                    # (e.g. a file's contents); binary blobs are skipped.
+                    resource = item.get("resource") or {}
+                    if isinstance(resource.get("text"), str):
+                        parts.append(resource["text"])
             text = "\n".join(parts)
             if not parts and "structuredContent" in result:
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
@@ -655,16 +672,13 @@ class McpClient:
         deadline = time.monotonic() + _SSE_DISCOVERY_TIMEOUT
         resp = urllib.request.urlopen(req, timeout=10)
         try:
-            lines = iter(resp)
-            for raw_line in lines:
+            lines = _iter_sse_lines(resp)
+            for line in lines:
                 if time.monotonic() > deadline:
                     raise TimeoutError(
                         f"[MCP:{self.name}] No endpoint event within "
                         f"{_SSE_DISCOVERY_TIMEOUT}s of opening the SSE stream"
                     )
-                # errors="replace" to match _sse_read_loop: a stray byte in the
-                # endpoint event must not fail server initialization.
-                line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
                 if line.startswith("data:"):
                     data = line[len("data:"):].strip()
                     # Some servers send JSON with a "uri" or plain path
@@ -695,8 +709,7 @@ class McpClient:
         """Hand each JSON-RPC response on the stream to its waiting request."""
         event, data_buf = "message", []
         try:
-            for raw_line in lines:
-                line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
+            for line in lines:
                 if line == "":
                     if data_buf and event == "message":
                         self._sse_deliver("\n".join(data_buf))
@@ -785,7 +798,7 @@ class McpClient:
                 return direct
             remaining = deadline - time.monotonic()
             try:
-                msg = waiter.get(timeout=max(remaining, 0))
+                msg = wait_for_event(waiter, max(remaining, 0))
             except queue.Empty:
                 raise TimeoutError(
                     f"[MCP:{self.name}] SSE response timed out after {self._timeout}s"
@@ -812,7 +825,7 @@ class McpClient:
             headers={"Content-Type": "application/json", **self._http_headers},
         )
         try:
-            resp = urllib.request.urlopen(req, timeout=30)
+            resp = open_post(self, req, message)
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -995,6 +1008,7 @@ class McpClient:
             err.read()
         except Exception:
             pass
+        check_stopped()
 
         # First try a silent refresh with the stored refresh token.
         if not retried and self._oauth is not None and self._oauth.refresh():
@@ -1055,7 +1069,7 @@ class McpClient:
         )
 
         try:
-            resp = urllib.request.urlopen(req, timeout=30)
+            resp = open_post(self, req, message)
         except urllib.error.HTTPError as e:
             # 401 is the spec-compliant "needs authorization" signal.
             if e.code == 401 and not self._has_static_auth():
@@ -1076,6 +1090,7 @@ class McpClient:
                     e.read()
                 except Exception:
                     pass
+                check_stopped()
                 self._replace_expired_http_session(sid)
                 return self._streamable_http_post(
                     message,
@@ -1157,15 +1172,12 @@ class McpClient:
         effective = timeout if timeout is not None else self._timeout
         deadline = time.monotonic() + effective
         data_buf: list = []
-        for raw_line in resp:
+        for line in _iter_sse_lines(resp):
             if time.monotonic() > deadline:
                 raise TimeoutError(
                     f"[MCP:{self.name}] streamable-http SSE response read "
                     f"timed out after {effective}s"
                 )
-            # errors="replace" to match _sse_read_loop: one stray byte in a
-            # stream must not fail the whole tools/call.
-            line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
             if line == "":
                 # End of an SSE event, attempt to parse accumulated data
                 if data_buf:

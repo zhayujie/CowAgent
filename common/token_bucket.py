@@ -26,12 +26,12 @@ class TokenBucket:
                 self.is_running = False
                 self.cond.notify_all()
             return
-        while self.is_running:
-            with self.cond:
+        with self.cond:
+            while self.is_running:
                 if self.tokens < self.capacity:
                     self.tokens += 1
                 self.cond.notify()  # 通知获取令牌的线程
-            time.sleep(1 / self.rate)
+                self.cond.wait_for(lambda: not self.is_running, timeout=1 / self.rate)
 
     def get_token(self):
         """获取令牌"""
@@ -55,8 +55,6 @@ class TokenBucket:
         with self.cond:
             self.is_running = False
             self.cond.notify_all()
-        # The generator may be mid-sleep, so bound the wait. It is a daemon
-        # thread, so a missed join can never keep the process alive.
         self._thread.join(timeout=1)
 
 

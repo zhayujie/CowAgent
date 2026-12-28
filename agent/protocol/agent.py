@@ -272,10 +272,16 @@ class Agent:
         The working directory is where the user's work belongs; the Agent's own
         state root has to stay writable regardless, or memory, skills and
         knowledge - which live there by design - would break in project mode.
+        An Agent on the shared knowledge base writes to that one as well.
         """
+        from agent.tools.utils.memory_path import shared_knowledge_root
+
         roots = [self.effective_cwd()]
         if self.workspace_dir:
             roots.append(self.workspace_dir)
+            shared = shared_knowledge_root(self.workspace_dir)
+            if shared:
+                roots.append(shared)
         return roots
 
     def protected_paths(self) -> list:

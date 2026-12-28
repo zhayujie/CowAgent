@@ -59,7 +59,7 @@ function setup(roster = ROSTER) {
     });
     vm.runInContext(between('const MENTION_BOUNDARY', 'function findAgent'), context);
     vm.runInContext(between('function highlightMentions', 'function renderComposerIdentity'), context);
-    vm.runInContext(between('function sessionRoster() {', 'function currentTeamIds').replace(/^[\s\S]*?\n}\n/, ''), context);
+    vm.runInContext(between('function sessionRoster() {', 'function currentTeamIds').replace(/^[\s\S]*?\r?\n}\r?\n/, ''), context);
     return context;
 }
 
@@ -76,18 +76,37 @@ function draw(text, { roster, attachments = [] } = {}) {
         if (node.className === 'mention-tag') return `[${node.innerHTML.replace(/<[^>]+>/g, '')}]`;
         return node.childNodes.map(show).join('');
     };
-    return { shown: show(root).trim(), addressed: context.addressedAgentId(text) };
+    return {
+        shown: show(root).trim(),
+        addressed: context.addressedAgentId(text),
+        addressedIds: Array.from(context.addressedAgentIds(text)),
+    };
 }
 
-test('only the mention that receives the message becomes a chip', () => {
+test('only the mentions that receive the message become chips', () => {
     assert.deepEqual(draw('@CowAgent say hi @Hermes hello'),
-        { shown: '[CowAgent] say hi @Hermes hello', addressed: 'main' });
+        { shown: '[CowAgent] say hi @Hermes hello', addressed: 'main', addressedIds: ['main'] });
     assert.deepEqual(draw('@Hermes @CowAgent hello'),
-        { shown: '[Hermes] @CowAgent hello', addressed: 'hermes' });
+        { shown: '[Hermes] [CowAgent] hello', addressed: 'hermes', addressedIds: ['hermes', 'main'] });
+});
+
+test('multi-@ leading chains support separators, deduplication, and stop on clause terminators', () => {
+    assert.deepEqual(draw('@Hermes, @CowAgent: please review'),
+        { shown: '[Hermes], [CowAgent]: please review', addressed: 'hermes', addressedIds: ['hermes', 'main'] });
+    assert.deepEqual(draw('@Hermes、@ops 查一下'),
+        { shown: '[Hermes]、[Hermes Ops] 查一下', addressed: 'hermes', addressedIds: ['hermes', 'ops'] });
+    assert.deepEqual(draw('@Hermes @CowAgent @Hermes status'),
+        { shown: '[Hermes] [CowAgent] [Hermes] status', addressed: 'hermes', addressedIds: ['hermes', 'main'] });
+    // Colon ends the addressing prefix so "@CowAgent" is body text, not a second addressee.
+    assert.deepEqual(draw('@Hermes: @CowAgent is down'),
+        { shown: '[Hermes]: @CowAgent is down', addressed: 'hermes', addressedIds: ['hermes'] });
+    // Unknown mention ends the chain cleanly.
+    assert.deepEqual(draw('@Hermes @nobody check'),
+        { shown: '[Hermes] @nobody check', addressed: 'hermes', addressedIds: ['hermes'] });
 });
 
 test('a message that names somebody mid-sentence shows no chip', () => {
-    assert.deepEqual(draw('ask @Hermes about it'), { shown: 'ask @Hermes about it', addressed: '' });
+    assert.deepEqual(draw('ask @Hermes about it'), { shown: 'ask @Hermes about it', addressed: '', addressedIds: [] });
 });
 
 test('a leading mention is a chip by name, by id and in any case', () => {

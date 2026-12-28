@@ -370,7 +370,7 @@ class ToolManager:
 
         if os.path.exists(mcp_json_path):
             try:
-                with open(mcp_json_path, "r", encoding="utf-8") as f:
+                with open(mcp_json_path, "r", encoding="utf-8-sig") as f:
                     text = f.read()
                 # Must match service.load_servers: a blank file counts as absent.
                 if text.strip():

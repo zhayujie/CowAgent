@@ -28,6 +28,7 @@ from agent.tools.base_tool import BaseTool, ToolResult, is_tool_available, rende
 from agent.tools.utils.credentials import redact_secrets
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
+from common.stream_cancel import cancellable_chunks
 from common.i18n import t as _t
 
 # Optional: repair malformed JSON args from non-strict providers (e.g. unescaped quotes in long content).
@@ -558,6 +559,17 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
     if (tc_delta.get("function") or {}).get("name") and current["name"]:
         return last + 1
     return last
+
+
+def _streamed_tool_name(parts: List[str], tools: dict) -> str:
+    """Join name fragments unless the provider repeated or expanded a known name."""
+    # Wait for all the deltas. Two consecutive "l"s can start "llm_search".
+    joined = "".join(parts)
+    if len(parts) < 2 or not tools or joined in tools:
+        return joined
+    if parts[-1] in tools and all(right.startswith(left) for left, right in zip(parts, parts[1:])):
+        return parts[-1]
+    return joined
 
 
 # Yielded by _iter_with_cancel when a cancel arrived while no chunk was coming.
@@ -2152,7 +2164,7 @@ class AgentStreamExecutor:
             logger.warning(f"[Agent] chat fallback unavailable: {e}")
             return False
 
-    def _call_llm_stream(self, retry_on_empty=True, retry_count=0, max_retries=3,
+    def _call_llm_stream(self, retry_on_empty=True, retry_count=0, max_retries=None,
                          _overflow_stage: int = 0,
                          _on_fallback: bool = False,
                          _exhausted: Optional[List[str]] = None) -> Tuple[str, List[Dict], Optional[str]]:
@@ -2162,7 +2174,8 @@ class AgentStreamExecutor:
         Args:
             retry_on_empty: Whether to retry once if empty response is received
             retry_count: Current retry attempt (internal use)
-            max_retries: Maximum number of retries for API errors
+            max_retries: Maximum number of retries for API errors. None reads
+                ``chat_max_retries`` from config.
             _overflow_stage: Context-overflow recovery escalation level (internal):
                 0 = first hit, 1 = after aggressive trim, 2 = after hard compaction.
             _on_fallback: Whether this attempt is already running on a fallback
@@ -2183,6 +2196,13 @@ class AgentStreamExecutor:
             model that chose to stop from one cut off at the output token limit
             ("length" / "max_tokens").
         """
+        if max_retries is None:
+            from config import conf
+            max_retries = conf().get("chat_max_retries", 3)
+            if type(max_retries) is not int or max_retries < 0:
+                logger.warning(f"[Agent] Invalid chat_max_retries {max_retries!r}, using 3")
+                max_retries = 3
+
         # Validate and fix message history (e.g. orphaned tool_result blocks).
         # Context trimming is done once in run_stream() before the loop starts,
         # NOT here — trimming mid-execution would strip the current run's
@@ -2275,16 +2295,19 @@ class AgentStreamExecutor:
         try:
             stream = self.model.call_stream(request)
 
-            # Probe cancel every N chunks to bound reaction time without
-            # checking on every token.
+            # Probe steering periodically; cancellation also interrupts the
+            # blocking provider read through the bound cancel event.
             _cancel_probe_counter = 0
             _CANCEL_PROBE_EVERY = 8
 
-            for chunk in _iter_with_cancel(stream, self.cancel_event):
+            for chunk in _iter_with_cancel(
+                cancellable_chunks(stream, self.cancel_event), self.cancel_event
+            ):
                 _cancel_probe_counter += 1
-                if chunk is _STREAM_CANCELLED or _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
+                cancelled = self.cancel_event is not None and self.cancel_event.is_set()
+                if chunk is _STREAM_CANCELLED or cancelled or _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
                     _cancel_probe_counter = 0
-                    if self.cancel_event is not None and self.cancel_event.is_set():
+                    if cancelled:
                         # Persist partial text only; tool_use args may be
                         # truncated mid-stream and would fail validation.
                         logger.info("[Agent] cancel detected mid-stream, aborting LLM call")
@@ -2422,7 +2445,7 @@ class AgentStreamExecutor:
                                 tool_calls_buffer[index] = {
                                     "index": tc_delta.get("index"),
                                     "id": "",
-                                    "name": "",
+                                    "name": [],
                                     "arguments": ""
                                 }
 
@@ -2432,7 +2455,7 @@ class AgentStreamExecutor:
                             if "function" in tc_delta:
                                 func = tc_delta["function"]
                                 if func.get("name"):
-                                    tool_calls_buffer[index]["name"] = func["name"]
+                                    tool_calls_buffer[index]["name"].append(func["name"])
                                 if func.get("arguments"):
                                     tool_calls_buffer[index]["arguments"] += func["arguments"]
 
@@ -2715,6 +2738,7 @@ class AgentStreamExecutor:
         tool_calls = []
         for idx in sorted(tool_calls_buffer.keys()):
             tc = tool_calls_buffer[idx]
+            name = _streamed_tool_name(tc["name"], self.tools)
 
             # Ensure tool call has a valid ID (some providers return empty/None IDs)
             tool_id = tc.get("id") or ""
@@ -2723,14 +2747,14 @@ class AgentStreamExecutor:
                 tool_id = f"call_{uuid.uuid4().hex[:24]}"
 
             args_str = tc.get("arguments") or ""
-            arguments, parse_err = _parse_tool_args(args_str, stop_reason, tc["name"])
+            arguments, parse_err = _parse_tool_args(args_str, stop_reason, name)
             if parse_err:
                 logger.error(
-                    f"Tool args parse failed for {tc['name']} ({len(args_str)} chars): {parse_err}"
+                    f"Tool args parse failed for {name} ({len(args_str)} chars): {parse_err}"
                 )
                 tool_calls.append({
                     "id": tool_id,
-                    "name": tc["name"],
+                    "name": name,
                     "arguments": {},
                     "_parse_error": parse_err,
                 })
@@ -2738,7 +2762,7 @@ class AgentStreamExecutor:
 
             tool_calls.append({
                 "id": tool_id,
-                "name": tc["name"],
+                "name": name,
                 "arguments": arguments
             })
 
@@ -2961,6 +2985,9 @@ class AgentStreamExecutor:
             self._record_tool_result(tool_name, arguments, False)
             return result
 
+        # Before the gate, so permissions are checked on the file really written.
+        arguments = self._aim_at_shared_knowledge(tool_name, arguments)
+
         # Permission gate. Resolved per call so switching mode mid-conversation
         # applies to the very next tool call. A refusal is reported as a normal
         # tool error: the model reads why, and can either take an allowed route
@@ -3049,6 +3076,9 @@ class AgentStreamExecutor:
             return result
 
         tool = tool_override or self.tools.get(tool_name)
+        if tool_override is None and getattr(tool, "isolate_call_context", False) is True:
+            # Keep per-call signals separate, as for parallel calls.
+            tool = copy.copy(tool)
         start_event = {
             "tool_call_id": tool_id,
             "tool_name": tool_name,
@@ -3157,6 +3187,22 @@ class AgentStreamExecutor:
                 **error_result
             })
             return error_result
+
+    def _aim_at_shared_knowledge(self, tool_name: str, arguments: Dict) -> Dict:
+        """Point a write or edit of ``knowledge/...`` at the shared base when that
+        is the one this Agent uses. In a project the path stays the project's."""
+        if tool_name not in ("write", "edit") or not isinstance(arguments, dict):
+            return arguments
+        if self.agent is None or getattr(self.agent, "project_dir", None):
+            return arguments
+        path = arguments.get("path")
+        workspace = getattr(self.agent, "workspace_dir", None)
+        if not isinstance(path, str) or not isinstance(workspace, str):
+            return arguments
+        from agent.tools.utils.memory_path import shared_knowledge_target
+
+        target = shared_knowledge_target(path.strip(), workspace)
+        return {**arguments, "path": target} if target else arguments
 
     def _permission_denial(self, tool_name: str, arguments: Dict) -> Optional[str]:
         """Reason this call is not allowed, or None when it may run.

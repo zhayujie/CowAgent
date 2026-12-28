@@ -2,6 +2,7 @@
 """A rate-limited embeddings request is retried briefly, alone, and then gives up."""
 import os
 import sys
+from email.utils import formatdate
 
 import pytest
 import requests
@@ -70,6 +71,28 @@ def test_a_long_retry_after_is_not_waited_for(server):
     with pytest.raises(ValueError, match="rate limit"):
         _provider().embed_batch(["a"])
     assert server["sleeps"] == []
+
+
+@pytest.mark.parametrize("seconds", [3, -1])
+def test_retry_after_http_date(server, monkeypatch, seconds):
+    now = 1_700_000_000
+    monkeypatch.setattr(mod.time, "time", lambda: now)
+    deadline = formatdate(now + seconds, usegmt=True)
+    server["script"] = [FakeResponse(429, headers={"Retry-After": deadline}), "ok"]
+    assert len(_provider().embed_batch(["a"])) == 1
+    assert server["sleeps"] == [max(0, seconds)]
+
+
+def test_long_retry_after_http_date_defers_the_batch(server, monkeypatch):
+    now = 1_700_000_000
+    monkeypatch.setattr(mod.time, "time", lambda: now)
+    deadline = formatdate(now + 60, usegmt=True)
+    server["script"] = [FakeResponse(429, headers={"Retry-After": deadline})] * 3
+    with pytest.raises(mod.EmbeddingRateLimitError) as exc:
+        _provider().embed_batch(["a"])
+    assert server["sizes"] == [1]
+    assert server["sleeps"] == []
+    assert exc.value.retry_after == 60
 
 
 def _retry_info(delay, wrap=False):

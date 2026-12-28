@@ -54,7 +54,8 @@ class AliVoice(Voice):
         :return: 返回一个Reply对象，其中包含转换得到的语音文件或错误信息。
         """
         # 清除文本中的非中文、非英文和非基本字符
-        text = re.sub(r'[^\u4e00-\u9fa5\u3040-\u30FF\uAC00-\uD7AFa-zA-Z0-9'
+        # Whitespace is kept so that English words are not run together.
+        text = re.sub(r'[^\u4e00-\u9fa5\u3040-\u30FF\uAC00-\uD7AFa-zA-Z0-9\s'
                       r'äöüÄÖÜáéíóúÁÉÍÓÚàèìòùÀÈÌÒÙâêîôûÂÊÎÔÛçÇñÑ，。！？,.]', '', text)
         try:
             # 提取有效的token

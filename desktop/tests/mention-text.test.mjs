@@ -46,9 +46,11 @@ runInNewContext(outputFiles[0].text, { module: mod, process: { env: {} }, TextEn
 const shown = (text) =>
   mod.exports.render(text).replace(/<span class="inline-flex[^>]*><span[^>]*>(.*?)<\/span><\/span>/g, '[$1]')
 
-test('only the mention that receives the message becomes a chip', () => {
+test('only the mentions that receive the message become chips', () => {
   assert.equal(shown('@CowAgent say hi @Hermes hello'), '[CowAgent] say hi @Hermes hello')
-  assert.equal(shown('@Hermes @CowAgent hello'), '[Hermes] @CowAgent hello')
+  assert.equal(shown('@Hermes @CowAgent hello'), '[Hermes] [CowAgent] hello')
+  assert.equal(shown('@Hermes, @CowAgent: please review'), '[Hermes], [CowAgent]: please review')
+  assert.equal(shown('@Hermes: @CowAgent is down'), '[Hermes]: @CowAgent is down')
 })
 
 test('a message that names somebody mid-sentence shows no chip', () => {
