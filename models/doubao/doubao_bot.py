@@ -361,7 +361,12 @@ class DoubaoBot(Bot):
                     continue
 
                 choice = chunk["choices"][0]
-                delta = choice.get("delta", {})
+                delta = choice.get("delta") or {}
+
+                # Capture finish_reason before delta branches: a thinking chunk
+                # can carry finish_reason (e.g. "length" when max_tokens is hit).
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
 
                 if delta.get("reasoning_content"):
                     yield {
@@ -374,7 +379,6 @@ class DoubaoBot(Bot):
                             "finish_reason": None
                         }]
                     }
-                    continue
 
                 # Handle text content
                 if "content" in delta and delta["content"]:
@@ -389,7 +393,7 @@ class DoubaoBot(Bot):
                     }
 
                 # Handle tool_calls (streamed incrementally)
-                if "tool_calls" in delta:
+                if delta.get("tool_calls"):
                     for tool_call_chunk in delta["tool_calls"]:
                         index = tool_call_chunk.get("index", 0)
                         if index not in current_tool_calls:
@@ -413,10 +417,6 @@ class DoubaoBot(Bot):
                                 }
                             }]
                         }
-
-                # Capture finish_reason
-                if choice.get("finish_reason"):
-                    finish_reason = choice["finish_reason"]
 
             # Final chunk with finish_reason (+ usage when the provider reported it)
             final_chunk = {
