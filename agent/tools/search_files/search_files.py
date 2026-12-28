@@ -613,7 +613,8 @@ class SearchFiles(BaseTool):
             cmd.append("-l")
         else:
             cmd.append("-n")
-        cmd += ["-e", opts.pattern, opts.root]
+        # Some versions, 3.11 among them, take only ASCII for \w and \b unless told so.
+        cmd += ["-e", f"(*UCP){opts.pattern}" if pcre else opts.pattern, opts.root]
         # BSD grep skips a line that isn't UTF-8 without a word. Byte by byte it
         # finds the line, and an ASCII pattern like this one matches the same text.
         bytewise = (not pcre and opts.pattern.isascii()
