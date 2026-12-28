@@ -362,7 +362,10 @@ class ImageSearch(BaseTool):
         if not isinstance(data, dict):
             return ToolResult.fail("Error: DeepSeek Search returned an unexpected response")
         if data.get("error"):
-            err = data["error"] or {}
+            err = data["error"]
+            # A relay set as deepseek_api_base may send the error as a plain string.
+            if not isinstance(err, dict):
+                return ToolResult.fail(f"Error: DeepSeek Search returned an error: {str(err)[:200]}")
             return ToolResult.fail(f"Error: DeepSeek Search returned {err.get('code')}: {err.get('message', '')}")
 
         results = self._parse_results(data)
