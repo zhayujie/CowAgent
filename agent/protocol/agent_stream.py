@@ -2153,7 +2153,7 @@ class AgentStreamExecutor:
             logger.warning(f"[Agent] chat fallback unavailable: {e}")
             return False
 
-    def _call_llm_stream(self, retry_on_empty=True, retry_count=0, max_retries=3,
+    def _call_llm_stream(self, retry_on_empty=True, retry_count=0, max_retries=None,
                          _overflow_stage: int = 0,
                          _on_fallback: bool = False,
                          _exhausted: Optional[List[str]] = None) -> Tuple[str, List[Dict], Optional[str]]:
@@ -2163,7 +2163,8 @@ class AgentStreamExecutor:
         Args:
             retry_on_empty: Whether to retry once if empty response is received
             retry_count: Current retry attempt (internal use)
-            max_retries: Maximum number of retries for API errors
+            max_retries: Maximum number of retries for API errors. None reads
+                ``chat_max_retries`` from config.
             _overflow_stage: Context-overflow recovery escalation level (internal):
                 0 = first hit, 1 = after aggressive trim, 2 = after hard compaction.
             _on_fallback: Whether this attempt is already running on a fallback
@@ -2184,6 +2185,13 @@ class AgentStreamExecutor:
             model that chose to stop from one cut off at the output token limit
             ("length" / "max_tokens").
         """
+        if max_retries is None:
+            from config import conf
+            max_retries = conf().get("chat_max_retries", 3)
+            if type(max_retries) is not int or max_retries < 0:
+                logger.warning(f"[Agent] Invalid chat_max_retries {max_retries!r}, using 3")
+                max_retries = 3
+
         # Validate and fix message history (e.g. orphaned tool_result blocks).
         # Context trimming is done once in run_stream() before the loop starts,
         # NOT here — trimming mid-execution would strip the current run's

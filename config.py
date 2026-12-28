@@ -49,6 +49,8 @@ available_setting = {
     # chatgpt model; when use_azure_chatgpt is true, this is the Azure model deployment name
     "model": "deepseek-flash",  # options: gpt-4o, gpt-4o-mini, gpt-4-turbo, claude-3-sonnet, wenxin, moonshot, qwen-turbo, xunfei, glm-4, minimax, gemini, etc. See common/const.py for the full list
     "bot_type": "",  # optional; for OpenAI-compatible third-party services set "openai" or "custom" (in custom mode switching model won't auto-switch bot_type). See common/const.py for bot names; inferred from model name if left empty
+    # Additional attempts per primary streaming call. Zero disables retries.
+    "chat_max_retries": 3,
     # Fallback chat models, tried in order after the primary one has failed
     # permanently for a turn (all retries exhausted). Opt-in: an empty `chain`
     # disables the switch and the error surfaces as before.
