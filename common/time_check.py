@@ -16,7 +16,9 @@ def time_checker(f):
             time_regex = re.compile(r"^([01]?[0-9]|2[0-3]):[0-5][0-9]$")
 
             if not (
-                time_regex.match(chat_start_time)
+                isinstance(chat_start_time, str)
+                and isinstance(chat_stop_time, str)
+                and time_regex.match(chat_start_time)
                 and (time_regex.match(chat_stop_time) or chat_stop_time == "24:00")
             ):
                 logger.warning("时间格式不正确，请在config.json中修改CHAT_START_TIME/CHAT_STOP_TIME。")
