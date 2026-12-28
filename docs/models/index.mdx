@@ -40,10 +40,4 @@ A snapshot of each provider's capabilities. "Text" refers to the main chat model
 
 ## Request Retries
 
-Model calls retry retryable failures, including HTTP 429 rate limits, according to `chat_max_retries` in `config.json`:
-
-| Parameter | Description | Default |
-| --- | --- | --- |
-| `chat_max_retries` | Additional attempts for the primary streaming call. `0` disables retries; must be a non-negative integer. | `3` |
-
-Each streaming call reads the setting once, and fallback models still get one attempt each. For example, set it to `0` to fail over to a fallback model or surface the error without waiting through the built-in backoff.
+Set `chat_max_retries` in `config.json` (default `3`) to change how many times a failed main-model call is retried. `0` disables retries, so a fallback model (if configured) or the error comes up immediately.

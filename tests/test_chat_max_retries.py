@@ -28,13 +28,15 @@ def _executor(model, event=None, monkeypatch=None):
 
 
 @pytest.mark.parametrize("value", [True, -1, 0.5, "1"])
-def test_invalid_retry_budget_fails_before_dispatch(monkeypatch, value):
+def test_invalid_retry_budget_falls_back_to_default(monkeypatch, value):
     model = Mock(spec=["call_stream"])
-    executor = _executor(model, monkeypatch=monkeypatch)
+    model.call_stream.side_effect = RuntimeError("HTTP 429 rate limit")
+    executor = _executor(model, event=threading.Event(), monkeypatch=monkeypatch)
+    executor.cancel_event.wait = Mock()
     with patch("config.conf", return_value={"chat_max_retries": value}):
-        with pytest.raises(ValueError, match="chat_max_retries"):
+        with pytest.raises(Exception):
             executor._call_llm_stream(retry_on_empty=False)
-    model.call_stream.assert_not_called()
+    assert model.call_stream.call_count == 4
 
 
 @pytest.mark.parametrize(

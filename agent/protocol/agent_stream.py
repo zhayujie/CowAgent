@@ -2162,8 +2162,8 @@ class AgentStreamExecutor:
         Args:
             retry_on_empty: Whether to retry once if empty response is received
             retry_count: Current retry attempt (internal use)
-            max_retries: Maximum number of retries for API errors. When None,
-                reads ``chat_max_retries`` from config (default 3).
+            max_retries: Maximum number of retries for API errors. None reads
+                ``chat_max_retries`` from config.
             _overflow_stage: Context-overflow recovery escalation level (internal):
                 0 = first hit, 1 = after aggressive trim, 2 = after hard compaction.
             _on_fallback: Whether this attempt is already running on a fallback
@@ -2188,7 +2188,8 @@ class AgentStreamExecutor:
             from config import conf
             max_retries = conf().get("chat_max_retries", 3)
             if type(max_retries) is not int or max_retries < 0:
-                raise ValueError("chat_max_retries must be a non-negative integer")
+                logger.warning(f"[Agent] Invalid chat_max_retries {max_retries!r}, using 3")
+                max_retries = 3
 
         # Validate and fix message history (e.g. orphaned tool_result blocks).
         # Context trimming is done once in run_stream() before the loop starts,
