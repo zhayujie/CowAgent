@@ -167,14 +167,26 @@ function installContextUsagePopover() {
 
     let hoverTimer = null;
     let hideTimer = null;
+    // The card now opens above the whole composer, so crossing the gap from
+    // the button up to the card takes a little longer than before.
+    const HOVER_HIDE_DELAY = 300;
 
+    // Open above the whole composer card, not hugging the pie button: centred
+    // on the button the card landed right on top of the textarea and swallowed
+    // clicks meant for the input (the placeholder text area).
     const position = () => {
         const rect = btn.getBoundingClientRect();
+        const card = document.getElementById('composer-card');
+        let anchorTop = card ? card.getBoundingClientRect().top : rect.top;
+        const queue = document.getElementById('message-queue');
+        if (queue && !queue.classList.contains('hidden')) {
+            anchorTop = Math.min(anchorTop, queue.getBoundingClientRect().top);
+        }
         const elRect = _ctxUsageEl.getBoundingClientRect();
         let left = rect.left + rect.width / 2 - elRect.width / 2;
         left = Math.max(8, Math.min(left, window.innerWidth - elRect.width - 8));
         _ctxUsageEl.style.left = left + 'px';
-        _ctxUsageEl.style.top = (rect.top - elRect.height - 8) + 'px';
+        _ctxUsageEl.style.top = Math.max(8, anchorTop - elRect.height - 10) + 'px';
     };
 
     const hideCard = () => {
@@ -239,7 +251,7 @@ function installContextUsagePopover() {
     btn.addEventListener('mouseleave', () => {
         clearTimeout(hoverTimer);
         // Delay so the pointer can travel into the card without it vanishing.
-        hideTimer = setTimeout(hideCard, 180);
+        hideTimer = setTimeout(hideCard, HOVER_HIDE_DELAY);
     });
     // Click pins the card open (stays until an outside click / Esc).
     btn.addEventListener('click', (e) => {
@@ -260,7 +272,7 @@ function installContextUsagePopover() {
     // action buttons via delegation (innerHTML is rebuilt on every refresh).
     _ctxUsageEl.addEventListener('mouseenter', () => clearTimeout(hideTimer));
     _ctxUsageEl.addEventListener('mouseleave', () => {
-        hideTimer = setTimeout(hideCard, 180);
+        hideTimer = setTimeout(hideCard, HOVER_HIDE_DELAY);
     });
     _ctxUsageEl.addEventListener('click', (e) => {
         e.stopPropagation();
