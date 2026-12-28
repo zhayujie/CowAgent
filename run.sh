@@ -604,7 +604,7 @@ select_vendor() {
     local sel
     select_menu sel "$(t "选择模型厂商" "Select a model vendor")" \
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)" \
-        "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)" \
+        "Claude (claude-opus-5-6, claude-sonnet-5-6, etc.)" \
         "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)" \
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)" \
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)" \
@@ -684,7 +684,7 @@ configure_model() {
             select_vendor
             case "$vendor_choice" in
                 1) read_model_config "DeepSeek" "deepseek-flash" "DEEPSEEK_KEY" ;;
-                2) read_model_config "Claude" "claude-opus-5-5" "CLAUDE_KEY" ;;
+                2) read_model_config "Claude" "claude-opus-5-6" "CLAUDE_KEY" ;;
                 3) read_model_config "OpenAI" "gpt-6.2-sol" "OPENAI_KEY" ;;
                 4) read_model_config "Gemini" "gemini-4-neon" "GEMINI_KEY" ;;
                 5) read_model_config "MiniMax" "MiniMax-M3.1-Flash" "MINIMAX_KEY" ;;

@@ -39,7 +39,7 @@ def test_zhipu_exposes_native_effort_values_without_disable_aliases():
     assert _values(cap) == ["low", "medium", "high", "xhigh", "max"]
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+@pytest.mark.parametrize("model", ["claude-opus-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"])
 def test_claude_5_models_expose_all_effort_values(model):
     cap = get_reasoning_capability("claudeAPI", model)
 
