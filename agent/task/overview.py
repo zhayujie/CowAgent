@@ -97,7 +97,9 @@ def status_line(task: dict, now: Optional[float] = None) -> str:
 
 
 def task_line(task: dict, now: Optional[float] = None) -> str:
-    return f"#{task['id']}「{task.get('title') or ''}」{status_line(task, now)}"
+    from agent.task.notify import task_url
+
+    return f"#{task['id']}「{task.get('title') or ''}」{status_line(task, now)} {task_url(task)}".rstrip()
 
 
 def task_lines(tasks: List[dict], now: Optional[float] = None) -> List[str]:
@@ -139,6 +141,10 @@ def task_detail(task: dict, result_chars: int = 1500) -> str:
         i18n.t("状态：", "Status: ") + status_line(task),
         i18n.t("创建：", "Created: ") + _clock(task.get("created_at")),
     ]
+    from agent.task.notify import task_url_note
+
+    if task_url_note(task):
+        lines.append(task_url_note(task))
     if task.get("started_at"):
         lines.append(i18n.t("开始：", "Started: ") + _clock(task["started_at"]))
     if task.get("finished_at"):
