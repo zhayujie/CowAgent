@@ -3,7 +3,7 @@ title: web_search - Web Search
 description: "The web_search tool finds real-time information, news and research through multiple backends including Bocha, Baidu Qianfan, Zhipu, Tavily, Serply and SearXNG, configurable in the web console."
 ---
 
-Search the internet for real-time information, news, research, and more. Supports nineteen backends: Bocha, ERNIE, GLM, CowAgent, LinkAI, DeepSeek, AnySearch, Serply, Tavily, Outcrawl, Firecrawl, Context.dev, SpecStream, Olostep, SearchApi, SearXNG, Keenable, SerpApi, and TinyFish. Keenable also has a keyless anonymous mode that you turn on explicitly; each backend is used once its credentials (or that opt-in) are configured.
+Search the internet for real-time information, news, research, and more. Supports twenty backends: Bocha, ERNIE, GLM, CowAgent, LinkAI, DeepSeek, AnySearch, Serply, Tavily, Outcrawl, Firecrawl, Context.dev, SpecStream, Olostep, SearchApi, SearXNG, Keenable, SerpApi, TinyFish, and Seltz. Keenable also has a keyless anonymous mode that you turn on explicitly; each backend is used once its credentials (or that opt-in) are configured.
 
 <Tip>
   It is recommended to configure providers and routing strategy visually from the "Model Management → Search" panel in the [Web console](/channels/web), without manually editing the configuration file.
@@ -32,10 +32,13 @@ Search the internet for real-time information, news, research, and more. Support
 | Keenable | Optional `tools.web_search.keenable_api_key`, or `keenable_anonymous: true` for keyless use | [Keenable](https://keenable.ai) |
 | SerpApi | `tools.web_search.serpapi_api_key`, or `SERPAPI_API_KEY` | [SerpApi dashboard](https://serpapi.com/manage-api-key) ([Google Search API](https://serpapi.com/search-api)) |
 | TinyFish | `tools.web_search.tinyfish_api_key`, or `TINYFISH_API_KEY` | [TinyFish dashboard](https://agent.tinyfish.ai/api-keys) ([docs](https://docs.tinyfish.ai/tinysearch)) |
+| Seltz | `tools.web_search.seltz_api_key`, or `SELTZ_API_KEY` | [Seltz console](https://console.seltz.ai/api-keys) ([docs](https://docs.seltz.ai/search/search-concepts)) |
 
 SerpApi makes one Google search per call and returns up to `count` organic results (maximum 10). It does not paginate, request generated summaries, or apply `freshness`. Calls use the configured SerpApi account's quota. Adding a key does not change which previously configured provider wins in automatic routing.
 
 TinyFish returns up to `count` results (maximum 10) from one page of results and applies `freshness`: `oneDay` to `oneYear` become a recency window, and a `YYYY-MM-DD..YYYY-MM-DD` range becomes a date window. It ignores `summary`. The key is sent in the `X-API-Key` header. Adding a key does not change which previously configured provider wins in automatic routing.
+
+Seltz returns up to `count` results, each with the passages of the page that best match the query, and applies `freshness`: `oneDay` to `oneYear` become a window ending now, and a `YYYY-MM-DD..YYYY-MM-DD` range becomes a date window. It ignores `summary`. The API returns no page title, so the title is the page's opening heading, or its site name when there is none. The key is sent in the `x-api-key` header. Adding a key does not change which previously configured provider wins in automatic routing.
 
 SerpApi Search and Extract send `api_key` in the request URL. HTTP client and proxy logs, including warnings, can contain the full URL. Redact the key before storing or sharing those logs. As with direct fetch, CowAgent checks the transfer deadline between chunks; a server that keeps sending small amounts of data can take longer.
 
@@ -56,7 +59,7 @@ Bocha, Serply, and Tavily require dedicated keys; Zhipu, ERNIE, CowAgent, LinkAI
 }
 ```
 
-- `auto` (default): the Agent intelligently picks among configured providers and may call multiple providers in a single task to gather more comprehensive results; when none is specified, falls back through `deepseek → bocha → qianfan → zhipu → cowagent → linkai → anysearch → serply → tavily → outcrawl → firecrawl → context → specstream → olostep → searchapi → searxng → keenable → serpapi → tinyfish`.
+- `auto` (default): the Agent intelligently picks among configured providers and may call multiple providers in a single task to gather more comprehensive results; when none is specified, falls back through `deepseek → bocha → qianfan → zhipu → cowagent → linkai → anysearch → serply → tavily → outcrawl → firecrawl → context → specstream → olostep → searchapi → searxng → keenable → serpapi → tinyfish → seltz`.
 
 - `fixed`: always use the provider specified in `provider`; falls back to the auto order if that provider's credentials are missing.
 
