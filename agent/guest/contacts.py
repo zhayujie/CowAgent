@@ -796,6 +796,7 @@ def _merged_view(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     pick["role"] = ADMIN if any(r["role"] == ADMIN for r in rows) else first["role"]
     pick["messages"] = sum(r["messages"] for r in rows)
     view = contact_view(pick)
+    view["member"] = next((m for m in map(_member_view, rows) if m), None)
     view["accounts"] = [{"instance_id": r["instance_id"], "id": r["external_id"], "messages": r["messages"],
                          "last_seen": r["last_seen"]} for r in rows]
     return view

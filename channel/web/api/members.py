@@ -186,21 +186,13 @@ class MemberContactsHandler:
         _require_auth()
         access.require_admin()
         from agent.guest import store
-        from agent.guest.contacts import contact_view
+        from agent.guest.contacts import merge_contacts
         from agent.task.targets import channel_label
 
-        query = (web.input(query="").query or "").strip().lower()
-        found = []
-        for row in store.list_contacts():
-            if row["kind"] != "user" or row["source"] == "web":
-                continue
-            names = (row.get("alias"), row["name"], row["external_id"])
-            if query and not any(query in str(n or "").lower() for n in names):
-                continue
-            found.append({**contact_view(row), "channel_label": channel_label(row["source"])})
-            if len(found) >= self._LIMIT:
-                break
-        return _json({"status": "success", "contacts": found})
+        rows = [r for r in store.list_contacts() if r["kind"] == "user" and r["source"] != "web"]
+        found = merge_contacts(rows, web.input(query="").query)[:self._LIMIT]
+        return _json({"status": "success", "contacts": [
+            {**c, "channel_label": channel_label(c["channel_type"])} for c in found]})
 
 
 class MemberIdentitiesHandler:

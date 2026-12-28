@@ -314,7 +314,9 @@ def test_a_contact_becomes_a_member_with_their_account_linked(app):
     made = owner("POST", "/api/members", name="Lin", username="lin", password="secret-1", contact=pick)["member"]
     assert [(i["name"], i["avatar"]) for i in made["identities"]] == [("Lin W", "https://example.com/a.png")]
     assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2"), CHANNEL).member_id == made["id"]
-    assert owner("GET", "/api/members/contacts")["contacts"][0]["member"]["name"] == "Lin"
+    _contact("ou_other", "Lin W", instance="feishu-2", person_id="on_1")
+    listed = owner("GET", "/api/members/contacts")["contacts"]
+    assert [(c["member"]["name"], len(c["accounts"])) for c in listed] == [("Lin", 2)]
 
     wu = _add("Wu", "wu")
     assert owner("POST", f"/api/members/{wu.id}/identities", **pick)["member"]["identities"]
