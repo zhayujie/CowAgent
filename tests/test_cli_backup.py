@@ -158,6 +158,44 @@ def test_backup_replace_failure_preserves_existing_archive(tmp_path, monkeypatch
     assert list(output_dir.iterdir()) == [archive]
 
 
+@pytest.mark.parametrize("command", ["backup", "restore"])
+def test_directory_read_error_preserves_archive_and_workspace(tmp_path, monkeypatch, command):
+    data = tmp_path / "data"
+    workspace = tmp_path / "workspace"
+    notes = workspace / "memory"
+    notes.mkdir(parents=True)
+    _write_json(data / "config.json", {"agent_workspace": str(workspace)})
+    monkeypatch.setenv("COW_DATA_DIR", str(data))
+    monkeypatch.setattr("cli.commands.process._read_pid", lambda: None)
+    (notes / "note.md").write_bytes(b"keep this note")
+    memory = workspace / "MEMORY.md"
+    memory.write_bytes(b"archived")
+    archive = tmp_path / "backup.zip"
+    create_backup_archive(archive, data, workspace)
+    original = archive.read_bytes()
+    memory.write_bytes(b"current")
+
+    scandir = os.scandir
+
+    def list_directory(path):
+        if not isinstance(path, int) and Path(path) == notes.resolve():
+            raise PermissionError(errno.EACCES, "cannot list directory", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", list_directory)
+    if command == "backup":
+        result = CliRunner().invoke(backup.backup_command, ["-o", str(archive)])
+    else:
+        result = CliRunner().invoke(backup.restore_command, [str(archive), "--yes"])
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, PermissionError)
+    assert result.exception.filename == str(notes.resolve())
+    assert archive.read_bytes() == original
+    assert memory.read_bytes() == b"current"
+    assert not list(tmp_path.glob("cow-pre-restore-*.zip"))
+
+
 def test_restore_merges_without_deleting_unrelated_files(tmp_path):
     source_data = tmp_path / "source-data"
     source_workspace = tmp_path / "source-workspace"
