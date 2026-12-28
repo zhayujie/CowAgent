@@ -46,7 +46,7 @@ interface ServerState {
   activeId: string | null;
   authed: boolean;
   realtimeStatus: RealtimeStatus;
-  /** Why the login screen took over from a signed-in server, shown there once. */
+  /** What is wrong with the active server beyond being out of reach, while it lasts. */
   problem: string | null;
   hydrate: () => Promise<void>;
   /** Redeem a pairing code for a token of this device's own and switch to that server. */
@@ -66,8 +66,13 @@ interface ServerState {
   switchTo: (id: string) => Promise<void>;
   removeServer: (id: string) => Promise<void>;
   logout: () => Promise<void>;
-  /** After a 401: sign out only once the server confirms the token is really dead. */
+  /**
+   * After a 401: step out only once the server itself says it no longer takes the token.
+   * The token is kept all the same, for the server may take it again (a data folder put back).
+   */
   expireIfSignedOut: () => Promise<void>;
+  /** Get the built-in agent answering again where it stopped, leaving what is on screen alone. */
+  reviveLocal: () => Promise<void>;
 }
 
 const SERVERS_KEY = 'servers';
@@ -128,13 +133,30 @@ export function describePairError(e: unknown): string {
   return describeConnectError(e);
 }
 
-async function persist(servers: ServerProfile[], activeId: string | null) {
+/** Saves the list as it is now, so that overlapping saves all write the latest. */
+async function persist() {
+  const {servers, activeId} = useServerStore.getState();
   await writeJSON(SERVERS_KEY, {servers, activeId} satisfies PersistedServers);
+}
+
+let lastMove = 0;
+
+/**
+ * Changing servers takes time, and the user may pick another meanwhile: the
+ * last pick wins. Returns whether the move begun here is still that one.
+ */
+function beginMove(): () => boolean {
+  const move = ++lastMove;
+  return () => move === lastMove;
 }
 
 /**
  * Hold the token back unless the server's address still leads to the device
  * that issued it. Pairings from before devices had ids take the first id seen.
+ *
+ * Something else answering is often passing (a Wi-Fi sign-in page, a proxy, a
+ * lent-out address), so the app stays on the server and carries on by itself
+ * once the device is back.
  */
 function guardIdentity(profile: ServerProfile, confirmed = false) {
   if (profile.local) {
@@ -147,18 +169,21 @@ function guardIdentity(profile: ServerProfile, confirmed = false) {
       info = await discover(profile.baseUrl, 8000);
     } catch (e) {
       const reason = e instanceof ApiError ? e.body?.reason : undefined;
-      if (reason === 'unreachable' || reason === 'timeout') {
+      // A gateway error comes from the proxy in front while the server restarts, not from another device.
+      const gateway = e instanceof ApiError && (e.status ?? 0) >= 500;
+      if (reason === 'unreachable' || reason === 'timeout' || gateway) {
         return 'unreachable';
       }
       // Something answers there, but not as a CowAgent this app works with.
-      onWrongDevice(profile, reason === 'outdated' ? describePairError(e) : undefined);
+      setProblem(profile.id, describePairError(e));
       return 'wrong_device';
     }
     const known = currentProfile(profile.id)?.instanceId ?? profile.instanceId;
     if (!sameDevice(known, info)) {
-      onWrongDevice(profile);
+      setProblem(profile.id, trf('connect_err_wrong_device', {name: profile.name}));
       return 'wrong_device';
     }
+    setProblem(profile.id, null);
     if (!known && info.id) {
       adoptInstanceId(profile.id, info.id);
     }
@@ -171,23 +196,16 @@ function currentProfile(id: string): ServerProfile | undefined {
 }
 
 function adoptInstanceId(id: string, instanceId: string) {
-  const {servers, activeId} = useServerStore.getState();
-  const next = servers.map(s => (s.id === id ? {...s, instanceId} : s));
+  const next = useServerStore.getState().servers.map(s => (s.id === id ? {...s, instanceId} : s));
   useServerStore.setState({servers: next});
-  persist(next, activeId).catch(() => undefined);
+  persist().catch(() => undefined);
 }
 
-/** The active server's address now answers as another machine: step out to the login screen. */
-function onWrongDevice(profile: ServerProfile, problem?: string) {
-  const {activeId, authed} = useServerStore.getState();
-  if (activeId !== profile.id || !authed) {
-    return;
+function setProblem(id: string, problem: string | null) {
+  const s = useServerStore.getState();
+  if (s.activeId === id && s.authed && s.problem !== problem) {
+    useServerStore.setState({problem});
   }
-  leaveActive();
-  useServerStore.setState({
-    authed: false,
-    problem: problem ?? trf('connect_err_wrong_device', {name: profile.name}),
-  });
 }
 
 /**
@@ -217,6 +235,10 @@ async function startRealtime(
     return;
   }
   const lastSeq = await readJSON<number>(seqKey(server.id), 0);
+  if (http.getToken() !== token) {
+    // Switched away while reading.
+    return;
+  }
   realtime.start({
     url,
     token,
@@ -234,6 +256,7 @@ async function signIn(
   baseUrl: string,
   password: string,
   identity: {id: string; name?: string; local?: boolean},
+  current = beginMove(),
 ) {
   if (!identity.local) {
     await requireCurrentServer(baseUrl);
@@ -242,10 +265,12 @@ async function signIn(
   if (!info.auth_required) {
     throw new ApiError('server', tr('login_err_no_password'));
   }
-  http.setBaseUrl(baseUrl);
-  const token = await login(password);
+  const token = await login(password, baseUrl);
   if (!token) {
     throw new ApiError('server', tr('login_err_no_token'));
+  }
+  if (!current()) {
+    return;
   }
   await activate(
     {
@@ -256,19 +281,20 @@ async function signIn(
       ...(identity.local ? {local: true} : {via: 'password' as const}),
     },
     token,
+    current,
   );
 }
 
 /** Save a server with the token just issued for it and make it the active one. */
-async function activate(profile: ServerProfile, token: string) {
-  const servers = [profile, ...useServerStore.getState().servers.filter(s => s.id !== profile.id)];
+async function activate(profile: ServerProfile, token: string, current = beginMove()) {
   await secureStore.set(tokenKey(profile.id), token);
-  await persist(servers, profile.id);
-  http.setBaseUrl(profile.baseUrl);
-  http.setToken(token);
+  if (!current()) {
+    return;
+  }
+  const servers = [profile, ...useServerStore.getState().servers.filter(s => s.id !== profile.id)];
   // Just paired or signed in there.
-  guardIdentity(profile, true);
-  useServerStore.setState({servers, activeId: profile.id, authed: true, problem: null});
+  enter(profile, token, {servers, confirmed: true});
+  await persist();
   await startRealtime(profile, token, s => useServerStore.setState({realtimeStatus: s}));
 }
 
@@ -282,6 +308,26 @@ async function syncKernelLanguage() {
     await langs.hydrate();
   }
   await updateConfig({cow_lang: getLang()}).catch(() => undefined);
+}
+
+/**
+ * Move to a server in one step, with nothing awaited in between. Leaving drops
+ * the stores' data, which makes screens reload; a request made while the old
+ * server was still active but its token already gone would come back as a 401
+ * and sign the app out of it for good.
+ */
+function enter(
+  profile: ServerProfile,
+  token: string | null,
+  {servers = useServerStore.getState().servers, confirmed = false} = {},
+) {
+  if (useServerStore.getState().authed) {
+    leaveActive();
+  }
+  http.setBaseUrl(profile.baseUrl);
+  http.setToken(token);
+  guardIdentity(profile, confirmed);
+  useServerStore.setState({servers, activeId: profile.id, authed: !!token, problem: null});
 }
 
 /** Drop the active server's live state; its token stays, so switching back needs no password. */
@@ -357,9 +403,6 @@ export const useServerStore = create<ServerState>((set, get) => ({
     const result = await redeem(target);
     const id = serverIdFor(result.baseUrl);
     const previous = await secureStore.get(tokenKey(id));
-    if (get().authed) {
-      leaveActive();
-    }
     const wsUrl = get().servers.find(s => s.id === id)?.wsUrl ?? null;
     await activate(
       {id, name: result.name, baseUrl: result.baseUrl, wsUrl, via: 'pairing', instanceId: result.instanceId || undefined},
@@ -386,11 +429,11 @@ export const useServerStore = create<ServerState>((set, get) => ({
     };
     const next = [...servers.filter(s => s.id !== id), profile];
     await secureStore.set(tokenKey(id), result.token);
-    await persist(next, activeId);
     if (id === activeId) {
       http.setToken(result.token);
     }
     set({servers: next});
+    await persist();
     if (isDeviceToken(previous) && previous !== result.token && id !== activeId) {
       revokeToken(result.baseUrl, previous!, result.instanceId);
     }
@@ -414,21 +457,28 @@ export const useServerStore = create<ServerState>((set, get) => ({
   },
 
   switchTo: async id => {
+    const current = beginMove();
     const {activeId, authed, servers} = get();
     if (id === activeId && authed) {
       return;
     }
     if (id === LOCAL_SERVER_ID) {
-      // Started before leaving, so a kernel that fails to come up keeps the current server.
-      const {baseUrl, password} = await startLocalKernel();
-      leaveActive();
+      // Started and signed in to before leaving, so a kernel that fails to come up keeps the current server.
       try {
-        await signIn(baseUrl, password, {id: LOCAL_SERVER_ID, local: true});
+        const {baseUrl, password} = await startLocalKernel();
+        if (!current()) {
+          return;
+        }
+        await signIn(baseUrl, password, {id: LOCAL_SERVER_ID, local: true}, current);
+      } catch (e) {
+        if (current()) {
+          throw e;
+        }
+        return;
+      }
+      if (current()) {
         // Wait so the first reply already follows the app language.
         await syncKernelLanguage();
-      } catch (e) {
-        set({activeId: LOCAL_SERVER_ID, authed: false});
-        throw e;
       }
       return;
     }
@@ -437,23 +487,21 @@ export const useServerStore = create<ServerState>((set, get) => ({
       return;
     }
     const token = await secureStore.get(tokenKey(id));
-    leaveActive();
-    http.setBaseUrl(target.baseUrl);
-    http.setToken(token);
-    guardIdentity(target);
-    await persist(servers, id);
-    set({activeId: id, authed: !!token, problem: null});
+    if (!current()) {
+      return;
+    }
+    enter(target, token);
+    await persist().catch(() => undefined);
     if (token) {
       await startRealtime(target, token, s => set({realtimeStatus: s}));
     }
   },
 
   removeServer: async id => {
-    const {servers, activeId} = get();
-    if (id === activeId) {
+    const {servers} = get();
+    if (id === get().activeId) {
       return;
     }
-    const rest = servers.filter(s => s.id !== id);
     const target = servers.find(s => s.id === id);
     const token = await secureStore.get(tokenKey(id));
     if (target && token && !target.local) {
@@ -461,8 +509,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
     }
     await secureStore.remove(tokenKey(id));
     await removeKey(seqKey(id));
-    await persist(rest, activeId);
-    set({servers: rest});
+    set(s => ({servers: s.servers.filter(x => x.id !== id)}));
+    await persist();
   },
 
   logout: async () => {
@@ -482,16 +530,64 @@ export const useServerStore = create<ServerState>((set, get) => ({
   },
 
   expireIfSignedOut: async () => {
-    // A failed check (offline, timeout) is no proof the token is dead.
+    const {activeId} = get();
+    if (activeServer()?.local) {
+      // This app holds its password, so there is never a need to ask.
+      await get().reviveLocal();
+      return;
+    }
+    const token = http.getToken();
+    if (!token) {
+      // Nothing was sent that the server could have rejected.
+      return;
+    }
+    // A failed check is no proof the token is dead: offline, or a gateway in front refusing (the server answers 200).
     const dead = await checkAuth().then(
       r => r.auth_required && !r.authenticated,
-      e => e instanceof ApiError && e.kind === 'unauthorized',
+      () => false,
     );
-    if (dead && get().authed) {
-      await get().logout();
+    // Only the sign-in that was checked: the app may have moved to another server meanwhile.
+    if (dead && get().authed && get().activeId === activeId && http.getToken() === token) {
+      const name = activeServer()?.name ?? '';
+      leaveActive();
+      set({authed: false, problem: trf('connect_err_signed_out', {name})});
     }
   },
+
+  reviveLocal: () =>
+    (reviving ??= reviveKernel().finally(() => {
+      reviving = null;
+    })),
 }));
+
+let reviving: Promise<void> | null = null;
+
+async function reviveKernel() {
+  const inUse = () => useServerStore.getState().authed && !!activeServer()?.local;
+  if (!inUse()) {
+    return;
+  }
+  try {
+    const {baseUrl, password} = await startLocalKernel();
+    if (!inUse()) {
+      return;
+    }
+    if (baseUrl === http.getBaseUrl() && (await checkAuth()).authenticated) {
+      return;
+    }
+    const token = await login(password, baseUrl);
+    if (!token || !inUse()) {
+      return;
+    }
+    http.setBaseUrl(baseUrl);
+    http.setToken(token);
+    useServerStore.setState(s => ({servers: s.servers.map(x => (x.local ? {...x, baseUrl} : x))}));
+    await secureStore.set(tokenKey(LOCAL_SERVER_ID), token);
+    await persist();
+  } catch {
+    // Still not up; the next check tries again.
+  }
+}
 
 /** Takes the name the active server goes by now, renamed there or from another client. */
 export function noteServerName(name: string | undefined) {
@@ -499,10 +595,9 @@ export function noteServerName(name: string | undefined) {
   if (!name || !profile || profile.local || profile.name === name) {
     return;
   }
-  const {servers, activeId} = useServerStore.getState();
-  const next = servers.map(s => (s.id === profile.id ? {...s, name} : s));
+  const next = useServerStore.getState().servers.map(s => (s.id === profile.id ? {...s, name} : s));
   useServerStore.setState({servers: next});
-  persist(next, activeId).catch(() => undefined);
+  persist().catch(() => undefined);
 }
 
 /** The token this app holds for a saved server, to drive it without switching to it. */

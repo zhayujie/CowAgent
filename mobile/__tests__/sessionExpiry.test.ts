@@ -77,11 +77,16 @@ it('stays signed in when the device cannot be confirmed over a flaky network', a
   await expect(http.request('/api/sessions')).resolves.toMatchObject({status: 'success'});
 });
 
-it('still signs out once the server rejects the token itself', async () => {
+it('steps out once the server rejects the token itself, keeping it to try again', async () => {
   tokenValid = false;
 
   await useSessionStore.getState().refresh();
 
   expect(useServerStore.getState().authed).toBe(false);
-  expect(await secureStore.get(`token:${home.id}`)).toBeNull();
+  expect(useServerStore.getState().problem).toContain('Home');
+  expect(await secureStore.get(`token:${home.id}`)).toBe(TOKEN);
+
+  tokenValid = true;
+  await useServerStore.getState().switchTo(home.id);
+  await expect(http.request('/api/sessions')).resolves.toMatchObject({status: 'success'});
 });

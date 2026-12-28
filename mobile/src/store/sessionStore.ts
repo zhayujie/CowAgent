@@ -7,7 +7,7 @@ import {
   setProjectOrder,
   updateSession,
 } from '../api/cowApi';
-import {ApiError} from '../api/http';
+import {ApiError, http} from '../api/http';
 import type {SessionItem, SpaceSummary} from '../protocol/events';
 import {readJSON, writeJSON} from '../storage/kv';
 import {DEFAULT_SPACE} from '../utils/sessionGroups';
@@ -91,6 +91,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     collapsed: [],
 
     refresh: async () => {
+      const server = http.getBaseUrl();
       set({loading: true, error: null});
       readCollapsed();
       try {
@@ -107,6 +108,10 @@ export const useSessionStore = create<SessionState>((set, get) => {
           spacePages: {},
         });
       } catch (e) {
+        if (http.getBaseUrl() !== server) {
+          // The list now belongs to the server switched to.
+          return;
+        }
         set({loading: false, error: await handleError(e)});
       }
     },
@@ -116,6 +121,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
       if (!hasMore || loading || loadingMore) {
         return;
       }
+      const server = http.getBaseUrl();
       set({loadingMore: true});
       try {
         const res = await getSessions(page + 1, PAGE_SIZE);
@@ -127,6 +133,9 @@ export const useSessionStore = create<SessionState>((set, get) => {
           loadingMore: false,
         }));
       } catch (e) {
+        if (http.getBaseUrl() !== server) {
+          return;
+        }
         set({loadingMore: false, error: await handleError(e)});
       }
     },

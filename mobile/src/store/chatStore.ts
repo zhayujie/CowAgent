@@ -1147,7 +1147,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         }
         follow(turn, ctl, res.request_id, agentId);
       } catch (e) {
-        if (ctl.stopped) {
+        // Stopped, or the server was left while the message was posting: its history has the outcome.
+        if (ctl.stopped || get().active[sessionId]?.stop !== ctl.stop) {
           return;
         }
         patch(sessionId, botMsg.id, m => ({

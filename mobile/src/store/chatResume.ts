@@ -3,9 +3,11 @@ import {readJSON, writeJSON} from '../storage/kv';
 
 /**
  * However the app was closed (swiped away, ended by the system for memory, or crashed),
- * it opens again on the chat it was showing, draft and all.
+ * it opens again on the chat it was showing, draft and all. Switching servers works the
+ * same way: each one opens again on the chat it was left on, with any reply still running.
  */
 const KEY = 'chat:resume';
+const LEFT_KEY = 'chat:left';
 
 export interface OpenChat {
   serverId: string;
@@ -17,6 +19,8 @@ export interface OpenChat {
 
 let resumable: OpenChat | null = null;
 let open: OpenChat | null = null;
+/** The chat each server other than the current one was left on. */
+let left: Record<string, OpenChat> = {};
 
 function save() {
   if (open) {
@@ -25,16 +29,31 @@ function save() {
 }
 
 export async function loadChatResume(): Promise<void> {
-  resumable = await readJSON<OpenChat | null>(KEY, null);
+  [resumable, left] = await Promise.all([
+    readJSON<OpenChat | null>(KEY, null),
+    readJSON<Record<string, OpenChat>>(LEFT_KEY, {}),
+  ]);
 }
 
-/** The chat to come back to on `serverId`, until a chat screen has opened. */
+/** The chat to come back to on `serverId`, until a chat screen has opened there. */
 export function chatToResume(serverId: string | null): OpenChat | null {
-  return resumable && resumable.serverId === serverId ? resumable : null;
+  if (!serverId) {
+    return null;
+  }
+  if (resumable?.serverId === serverId) {
+    return resumable;
+  }
+  return left[serverId] ?? null;
 }
 
 /** The chat on screen: saved when it changes, and with its draft as the app leaves for the background. */
 export function trackOpenChat(chat: OpenChat): void {
+  const before = open ?? resumable;
+  if (before?.serverId !== chat.serverId) {
+    left = before ? {...left, [before.serverId]: before} : {...left};
+    delete left[chat.serverId];
+    writeJSON(LEFT_KEY, left).catch(() => undefined);
+  }
   resumable = null;
   const moved =
     !open || open.serverId !== chat.serverId || open.sessionId !== chat.sessionId || open.isNew !== chat.isNew;

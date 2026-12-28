@@ -1,16 +1,16 @@
 import {AppState} from 'react-native';
 import {create} from 'zustand';
-import {http} from '../api/http';
+import {http, isGatewayError} from '../api/http';
 import {activeServer, useServerStore} from './serverStore';
 
 const PROBE_TIMEOUT_MS = 5000;
-/** How often a remote device that answers is checked on, while the app is open. */
+/** How often a device that answers is checked on, while the app is open. */
 const HEARTBEAT_MS = 30_000;
 /** Checks after a failure; it takes two failures in a row to call the device unreachable. */
 const RETRY_MS = [2000, 4000, 8000, 15_000];
 
 interface LinkState {
-  /** The remote device in use has stopped answering. */
+  /** The device in use has stopped answering. */
   down: boolean;
   /** A check asked for from the screen is under way. */
   checking: boolean;
@@ -24,10 +24,9 @@ let failing = false;
 let attempts = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-/** The address to watch: a remote device signed in to, never the kernel on this phone. */
+/** The address to watch: that of the device signed in to. */
 function watched(): string | null {
-  const server = activeServer();
-  return useServerStore.getState().authed && server && !server.local ? server.baseUrl : null;
+  return useServerStore.getState().authed ? (activeServer()?.baseUrl ?? null) : null;
 }
 
 function schedule(ms: number) {
@@ -51,6 +50,10 @@ function report(baseUrl: string, answered: boolean) {
   }
   if (failing) {
     useLinkStore.setState({down: true});
+    if (activeServer()?.local) {
+      // Nobody else can bring the kernel on this phone back.
+      useServerStore.getState().reviveLocal();
+    }
   }
   failing = true;
   schedule(RETRY_MS[Math.min(attempts, RETRY_MS.length - 1)]);
@@ -65,8 +68,9 @@ async function probe(): Promise<void> {
   const controller = new AbortController();
   const cut = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
-    await fetch(`${baseUrl}/api/health`, {credentials: 'omit', signal: controller.signal});
-    report(baseUrl, true);
+    const res = await fetch(`${baseUrl}/api/health`, {credentials: 'omit', signal: controller.signal});
+    // Whatever answers has to be the device itself, or requests would go on failing.
+    report(baseUrl, !isGatewayError(res.status) && (await http.confirmIdentity()) === 'ok');
   } catch {
     report(baseUrl, false);
   } finally {

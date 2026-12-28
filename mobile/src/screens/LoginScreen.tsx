@@ -32,7 +32,8 @@ import {ChoiceSheet, ConfirmSheet} from '../components/settings';
 import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {tr, trf, useLangStore, type Lang} from '../i18n';
 import {isLocalKernelAvailable, LOCAL_SERVER_ID} from '../kernel/localKernel';
-import {activeServer, describeConnectError, useServerStore} from '../store/serverStore';
+import {hostOf} from '../components/ServerPicker';
+import {activeServer, describeConnectError, savedToken, useServerStore, type ServerProfile} from '../store/serverStore';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
 import {AvoidKeyboard, useRevealFocused} from '../components/AvoidKeyboard';
@@ -153,11 +154,27 @@ export function LoginScreen() {
     setTimeout(() => setStep('manual'), scanning ? SHEET_DISMISS_MS : 0);
   };
 
-  const startLocal = async () => {
+  // Paired before and still holding a token: one tap away, with no code to scan.
+  const servers = useServerStore(s => s.servers);
+  const [saved, setSaved] = useState<ServerProfile[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const remotes = servers.filter(s => !s.local);
+    Promise.all(remotes.map(s => savedToken(s.id).catch(() => null))).then(tokens => {
+      if (alive) {
+        setSaved(remotes.filter((_, i) => tokens[i]));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [servers]);
+
+  const start = async (id: string) => {
     setPending(true);
     clearErrors();
     try {
-      await useServerStore.getState().switchTo(LOCAL_SERVER_ID);
+      await useServerStore.getState().switchTo(id);
     } catch (e) {
       setFormError(describeConnectError(e));
     } finally {
@@ -170,7 +187,7 @@ export function LoginScreen() {
       return;
     }
     if (target === 'local') {
-      startLocal();
+      start(LOCAL_SERVER_ID);
       return;
     }
     clearErrors();
@@ -271,6 +288,27 @@ export function LoginScreen() {
             <Text style={styles.lead}>{local ? tr('connect_welcome_lead') : tr('connect_welcome_lead_remote')}</Text>
 
             {errorBox}
+
+            {saved.length > 0 && <Text style={styles.label}>{tr('connect_saved')}</Text>}
+            {saved.map(s => (
+              <Pressable
+                key={s.id}
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => start(s.id)}
+                style={({pressed}) => [styles.saved, pressed && styles.savedPressed]}>
+                <Icon icon={faDesktop} size={14} color={t.t2} />
+                <View style={styles.savedText}>
+                  <Text style={styles.savedName} numberOfLines={1}>
+                    {s.name}
+                  </Text>
+                  <Text style={styles.savedHost} numberOfLines={1}>
+                    {hostOf(s.baseUrl)}
+                  </Text>
+                </View>
+                <Text style={styles.savedAction}>{tr('connect_again')}</Text>
+              </Pressable>
+            ))}
 
             <View style={styles.spacer} />
             <Pressable
@@ -455,6 +493,22 @@ const useStyles = makeStyles(t => ({
     marginTop: 12,
   },
   remoteLinkText: {fontSize: 14, color: t.t2, fontWeight: '500'},
+  saved: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    marginBottom: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+    backgroundColor: t.bg2,
+  },
+  savedPressed: {opacity: 0.6},
+  savedText: {flex: 1, gap: 2},
+  savedName: {fontSize: 15, color: t.t1, fontWeight: '500'},
+  savedHost: {fontSize: 12, color: t.t3},
+  savedAction: {fontSize: 14, color: t.accent, fontWeight: '600'},
   label: {fontSize: 12, color: t.t3, marginBottom: 8, marginTop: 4, letterSpacing: 0.2},
   input: {
     height: 48,
