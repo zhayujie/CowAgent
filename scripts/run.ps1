@@ -531,7 +531,7 @@ function Add-ScriptsDirToPath {
 # Each entry: Provider / default model name / config key field / optional base.
 $ModelChoices = @{
     1  = @{ Provider = "DeepSeek";                Default = "deepseek-flash";                      Field = "deepseek_api_key" }
-    2  = @{ Provider = "Claude";                  Default = "claude-opus-5-5";                     Field = "claude_api_key";    BaseField = "claude_api_base" }
+    2  = @{ Provider = "Claude";                  Default = "claude-opus-5-6";                     Field = "claude_api_key";    BaseField = "claude_api_base" }
     3  = @{ Provider = "Gemini";                  Default = "gemini-4-neon";                       Field = "gemini_api_key";    BaseField = "gemini_api_base" }
     4  = @{ Provider = "OpenAI";                  Default = "gpt-6.2-sol";                         Field = "open_ai_api_key";   BaseField = "open_ai_api_base" }
     5  = @{ Provider = "MiniMax";                 Default = "MiniMax-M3.1-Flash";                  Field = "minimax_api_key" }
@@ -561,7 +561,7 @@ function Select-Vendor {
     Write-Host ""
     $options = @(
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)",
-        "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)",
+        "Claude (claude-opus-5-6, claude-sonnet-5-6, etc.)",
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)",
         "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)",
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)",
