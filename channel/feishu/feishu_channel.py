@@ -2243,9 +2243,9 @@ class FeiShuChanel(ChatChannel):
         temp_file = None
 
         try:
-            # For file:// URLs (local files), upload directly
-            if video_url.startswith("file://"):
-                local_path = video_url[7:]  # Remove file:// prefix
+            # Local files (file:// URLs or plain paths), upload directly
+            if not video_url.startswith(("http://", "https://")):
+                local_path = video_url[7:] if video_url.startswith("file://") else video_url
                 if not os.path.exists(local_path):
                     logger.error(f"[FeiShu] local video file not found: {local_path}")
                     return None
@@ -2396,9 +2396,10 @@ class FeiShuChanel(ChatChannel):
         """
         logger.debug(f"[FeiShu] start process file, file_url={file_url}")
 
-        # Check if it's a local file path (file:// protocol)
-        if file_url.startswith("file://"):
-            local_path = file_url[7:]  # Remove "file://" prefix
+        # Local files come as file:// URLs or plain paths (the keyword plugin
+        # and the LinkAI bot hand over the path of the file they downloaded).
+        if not file_url.startswith(("http://", "https://")):
+            local_path = file_url[7:] if file_url.startswith("file://") else file_url
             logger.info(f"[FeiShu] uploading local file: {local_path}")
 
             if not os.path.exists(local_path):
