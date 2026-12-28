@@ -325,6 +325,11 @@ def _is_context_overflow(error_str_lower: str) -> bool:
     return any(m in error_str_lower for m in _CONTEXT_OVERFLOW_MARKERS)
 
 
+def _is_thinking_signature_error(error_str_lower: str) -> bool:
+    """Signed thinking was rejected, e.g. because what precedes it has changed since."""
+    return "signature" in error_str_lower and "thinking" in error_str_lower
+
+
 def _is_message_format_error(error_str_lower: str) -> bool:
     """Detect broken tool_use/tool_result pairing rejected by the provider.
 
@@ -664,6 +669,11 @@ class AgentStreamExecutor:
 
     # Audio and video the main model takes itself, one per run (see RunMedia).
     _run_media: Optional[RunMedia] = None
+    # Summaries that became ready during a run are written into the history once
+    # it is over; see _build_context_summary_callback. Writing one is instant,
+    # so all runs share the lock.
+    _summary_lock = threading.Lock()
+    _running = False
 
     def __init__(
             self,
@@ -761,6 +771,7 @@ class AgentStreamExecutor:
         # call sees it, then it is removed again: the user never wrote it, so
         # it must not be stored as a user turn or summarised into memory.
         self._pending_loop_hint: Optional[Dict[str, Any]] = None
+        self._late_summaries: List[Callable[[], None]] = []
 
     @staticmethod
     def _normalize_stream_usage(stream_usage: Dict[str, Any]) -> Dict[str, int]:
@@ -1431,6 +1442,9 @@ class AgentStreamExecutor:
         Returns:
             Final response text
         """
+        with self._summary_lock:
+            self._running = True
+
         # Add user message (Claude format - use content blocks for consistency)
         self.run_user_message = {
             "role": "user",
@@ -1943,6 +1957,7 @@ class AgentStreamExecutor:
             # cancel, an exception, or a run that ended on a tool turn. The
             # hint is not part of the conversation, so no exit may keep it.
             self._drop_pending_loop_hint()
+            self._write_late_summaries()
             if self._run_media is not None:
                 self._run_media.close()
             final_response = final_response.strip() if final_response else final_response
@@ -2510,6 +2525,19 @@ class AgentStreamExecutor:
             self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
+
+            # Thinking signed for a history that has changed since, e.g. by an image
+            # that is no longer sent. The model can go on without it.
+            if _is_thinking_signature_error(error_str_lower) and self._unsign_thinking():
+                logger.warning(f"[Agent] Signed thinking was rejected, retrying without it: {e}")
+                return self._call_llm_stream(
+                    retry_on_empty=retry_on_empty,
+                    retry_count=retry_count,
+                    max_retries=max_retries,
+                    _overflow_stage=_overflow_stage,
+                    _on_fallback=_on_fallback,
+                    _exhausted=_exhausted,
+                )
 
             # Same for audio and video, dropped before the images: far fewer
             # models take them, and they are the larger part of the request.
@@ -3655,6 +3683,11 @@ class AgentStreamExecutor:
 
         The callback is passed to flush_from_messages so that the same LLM
         call that writes daily memory also provides the in-context summary.
+
+        A summary that is ready during a run waits for its end: the history a
+        run has already sent must not change under it, or models that bind
+        their thinking to what precedes it reject the next request (and the
+        prompt cache is lost).
         """
         if not kept_turns:
             return None
@@ -3670,15 +3703,53 @@ class AgentStreamExecutor:
         def _on_summary_ready(summary: str):
             if not summary or not summary.strip():
                 return
-            target_block["text"] = build_compaction_summary_text(
-                summary, turn_count, original_text
-            )
-            logger.info(
-                f"📝 Context summary injected "
-                f"({len(summary)} chars, {turn_count} turns)"
-            )
+
+            def write():
+                target_block["text"] = build_compaction_summary_text(
+                    summary, turn_count, original_text
+                )
+                logger.info(
+                    f"📝 Context summary injected "
+                    f"({len(summary)} chars, {turn_count} turns)"
+                )
+
+            with self._summary_lock:
+                if self._running:
+                    self._late_summaries.append(write)
+                else:
+                    write()
 
         return _on_summary_ready
+
+    def _write_late_summaries(self) -> None:
+        """The run is over: write the summaries that were ready during it."""
+        with self._summary_lock:
+            self._running = False
+            summaries, self._late_summaries = self._late_summaries, []
+            for write in summaries:
+                write()
+
+    def _unsign_thinking(self) -> bool:
+        """Take the signatures off the history's thinking, which is then no longer sent.
+
+        False when there was none to take off."""
+        found = False
+        for msg in self.messages:
+            content = msg.get("content")
+            if msg.get("role") != "assistant" or not isinstance(content, list):
+                continue
+            blocks = []
+            for block in content:
+                kind = block.get("type") if isinstance(block, dict) else None
+                if kind == "redacted_thinking":
+                    found = True
+                    continue
+                if kind == "thinking" and "signature" in block:
+                    found = True
+                    block = {k: v for k, v in block.items() if k != "signature"}
+                blocks.append(block)
+            msg["content"] = blocks
+        return found
 
     def _token_budget_trim(self, turns: List[Dict], budget: int) -> Tuple[List[Dict], List[Dict]]:
         """
