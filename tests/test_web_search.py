@@ -1771,6 +1771,15 @@ class TestDeepSeekBackend(unittest.TestCase):
                 self.assertEqual(result.status, "error")
                 self.assertIn(fragment, result.result)
 
+    def test_search_deepseek_429_names_the_documented_limit(self):
+        """Search is limited to 100 QPS per account (text and image search share it)."""
+        with patch.object(web_search_module, "_get_api_key", return_value="k"), \
+                patch.object(web_search_module.requests, "post",
+                             return_value=_fake_response(429)):
+            result = self.tool._search_deepseek("q", 10, "noLimit", False)
+        self.assertIn("100 QPS", result.result)
+        self.assertNotIn("5 QPS", result.result)
+
     def test_search_deepseek_business_error_envelope(self):
         """Even on HTTP 200, the OpenAI-compatible {"error": ...} envelope is
         surfaced instead of degrading to empty results."""
