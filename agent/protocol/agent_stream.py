@@ -2985,6 +2985,9 @@ class AgentStreamExecutor:
             self._record_tool_result(tool_name, arguments, False)
             return result
 
+        # Before the gate, so permissions are checked on the file really written.
+        arguments = self._aim_at_shared_knowledge(tool_name, arguments)
+
         # Permission gate. Resolved per call so switching mode mid-conversation
         # applies to the very next tool call. A refusal is reported as a normal
         # tool error: the model reads why, and can either take an allowed route
@@ -3184,6 +3187,22 @@ class AgentStreamExecutor:
                 **error_result
             })
             return error_result
+
+    def _aim_at_shared_knowledge(self, tool_name: str, arguments: Dict) -> Dict:
+        """Point a write or edit of ``knowledge/...`` at the shared base when that
+        is the one this Agent uses. In a project the path stays the project's."""
+        if tool_name not in ("write", "edit") or not isinstance(arguments, dict):
+            return arguments
+        if self.agent is None or getattr(self.agent, "project_dir", None):
+            return arguments
+        path = arguments.get("path")
+        workspace = getattr(self.agent, "workspace_dir", None)
+        if not isinstance(path, str) or not isinstance(workspace, str):
+            return arguments
+        from agent.tools.utils.memory_path import shared_knowledge_target
+
+        target = shared_knowledge_target(path.strip(), workspace)
+        return {**arguments, "path": target} if target else arguments
 
     def _permission_denial(self, tool_name: str, arguments: Dict) -> Optional[str]:
         """Reason this call is not allowed, or None when it may run.
