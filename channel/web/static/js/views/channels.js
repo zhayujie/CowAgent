@@ -894,7 +894,7 @@ function _onChannelAdminAdded(name, data) {
 // =====================================================================
 // Users: everyone the instance has met, across channels and guest pages
 // =====================================================================
-let _contactsState = {source: '', query: '', rows: [], sources: [], profiles: [], timer: null};
+let _contactsState = {source: '', query: '', rows: [], sources: [], profiles: [], bots: {}, timer: null};
 
 function _contactSourceLabel(source) {
     if (source === 'web') return t('contacts_source_web');
@@ -923,6 +923,7 @@ async function fetchContacts() {
         _contactsState.rows = data.contacts || [];
         _contactsState.sources = data.sources || [];
         _contactsState.profiles = data.profiles || [];
+        _contactsState.bots = data.bots || {};
         renderContacts();
     } catch (e) {
         _wsToast(e.message || t('channels_save_error'));
@@ -962,7 +963,7 @@ function renderContacts() {
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(name)}</span>${badge}
                 </div>
-                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(_contactWhere(c, reported))} · <span class="font-mono">${escapeHtml(c.id)}</span></div>
+                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(_contactWhere(c, reported))}${_contactOneId(c) ? ` · <span class="font-mono">${escapeHtml(c.id)}</span>` : ''}</div>
             </div>
             <div class="text-xs text-slate-400 dark:text-slate-500 text-right whitespace-nowrap">
                 <div>${c.messages ? escapeHtml(t('contacts_messages').replace('{n}', c.messages)) : ''}</div>
@@ -984,10 +985,24 @@ function _contactWhere(c, reported) {
     if (web) {
         const page = _contactsState.profiles.find(p => p.slug === c.instance_id);
         parts.push(page ? page.name : c.instance_id);
-    } else if (c.instance_id && c.instance_id !== c.channel_type) {
-        parts.push(c.instance_id);
+    } else {
+        const bots = _contactAccounts(c).map(a => a.instance_id).filter(id => id && id !== c.channel_type);
+        if (bots.length) parts.push(bots.map(_contactBotName).join(', '));
     }
     return parts.join(' · ');
+}
+
+// One person or group may have met several bots, under one id or one per bot.
+function _contactAccounts(c) {
+    return c.accounts && c.accounts.length ? c.accounts : [{ instance_id: c.instance_id, id: c.id }];
+}
+
+function _contactOneId(c) {
+    return _contactAccounts(c).every(a => a.id === c.id);
+}
+
+function _contactBotName(instanceId) {
+    return _contactsState.bots[instanceId] || instanceId;
 }
 
 // The owner's own name and avatar for a contact, shown instead of the channel's.
@@ -1018,7 +1033,10 @@ function openContactEditor(index) {
     _contactEdit = { c, avatar: c.alias_avatar || '' };
     input.value = c.alias || '';
     input.placeholder = c.channel_name || _contactDefaultName(c);
-    document.getElementById('contact-edit-meta').textContent = `${_contactWhere(c)} · ${c.id}`;
+    document.getElementById('contact-edit-meta').innerHTML = (_contactOneId(c)
+        ? [`${_contactWhere(c)} · ${c.id}`]
+        : _contactAccounts(c).map(a => `${_contactBotName(a.instance_id)} · ${a.id}`)
+    ).map(line => `<span class="block break-all">${escapeHtml(line)}</span>`).join('');
     _renderContactEditAvatar();
     overlay.classList.remove('hidden');
     setTimeout(() => input.focus(), 30);

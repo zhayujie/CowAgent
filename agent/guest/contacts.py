@@ -125,7 +125,7 @@ def sender_of(msg: Any, is_group: bool) -> tuple:
 
 
 def _record(context, channel, channel_type: str, instance_id: str, sender: str, name: str,
-            is_group: bool) -> None:
+            is_group: bool, person_id: str = "") -> None:
     receiver = str(context.get("receiver") or "").strip()
     session_id = str(context.get("session_id") or "").strip()
     msg = context.get("msg")
@@ -135,7 +135,7 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             row = store.touch_contact(
                 channel_type, instance_id, external_id=sender, name=name, avatar=avatar,
                 receiver="" if is_group else receiver, session_id="" if is_group else session_id,
-                count=True, user_id="" if is_group else _user_id(channel, msg),
+                count=True, user_id="" if is_group else _user_id(channel, msg), person_id=person_id,
             )
             _complete_profile(channel, row)
             if not name and row and not row.get("name"):
@@ -150,6 +150,19 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             _complete_profile(channel, row)
     except Exception as e:
         logger.warning(f"[Contacts] Could not record a contact: {e}")
+
+
+def person_id_of(channel, msg) -> str:
+    """The id a channel keeps for one person across all of its bots, from its
+    optional ``contact_person_id(msg)``; "" where ids differ per bot only."""
+    lookup = getattr(channel, "contact_person_id", None)
+    if not callable(lookup):
+        return ""
+    try:
+        return str(lookup(msg) or "").strip()
+    except Exception as e:
+        logger.debug(f"[Contacts] Person id lookup failed: {e}")
+        return ""
 
 
 def _user_id(channel, msg) -> str:
@@ -415,7 +428,7 @@ def _resolve(context, channel=None) -> Optional[Access]:
     instance_id = str(context.get("instance_id") or channel_type)
     is_group = bool(context.get("isgroup", False))
     sender, name = sender_of(msg, is_group)
-    _record(context, channel, channel_type, instance_id, sender, name, is_group)
+    _record(context, channel, channel_type, instance_id, sender, name, is_group, person_id_of(channel, msg))
 
     base = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group,
                   group_id=str(context.get("receiver") or "") if is_group else "")
@@ -697,15 +710,52 @@ def access_summary(channel_type: str, instance_id: str) -> Dict[str, Any]:
             "access_unclaimed": is_unclaimed(channel_type, instance_id)}
 
 
+def _same_contact(row: Dict[str, Any]) -> tuple:
+    """What tells that two bots met the same one. A chat has one id for every
+    bot in it. A person often has one per bot, so only the id the channel keeps
+    for them across its bots counts: an equal id or name alone could be
+    someone else's."""
+    if row["source"] != "web":
+        if row["kind"] == "group":
+            return row["source"], "group", row["external_id"]
+        if row.get("person_id"):
+            return row["source"], "person", row["person_id"]
+    return row["source"], row["instance_id"], row["kind"], row["external_id"]
+
+
+def _merged_view(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One contact from its rows, most recently seen first. It carries the id
+    of the latest; ``accounts`` lists them all."""
+    from agent.task.targets import has_real_name
+
+    first = rows[0]
+    named = next((r for r in rows if has_real_name(r["name"])), first)
+    pick = {**first, "name": named["name"]}
+    for key in ("avatar", "alias", "alias_avatar", "person_id"):
+        pick[key] = next((r[key] for r in rows if r.get(key)), "")
+    pick["role"] = ADMIN if any(r["role"] == ADMIN for r in rows) else first["role"]
+    pick["messages"] = sum(r["messages"] for r in rows)
+    view = contact_view(pick)
+    view["accounts"] = [{"instance_id": r["instance_id"], "id": r["external_id"], "messages": r["messages"],
+                         "last_seen": r["last_seen"]} for r in rows]
+    return view
+
+
+def merge_contacts(rows: List[Dict[str, Any]], query: str = "") -> List[Dict[str, Any]]:
+    """Views of these rows, one per person or group however many bots met
+    them; ``query`` keeps those with a matching name or id."""
+    query = (query or "").strip().lower()
+    met: Dict[tuple, List[Dict[str, Any]]] = {}
+    for row in rows:
+        met.setdefault(_same_contact(row), []).append(row)
+    return [_merged_view(same) for same in met.values()
+            if not query or any(query in str(r.get(k) or "").lower()
+                                for r in same for k in ("alias", "name", "external_id"))]
+
+
 def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[str, Any]]:
     """Everyone the instance has met, across channels and guest pages."""
-    query = (query or "").strip().lower()
-    out = []
-    for row in store.list_contacts(source=source, limit=limit):
-        if query and not any(query in str(row.get(k) or "").lower() for k in ("alias", "name", "external_id")):
-            continue
-        out.append(contact_view(row))
-    return out
+    return merge_contacts(store.list_contacts(source=source, limit=limit), query)
 
 
 ALIAS_MAX = 40
@@ -723,11 +773,15 @@ def set_alias(instance_id: str, external_id: str, kind: str, name: str, avatar: 
     if avatar and (len(avatar) > ALIAS_AVATAR_MAX or not _AVATAR_RE.match(avatar)):
         raise ValueError(i18n.t("头像需要是 64 KB 以内的 PNG、JPEG 或 WebP 图片",
                                 "Avatar must be a PNG, JPEG or WebP image under 64 KB"))
-    row = store.set_contact_alias(str(instance_id or ""), str(external_id or ""), kind,
-                                  alias=name, alias_avatar=avatar)
+    row = store.get_contact(str(instance_id or ""), str(external_id or ""), kind)
     if row is None:
         raise ValueError(i18n.t("找不到这个用户", "Contact not found"))
-    return contact_view(row)
+    # The same one as other bots know them.
+    same = [row] + [r for r in store.list_contacts(source=row["source"])
+                    if r["id"] != row["id"] and _same_contact(r) == _same_contact(row)]
+    same.sort(key=lambda r: r["last_seen"], reverse=True)
+    store.set_contact_alias([r["id"] for r in same], alias=name, alias_avatar=avatar)
+    return _merged_view([{**r, "alias": name, "alias_avatar": avatar} for r in same])
 
 
 # --- admins a channel can vouch for ------------------------------------------

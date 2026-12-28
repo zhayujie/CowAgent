@@ -2058,7 +2058,7 @@ class ApiClient {
   async listContacts(
     source: string,
     query: string
-  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; message?: string }> {
+  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; bots?: Record<string, string>; message?: string }> {
     return this.request('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ action: 'contacts_list', source, query }),

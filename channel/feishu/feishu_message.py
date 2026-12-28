@@ -293,6 +293,7 @@ class FeishuMessage(ChatMessage):
             self.attachments.extend(quoted["attachments"])
 
         self.from_user_id = sender.get("sender_id").get("open_id")
+        self.sender_union_id = sender.get("sender_id").get("union_id") or ""
         self.to_user_id = event.get("app_id")
         if is_group:
             # 群聊

@@ -1005,6 +1005,8 @@ export interface Contact {
   personal?: boolean
   messages: number
   last_seen: number
+  /** Every bot that met them, latest first; an older backend sends none. */
+  accounts?: { instance_id: string; id: string }[]
 }
 
 /** Settings for guests on a channel restricted to "guests with limits". */

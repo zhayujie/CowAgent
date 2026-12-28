@@ -2077,6 +2077,11 @@ class FeiShuChanel(ChatChannel):
             return {}
         return res.get("data") or {}
 
+    def contact_person_id(self, msg) -> str:
+        """An open_id differs from bot to bot; the union_id is the person's
+        across every app of the same developer."""
+        return getattr(msg, "sender_union_id", "") or ""
+
     def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
         """Name and avatar of a person (needs contact:user.base:readonly) or a
         group (needs im:chat:readonly or a similar chat scope)."""
