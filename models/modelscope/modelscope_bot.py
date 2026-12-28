@@ -689,10 +689,14 @@ class ModelScopeBot(Bot):
                             
                             index = tool_call_chunk.get("index", 0)
                             func_info = tool_call_chunk.get("function") or {}
+                            call_id = tool_call_chunk.get("id") or ""
                             
                             if index not in current_tool_calls:
+                                # Only the first delta needs a fallback. A new ID and
+                                # name on an argument fragment would start another call.
+                                call_id = call_id or "call_{}".format(index)
                                 current_tool_calls[index] = {
-                                    "id": tool_call_chunk.get("id") or "",
+                                    "id": call_id,
                                     "name": func_info.get("name") or "",
                                     "arguments": ""
                                 }
@@ -706,10 +710,10 @@ class ModelScopeBot(Bot):
                             
                             cleaned_chunk = {
                                 "index": index,
-                                "id": tool_call_chunk.get("id") or "call_{}".format(index),
+                                "id": call_id,
                                 "type": "function",
                                 "function": {
-                                    "name": func_info.get("name") or current_tool_calls[index].get("name", ""),
+                                    "name": func_info.get("name") or "",
                                     "arguments": func_info.get("arguments") or ""
                                 }
                             }
