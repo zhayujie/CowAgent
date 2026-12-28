@@ -14,6 +14,7 @@ from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.utils.file_state import note_read
 from agent.tools.utils.truncate import truncate_head, format_size, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES
+from common.pdf_text import pdf_page_text
 from common.text_encoding import decode_text
 from common.utils import expand_path
 
@@ -619,7 +620,7 @@ class Read(BaseTool):
             # parse in full and the model rarely needs every page.
             text_parts = []
             for page_num in range(first_page, last_page + 1):
-                page_text = reader.pages[page_num - 1].extract_text()
+                page_text = pdf_page_text(reader.pages[page_num - 1])
                 if page_text.strip():
                     text_parts.append(f"--- Page {page_num} ---\n{page_text}")
 
