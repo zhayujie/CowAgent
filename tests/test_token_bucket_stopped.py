@@ -31,6 +31,7 @@ def test_close_wakes_all_waiting_callers():
             workers.append(worker)
             worker.start()
         bucket.close()
+        assert not bucket._thread.is_alive()
         for worker in workers:
             worker.join(timeout=0.2)
         assert results == [False, False, False]
