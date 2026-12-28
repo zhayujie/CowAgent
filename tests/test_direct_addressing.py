@@ -1357,6 +1357,42 @@ class TestMultiMentionFanOut:
         assert reply.cancelled is True
         assert called == ["primary"]
 
+    @pytest.mark.parametrize("first_answers", [True, False])
+    def test_a_question_to_an_external_teammate_and_another_is_stored_once(
+        self, tmp_path, monkeypatch, first_answers
+    ):
+        from agent.memory import get_conversation_store
+        from agent.multiagent import InvokeResult, PeerAgent
+
+        class _StubTransport:
+            def invoke(self, request, on_event=None):
+                if first_answers:
+                    return InvokeResult(status="done", content="hermes says hi")
+                return InvokeResult.failed("it broke", "hermes_acp", "Hermes")
+
+        peer_obj = PeerAgent(id="hermes_acp", name="Hermes")
+        bridge = self._setup_bridge(
+            tmp_path, monkeypatch,
+            {"primary": lambda *a: "primary", "ops": lambda *a: "ops says hi", "dev": lambda *a: "dev"},
+        )
+        monkeypatch.setattr("agent.multiagent.get_transport", lambda: _StubTransport())
+        find = lambda pid: peer_obj if pid == "hermes_acp" else None
+        monkeypatch.setattr("agent.multiagent.peer", find)
+        monkeypatch.setattr("agent.multiagent.resolve_teammate", find)
+        ctx = _Ctx(session_id="chat", agent_id="primary", channel_type="web",
+                   speaker_agent_ids=["hermes_acp", "ops"])
+        ctx.kwargs = {}
+
+        events = []
+        bridge.agent_reply("@Hermes @Ops hello", context=ctx, on_event=events.append)
+
+        stored = get_conversation_store(str(tmp_path / "primary")).load_messages("chat", with_authors=True)
+        expected = [("user", None), ("assistant", "hermes_acp"), ("assistant", "ops")]
+        if not first_answers:
+            del expected[1]
+        assert [(m["role"], m.get("agent_id")) for m in stored] == expected
+        assert [e["data"] for e in events if e["type"] == "user_stored"] == [{"user_seq": 0}]
+
     def test_mixed_local_and_remote_acp_peer_fanout(self, tmp_path, monkeypatch):
         from agent.memory import get_conversation_store
         from agent.multiagent import InvokeResult, PeerAgent

@@ -1007,6 +1007,7 @@ class AgentBridge:
         request_id: str = None, persist_user: bool = True,
         task_override: Optional[str] = None,
         user_persisted_out: Optional[list] = None,
+        context: Context = None,
     ) -> Reply:
         """Let a teammate elsewhere answer this turn, as itself.
 
@@ -1068,6 +1069,18 @@ class AgentBridge:
                 on_event(relayed)
 
         try:
+            # Stored before the teammate runs, as for a local run, so a page
+            # reload, a failure or a stop does not lose the question. The
+            # request already holds the history without it.
+            asked = not persist_user
+            if persist_user:
+                asked = self._pre_persist_user_message(session_id, query, context, False, owner.id)
+                if asked and user_persisted_out is not None:
+                    user_persisted_out.append(True)
+                if asked and on_event:
+                    user_seq = self._latest_user_seq(session_id, owner.id)
+                    if user_seq is not None:
+                        on_event({"type": "user_stored", "data": {"user_seq": user_seq}})
             result = get_transport().invoke(request, on_event=forward if on_event else None)
         finally:
             cancels.unregister(cancel_key)
@@ -1083,18 +1096,13 @@ class AgentBridge:
         # The turn happened in this conversation, so it belongs in its record;
         # nothing local ran to write it down. In a multi-@ fan-out the user
         # turn is persisted once by the first speaker that writes to the store.
-        reply_messages = list(
+        turn = list(
             result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]
         )
-        if persist_user:
-            turn = [
-                {"role": "user", "content": [{"type": "text", "text": query}]},
-                *reply_messages,
-            ]
-        else:
-            if reply_messages and reply_messages[0].get("role") == "user":
-                reply_messages = reply_messages[1:]
-            turn = reply_messages
+        if not asked:
+            turn.insert(0, {"role": "user", "content": [{"type": "text", "text": query}]})
+        elif turn[0].get("role") == "user":
+            turn = turn[1:]
         if result.files:
             closing = next((m for m in reversed(turn) if m.get("role") == "assistant"), None)
             if closing is not None:
@@ -1110,23 +1118,11 @@ class AgentBridge:
                 from agent.protocol.agent_stream import output_limit_notice
 
                 content += output_limit_notice()
-        if persist_user:
-            persisted = self._persist_messages(
-                session_id,
-                self._attribute_to_speaker(turn, peer.id),
-                channel_type,
-                owner.id,
-            )
-            if persisted and user_persisted_out is not None:
-                user_persisted_out.append(True)
-        else:
-            self._persist_messages(
-                session_id,
-                self._attribute_to_speaker(turn, peer.id),
-                channel_type,
-                owner.id,
-                create_if_missing=False,
-            )
+        persisted = self._persist_messages(
+            session_id, self._attribute_to_speaker(turn, peer.id), channel_type, owner.id, not asked
+        )
+        if persisted and not asked and user_persisted_out is not None:
+            user_persisted_out.append(True)
         reply = Reply(ReplyType.TEXT, content)
         reply.output_truncated = result.output_truncated
         return reply
@@ -2164,6 +2160,7 @@ class AgentBridge:
                     persist_user=not skip_user_persist,
                     task_override=model_query_override,
                     user_persisted_out=user_persisted_out,
+                    context=context,
                 )
                 if channel_type == "web":
                     context["output_truncated"] = getattr(reply, "output_truncated", False)
@@ -2184,6 +2181,7 @@ class AgentBridge:
                         persist_user=not skip_user_persist,
                         task_override=model_query_override,
                         user_persisted_out=user_persisted_out,
+                        context=context,
                     )
             # With multiple Agents (and especially several bound channel
             # instances) it isn't obvious from the logs which Agent a message
