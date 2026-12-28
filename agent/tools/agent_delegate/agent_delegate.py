@@ -159,6 +159,27 @@ class _DelegateView:
         )
 
 
+_PARENT_CANCEL_POLL = 0.05
+
+
+def _acquire_local_relay(lock, seconds: float, parent_cancel) -> Optional[float]:
+    """Return the run budget left after acquiring the relay, or None without owning it."""
+    deadline = time.monotonic() + seconds
+    remaining = seconds
+    while remaining > 0:
+        if parent_cancel is not None and parent_cancel.is_set():
+            return None
+        # Only a caller with a stop signal needs to wake before the deadline.
+        wait = remaining if parent_cancel is None else min(remaining, _PARENT_CANCEL_POLL)
+        acquired = lock.acquire(timeout=wait)
+        remaining = deadline - time.monotonic()
+        if acquired:
+            if remaining > 0:
+                return remaining
+            lock.release()
+    return None
+
+
 @contextmanager
 def _local_run_deadline(bridge, agent_id, request_id, session_id, seconds,
                         parent_cancel=None):
@@ -186,7 +207,7 @@ def _local_run_deadline(bridge, agent_id, request_id, session_id, seconds,
 
     def relay_parent_cancel():
         # Wait on completion so a short delegation never has to wait out a poll.
-        while not done.wait(0.05):
+        while not done.wait(_PARENT_CANCEL_POLL):
             if parent_cancel.is_set():
                 cancelled.set()
                 return
@@ -631,7 +652,13 @@ class AgentDelegateTool(BaseTool):
         # Serialize hands-off to the same target session, then run it inline:
         # the caller waits for the teammate's answer and returns it directly.
         lock = _relay_lock(session_id)
-        if not lock.acquire(timeout=policy.timeout_seconds):
+        remaining = _acquire_local_relay(lock, policy.timeout_seconds, self.cancel_event)
+        if remaining is None:
+            if self.is_cancelled():
+                message = f"Delegation to '{target.id}' was cancelled"
+                return ToolResult.fail(message, display=format_delegate_result(
+                    source.name, target.name, message, status="failed",
+                ))
             display = format_delegate_result(
                 source.name, target.name, "timed out waiting for the teammate to be free",
                 status="failed",
@@ -644,8 +671,7 @@ class AgentDelegateTool(BaseTool):
         failure = None
         try:
             with _local_run_deadline(self.agent_bridge, target.id, request_id,
-                                     session_id, policy.timeout_seconds,
-                                     parent_cancel=getattr(self, "cancel_event", None)) as timed_out:
+                                     session_id, remaining, parent_cancel=self.cancel_event) as timed_out:
                 reply = None
                 if not self.is_cancelled():
                     reply = self.agent_bridge.agent_reply(
