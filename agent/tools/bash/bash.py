@@ -286,6 +286,13 @@ SAFETY:
                 except Exception as e:
                     logger.debug(f"[Bash] Failed to load .env: {e}")
 
+            # Over the shared variables, those of whoever this turn is for.
+            from agent.members import env_for
+
+            own_vars = env_for(getattr(self, "context", None))
+            env.update(own_vars)
+            dotenv_vars.update(own_vars)
+
             # getuid() only exists on Unix-like systems
             if hasattr(os, 'getuid'):
                 logger.debug(f"[Bash] Process UID: {os.getuid()}")

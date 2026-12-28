@@ -74,12 +74,17 @@ def has_any_binary(bin_names: List[str]) -> bool:
 
 def has_env_var(env_name: str) -> bool:
     """
-    Check if an environment variable is set.
+    Check if an environment variable is set, for everyone or as some member's
+    own: skills are loaded once for all of them.
     
     :param env_name: Environment variable name
     :return: True if environment variable is set
     """
-    return env_name in os.environ and bool(os.environ[env_name].strip())
+    if os.environ.get(env_name, "").strip():
+        return True
+    from agent.members import all_env
+
+    return any(name == env_name for name, _ in all_env())
 
 
 def get_skill_config(config: Optional[Dict], skill_name: str) -> Optional[Dict]:

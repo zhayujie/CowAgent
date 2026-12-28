@@ -9,7 +9,8 @@
   talked to, and an approval in a group takes an admin or whoever set the task
   up, unless it names an approver;
 - members and Agents are sorted into folders;
-- memory is shared; each member has a USER.md of their own.
+- memory is shared; each member has a USER.md of their own;
+- a member's own variables reach the commands run for them, and nobody else's.
 """
 
 import json
@@ -593,3 +594,111 @@ def test_files_a_turn_changed(tmp_path):
                 + call("3", "bash", {}, json.dumps({"files_written": ["/abs/knowledge/a.md"]}))
                 + call("4", "read", {"path": "RULE.md"}, "text"))
     assert written_files(messages, str(tmp_path)) == [str(tmp_path / "MEMORY.md"), "/abs/knowledge/a.md"]
+
+
+# -- variables of their own ------------------------------------------------------------------
+
+def _agent(context=None, **attrs):
+    return SimpleNamespace(_current_context=context, **attrs)
+
+
+def _shell(agent, command="echo [$GITHUB_TOKEN]"):
+    from agent.tools.bash.bash import Bash
+
+    tool = Bash()
+    tool.context = agent
+    return str(tool.execute({"command": command}).result)
+
+
+def test_a_command_gets_the_variables_of_whoever_it_runs_for(env, monkeypatch):
+    lin, wu = _add(), _add("Wu", "wu")
+    members.set_env(lin.id, "GITHUB_TOKEN", "lin-token")
+    members.set_env(members.OWNER_ID, "GITHUB_TOKEN", "own-token")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("HOME", str(env))
+    members.link(lin.id, "feishu", "feishu", "ou_1")
+
+    def said_by(sender):
+        context = _ctx("hi", sender=sender, group=True)
+        context["access"] = contacts.resolve(context)
+        return _agent(context)
+
+    assert "[lin-token]" in _shell(_agent({"member_id": lin.id}))
+    assert "[own-token]" in _shell(_agent({"member_id": members.OWNER_ID}))
+    assert "[lin-token]" in _shell(_agent({"on_behalf_of": lin.id}))  # a schedule or a teammate
+    assert "[lin-token]" in _shell(said_by("ou_1"))
+    # Nobody else's is borrowed.
+    for agent in (_agent({"member_id": wu.id}), said_by("ou_stranger"), _agent(), None):
+        assert "[]" in _shell(agent)
+
+    monkeypatch.setenv("GITHUB_TOKEN", "shared-token")
+    assert "[shared-token]" in _shell(_agent({"member_id": wu.id}))
+    assert "[lin-token]" in _shell(_agent({"member_id": lin.id}))
+    members.delete(lin.id)
+    assert "lin-token" not in str(members.all_env())
+
+
+def test_a_sub_agent_works_for_the_same_person(env):
+    from agent.subagent.runner import SubagentTask, _build_child
+
+    lin = _add()
+    members.set_env(lin.id, "GITHUB_TOKEN", "lin-token")
+    parent = _agent({"member_id": lin.id}, tools=[], model=None, max_steps=10, max_context_tokens=None,
+                    workspace_dir=None, skill_manager=None, enable_skills=False, runtime_info=None,
+                    project_dir=None, permission_mode=None)
+    template = SimpleNamespace(name="general", prompt="", tools=[], select_tools=lambda tools: [],
+                               inherits_skills=lambda: False, allows_all_tools=lambda: True)
+    child = _build_child(parent, template, SubagentTask(goal="x"))
+    assert members.env_for(child) == {"GITHUB_TOKEN": "lin-token"}
+
+
+def test_env_config_keeps_a_members_variables_apart(env, monkeypatch):
+    from agent.tools.env_config.env_config import EnvConfig
+
+    monkeypatch.setenv("HOME", str(env))
+    monkeypatch.setenv("SHARED_KEY", "")
+    lin = _add()
+
+    def call(context, **args):
+        tool = EnvConfig()
+        tool.env_dir, tool.env_path = str(env), str(env / ".env")
+        tool.context = _agent(context)
+        return tool.execute(args)
+
+    mine, owner = {"member_id": lin.id, "channel_type": "web"}, {"member_id": members.OWNER_ID, "channel_type": "web"}
+    assert call(owner, action="set", key="SHARED_KEY", value="shared-1").result["scope"].startswith("shared")
+    assert call(mine, action="set", key="GITHUB_TOKEN", value="lin-token").result["scope"].startswith("personal")
+    assert members.env_of(lin.id) == {"GITHUB_TOKEN": "lin-token"}
+    assert "GITHUB_TOKEN" not in (env / ".env").read_text()
+    assert set(call(mine, action="list").result["variables"]) == {"SHARED_KEY", "GITHUB_TOKEN"}
+    assert set(call(owner, action="list").result["variables"]) == {"SHARED_KEY"}
+    call(mine, action="delete", key="SHARED_KEY")
+    assert "SHARED_KEY=shared-1" in (env / ".env").read_text()
+
+    stranger = _ctx("hi", sender="ou_9")
+    stranger["access"] = contacts.Access(role=contacts.MEMBER, channel_type="feishu")
+    assert call(stranger, action="set", key="SHARED_KEY", value="x").status == "error"
+
+
+def test_variables_go_in_through_the_console_and_never_come_back(app):
+    from agent.skills.config import has_env_var
+    from agent.tools.utils.credentials import redact_secrets
+
+    lin, wu, boss = _add(), _add("Wu", "wu"), _add("Boss", "boss", "admin")
+    me, admin, owner = Client(app, "secret-1", "lin"), Client(app, "secret-1", "boss"), Client(app, "owner-password")
+    token = "ghp_0123456789"
+    saved = me("POST", "/api/members/me/env", name="TEAM_TEST_TOKEN", value=token)["member"]
+    assert [v["name"] for v in saved["env"]] == ["TEAM_TEST_TOKEN"] and token not in json.dumps(saved)
+    assert has_env_var("TEAM_TEST_TOKEN") and token not in redact_secrets(f"token={token}")
+
+    assert admin("POST", f"/api/members/{lin.id}/env", name="GIT_AUTHOR_NAME", value="Lin")["status"] == "success"
+    assert me.status("POST", f"/api/members/{wu.id}/env", name="A", value="b") == "403"
+    assert admin.status("POST", "/api/members/owner/env", name="A", value="b") == "403"
+    owner("POST", "/api/members/me/env", name="MAIL_KEY", value="mail-secret")
+    seen = {m["id"]: m.get("env") for m in admin("GET", "/api/members")["members"]}
+    assert seen["owner"] is None and len(seen[lin.id]) == 2
+    assert all("env" not in m for m in me("GET", "/api/members")["members"] if m["id"] != lin.id)
+
+    for name in ("PATH", "LD_PRELOAD", "GIT_SSH_COMMAND", "1A", "A-B", ""):
+        assert me("POST", "/api/members/me/env", name=name, value="x")["status"] == "error"
+    assert me("DELETE", "/api/members/me/env/TEAM_TEST_TOKEN")["member"]["env"][0]["name"] == "GIT_AUTHOR_NAME"

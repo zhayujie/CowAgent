@@ -16,6 +16,9 @@ skills, knowledge, files and the task board. This tells people apart and keeps
 settings in the hands of whoever runs the instance. It is not an isolation boundary: everyone here can ask an
 Agent to run commands on the same machine.
 
+Accounts that stand for one person (a code host, a mailbox) are variables of
+their own, see ``env_for``.
+
 Everything lives in ``members.db`` in the device directory, which the Agent's
 file tools refuse to open. The file is only created with the first member or
 folder, so an instance used by one person never has it.
@@ -85,6 +88,15 @@ CREATE TABLE IF NOT EXISTS member_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_member_sessions_session ON member_sessions(session_id);
 CREATE INDEX IF NOT EXISTS idx_member_sessions_member ON member_sessions(member_id);
+
+CREATE TABLE IF NOT EXISTS member_env (
+    id         INTEGER PRIMARY KEY,
+    member_id  TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    value      TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_member_env_member ON member_env(member_id);
 
 -- How the team page is arranged; see agent.org.
 CREATE TABLE IF NOT EXISTS team_folders (
@@ -194,14 +206,18 @@ def _load() -> Dict[str, Any]:
             return _cache
         rows: List[dict] = []
         identities: List[dict] = []
+        env: Dict[str, Dict[str, str]] = {}
         if os.path.exists(path):
             with _db() as conn:
                 rows = [dict(r) for r in conn.execute("SELECT * FROM members ORDER BY id")]
                 identities = [dict(r) for r in conn.execute("SELECT * FROM member_identities ORDER BY id")]
+                for r in conn.execute("SELECT * FROM member_env ORDER BY name"):
+                    env.setdefault(r["member_id"], {})[r["name"]] = r["value"]
         _cache = {
             "path": path,
             "rows": {r["member_id"]: r for r in rows},
             "identities": identities,
+            "env": env,
         }
         return _cache
 
@@ -350,6 +366,7 @@ def delete(member_id: str) -> None:
             raise MemberError("not_found", i18n.t("成员不存在", "Member not found"))
         conn.execute("DELETE FROM member_identities WHERE member_id = ?", (member_id,))
         conn.execute("DELETE FROM member_sessions WHERE member_id = ?", (member_id,))
+        conn.execute("DELETE FROM member_env WHERE member_id = ?", (member_id,))
         conn.execute("DELETE FROM team_places WHERE kind = 'member' AND ref_id = ?", (member_id,))
     logger.info(f"[Members] Removed {member_id}")
 
@@ -553,6 +570,78 @@ def profile_of(context) -> str:
         return ""
     person = member_of(context)
     return person.id if person is not None and person.id and not person.is_owner else ""
+
+
+# --- a member's own variables --------------------------------------------------
+
+# ``~/.cow/.env`` holds what everyone here shares. A member's own variables are
+# laid over it for the commands run on their behalf and for nobody else's, so
+# what is not set for them is missing rather than borrowed. They never enter
+# ``os.environ``: turns of different people run at the same time.
+
+ENV_MAX = 50
+ENV_VALUE_MAX = 16 * 1024
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")
+
+
+def turn_member(agent) -> Optional[Member]:
+    """The person an Agent is working for right now, also inside a sub agent."""
+    context = getattr(agent, "_current_context", None) or getattr(agent, "_parent_context", None)
+    return member_of(context)
+
+
+def env_of(member_id: str) -> Dict[str, str]:
+    return dict(_load()["env"].get(member_id or "", {}))
+
+
+def env_for(agent) -> Dict[str, str]:
+    """The variables a command of this Agent gets on top of the shared ones."""
+    try:
+        person = turn_member(agent)
+        return env_of(person.id) if person is not None else {}
+    except Exception as e:
+        logger.warning(f"[Members] Variables of their own unavailable: {e}")
+        return {}
+
+
+def all_env() -> List[tuple]:
+    """Every member's variables as ``(name, value)``."""
+    return [pair for own in _load()["env"].values() for pair in own.items()]
+
+
+def set_env(member_id: str, name: Any, value: Any) -> None:
+    from agent.permission.policy import env_key_reaches_process
+
+    name, value = str(name or "").strip(), str(value or "").strip()
+    if get(member_id) is None:
+        raise MemberError("not_found", i18n.t("成员不存在", "Member not found"))
+    if not _ENV_NAME_RE.match(name):
+        raise MemberError("env_name", i18n.t("变量名只能包含字母、数字和下划线，且不能以数字开头",
+                                             "A variable name takes letters, digits and underscores, "
+                                             "and cannot start with a digit"))
+    if env_key_reaches_process(name):
+        raise MemberError("env_reserved", i18n.t(f"{name} 会影响程序的运行方式，不能设置",
+                                                 f"{name} changes how programs run and cannot be set"))
+    if not value or len(value) > ENV_VALUE_MAX or "\0" in value:
+        raise MemberError("env_value", i18n.t("变量值不能为空，且不超过 16 KB",
+                                              "A value is required, up to 16 KB"))
+    with _db(write=True) as conn:
+        now = time.time()
+        if conn.execute("UPDATE member_env SET value = ?, updated_at = ? WHERE member_id = ? AND name = ?",
+                        (value, now, member_id, name)).rowcount:
+            return
+        if conn.execute("SELECT COUNT(*) FROM member_env WHERE member_id = ?", (member_id,)).fetchone()[0] >= ENV_MAX:
+            raise MemberError("env_full", i18n.t(f"最多 {ENV_MAX} 个变量", f"At most {ENV_MAX} variables"))
+        conn.execute("INSERT INTO member_env (member_id, name, value, updated_at) VALUES (?, ?, ?, ?)",
+                     (member_id, name, value, now))
+
+
+def delete_env(member_id: str, name: str) -> bool:
+    if not db_exists():
+        return False
+    with _db(write=True) as conn:
+        return conn.execute("DELETE FROM member_env WHERE member_id = ? AND name = ?",
+                            (member_id, name)).rowcount > 0
 
 
 # --- tasks -----------------------------------------------------------------------

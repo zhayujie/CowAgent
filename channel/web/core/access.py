@@ -53,7 +53,7 @@ _WRITE = (
     r"/api/devices/d_[0-9a-f]+",
     r"/api/devices/revoke_others",
     r"/api/knowledge/(?:action|import)",
-    r"/api/members/[^/]+(?:/link|/identities/\d+)?",
+    r"/api/members/[^/]+(?:/link|/identities/\d+|/env(?:/[^/]+)?)?",
     r"/api/messages/delete",
     r"/api/pairing",
     r"/api/projects/(?:select|create)",

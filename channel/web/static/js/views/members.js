@@ -11,6 +11,7 @@ let memberLink = null;          // { code, command, until }
 let _memberLinkTimer = null;
 let memberPick = null;          // the open list of people to link: { query, rows }
 let _memberPickTimer = null;
+let memberEnvOpen = false;      // the fields for a new variable
 let _memberCreateFrom = null;   // the contact a new member is made from
 
 function findMember(id) {
@@ -59,6 +60,7 @@ function loadMembers() {
 function openMemberDetail(id) {
     selectedMemberId = id;
     memberPasswordOpen = false;
+    memberEnvOpen = false;
     _stopMemberLink();
     closeAgentDetail();
     document.getElementById('view-agents')?.classList.add('shows-member');
@@ -135,6 +137,13 @@ function renderMemberDetail() {
         ${fieldLabelWithTip(t('members_im'), t('members_im_tip'))}
         <div id="member-im">${_memberImHTML(member)}</div>
     </div>`);
+    // Alone on the instance there is nobody to keep an account from.
+    if (member.env && (membersList.length > 1 || member.env.length)) {
+        fields.push(`<div class="agent-field">
+            ${fieldLabelWithTip(t('members_env'), t('members_env_tip'))}
+            <div id="member-env">${_memberEnvHTML(member)}</div>
+        </div>`);
+    }
     const manage = runs && !mine && !owner ? `
         <span class="agent-detail-delete">
             <button type="button" class="agent-btn agent-btn-text" onclick="toggleMemberDisabled()">${escapeHtml(t(member.disabled ? 'members_enable' : 'members_disable'))}</button>
@@ -374,6 +383,75 @@ function unlinkMemberIm(identityId) {
     _membersFetch(`/${selectedMemberId}/identities/${identityId}`, 'DELETE')
         .then(data => _memberTakeIdentities(data.member))
         .catch(err => _memberStatus(err.message, true));
+}
+
+// ---------------------------------------------------------------------------
+// Variables of their own
+// ---------------------------------------------------------------------------
+
+function _memberEnvHTML(member) {
+    const rows = member.env.map(v => `
+        <div class="member-im-row">
+            <span class="truncate font-mono">${escapeHtml(v.name)}</span>
+            <code class="member-env-value">${escapeHtml(v.value)}</code>
+            <button type="button" class="dev-icon-btn" onclick="deleteMemberEnv('${v.name}')" data-tooltip="${escapeHtml(t('members_delete'))}" data-tip-float><i class="fas fa-xmark"></i></button>
+        </div>`).join('');
+    if (!memberEnvOpen) {
+        return `${rows}<button type="button" class="agent-btn agent-btn-ghost" onclick="openMemberEnv()">${escapeHtml(t('members_env_add'))}</button>`;
+    }
+    return `${rows}<div class="member-env-form">
+        <input id="member-env-name" class="agent-input font-mono" placeholder="${escapeHtml(t('members_env_name'))}" autocomplete="off" spellcheck="false">
+        <input id="member-env-value" type="password" class="agent-input" placeholder="${escapeHtml(t('members_env_value'))}" autocomplete="new-password"
+            onkeydown="if (event.key === 'Enter') saveMemberEnv()">
+        <div class="member-pick-foot">
+            <button type="button" class="agent-btn agent-btn-text" onclick="closeMemberEnv()">${escapeHtml(t('cancel'))}</button>
+            <button type="button" class="agent-btn agent-btn-ghost" onclick="saveMemberEnv()">${escapeHtml(t('members_env_save'))}</button>
+        </div>
+    </div>`;
+}
+
+function _renderMemberEnv() {
+    const box = document.getElementById('member-env');
+    const member = findMember(selectedMemberId);
+    if (box && member) box.innerHTML = _memberEnvHTML(member);
+}
+
+function openMemberEnv() {
+    memberEnvOpen = true;
+    _renderMemberEnv();
+    document.getElementById('member-env-name').focus();
+}
+
+function closeMemberEnv() {
+    memberEnvOpen = false;
+    _renderMemberEnv();
+}
+
+function _changeMemberEnv(path, method, body) {
+    const id = selectedMemberId;
+    return _membersFetch(`/${id}/env${path}`, method, body).then(data => {
+        Object.assign(findMember(id), { env: data.member.env });
+        if (selectedMemberId !== id) return;
+        memberEnvOpen = false;
+        _memberStatus('');
+        _renderMemberEnv();
+    }).catch(err => _memberStatus(err.message, true));
+}
+
+function saveMemberEnv() {
+    const value = id => document.getElementById(id).value.trim();
+    const body = { name: value('member-env-name'), value: value('member-env-value') };
+    if (!body.name || !body.value) return _memberStatus(t('members_fill_all'), true);
+    _changeMemberEnv('', 'POST', body);
+}
+
+function deleteMemberEnv(name) {
+    showConfirmDialog({
+        title: t('members_env_delete_title').replace('{name}', name),
+        message: t('members_env_delete_message'),
+        okText: t('members_delete'),
+        onConfirm: () => _changeMemberEnv(`/${name}`, 'DELETE'),
+    });
 }
 
 // ---------------------------------------------------------------------------

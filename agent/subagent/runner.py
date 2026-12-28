@@ -133,6 +133,8 @@ def _build_child(parent, template, task: SubagentTask):
     # must not become a way around the session's permissions.
     child.project_dir = parent.project_dir
     child.permission_mode = parent.permission_mode
+    # Its commands run for the same person.
+    child._parent_context = getattr(parent, "_current_context", None)
     if not template.allows_all_tools():
         child.tool_allowlist = frozenset(template.tools)
     return child

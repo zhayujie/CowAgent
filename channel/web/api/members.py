@@ -16,6 +16,7 @@ from channel.web.core import access, devices
 from channel.web.core._common import _is_password_enabled, _require_auth
 from common import i18n
 from common.log import logger
+from config import _mask_value
 
 
 def _json(payload: dict) -> str:
@@ -89,7 +90,13 @@ def _view(member: Member, viewer: Member) -> dict:
     if viewer.is_admin or member.id == viewer.id:
         view["username"] = member.username
         view["identities"] = linked
+    if _may_set_env(member, viewer):
+        view["env"] = [{"name": k, "value": _mask_value(v)} for k, v in members.env_of(member.id).items()]
     return view
+
+
+def _may_set_env(member: Member, viewer: Member) -> bool:
+    return member.id == viewer.id or (viewer.is_admin and not member.is_owner)
 
 
 def _editable(member_id: str) -> tuple:
@@ -240,6 +247,38 @@ class MemberIdentityHandler:
             return _error(e)
         members.unlink(member.id, int(identity_id))
         return _json({"status": "success", "member": _view(member, person)})
+
+
+def _change_env(member_id: str, change) -> str:
+    _require_auth()
+    try:
+        person, member = _editable(member_id)
+        if not _may_set_env(member, person):
+            raise access.forbidden()
+        change(member.id)
+    except MemberError as e:
+        return _error(e)
+    # A skill that needs the variable may have become usable, or stopped being.
+    try:
+        from bridge.bridge import Bridge
+
+        Bridge().get_agent_bridge().refresh_all_skills()
+    except Exception as e:
+        logger.warning(f"[Members] Failed to refresh skills: {e}")
+    return _json({"status": "success", "member": _view(member, person)})
+
+
+class MemberEnvHandler:
+    """A member's own variables. Values go in and never come back out."""
+
+    def POST(self, member_id):
+        data = _body()
+        return _change_env(member_id, lambda mid: members.set_env(mid, data.get("name"), data.get("value")))
+
+
+class MemberEnvItemHandler:
+    def DELETE(self, member_id, name):
+        return _change_env(member_id, lambda mid: members.delete_env(mid, name))
 
 
 def _arrange(change) -> str:

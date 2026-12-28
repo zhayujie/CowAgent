@@ -120,6 +120,8 @@
 }
 .member-im-row > span { flex: 1; min-width: 0; }
 .dark .member-im-row { border-color: rgba(255,255,255,.1); color: rgb(var(--cw-slate-200)); }
+.member-env-value { flex-shrink: 0; font-size: 12px; color: rgb(var(--cw-slate-400)); }
+.member-env-form { display: flex; flex-direction: column; gap: 8px; }
 .member-link { padding: 12px 14px; border-radius: 10px; background: rgb(var(--cw-slate-50)); position: relative; }
 .dark .member-link { background: rgba(255,255,255,.04); }
 .member-link-code { display: flex; align-items: center; gap: 6px; }

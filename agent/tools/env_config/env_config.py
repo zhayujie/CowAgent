@@ -5,7 +5,7 @@ Environment Configuration Tool - Manage API keys and environment variables
 import os
 import re
 import threading
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from pathlib import Path
 
 from agent.tools.base_tool import BaseTool, ToolResult
@@ -164,6 +164,50 @@ class EnvConfig(BaseTool):
                 return False
         return False
     
+    def _own_env(self, args: Dict[str, Any]) -> Optional[ToolResult]:
+        """The call for a member who is not an admin: they change variables of
+        their own and see those over the shared ones. None for anyone who
+        works on the shared ones, which is everybody without members."""
+        from agent import members
+        from agent.guest.contacts import is_admin_turn
+
+        if not members.has_members():
+            return None
+        agent = getattr(self, "context", None)
+        person = members.turn_member(agent)
+        action, key = args.get("action"), str(args.get("key") or "").strip()
+        if person is None:
+            if action in ("set", "delete") and not is_admin_turn(getattr(agent, "_current_context", None)):
+                return ToolResult.fail("Error: only an admin can change the variables everyone here shares.")
+            return None
+        if person.is_admin:
+            return None
+        own = members.env_of(person.id)
+        if action == "set":
+            try:
+                members.set_env(person.id, key, args.get("value"))
+            except members.MemberError as e:
+                return ToolResult.fail(f"Error: {e}")
+            logger.info(f"[EnvConfig] Set {key} for {person.id}")
+            self._refresh_skills()
+            return ToolResult.success({"message": f"Successfully set {key}", "key": key, "scope": self._PERSONAL})
+        if action == "delete":
+            if not members.delete_env(person.id, key):
+                return ToolResult.success({"message": f"{person.name} has no variable '{key}' of their own", "key": key})
+            self._refresh_skills()
+            return ToolResult.success({"message": f"Successfully deleted {key}", "key": key, "scope": self._PERSONAL})
+        if action == "get" and key in own:
+            return ToolResult.success({"key": key, "value": self._mask_value(own[key]), "exists": True,
+                                       "scope": self._PERSONAL})
+        if action == "list":
+            shared = {k: {"value": self._mask_value(v), "scope": self._SHARED} for k, v in self._read_env_file().items()}
+            mine = {k: {"value": self._mask_value(v), "scope": self._PERSONAL} for k, v in own.items()}
+            return ToolResult.success({"variables": {**shared, **mine}})
+        return None
+
+    _PERSONAL = "personal: only for this member"
+    _SHARED = "shared: for everyone on this instance"
+
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         """
         Execute environment configuration operation
@@ -171,6 +215,10 @@ class EnvConfig(BaseTool):
         :param args: Contains action, key, and value parameters
         :return: Result of the operation
         """
+        own = self._own_env(args)
+        if own is not None:
+            return own
+
         # Ensure .env file exists on first use
         self._ensure_env_file()
         
@@ -211,6 +259,10 @@ class EnvConfig(BaseTool):
                     "key": key,
                     "value": self._mask_value(value),
                 }
+                from agent.members import has_members
+
+                if has_members():
+                    result["scope"] = self._SHARED
                 
                 if refreshed:
                     result["note"] = "✅ Skills refreshed automatically - changes are now active"

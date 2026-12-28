@@ -58,8 +58,9 @@ from channel.web.api.knowledge import (  # noqa: F401
 )
 from channel.web.api.logs import LogsDownloadHandler, LogsHandler  # noqa: F401
 from channel.web.api.members import (  # noqa: F401
-    MemberContactsHandler, MemberHandler, MemberIdentitiesHandler, MemberIdentityHandler, MemberLinkHandler,
-    MembersHandler, TeamFolderHandler, TeamFoldersHandler, TeamPlaceHandler,
+    MemberContactsHandler, MemberEnvHandler, MemberEnvItemHandler, MemberHandler, MemberIdentitiesHandler,
+    MemberIdentityHandler, MemberLinkHandler, MembersHandler, TeamFolderHandler, TeamFoldersHandler,
+    TeamPlaceHandler,
 )
 from channel.web.api.memory import (  # noqa: F401
     MemoryContentHandler, MemoryHandler,
@@ -142,6 +143,8 @@ URLS = (
     '/api/members/contacts', 'MemberContactsHandler',
     '/api/members/([a-z0-9_]+)', 'MemberHandler',
     '/api/members/([a-z0-9_]+)/link', 'MemberLinkHandler',
+    '/api/members/([a-z0-9_]+)/env', 'MemberEnvHandler',
+    '/api/members/([a-z0-9_]+)/env/([A-Za-z0-9_]+)', 'MemberEnvItemHandler',
     '/api/members/([a-z0-9_]+)/identities', 'MemberIdentitiesHandler',
     '/api/members/([a-z0-9_]+)/identities/(\\d+)', 'MemberIdentityHandler',
     '/api/team/folders', 'TeamFoldersHandler',

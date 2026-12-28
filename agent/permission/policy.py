@@ -942,13 +942,19 @@ _PROCESS_ENV_PREFIXES = (
     "WEB_SECURITY_", "AGENT_SECURITY", "COW_", "LD_", "DYLD_", "PYTHON", "GIT_", "XDG_",
 )
 _PROCESS_ENV_SUFFIXES = ("_PROXY", "NO_PROXY")
+# Who a commit is by, unlike the other GIT_ variables, runs nothing.
+_GIT_IDENTITY = frozenset({
+    "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
+})
 # A config setting the environment overrides is only fair game when it holds
 # a credential or an endpoint for one, which is what env_config is for.
 _CREDENTIAL_SETTING_RE = re.compile(r"(_key|_secret|_token|_api_base|_base_url)$")
 
 
-def _env_key_reaches_process(key: str) -> bool:
+def env_key_reaches_process(key: str) -> bool:
     upper = key.strip().upper()
+    if upper in _GIT_IDENTITY:
+        return False
     if (
         upper in _PROCESS_ENV
         or upper.startswith(_PROCESS_ENV_PREFIXES)
@@ -966,7 +972,7 @@ def _env_key_reaches_process(key: str) -> bool:
 def _check_env_config_write(args: Dict[str, Any]) -> Decision:
     action = str(args.get("action") or "").strip().lower()
     key = str(args.get("key") or "")
-    if action not in ("set", "delete") or not _env_key_reaches_process(key):
+    if action not in ("set", "delete") or not env_key_reaches_process(key):
         return ALLOW
     return _deny(
         f"'{key.strip()}' changes how CowAgent or the programs it starts behave "

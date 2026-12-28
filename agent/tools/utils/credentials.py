@@ -142,8 +142,8 @@ def _dotenv_pairs(path: str) -> Iterable[tuple]:
 
 def known_secrets() -> List[str]:
     """Credential values the agent's tools could surface: credential-named
-    entries in the loaded config, in ~/.cow/.env and in the process
-    environment. Longest first, so a key containing another is masked whole."""
+    entries in the loaded config, in ~/.cow/.env, in the process environment
+    and among the members' own variables. Longest first, so a key containing another is masked whole."""
     values: List[str] = []
     try:
         from config import conf
@@ -153,6 +153,12 @@ def known_secrets() -> List[str]:
         pass
     values += [v for k, v in _dotenv_pairs(expand_path("~/.cow/.env")) if _is_secret_name(k)]
     values += [v for k, v in os.environ.items() if _is_secret_name(k)]
+    try:
+        from agent.members import all_env
+
+        values += [v for k, v in all_env() if _is_secret_name(k)]
+    except Exception:
+        pass
     # A value that is part of the home or workspace path (a token set to the
     # login name, say) is no secret, and masking it would break every file
     # path a tool reports.
