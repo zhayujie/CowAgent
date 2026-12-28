@@ -1,7 +1,7 @@
 /* Voice input: speech is written into the composer while the user talks.
    Classic script sharing the global scope; see channel/web/README.md before
    changing the load order. The desktop client's lib/dictation.ts mirrors
-   everything above setupVoiceInput().
+   everything above createVoiceInput(), and its hooks/useDictation.ts the rest.
 
    The sentence being spoken is recognised again and again from its start, each
    result replacing the one before, so a half-heard phrase is corrected once the
@@ -357,14 +357,21 @@ class VoiceDictation {
     }
 }
 
-// Whether the composer holds dictated text, which decides if the reply is
-// spoken under "reply with voice to voice".
-let composerSpoken = false;
-
-const voiceInput = (function setupVoiceInput() {
+/**
+ * Voice input for one composer: `micBtn` starts and stops it, `input` is the
+ * textarea it writes into. The rest of the host:
+ *   key()                what the composer is writing for; it may change meanwhile
+ *   agentId()            the Agent being talked to
+ *   isComposing()        an IME composition is going on
+ *   send()               sends the composer
+ *   onWrite()            optional: dictated text was written into it
+ *   writeElsewhere(key, rewrite)  optional: the composer has moved on from `key`,
+ *                        whose text is `rewrite(text)` now
+ */
+function createVoiceInput(host) {
     const inactive = { stop() {}, deferSend: () => false };
-    const micBtn = document.getElementById('mic-btn');
-    if (!micBtn) return inactive;
+    const { micBtn, input } = host;
+    if (!micBtn || !input) return inactive;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
         typeof window.MediaRecorder === 'undefined') {
         micBtn.style.display = 'none';
@@ -445,36 +452,36 @@ const voiceInput = (function setupVoiceInput() {
     const write = async (s, id, text, final) => {
         // Changing the textarea in the middle of an IME composition breaks it.
         // An interim result can be skipped, a final one has to wait.
-        while (isComposing) {
+        while (host.isComposing()) {
             if (!final) return;
             await new Promise(resolve => setTimeout(resolve, 100));
         }
-        if (s.key !== _draftKey) {
-            updateSessionDraftText(s.key, (draft) => {
+        if (s.key !== host.key()) {
+            host.writeElsewhere?.(s.key, (draft) => {
                 s.text.sync(draft);
                 return s.text.put(id, text, final)?.value ?? draft;
             });
             return;
         }
-        s.text.sync(chatInput.value);
+        s.text.sync(input.value);
         const change = s.text.put(id, text, final);
         if (!change) return;
-        const start = change.move(chatInput.selectionStart);
-        const end = change.move(chatInput.selectionEnd);
-        chatInput.value = change.value;
-        chatInput.setSelectionRange(start, end);
-        composerSpoken = true;
-        chatInput.dispatchEvent(new Event('input', { bubbles: true }));
-        if (start === chatInput.value.length) chatInput.scrollTop = chatInput.scrollHeight;
+        const start = change.move(input.selectionStart);
+        const end = change.move(input.selectionEnd);
+        input.value = change.value;
+        input.setSelectionRange(start, end);
+        host.onWrite?.();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (start === input.value.length) input.scrollTop = input.scrollHeight;
     };
 
     const start = async () => {
-        const agentId = activeAgentId;
+        const agentId = host.agentId();
         const since = performance.now();
         setState('starting');
         const s = session = {
-            key: _draftKey,
-            text: createSpokenText(chatInput.value, chatInput.selectionEnd),
+            key: host.key(),
+            text: createSpokenText(input.value, input.selectionEnd),
             run: null, stopping: false, sendAfter: false,
         };
         const opening = openLiveSession(post);
@@ -494,7 +501,7 @@ const voiceInput = (function setupVoiceInput() {
             session = null;
             setState('idle');
             dropLiveSession(opening, post);
-            if (s.sendAfter && s.key === _draftKey) sendMessage();
+            if (s.sendAfter && s.key === host.key()) host.send();
             return;
         }
         try {
@@ -528,11 +535,11 @@ const voiceInput = (function setupVoiceInput() {
         session = null;
         if (!heard) flashError(t('mic_too_short'));
         else if (!wrote && !failed) flashError(t('mic_no_speech'));
-        if (s.key !== _draftKey) return;
-        if (s.sendAfter && !failed) sendMessage();
+        if (s.key !== host.key()) return;
+        if (s.sendAfter && !failed) host.send();
         // Leave the focus alone if the user has moved on to another field.
         else if ([null, document.body, micBtn].includes(document.activeElement)) {
-            chatInput.focus({ preventScroll: true });
+            input.focus({ preventScroll: true });
         }
     };
 
@@ -548,10 +555,9 @@ const voiceInput = (function setupVoiceInput() {
         else if (session) stop();
         else start();
     });
-    chatInput.addEventListener('input', () => {
-        if (!chatInput.value) composerSpoken = false;
-        if (!session || !session.run || session.key !== _draftKey) return;
-        session.text.sync(chatInput.value);
+    input.addEventListener('input', () => {
+        if (!session || !session.run || session.key !== host.key()) return;
+        session.text.sync(input.value);
         // The user took over the sentence being spoken: go on in a new one.
         if (session.text.isFrozen(session.run.currentId)) session.run.split();
     });
@@ -561,10 +567,26 @@ const voiceInput = (function setupVoiceInput() {
         stop,
         /** Sending mid-dictation waits for the words still being recognised. */
         deferSend() {
-            if (!session || session.key !== _draftKey) return false;
+            if (!session || session.key !== host.key()) return false;
             session.sendAfter = true;
             stop();
             return true;
         },
     };
-})();
+}
+
+// Whether the composer holds dictated text, which decides if the reply is
+// spoken under "reply with voice to voice".
+let composerSpoken = false;
+chatInput.addEventListener('input', () => { if (!chatInput.value) composerSpoken = false; });
+
+const voiceInput = createVoiceInput({
+    micBtn: document.getElementById('mic-btn'),
+    input: chatInput,
+    key: () => _draftKey,
+    agentId: () => activeAgentId,
+    isComposing: () => isComposing,
+    send: () => sendMessage(),
+    onWrite: () => { composerSpoken = true; },
+    writeElsewhere: (key, rewrite) => updateSessionDraftText(key, rewrite),
+});

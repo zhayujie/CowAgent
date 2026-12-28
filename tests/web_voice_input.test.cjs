@@ -260,6 +260,56 @@ for (const [name, pause] of [['during a short pause', 1000], ['after a long paus
     });
 }
 
+test('another composer has its own dictation, for its own Agent', async () => {
+    const env = setup({ value: 'chat draft' });
+    const listeners = {};
+    const onInput = [];
+    const task = { id: 7, agent: 'agent-2', sent: [] };
+    const input = {
+        value: '', selectionStart: 0, selectionEnd: 0,
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+        addEventListener: (type, fn) => onInput.push(fn), dispatchEvent() { onInput.forEach(fn => fn()); }, focus() {},
+    };
+    const voice = vm.runInContext('createVoiceInput', env.ctx)({
+        micBtn: {
+            classList: { toggle() {} }, style: {}, querySelector: () => ({}), setAttribute() {}, removeAttribute() {},
+            addEventListener: (type, fn) => { listeners[type] = fn; }, parentElement: null,
+        },
+        input, key: () => task.id, agentId: () => task.agent, isComposing: () => false,
+        send: () => { if (!voice.deferSend()) task.sent.push(input.value); },
+    });
+    listeners.click();
+    await settle(5);
+    await env.hear(0.1, 1000);
+    assert.match(env.requests[0].url, /agent_id=agent-2/);
+    await env.answer(0, '再加一张图');
+    assert.equal(input.value, '再加一张图');
+    assert.equal(env.chatInput.value, 'chat draft');
+    assert.equal(env.voice.deferSend(), false, 'the chat is not dictated to');
+
+    // Sent mid-sentence: goes out once the last words are in.
+    await env.hear(0.1, 300);
+    assert.equal(voice.deferSend(), true);
+    await settle(10);
+    for (const r of env.requests.slice(1)) r.reply({ status: 'success', text: '再加一张图表' });
+    await settle(20);
+    assert.deepEqual(task.sent, ['再加一张图表']);
+
+    // Another task opened meanwhile: its text is left alone.
+    const before = env.requests.length;
+    input.value = '';
+    listeners.click();
+    await settle(5);
+    await env.hear(0.1, 1000);
+    voice.stop();
+    task.id = 8;
+    await settle(10);
+    for (const r of env.requests.slice(before)) r.reply({ status: 'success', text: '不该出现' });
+    await settle(20);
+    assert.equal(input.value, '');
+    assert.equal(task.sent.length, 1);
+});
+
 test('noise after the last sentence raises no error', async () => {
     const env = setup();
     await env.click();

@@ -56,6 +56,7 @@ Object.assign(globalThis, {
 const js = path.join(root, '../channel/web/static/js/chat')
 const web = vm.runInThisContext(`(() => {
   const document = { getElementById: () => null }
+  const chatInput = { addEventListener() {} }
   ${fs.readFileSync(path.join(js, 'voice-input.js'), 'utf8')}
   ${fs.readFileSync(path.join(js, 'voice-live.js'), 'utf8')}
   return { LiveDictation, openLiveSession, createSpokenText }

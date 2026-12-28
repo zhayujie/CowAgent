@@ -31,7 +31,7 @@ interface VoiceState {
 }
 
 /** A finished recording: a file, or one the server has been transcribing all along. */
-type Spoken = Recording | LiveVoice;
+export type Spoken = Recording | LiveVoice;
 
 const QUIET = Array.from({length: BARS}, () => 0);
 const IDLE: VoiceState = {phase: 'idle', elapsed: 0, levels: QUIET, cancelArmed: false, text: ''};
@@ -47,7 +47,7 @@ let press = 0;
 let holding = false;
 let armed = false;
 
-function begin(onRecorded: (rec: Spoken) => void) {
+function begin(onRecorded: (rec: Spoken) => void, agentId?: string) {
   if (holding) {
     return;
   }
@@ -73,7 +73,7 @@ function begin(onRecorded: (rec: Spoken) => void) {
   };
   const start = () => {
     live = liveVoiceAvailable()
-      ? new LiveVoice(agentParam(useAgentStore.getState().currentId), onText)
+      ? new LiveVoice(agentParam(agentId ?? useAgentStore.getState().currentId), onText)
       : null;
     return live ? live.start(onTick) : startRecording(onTick);
   };
@@ -132,7 +132,19 @@ async function finish(onRecorded: (rec: Spoken) => void, forceCancel = false) {
 }
 
 /** "按住 说话" pad that replaces the text field in voice mode. */
-export function HoldToTalk({disabled, onRecorded}: {disabled: boolean; onRecorded: (rec: Spoken) => void}) {
+export function HoldToTalk({
+  disabled,
+  waitLabel,
+  agentId,
+  onRecorded,
+}: {
+  disabled: boolean;
+  /** What the pad says while disabled, when it is not a reply being waited for. */
+  waitLabel?: string;
+  /** Who is being talked to; the chat's current Agent when left out. */
+  agentId?: string;
+  onRecorded: (rec: Spoken) => void;
+}) {
   const styles = useStyles();
   const phase = useVoiceStore(s => s.phase);
   const cancelArmed = useVoiceStore(s => s.cancelArmed);
@@ -140,6 +152,8 @@ export function HoldToTalk({disabled, onRecorded}: {disabled: boolean; onRecorde
   onRecordedRef.current = onRecorded;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  const agentRef = useRef(agentId);
+  agentRef.current = agentId;
 
   const responder = useMemo(
     () =>
@@ -148,7 +162,7 @@ export function HoldToTalk({disabled, onRecorded}: {disabled: boolean; onRecorde
         onMoveShouldSetPanResponder: () => false,
         // Keep the gesture while the finger slides up to cancel.
         onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => begin(r => onRecordedRef.current(r)),
+        onPanResponderGrant: () => begin(r => onRecordedRef.current(r), agentRef.current),
         onPanResponderMove: (_, g) => move(g.dy),
         onPanResponderRelease: () => {
           finish(r => onRecordedRef.current(r));
@@ -163,7 +177,7 @@ export function HoldToTalk({disabled, onRecorded}: {disabled: boolean; onRecorde
   const recording = phase === 'recording';
   let label = tr('voice_hold_to_talk');
   if (disabled && phase === 'idle') {
-    label = tr('voice_wait_reply');
+    label = waitLabel ?? tr('voice_wait_reply');
   } else if (recording) {
     label = cancelArmed ? tr('voice_release_cancel') : tr('voice_release_send');
   }
