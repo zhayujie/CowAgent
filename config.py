@@ -314,6 +314,7 @@ available_setting = {
     "external_api_enabled": False,  # serve the OpenAI-compatible /v1 chat API
     "external_api_token": "",  # API key for the /v1 chat API; kept while the API is off
     "external_api_default_stream": False,  # response mode when a request omits "stream"
+    "external_api_tools_mode": "ignore",  # a request's own "tools": "ignore", or "delegate" to offer them to the model
     "web_session_expire_days": 30,  # Auth session expiry in days
     "web_file_serve_root": "~",  # Root dir the /api/file endpoint may serve; "/" allows the whole filesystem
     # Guest share: public chat pages (/share/<token>) backed by guest profiles in

@@ -117,6 +117,16 @@ def _resolve_agent(agent_id: str | None) -> str | None:
         ) from error
 
 
+def _refuse_external_engine(agent_id: str | None) -> None:
+    """An Agent on an external engine brings its own tools and takes no others."""
+    from agent import external
+
+    if external.peer_for(_agent_registry().get(agent_id)) is not None:
+        raise OpenAIAPIError(
+            400, "'tools' are not supported by an Agent on an external engine.", "invalid_request"
+        )
+
+
 def _model_catalog() -> list:
     """The providers and models a conversation may switch to."""
     from channel.web.api.sessions import _session_model_catalog
@@ -172,6 +182,153 @@ def _message_text(message: dict) -> str:
     )
 
 
+def _delegates_tools(payload: dict) -> bool:
+    """Whether this request's own ``tools`` are offered to the model."""
+    return bool(payload.get("tools")) and conf().get("external_api_tools_mode") == "delegate"
+
+
+def _caller_tools(payload: dict) -> list:
+    """The request's ``tools`` as Agent tools."""
+    from agent.protocol.caller_tools import CallerTool
+
+    def refuse(message: str):
+        raise OpenAIAPIError(400, message, "invalid_request")
+
+    if not isinstance(payload["tools"], list):
+        refuse("'tools' must be an array.")
+    if payload.get("tool_choice") not in (None, "auto"):
+        refuse("Only 'auto' is supported for 'tool_choice'.")
+    if payload.get("conversation_id") is not None:
+        refuse(
+            "'tools' cannot be combined with 'conversation_id': send the whole "
+            "conversation in 'messages' instead."
+        )
+    tools = {}
+    for tool in payload["tools"]:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        if not isinstance(function, dict) or tool.get("type") != "function":
+            refuse("Each tool must be an object of type 'function' with a 'function' object.")
+        name = function.get("name")
+        if not isinstance(name, str) or not name.strip():
+            refuse("Each tool's function must have a non-empty string name.")
+        if name in tools:
+            refuse(f"The tool '{name}' is defined more than once.")
+        description = function.get("description")
+        if description is not None and not isinstance(description, str):
+            refuse(f"The 'description' of the tool '{name}' must be a string.")
+        parameters = function.get("parameters")
+        if parameters is not None and not isinstance(parameters, dict):
+            refuse(f"The 'parameters' of the tool '{name}' must be an object.")
+        tools[name] = CallerTool(name, description or "", parameters)
+    return list(tools.values())
+
+
+def _tool_use_blocks(message: dict) -> list:
+    """The ``tool_calls`` of one assistant message as tool_use blocks."""
+    calls = message.get("tool_calls")
+    if calls is None:
+        return []
+    if not isinstance(calls, list):
+        raise OpenAIAPIError(400, "'tool_calls' must be an array.", "invalid_request")
+    blocks = []
+    for call in calls:
+        function = call.get("function") if isinstance(call, dict) else None
+        if (
+            not isinstance(function, dict)
+            or not isinstance(call.get("id"), str)
+            or not call["id"]
+            or not isinstance(function.get("name"), str)
+        ):
+            raise OpenAIAPIError(
+                400, "Each tool call must have an 'id' and a function name.", "invalid_request"
+            )
+        try:
+            arguments = json.loads(function.get("arguments") or "{}")
+        except (TypeError, ValueError):
+            arguments = None
+        if not isinstance(arguments, dict):
+            raise OpenAIAPIError(
+                400,
+                f"The arguments of tool call '{call['id']}' must be a JSON object in a string.",
+                "invalid_request",
+            )
+        blocks.append(
+            {"type": "tool_use", "id": call["id"], "name": function["name"], "input": arguments}
+        )
+    return blocks
+
+
+def _tool_history(messages: list) -> list:
+    """The conversation with its tool calls and results, in the Agent's format.
+
+    Every call has to be answered right after it is made: a gap would otherwise
+    be filled with an error result the caller never sent.
+    """
+    history = []
+    unanswered = []
+
+    def require_answers() -> None:
+        if unanswered:
+            raise OpenAIAPIError(
+                400,
+                f"No tool message answers these tool calls: {', '.join(unanswered)}.",
+                "invalid_request",
+            )
+
+    for message in messages:
+        role = message["role"]
+        if role == "tool":
+            call_id = message.get("tool_call_id")
+            if call_id not in unanswered:
+                raise OpenAIAPIError(
+                    400,
+                    f"The 'tool_call_id' {call_id!r} answers no open tool call.",
+                    "invalid_request",
+                )
+            unanswered.remove(call_id)
+            block = {
+                "type": "tool_result", "tool_use_id": call_id, "content": _message_text(message)
+            }
+            if history[-1]["role"] == "assistant":
+                history.append({"role": "user", "content": []})
+            history[-1]["content"].append(block)
+            continue
+        if role not in ("user", "assistant"):
+            continue
+        text = _message_text(message)
+        content = [{"type": "text", "text": text}] if text.strip() else []
+        if role == "assistant":
+            calls = _tool_use_blocks(message)
+            reasoning = message.get("reasoning_content")
+            # Some thinking models refuse their own call without its reasoning.
+            if calls and isinstance(reasoning, str) and reasoning:
+                content.insert(0, {"type": "thinking", "thinking": reasoning})
+            content += calls
+        if not content:
+            continue
+        require_answers()
+        history.append({"role": role, "content": content})
+        if role == "assistant":
+            unanswered = [block["id"] for block in calls]
+    require_answers()
+    return history
+
+
+def _openai_tool_calls(calls: list) -> list:
+    """The model's calls to the caller's tools, in OpenAI's shape."""
+    return [
+        {
+            "id": call["id"],
+            "type": "function",
+            "function": {
+                "name": call["name"],
+                "arguments": json.dumps(call["arguments"], ensure_ascii=False),
+            },
+        }
+        for call in calls
+    ]
+
+
 def _request_values(payload: dict, completion_id: str) -> dict:
     if not isinstance(payload, dict):
         raise OpenAIAPIError(
@@ -195,6 +352,8 @@ def _request_values(payload: dict, completion_id: str) -> dict:
             400, "'messages' must be a non-empty array.", "invalid_request"
         )
 
+    caller_tools = _caller_tools(payload) if _delegates_tools(payload) else None
+    roles = _TEXT_ROLES if caller_tools is None else (*_TEXT_ROLES, "tool")
     turns = []
     for message in messages:
         if not isinstance(message, dict):
@@ -202,7 +361,7 @@ def _request_values(payload: dict, completion_id: str) -> dict:
                 400, "Each message must be an object.", "invalid_request"
             )
         role = message.get("role")
-        if role not in _TEXT_ROLES:
+        if role not in roles:
             raise OpenAIAPIError(
                 400, "Only text chat messages are supported.", "invalid_request"
             )
@@ -243,6 +402,16 @@ def _request_values(payload: dict, completion_id: str) -> dict:
             for role, text in turns[:last_user]
         ]
 
+    tool_results = None
+    if caller_tools is not None:
+        history = _tool_history(messages)
+        # The turn starts at the last question, or carries on from the results
+        # posted after it.
+        start = max(i for i, message in enumerate(history) if message["role"] == "user")
+        transcript = history[:start]
+        if history[start]["content"][0]["type"] == "tool_result":
+            tool_results = history[start]["content"]
+
     # A caller whose body is fixed (a workflow node, a wrapped SDK) cannot add
     # `stream` to it, so the operator picks the default. An explicit value in
     # the request always wins.
@@ -263,6 +432,8 @@ def _request_values(payload: dict, completion_id: str) -> dict:
         "query": query,
         "session_id": session_id,
         "transcript": transcript,
+        "caller_tools": caller_tools,
+        "tool_results": tool_results,
         "stream": stream,
         "include_usage": include_usage,
     }
@@ -439,6 +610,9 @@ def _run_kwargs(values: dict, agent_id: str | None, completion_id: str) -> dict:
     if values["transcript"] is not None:
         kwargs["transcript"] = values["transcript"]
         kwargs["ephemeral"] = True
+    if values.get("caller_tools") is not None:
+        kwargs["caller_tools"] = values["caller_tools"]
+        kwargs["tool_results"] = values["tool_results"]
     return kwargs
 
 
@@ -464,6 +638,7 @@ def _stream_completion(
     closed = threading.Event()
     tool_events = _ToolEvents()
     run_usage = {}
+    called_tools = threading.Event()
 
     def publish(item) -> None:
         while not closed.is_set():
@@ -477,6 +652,11 @@ def _stream_completion(
         chunk_type = chunk.get("chunk_type")
         if chunk_type == "finish_reason" and chunk.get("finish_reason") == "length":
             publish(_STREAM_LENGTH)
+        elif chunk_type == "caller_tool_calls":
+            called_tools.set()
+            calls = _openai_tool_calls(chunk["tool_calls"])
+            delta = {"tool_calls": [{"index": i, **call} for i, call in enumerate(calls)]}
+            publish(_base_chunk(completion_id, created, model, delta))
         elif chunk_type == "content" and chunk.get("delta"):
             publish(
                 _base_chunk(completion_id, created, model, {"content": chunk["delta"]})
@@ -591,6 +771,8 @@ def _stream_completion(
                     )
                     break
             completed = not timed_out
+            if finish_reason == "stop" and called_tools.is_set():
+                finish_reason = "tool_calls"
             yield _sse_frame(
                 _base_chunk(
                     completion_id,
@@ -632,6 +814,7 @@ def _non_stream_completion(
     content = []
     reasoning = []
     tool_trace = []
+    tool_calls = []
     tool_events = _ToolEvents()
     finish_reason = "stop"
 
@@ -644,6 +827,9 @@ def _non_stream_completion(
             reasoning.append(chunk.get("delta") or "")
         elif chunk_type == "finish_reason" and chunk.get("finish_reason") == "length":
             finish_reason = "length"
+        elif chunk_type == "caller_tool_calls":
+            finish_reason = "tool_calls"
+            tool_calls.extend(_openai_tool_calls(chunk["tool_calls"]))
         else:
             # A finished call carries its arguments, so the start adds nothing here.
             tool_trace.extend(
@@ -680,6 +866,9 @@ def _non_stream_completion(
         message["reasoning_content"] = "".join(reasoning)
     if tool_trace:
         message["tool_trace"] = tool_trace
+    if tool_calls:
+        message["content"] = message["content"] or None
+        message["tool_calls"] = tool_calls
     response = {
         "id": completion_id,
         "object": "chat.completion",
@@ -724,6 +913,8 @@ def handle_chat_completions(
     created = int(time.time()) if created is None else int(created)
     values = _request_values(payload, completion_id)
     agent_id = _resolve_agent(values["agent_id"])
+    if values["caller_tools"] is not None:
+        _refuse_external_engine(agent_id)
     values["model_route"] = _resolve_model(values["model"])
     values["model"] = values["model"] or _agent_model_name(agent_id)
     if values["stream"]:
@@ -732,7 +923,7 @@ def handle_chat_completions(
 
 
 def _ignored_tools_warning(payload: dict) -> str:
-    """The warning to send back when a caller supplies `tools`.
+    """The warning to send back when a caller supplies `tools` that are not delegated.
 
     The Agent runs the turn with its own tools, so a caller's `tools` never
     reach the model. Answering with plain text and no signal at all makes that
@@ -740,7 +931,7 @@ def _ignored_tools_warning(payload: dict) -> str:
     response instead.
     """
     tools = payload.get("tools")
-    if not isinstance(tools, list) or not tools:
+    if not isinstance(tools, list) or not tools or _delegates_tools(payload):
         return ""
     return (
         "This endpoint runs the Agent with its own tools, so the 'tools' in the "
