@@ -15,7 +15,6 @@ from bridge.reply import Reply, ReplyType
 from common.deployment import is_mobile
 from common.i18n import t as _t
 from common.log import logger
-from config import conf
 from voice import webm_opus
 from voice.deepseek.deepseek_voice import _convert_to_wav, _remove_quietly, _temp_path
 from voice.live import BYTES_PER_MS, SAMPLE_RATE
