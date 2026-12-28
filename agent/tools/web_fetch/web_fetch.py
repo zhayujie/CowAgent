@@ -678,7 +678,12 @@ class WebFetch(BaseTool):
             response.encoding = self._detect_encoding(response)
             html = response.text
             media_type = content_type.split(";", 1)[0].strip().lower()
-            if media_type in ("text/plain", "application/json"):
+            # Markdown, CSV and other text formats are returned as served: the
+            # page parser drops anything shaped like a tag ("List<String>") and
+            # collapses spacing and indentation.
+            if media_type == "application/json" or (
+                media_type.startswith("text/") and "html" not in media_type and "xml" not in media_type
+            ):
                 title = "Untitled"
                 text = html
             else:
