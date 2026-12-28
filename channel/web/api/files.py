@@ -200,6 +200,7 @@ class VoiceAsrHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
 
         saved_path = None
+        wav_path = None
         transient = False
         try:
             params = _raw_web_input()
@@ -225,8 +226,22 @@ class VoiceAsrHandler:
             suffix = f"?agent_id={agent_id}" if agent_id else ""
             audio_url = "" if transient else f"/uploads/{saved_name}{suffix}"
 
+            # Baidu, Ali, Xunfei and Tencent read WAV only, and chat channels
+            # convert every voice message before recognition; do the same for
+            # the browser's webm/ogg/mp4 recording. Keep the original if the
+            # conversion is unavailable (no pydub/ffmpeg).
+            stt_path = saved_path
+            if ext != ".wav":
+                wav_path = os.path.splitext(saved_path)[0] + ".wav"
+                try:
+                    from voice.audio_convert import any_to_wav
+                    any_to_wav(saved_path, wav_path)
+                    stt_path = wav_path
+                except Exception as e:
+                    logger.warning(f"[VoiceAsrHandler] could not convert the recording to wav, using it as is: {e}")
+
             from bridge.bridge import Bridge
-            reply = Bridge().fetch_voice_to_text(saved_path)
+            reply = Bridge().fetch_voice_to_text(stt_path)
             if reply is None:
                 return json.dumps({
                     "status": "error",
@@ -253,11 +268,12 @@ class VoiceAsrHandler:
             logger.exception(f"[VoiceAsrHandler] failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})
         finally:
-            if transient and saved_path:
-                try:
-                    os.remove(saved_path)
-                except OSError as e:
-                    logger.debug(f"[VoiceAsrHandler] could not delete the recording: {e}")
+            for path in (wav_path, saved_path if transient else None):
+                if path and os.path.exists(path):
+                    try:
+                        os.remove(path)
+                    except OSError as e:
+                        logger.debug(f"[VoiceAsrHandler] could not delete the recording: {e}")
 
 
 class VoiceTtsHandler:
