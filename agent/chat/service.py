@@ -236,6 +236,9 @@ class ChatService:
                     # a new segment; collect tool results until turn_end.
                     state.pending_tool_results = []
 
+            elif event_type == "agent_end" and data.get("termination_reason") == "critical_error":
+                state.terminal_error = data.get("final_response") or "Tool execution failed"
+
             elif event_type == "agent_end" and data.get("output_truncated"):
                 if channel_type in ("openai_api", "agent"):
                     send_chunk_fn({"chunk_type": "finish_reason", "finish_reason": "length"})
@@ -550,6 +553,8 @@ class ChatService:
         # can be queried via the HISTORY interface. Steps already stored at
         # turn_end are skipped.
         writer.finish(new_messages)
+        if state.terminal_error:
+            raise RuntimeError(state.terminal_error)
 
         # Store executor reference for files_to_send access
         agent.stream_executor = executor
@@ -979,6 +984,7 @@ class _StreamState:
 
     def __init__(self):
         self.segment_id: int = 0
+        self.terminal_error: Optional[str] = None
         # None means we are not accumulating tool results right now.
         # A list means we are in the middle of a tool-execution phase.
         self.pending_tool_results: Optional[list] = None

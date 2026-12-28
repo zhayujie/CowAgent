@@ -849,9 +849,13 @@ class AgentStreamExecutor:
 
     @staticmethod
     def _unrun_tool_result(tool_call: Dict, halted_by: str) -> Dict:
-        """Close a tool_use that never ran because a steer or cancel stopped the turn."""
+        """Close a tool_use that was skipped when the turn stopped."""
         if halted_by == "steer":
             content = "Skipped because the user redirected the active task."
+        elif halted_by == "critical_error":
+            content = "Skipped because a previous tool call stopped the run."
+        elif halted_by == "step_limit":
+            content = "Skipped because the run reached its step limit."
         else:
             content = "Error: Tool execution was interrupted"
         return {
@@ -1507,6 +1511,7 @@ class AgentStreamExecutor:
         logger.info(f"🤖 {self.model.model}{thinking_label}{effort_label} | 👤 {_log_msg}")
 
         cancelled = False
+        termination_reason = None
         # An answer on the last allowed turn also leaves turn == max_turns.
         finished_with_answer = False
         self.output_truncated = False
@@ -1639,7 +1644,6 @@ class AgentStreamExecutor:
                 logger.info(f"🔧 {format_tool_calls_for_log(tool_calls, self.tools)}")
 
                 # Execute tools
-                tool_results = []
                 tool_result_blocks = []
                 loop_suspected = False
 
@@ -1674,7 +1678,6 @@ class AgentStreamExecutor:
                             result = already_run[tool_call["id"]]
                         else:
                             result = self._execute_tool(tool_call)
-                        tool_results.append(result)
                         
                         # Debug: Check if tool is being called repeatedly with same args
                         if turn > 2:
@@ -1699,12 +1702,14 @@ class AgentStreamExecutor:
                         # Surface user-facing files written by the agent
                         self._maybe_emit_artifact(tool_call, result)
                         
-                        # Check for critical error - abort entire conversation
-                        if result.get("status") == "critical_error":
-                            logger.error("💥 Fatal error detected, aborting conversation")
-                            final_response = result.get('result') or _t("任务执行失败", "Task execution failed")
-                            return final_response
-                        
+                        # Keep collecting already completed parallel results, but
+                        # never start another call after the guard stops the run.
+                        if result.get("status") == "critical_error" and halted_by is None:
+                            halted_by = "critical_error"
+                            final_response = redact_secrets(
+                                result.get("result") or _t("任务执行失败", "Task execution failed")
+                            )
+
                         # Log tool result in compact format
                         status_emoji = "✅" if result.get("status") == "success" else "❌"
                         result_data = result.get('result', '')
@@ -1718,7 +1723,7 @@ class AgentStreamExecutor:
 
                         # Build tool result block (Claude format)
                         # Format content in a way that's easy for LLM to understand
-                        is_error = result.get("status") == "error"
+                        is_error = result.get("status") in ("error", "critical_error")
 
                         if is_error:
                             # For errors, provide clear error message
@@ -1764,8 +1769,14 @@ class AgentStreamExecutor:
                         raise AgentCancelledError("agent cancelled by user")
                 
                 finally:
-                    # CRITICAL: Always add tool_result to maintain message history integrity
-                    # Even if tool execution fails, we must add error results to match tool_use
+                    # An exception can also interrupt a partially processed batch.
+                    # Keep the real results, closing only the remaining calls.
+                    if len(tool_result_blocks) < len(tool_calls):
+                        closed = {b.get("tool_use_id") for b in tool_result_blocks}
+                        tool_result_blocks.extend(
+                            self._unrun_tool_result(call, "interrupted")
+                            for call in tool_calls if call["id"] not in closed
+                        )
                     if tool_result_blocks:
                         # Add tool results to message history as user message (Claude format)
                         self.messages.append({
@@ -1789,22 +1800,6 @@ class AgentStreamExecutor:
                                     f"with same args. Adding hint to LLM to provide final response."
                                 )
                                 loop_suspected = True
-                    elif tool_calls:
-                        # If we have tool_calls but no tool_result_blocks (unexpected error),
-                        # create error results for all tool calls to maintain message integrity
-                        logger.warning("⚠️ Tool execution interrupted, adding error results to maintain message history")
-                        emergency_blocks = []
-                        for tool_call in tool_calls:
-                            emergency_blocks.append({
-                                "type": "tool_result",
-                                "tool_use_id": tool_call["id"],
-                                "content": "Error: Tool execution was interrupted",
-                                "is_error": True
-                            })
-                        self.messages.append({
-                            "role": "user",
-                            "content": emergency_blocks
-                        })
 
                 self._emit_event("turn_end", {
                     "turn": turn,
@@ -1812,12 +1807,16 @@ class AgentStreamExecutor:
                     "tool_count": len(tool_calls),
                     "stop_reason": stop_reason
                 })
+                if halted_by == "critical_error":
+                    termination_reason = halted_by
+                    return final_response
                 if loop_suspected:
                     # Only after turn_end: the step stored there must not include
                     # the hint, which the next model call reads and then drops.
                     self._inject_loop_hint()
 
             if turn >= self.max_turns and not finished_with_answer:
+                termination_reason = "step_limit"
                 logger.warning(f"⚠️  Reached max decision step limit: {self.max_turns}")
                 self._drain_and_close_steering()
                 # Tells whoever started the run that it stopped short, not finished.
@@ -1831,23 +1830,27 @@ class AgentStreamExecutor:
                 # Force model to summarize without tool calls
                 logger.info("[Agent] Requesting summary from LLM after reaching max steps...")
                 
-                # Remember position before injecting the prompt so we can remove it later
-                prompt_insert_idx = len(self.messages)
-                
-                # Add a temporary prompt to force summary
-                self.messages.append({
+                # Keep this instruction request-local. Overflow recovery can
+                # replace history and invalidate any saved insertion index.
+                self._summary_prompt = {
                     "role": "user",
                     "content": [{
                         "type": "text",
                         "text": f"你已经执行了{turn}个决策步骤，达到了单次运行的最大步数限制。请总结一下你目前的执行过程和结果，告诉用户当前的进展情况。不要再调用工具，直接用文字回复。"
                     }]
-                })
-                
-                # Call LLM one more time to get summary (without retry to avoid loops)
+                }
                 try:
                     summary_response, summary_tools, summary_stop_reason = self._call_llm_stream(
                         retry_on_empty=False
                     )
+                    if summary_tools:
+                        # Some providers still return tool calls without definitions.
+                        self.messages.append({
+                            "role": "user",
+                            "content": [self._unrun_tool_result(call, "step_limit") for call in summary_tools],
+                        })
+                    # A short stream may finish before the next cancellation probe.
+                    self._check_cancelled()
                     if summary_response:
                         final_response = summary_response
                         self.output_truncated = (
@@ -1861,6 +1864,8 @@ class AgentStreamExecutor:
                             f"我已经执行了{turn}个决策步骤，达到了单次运行的步数上限。任务可能还未完全完成，建议你将任务拆分成更小的步骤，或者换一种方式描述需求。",
                             f"I've taken {turn} decision steps and reached the per-run limit. The task may not be fully complete — try breaking it into smaller steps, or describe your request differently.",
                         )
+                except AgentCancelledError:
+                    raise
                 except Exception as e:
                     logger.warning(f"Failed to get summary from LLM: {e}")
                     final_response = _t(
@@ -1868,13 +1873,7 @@ class AgentStreamExecutor:
                         f"I've taken {turn} decision steps and reached the per-run limit. The task may not be fully complete — try breaking it into smaller steps, or describe your request differently.",
                     )
                 finally:
-                    # Remove the injected user prompt from history to avoid polluting
-                    # persisted conversation records. The assistant summary (if any)
-                    # was already appended by _call_llm_stream and is kept.
-                    if (prompt_insert_idx < len(self.messages)
-                            and self.messages[prompt_insert_idx].get("role") == "user"):
-                        self.messages.pop(prompt_insert_idx)
-                        logger.debug("[Agent] Removed injected max-steps prompt from message history")
+                    self._summary_prompt = None
                     # A hint injected by the last tool turn was consumed by this
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
@@ -1888,6 +1887,7 @@ class AgentStreamExecutor:
             # User-initiated stop: wind down message history cleanly so the
             # next turn is unaffected; channels emit a "cancelled" UI event.
             cancelled = True
+            termination_reason = "cancelled"
             logger.info(f"[Agent] 🛑 Cancelled by user (turn {turn})")
             self._handle_cancelled(final_response)
             if not final_response or not final_response.strip():
@@ -1916,6 +1916,7 @@ class AgentStreamExecutor:
             self._emit_event("agent_end", {
                 "final_response": final_response,
                 "cancelled": cancelled,
+                "termination_reason": termination_reason,
                 "output_truncated": self.output_truncated,
             })
             for tool in (self.tools or {}).values():
@@ -2191,6 +2192,9 @@ class AgentStreamExecutor:
 
         # Prepare messages
         messages = self._prepare_messages()
+        summary_prompt = getattr(self, "_summary_prompt", None)
+        if summary_prompt is not None:
+            messages = [*messages, summary_prompt]
         sent_images = getattr(self, "_images_in_request", False)
         turns = self._identify_complete_turns()
         logger.info(f"Sending {len(messages)} messages ({len(turns)} turns) to LLM")
@@ -2221,7 +2225,7 @@ class AgentStreamExecutor:
         # Prepare tool definitions. Kept as None (rather than []) when the agent
         # has no tools at all, which is what LLMRequest expects.
         tools_schema = None
-        if self.tools:
+        if self.tools and summary_prompt is None:
             tools_schema = build_tools_schema(self._select_tools_for_injection(), agent=self.agent)
 
         # Debug: dump the full system prompt and messages sent to the LLM.

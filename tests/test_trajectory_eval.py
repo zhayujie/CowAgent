@@ -2,10 +2,12 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from agent.protocol.agent_stream import AgentStreamExecutor
 from agent.tools.base_tool import BaseTool, ToolResult
 
-from tests.trajectory_eval import EvalCase, run_eval_case
+from tests.trajectory_eval import EvalCase, TrajectoryRecorder, run_eval_case
 
 
 class _LookupTool(BaseTool):
@@ -258,3 +260,12 @@ def test_recorder_handles_incomplete_tool_events():
     assert result.final_status == "incomplete"
     assert result.tool_call_count == 1
     assert result.failed_tool_calls == 0
+
+
+@pytest.mark.parametrize("reason, expected", [
+    ("critical_error", "error"), ("step_limit", "error"), ("cancelled", "cancelled"), (None, "done"),
+])
+def test_agent_end_distinguishes_incomplete_work(reason, expected):
+    recorder = TrajectoryRecorder()
+    recorder({"type": "agent_end", "data": {"termination_reason": reason} if reason else {}})
+    assert recorder.result("terminal").final_status == expected

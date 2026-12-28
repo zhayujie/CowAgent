@@ -21,6 +21,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agent.protocol.agent_stream import AgentStreamExecutor
+from agent.protocol.cancel import AgentCancelledError
 
 ANSWER = "THE REAL ANSWER"
 SUMMARY = "THE STEP LIMIT SUMMARY"
@@ -138,6 +139,59 @@ class MaxTurnsStepLimitTest(unittest.TestCase):
 
         self.assertEqual(response, SUMMARY)
         self.assertEqual(executor.calls, 2)
+
+    def test_summary_tool_requests_are_closed_without_execution(self):
+        executor = _CountingExecutor([("", ["one"]), (SUMMARY, ["two"])], max_turns=1)
+        events = []
+        executor.on_event = events.append
+        executed = []
+        execute = executor._execute_tool
+
+        def track(call):
+            executed.append(call["name"])
+            return execute(call)
+
+        executor._execute_tool = track
+        self.assertEqual(executor.run_stream("start"), SUMMARY)
+        self.assertEqual(executed, ["one"])
+        result, = executor.messages[-1]["content"]
+        self.assertEqual(result["tool_use_id"], "call-two")
+        self.assertTrue(result["is_error"])
+        self.assertEqual(events[-1]["data"]["termination_reason"], "step_limit")
+
+    def test_summary_compaction_does_not_move_the_prompt_over_a_tool_result(self):
+        executor = _CountingExecutor([("", ["one"]), (SUMMARY, ["two"])], max_turns=1)
+        executor.messages.extend([{"role": "user", "content": "old"}, {"role": "assistant", "content": "ok"}])
+        respond = executor._call_llm_stream
+
+        def compact_on_retry(retry_on_empty=True):
+            if not retry_on_empty:
+                # Simulate overflow recovery dropping one complete earlier turn.
+                del executor.messages[:2]
+            return respond(retry_on_empty)
+
+        executor._call_llm_stream = compact_on_retry
+        self.assertEqual(executor.run_stream("start"), SUMMARY)
+        self.assertNotIn("决策步骤", str(executor.messages))
+        self.assertEqual(executor.messages[-1]["content"][0]["tool_use_id"], "call-two")
+
+    def test_cancel_during_summary_is_cancelled(self):
+        executor = _CountingExecutor([("", ["one"])], max_turns=1)
+        events = []
+        executor.on_event = events.append
+        respond = executor._call_llm_stream
+
+        def cancel_summary(retry_on_empty=True):
+            if not retry_on_empty:
+                raise AgentCancelledError("stop")
+            return respond()
+
+        executor._call_llm_stream = cancel_summary
+        executor.run_stream("start")
+        self.assertEqual(events[-2]["type"], "agent_cancelled")
+        self.assertTrue(events[-1]["data"]["cancelled"])
+        self.assertEqual(events[-1]["data"]["termination_reason"], "cancelled")
+        self.assertNotIn("决策步骤", str(executor.messages))
 
     def test_only_an_exhausted_run_marks_its_context(self):
         exhausted = _CountingExecutor(script=[("working", ["one"]), (SUMMARY, [])], max_turns=1)

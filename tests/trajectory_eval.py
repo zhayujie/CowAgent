@@ -70,6 +70,7 @@ class TrajectoryRecorder:
         starts = []
         ends = []
         runtime_errors = 0
+        termination_reason = None
         cancelled = False
 
         for event in self.events:
@@ -83,10 +84,12 @@ class TrajectoryRecorder:
                 runtime_errors += 1
             elif event_type in ("agent_cancelled", "cancel"):
                 cancelled = True
+            elif event_type == "agent_end":
+                termination_reason = data.get("termination_reason")
 
-        if cancelled:
+        if cancelled or termination_reason == "cancelled":
             status = "cancelled"
-        elif error or runtime_errors:
+        elif error or runtime_errors or termination_reason in ("critical_error", "step_limit"):
             status = "error"
         elif any(event.get("type") == "agent_end" for event in self.events):
             status = "done"
