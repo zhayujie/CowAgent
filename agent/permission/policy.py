@@ -48,7 +48,6 @@ from agent.permission.sed_awk import sed_invocation as _sed_invocation
 from agent.permission.shell_syntax import SUBSTITUTION as _SUBSTITUTION
 from agent.permission.shell_syntax import Word as _Word
 from agent.permission.shell_syntax import abbreviates as _abbreviates
-from agent.permission.shell_syntax import backticks_to_substitutions as _backticks_to_substitutions
 from agent.permission.shell_syntax import cmd_to_posix as _cmd_to_posix
 from agent.permission.shell_syntax import is_operator as _is_operator
 from agent.permission.shell_syntax import lex_line as _lex_line
@@ -500,8 +499,6 @@ def _collect_segments(
     if normalized is None:
         return False
     command, expansions = normalized
-    if posix:
-        command = _backticks_to_substitutions(command)
     split = _split_substitutions(command, posix=posix)
     if split is None:
         return False

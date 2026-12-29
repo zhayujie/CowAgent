@@ -23,10 +23,6 @@ _STRUCTURAL = "<>&|;()\n{}"
 _MASK = {char: chr(0xE000 + n) for n, char in enumerate(_STRUCTURAL)}
 _UNMASK = str.maketrans({masked: char for char, masked in _MASK.items()})
 
-# shlex does not treat backquotes as quotes, so ``echo `cmd``` lexes as one
-# token; the substituted command has to become its own segment.
-_BACKTICK_RE = re.compile(r"(?<!\\)`([^`]*)`")
-
 # ``<(cmd)`` / ``>(cmd)``: shlex emits ``<(`` as a plain token.
 _PROCESS_SUBST_CHARS = frozenset({"<", ">"})
 
@@ -194,11 +190,25 @@ def pwsh_to_posix(line: str) -> Optional[str]:
     return "".join(out)
 
 
-def backticks_to_substitutions(command: str) -> str:
-    return _BACKTICK_RE.sub(
-        lambda match: f"$({match.group(1).strip()})" if match.group(1).strip() else "",
-        command,
-    )
+def _read_backticks(text: str, i: int) -> Tuple[Optional[str], int]:
+    """The command in the backquotes opening at ``text[i]`` and the index just
+    past them, or ``(None, len(text))`` when they never close."""
+    body: List[str] = []
+    i += 1
+    while i < len(text):
+        char = text[i]
+        if char == "`":
+            return "".join(body), i + 1
+        if char == "\\" and i + 1 < len(text):
+            # One level of escaping belongs to the backquotes themselves.
+            if text[i + 1] not in "\\`$":
+                body.append(char)
+            body.append(text[i + 1])
+            i += 2
+            continue
+        body.append(char)
+        i += 1
+    return None, len(text)
 
 
 def _closing_double_quote(text: str, i: int) -> int:
@@ -250,6 +260,18 @@ def _matching_paren(text: str, i: int) -> int:
                 return i + 1
         i += 1
     return -1
+
+
+def _arithmetic_end(text: str, i: int) -> Optional[int]:
+    """For the ``((`` or ``$((`` at ``text[i]``: the index past its ``))``, -1
+    when it is really a group inside a group, or None when unbalanced.
+
+    It is arithmetic only if the first unmatched ``)`` is followed by another.
+    """
+    close = _matching_paren(text, text.index("(", i) + 2)
+    if close < 0:
+        return None
+    return close + 1 if text.startswith(")", close) else -1
 
 
 def _decode_ansi_c(text: str, i: int) -> Tuple[Optional[str], int]:
@@ -325,20 +347,29 @@ def _read_word(text: str, i: int) -> Tuple[Optional[str], bool, int]:
 def _inner_substitutions(body: str) -> Optional[List[str]]:
     """The ``$(...)`` commands run by text that is otherwise data: an unquoted
     here-document body, or an arithmetic expression."""
-    body = backticks_to_substitutions(body)
     found: List[str] = []
     i = 0
     while i < len(body):
         if body[i] == "\\":
             i += 2
             continue
-        if body.startswith("$(", i) and not body.startswith("$((", i):
-            end = _matching_paren(body, i + 2)
-            if end < 0:
+        if body[i] == "`":
+            inner, i = _read_backticks(body, i)
+            if inner is None:
                 return None
-            found.append(body[i + 2:end - 1])
-            i = end
+            found.append(inner)
             continue
+        if body.startswith("$(", i):
+            arithmetic = _arithmetic_end(body, i) if body.startswith("$((", i) else -1
+            if arithmetic is None:
+                return None
+            if arithmetic < 0:
+                end = _matching_paren(body, i + 2)
+                if end < 0:
+                    return None
+                found.append(body[i + 2:end - 1])
+                i = end
+                continue
         i += 1
     return found
 
@@ -395,7 +426,21 @@ def normalize_line(
             out.append(command[i:i + 2])
             i += 2
             continue
+        if posix and char == "`":
+            body, i = _read_backticks(command, i)
+            if body is None:
+                return None
+            expansions.append(body)
+            out.append(SUBSTITUTION)
+            continue
         if quote == '"':
+            if posix and command.startswith("$(", i) and not command.startswith("$((", i):
+                # Kept whole: it is read as a command line of its own.
+                end = _matching_paren(command, i + 2)
+                if end > 0:
+                    out.append(command[i:end])
+                    i = end
+                    continue
             out.append(char)
             if char == '"':
                 quote = ""
@@ -418,15 +463,18 @@ def normalize_line(
         if posix and (command.startswith("$((", i) or command.startswith("((", i)):
             # Arithmetic. It yields a number (or, as a command, a status), so
             # it is replaced by one; only the commands it substitutes run.
-            start = command.index("(", i) + 1
-            end = _matching_paren(command, start)
-            found = _inner_substitutions(command[start:end - 1]) if end > 0 else None
-            if found is None:
+            end = _arithmetic_end(command, i)
+            if end is None:
                 return None
-            expansions.extend(found)
-            out.append("0" if char == "$" else "true")
-            i = end
-            continue
+            if end > 0:
+                start = command.index("(", i) + 2
+                found = _inner_substitutions(command[start:end - 2])
+                if found is None:
+                    return None
+                expansions.extend(found)
+                out.append("0" if char == "$" else "true")
+                i = end
+                continue
         if posix and command.startswith("<<", i) and not command.startswith("<<<", i):
             j = i + 2
             strip_tabs = command.startswith("-", j)
@@ -496,7 +544,9 @@ def split_substitutions(command: str, posix: bool = True) -> Optional[Tuple[str,
             i += 2
             continue
         opener = 0
-        if command.startswith("$(", i) and not (posix and command.startswith("$((", i)):
+        if command.startswith("$(", i) and not (
+            posix and command.startswith("$((", i) and (_arithmetic_end(command, i) or 0) > 0
+        ):
             opener = 2
         elif not quote and char in _PROCESS_SUBST_CHARS and command.startswith("(", i + 1):
             opener = 2
