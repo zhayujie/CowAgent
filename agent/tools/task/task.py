@@ -99,7 +99,7 @@ _CREATE_PARAMS = {
 }
 
 
-def _follow_text(mode, tid: int):
+def follow_text(mode, tid: int):
     """What the user is told after the instruction reached the task, by how
     ``reply_to_task`` took it; None when it did not."""
     if mode == "steer":
@@ -432,7 +432,7 @@ class TaskTool(BaseTool):
                 f"Task #{task['id']} is one run of a schedule; what it does next is not sent "
                 "back here. To change future runs, edit the schedule instead.",
             ))
-        text = _follow_text(reply_to_task(task["id"], message, member_of(self._run_context())), task["id"])
+        text = follow_text(reply_to_task(task["id"], message, member_of(self._run_context())), task["id"])
         if not text:
             return ToolResult.fail(i18n.t(
                 f"任务 #{task['id']} 现在没能接收这条补充，请稍后再试。",
