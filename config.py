@@ -644,6 +644,11 @@ CONFIG_TO_ENV = {
     "weixin_token": "WEIXIN_TOKEN",
 }
 
+# Scripts run by an agent get AGENT_WORKSPACE set to their own directory. This
+# carries the value the service itself was started with (empty: none), so a
+# service started from such a script does not take that directory as its workspace.
+SERVICE_WORKSPACE_ENV = "COW_SERVICE_AGENT_WORKSPACE"
+
 # The same table read backwards, for the import pass below. It is the authority
 # on which variable feeds which key, because the two spellings are not always
 # related: OPENAI_API_KEY feeds `open_ai_api_key`. Looking a variable up by its
@@ -766,6 +771,9 @@ def load_config():
         # skip comment fields starting with an underscore
         if name.startswith("_"):
             continue
+        # Under an agent's shell this is the script's directory, not ours.
+        if name == "agent_workspace":
+            value = os.environ.get(SERVICE_WORKSPACE_ENV, value)
         # A blank value is a placeholder (docker-compose lists every key as
         # ''), not a request to wipe what the user saved in config.json.
         if value == "":
