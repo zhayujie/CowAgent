@@ -302,7 +302,7 @@ class McpClient:
                     if isinstance(resource.get("text"), str):
                         parts.append(resource["text"])
             text = "\n".join(parts)
-            if not parts and "structuredContent" in result:
+            if "structuredContent" in result and not text.strip():
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
             if result.get("isError"):
                 raise McpToolExecutionError(text or "MCP tool execution failed")
