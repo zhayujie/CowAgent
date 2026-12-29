@@ -998,7 +998,7 @@ class FeiShuChanel(ChatChannel):
                 # 文件下载失败时主动通知用户，避免静默丢失
                 self._notify_download_failed(feishu_msg, is_group, receive_id_type, e)
                 return
-            file_cache.add(cache_key, feishu_msg.content, file_type='file')
+            file_cache.add(cache_key, feishu_msg.content, file_type='video' if feishu_msg.is_video else 'file')
             logger.info(f"[FeiShu] File cached: {feishu_msg.content}")
             return
 
@@ -2077,6 +2077,11 @@ class FeiShuChanel(ChatChannel):
             return {}
         return res.get("data") or {}
 
+    def contact_person_id(self, msg) -> str:
+        """An open_id differs from bot to bot; the union_id is the person's
+        across every app of the same developer."""
+        return getattr(msg, "sender_union_id", "") or ""
+
     def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
         """Name and avatar of a person (needs contact:user.base:readonly) or a
         group (needs im:chat:readonly or a similar chat scope)."""
@@ -2243,9 +2248,9 @@ class FeiShuChanel(ChatChannel):
         temp_file = None
 
         try:
-            # For file:// URLs (local files), upload directly
-            if video_url.startswith("file://"):
-                local_path = video_url[7:]  # Remove file:// prefix
+            # Local files (file:// URLs or plain paths), upload directly
+            if not video_url.startswith(("http://", "https://")):
+                local_path = video_url[7:] if video_url.startswith("file://") else video_url
                 if not os.path.exists(local_path):
                     logger.error(f"[FeiShu] local video file not found: {local_path}")
                     return None
@@ -2396,9 +2401,10 @@ class FeiShuChanel(ChatChannel):
         """
         logger.debug(f"[FeiShu] start process file, file_url={file_url}")
 
-        # Check if it's a local file path (file:// protocol)
-        if file_url.startswith("file://"):
-            local_path = file_url[7:]  # Remove "file://" prefix
+        # Local files come as file:// URLs or plain paths (the keyword plugin
+        # and the LinkAI bot hand over the path of the file they downloaded).
+        if not file_url.startswith(("http://", "https://")):
+            local_path = file_url[7:] if file_url.startswith("file://") else file_url
             logger.info(f"[FeiShu] uploading local file: {local_path}")
 
             if not os.path.exists(local_path):

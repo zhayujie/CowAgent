@@ -1,4 +1,4 @@
-"""Web Search tool. Supports nineteen backends with a unified response format:
+"""Web Search tool. Supports twenty backends with a unified response format:
   - deepseek (https://api-docs.deepseek.com/guides/search, official Search API)
   - bocha   (https://open.bochaai.com)
   - zhipu   (https://docs.bigmodel.cn/cn/guide/tools/web-search)
@@ -18,11 +18,12 @@
   - keenable (https://keenable.ai, keyless tier behind an explicit opt-in)
   - serpapi (https://serpapi.com, Google organic search)
   - tinyfish (https://docs.tinyfish.ai/tinysearch, TinyFish Search)
+  - seltz (https://docs.seltz.ai/search/search-concepts, web search from its own index)
 
 Provider selection
   - strategy 'auto' (default): pick the first configured provider in the
     canonical order [deepseek, bocha, qianfan, zhipu, cowagent, linkai, anysearch,
-    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi, tinyfish].
+    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi, tinyfish, seltz].
     Keenable counts as configured with a key or with the explicit `keenable_anonymous` opt-in (same contract as
     `anysearch_anonymous`). When the caller passes an explicit `provider`
     it overrides the pick; an invalid/unconfigured one silently falls back
@@ -55,6 +56,7 @@ Credentials
               keyless use is opt-in via tools.web_search.keenable_anonymous
   - serpapi : tools.web_search.serpapi_api_key -> env SERPAPI_API_KEY
   - tinyfish: tools.web_search.tinyfish_api_key -> env TINYFISH_API_KEY
+  - seltz   : tools.web_search.seltz_api_key   -> env SELTZ_API_KEY
 """
 
 import json
@@ -82,8 +84,8 @@ DEFAULT_TIMEOUT = 30
 # cowagent and linkai (aggregators), anysearch, serply (global Google/Bing SERP,
 # last since it isn't benchmarked against the Chinese-market providers above),
 # tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng,
-# keenable (global index, keyless tier behind an explicit opt-in), then serpapi
-# and tinyfish so they never displace an existing auto route.
+# keenable (global index, keyless tier behind an explicit opt-in), then serpapi,
+# tinyfish and seltz so they never displace an existing auto route.
 PROVIDER_ORDER = tuple(p.name for p in PROVIDERS)
 
 PROVIDER_LABELS = {p.name: p.label for p in PROVIDERS}
@@ -324,7 +326,7 @@ class WebSearch(BaseTool):
             return ToolResult.fail(
                 "Error: No search provider configured. "
                 "Configure one of BOCHA_API_KEY / zhipu_ai_api_key / qianfan_api_key / linkai_api_key / "
-                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY / TINYFISH_API_KEY."
+                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY / TINYFISH_API_KEY / SELTZ_API_KEY."
             )
 
         # Always log the routing decision so multi-provider deployments can
@@ -701,7 +703,7 @@ class WebSearch(BaseTool):
         if resp.status_code == 402:
             return ToolResult.fail("Error: DeepSeek API — insufficient balance. Top up at https://platform.deepseek.com")
         if resp.status_code == 429:
-            return ToolResult.fail("Error: DeepSeek Search API rate limit reached (5 QPS per account).")
+            return ToolResult.fail("Error: DeepSeek Search API rate limit reached (100 QPS per account, shared with image search).")
         if resp.status_code != 200:
             return ToolResult.fail(f"Error: DeepSeek Search API returned HTTP {resp.status_code}: {resp.text[:200]}")
 
@@ -1529,5 +1531,103 @@ class WebSearch(BaseTool):
             })
         return ToolResult.success({
             "query": query, "backend": "searxng",
+            "total": len(results), "count": len(results), "results": results,
+        })
+
+    # ------------------------------------------------------------------
+    # Seltz
+    # ------------------------------------------------------------------
+
+    _SELTZ_FRESHNESS = {"oneDay": "now-1d", "oneWeek": "now-1w", "oneMonth": "now-1M", "oneYear": "now-1y"}
+
+    @classmethod
+    def _seltz_build_date_filter(cls, freshness: str) -> Dict[str, str]:
+        """Translate the shared freshness vocabulary into Seltz's `from_date` /
+        `to_date`. Named windows are offsets from now; a YYYY-MM-DD range is
+        inclusive on both ends. Anything else is dropped rather than sent,
+        because the API rejects malformed dates with HTTP 400."""
+        if not isinstance(freshness, str) or not freshness or freshness == "noLimit":
+            return {}
+        offset = cls._SELTZ_FRESHNESS.get(freshness)
+        if offset:
+            return {"from_date": offset}
+        from datetime import datetime
+        start, sep, end = freshness.partition("..")
+        try:
+            first = datetime.strptime(start.strip(), "%Y-%m-%d").date()
+            last = datetime.strptime(end.strip(), "%Y-%m-%d").date()
+        except ValueError:
+            first = last = None
+        if not sep or first is None or first > last:
+            logger.warning(f"[WebSearch] seltz: unsupported freshness {freshness!r}; ignoring")
+            return {}
+        return {"from_date": first.isoformat(), "to_date": last.isoformat()}
+
+    def _search_seltz(self, query: str, count: int, freshness: str = "noLimit") -> ToolResult:
+        body: Dict[str, Any] = {
+            "query": query, "max_results": count,
+            "fields": {
+                # Seltz has no title field: the start of the page text carries
+                # it, and stands in when a page has no matching passage.
+                "content": {"max_characters_per_result": 500},
+                "snippets": {
+                    "max_snippets_per_result": 3, "max_tokens_per_result": 256,
+                    # The response-wide budget must cover every result.
+                    "max_tokens": max(512, 256 * count),
+                },
+                "properties": False,
+            },
+        }
+        body.update(self._seltz_build_date_filter(freshness))
+        try:
+            resp = requests.post(
+                "https://api.seltz.ai/v1/search",
+                headers={"x-api-key": _get_api_key("seltz"), "Content-Type": "application/json"},
+                json=body, timeout=DEFAULT_TIMEOUT, allow_redirects=False,
+            )
+            if resp.status_code != 200:
+                reason = {
+                    401: "Invalid Seltz API key.",
+                    402: "Seltz API credits exhausted.",
+                    429: "Seltz API rate limit reached.",
+                }.get(resp.status_code, f"Seltz API returned HTTP {resp.status_code}.")
+                return ToolResult.fail(f"Error: {reason}")
+            data = resp.json()
+        except requests.Timeout:
+            return ToolResult.fail(f"Error: Seltz search timed out after {DEFAULT_TIMEOUT}s.")
+        except Exception:
+            # Transport exceptions can contain credentials or upstream payloads.
+            return ToolResult.fail("Error: Seltz search failed. Check your network and API key.")
+
+        documents = data.get("documents") if isinstance(data, dict) else None
+        if not isinstance(documents, list):
+            return ToolResult.fail("Error: Invalid Seltz search results.")
+        results = []
+        for doc in documents:
+            if not isinstance(doc, dict):
+                continue
+            url = _conf_str(doc.get("url"))
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    continue
+            except ValueError:
+                continue
+            content = _conf_str(doc.get("content"))
+            first_line = content.partition("\n")[0].strip()
+            title = first_line.lstrip("#").strip() if first_line.startswith("#") else ""
+            snippets = doc.get("snippets")
+            passages = [_conf_str(s.get("text")) for s in snippets if isinstance(s, dict)] \
+                if isinstance(snippets, list) else []
+            results.append({
+                "title": title or parsed.hostname, "url": url,
+                "snippet": "\n".join(p for p in passages if p) or content,
+                "siteName": parsed.hostname,
+                "datePublished": _conf_str(doc.get("published_date")),
+            })
+            if len(results) >= count:
+                break
+        return ToolResult.success({
+            "query": query, "backend": "seltz",
             "total": len(results), "count": len(results), "results": results,
         })

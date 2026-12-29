@@ -79,6 +79,29 @@ class TestSessionModelCatalog(unittest.TestCase):
         self.assertIsNotNone(cust)
         self.assertIn("vendor-model-7b", cust["models"])
 
+    def test_legacy_single_custom_provider_is_selectable(self):
+        """bot_type="custom" with top-level credentials and no
+        custom_providers still exposes the active model (plus enabled
+        same-provider fallback models, deduplicated) in the picker."""
+        catalog = _catalog_with({
+            "bot_type": "custom",
+            "custom_api_base": "https://api.example.com/v1",
+            "custom_api_key": "sk-xxx",
+            "model": "my-model",
+            "custom_providers": [],
+            "chat_fallback": {
+                "enabled": True,
+                "chain": [
+                    {"provider": "custom", "model": "backup-model"},
+                    {"provider": "custom", "model": "my-model"},
+                    {"provider": "openai", "model": "gpt-4o"},
+                ],
+            },
+        })
+        cust = next((c for c in catalog if c["id"] == "custom"), None)
+        self.assertIsNotNone(cust)
+        self.assertEqual(cust["models"], ["my-model", "backup-model"])
+
     def test_custom_provider_with_key_but_no_model_when_inactive_is_skipped(self):
         """No concrete model to offer -> not rendered as an empty group."""
         catalog = _catalog_with({

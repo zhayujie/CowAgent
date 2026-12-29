@@ -68,20 +68,24 @@ def test_scheduled_task_stays_on_board_when_wake_fails(tmp_path):
     record.assert_not_called()
 
 
-def test_scheduled_task_falls_back_inline_when_enqueue_fails(tmp_path):
+@pytest.mark.parametrize("failure", ["create_task", "_task_row"])
+def test_scheduled_task_falls_back_inline_when_enqueue_fails(tmp_path, failure):
     from agent.tools.scheduler import integration
 
     board = st.TaskStore(str(tmp_path / "tasks.db"))
     schedule = {"id": "job1", "action": {"type": "agent_task", "task_description": "report"}}
+    # Fail before insertion or while building the result from the inserted row.
     with patch.object(st, "_store", board), patch.object(integration, "_is_channel_ready", return_value=True), \
-            patch.object(board, "create_task", side_effect=OSError("disk full")) as enqueue, \
+            patch.object(board, failure, side_effect=OSError("board unavailable")) as failed, \
+            patch("agent.task.runner.wake_runner") as wake, \
             patch.object(integration, "_record_scheduler_run", return_value=None), \
             patch.object(integration, "_execute_agent_task", return_value=True) as inline:
         assert integration._run_scheduled_task(schedule, object(), "a1") is True
 
-    enqueue.assert_called_once()
-    assert board.list_tasks() == []
+    failed.assert_called_once()
+    wake.assert_not_called()
     inline.assert_called_once()
+    assert board.list_tasks() == []
 
 
 def test_config_says_the_board_is_there():

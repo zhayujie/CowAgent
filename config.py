@@ -49,6 +49,8 @@ available_setting = {
     # chatgpt model; when use_azure_chatgpt is true, this is the Azure model deployment name
     "model": "deepseek-flash",  # options: gpt-4o, gpt-4o-mini, gpt-4-turbo, claude-3-sonnet, wenxin, moonshot, qwen-turbo, xunfei, glm-4, minimax, gemini, etc. See common/const.py for the full list
     "bot_type": "",  # optional; for OpenAI-compatible third-party services set "openai" or "custom" (in custom mode switching model won't auto-switch bot_type). See common/const.py for bot names; inferred from model name if left empty
+    # Additional attempts per primary streaming call. Zero disables retries.
+    "chat_max_retries": 3,
     # Fallback chat models, tried in order after the primary one has failed
     # permanently for a turn (all retries exhausted). Opt-in: an empty `chain`
     # disables the switch and the error surfaces as before.
@@ -166,6 +168,9 @@ available_setting = {
     "always_reply_voice": False,  # whether to always reply with voice
     "voice_to_text": "openai",  # speech recognition engine: openai,baidu,google,azure,xunfei,ali
     "text_to_voice": "openai",  # TTS engine: openai,baidu,google,azure,xunfei,ali,pytts(offline),elevenlabs,edge(online)
+    "voice_native_audio": False,  # also send the recording of a voice message to a main model that takes audio
+    "voice_hotwords": [],  # names and terms voice input should recognise, e.g. ["CowAgent", "Kubernetes"]; for ASR engines that transcribe live
+    "voice_input_polish": True,  # drop filler words and repetitions from live voice input
     "text_to_voice_model": "tts-1",
     "tts_voice_id": "alloy",
     "tts_max_chars": 1000,  # longest text spoken per reply in the web console and apps, cut at a sentence end; 0 for no limit
@@ -278,6 +283,8 @@ available_setting = {
     # Doubao (Volcano Ark) platform config
     "ark_api_key": "",
     "ark_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+    # Doubao speech recognition: an API key of the speech console, or "APP_ID:ACCESS_TOKEN" of the older one
+    "volcengine_speech_api_key": "",
     # ModelScope community platform config
     "modelscope_api_key": "",
     "modelscope_base_url": "https://api-inference.modelscope.cn/v1/chat/completions",
@@ -312,6 +319,7 @@ available_setting = {
     "external_api_enabled": False,  # serve the OpenAI-compatible /v1 chat API
     "external_api_token": "",  # API key for the /v1 chat API; kept while the API is off
     "external_api_default_stream": False,  # response mode when a request omits "stream"
+    "external_api_tools_mode": "ignore",  # a request's own "tools": "ignore", or "delegate" to offer them to the model
     "web_session_expire_days": 30,  # Auth session expiry in days
     "web_file_serve_root": "~",  # Root dir the /api/file endpoint may serve; "/" allows the whole filesystem
     # Guest share: public chat pages (/share/<token>) backed by guest profiles in
@@ -616,6 +624,7 @@ CONFIG_TO_ENV = {
     "moonshot_base_url": "MOONSHOT_API_BASE",
     "ark_api_key": "ARK_API_KEY",
     "ark_base_url": "ARK_API_BASE",
+    "volcengine_speech_api_key": "VOLCENGINE_SPEECH_API_KEY",
     "dashscope_api_key": "DASHSCOPE_API_KEY",
     "dashscope_api_base": "DASHSCOPE_API_BASE",
     # Channel credentials (used by skills that check env vars)

@@ -1,12 +1,12 @@
 /* Voice input: speech is written into the composer while the user talks.
    Classic script sharing the global scope; see channel/web/README.md before
    changing the load order. The desktop client's lib/dictation.ts mirrors
-   everything above setupVoiceInput().
+   everything above createVoiceInput(), and its hooks/useDictation.ts the rest.
 
    The sentence being spoken is recognised again and again from its start, each
    result replacing the one before, so a half-heard phrase is corrected once the
-   rest of it is known. This works with any ASR provider, streaming or not.
-   Nothing is sent by itself. */
+   rest of it is known. This works with any ASR provider; one that can stream is
+   used through LiveDictation (voice-live.js) instead. Nothing is sent by itself. */
 
 const VOICE_TICK_MS = 50;
 const VOICE_FIRST_MS = 1000;          // audio needed before the first result
@@ -357,14 +357,21 @@ class VoiceDictation {
     }
 }
 
-// Whether the composer holds dictated text, which decides if the reply is
-// spoken under "reply with voice to voice".
-let composerSpoken = false;
-
-const voiceInput = (function setupVoiceInput() {
+/**
+ * Voice input for one composer: `micBtn` starts and stops it, `input` is the
+ * textarea it writes into. The rest of the host:
+ *   key()                what the composer is writing for; it may change meanwhile
+ *   agentId()            the Agent being talked to
+ *   isComposing()        an IME composition is going on
+ *   send()               sends the composer
+ *   onWrite()            optional: dictated text was written into it
+ *   writeElsewhere(key, rewrite)  optional: the composer has moved on from `key`,
+ *                        whose text is `rewrite(text)` now
+ */
+function createVoiceInput(host) {
     const inactive = { stop() {}, deferSend: () => false };
-    const micBtn = document.getElementById('mic-btn');
-    if (!micBtn) return inactive;
+    const { micBtn, input } = host;
+    if (!micBtn || !input) return inactive;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
         typeof window.MediaRecorder === 'undefined') {
         micBtn.style.display = 'none';
@@ -378,10 +385,11 @@ const voiceInput = (function setupVoiceInput() {
     const setState = (state) => {
         micBtn.classList.toggle('text-red-500', state === 'recording');
         micBtn.classList.toggle('animate-pulse', state === 'recording');
-        micBtn.classList.toggle('text-primary-500', state === 'busy');
+        const waiting = state === 'busy' || state === 'starting';
+        micBtn.classList.toggle('text-primary-500', waiting);
         micBtn.classList.toggle('text-slate-400', state === 'idle');
         micBtn.querySelector('i').className = state === 'recording' ? 'fas fa-stop text-sm'
-            : state === 'busy' ? 'fas fa-spinner fa-spin text-sm' : 'fas fa-microphone text-sm';
+            : waiting ? 'fas fa-spinner fa-spin text-sm' : 'fas fa-microphone text-sm';
         // The custom CSS tooltip: the native title has a ~1.5s hover delay and
         // is not i18n-aware.
         micBtn.setAttribute('data-tooltip', t(`mic_${state}_title`));
@@ -415,7 +423,7 @@ const voiceInput = (function setupVoiceInput() {
     const transcribe = async (blob, agentId) => {
         // Map mime -> extension so the server picks the right file suffix.
         const ext = {
-            'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3',
+            'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
         }[(blob.type || '').split(';')[0]] || 'webm';
         const fd = new FormData();
         fd.append('file', blob, `recording.${ext}`);
@@ -427,44 +435,63 @@ const voiceInput = (function setupVoiceInput() {
         return (data.text || '').trim();
     };
 
+    const post = async (path, body, timeoutMs) => {
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), timeoutMs);
+        try {
+            const resp = await fetch(`/api/voice/live${path}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body), signal: abort.signal,
+            });
+            return await resp.json();
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+
     const write = async (s, id, text, final) => {
         // Changing the textarea in the middle of an IME composition breaks it.
         // An interim result can be skipped, a final one has to wait.
-        while (isComposing) {
+        while (host.isComposing()) {
             if (!final) return;
             await new Promise(resolve => setTimeout(resolve, 100));
         }
-        if (s.key !== _draftKey) {
-            updateSessionDraftText(s.key, (draft) => {
+        if (s.key !== host.key()) {
+            host.writeElsewhere?.(s.key, (draft) => {
                 s.text.sync(draft);
                 return s.text.put(id, text, final)?.value ?? draft;
             });
             return;
         }
-        s.text.sync(chatInput.value);
+        s.text.sync(input.value);
         const change = s.text.put(id, text, final);
         if (!change) return;
-        const start = change.move(chatInput.selectionStart);
-        const end = change.move(chatInput.selectionEnd);
-        chatInput.value = change.value;
-        chatInput.setSelectionRange(start, end);
-        composerSpoken = true;
-        chatInput.dispatchEvent(new Event('input', { bubbles: true }));
-        if (start === chatInput.value.length) chatInput.scrollTop = chatInput.scrollHeight;
+        const start = change.move(input.selectionStart);
+        const end = change.move(input.selectionEnd);
+        input.value = change.value;
+        input.setSelectionRange(start, end);
+        host.onWrite?.();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (start === input.value.length) input.scrollTop = input.scrollHeight;
     };
 
     const start = async () => {
-        const agentId = activeAgentId;
+        const agentId = host.agentId();
+        const since = performance.now();
+        setState('starting');
         const s = session = {
-            key: _draftKey,
-            text: createSpokenText(chatInput.value, chatInput.selectionEnd),
+            key: host.key(),
+            text: createSpokenText(input.value, input.selectionEnd),
             run: null, stopping: false, sendAfter: false,
         };
+        const opening = openLiveSession(post);
         let stream;
         try {
             stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (e) {
             session = null;
+            setState('idle');
+            dropLiveSession(opening, post);
             flashError(t('mic_permission_denied'));
             return;
         }
@@ -472,19 +499,26 @@ const voiceInput = (function setupVoiceInput() {
         if (s.stopping) {
             stream.getTracks().forEach(track => track.stop());
             session = null;
-            if (s.sendAfter && s.key === _draftKey) sendMessage();
+            setState('idle');
+            dropLiveSession(opening, post);
+            if (s.sendAfter && s.key === host.key()) host.send();
             return;
         }
         try {
-            s.run = new VoiceDictation(stream, {
+            const hooks = {
                 transcribe: blob => transcribe(blob, agentId),
                 onText: (id, text, final) => write(s, id, text, final),
                 onState: setState,
                 onError: e => flashError(e.message || t('mic_error')),
-            });
+            };
+            s.run = await LiveDictation.open(stream, opening, post, hooks, since)
+                || new VoiceDictation(stream, hooks);
+            // Stopped while the microphone was being connected.
+            if (s.stopping) finish(s);
         } catch (e) {
             stream.getTracks().forEach(track => track.stop());
             session = null;
+            setState('idle');
             flashError(t('mic_error') + ': ' + e.message);
         }
     };
@@ -493,24 +527,37 @@ const voiceInput = (function setupVoiceInput() {
         const s = session;
         if (!s || s.stopping) return;
         s.stopping = true;
-        if (!s.run) return;
+        if (s.run) await finish(s);
+    };
+
+    const finish = async (s) => {
         const { heard, wrote, failed } = await s.run.finish();
         session = null;
         if (!heard) flashError(t('mic_too_short'));
         else if (!wrote && !failed) flashError(t('mic_no_speech'));
-        if (s.key !== _draftKey) return;
-        if (s.sendAfter && !failed) sendMessage();
+        if (s.key !== host.key()) return;
+        if (s.sendAfter && !failed) host.send();
         // Leave the focus alone if the user has moved on to another field.
         else if ([null, document.body, micBtn].includes(document.activeElement)) {
-            chatInput.focus({ preventScroll: true });
+            input.focus({ preventScroll: true });
         }
     };
 
-    micBtn.addEventListener('click', () => { if (session) stop(); else start(); });
-    chatInput.addEventListener('input', () => {
-        if (!chatInput.value) composerSpoken = false;
-        if (!session || !session.run || session.key !== _draftKey) return;
-        session.text.sync(chatInput.value);
+    // A mouse opens the microphone as the button goes down, not up: every bit
+    // counts for the first word. The click that follows is part of that press.
+    let pressed = false;
+    micBtn.addEventListener('pointerdown', (e) => {
+        pressed = e.pointerType === 'mouse' && e.button === 0 && !session;
+        if (pressed) start();
+    });
+    micBtn.addEventListener('click', () => {
+        if (pressed) pressed = false;
+        else if (session) stop();
+        else start();
+    });
+    input.addEventListener('input', () => {
+        if (!session || !session.run || session.key !== host.key()) return;
+        session.text.sync(input.value);
         // The user took over the sentence being spoken: go on in a new one.
         if (session.text.isFrozen(session.run.currentId)) session.run.split();
     });
@@ -520,10 +567,26 @@ const voiceInput = (function setupVoiceInput() {
         stop,
         /** Sending mid-dictation waits for the words still being recognised. */
         deferSend() {
-            if (!session || session.key !== _draftKey) return false;
+            if (!session || session.key !== host.key()) return false;
             session.sendAfter = true;
             stop();
             return true;
         },
     };
-})();
+}
+
+// Whether the composer holds dictated text, which decides if the reply is
+// spoken under "reply with voice to voice".
+let composerSpoken = false;
+chatInput.addEventListener('input', () => { if (!chatInput.value) composerSpoken = false; });
+
+const voiceInput = createVoiceInput({
+    micBtn: document.getElementById('mic-btn'),
+    input: chatInput,
+    key: () => _draftKey,
+    agentId: () => activeAgentId,
+    isComposing: () => isComposing,
+    send: () => sendMessage(),
+    onWrite: () => { composerSpoken = true; },
+    writeElsewhere: (key, rewrite) => updateSessionDraftText(key, rewrite),
+});

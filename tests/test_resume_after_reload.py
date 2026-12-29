@@ -265,9 +265,7 @@ def channel(store, monkeypatch):
         SSE_REPLAY_MAX_BYTES=4 * 1024 * 1024,
     )
     channel._publish_sse_event = lambda rid, event: WebChannel._publish_sse_event(channel, rid, event)
-    channel._mark_stored_point = lambda rid, advance_only: WebChannel._mark_stored_point(
-        channel, rid, advance_only
-    )
+    channel._mark_stored_point = lambda rid: WebChannel._mark_stored_point(channel, rid)
     channel.on_event = WebChannel._make_sse_callback(channel, "req")
     channel.resumable = lambda: WebChannel.resumable_stream(channel, "s1", "primary")
     return channel
@@ -303,6 +301,21 @@ def test_step_that_was_not_stored_keeps_the_earlier_point(store, channel):
     channel.on_event({"type": "turn_end", "data": {}})  # nothing was written
 
     assert channel.resumable()["after_seq"] == 0
+
+
+def test_the_next_teammate_is_followed_before_storing_anything(store, channel):
+    _open_run(store, "r1", [_user("q")])
+    channel.on_event({"type": "agent_start", "data": {}})
+    _delta(channel, "first answer")                             # event 1
+    store.append_messages("s1", [_answer("first answer")], run_id="r1")
+    channel.on_event({"type": "turn_end", "data": {}})
+    assert "next_speaker" not in channel.resumable()
+
+    channel.on_event({"type": "peer_message_start", "data": {"agent_id": "ops"}})
+    channel.on_event({"type": "agent_start", "data": {}})
+    assert channel.resumable() == {
+        "request_id": "req", "stored_seq": 1, "after_seq": 1, "next_speaker": True,
+    }
 
 
 def test_stream_before_the_run_starts_is_followed_from_the_beginning(channel):

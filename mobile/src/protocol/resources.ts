@@ -575,7 +575,7 @@ export interface FallbackLink {
 export interface ModelsState {
   providers: ProviderEntry[];
   capabilities: {
-    chat: {current_provider: string; current_model: string; use_linkai?: boolean};
+    chat: {current_provider: string; current_model: string; providers?: string[]; use_linkai?: boolean};
     chat_fallback: {enabled: boolean; chain: FallbackLink[]};
     vision?: CapabilityPick;
     asr?: CapabilityPick;
@@ -603,6 +603,8 @@ export interface CapabilityPick {
   fallback_model?: string;
   /** Provider ids that can serve this capability, in display order. */
   providers?: string[];
+  /** Speech recognition only: the ones that transcribe while the user is still talking. */
+  streaming_providers?: string[];
   provider_models?: Record<string, ModelOption[]>;
   /** Voices per provider; some vendors key them by model first. */
   provider_voices?: Record<string, ModelOption[] | Record<string, ModelOption[]>>;

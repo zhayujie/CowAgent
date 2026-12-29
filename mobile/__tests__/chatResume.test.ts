@@ -60,3 +60,27 @@ it('offers the chat only until a chat screen has opened', async () => {
   resume.trackOpenChat({...chat, sessionId: 's2', draft: ''});
   expect(resume.chatToResume('local')).toBeNull();
 });
+
+it('comes back to the chat each server was left on', async () => {
+  const resume = load();
+  const remote = {serverId: 'remote', sessionId: 'r1', isNew: false, draft: 'next question'};
+  resume.trackOpenChat(remote);
+  expect(resume.chatToResume('local')).toBeNull();
+  resume.trackOpenChat(chat);
+  expect(resume.chatToResume('remote')).toMatchObject(remote);
+
+  resume.trackOpenChat(remote);
+  expect(resume.chatToResume('remote')).toBeNull();
+  expect(resume.chatToResume('local')).toMatchObject(chat);
+});
+
+it('still knows the chat another server was left on after a restart', async () => {
+  const resume = load();
+  resume.trackOpenChat({...chat, serverId: 'remote', sessionId: 'r1'});
+  resume.trackOpenChat(chat);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const restarted = load();
+  await restarted.loadChatResume();
+  expect(restarted.chatToResume('local')).toMatchObject({sessionId: 's1'});
+  expect(restarted.chatToResume('remote')).toMatchObject({sessionId: 'r1'});
+});

@@ -7,13 +7,11 @@ _is_path_allowed.
 """
 
 import base64
-import datetime
 import hashlib
 import hmac
 import json
 import mimetypes
 import os
-import random
 import re
 import subprocess
 import sys
@@ -200,6 +198,7 @@ class VoiceAsrHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
 
         saved_path = None
+        wav_path = None
         transient = False
         try:
             params = _raw_web_input()
@@ -214,19 +213,33 @@ class VoiceAsrHandler:
             if ext not in (".webm", ".ogg", ".opus", ".mp4", ".m4a", ".mp3", ".wav"):
                 ext = ".webm"
 
+            from voice import recordings
             upload_dir = _get_upload_dir(agent_id)
             os.makedirs(upload_dir, exist_ok=True)
-            ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-            saved_name = f"voice_input_{ts}_{random.randint(0, 9999)}{ext}"
+            recordings.prune(upload_dir)
+            saved_name = recordings.new_name(ext)
             saved_path = os.path.join(upload_dir, saved_name)
             with open(saved_path, "wb") as f:
                 f.write(file_obj.file.read() if hasattr(file_obj, "file") else file_obj.value)
 
-            suffix = f"?agent_id={agent_id}" if agent_id else ""
-            audio_url = "" if transient else f"/uploads/{saved_name}{suffix}"
+            audio_url = "" if transient else recordings.url_for(saved_name, agent_id)
+
+            # Baidu, Ali, Xunfei and Tencent read WAV only, and chat channels
+            # convert every voice message before recognition; do the same for
+            # the browser's webm/ogg/mp4 recording. Keep the original if the
+            # conversion is unavailable (no pydub/ffmpeg).
+            stt_path = saved_path
+            if ext != ".wav":
+                wav_path = os.path.splitext(saved_path)[0] + ".wav"
+                try:
+                    from voice.audio_convert import any_to_wav
+                    any_to_wav(saved_path, wav_path)
+                    stt_path = wav_path
+                except Exception as e:
+                    logger.warning(f"[VoiceAsrHandler] could not convert the recording to wav, using it as is: {e}")
 
             from bridge.bridge import Bridge
-            reply = Bridge().fetch_voice_to_text(saved_path)
+            reply = Bridge().fetch_voice_to_text(stt_path)
             if reply is None:
                 return json.dumps({
                     "status": "error",
@@ -253,11 +266,12 @@ class VoiceAsrHandler:
             logger.exception(f"[VoiceAsrHandler] failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})
         finally:
-            if transient and saved_path:
-                try:
-                    os.remove(saved_path)
-                except OSError as e:
-                    logger.debug(f"[VoiceAsrHandler] could not delete the recording: {e}")
+            for path in (wav_path, saved_path if transient else None):
+                if path and os.path.exists(path):
+                    try:
+                        os.remove(path)
+                    except OSError as e:
+                        logger.debug(f"[VoiceAsrHandler] could not delete the recording: {e}")
 
 
 class VoiceTtsHandler:

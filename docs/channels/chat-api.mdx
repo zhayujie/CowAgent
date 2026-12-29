@@ -38,6 +38,7 @@ Set these two keys in `config.json`, then restart the service:
 | `external_api_enabled` | Whether the API is on. Defaults to `false` |
 | `external_api_token` | The API key; use a long random string. It is kept while the API is off |
 | `external_api_default_stream` | Response mode for a request that omits `stream`. Defaults to `false`. Set it to `true` for callers whose body is fixed and cannot add the field |
+| `external_api_tools_mode` | What happens to `tools` in a request: `ignore` (default) or `delegate`. See [Caller-supplied tools](#caller-supplied-tools) |
 
 <Note>
   The API shares the Web Console's address and port. By default it listens on `127.0.0.1`, so only this machine can reach it. To call it from other machines, change the listen address to `0.0.0.0` under **Integrations → Settings → Addresses** (see [Web Console](/channels/web)) and open the port. The API key is independent from the console password `web_password`.
@@ -106,7 +107,7 @@ Authorization: Bearer <API key>
 | `stream_options` | object | No | With `{"include_usage": true}`, the stream ends with the token usage |
 | `conversation_id` | string | No | CowAgent extension: the server keeps this conversation's history. See [Conversations](#conversations) |
 
-The Agent uses its own tools and system prompt, so parameters such as `temperature`, `max_tokens` and `tools` are ignored.
+The Agent uses its own tools and system prompt, so parameters such as `temperature` and `max_tokens` are ignored. `tools` is ignored too, unless [caller-supplied tools](#caller-supplied-tools) are turned on.
 
 ### Choose an Agent
 
@@ -158,6 +159,50 @@ The API supports two ways of keeping a conversation:
 <Note>
   `system` messages in the request are ignored: the Agent always keeps its own persona, skills and memory. Either way, the Agent can read and write its workspace and memory files through its tools.
 </Note>
+
+## Caller-supplied tools
+
+By default the Agent finishes the task with its own tools. A request that carries `tools` still works, but they are ignored, and the response says so in an `X-CowAgent-Warning` header.
+
+Set `external_api_tools_mode` to `delegate` in `config.json` to use standard OpenAI function calling instead:
+
+1. The model is offered the `tools` of the request **instead of** the Agent's own tools. The Agent keeps its persona, but cannot use its own tools, skills or MCP servers in that request.
+2. When the model calls a tool, the response has `finish_reason` set to `tool_calls` and the calls in `message.tool_calls` (`delta.tool_calls` when streaming). CowAgent does not run them.
+3. Your app runs them, then sends the whole conversation again with one `tool` message per call. The turn carries on from the results.
+
+```json
+{
+  "messages": [
+    { "role": "user", "content": "Weather in Paris?" },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        { "id": "call_1", "type": "function", "function": { "name": "get_weather", "arguments": "{\"city\": \"Paris\"}" } }
+      ]
+    },
+    { "role": "tool", "tool_call_id": "call_1", "content": "Sunny, 21°C" }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "get_weather",
+        "description": "Weather for a city",
+        "parameters": { "type": "object", "properties": { "city": { "type": "string" } }, "required": ["city"] }
+      }
+    }
+  ]
+}
+```
+
+In this mode:
+
+- Requests without `tools` are answered as usual, with the Agent's own tools
+- `conversation_id` cannot be combined with `tools`, and `tool_choice` only accepts `auto`; anything else returns 400
+- Every tool call in `messages` needs its result right after it, or the request returns 400
+- If an assistant message had `reasoning_content`, send it back with its `tool_calls`; some thinking models require it
+- Agents on an external engine do not take `tools`
 
 ## Responses
 
@@ -217,7 +262,7 @@ With `"stream": true` the response is a stream of standard `chat.completion.chun
 - The answer is in `choices[0].delta.content`
 - The reasoning is in `choices[0].delta.reasoning_content`
 - Process events such as tool calls are in the top-level `cow_event` field, with an empty `delta`
-- The last chunk has `finish_reason` set to `stop`. With `stream_options.include_usage`, one more chunk follows with empty `choices` and the `usage`
+- The last chunk has `finish_reason` set to `stop`, or `tool_calls` when the model calls a [caller-supplied tool](#caller-supplied-tools). With `stream_options.include_usage`, one more chunk follows with empty `choices` and the `usage`
 - The stream ends with `data: [DONE]`
 
 ```
@@ -304,5 +349,5 @@ The default Agent answers requests from these apps.
 The API allows cross-origin requests (CORS), so browser apps can call it directly.
 
 <Note>
-  Only text input is supported for now; images and other multimodal content are not. Caller-supplied `tools` for function calling are not supported either: the Agent finishes the task with its own tools, and the response says so in an `X-CowAgent-Warning` header rather than dropping the field silently.
+  Only text input is supported for now; images and other multimodal content are not. To let the model call your app's own functions, turn on [caller-supplied tools](#caller-supplied-tools).
 </Note>

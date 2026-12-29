@@ -13,7 +13,9 @@ export interface ChatStreamHandlers {
   onEnd: (end: ChatStreamEnd) => void;
 }
 
+/** Failures in a row while the server is within reach; being cut off from it does not count. */
 const SSE_MAX_RETRIES = 5;
+const RETRY_MAX_MS = 8_000;
 
 /**
  * Follow one request's events. Uses the shared WebSocket when it is up and
@@ -29,6 +31,7 @@ export function subscribeChat(
   let ended = false;
   let sawDone = false;
   let retries = 0;
+  let waits = 0;
   let sse: EventStreamHandle | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let unsubscribeWs: (() => void) | null = null;
@@ -54,6 +57,7 @@ export function subscribeChat(
     }
     // The budget is for consecutive failures, not for a whole long reply.
     retries = 0;
+    waits = 0;
     if (event.type === 'resync_required') {
       end({kind: 'resync'});
       return;
@@ -87,14 +91,43 @@ export function subscribeChat(
           end({kind: 'complete'});
           return;
         }
-        if (retries >= SSE_MAX_RETRIES) {
-          end({kind: 'failed', error: error?.message ?? 'Stream closed'});
-          return;
-        }
-        retries += 1;
-        retryTimer = setTimeout(startSse, Math.min(8_000, 500 * 2 ** retries));
+        retry(error);
       },
     });
+  };
+
+  const later = (attempt: number, error?: Error) => {
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      reconnect(error);
+    }, Math.min(RETRY_MAX_MS, 500 * 2 ** attempt));
+  };
+
+  const retry = (error?: Error) => {
+    later(retries + 1, error);
+  };
+
+  /**
+   * The reply goes on at the server whether or not anyone follows it, so for as
+   * long as the server is out of reach this waits instead of giving the reply up.
+   */
+  const reconnect = async (error?: Error) => {
+    const identity = await http.confirmIdentity(true);
+    if (ended) {
+      return;
+    }
+    if (identity !== 'ok') {
+      waits += 1;
+      later(waits, error);
+      return;
+    }
+    waits = 0;
+    if (retries >= SSE_MAX_RETRIES) {
+      end({kind: 'failed', error: error?.message ?? 'Stream closed'});
+      return;
+    }
+    retries += 1;
+    startSse();
   };
 
   const cleanup = () => {

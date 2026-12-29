@@ -267,8 +267,111 @@ def test_failed_import_releases_waiters_and_can_retry(tmp_path, restore_registry
 
     assert gates[0].is_set()
     assert key not in cs._pending_imports
+    # The service keeps running after the failed copy. The source already
+    # owns sequence zero when a new question arrives before the next startup.
+    research = get_conversation_store(str(workspace))
+    assert research.append_messages("shared", [_message("new question")])
+    assert research.load_messages("shared") == [_message("original"), _message("new question")]
+    clear_conversation_store_cache()
     migrate_conversations_to_global(kickoff_async=False)
-    assert get_conversation_store(str(workspace)).load_messages("shared") == [_message("original")]
+    research = get_conversation_store(str(workspace))
+    assert research.load_messages("shared") == [_message("original"), _message("new question")]
+    assert research.list_sessions()["sessions"][0]["msg_count"] == 2
+
+
+def test_repeated_import_failure_reserves_the_source_sequences(tmp_path, restore_registry, monkeypatch):
+    from agent.memory import conversation_store as cs
+
+    _install_registry(tmp_path, ["default", "research", "other"], "default")
+    workspace = tmp_path / "research"
+    _seed_legacy_db(workspace, "shared", "original")
+    _seed_legacy_db(tmp_path / "other", "shared", "unrelated")
+    merge = cs._merge_one_agent
+
+    def fail_research(conn, src_path, agent_id):
+        if agent_id == "research":
+            raise sqlite3.OperationalError("database is locked")
+        merge(conn, src_path, agent_id)
+
+    new = _message("new question")
+    with monkeypatch.context() as patch:
+        patch.setattr(cs, "_merge_one_agent", fail_research)
+        migrate_conversations_to_global(kickoff_async=False)
+        research = get_conversation_store(str(workspace))
+        assert research.append_messages("shared", [new]) is False
+        assert research.latest_seq("shared") is None
+        other = get_conversation_store(str(tmp_path / "other"))
+        assert other.append_messages("shared", [new])
+        assert other.load_messages("shared") == [_message("unrelated"), new]
+
+    # An unavailable source must not be replaced with an empty attached DB.
+    source = workspace / "memory" / "long-term" / "index.db"
+    offline = source.rename(source.with_suffix(".offline"))
+    assert research.append_messages("shared", [new]) is False
+    assert not source.exists()
+    offline.rename(source)
+
+    clear_conversation_store_cache()
+    migrate_conversations_to_global(kickoff_async=False)
+    research = get_conversation_store(str(workspace))
+    assert research.load_messages("shared") == [_message("original")]
+    assert research.append_messages("shared", [new])
+    assert research.load_messages("shared") == [_message("original"), new]
+
+
+def test_concurrent_writers_share_one_import_retry(tmp_path, restore_registry, monkeypatch):
+    from agent.memory import conversation_store as cs
+
+    _install_registry(tmp_path, ["default", "research"], "default")
+    workspace = tmp_path / "research"
+    _seed_legacy_db(workspace, "shared", "original")
+    merge = cs._merge_one_agent
+    attempts = []
+    retrying = threading.Event()
+    resume = threading.Event()
+
+    def retry_copy(*args):
+        attempts.append(threading.current_thread())
+        if len(attempts) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        retrying.set()
+        assert resume.wait(5)
+        merge(*args)
+
+    monkeypatch.setattr(cs, "_merge_one_agent", retry_copy)
+    migrate_conversations_to_global(kickoff_async=False)
+    research = get_conversation_store(str(workspace))
+    written = []
+
+    def append(text):
+        written.append(research.append_messages("shared", [_message(text)]))
+
+    first = threading.Thread(target=append, args=("first",), daemon=True)
+    second = threading.Thread(target=append, args=("second",), daemon=True)
+    first.start()
+    try:
+        assert retrying.wait(5)
+        gate = cs._pending_imports[(research._db_path, "research")]
+        waiting = threading.Event()
+        wait = gate.wait
+
+        def joined_retry():
+            waiting.set()
+            return wait(5)
+
+        monkeypatch.setattr(gate, "wait", joined_retry)
+        second.start()
+        assert waiting.wait(5)
+    finally:
+        resume.set()
+        first.join(5)
+        if second.ident is not None:
+            second.join(5)
+    assert written == [True, True]
+    assert len(attempts) == 2
+    history = research.load_messages("shared")
+    assert history[0] == _message("original")
+    assert sorted(m["content"][0]["text"] for m in history[1:]) == ["first", "second"]
 
 
 def test_merge_is_idempotent_across_restarts(tmp_path, restore_registry):

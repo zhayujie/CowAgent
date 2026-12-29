@@ -10,6 +10,9 @@ let boardDetailLoad = 0;
 let boardDetailStream = null;
 let boardDetailPollTimer = null;
 let boardDetailSending = false;
+// The task the composer writes to; stays put while the task itself reloads.
+let boardDetailComposerTask = 0;
+let boardDetailVoice = null;
 // Files for the next follow-up, as the chat keeps them; `_uploading` until /upload answers.
 let boardDetailFiles = [];
 let boardDetailRounds = 0;
@@ -117,6 +120,8 @@ function showTaskPage(taskId) {
     }
     if (boardDetailTask && boardDetailTask.id === taskId) { refreshBoardDetail(taskId); return; }
     stopBoardDetailLive();
+    if (boardDetailVoice) boardDetailVoice.stop();
+    boardDetailComposerTask = taskId;
     boardDetailTask = null;
     boardDetailRounds = 0;
     setBoardDetailIcon(BOARD_STATUS_META.queued, 'fa-spinner fa-spin');
@@ -139,6 +144,7 @@ function showTaskPage(taskId) {
 
 function leaveTaskPage() {
     stopBoardDetailLive();
+    if (boardDetailVoice) boardDetailVoice.stop();
     boardDetailLoad += 1;
     boardDetailTask = null;
     closeTaskFilePreview();
@@ -1179,6 +1185,7 @@ function stopBoardDetailReply() {
 }
 
 function sendBoardDetailReply() {
+    if (boardDetailVoice && boardDetailVoice.deferSend()) return;
     const task = boardDetailTask;
     const input = boardDetailEl('input');
     const message = input.value.trim();
@@ -1272,6 +1279,14 @@ function autoGrowBoardDetailInput() {
             e.preventDefault();
             sendBoardDetailReply();
         }
+    });
+    boardDetailVoice = createVoiceInput({
+        micBtn: boardDetailEl('mic'),
+        input,
+        key: () => boardDetailComposerTask,
+        agentId: () => (boardDetailTask && boardDetailTask.agent_id) || '',
+        isComposing: () => composing,
+        send: () => sendBoardDetailReply(),
     });
     boardDetailEl('send').addEventListener('click', () => {
         if (boardDetailCanStop()) stopBoardDetailReply();

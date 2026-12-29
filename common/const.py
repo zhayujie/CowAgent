@@ -47,7 +47,9 @@ CLAUDE_4_5_SONNET = "claude-sonnet-4-5"  # Claude Sonnet 4.5 - Agent recommended
 CLAUDE_4_6_SONNET = "claude-sonnet-4-6"  # Claude Sonnet 4.6 - Agent recommended model
 CLAUDE_SONNET_5 = "claude-sonnet-5"      # Claude Sonnet 5 - balanced Claude 5 flagship
 CLAUDE_OPUS_5 = "claude-opus-5"          # Claude Opus 5 - previous Opus flagship
-CLAUDE_OPUS_5_5 = "claude-opus-5-5"      # Claude Opus 5.5 - default flagship model for Claude
+CLAUDE_OPUS_5_6 = "claude-opus-5-6"      # Claude Opus 5.6 - default flagship model for Claude
+CLAUDE_SONNET_5_6 = "claude-sonnet-5-6"  # Claude Sonnet 5.6 - balanced speed and intelligence
+CLAUDE_OPUS_5_5 = "claude-opus-5-5"      # Claude Opus 5.5 - previous flagship model
 CLAUDE_SONNET_5_5 = "claude-sonnet-5-5"  # Claude Sonnet 5.5 - balanced speed and intelligence
 CLAUDE_HAIKU_5_5 = "claude-haiku-5-5"    # Claude Haiku 5.5 - fastest, for high-volume tasks
 
@@ -245,7 +247,7 @@ MODEL_LIST = [
               MIMO, MIMO_V2_6_PRO, MIMO_V2_6_FLASH, MIMO_V2_5_PRO, MIMO_V2_5, MIMO_V2_PRO, MIMO_V2_OMNI, MIMO_V2_FLASH,
 
               # Claude
-              CLAUDE_OPUS_5_5, CLAUDE_SONNET_5_5, CLAUDE_HAIKU_5_5, CLAUDE_OPUS_5, CLAUDE_SONNET_5, CLAUDE_FABLE_5_1, CLAUDE_FABLE_5, CLAUDE3, CLAUDE_4_8_OPUS, CLAUDE_4_7_OPUS, CLAUDE_4_6_SONNET, CLAUDE_4_6_OPUS, CLAUDE_4_OPUS, CLAUDE_4_5_SONNET, CLAUDE_4_SONNET, CLAUDE_3_OPUS, CLAUDE_3_OPUS_0229,
+              CLAUDE_OPUS_5_6, CLAUDE_SONNET_5_6, CLAUDE_OPUS_5_5, CLAUDE_SONNET_5_5, CLAUDE_HAIKU_5_5, CLAUDE_OPUS_5, CLAUDE_SONNET_5, CLAUDE_FABLE_5_1, CLAUDE_FABLE_5, CLAUDE3, CLAUDE_4_8_OPUS, CLAUDE_4_7_OPUS, CLAUDE_4_6_SONNET, CLAUDE_4_6_OPUS, CLAUDE_4_OPUS, CLAUDE_4_5_SONNET, CLAUDE_4_SONNET, CLAUDE_3_OPUS, CLAUDE_3_OPUS_0229,
               CLAUDE_35_SONNET, CLAUDE_35_SONNET_1022, CLAUDE_35_SONNET_0620, CLAUDE_3_SONNET, CLAUDE_3_HAIKU,
               "claude", "claude-3-haiku", "claude-3-sonnet", "claude-3-opus", "claude-3.5-sonnet",
 

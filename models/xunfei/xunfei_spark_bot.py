@@ -111,7 +111,7 @@ class XunFeiBot(Bot):
                           "Bot不支持处理{}类型的消息".format(context.type))
             return reply
 
-    def create_web_socket(self, prompt, session_id, temperature=0.5):
+    def create_web_socket(self, prompt, session_id, temperature=None):
         logger.info(f"[XunFei] start connect, prompt={prompt}")
         websocket.enableTrace(False)
         wsUrl = self.create_url()
@@ -126,7 +126,8 @@ class XunFeiBot(Bot):
         ws.question = prompt
         ws.domain = self.domain
         ws.session_id = session_id
-        ws.temperature = temperature
+        # Honour `temperature` from config.json like the other bots do.
+        ws.temperature = temperature if temperature is not None else conf().get("temperature", 0.5)
         ws.run_forever(sslopt={"context": ssl.create_default_context()})
 
     def gen_request_id(self, session_id: str):

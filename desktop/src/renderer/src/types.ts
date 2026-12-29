@@ -844,6 +844,8 @@ export interface CapabilityState {
   current_dim?: number | null
   suggested_provider?: string
   providers?: string[]
+  // asr only: providers that transcribe while the user is still talking
+  streaming_providers?: string[]
   // provider_models entries are string | {value,hint}
   provider_models?: Record<string, ModelEntry[]>
   // tts only: voices keyed by provider; linkai keyed further by model id
@@ -1005,6 +1007,8 @@ export interface Contact {
   personal?: boolean
   messages: number
   last_seen: number
+  /** Every bot that met them, latest first; an older backend sends none. */
+  accounts?: { instance_id: string; id: string }[]
 }
 
 /** Settings for guests on a channel restricted to "guests with limits". */

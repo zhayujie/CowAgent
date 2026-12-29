@@ -86,7 +86,7 @@ import type {
 import {HTTP_TIMEOUT_MS} from '../config/defaults';
 import {appendFile, type PickedFile} from '../media/types';
 import {omit} from '../utils/object';
-import {ApiError, http, normalizeBaseUrl, type HttpClient} from './http';
+import {ApiError, http, HttpClient, normalizeBaseUrl} from './http';
 import {deviceInfo} from './pairing';
 import {openEventStream, type EventStreamHandle} from './sse';
 
@@ -102,39 +102,30 @@ interface AuthCheck {
  * `/api/version` endpoints, and get no WebSocket URL (SSE fallback).
  */
 export async function probeServer(rawUrl: string): Promise<ServerInfo> {
-  const previous = http.getBaseUrl();
-  http.setBaseUrl(normalizeBaseUrl(rawUrl));
+  // A client of its own: the app's keeps talking to the server in use meanwhile.
+  const client = new HttpClient();
+  client.setBaseUrl(normalizeBaseUrl(rawUrl));
   try {
-    try {
-      return await http.request<ServerInfo>('/api/info', {anonymous: true});
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 404) {
-        throw e;
-      }
-    }
-    const health = await http.request<{status?: string}>('/api/health', {
-      anonymous: true,
-    });
-    if (health.status !== 'ok') {
-      throw new ApiError('invalid_response', 'Not a CowAgent server');
-    }
-    const auth = await http.request<AuthCheck>('/auth/check', {
-      anonymous: true,
-    });
-    const version = await http
-      .request<{version?: string}>('/api/version', {anonymous: true})
-      .catch(() => ({version: undefined}));
-    return {
-      name: 'CowAgent',
-      version: version.version ?? 'unknown',
-      ws_url: null,
-      auth_required: auth.auth_required,
-    };
-  } finally {
-    if (previous) {
-      http.setBaseUrl(previous);
+    return await client.request<ServerInfo>('/api/info', {anonymous: true});
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 404) {
+      throw e;
     }
   }
+  const health = await client.request<{status?: string}>('/api/health', {anonymous: true});
+  if (health.status !== 'ok') {
+    throw new ApiError('invalid_response', 'Not a CowAgent server');
+  }
+  const auth = await client.request<AuthCheck>('/auth/check', {anonymous: true});
+  const version = await client
+    .request<{version?: string}>('/api/version', {anonymous: true})
+    .catch(() => ({version: undefined}));
+  return {
+    name: 'CowAgent',
+    version: version.version ?? 'unknown',
+    ws_url: null,
+    auth_required: auth.auth_required,
+  };
 }
 
 /** Whether the current token is still accepted. */
@@ -142,8 +133,11 @@ export async function checkAuth() {
   return http.request<AuthCheck>('/auth/check');
 }
 
-export async function login(password: string): Promise<string | null> {
-  const res = await http.request<{status: string; token?: string}>(
+/** Trades the password for a token, at `baseUrl` or else the server in use. */
+export async function login(password: string, baseUrl = http.getBaseUrl()): Promise<string | null> {
+  const client = new HttpClient();
+  client.setBaseUrl(baseUrl);
+  const res = await client.request<{status: string; token?: string}>(
     '/auth/login',
     {body: {password, device: deviceInfo()}, anonymous: true},
   );
@@ -208,7 +202,7 @@ export async function sendMessage(
   sessionId: string,
   message: string,
   agentId?: string,
-  extra: {attachments?: OutgoingAttachment[]; isVoice?: boolean} = {},
+  extra: {attachments?: OutgoingAttachment[]; isVoice?: boolean; voiceUrl?: string} = {},
 ) {
   return http.request<SendMessageResult>('/message', {
     body: {
@@ -218,6 +212,7 @@ export async function sendMessage(
       agent_id: agentId,
       attachments: extra.attachments?.length ? extra.attachments : undefined,
       is_voice: extra.isVoice || undefined,
+      voice_url: extra.voiceUrl,
       client_type: deviceInfo().platform,
     },
   });
@@ -246,6 +241,17 @@ export async function transcribeVoice(file: PickedFile, agentId?: string) {
     form,
     60_000,
   );
+}
+
+export interface LiveVoiceAnswer {
+  id?: string;
+  sentences?: {text: string; final: boolean}[];
+  audio_url?: string;
+}
+
+/** Starts a recording that is transcribed as it goes on, or with `/<id>` adds audio to it. */
+export async function postLiveVoice(path: string, body: Record<string, unknown>, timeoutMs: number) {
+  return http.request<LiveVoiceAnswer>(`/api/voice/live${path}`, {body, timeoutMs});
 }
 
 /**

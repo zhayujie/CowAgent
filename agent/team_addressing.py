@@ -16,6 +16,11 @@ from common.log import logger
 # What may follow a leading "@name". Mirrored in channel/web/static/js/views/agents.js
 # and desktop/src/renderer/src/lib/mentions.ts.
 _SEPARATORS = r"\s,，:：、。！？；!?;"
+# What may separate consecutive leading "@name" mentions in a multi-@ address list.
+# Excludes sentence/clause terminators (":", "：", "!", "?", "。") so messages like
+# "@Alice: @Bob is down" still address Alice alone. Mirrored in web and desktop.
+_CHAIN_SEPARATORS = r"\s,，、;；"
+_CHAIN_SEP_RE = re.compile(r"[" + _CHAIN_SEPARATORS + r"]+")
 
 
 def roster_from_members(host_agent_id: str, members) -> List[dict]:
@@ -61,8 +66,82 @@ def roster_from_members(host_agent_id: str, members) -> List[dict]:
     return roster
 
 
+def addressed_mentions(text: str, roster: List[dict]) -> List[dict]:
+    """Every leading ``@mention`` addressing a teammate, in order.
+
+    Accepts a single leading ``@name`` or a chain of leading ``@name``
+    mentions separated by whitespace, commas, enumeration commas, or semicolons
+    (e.g. ``@Alice @Bob check this`` or ``@Alice, @Bob: check this``).
+    Sentence/clause terminators such as ``:``, ``：``, ``!``, ``?``, or ``。``
+    end the address list so ``@Alice: @Bob is down`` still addresses Alice
+    alone. Non-leading mid-sentence mentions are ignored.
+
+    Matching accepts display names and ids, longest label first so a name
+    containing another name still resolves to the one actually written.
+    """
+    if not text or not roster:
+        return []
+    candidates = []
+    for item in roster:
+        for label in (item.get("name") or "", item.get("id") or ""):
+            if label:
+                candidates.append((label, item["id"]))
+    if not candidates:
+        return []
+    ordered = sorted(candidates, key=lambda pair: -len(pair[0]))
+    patterns = [
+        (
+            re.compile(
+                r"@" + re.escape(label) + r"(?=[" + _SEPARATORS + r"]|$)",
+                re.IGNORECASE,
+            ),
+            agent_id,
+        )
+        for label, agent_id in ordered
+    ]
+
+    pos = len(text) - len(text.lstrip())
+    mentions: List[dict] = []
+    while pos < len(text) and text[pos] == "@":
+        matched = None
+        for pattern, agent_id in patterns:
+            m = pattern.match(text, pos)
+            if m is not None:
+                matched = (m, agent_id)
+                break
+        if matched is None:
+            break
+        m, agent_id = matched
+        mentions.append(
+            {
+                "agent_id": agent_id,
+                "written": m.group(0),
+                "start": pos,
+                "end": m.end(),
+            }
+        )
+        pos = m.end()
+        sep = _CHAIN_SEP_RE.match(text, pos)
+        if sep is None:
+            break
+        pos = sep.end()
+    return mentions
+
+
+def addressed_agent_ids(text: str, roster: List[dict]) -> List[str]:
+    """Distinct teammate ids addressed at the start of *text*, preserving order."""
+    seen: set = set()
+    ids: List[str] = []
+    for mention in addressed_mentions(text, roster):
+        agent_id = mention["agent_id"]
+        if agent_id not in seen:
+            seen.add(agent_id)
+            ids.append(agent_id)
+    return ids
+
+
 def addressed_agent_id(text: str, roster: List[dict]) -> str:
-    """The teammate a message names, or "" when it names nobody.
+    """The first teammate a message names, or "" when it names nobody.
 
     Matching accepts the display name as well as the id, because people write
     the name — nobody types ``@agent-17n3e8`` on purpose. Longer labels are
@@ -72,30 +151,21 @@ def addressed_agent_id(text: str, roster: List[dict]) -> str:
     Only a leading mention counts. Naming somebody mid-sentence is usually
     talking *about* them ("ask Ops to..."), not handing them the turn.
     """
-    stripped = (text or "").lstrip()
-    if not stripped.startswith("@") or not roster:
-        return ""
-    candidates = []
-    for item in roster:
-        for label in (item.get("name") or "", item.get("id") or ""):
-            if label:
-                candidates.append((label, item["id"]))
-    for label, agent_id in sorted(candidates, key=lambda pair: -len(pair[0])):
-        pattern = r"^@" + re.escape(label) + r"(?=[" + _SEPARATORS + r"]|$)"
-        if re.match(pattern, stripped, re.IGNORECASE):
-            return agent_id
-    return ""
+    ids = addressed_agent_ids(text, roster)
+    return ids[0] if ids else ""
 
 
 def stamp_speaker_from_channel(channel, context, text) -> None:
-    """Set ``context["speaker_agent_id"]`` when a team message names a teammate.
+    """Set ``context["speaker_agent_id"]`` (and ``speaker_agent_ids`` for
+    multi-@) when a team message names one or more teammates.
 
     A team channel instance carries its owner (``bound_agent_id``) plus
-    ``members``; a leading ``@teammate`` in *text* hands this turn to that
-    teammate, exactly like the Web console. Resolved from the instance roster
-    directly so it works on the very first message, before ``session_prefs`` is
-    seeded. A no-op for a solo bot (no members) or when nobody is named, so it
-    is safe to call on every inbound message from any channel.
+    ``members``; leading ``@teammate`` mentions in *text* hand this turn to
+    those teammates in order, exactly like the Web console. Resolved from the
+    instance roster directly so it works on the very first message, before
+    ``session_prefs`` is seeded. A no-op for a solo bot (no members) or when
+    nobody is named, so it is safe to call on every inbound message from any
+    channel.
     """
     try:
         members = getattr(channel, "members", None)
@@ -103,9 +173,13 @@ def stamp_speaker_from_channel(channel, context, text) -> None:
             return
         owner = getattr(channel, "bound_agent_id", "") or ""
         roster = roster_from_members(owner, members)
-        named = addressed_agent_id(text, roster)
-        if named and named != owner:
-            context["speaker_agent_id"] = named
+        named_list = addressed_agent_ids(text, roster)
+        if len(named_list) > 1:
+            context["speaker_agent_ids"] = named_list
+            if named_list[0] != owner:
+                context["speaker_agent_id"] = named_list[0]
+        elif len(named_list) == 1 and named_list[0] != owner:
+            context["speaker_agent_id"] = named_list[0]
     except Exception as e:
         logger.debug(f"[TeamAddressing] stamp_speaker failed: {e}")
 
@@ -146,4 +220,22 @@ def strip_address(query: str, labels: List[str]) -> str:
         + r")(?=[" + _SEPARATORS + r"]|$)[" + _SEPARATORS + r"]*"
     )
     stripped = re.sub(pattern, "", query, count=1, flags=re.IGNORECASE)
+    return stripped if stripped.strip() else query
+
+
+def strip_addressed_prefix(query: str, roster: List[dict]) -> str:
+    """Drop the entire leading ``@name`` chain and trailing separators.
+
+    Used when a single message addresses multiple teammates so each speaker
+    receives the actual request rather than the envelope, while the shared
+    transcript keeps the verbatim message. A bare address with no body is kept
+    as typed rather than becoming an empty turn.
+    """
+    if not query or not roster:
+        return query
+    mentions = addressed_mentions(query, roster)
+    if not mentions:
+        return query
+    tail = query[mentions[-1]["end"]:]
+    stripped = re.sub(r"^[" + _SEPARATORS + r"]*", "", tail)
     return stripped if stripped.strip() else query

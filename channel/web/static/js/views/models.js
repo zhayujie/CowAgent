@@ -898,7 +898,7 @@ function _launchSearchProviderConfig(providerId, providerMeta) {
     // Providers that hold their own credential (dedicated key or, for SearXNG,
     // an instance URL) use the bespoke search-key modal. zhipu/qianfan/linkai
     // reuse a model-vendor key and go through the vendor modal instead.
-    if (['bocha', 'anysearch', 'serply', 'tavily', 'outcrawl', 'firecrawl', 'context', 'specstream', 'olostep', 'searchapi', 'searxng', 'keenable', 'serpapi', 'tinyfish'].includes(providerId)) {
+    if (['bocha', 'anysearch', 'serply', 'tavily', 'outcrawl', 'firecrawl', 'context', 'specstream', 'olostep', 'searchapi', 'searxng', 'keenable', 'serpapi', 'tinyfish', 'seltz'].includes(providerId)) {
         openSearchKeyModal(providerId, providerMeta);
     } else if (providerId === 'deepseek') {
         openDeepseekSearchModal();
@@ -1574,6 +1574,7 @@ function buildCapabilityProviderOptions(def, cap) {
             label: (meta && localizedLabel(meta.label)) || pid,
             _tracked: tracked,
             _configured: configured,
+            _badge: (cap.streaming_providers || []).includes(pid) ? t('models_streaming') : '',
         };
     });
 
@@ -1640,6 +1641,12 @@ function decorateCapabilityProviderDropdown(def, ddEl, opts) {
         labelEl.className = 'cap-provider-label';
         labelEl.textContent = labelText;
         item.appendChild(labelEl);
+        if (opt._badge) {
+            const badge = document.createElement('span');
+            badge.className = 'cap-provider-badge';
+            badge.textContent = opt._badge;
+            labelEl.appendChild(badge);
+        }
 
         if (!opt._configured) {
             // Trailing gear icon as the "configure this vendor" affordance.

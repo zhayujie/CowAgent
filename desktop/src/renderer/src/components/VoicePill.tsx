@@ -20,6 +20,7 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
   const time = useSpeechTime(speechKey)
   const playingDuration = useSpeechDuration(speechKey)
   const [duration, setDuration] = useState(0)
+  const [gone, setGone] = useState(false)
 
   // Speech still being synthesized has no duration until it completes, which
   // the playing audio learns first.
@@ -33,9 +34,12 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
     probe.onloadedmetadata = () => {
       if (isFinite(probe.duration)) setDuration(probe.duration)
     }
+    // Recordings are only kept for a while; the text next to the pill stays.
+    probe.onerror = () => setGone(true)
     probe.src = apiClient.getFileUrl(url)
     return () => {
       probe.onloadedmetadata = null
+      probe.onerror = null
       probe.removeAttribute('src')
       probe.load()
     }
@@ -60,6 +64,8 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
       /* nothing to save */
     }
   }
+
+  if (gone) return null
 
   return (
     <div

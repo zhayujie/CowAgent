@@ -78,7 +78,11 @@ const CapabilityCard: React.FC<CapabilityCardProps> = ({
   const providerOptions: DropdownOption[] = useMemo(() => {
     const opts = (state.providers || [])
       .filter((id) => isConfigured(id) || id === provider)
-      .map((id) => ({ value: id, label: providerLabel(data, id) }))
+      .map((id) => ({
+        value: id,
+        label: providerLabel(data, id),
+        hint: state.streaming_providers?.includes(id) ? t('models_streaming') : undefined,
+      }))
     if (allowAuto) return [{ value: '', label: autoLabel || t('models_auto') }, ...opts]
     return opts
     // eslint-disable-next-line react-hooks/exhaustive-deps

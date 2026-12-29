@@ -169,6 +169,14 @@ export function CapabilityScreen({navigation, route}: Props) {
         })
       : meta.emptyDesc;
 
+  const providerHint = (id: string) =>
+    [
+      pick.streaming_providers?.includes(id) && tr('settings_streaming'),
+      data.providers.find(p => p.id === id)?.configured === false && tr('settings_no_api_key'),
+    ]
+      .filter(Boolean)
+      .join(' · ') || undefined;
+
   const modelSection = !!draft.provider && (
     <Section
       title={tr('settings_model')}
@@ -255,7 +263,7 @@ export function CapabilityScreen({navigation, route}: Props) {
                     key={id}
                     first={!meta.emptyLabel && i === 0}
                     title={providerLabel(data, id)}
-                    hint={data.providers.find(p => p.id === id)?.configured === false ? tr('settings_no_api_key') : undefined}
+                    hint={providerHint(id)}
                     selected={draft.provider === id}
                     onPress={() => chooseProvider(id)}
                   />

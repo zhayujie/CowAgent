@@ -88,7 +88,7 @@ class TestProviderOrder(unittest.TestCase):
         self.assertEqual(
             web_search_module.PROVIDER_ORDER,
             ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context",
-             "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "tinyfish"),
+             "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "tinyfish", "seltz"),
         )
 
     def test_web_console_provider_list_stays_in_sync(self):
@@ -174,7 +174,7 @@ class TestProviderOrder(unittest.TestCase):
 _ALL_SEARCH_ENV = (
     "BOCHA_API_KEY", "ZHIPUAI_API_KEY", "QIANFAN_API_KEY", "LINKAI_API_KEY",
     "DEEPSEEK_API_KEY",
-    "ANYSEARCH_API_KEY", "SERPLY_API_KEY", "SEARCHAPI_API_KEY", "KEENABLE_API_KEY", "SERPAPI_API_KEY", "TINYFISH_API_KEY",
+    "ANYSEARCH_API_KEY", "SERPLY_API_KEY", "SEARCHAPI_API_KEY", "KEENABLE_API_KEY", "SERPAPI_API_KEY", "TINYFISH_API_KEY", "SELTZ_API_KEY",
 )
 
 
@@ -1770,6 +1770,15 @@ class TestDeepSeekBackend(unittest.TestCase):
                     result = self.tool._search_deepseek("q", 10, "noLimit", False)
                 self.assertEqual(result.status, "error")
                 self.assertIn(fragment, result.result)
+
+    def test_search_deepseek_429_names_the_documented_limit(self):
+        """Search is limited to 100 QPS per account (text and image search share it)."""
+        with patch.object(web_search_module, "_get_api_key", return_value="k"), \
+                patch.object(web_search_module.requests, "post",
+                             return_value=_fake_response(429)):
+            result = self.tool._search_deepseek("q", 10, "noLimit", False)
+        self.assertIn("100 QPS", result.result)
+        self.assertNotIn("5 QPS", result.result)
 
     def test_search_deepseek_business_error_envelope(self):
         """Even on HTTP 200, the OpenAI-compatible {"error": ...} envelope is

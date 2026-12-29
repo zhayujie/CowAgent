@@ -29,6 +29,7 @@ function sendVoiceMessage(text, audioUrl) {
         tool_confirm: true,
         timestamp: timestamp.toISOString(),
         is_voice: true,
+        voice_url: audioUrl,
         lang: currentLang,
     };
 
@@ -36,21 +37,7 @@ function sendVoiceMessage(text, audioUrl) {
 }
 
 function addUserVoiceMessage(audioUrl, caption, timestamp) {
-    const el = document.createElement('div');
-    el.className = 'flex justify-end px-4 sm:px-6 py-3';
-    // Voice-message bubble: compact voice pill on top, ASR caption beneath.
-    // The bubble keeps the same primary tint as a normal user message so
-    // it visually slots into the conversation flow.
-    el.innerHTML = `
-        <div class="max-w-[75%] sm:max-w-[60%]">
-            <div class="bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 rounded-2xl px-3 py-2 msg-content user-bubble">
-                <div class="user-voice-slot"></div>
-                ${caption ? `<div class="text-xs mt-1.5 leading-snug text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-words">${escapeHtml(caption)}</div>` : ''}
-            </div>
-            <div class="text-xs text-slate-400 dark:text-slate-500 mt-1.5 text-right">${formatTime(timestamp)}</div>
-        </div>
-    `;
-    el.querySelector('.user-voice-slot').appendChild(renderVoicePill(audioUrl));
+    const el = createUserMessageEl(caption, timestamp, [], audioUrl);
     messagesDiv.appendChild(el);
     _autoScrollEnabled = true;
     scrollChatToBottom(true);

@@ -21,6 +21,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Answered by a proxy or CDN in front (52x are Cloudflare's), while the server itself is away. */
+export function isGatewayError(status: number | undefined): boolean {
+  return status === 502 || status === 503 || status === 504 || (!!status && status >= 520 && status <= 530);
+}
+
 export function normalizeBaseUrl(raw: string): string {
   let url = raw.trim();
   if (!/^https?:\/\//i.test(url)) {
@@ -49,11 +54,6 @@ export function isPublicCleartext(raw: string): boolean {
     return !PRIVATE_V4.some(r => r.test(host));
   }
   return !(host === 'localhost' || !host.includes('.') || /\.(local|lan|home\.arpa|internal)$/.test(host));
-}
-
-/** What a gateway or relay answers while the server behind it is away. */
-export function isServerAway(status: number): boolean {
-  return status === 502 || status === 503 || status === 504;
 }
 
 export interface RequestOptions {
@@ -111,8 +111,9 @@ export class HttpClient {
     if (!gate) {
       return Promise.resolve('ok');
     }
-    if (!force && gate.at && Date.now() - gate.at < IDENTITY_TTL_MS) {
-      return Promise.resolve(gate.ok ? 'ok' : 'wrong_device');
+    // Only a good answer is remembered: a sign-in page on some Wi-Fi may be gone a moment later.
+    if (!force && gate.ok && gate.at && Date.now() - gate.at < IDENTITY_TTL_MS) {
+      return Promise.resolve('ok');
     }
     if (!gate.pending) {
       gate.pending = gate
@@ -147,18 +148,30 @@ export class HttpClient {
   }
 
   private async sendableHeaders(): Promise<Record<string, string>> {
-    if (!this.token) {
+    const {token, baseUrl} = this;
+    if (!token) {
       return {};
     }
-    const baseUrl = this.baseUrl;
     const identity = await this.confirmIdentity();
-    if (identity === 'unreachable') {
+    this.requireSameServer(baseUrl);
+    if (identity !== 'ok') {
       // Sent without the token, the request would come back as a 401 and pass
       // for a dead session, signing the app out over a network hiccup.
       this.onReach?.(baseUrl, false);
       throw new ApiError('network', 'Network request failed');
     }
-    return identity === 'ok' ? {Authorization: `Bearer ${this.token}`} : {};
+    return {Authorization: `Bearer ${token}`};
+  }
+
+  /**
+   * A request belongs to the server it was made for. Once the app has switched,
+   * its token must not go to the next server, nor its answer (a 401 above all)
+   * be taken for the next server's.
+   */
+  private requireSameServer(baseUrl: string) {
+    if (this.baseUrl !== baseUrl) {
+      throw new ApiError('network', 'Switched to another server');
+    }
   }
 
   url(path: string): string {
@@ -166,8 +179,9 @@ export class HttpClient {
   }
 
   async request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+    const {baseUrl} = this;
     const auth = opts.anonymous ? {} : await this.sendableHeaders();
-    return this.send<T>(path, opts.timeoutMs, {
+    return this.send<T>(baseUrl, path, opts.timeoutMs, {
       method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
       headers: {
         'Content-Type': 'application/json',
@@ -180,32 +194,38 @@ export class HttpClient {
 
   /** POST a multipart form; fetch sets the boundary, so no Content-Type here. */
   async upload<T>(path: string, form: FormData, timeoutMs = 120_000): Promise<T> {
+    const {baseUrl} = this;
     const auth = await this.sendableHeaders();
-    return this.send<T>(path, timeoutMs, {
+    return this.send<T>(baseUrl, path, timeoutMs, {
       method: 'POST',
       headers: {Accept: 'application/json', ...auth},
       body: form,
     });
   }
 
-  private async send<T>(path: string, timeoutMs: number | undefined, init: RequestInit): Promise<T> {
-    if (!this.baseUrl) {
+  private async send<T>(
+    baseUrl: string,
+    path: string,
+    timeoutMs: number | undefined,
+    init: RequestInit,
+  ): Promise<T> {
+    if (!baseUrl) {
       throw new ApiError('network', 'Server address is not configured');
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs ?? HTTP_TIMEOUT_MS);
     let res: Response;
-    const baseUrl = this.baseUrl;
+    const {identity} = this;
     try {
       // The token travels in the header. Letting the login cookie into the native
       // cookie jar would hand it to every page the WebView opens on this server.
-      res = await fetch(this.url(path), {...init, credentials: 'omit', signal: controller.signal});
-      this.onReach?.(baseUrl, !isServerAway(res.status));
+      res = await fetch(`${baseUrl}${path}`, {...init, credentials: 'omit', signal: controller.signal});
+      this.onReach?.(baseUrl, !isGatewayError(res.status));
     } catch (e) {
       this.onReach?.(baseUrl, false);
-      if (this.identity) {
-        this.identity.ok = false;
-        this.identity.at = 0;
+      if (identity) {
+        identity.ok = false;
+        identity.at = 0;
       }
       if (controller.signal.aborted) {
         throw new ApiError('timeout', 'Request timed out');
@@ -214,6 +234,7 @@ export class HttpClient {
     } finally {
       clearTimeout(timer);
     }
+    this.requireSameServer(baseUrl);
 
     if (res.status === 401 || res.status === 403) {
       throw new ApiError('unauthorized', 'Authentication required', res.status);

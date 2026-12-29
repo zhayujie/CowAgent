@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const SOURCE = fs.readFileSync(
-    path.join(__dirname, '..', 'channel/web/static/js/chat/voice-input.js'), 'utf8');
+// LiveDictation has its tests in desktop/tests/live-dictation.test.mjs. Here the
+// browser has no AudioWorklet, so everything goes through VoiceDictation.
+const SOURCE = ['voice-input.js', 'voice-live.js'].map(name => fs.readFileSync(
+    path.join(__dirname, '..', 'channel/web/static/js/chat', name), 'utf8')).join('\n');
 
 const settle = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -20,7 +22,7 @@ function setup({ value = '', caret } = {}) {
     const states = [];
     const tips = [];
     const micBtn = Object.assign(element(), {
-        addEventListener: (type, fn) => { listeners.click = fn; },
+        addEventListener: (type, fn) => { listeners[type] = fn; },
         setAttribute: (name, state) => states.push(state),
     });
     const onInput = [];
@@ -47,7 +49,7 @@ function setup({ value = '', caret } = {}) {
     const drafts = {};
     const sent = [];
     const ctx = vm.createContext({
-        console: { warn: (tag, message) => tips.push(message) }, Blob, FormData, Float32Array, Promise, Math, Event,
+        console: { warn: (tag, message) => tips.push(message) }, Blob, FormData, Float32Array, Promise, Math, Event, performance,
         document: { getElementById: () => micBtn, body: {}, activeElement: null, createElement: element },
         navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
         window: {
@@ -84,6 +86,7 @@ function setup({ value = '', caret } = {}) {
             while (answered < requests.length) requests[answered++].reply({ status: 'success', text });
             await settle(10);
         },
+        press: (type, event) => listeners[type](event),
         click: async () => { listeners.click(); await settle(5); },
         hear: async (level, ms) => {
             meter.level = level;
@@ -118,6 +121,19 @@ test('a sentence is corrected while it is spoken, and is not sent', async () => 
     await env.click();
     assert.equal(env.requests.length, 3, 'the silent tail is not recognised');
     assert.deepEqual(env.sent, []);
+});
+
+test('a mouse press opens the microphone, and the click that follows does not stop it', async () => {
+    const env = setup();
+    env.press('pointerdown', { pointerType: 'mouse', button: 0 });
+    assert.equal(env.states.at(-1), 'mic_starting_title');
+    await env.click();
+    assert.equal(env.recorders.length, 1);
+    assert.equal(env.states.at(-1), 'mic_recording_title');
+    env.press('pointerdown', { pointerType: 'mouse', button: 0 });
+    await env.click();
+    assert.equal(env.recorders.length, 1);
+    assert.equal(env.recorders[0].state, 'inactive', 'the next press stops it');
 });
 
 test('sentences keep their order when results do not', async () => {
@@ -238,11 +254,61 @@ for (const [name, pause] of [['during a short pause', 1000], ['after a long paus
         const before = env.requests.length;
         await env.click();
         assert.equal(env.requests.length, before);
-        assert.deepEqual(env.states, ['mic_idle_title', 'mic_recording_title', 'mic_idle_title']);
+        assert.deepEqual(env.states, ['mic_idle_title', 'mic_starting_title', 'mic_recording_title', 'mic_idle_title']);
         assert.equal(env.chatInput.value, '写好了。');
         assert.deepEqual(env.tips, []);
     });
 }
+
+test('another composer has its own dictation, for its own Agent', async () => {
+    const env = setup({ value: 'chat draft' });
+    const listeners = {};
+    const onInput = [];
+    const task = { id: 7, agent: 'agent-2', sent: [] };
+    const input = {
+        value: '', selectionStart: 0, selectionEnd: 0,
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+        addEventListener: (type, fn) => onInput.push(fn), dispatchEvent() { onInput.forEach(fn => fn()); }, focus() {},
+    };
+    const voice = vm.runInContext('createVoiceInput', env.ctx)({
+        micBtn: {
+            classList: { toggle() {} }, style: {}, querySelector: () => ({}), setAttribute() {}, removeAttribute() {},
+            addEventListener: (type, fn) => { listeners[type] = fn; }, parentElement: null,
+        },
+        input, key: () => task.id, agentId: () => task.agent, isComposing: () => false,
+        send: () => { if (!voice.deferSend()) task.sent.push(input.value); },
+    });
+    listeners.click();
+    await settle(5);
+    await env.hear(0.1, 1000);
+    assert.match(env.requests[0].url, /agent_id=agent-2/);
+    await env.answer(0, '再加一张图');
+    assert.equal(input.value, '再加一张图');
+    assert.equal(env.chatInput.value, 'chat draft');
+    assert.equal(env.voice.deferSend(), false, 'the chat is not dictated to');
+
+    // Sent mid-sentence: goes out once the last words are in.
+    await env.hear(0.1, 300);
+    assert.equal(voice.deferSend(), true);
+    await settle(10);
+    for (const r of env.requests.slice(1)) r.reply({ status: 'success', text: '再加一张图表' });
+    await settle(20);
+    assert.deepEqual(task.sent, ['再加一张图表']);
+
+    // Another task opened meanwhile: its text is left alone.
+    const before = env.requests.length;
+    input.value = '';
+    listeners.click();
+    await settle(5);
+    await env.hear(0.1, 1000);
+    voice.stop();
+    task.id = 8;
+    await settle(10);
+    for (const r of env.requests.slice(before)) r.reply({ status: 'success', text: '不该出现' });
+    await settle(20);
+    assert.equal(input.value, '');
+    assert.equal(task.sent.length, 1);
+});
 
 test('noise after the last sentence raises no error', async () => {
     const env = setup();

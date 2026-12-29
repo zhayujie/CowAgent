@@ -65,7 +65,8 @@ export function useServerPicker() {
   ];
 
   const select = async (id: string) => {
-    if (pending || id === activeId) {
+    // Another pick overrides one still under way, the current device included.
+    if (pending === id || (!pending && id === activeId)) {
       return;
     }
     setPending(id);
@@ -74,7 +75,7 @@ export function useServerPicker() {
     } catch (e) {
       showToast(describeConnectError(e));
     } finally {
-      setPending(null);
+      setPending(p => (p === id ? null : p));
     }
   };
 

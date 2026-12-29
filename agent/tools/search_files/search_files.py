@@ -426,7 +426,10 @@ class SearchFiles(BaseTool):
         ignore_case = bool(args.get("ignore_case", False))
         no_ignore = bool(args.get("no_ignore", False))
 
-        max_results = args.get("max_results", DEFAULT_MAX_RESULTS)
+        max_results = args.get("max_results")
+        if max_results is None:
+            # Models send an explicit null for an optional argument too.
+            max_results = DEFAULT_MAX_RESULTS
         if isinstance(max_results, float) and not max_results.is_integer():
             return ToolResult.fail(f"Error: max_results must be an integer, got: {max_results!r}")
         try:
@@ -610,7 +613,8 @@ class SearchFiles(BaseTool):
             cmd.append("-l")
         else:
             cmd.append("-n")
-        cmd += ["-e", opts.pattern, opts.root]
+        # Some versions, 3.11 among them, take only ASCII for \w and \b unless told so.
+        cmd += ["-e", f"(*UCP){opts.pattern}" if pcre else opts.pattern, opts.root]
         # BSD grep skips a line that isn't UTF-8 without a word. Byte by byte it
         # finds the line, and an ASCII pattern like this one matches the same text.
         bytewise = (not pcre and opts.pattern.isascii()
@@ -638,7 +642,7 @@ class SearchFiles(BaseTool):
         if opts.file_glob and opts.file_glob != "*":
             glob_filter = f"-Filter {_ps_quote(opts.file_glob)} "
         prune = "" if opts.no_ignore else (
-            f"| Where-Object {{ $_.FullName -notmatch '\\\\({'|'.join(_SKIP_DIR_NAMES)})\\\\' }} "
+            f"| Where-Object {{ $_.FullName -notmatch '\\\\({'|'.join(map(re.escape, _SKIP_DIR_NAMES))})\\\\' }} "
         )
         script = (
             # Force UTF-8 on stdout so non-ASCII file names/content survive the

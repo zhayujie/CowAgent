@@ -59,6 +59,15 @@ TELEGRAM_BOT_COMMANDS = [
 ]
 
 
+def _audio_suffix(audio) -> str:
+    """The extension of an audio file: its own name's, else the one its MIME type stands for."""
+    ext = os.path.splitext(getattr(audio, "file_name", None) or "")[1].lower()
+    if ext:
+        return ext
+    subtype = (getattr(audio, "mime_type", None) or "").split("/")[-1].lower()
+    return "." + {"mpeg": "mp3", "mp4": "m4a", "x-m4a": "m4a", "x-wav": "wav", "x-flac": "flac"}.get(subtype, subtype or "mp3")
+
+
 @singleton
 class TelegramChannel(ChatChannel):
     NOT_SUPPORT_REPLYTYPE = []
@@ -417,11 +426,13 @@ class TelegramChannel(ChatChannel):
 
         if message.voice or message.audio:
             audio_obj = message.voice or message.audio
-            suffix = ".ogg" if message.voice else (
-                "." + (audio_obj.mime_type.split("/")[-1] if getattr(audio_obj, "mime_type", "") else "mp3")
-            )
+            suffix = ".ogg" if message.voice else _audio_suffix(audio_obj)
             path = await self._download_file(audio_obj.file_id, suffix=suffix)
-            return (ContextType.VOICE, path, caption) if path else (None, None, "")
+            if not path:
+                return (None, None, "")
+            # A captioned audio file is a question about the file, not speech to answer.
+            is_file = bool(message.audio and not message.voice and caption)
+            return (ContextType.FILE if is_file else ContextType.VOICE, path, caption)
 
         if message.video or message.video_note:
             video_obj = message.video or message.video_note

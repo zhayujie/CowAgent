@@ -153,7 +153,7 @@ _ACTION_TOOLS: Dict[str, Tuple[str, frozenset]] = {
 # fires on a first-party tool, and so unknown names are the only ones guessed at.
 _KNOWN_TOOLS = frozenset({
     "read", "ls", "search_files", "memory_search", "memory_get", "web_search",
-    "web_fetch", "vision", "send", "subagent", "bash", "write", "edit",
+    "web_fetch", "image_search", "vision", "send", "subagent", "bash", "write", "edit",
     "browser", "scheduler", "env_config", "evolution_undo", "time",
     # Confined while it runs, write by write (see check_write_path).
     "python",

@@ -1,5 +1,5 @@
 import {Platform} from 'react-native';
-import {ApiError, HttpClient, isPublicCleartext, isServerAway, normalizeBaseUrl} from './http';
+import {ApiError, HttpClient, isGatewayError, isPublicCleartext, normalizeBaseUrl} from './http';
 
 /**
  * A pairing offer: the one-time code and the addresses the instance said it
@@ -17,6 +17,8 @@ export interface PairResult {
   name: string;
   /** The id the device answers discovery with; its token goes nowhere else. */
   instanceId: string;
+  /** Every address the pairing offer listed, `baseUrl` included. */
+  urls: string[];
 }
 
 /** Answer of `GET /.well-known/cowagent`. */
@@ -138,7 +140,7 @@ export async function discover(baseUrl: string, timeoutMs = DISCOVER_TIMEOUT_MS)
     if (!(e instanceof ApiError)) {
       throw failure('unreachable', baseUrl);
     }
-    if (e.kind === 'network' || (e.status !== undefined && isServerAway(e.status))) {
+    if (e.kind === 'network' || isGatewayError(e.status)) {
       throw failure('unreachable', baseUrl);
     }
     if (e.kind === 'timeout') {
@@ -194,6 +196,7 @@ export async function redeem(target: PairTarget): Promise<PairResult> {
       token: res.token,
       name: res.instance?.name || baseUrl.replace(/^https?:\/\//, ''),
       instanceId: res.instance?.id || info.id || '',
+      urls: target.urls.map(normalizeBaseUrl),
     };
   }
   throw lastError;

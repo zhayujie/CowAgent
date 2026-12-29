@@ -187,7 +187,9 @@ class ChatChannel(Channel):
                     logger.warning(f"[chat_channel] Nickname '{nick_name}' in blacklist, ignore")
                     return None
 
-                match_prefix = check_prefix(content, conf().get("single_chat_prefix", [""]))
+                # An empty or null list means no prefix is required; the web
+                # channel already adds none to the message in that case.
+                match_prefix = check_prefix(content, conf().get("single_chat_prefix") or [""])
                 if match_prefix is not None:  # 判断如果匹配到自定义前缀，则返回过滤掉前缀+空格后的内容
                     content = content.replace(match_prefix, "", 1).strip()
                 elif context["origin_ctype"] == ContextType.VOICE:  # 如果源消息是私聊的语音消息，允许不匹配前缀，放宽条件
@@ -309,24 +311,29 @@ class ChatChannel(Channel):
                 reply = self._safe_voice_to_text(stt_path)
                 if reply is None:
                     reply = Reply(ReplyType.ERROR, "语音识别失败，请重试或发送文字消息")
-                # Remove each temp file independently so one failure doesn't skip the other.
-                for path in {file_path, wav_path}:
-                    try:
-                        os.remove(path)
-                    except Exception:
-                        pass
-
-                if reply.type == ReplyType.TEXT:
-                    new_context = self._compose_context(ContextType.TEXT, reply.content, **context.kwargs)
-                    if new_context:
+                try:
+                    if reply.type == ReplyType.TEXT:
+                        new_context = self._compose_context(ContextType.TEXT, reply.content, **context.kwargs)
+                        if not new_context:
+                            return
                         # A channel's own _compose_context may derive another
                         # session id; the transcript belongs to the conversation
                         # the voice message was queued under.
                         if context.get("session_id"):
                             new_context["session_id"] = context["session_id"]
-                        reply = self._generate_reply(new_context)
-                    else:
-                        return
+                        voice_url = self._keep_recording(file_path, stt_path, new_context)
+                        if voice_url:
+                            new_context["voice_url"] = voice_url
+                finally:
+                    # Remove each temp file independently so one failure doesn't skip the other.
+                    for path in {file_path, wav_path}:
+                        try:
+                            os.remove(path)
+                        except Exception:
+                            pass
+
+                if reply.type == ReplyType.TEXT:
+                    reply = self._generate_reply(new_context)
             elif context.type == ContextType.IMAGE:  # 图片消息，当前仅做下载保存到本地的逻辑
                 memory.USER_IMAGE_CACHE[context["session_id"]] = {
                     "path": context.content,
@@ -340,6 +347,18 @@ class ChatChannel(Channel):
                 logger.warning("[chat_channel] unknown context type: {}".format(context.type))
                 return
         return reply
+
+    @staticmethod
+    def _keep_recording(path, decoded_path, context) -> str:
+        """Keep a voice message for playback in the conversation; "" when it cannot be."""
+        try:
+            from bridge.bridge import Bridge
+            from voice import recordings
+            agent_id = Bridge().get_agent_bridge().route_context(context)
+            return recordings.keep(path, decoded_path, agent_id)
+        except Exception as e:
+            logger.warning(f"[chat_channel] could not keep the voice message: {e}")
+            return ""
 
     def _safe_text_to_voice(self, text):
         """Synthesise ``text`` into a voice Reply, or ``None`` when TTS is unusable.

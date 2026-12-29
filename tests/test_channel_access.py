@@ -462,6 +462,29 @@ def test_the_owner_names_a_contact_over_what_the_channel_reports(env):
     assert cleared["name"] == "Alice W" and cleared["avatar"] == ""
 
 
+def test_one_person_or_group_met_by_several_bots_is_one_contact(env):
+    people = {"u1": "on_1", "u2": "on_1"}
+    channel = SimpleNamespace(contact_person_id=lambda msg: people.get(msg.from_user_id, ""))
+    contacts.resolve(_ctx("hi", sender="u1", name="Lin", instance="bot-a"), channel)
+    contacts.resolve(_ctx("hi", sender="u2", name="Lin", instance="bot-b"), channel)
+    contacts.resolve(_ctx("hi", sender="u3", name="Lin", instance="bot-b"), channel)  # only the name is the same
+    for bot, name in (("bot-a", "Wu"), ("bot-b", "Xu")):
+        store.touch_contact("wecom_bot", bot, external_id="same", name=name)  # only the id is the same
+    for bot, name in (("bot-a", "Growth"), ("bot-b", "群聊")):
+        store.touch_contact("feishu", bot, external_id="oc_1", name=name, kind="group")
+    store.set_contact_role("feishu", "bot-a", "u1", contacts.ADMIN)
+
+    found = {(c["name"], len(c["accounts"])): c for c in contacts.directory()}
+    assert sorted(found) == [("Growth", 2), ("Lin", 1), ("Lin", 2), ("Wu", 1), ("Xu", 1)]
+    lin = found[("Lin", 2)]
+    assert (lin["id"], lin["instance_id"], lin["messages"], lin["role"]) == ("u2", "bot-b", 2, "admin")
+    assert [c["id"] for c in contacts.directory(query="u1")] == ["u2"]
+
+    assert len(contacts.set_alias("bot-b", "u2", "user", "Boss", "")["accounts"]) == 2
+    assert store.get_contact("bot-a", "u1")["alias"] == "Boss"
+    assert store.get_contact("bot-b", "u3")["alias"] == ""
+
+
 def test_a_contact_avatar_must_be_a_small_image(env):
     contacts.resolve(_ctx("hi", sender="u1"))
     for bad in ("https://example.com/a.png", "data:image/svg+xml;base64,PHN2Zz4=",
@@ -479,8 +502,9 @@ def test_a_database_from_before_the_alias_columns_gets_them(env):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     old_schema = store._SCHEMA.replace(
         "    last_seen   REAL NOT NULL DEFAULT 0,\n    alias        TEXT NOT NULL DEFAULT '',\n"
-        "    alias_avatar TEXT NOT NULL DEFAULT ''\n", "    last_seen   REAL NOT NULL DEFAULT 0\n")
-    assert "alias" not in old_schema
+        "    alias_avatar TEXT NOT NULL DEFAULT '',\n    person_id    TEXT NOT NULL DEFAULT ''\n",
+        "    last_seen   REAL NOT NULL DEFAULT 0\n")
+    assert "alias" not in old_schema and "person_id" not in old_schema
     conn = sqlite3.connect(path)
     conn.executescript(old_schema)
     conn.execute("INSERT INTO guest_contacts (source, instance_id, external_id, name) VALUES ('feishu', 'feishu', 'u1', 'Old')")

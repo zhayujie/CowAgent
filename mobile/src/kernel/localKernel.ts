@@ -69,6 +69,8 @@ export function useLocalDeviceName(): string {
 const READY_TIMEOUT_MS = 90_000;
 /** Loopback answers at once; a stuck connection would otherwise hold out for iOS's 60 s default. */
 const PROBE_TIMEOUT_MS = 2000;
+/** How often a kernel that doesn't answer is started again, which does nothing while it still runs. */
+const RESTART_MS = 10_000;
 
 /** Where the kernel answered in this run, once it has. */
 let answeredAt: string | null = null;
@@ -88,12 +90,33 @@ export async function startLocalKernel(): Promise<LocalKernel> {
   if (!native) {
     throw new Error('This build has no embedded kernel');
   }
-  const {port, password} = await native.start();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  await waitUntilReady(baseUrl);
-  answeredAt = baseUrl;
-  watchForeground();
-  return {baseUrl, password};
+  const launch = async (): Promise<LocalKernel> => {
+    const {port, password} = await native.start();
+    return {baseUrl: `http://127.0.0.1:${port}`, password};
+  };
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  let kernel = await launch();
+  let launchedAt = Date.now();
+  // One that answered before is up already: only its listening socket can be gone.
+  let relistened = answeredAt !== kernel.baseUrl;
+  while (Date.now() < deadline) {
+    if (await answers(kernel.baseUrl)) {
+      answeredAt = kernel.baseUrl;
+      watchForeground();
+      return kernel;
+    }
+    if (!relistened) {
+      relistened = true;
+      await native.relisten?.().catch(() => false);
+    }
+    if (Date.now() - launchedAt >= RESTART_MS) {
+      // It may have stopped while starting up; a new one can come up at another port.
+      kernel = await launch();
+      launchedAt = Date.now();
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, 300));
+  }
+  throw new Error(tr('server_local_timeout'));
 }
 
 async function answers(baseUrl: string): Promise<boolean> {
@@ -107,23 +130,6 @@ async function answers(baseUrl: string): Promise<boolean> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function waitUntilReady(baseUrl: string) {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  // One that answered before is up already: only its listening socket can be gone.
-  let relistened = answeredAt !== baseUrl;
-  while (Date.now() < deadline) {
-    if (await answers(baseUrl)) {
-      return;
-    }
-    if (!relistened) {
-      relistened = true;
-      await native?.relisten?.().catch(() => false);
-    }
-    await new Promise<void>(resolve => setTimeout(resolve, 300));
-  }
-  throw new Error(tr('server_local_timeout'));
 }
 
 /** iOS may reclaim the kernel's listening socket while the app is suspended; restore it on return. */

@@ -323,7 +323,8 @@ auth), see `tests/test_web_console_routing.py`.
 | `chat/workspace-selector.js` | Project selector above the input and the file picker dialog |
 | `chat/session-settings.js` | Per-session permission mode and model: the two chips under the input |
 | `chat/composer-input.js` | Drag-and-drop upload, paste, slash command menu, input key handling |
-| `chat/voice-input.js` | Mic button: recognises the sentence being spoken again and again and keeps its text in the composer up to date; sentences the user edits are left alone |
+| `chat/voice-input.js` | Mic button: recognises the sentence being spoken again and again and keeps its text in the composer up to date; sentences the user edits are left alone. `createVoiceInput()` serves the chat and the task page |
+| `chat/voice-live.js` | `LiveDictation`: streams the microphone to `/api/voice/live` and shows the text as it comes; used instead when the ASR provider can stream |
 | `chat/message-actions.js` | Voice messages, copy, editing a sent message |
 | `chat/send.js` | Send, regenerate, SSE streaming with polling fallback |
 | `chat/send-queue.js` | Waiting list above the composer: messages sent while a reply runs are held per conversation and posted one by one after it ends; paused by a stop or a failure |
