@@ -46,11 +46,15 @@ from agent.permission.sed_awk import awk_invocation as _awk_invocation
 from agent.permission.sed_awk import sed_effects as _sed_effects
 from agent.permission.sed_awk import sed_invocation as _sed_invocation
 from agent.permission.shell_syntax import SUBSTITUTION as _SUBSTITUTION
+from agent.permission.shell_syntax import Word as _Word
 from agent.permission.shell_syntax import abbreviates as _abbreviates
 from agent.permission.shell_syntax import backticks_to_substitutions as _backticks_to_substitutions
+from agent.permission.shell_syntax import cmd_to_posix as _cmd_to_posix
 from agent.permission.shell_syntax import is_operator as _is_operator
+from agent.permission.shell_syntax import lex_line as _lex_line
 from agent.permission.shell_syntax import long_option as _long_option
 from agent.permission.shell_syntax import normalize_line as _normalize_line
+from agent.permission.shell_syntax import pwsh_to_posix as _pwsh_to_posix
 from agent.permission.shell_syntax import split_substitutions as _split_substitutions
 
 from common.deployment import is_desktop, is_mobile
@@ -434,7 +438,7 @@ _NULL_SINKS = frozenset({
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "{", "}", "\n", ";;", ";&", ";;&"})
 
 # One shell operator, longest first, for splitting a glued operator token.
-_OPERATOR_RE = re.compile(r"&>>|;;&|&&|\|\||;;|;&|\|&|>>|<<<|<<|>&|<&|&>|<>|>\||[;&|()<>]")
+_OPERATOR_RE = re.compile(r"&>>|;;&|&&|\|\||;;|;&|\|&|>>|<<<|<<|>&|<&|&>|<>|>\||[;&|()<>\n]")
 
 # Wrapper options whose value is a separate token; unskipped, the value would
 # be read as the wrapped command. ``env`` has its own parser below: the value
@@ -454,6 +458,9 @@ _WRAPPER_VALUE_OPTIONS = {
     }),
     "watch": frozenset({"-n", "--interval"}),
 }
+
+# Words that may come before a command without being one.
+_KEYWORDS = frozenset({"{", "!", "if", "then", "elif", "else", "while", "until", "do", "coproc"})
 
 # GNU env's options; ``-S`` / ``--split-string`` carries the command line itself.
 _ENV_LONG_OPTIONS = (
@@ -483,11 +490,19 @@ def _collect_segments(
     if depth > _MAX_NESTING:
         return False
     posix = shell not in _WINDOWS_SHELLS
+    if depth == 0 and shell == "cmd":
+        command = _cmd_to_posix(command)
+    elif depth == 0 and shell == "pwsh":
+        command = _pwsh_to_posix(command)
+        if command is None:
+            return False
     normalized = _normalize_line(command, posix=posix, comments=shell != "cmd")
     if normalized is None:
         return False
     command, expansions = normalized
-    split = _split_substitutions(_backticks_to_substitutions(command), posix=posix)
+    if posix:
+        command = _backticks_to_substitutions(command)
+    split = _split_substitutions(command, posix=posix)
     if split is None:
         return False
     outer, bodies = split
@@ -496,13 +511,8 @@ def _collect_segments(
         if not _collect_segments(body, segments, shell, depth + 1):
             return False
 
-    lexer = shlex.shlex(outer, posix=True, punctuation_chars=True)
-    if shell == "cmd":
-        lexer.commenters = ""
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError:
+    tokens = _lex_line(outer)
+    if tokens is None:
         return False
 
     current: List[str] = []
@@ -510,7 +520,7 @@ def _collect_segments(
         # The lexer glues adjacent operators into one token (`);`, `&&(`),
         # which would hide the command after them inside this segment.
         for part in _OPERATOR_RE.findall(token) if _is_operator(token) else (token,):
-            if part in _SEPARATORS:
+            if _is_operator(part) and part in _SEPARATORS or part in ("{", "}") and _groups(part, current):
                 if current:
                     segments.append(current)
                     current = []
@@ -521,6 +531,14 @@ def _collect_segments(
     return True
 
 
+def _groups(brace: str, current: Sequence[str]) -> bool:
+    """Whether ``{`` / ``}`` here opens or closes a group. Anywhere else it is an
+    ordinary word, as in ``find . -exec cat {} +``."""
+    if isinstance(brace, _Word):
+        return False
+    return all(word in _KEYWORDS for word in current) or current[0] in ("function", "coproc")
+
+
 def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[List[str]]]:
     """Split a command line into per-command token lists, honoring quotes.
 
@@ -528,8 +546,13 @@ def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[
     as their own tokens while leaving quoted text alone, so ``grep "a|b"`` is one
     command and not two. Returns None when the line cannot be lexed at all.
     """
+    command = command or ""
+    if shell in _WINDOWS_SHELLS:
+        # A backslash is a path separator there, not an escape. Doubling it
+        # keeps `del C:\\x` from lexing as the drive-relative `C:x`.
+        command = command.replace("\\", "\\\\")
     segments: List[List[str]] = []
-    if not _collect_segments(command or "", segments, shell):
+    if not _collect_segments(command, segments, shell):
         return None
     return segments
 
@@ -587,6 +610,10 @@ def _command_name(
     while args:
         head = args[0]
         if _is_operator(head):
+            # A redirect in front of the command takes its target with it.
+            args = args[2:] if "<" in head or ">" in head else args[1:]
+            continue
+        if head.isdigit() and len(args) > 1 and _is_operator(args[1]):
             args = args[1:]
             continue
         if _ASSIGNMENT_RE.match(head):
@@ -601,6 +628,11 @@ def _command_name(
             args, chdir = _skip_env_options(args[1:])
             if chdir is not None and chdirs is not None:
                 chdirs.append(chdir)
+            # env takes every leading operand holding a `=` as a variable.
+            while args and "=" in args[0]:
+                if assignments is not None:
+                    assignments.append(args[0])
+                args = args[1:]
             continue
         if name in _WRAPPER_COMMANDS:
             value_options = _WRAPPER_VALUE_OPTIONS.get(name, ())
@@ -609,6 +641,9 @@ def _command_name(
                 args = args[2:] if args[0] in value_options else args[1:]
             if name == "timeout" and args and _TIMEOUT_DURATION_RE.match(args[0]):
                 args = args[1:]
+            continue
+        if head in _KEYWORDS and not isinstance(head, _Word) and len(args) > 1:
+            args = args[1:]
             continue
         return name, args[1:]
     return None, []
@@ -1219,7 +1254,7 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
         # Reading from or killing a background job the agent itself started.
         return ALLOW
 
-    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command, shell)
+    segments = _parse_segments(command, shell)
     if segments is None:
         return _deny(
             "this command could not be parsed, and an unparsable command cannot be "
@@ -1567,7 +1602,7 @@ def _link_sources(name: str, args: Sequence[str], cwd: str) -> List[Tuple[str, s
         return []
     resolved = []
     for source in sources:
-        expanded = os.path.expanduser(source)
+        expanded = os.path.expanduser(source.replace(_SUBSTITUTION, "_"))
         if symbolic and not relative and not os.path.isabs(expanded):
             # A relative symlink target is relative to the link, not to cwd.
             resolved.append((source, os.path.realpath(os.path.join(_real(link_dir, cwd), expanded)), True))
@@ -1641,9 +1676,7 @@ def _check_workspace_line(
                     WORKSPACE_WRITE,
                 )
 
-    # A backslash is a path separator in cmd and pwsh, not an escape. Doubling
-    # it keeps `del C:\x` from lexing as the drive-relative `C:x`.
-    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command, shell)
+    segments = _parse_segments(command, shell)
     if segments is None:
         # cmd and PowerShell quote differently from the POSIX lexer (`echo
         # don't`, `@'...'@`), so a line it cannot read is usually fine there,

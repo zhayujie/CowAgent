@@ -11,9 +11,17 @@ back as None, so callers fail closed.
 from __future__ import annotations
 
 import re
+import shlex
 from typing import List, Optional, Sequence, Tuple
 
-_OPERATOR_CHARS = set("<>&|;()")
+# A line break ends a command, like ``;``.
+_OPERATOR_CHARS = set("<>&|;()\n")
+
+# Characters that structure a line only when unquoted. Quoted ones are swapped
+# for private-use code points while lexing, so they stay part of their word.
+_STRUCTURAL = "<>&|;()\n{}"
+_MASK = {char: chr(0xE000 + n) for n, char in enumerate(_STRUCTURAL)}
+_UNMASK = str.maketrans({masked: char for char, masked in _MASK.items()})
 
 # shlex does not treat backquotes as quotes, so ``echo `cmd``` lexes as one
 # token; the substituted command has to become its own segment.
@@ -24,6 +32,9 @@ _PROCESS_SUBST_CHARS = frozenset({"<", ">"})
 
 # Placeholder for a substitution passed as an argument; neither gate reads it.
 SUBSTITUTION = "\x00"
+
+_CASE_RE = re.compile(r"(?:^|[;&|(\n])\s*case\s")
+_ESAC_RE = re.compile(r"\besac\b")
 
 # Characters that end an unquoted shell word.
 _WORD_BREAK = frozenset(" \t\n;&|<>()")
@@ -37,7 +48,13 @@ _ANSI_C_ESCAPES = {
 _ANSI_C_HEX_WIDTH = {"x": 2, "u": 4, "U": 8}
 
 
+class Word(str):
+    """A word holding quoted characters that would otherwise read as syntax."""
+
+
 def is_operator(token: str) -> bool:
+    if isinstance(token, Word):
+        return False
     return bool(token) and all(ch in _OPERATOR_CHARS for ch in token)
 
 
@@ -53,6 +70,128 @@ def abbreviates(arg: str, options: Sequence[str]) -> bool:
     """Whether ``--name[=value]`` could be any of ``options``, abbreviated or not."""
     name = arg[2:].split("=", 1)[0] if arg.startswith("--") else ""
     return bool(name) and any(option.startswith(name) for option in options)
+
+
+def _mask_quoted(line: str) -> str:
+    out: List[str] = []
+    quote = ""
+    i, n = 0, len(line)
+    while i < n:
+        char = line[i]
+        if char == "\\" and quote != "'" and i + 1 < n:
+            following = line[i + 1]
+            if following in _MASK:
+                # Inside double quotes the backslash stays.
+                out.append(("\\" if quote else "") + _MASK[following])
+            else:
+                out.append(char + following)
+            i += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                char = _MASK.get(char, char)
+        elif char in "'\"":
+            quote = char
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def lex_line(line: str) -> Optional[List[str]]:
+    """Words and operators of ``line``, or None when it cannot be lexed.
+
+    Comments must already be gone (see :func:`normalize_line`): the lexer's own
+    would start at any ``#``, even inside a word.
+    """
+    lexer = shlex.shlex(_mask_quoted(line), posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
+    lexer.commenters = ""
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    words: List[str] = []
+    for token in tokens:
+        plain = token.translate(_UNMASK)
+        words.append(Word(plain) if plain != token else token)
+    return words
+
+
+def cmd_to_posix(line: str) -> str:
+    """Rewrite cmd.exe quoting for the lexer: ``'`` is an ordinary character,
+    ``^`` makes the next one ordinary outside double quotes, and a ``"`` that
+    never closes runs to the end of the line. ``^&`` still counts as ``&``: in a
+    pipe a second cmd reads the line again without the ``^``."""
+    out: List[str] = []
+    quoted = False
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if char == '"':
+            quoted = not quoted
+        elif char == "'" and not quoted:
+            char = "\\'"
+        elif char == "^" and not quoted:
+            following = line[i + 1:i + 2]
+            char = {'"': '\\"', "^": "^"}.get(following, "")
+            i += bool(char)
+        out.append(char)
+        i += 1
+    return "".join(out) + ('"' if quoted else "")
+
+
+_PWSH_QUOTES = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"',
+})
+
+
+def pwsh_to_posix(line: str) -> Optional[str]:
+    """Rewrite PowerShell syntax for the lexer: typographic quotes, the backtick
+    escape, comments, and script blocks, whose commands run."""
+    line = line.translate(_PWSH_QUOTES)
+    out: List[str] = []
+    quote = ""
+    i, n = 0, len(line)
+    while i < n:
+        char = line[i]
+        if quote != "'" and char == "`" and i + 1 < n:
+            if line[i + 1] != "\n":
+                out.append("\\" + line[i + 1])
+            i += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (not out or out[-1][-1:] in (" ", "\t", "\n", ";", "|", "&", "(")):
+            # A line comment, in which `<#` or a quote opens nothing.
+            end = line.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        elif line.startswith("<#", i):
+            end = line.find("#>", i + 2)
+            if end < 0:
+                return None
+            out.append(" ")
+            i = end + 2
+            continue
+        elif line.startswith("${", i):
+            end = line.find("}", i + 2)
+            if end < 0:
+                return None
+            out.append(line[i:end + 1])
+            i = end + 1
+            continue
+        elif char in "{}":
+            char = " ; "
+        out.append(char)
+        i += 1
+    return "".join(out)
 
 
 def backticks_to_substitutions(command: str) -> str:
@@ -204,6 +343,19 @@ def _inner_substitutions(body: str) -> Optional[List[str]]:
     return found
 
 
+def _starts_word(out: Sequence[str]) -> bool:
+    """Whether the next character begins a word, given what was read so far.
+
+    ``)`` is left out: after ``$(...)`` the word goes on.
+    """
+    if not out:
+        return True
+    last = out[-1]
+    if len(last) == 2 and last[0] == "\\":
+        return False
+    return last[-1:] in (" ", "\t", "\n", ";", "&", "|", "(", "<", ">")
+
+
 def normalize_line(
     command: str, posix: bool = True, comments: bool = True,
 ) -> Optional[Tuple[str, List[str]]]:
@@ -249,7 +401,7 @@ def normalize_line(
                 quote = ""
             i += 1
             continue
-        if comments and char == "#" and (i == 0 or command[i - 1] in _WORD_BREAK):
+        if comments and char == "#" and _starts_word(out):
             end = command.find("\n", i)
             i = n if end < 0 else end
             continue
@@ -316,14 +468,14 @@ def normalize_line(
 
 
 def split_substitutions(command: str, posix: bool = True) -> Optional[Tuple[str, List[str]]]:
-    """Pull the bodies of ``<(...)``, ``>(...)`` and quoted ``$(...)`` out of ``command``.
+    """Pull the bodies of ``<(...)``, ``>(...)`` and ``$(...)`` out of ``command``.
 
     Returns the outer line with each substitution collapsed to a placeholder,
     plus the bodies to classify on their own, or None when one is unbalanced.
-    A bare ``$(...)`` is left to the lexer, which already splits it at the
-    parentheses; inside double quotes it would stay one opaque word, yet the
-    shell still runs it. Single quotes keep everything literal. Outside POSIX
-    shells ``$((`` is a subexpression holding a group, not arithmetic.
+    The lexer would split a bare one at its parentheses, and the words after it
+    would read as another command. Single quotes keep everything literal.
+    Outside POSIX shells ``$((`` is a subexpression holding a group, not
+    arithmetic.
     """
     bodies: List[str] = []
     out: List[str] = []
@@ -344,7 +496,7 @@ def split_substitutions(command: str, posix: bool = True) -> Optional[Tuple[str,
             i += 2
             continue
         opener = 0
-        if quote == '"' and command.startswith("$(", i) and not (posix and command.startswith("$((", i)):
+        if command.startswith("$(", i) and not (posix and command.startswith("$((", i)):
             opener = 2
         elif not quote and char in _PROCESS_SUBST_CHARS and command.startswith("(", i + 1):
             opener = 2
@@ -352,7 +504,11 @@ def split_substitutions(command: str, posix: bool = True) -> Optional[Tuple[str,
             end = _matching_paren(command, i + opener)
             if end < 0:
                 return None
-            bodies.append(command[i + opener:end - 1])
+            body = command[i + opener:end - 1]
+            # The `)` of a `case` pattern would cut the body short.
+            if _CASE_RE.search(body) and not _ESAC_RE.search(body):
+                return None
+            bodies.append(body)
             out.append(SUBSTITUTION)
             substituted_in_quote = bool(quote)
             i = end
