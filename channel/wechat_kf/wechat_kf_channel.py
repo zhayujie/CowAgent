@@ -117,7 +117,7 @@ class WechatKfChannel(ChatChannel):
         port = conf().get("wechat_kf_port", 9888)
         logger.info("[wechat_kf] WeCom customer-service channel started")
         logger.info("[wechat_kf] Listening on http://0.0.0.0:{}/wxkf/".format(port))
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server

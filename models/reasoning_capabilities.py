@@ -24,6 +24,10 @@ DASHSCOPE_QWEN38_VALUES = ["low", "medium", "xhigh"]
 DASHSCOPE_HIGH_MAX_VALUES = ["high", "max"]
 DASHSCOPE_MAX_ONLY_VALUES = ["max"]
 KIMI_K3_VALUES = ["low", "high", "max"]
+# K3.2 Flash has the finer five-level scale. Upstream defaults to max, which
+# overthinks on everyday tasks, so default to high as Moonshot recommends.
+KIMI_K32_VALUES = ["low", "medium", "high", "xhigh", "max"]
+KIMI_K32_MODELS = ("kimi-k3.2",)
 # Gemini 4 always thinks; depth is set via generationConfig.thinkingConfig.thinkingLevel.
 GEMINI4_VALUES = ["low", "medium", "high"]
 GEMINI4_MODELS = ("gemini-4",)
@@ -163,6 +167,9 @@ def get_reasoning_capability(provider_id: str, model_name: str = "") -> dict:
             capability["inherit_global"] = False
         return capability
 
+    if base_pid in ("moonshot", "linkai") and model.startswith(KIMI_K32_MODELS):
+        return _capability(KIMI_K32_VALUES, default="high", thinking_only=True)
+
     if base_pid == "moonshot" and model.startswith("kimi-k3"):
         return _capability(KIMI_K3_VALUES, default="max", thinking_only=True)
 
@@ -220,7 +227,7 @@ def _legacy_remap(base_pid: str, model: str, effort: str) -> str:
                 "minimal": "high",
                 "none": "high",
             }.get(effort, effort)
-        elif model.startswith("kimi-k3"):
+        elif model.startswith("kimi-k3") and not model.startswith(KIMI_K32_MODELS):
             effort = {
                 "medium": "max",
                 "xhigh": "max",

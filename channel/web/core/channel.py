@@ -1811,7 +1811,7 @@ class WebChannel(ChatChannel):
         from channel.web.core.request_guard import guard_requests
 
         # Build WSGI app with middleware (same as runsimple but without print)
-        func = guard_requests(web.httpserver.StaticMiddleware(app.wsgifunc()))
+        func = guard_requests(app.wsgifunc())
         func = web.httpserver.LogMiddleware(func)
 
         # The app shells probe and load the console over plain http.

@@ -153,7 +153,7 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 | [MiniMax](https://docs.cowagent.ai/zh/models/minimax) | MiniMax-M3.1-Flash / M4 / M3 | ✅ | ✅ | ✅ | | ✅ | |
 | [智譜 GLM](https://docs.cowagent.ai/zh/models/glm) | glm-5.3-flash、glm-5v-turbo | ✅ | ✅ | | ✅ | | ✅ |
 | [通義千問](https://docs.cowagent.ai/zh/models/qwen) | qwen3.8-flash | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Kimi](https://docs.cowagent.ai/zh/models/kimi) | kimi-k3.1-pro / kimi-k3 | ✅ | ✅ | | | | |
+| [Kimi](https://docs.cowagent.ai/zh/models/kimi) | kimi-k3.2-flash / k3.1-pro | ✅ | ✅ | | | | |
 | [豆包 Doubao](https://docs.cowagent.ai/zh/models/doubao) | doubao-seed-2.1 系列 | ✅ | ✅ | ✅ | | | ✅ |
 | [百度ERNIE](https://docs.cowagent.ai/zh/models/qianfan) | ernie-5.1 | ✅ | ✅ | | | | |
 | [小米 MiMo](https://docs.cowagent.ai/zh/models/mimo) | mimo-v2.6-pro / v2.6-flash | ✅ | ✅ | | ✅ | ✅ | |
@@ -242,6 +242,8 @@ CowAgent 支援國內外主流廠商的大語言模型。**文字對話、影像
 <br/>
 
 ## 🏷 更新日誌
+
+> **2026.12.30：** [v2.3.2](https://github.com/zhayujie/CowAgent/releases/tag/2.3.2) — 串流語音輸入、圖片搜尋和音視訊理解，完善記憶、工具、通道與模型能力，多處安全加固
 
 > **2026.12.16：** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — 新增背景任務與審批、電腦和手機自動化操作、資料版本控制與跨裝置同步、外部 Agent 接入、通道訪客管理，並完善工具、模型與安全性
 

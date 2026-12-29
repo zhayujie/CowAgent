@@ -2145,6 +2145,11 @@ class ApiClient {
     return this.withToken(`${this.baseUrl}/api/logs/download`)
   }
 
+  async revealLog(): Promise<void> {
+    const data = await this.request<{ status: string; message?: string }>('/api/logs/reveal', { method: 'POST' })
+    if (data.status !== 'success') throw new Error(data.message)
+  }
+
   async getVersion(): Promise<string> {
     const data = await this.request<{ version: string }>('/api/version')
     return data.version

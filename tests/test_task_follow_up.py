@@ -2,6 +2,7 @@
 """Following a task up: queue order, restarts, quoted replies and task links."""
 
 import json
+import sqlite3
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -49,6 +50,29 @@ def test_excluded_follow_up_does_not_use_a_slot(store):
     assert [task["id"] for task in claimed] == [second["id"]]
     assert store.get_task(first["id"])["run_count"] == 1
     assert [task["id"] for task in store.claim_next(2)] == [first["id"], fresh["id"]]
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["read-error", "missing-row"])
+def test_failed_claim_readback_leaves_the_whole_batch_queued(store, missing):
+    first, second = [store.create_task(name, "do it") for name in ("a", "b")]
+    decode = store._task_row
+
+    def read_task(row):
+        if row["id"] == second["id"]:
+            if missing:
+                return None
+            raise sqlite3.OperationalError("read failed")
+        return decode(row)
+
+    with patch.object(store, "_task_row", side_effect=read_task):
+        with pytest.raises(RuntimeError if missing else sqlite3.OperationalError):
+            store.claim_next(2)
+
+    assert [store.get_task(t["id"]) for t in (first, second)] == [first, second]
+    claimed = store.claim_next(2)
+    assert [t["id"] for t in claimed] == [first["id"], second["id"]]
+    assert all(t["status"] == st.RUNNING and t["run_count"] == 1 for t in claimed)
+    assert store.claim_next(2) == []
 
 
 def test_restart_requeues_with_a_recovery_note(store):

@@ -10,6 +10,7 @@ import re
 import sys
 import time
 
+from cli.data_root import data_root
 from common.log import logger
 from common import i18n
 from cli.config_json import deep_merge_dicts as _deep_merge_dicts, merge_duplicate_keys
@@ -644,6 +645,11 @@ CONFIG_TO_ENV = {
     "weixin_token": "WEIXIN_TOKEN",
 }
 
+# Scripts run by an agent get AGENT_WORKSPACE set to their own directory. This
+# carries the value the service itself was started with (empty: none), so a
+# service started from such a script does not take that directory as its workspace.
+SERVICE_WORKSPACE_ENV = "COW_SERVICE_AGENT_WORKSPACE"
+
 # The same table read backwards, for the import pass below. It is the authority
 # on which variable feeds which key, because the two spellings are not always
 # related: OPENAI_API_KEY feeds `open_ai_api_key`. Looking a variable up by its
@@ -688,12 +694,12 @@ def load_config():
     logger.info(" \\____\\___/ \\_/\\_//_/   \\_\\__, |\\___|_| |_|\\__|")
     logger.info("                          |___/                 ")
     logger.info("")
-    # User config lives in the data root: source deployments use CWD (./), while
-    # the desktop build points COW_DATA_DIR at ~/.cow so config survives updates.
     user_config_path = os.path.join(get_data_root(), "config.json")
     config_path = user_config_path
-    if not os.path.exists(config_path):
-        logger.info("config file not found, falling back to config-template.json")
+    if os.path.exists(config_path):
+        logger.info(f"[INIT] config file: {config_path}")
+    else:
+        logger.info(f"[INIT] {config_path} not found, falling back to config-template.json")
         config_path = get_config_template_path()
 
     config_str = read_file(config_path)
@@ -766,6 +772,9 @@ def load_config():
         # skip comment fields starting with an underscore
         if name.startswith("_"):
             continue
+        # Under an agent's shell this is the script's directory, not ours.
+        if name == "agent_workspace":
+            value = os.environ.get(SERVICE_WORKSPACE_ENV, value)
         # A blank value is a placeholder (docker-compose lists every key as
         # ''), not a request to wipe what the user saved in config.json.
         if value == "":
@@ -1094,17 +1103,11 @@ def read_config_template():
 def get_data_root():
     """Directory for writable user data (config.json, user_datas.pkl, run.log).
 
-    The desktop build sets COW_DATA_DIR (e.g. ~/.cow) so data lives in the
-    user's home rather than inside the read-only app bundle and survives app
-    updates. When unset (source deployment), it falls back to get_root(), so
-    existing behavior is unchanged.
+    See cli.data_root for how it is chosen.
     """
-    data_dir = os.environ.get("COW_DATA_DIR")
-    if data_dir:
-        data_dir = os.path.expanduser(data_dir)
-        os.makedirs(data_dir, exist_ok=True)
-        return data_dir
-    return get_root()
+    path = data_root(get_root())
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 def get_device_base_dir() -> str:

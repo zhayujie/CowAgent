@@ -2,6 +2,8 @@ import logging
 import os
 import sys
 
+from cli.data_root import data_root
+
 
 class _Utf8ConsoleStream:
     """Write UTF-8 to a borrowed buffer without owning or closing it."""
@@ -18,15 +20,10 @@ class _Utf8ConsoleStream:
 
 
 def _log_path():
-    # Mirror config.get_data_root() without importing config (avoids a circular
-    # import, since config imports this module). The desktop build sets
-    # COW_DATA_DIR (e.g. ~/.cow); source deployments fall back to CWD.
-    data_dir = os.environ.get("COW_DATA_DIR")
-    if data_dir:
-        data_dir = os.path.expanduser(data_dir)
-        os.makedirs(data_dir, exist_ok=True)
-        return os.path.join(data_dir, "run.log")
-    return "run.log"
+    # Same place as config.get_data_root(); config imports this module.
+    path = data_root(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    os.makedirs(path, exist_ok=True)
+    return os.path.join(path, "run.log")
 
 
 def _reset_logger(log):

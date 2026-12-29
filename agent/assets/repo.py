@@ -465,7 +465,9 @@ class AssetRepo:
         # A version from elsewhere may name paths that are not assets here,
         # or lie where this device keeps none; they stay in history only.
         cache: Dict[str, bool] = {}
-        refused = [p for p in changed if self._not_here(p, cache)]
+        # A linked file is kept elsewhere, like a linked folder.
+        refused = [p for p in changed
+                   if self._not_here(p, cache) or self.root.joinpath(*p.split("/")).is_symlink()]
         if refused:
             logger.info(f"[Assets] Not writing {len(refused)} path(s) this device does not keep: {refused[:5]}")
             changed = [p for p in changed if p not in refused]

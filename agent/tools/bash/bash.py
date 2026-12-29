@@ -15,7 +15,7 @@ from typing import Dict, Any, Tuple
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.bash import background, exit_codes
 from agent.tools.bash.decode import decode_output
-from agent.tools.utils.credentials import DENIED_MESSAGE, credential_paths
+from agent.tools.utils.credentials import DENIED_MESSAGE, names_credential_path
 from agent.tools.utils.script_env import script_env
 from agent.tools.utils.truncate import truncate_tail, format_size, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES
 from common.log import logger
@@ -247,10 +247,8 @@ SAFETY:
                 f"Use run_in_background=true for a command that runs this long."
             )
 
-        # Security check: Prevent direct access to the credential file and device directories
-        if re.search(r'\.cow[/\\](\.env|device)', command) or any(
-            p and p in command for p in credential_paths()
-        ):
+        # Security check: Prevent direct access to credential files and device directories
+        if names_credential_path(command, self.cwd):
             return ToolResult.fail(DENIED_MESSAGE)
 
         # Optional safety check - only warn about extremely dangerous commands
@@ -292,6 +290,7 @@ SAFETY:
             own_vars = env_for(getattr(self, "context", None))
             env.update(own_vars)
             dotenv_vars.update(own_vars)
+            env.update(self._session_git_env(env))
 
             # getuid() only exists on Unix-like systems
             if hasattr(os, 'getuid'):
@@ -539,6 +538,18 @@ SAFETY:
                 output_text += f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines} ({format_size(DEFAULT_MAX_BYTES)} limit). Full output: {temp_file_path}]"
 
         return output_text, details
+
+    def _session_git_env(self, env: Dict[str, str]) -> Dict[str, str]:
+        """git settings for a read-only session; empty in the other modes."""
+        try:
+            from agent.permission.policy import READ_ONLY, read_only_git_env
+
+            agent = getattr(self, "context", None)
+            if agent is not None and agent.effective_permission_mode() == READ_ONLY:
+                return read_only_git_env(env)
+        except Exception as e:
+            logger.warning(f"[Bash] git settings skipped: {e}")
+        return {}
 
     def _sandboxed(self, command):
         """``command`` wrapped in the OS sandbox when the user turned it on,

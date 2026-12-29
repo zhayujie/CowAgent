@@ -313,7 +313,10 @@ class WebSearch(BaseTool):
             return ToolResult.fail("Error: 'query' parameter is required")
 
         count = args.get("count", 10)
-        freshness = args.get("freshness", "noLimit")
+        freshness = args.get("freshness")
+        if freshness is None:
+            # Models send an explicit null for an optional argument too.
+            freshness = "noLimit"
         summary = args.get("summary", False)
         if not isinstance(count, int) or count < 1 or count > 50:
             count = 10
@@ -364,7 +367,7 @@ class WebSearch(BaseTool):
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        payload = {"query": query, "count": count, "freshness": freshness, "summary": summary}
+        payload = {"query": query, "count": count, "freshness": freshness, "summary": bool(summary)}
 
         logger.debug(f"[WebSearch] bocha: query='{query}', count={count}")
         resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)

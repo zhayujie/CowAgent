@@ -467,7 +467,7 @@ class FeiShuChanel(ChatChannel):
         )
         app = web.application(urls, globals(), autoreload=False)
         port = self.cfg("feishu_port", 9891)
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server
@@ -793,6 +793,7 @@ class FeiShuChanel(ChatChannel):
 
             response = feishu_approval_card.handle_action(
                 approval_action, callback_receivers, self.instance_id or "",
+                str(operator.get("open_id") or ""),
                 member=person_behind("feishu", self.instance_id or "feishu",
                                      operator.get("open_id") or "", operator.get("union_id") or ""),
             )

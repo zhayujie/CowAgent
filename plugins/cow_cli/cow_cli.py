@@ -671,10 +671,11 @@ class CowCliPlugin(Plugin):
             os.path.join(project_root, "nohup.out"),
             os.path.join(project_root, "run.log"),
         ]
-        # Desktop and mobile builds log under their data directory instead.
-        data_dir = os.environ.get("COW_DATA_DIR")
-        if data_dir:
-            candidates.insert(0, os.path.join(os.path.expanduser(data_dir), "run.log"))
+        from config import get_data_root
+
+        data_dir = get_data_root()
+        if os.path.realpath(data_dir) != os.path.realpath(project_root):
+            candidates[:0] = [os.path.join(data_dir, "run.log"), os.path.join(data_dir, "nohup.out")]
         import glob as glob_mod
         candidates.extend(sorted(glob_mod.glob(os.path.join(project_root, "logs", "*.log")), reverse=True))
         for f in candidates:

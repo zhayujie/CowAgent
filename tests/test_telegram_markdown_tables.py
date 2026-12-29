@@ -3,6 +3,11 @@ import pytest
 from channel.telegram.telegram_markdown import to_telegram_html
 
 
+def test_crlf_table_renders_as_one_block_without_divider():
+    markdown = "| A | B |\r\n|---|---|\r\n| a | b |"
+    assert to_telegram_html(markdown) == "<pre>A  B\na  b</pre>"
+
+
 def test_table_keeps_following_heading_on_its_own_line():
     markdown = "| A | B |\n|---|---|\n| a | b |\n# Next"
     assert to_telegram_html(markdown) == "<pre>A  B\na  b</pre>\n<b>Next</b>"

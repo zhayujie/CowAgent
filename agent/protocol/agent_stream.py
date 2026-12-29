@@ -540,7 +540,13 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
             return {}, _cut_off_message("the output token limit", tool_name)
         return {}, None
     try:
-        return json.loads(args_str), None
+        arguments = json.loads(args_str)
+        if not isinstance(arguments, dict):
+            return {}, (
+                "Tool arguments must be a JSON object. The call did not run. "
+                "Retry with an object, or {} for a tool that takes no arguments."
+            )
+        return arguments, None
     except json.JSONDecodeError as e:
         if truncated_by_limit or not finish_reason or not args_str.rstrip().endswith("}"):
             if truncated_by_limit:
@@ -2540,8 +2546,8 @@ class AgentStreamExecutor:
                             if tc_delta.get("id"):
                                 tool_calls_buffer[index]["id"] = tc_delta["id"]
 
-                            if "function" in tc_delta:
-                                func = tc_delta["function"]
+                            func = tc_delta.get("function")
+                            if isinstance(func, dict):
                                 if func.get("name"):
                                     tool_calls_buffer[index]["name"].append(func["name"])
                                 if func.get("arguments"):
@@ -2860,15 +2866,18 @@ class AgentStreamExecutor:
 
         # Parse tool calls
         tool_calls = []
+        seen_tool_ids = set()
         for idx in sorted(tool_calls_buffer.keys()):
             tc = tool_calls_buffer[idx]
             name = _streamed_tool_name(tc["name"], self.tools)
 
-            # Ensure tool call has a valid ID (some providers return empty/None IDs)
-            tool_id = tc.get("id") or ""
-            if not tool_id:
+            # Parallel results are keyed by ID. Only disambiguate completed
+            # calls, since fragments of one call may repeat the same ID.
+            tool_id = tc.get("id")
+            if not isinstance(tool_id, str) or not tool_id or tool_id in seen_tool_ids:
                 import uuid
                 tool_id = f"call_{uuid.uuid4().hex[:24]}"
+            seen_tool_ids.add(tool_id)
 
             args_str = tc.get("arguments") or ""
             arguments, parse_err = _parse_tool_args(args_str, stop_reason, name)

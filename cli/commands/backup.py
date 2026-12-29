@@ -17,7 +17,8 @@ from typing import Callable, Iterable, Optional, Set
 import click
 
 from cli.config_json import merge_duplicate_keys
-from cli.utils import _ensure_project_on_path, get_project_root
+from cli.data_root import data_root
+from cli.utils import _ensure_project_on_path, get_project_root, with_env_workspace
 
 
 def _team():
@@ -75,8 +76,7 @@ def _archive_database(archive, path: Path, member: str, staging: Path):
 
 
 def _data_root() -> Path:
-    configured = os.environ.get("COW_DATA_DIR")
-    return Path(configured).expanduser().resolve() if configured else Path(get_project_root()).resolve()
+    return Path(data_root(get_project_root())).resolve()
 
 
 def _read_config(data_root: Path) -> dict:
@@ -499,7 +499,7 @@ def restore_backup_archive(
     """Merge a validated backup, optionally protecting its destinations before the first copy."""
     archive_path = Path(archive_path).expanduser().resolve()
     data_root = Path(data_root).expanduser().resolve()
-    current_config = _read_config(data_root)
+    current_config = with_env_workspace(_read_config(data_root))
     if current_config:
         # A live install keeps its roster beside the workspaces rather than in
         # config.json, so the layout this machine runs on only shows up once
@@ -656,7 +656,7 @@ def restore_backup_archive(
 def backup_command(output: Optional[Path]):
     """Back up config, persona, memory, skills, knowledge, and schedules."""
     data_root = _data_root()
-    config = _read_config(data_root)
+    config = with_env_workspace(_read_config(data_root))
     workspace = _workspace_from_config(config)
     if output is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -693,7 +693,7 @@ def restore_command(archive: Path, workspace: Optional[Path], yes: bool):
         )
 
     data_root = _data_root()
-    current_config = _read_config(data_root)
+    current_config = with_env_workspace(_read_config(data_root))
     current_workspace = _workspace_from_config(current_config)
     archive = archive.resolve()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

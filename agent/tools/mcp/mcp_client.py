@@ -302,7 +302,7 @@ class McpClient:
                     if isinstance(resource.get("text"), str):
                         parts.append(resource["text"])
             text = "\n".join(parts)
-            if not parts and "structuredContent" in result:
+            if "structuredContent" in result and not text.strip():
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
             if result.get("isError"):
                 raise McpToolExecutionError(text or "MCP tool execution failed")
@@ -503,7 +503,11 @@ class McpClient:
             return False
 
     def _drain_stderr(self):
-        for line in self._proc.stderr:
+        # A localized diagnostic must not stop the reader and leave the
+        # child blocked on a full pipe. Keep JSON-RPC on stdout strict.
+        stderr = self._proc.stderr
+        stderr.reconfigure(errors="replace")
+        for line in stderr:
             line = line.strip()
             if line:
                 logger.warning(f"[MCP:{self.name}] stderr: {line}")
@@ -674,27 +678,42 @@ class McpClient:
         deadline = time.monotonic() + _SSE_DISCOVERY_TIMEOUT
         resp = urllib.request.urlopen(req, timeout=10)
         try:
+            from urllib.parse import urljoin
             lines = _iter_sse_lines(resp)
+            event_name = None
             for line in lines:
                 if time.monotonic() > deadline:
                     raise TimeoutError(
                         f"[MCP:{self.name}] No endpoint event within "
                         f"{_SSE_DISCOVERY_TIMEOUT}s of opening the SSE stream"
                     )
+                if line == "":
+                    event_name = None
+                    continue
+                if line.startswith(":"):
+                    continue
+                if line.startswith("event:"):
+                    event_name = line[len("event:"):].strip() or None
+                    continue
                 if line.startswith("data:"):
+                    if event_name is not None and event_name != "endpoint":
+                        continue
                     data = line[len("data:"):].strip()
+                    if not data:
+                        continue
                     # Some servers send JSON with a "uri" or plain path
                     if data.startswith("{"):
                         parsed = json.loads(data)
-                        endpoint = parsed.get("uri") or parsed.get("url") or parsed.get("endpoint")
-                    elif data.startswith("http"):
-                        # Plain absolute URL
-                        endpoint = data
+                        raw_endpoint = (
+                            parsed.get("uri") or parsed.get("url") or parsed.get("endpoint")
+                            if isinstance(parsed, dict)
+                            else None
+                        )
                     else:
-                        # Relative path: resolve against SSE base
-                        from urllib.parse import urljoin
-                        endpoint = urljoin(self._sse_url, data)
-                    break
+                        raw_endpoint = data
+                    if isinstance(raw_endpoint, str) and raw_endpoint.strip():
+                        endpoint = urljoin(self._sse_url, raw_endpoint.strip())
+                        break
             if not endpoint:
                 raise ValueError(f"[MCP:{self.name}] No endpoint event received from SSE stream")
             # Re-validate the server-supplied POST endpoint to block redirects

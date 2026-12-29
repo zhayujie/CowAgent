@@ -25,6 +25,9 @@ def _env_config(mode, action, key):
     "NO_PROXY",
     "SSL_CERT_FILE",
     "GIT_SSH_COMMAND",
+    "PIP_INDEX_URL",
+    "EDITOR",
+    "MY_SETTING",
 ])
 @pytest.mark.parametrize("action", ["set", "delete"])
 def test_workspace_write_refuses_process_wide_settings(key, action):
@@ -42,6 +45,9 @@ def test_workspace_write_refuses_process_wide_settings(key, action):
     "DEEPSEEK_API_BASE",
     "FEISHU_APP_SECRET",
     "MY_SKILL_TOKEN",
+    "BAIDU_SEM_USERNAME",
+    "BAIDU_SEM_USER_ID",
+    "SKILL_IMAGE_GENERATION_MODEL",
 ])
 def test_workspace_write_still_stores_credentials(key):
     assert _env_config(WORKSPACE_WRITE, "set", key).allowed

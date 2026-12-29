@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { Download } from 'lucide-react'
+import { Download, FolderOpen } from 'lucide-react'
 import { t } from '../i18n'
 import apiClient from '../api/client'
+import { usePlatform } from '../hooks/usePlatform'
 
 interface LogsPageProps {
   baseUrl: string
 }
 
 const LogsPage: React.FC<LogsPageProps> = ({ baseUrl }) => {
+  const { isMac } = usePlatform()
   const [logs, setLogs] = useState<string[]>([])
   const [autoScroll, setAutoScroll] = useState(true)
   const [downloading, setDownloading] = useState(false)
@@ -74,6 +76,11 @@ const LogsPage: React.FC<LogsPageProps> = ({ baseUrl }) => {
     }
   }
 
+  const handleReveal = () => {
+    // eslint-disable-next-line no-alert
+    apiClient.revealLog().catch((e) => alert((e as Error).message))
+  }
+
   const getLogColor = (line: string) => {
     if (line.includes('ERROR') || line.includes('error')) return 'text-red-400'
     if (line.includes('WARNING') || line.includes('warn')) return 'text-amber-400'
@@ -89,15 +96,28 @@ const LogsPage: React.FC<LogsPageProps> = ({ baseUrl }) => {
             <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t('logs_title')}</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{t('logs_desc')}</p>
           </div>
-          <button
-            type="button"
-            onClick={handleDownload}
-            disabled={downloading}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Download size={13} />
-            {t('logs_download')}
-          </button>
+          <div className="flex items-center gap-2">
+            {!apiClient.isRemote() && (
+              <button
+                type="button"
+                onClick={handleReveal}
+                title={t(isMac ? 'ws_reveal_mac' : 'ws_reveal')}
+                aria-label={t(isMac ? 'ws_reveal_mac' : 'ws_reveal')}
+                className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-1.5 text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                <FolderOpen size={13} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Download size={13} />
+              {t('logs_download')}
+            </button>
+          </div>
         </div>
 
         {/* Terminal-style log viewer */}

@@ -1,6 +1,7 @@
 # encoding:utf-8
-"""A stdio MCP server whose handshake fails is shut down instead of left running."""
+"""A stdio MCP server's diagnostics are drained and failed handshakes reap the child."""
 
+import io
 import os
 import sys
 from unittest.mock import MagicMock, patch
@@ -17,7 +18,7 @@ def _boot(stdout_lines):
     client = McpClient({"name": "srv", "type": "stdio", "command": "node"})
     proc = MagicMock()
     proc.stdout = iter(stdout_lines)
-    proc.stderr = iter([])
+    proc.stderr = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
     with patch.object(mcp_client_module.subprocess, "Popen", return_value=proc):
         ok = client.initialize()
     return client, proc, ok
@@ -39,3 +40,15 @@ def test_successful_handshake_keeps_child():
     assert ok is True
     assert client._proc is proc
     proc.terminate.assert_not_called()
+
+
+def test_stderr_drain_continues_after_non_utf8_diagnostics():
+    client = McpClient({"name": "srv", "type": "stdio"})
+    client._proc = MagicMock()
+    data = io.BytesIO(b"warning: \xff\nstill running\n")
+    with io.TextIOWrapper(data, encoding="utf-8") as stderr:
+        client._proc.stderr = stderr
+        with patch.object(mcp_client_module.logger, "warning") as warn:
+            client._drain_stderr()
+    warn.assert_any_call("[MCP:srv] stderr: warning: \ufffd")
+    warn.assert_any_call("[MCP:srv] stderr: still running")

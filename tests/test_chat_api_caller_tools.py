@@ -287,8 +287,16 @@ def test_streaming_sends_standard_tool_call_deltas(api):
 
 @pytest.mark.parametrize(
     "bad_call",
-    [_call("call_2", "read", '{"path": "MEMORY.md"}'), _call("call_2", "get_weather", '{"city": ')],
-    ids=["unknown-tool", "broken-arguments"],
+    [
+        _call("call_2", "read", '{"path": "MEMORY.md"}'),
+        _call("call_2", "get_weather", '{"city": '),
+        _call("call_2", "get_weather", '[1]'),
+        _call("call_2", "get_weather", 'null'),
+        _call("call_2", "get_weather", '"Paris"'),
+        _call("call_2", "get_weather", '12'),
+        _call("call_2", "get_weather", 'true'),
+    ],
+    ids=["unknown-tool", "broken-arguments", "array", "null", "string", "number", "boolean"],
 )
 def test_a_batch_the_caller_could_not_run_goes_back_to_the_model(api, bad_call):
     """Returning only the good call would drop the other one without a word."""

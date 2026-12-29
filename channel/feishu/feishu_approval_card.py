@@ -156,8 +156,10 @@ def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str, Option
     return name, aid, note, choice
 
 
-def handle_action(parsed: Tuple, callers: Set[str], instance_id: str, member=None) -> Dict[str, Any]:
+def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
+                  operator_id: str = "", member=None) -> Dict[str, Any]:
     """Settle the approval a click names and answer with the card's new look."""
+    from agent.guest import contacts
     from agent.task import store as st
     from agent.task.approval import DecisionError, decide, refusal
 
@@ -170,6 +172,12 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str, member=Non
             or origin.get("receiver") not in callers
             or (origin.get("instance_id") and instance_id and origin["instance_id"] != instance_id)):
         return _toast("error", i18n.t("这条审批不属于当前会话", "This approval does not belong to this chat"))
+    access = contacts.access_of("feishu", instance_id, operator_id, bool(origin.get("is_group")))
+    scope = contacts.control_scope(access)
+    if scope == contacts.CONTROL_NONE or (
+            scope == contacts.CONTROL_OWN and not contacts.started_by(origin, access)):
+        return _toast("error", i18n.t("只有管理员或任务发起人可以处理这条审批",
+                                      "Only an admin or whoever started the task can settle this approval"))
     task = store.get_task(approval["task_id"]) if approval.get("task_id") else None
     if approval["status"] != st.PENDING:
         return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),

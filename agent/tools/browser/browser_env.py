@@ -23,6 +23,7 @@ import shutil
 from typing import Optional, Dict, Any
 
 from common import deployment
+from cli.data_root import data_root
 
 # Playwright browser channels we accept for the "system-chrome" mode, in
 # preference order. "chrome" covers stable Google Chrome; "msedge" is the
@@ -34,18 +35,13 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
 
 
 def get_data_root() -> str:
-    """Writable data root (~/.cow on desktop, else the project root).
+    """Writable data root, same as config.get_data_root().
 
-    Mirrors config.get_data_root() without importing config, to avoid a
-    circular import. The desktop build sets COW_DATA_DIR; source deployments
-    use the project root rather than the working directory, so
-    `cow install-browser` run from any directory downloads Chromium to where
-    the service (started from the project root) looks it up.
+    Resolved without importing config, to avoid a circular import, and never
+    from the working directory, so `cow install-browser` run from any directory
+    downloads Chromium to where the service looks it up.
     """
-    data_dir = os.environ.get("COW_DATA_DIR")
-    if data_dir:
-        return os.path.expanduser(data_dir)
-    return _PROJECT_ROOT
+    return data_root(_PROJECT_ROOT)
 
 
 def browsers_download_dir() -> str:
@@ -67,7 +63,12 @@ def browsers_download_dir() -> str:
     env_dir = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if env_dir:
         return os.path.expanduser(env_dir)
-    return os.path.join(get_data_root(), "ms-playwright")
+    path = os.path.join(get_data_root(), "ms-playwright")
+    # Downloaded into the project directory by an earlier version.
+    earlier = os.path.join(_PROJECT_ROOT, "ms-playwright")
+    if not os.environ.get("COW_DATA_DIR") and not os.path.isdir(path) and os.path.isdir(earlier):
+        return earlier
+    return path
 
 
 def apply_browsers_path_env() -> None:

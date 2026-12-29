@@ -811,6 +811,9 @@ def run():
             logger.debug(f"[App] using certifi CA bundle: {bundle}")
         if not install_connect_deadline():
             logger.debug("[App] urllib3 without the expected helpers; connect deadline not installed")
+        # web.py starts in its development mode.
+        import web
+        web.config.debug = False
         # load config
         load_config()
         _register_pid_file()

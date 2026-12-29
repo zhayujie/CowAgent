@@ -16,7 +16,7 @@ chat cannot act on another's.
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from common import i18n
 from common.log import logger
@@ -142,12 +142,20 @@ def _pending_for(channel_type: str, receiver: str) -> List[dict]:
     ]
 
 
+def is_decision(text: str, quoted: str = "") -> bool:
+    """Whether the reply reads as an approval decision."""
+    quoted = (quoted or "").strip()
+    return parse(own_text(text, quoted), quoted=quoted_approval(quoted) is not None) is not None
+
+
 def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "", member=None,
-               is_group: bool = False) -> Optional[str]:
+               is_group: bool = False,
+               may_decide: Optional[Callable[[dict], bool]] = None) -> Optional[str]:
     """Handle a decision reply; return the confirmation to send, or None to let
     the message through to the agent as usual. ``quoted`` is the text of the
     message the reply quotes, if any: quoting a card stands in for its number.
-    ``member`` is who sent it, when known."""
+    ``member`` is who sent it, when known; ``may_decide`` narrows which
+    approvals this sender may settle."""
     quoted = (quoted or "").strip()
     quoted_id = quoted_approval(quoted)
     parsed = parse(own_text(text, quoted), quoted=quoted_id is not None)
@@ -156,18 +164,26 @@ def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "", me
     decision, approval_id, note, choice = parsed
     if approval_id is None:
         approval_id = quoted_id
-    return _decide(decision, approval_id, note, channel_type, receiver, choice, member, is_group)
+    return _decide(decision, approval_id, note, channel_type, receiver, choice, member, is_group,
+                   may_decide)
 
 
 def _decide(decision: str, approval_id: Optional[int], note: str,
             channel_type: str, receiver: str, choice: Optional[int] = None,
-            member=None, is_group: bool = False) -> Optional[str]:
+            member=None, is_group: bool = False,
+            may_decide: Optional[Callable[[dict], bool]] = None) -> Optional[str]:
     try:
         mine = _pending_for(channel_type, receiver)
     except Exception as e:
         logger.warning(f"[Task] Could not read approvals: {e}")
         return None
+    refused = i18n.t("只有管理员或任务发起人可以处理这条审批。",
+                     "Only an admin or whoever started the task can settle this approval.")
     if approval_id is None:
+        if may_decide is not None and mine:
+            mine = [a for a in mine if may_decide(a)]
+            if not mine:
+                return refused
         if len(mine) != 1:
             if not mine:
                 return None
@@ -180,6 +196,8 @@ def _decide(decision: str, approval_id: Optional[int], note: str,
         target = next((a for a in mine if a["id"] == approval_id), None)
         if target is None:
             return None
+        if may_decide is not None and not may_decide(target):
+            return refused
 
     from agent.task.approval import DecisionError, decide, refusal
 

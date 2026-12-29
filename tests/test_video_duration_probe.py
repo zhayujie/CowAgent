@@ -26,6 +26,19 @@ class TestGetVideoDurationMs(unittest.TestCase):
         with patch("common.media_duration.subprocess.run", return_value=_Probe("12.345")):
             self.assertEqual(get_video_duration_ms("clip.mp4"), 12345)
 
+    def test_exact_milliseconds_survive_conversion(self):
+        with patch("common.media_duration.subprocess.run", return_value=_Probe("1.001000\n")):
+            self.assertEqual(get_video_duration_ms("clip.mp4"), 1001)
+
+    def test_fractional_milliseconds_are_still_truncated(self):
+        with patch("common.media_duration.subprocess.run", return_value=_Probe("1.001999")):
+            self.assertEqual(get_video_duration_ms("clip.mp4"), 1001)
+
+    def test_invalid_durations_keep_the_channel_fallback(self):
+        for value in ("-1.000000", "NaN", "Infinity", "N/A"):
+            with self.subTest(value=value), patch("common.media_duration.subprocess.run", return_value=_Probe(value)):
+                self.assertEqual(get_video_duration_ms("clip.mp4"), 0)
+
     def test_a_failed_probe_answers_zero(self):
         with patch("common.media_duration.subprocess.run", return_value=_Probe("", returncode=1)):
             self.assertEqual(get_video_duration_ms("clip.mp4"), 0)
