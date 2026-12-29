@@ -93,6 +93,8 @@ class ModelScopeBot(Bot):
             )
 
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
+                # The request failed: forget the question, or the next one is sent after it.
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.TEXT, reply_content["content"])
             elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
                 # A thinking model can spend its whole output budget on reasoning and return no text.
