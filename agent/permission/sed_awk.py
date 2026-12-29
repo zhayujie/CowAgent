@@ -46,18 +46,19 @@ _AWK_SHORT_VALUE = {"F": None, "v": None, "e": "source", "f": "file", "E": "exec
 
 _AWK_SHORT_ATTACHED = {"p": "profile", "o": "pretty-print", "d": "dump-variables", "D": "debug"}
 
-_AWK_STRING_RE = re.compile(r'"(?:\\.|[^"\\\n])*"')
-
-# A regex literal can only start where an operand is expected; elsewhere `/`
-# divides. Matched so `|` inside `/a|b/` is not read as a pipe.
-_AWK_REGEX_RE = re.compile(
-    r"(^|[(,~!{};&|?:\n]\s*|\b(?:in|return|printf?)\s+)"
-    r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])*/"
+# Strings, comments and regex literals, matched in one pass so that a quote
+# inside a regex does not open a string, nor the reverse. A regex literal can
+# only start where an operand is expected; elsewhere `/` divides, and `|` inside
+# `/a|b/` is not a pipe.
+_AWK_LITERAL_RE = re.compile(
+    r'(?P<string>"(?:\\.|[^"\\\n])*")'
+    r"|(?P<comment>#[^\n]*)"
+    r"|(?P<prefix>(?:^|[(,~!{};&|?:\n]|\b(?:in|return|printf?)\b)[ \t\n]*)"
+    r"(?P<regex>/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])*/)"
 )
 
-_AWK_COMMENT_RE = re.compile(r"#[^\n]*")
-
-_AWK_SYSTEM_RE = re.compile(r"\bsystem\s*\(")
+# gawk's `@name(...)` calls the function named by a variable, `system` included.
+_AWK_SYSTEM_RE = re.compile(r"\bsystem\s*\(|@\s*(?!load\b|include\b|namespace\b)[A-Za-z_][\w:]*\s*[(\[]")
 
 _AWK_PIPE_RE = re.compile(r"(?<!\|)\|(?!\|)")
 
@@ -257,7 +258,10 @@ def _sed_effects_or_raise(script: str) -> List[Tuple[str, str]]:
                 break
             continue
         if command in ":btTv":
-            while i < n and script[i] not in ";\n":
+            # GNU sed ends a label (or version) at a blank too, and reads what
+            # follows as the next command.
+            i = skip_blanks(i)
+            while i < n and script[i] not in " \t;\n":
                 i += 1
             continue
         if command in "qQlL":
@@ -343,17 +347,20 @@ def awk_invocation(args: Sequence[str]) -> Tuple[List[str], List[Tuple[str, str]
     return programs, options, operands
 
 
+def _mask_awk_literal(match: "re.Match[str]") -> str:
+    if match.group("comment"):
+        return " " * len(match.group())
+    literal = match.group("string") or match.group("regex")
+    return (match.group("prefix") or "") + literal[0] + "_" * (len(literal) - 2) + literal[0]
+
+
 def awk_effects(program: str) -> List[Tuple[str, Optional[str]]]:
     """What an awk program does besides printing: ``("system()", None)``,
     ``("|", None)``, ``("@load", None)``, or ``(">", file)`` for an output
     redirect, where the file is None unless it is a string literal."""
     # Blank out strings, regex literals and comments, keeping offsets, so
     # their text is not read as operators.
-    masked = _AWK_STRING_RE.sub(lambda m: '"' + "_" * (len(m.group()) - 2) + '"', program)
-    masked = _AWK_REGEX_RE.sub(
-        lambda m: m.group(1) + "/" + "_" * (len(m.group()) - len(m.group(1)) - 2) + "/", masked,
-    )
-    masked = _AWK_COMMENT_RE.sub(lambda m: " " * len(m.group()), masked)
+    masked = _AWK_LITERAL_RE.sub(_mask_awk_literal, program)
     effects: List[Tuple[str, Optional[str]]] = []
     if _AWK_SYSTEM_RE.search(masked):
         effects.append(("system()", None))
