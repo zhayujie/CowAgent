@@ -30,7 +30,7 @@ Agent 可以搜索网络图片，使用支持的模型时还能直接理解音�
 ## 🧠 记忆与知识库
 
 - **Milvus 后端**：记忆向量检索可选用 Milvus，默认仍为 SQLite，切换回来无需重新生成向量（Thanks @shaojunying #4270、@zc277584121 #2956）。
-- **检索与索引**：修复重排分数、混合检索排序、关键词通配符和按日期回退的结果计数问题；向量接口限流或返回不完整时保留待处理内容，之后继续同步（Thanks @pcbeingused33 #4450、@JennyMa11 #4451, #4452、@Wrestle7 #4454、@huarunkai #4461、@KimGLee #4478、@yqc1 #4668、@yqc1 #4727）。
+- **检索与索引**：修复重排分数、混合检索排序、关键词通配符和按日期回退的结果计数问题；向量接口限流或返回不完整时保留待处理内容，之后继续同步（Thanks @pcbeingused33 #4450、@JennyMa11 #4451, #4452、@Wrestle7 #4454、@huarunkai #4461、@KimGLee #4478、@yqc1 #4668, #4727）。
 - **记忆整理**：模型输出被截断时不再覆盖长期记忆，整理时保留代码块，并发写入和历史导入不再丢内容；历史数据较多时，启动和查看版本记录不再占用过多内存（Thanks @yakumo-hx #4426, #4427、@ZedingZhang #4512, #4514, #4542, #4683、@arturict #4598、@HENGXINMAO #4669、@daTuzzo #4676、@shuaiger #4506）。
 - **知识库与自进化**：共享页面写入共享知识库，重建索引时保留摘要；撤销自进化改动时覆盖新建文件和知识页面，不影响无关文件的后续修改（Thanks @nanami7777777 #4437, #4441, #4443、@ZedingZhang #4482、@Luckyou-d #4483、@jaymedcx #4547、@njagan04 #4553、@avirenusurya #4684、@lurui1997 #4742）。
 
@@ -49,20 +49,20 @@ Agent 可以搜索网络图片，使用支持的模型时还能直接理解音�
 ## 🧩 Agent 与工具
 
 - **多 Agent**：一条消息开头可以连续 @ 多个成员，按顺序依次回复；修复提及显示、外部 Agent 停止与失败处理、子任务超时和取消（Thanks @surferttt #4609、@ykakade #4578、@thejesh23 #4610、@avirenusurya #4643、@njagan04 #4554、@Linxiushen #4535、@JennyMa11 #4651, #4653、@MrGendo #3997）。
-- **任务与定时任务**：配置 `web_public_url` 后 Agent 可给出任务页面链接，后台任务和定时任务发送的文件会送达聊天窗口；修复审批、追问、时区、日历显示问题，错过执行的一次性任务不再丢失（Thanks @ZedingZhang #4412, #4432, #4468, #4540, #4692、@yakumo-hx #4428、@Icheka #4489、@nivelux #4518, #4590、@avirenusurya #4529, #4530、@arturict #4582、@nivelux #4724、@ZedingZhang #4737, #4739）。
-- **执行稳定性**：停止任务时同时中断模型请求；主模型重试次数可用 `chat_max_retries` 配置（默认 3）；修复流式工具调用解析、上下文裁剪和模型参数读取；修复重名工具调用的结果混淆和工具参数校验（Thanks @leni8ec #4677, #4678、@yqc1 #4672、@pcbeingused33 #4528、@guosh996 #4545、@MrGendo #3994、@shaojunying #4474, #4475、@njagan04 #4570、@pgqihere #4596、@yqc1 #4713, #4735）。
-- **搜索与网页读取**：新增 Seltz 搜索；修复网页和订阅源内容丢失、链接解析、时间范围过滤和超长首行预览，修复浏览器滚动参数和 Windows 下卡住进程的清理（Thanks @matteopietra #4671、@NDilanka #4532、@kstanghere #4627、@nivelux #4519, #4550, #4589、@qiushi-dev #4558, #4575、@mubarizmuradov #4560、@pgqihere #4655、@hyofeng #4694、@zs936073909 #4679、@Luckyou-d #4456、@kstanghere #4700, #4702）。
+- **任务与定时任务**：配置 `web_public_url` 后 Agent 可给出任务页面链接，后台任务和定时任务发送的文件会送达聊天窗口；修复审批、追问、时区、日历显示问题，错过执行的一次性任务不再丢失（Thanks @ZedingZhang #4412, #4432, #4468, #4540, #4692, #4737, #4739、@yakumo-hx #4428、@Icheka #4489、@nivelux #4518, #4590, #4724、@avirenusurya #4529, #4530、@arturict #4582）。
+- **执行稳定性**：停止任务时同时中断模型请求；主模型重试次数可用 `chat_max_retries` 配置（默认 3）；修复流式工具调用解析、上下文裁剪和模型参数读取；修复重名工具调用的结果混淆和工具参数校验（Thanks @leni8ec #4677, #4678、@yqc1 #4672, #4713, #4735、@pcbeingused33 #4528、@guosh996 #4545、@MrGendo #3994、@shaojunying #4474, #4475、@njagan04 #4570、@pgqihere #4596）。
+- **搜索与网页读取**：新增 Seltz 搜索；修复网页和订阅源内容丢失、链接解析、时间范围过滤和超长首行预览，修复浏览器滚动参数和 Windows 下卡住进程的清理（Thanks @matteopietra #4671、@NDilanka #4532、@kstanghere #4627, #4700, #4702、@nivelux #4519, #4550, #4589、@qiushi-dev #4558, #4575、@mubarizmuradov #4560、@pgqihere #4655、@hyofeng #4694、@zs936073909 #4679、@Luckyou-d #4456）。
 - **文件编码**：读取、搜索和编辑支持 GBK、UTF-16 等非 UTF-8 文本，保存时保留原编码（Thanks @tanmaythanvi #4525, #4531, #4565, #4580, #4594、@nivelux #4591）。
-- **Office 与 PDF**：可读取 PDF 表单中填写的内容、Word 文本框、内容控件和修订移动的文字；遇到 97-2003 格式（`.doc`、`.xls`、`.ppt`）时提示另存为新格式（Thanks @alialrikabi313 #4680、@arturict #4526, #4543, #4544, #4562、@nivelux #4520, #4548、@hyeonsang010716 #4387、@nivelux #4720）。
-- **工具参数与输出**：正确处理字符串形式的布尔值、数字和 `null`，修复命令输出截断与丢失、缩进和搜索语法问题（Thanks @pgqihere #4631, #4632, #4660, #4664, #4665、@kstanghere #4629, #4633, #4634, #4661, #4662、@skssingh-source #4472, #4480、@simplast #4523、@SanderYaz #4615、@6sLOGAN78 #4571、@adityajai119 #4191, #4192、@xqnode #4584、@nivelux #4549, #4674、@SwastikTripathi #4715、@nivelux #4725）。
+- **Office 与 PDF**：可读取 PDF 表单中填写的内容、Word 文本框、内容控件和修订移动的文字；遇到 97-2003 格式（`.doc`、`.xls`、`.ppt`）时提示另存为新格式（Thanks @alialrikabi313 #4680、@arturict #4526, #4543, #4544, #4562、@nivelux #4520, #4548, #4720、@hyeonsang010716 #4387）。
+- **工具参数与输出**：正确处理字符串形式的布尔值、数字和 `null`，修复命令输出截断与丢失、缩进和搜索语法问题（Thanks @pgqihere #4631, #4632, #4660, #4664, #4665、@kstanghere #4629, #4633, #4634, #4661, #4662、@skssingh-source #4472, #4480、@simplast #4523、@SanderYaz #4615、@6sLOGAN78 #4571、@adityajai119 #4191, #4192、@xqnode #4584、@nivelux #4549, #4674, #4725、@SwastikTripathi #4715）。
 - **MCP 与技能**：遵循 HTTP 工具超时设置，修复带 BOM 的响应和配置、嵌入资源返回和空初始化响应；修复各 Agent 的技能选择和技能元数据解析（Thanks @less55093-collab #4667、@hyofeng #4641、@pgqihere #4657、@kstanghere #4659、@zicozz876 #4607、@CodyGit #4417、@corawz #4445、@Oscar-Williams #4696、@lurui1997 #4711、@xqnode #4732、@yqc1 #4740）。
 
 ## 🤖 模型能力
 
 - **新模型**：新增 `claude-opus-5-6`、`claude-sonnet-5-6` 和 `kimi-k3.2-flash`，其中 `kimi-k3.2-flash` 成为 Kimi 的默认对话与视觉模型；图像生成新增 `gemini-nano-banana-3`（LinkAI）（Thanks @6vision #4618）。
 - **对话 API**：将 `external_api_tools_mode` 设为 `delegate` 后，调用方可以传入自己的 `tools` 并自行执行；默认仍忽略（Thanks @ykakade #4670、@592774447 #4160）。
-- **空回复与错误**：模型没有返回内容或请求被拒绝时显示错误，不再把空回复或错误信息存入会话历史；请求失败后不再重复发送同一个问题（Thanks @pgqihere #4605, #4612, #4619, #4620, #4623, #4624、@kstanghere #4616, #4617, #4621, #4622、@njagan04 #4555、@pgqihere #4707, #4708、@kstanghere #4709, #4710）。
-- **接口兼容**：修复 DashScope（含 `qwen4-*`）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、豆包、讯飞等的接口地址、参数和流式解析问题；控制台可以设置 `dashscope_api_base`（Thanks @592774447 #4527, #4507、@pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567、@yakumo-hx #4459、@kstanghere #4586, #4637, #4640, #4642、@xqnode #4577, #4583、@pgqihere #4588、@fluffydans #4658、@foolcz #4686、@xqnode #4733, #4746）。
+- **空回复与错误**：模型没有返回内容或请求被拒绝时显示错误，不再把空回复或错误信息存入会话历史；请求失败后不再重复发送同一个问题（Thanks @pgqihere #4605, #4612, #4619, #4620, #4623, #4624, #4707, #4708、@kstanghere #4616, #4617, #4621, #4622, #4709, #4710、@njagan04 #4555）。
+- **接口兼容**：修复 DashScope（含 `qwen4-*`）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、豆包、讯飞等的接口地址、参数和流式解析问题；控制台可以设置 `dashscope_api_base`（Thanks @592774447 #4527, #4507、@pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567、@yakumo-hx #4459、@kstanghere #4586, #4637, #4640, #4642、@xqnode #4577, #4583, #4733, #4746、@pgqihere #4588、@fluffydans #4658、@foolcz #4686）。
 - **管理命令**：修复部分模型下 `/config model` 切换和 `#reset` 不生效（Thanks @kstanghere #4595, #4597、@pgqihere #4593）。
 
 ## 🛡 安全加固
