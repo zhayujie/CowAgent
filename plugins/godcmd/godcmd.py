@@ -254,7 +254,9 @@ class Godcmd(Plugin):
                     COMMANDS["reset"]["alias"].append(custom_command)
 
         self.password = gconf["password"]
-        self.admin_users = gconf["admin_users"]
+        # A copy: #auth adds to it for this run only, not to the configuration.
+        self._configured_admins = list(gconf["admin_users"] or [])
+        self.admin_users = list(self._configured_admins)
         global_config["admin_users"] = self.admin_users
         # Per-sender lockout only: a plugin-wide cap would let anyone lock
         # the real admin out of #auth.
@@ -549,7 +551,14 @@ class Godcmd(Plugin):
     def reload(self):
         gconf = pconf(self.name)
         if gconf:
-            if gconf.get("password"):
-                self.password = gconf["password"]
-            if gconf.get("admin_users"):
-                self.admin_users = gconf["admin_users"]
+            password = gconf.get("password")
+            changed = bool(password) and password != self.password
+            # Who authenticated with #auth stays an admin until the password changes.
+            authed = [] if changed else [u for u in self.admin_users if u not in self._configured_admins]
+            if changed:
+                self.password = password
+                self.temp_password = None
+            if "admin_users" in gconf:
+                self._configured_admins = list(gconf["admin_users"] or [])
+            self.admin_users = list(dict.fromkeys(self._configured_admins + authed))
+            global_config["admin_users"] = self.admin_users
