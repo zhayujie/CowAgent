@@ -104,7 +104,7 @@ def test_attached_files_go_with_their_message_and_stay_out_of_history(workspace)
 
 @pytest.mark.parametrize("first_upload_fails", [False, True])
 def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, first_upload_fails):
-    uploads = []
+    uploads, watched = [], []
 
     def upload(self, path, mime, endpoint):
         uploads.append(endpoint)
@@ -113,8 +113,11 @@ def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, fi
         return f"file-{len(uploads)}"
 
     monkeypatch.setattr(native_media.MediaUploads, "_upload", upload)
-    monkeypatch.setattr(native_media.MediaUploads, "_watch",
-                        lambda self, video, request, endpoint: f"watched {video['file_id']}")
+    def watch(self, video, request, endpoint):
+        watched.append(video["file_id"])
+        return f"watched {video['file_id']}"
+
+    monkeypatch.setattr(native_media.MediaUploads, "_watch", watch)
     ex = _executor(workspace, _Model())
     _start(ex, "look\n[video: v.mp4]")
     assert ("watched file-1" in _texts(ex._prepare_messages())) is not first_upload_fails
@@ -126,6 +129,8 @@ def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, fi
     for _ in range(2):
         assert "watched file-2" in _texts(ex._prepare_messages())
     assert uploads == [ENDPOINT, backup]
+    # Watching is a request of its own, so it runs once per account.
+    assert watched == (["file-2"] if first_upload_fails else ["file-1", "file-2"])
 
 
 def test_other_models_get_exactly_what_they_got_before(workspace, monkeypatch):
