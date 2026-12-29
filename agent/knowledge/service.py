@@ -31,7 +31,13 @@ from agent.memory.manager import MemoryManager
 
 # Trailing "#anchor" is optional so section links still count as edges;
 # "<...>" is the CommonMark form for targets containing spaces.
-_GRAPH_LINK_RE = re.compile(r'\[[^\]]*\]\(\s*<?([^)#<>]+?\.md)>?(?:#[^)]*)?\s*\)', re.IGNORECASE)
+# Destinations may contain balanced parentheses, and CommonMark allows an
+# optional title after the destination: "title", 'title', or (title).
+_GRAPH_LINK_RE = re.compile(
+    r'\[[^\]]*\]\(\s*<?((?:[^()#<>]|\([^()#<>]*\))+?\.md)>?(?:#[^)]*?)?'
+    r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""",
+    re.IGNORECASE,
+)
 
 # Per-page H1 and outgoing links, keyed by absolute path and reused while the
 # file's mtime and size are unchanged. Listing a large base otherwise opens
