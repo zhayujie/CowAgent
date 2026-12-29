@@ -52,7 +52,21 @@ document.addEventListener('change', function(e) {
     if (e.target.classList.contains('log-filter-cb')) applyLogFilter();
 });
 
+function updateLogRevealButton() {
+    document.getElementById('logs-btn-reveal')?.classList.toggle('hidden', !wsCanReveal());
+}
+
+function revealLogFile() {
+    fetch('/api/logs/reveal', { method: 'POST' })
+        .then(r => r.json())
+        .then(data => {
+            if (data.status !== 'success') throw new Error(data.message);
+        })
+        .catch(err => _wsToast(err.message || t('ws_reveal_failed')));
+}
+
 function startLogStream() {
+    updateLogRevealButton();
     if (logEventSource) return;
     const output = document.getElementById('log-output');
     output.innerHTML = '';

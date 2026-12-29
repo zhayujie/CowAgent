@@ -56,7 +56,7 @@ from channel.web.api.knowledge import (  # noqa: F401
     KnowledgeActionHandler, KnowledgeGraphHandler, KnowledgeImportHandler,
     KnowledgeListHandler, KnowledgeReadHandler,
 )
-from channel.web.api.logs import LogsDownloadHandler, LogsHandler  # noqa: F401
+from channel.web.api.logs import LogsDownloadHandler, LogsHandler, LogsRevealHandler  # noqa: F401
 from channel.web.api.memory import (  # noqa: F401
     MemoryContentHandler, MemoryHandler,
 )
@@ -246,6 +246,7 @@ URLS = (
     '/api/history', 'HistoryHandler',
     '/api/messages/delete', 'MessageDeleteHandler',
     '/api/logs/download', 'LogsDownloadHandler',
+    '/api/logs/reveal', 'LogsRevealHandler',
     '/api/logs', 'LogsHandler',
     '/api/version', 'VersionHandler',
     '/api/update/check', 'UpdateCheckHandler',
