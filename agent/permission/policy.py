@@ -157,7 +157,7 @@ _ACTION_TOOLS: Dict[str, Tuple[str, frozenset]] = {
 _KNOWN_TOOLS = frozenset({
     "read", "ls", "search_files", "memory_search", "memory_get", "web_search",
     "web_fetch", "image_search", "vision", "send", "subagent", "bash", "write", "edit",
-    "browser", "scheduler", "env_config", "evolution_undo", "time",
+    "browser", "scheduler", "env_config", "evolution_undo", "time", "ssh",
     # Confined while it runs, write by write (see check_write_path).
     "python",
     # phone_open and phone_share only hand over to another app, where the user
@@ -973,6 +973,13 @@ def _check_read_only(tool_name: str, args: Dict[str, Any], shell: Optional[str])
 
     if tool_name == "bash":
         return _check_bash_read_only(args, shell)
+
+    if tool_name == "ssh":
+        # The command runs in the remote host's POSIX shell, whatever this machine uses.
+        action = args.get("action")
+        if action == "exec":
+            return _check_bash_read_only(args, None)
+        return ALLOW if action == "read" else _deny(f"the ssh action '{action}' changes files.", READ_ONLY)
 
     if tool_name not in _KNOWN_TOOLS:
         from agent import plugin

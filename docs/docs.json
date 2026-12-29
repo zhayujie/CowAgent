@@ -246,7 +246,8 @@
                   "tools/image-search",
                   "tools/vision",
                   "tools/browser",
-                  "tools/computer"
+                  "tools/computer",
+                  "tools/ssh"
                 ]
               },
               {
@@ -557,7 +558,8 @@
                   "zh/tools/image-search",
                   "zh/tools/vision",
                   "zh/tools/browser",
-                  "zh/tools/computer"
+                  "zh/tools/computer",
+                  "zh/tools/ssh"
                 ]
               },
               {
@@ -868,7 +870,8 @@
                   "ja/tools/image-search",
                   "ja/tools/vision",
                   "ja/tools/browser",
-                  "ja/tools/computer"
+                  "ja/tools/computer",
+                  "ja/tools/ssh"
                 ]
               },
               {

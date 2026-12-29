@@ -9,9 +9,9 @@ from common.deployment import is_mobile
 from common.log import logger
 from config import conf
 
-# Tools that need a shell or a local browser, neither of which the mobile app
-# can provide.
-_MOBILE_UNAVAILABLE_TOOLS = frozenset({"bash", "browser"})
+# Tools that need a shell, a local browser or an SSH client, none of which the
+# mobile app can provide.
+_MOBILE_UNAVAILABLE_TOOLS = frozenset({"bash", "browser", "ssh"})
 # Runs code in the kernel's own process, standing in for the shell the mobile
 # app lacks; everywhere else bash does the same in a process of its own.
 _MOBILE_ONLY_TOOLS = frozenset({"python"})

@@ -8,9 +8,9 @@ external content is in the context, and whether this call sends data out.
 When both hold, the call waits for the user.
 
 Sending out means an MCP tool whose name carries a writing verb
-(``send_email``, ``create_issue``), or a shell command that talks to the
-network (``curl``, ``ssh``, ``git push``) while the sandbox leaves the network
-open.
+(``send_email``, ``create_issue``), a shell command that talks to the network
+(``curl``, ``ssh``, ``git push``) while the sandbox leaves the network open, or
+an ``ssh`` tool call that does more than read.
 
 Where the client can show a card (the web console), the call pauses until the
 user allows or refuses it. Elsewhere it does not run, the model is told to
@@ -91,6 +91,11 @@ def sends_out(tool: Any, tool_name: str, arguments: Dict[str, Any],
     if tool_name == "bash":
         command = str((arguments or {}).get("command") or "")
         return bool(command.strip()) and not _shell_offline(agent) and _shell_sends(command, shell)
+    if tool_name == "ssh":
+        # Looking at one of the user's own servers leaves nothing behind there.
+        from agent.permission import READ_ONLY, check_tool_call
+
+        return not check_tool_call(READ_ONLY, "ssh", arguments).allowed
     from agent.tools.mcp.mcp_tool import McpTool
 
     if isinstance(tool, McpTool):

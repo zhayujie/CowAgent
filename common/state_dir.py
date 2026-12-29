@@ -204,6 +204,11 @@ def assets_dir(base=None, ensure: bool = False) -> Path:
     return _ensure(system_dir(base) / "assets", ensure)
 
 
+def ssh_audit_file(base=None, ensure: bool = False) -> Path:
+    """What the ssh tool did on remote hosts, one JSON object per line."""
+    return system_dir(base, ensure) / "ssh_audit.jsonl"
+
+
 def themes_dir(base=None) -> Path:
     """Console themes, one folder each; shared by the web and desktop clients."""
     return system_dir(base) / "themes"

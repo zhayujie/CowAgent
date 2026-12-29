@@ -286,7 +286,8 @@ class Agent:
 
     def protected_paths(self) -> list:
         """Files that decide what the Agent may run or reach: MCP servers,
-        session permissions, project directories, config and credentials.
+        session permissions, project directories, config and credentials; and
+        the record of what was done on remote hosts.
 
         Most sit inside the writable roots, so workspace-write refuses them
         explicitly; otherwise a session could grant itself more than its mode.
@@ -307,9 +308,10 @@ class Agent:
         except Exception:
             pass
         try:
-            from common.state_dir import shared_root
+            from common.state_dir import shared_root, ssh_audit_file
             from agent.workspace import project_store, session_prefs
             bases.add(str(shared_root()))
+            paths.append(str(ssh_audit_file()))
             paths += [session_prefs._store_file(), project_store._store_file()]
         except Exception:
             pass

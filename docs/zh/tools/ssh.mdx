@@ -1,0 +1,84 @@
+---
+title: ssh - 远程服务器
+description: "ssh 工具通过 SSH 在远程服务器上执行命令、读取和修改文件，支持按主机设置权限、按 Agent 控制可见范围，并记录审计日志，服务器上无需安装任何程序。"
+---
+
+用一个 CowAgent 操作多台远程服务器，无需在每台上部署。Agent 使用 CowAgent 所在机器的 OpenSSH 客户端和 SSH 配置，在你列出的主机上执行命令、读取和修改文件。
+
+## 配置
+
+1. 在 CowAgent 所在机器的终端里确认可以用密钥登录，并接受主机密钥：
+
+   ```bash
+   ssh web-1
+   ```
+
+   端口、用户、密钥和跳板机都取自 `~/.ssh/config`，与普通 `ssh` 命令一致。CowAgent 不保存 SSH 凭据，也不会把它们传给模型。
+
+2. 在 `config.json` 中列出主机：
+
+   ```json
+   {
+     "tools": {
+       "ssh": {
+         "hosts": [
+           "db-1",
+           {
+             "name": "web-1",
+             "access": "full-access",
+             "workdir": "/srv/app",
+             "description": "nginx 和 API",
+             "agents": ["ops"]
+           }
+         ]
+       }
+     }
+   }
+   ```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `name` | 是 | Agent 使用的主机名称。只写一个字符串等同于只有名称的条目 |
+| `target` | 否 | `~/.ssh/config` 中的别名，或 `user@host`，默认与 `name` 相同 |
+| `access` | 否 | `read-only`（默认）或 `full-access` |
+| `workdir` | 否 | 命令和相对路径的起始目录，默认为远程主目录 |
+| `description` | 否 | 告诉 Agent 这台主机的用途 |
+| `agents` | 否 | 可以使用该主机的 Agent id，默认全部 |
+
+至少列出一台主机后才会出现该工具。远程主机需要 POSIX shell，因此不支持 Windows 服务器。
+
+## 参数
+
+| 参数 | 适用操作 | 说明 |
+| --- | --- | --- |
+| `host` | 全部 | 已列出的主机名称 |
+| `action` | 全部 | `exec`、`read`、`write` 或 `edit` |
+| `command` | `exec` | shell 命令，主机上有 `bash` 时用 `bash` 执行，否则用 `sh` |
+| `timeout` | `exec` | 等待秒数，默认 `120`，最大 `600` |
+| `path` | `read`、`write`、`edit` | 主机上的文件 |
+| `offset`、`limit` | `read` | 起始行和行数，`offset` 为负数时从文件末尾读取 |
+| `content` | `write` | 整个文件的新内容 |
+| `oldText`、`newText` | `edit` | 要替换的文本（必须只出现一次）和替换后的文本 |
+
+每次调用都是新的 shell。超时或停止后，命令可能仍在主机上运行。
+
+## 权限
+
+- **主机权限**：在 `read-only` 主机上，`write` 和 `edit` 会被拒绝，`exec` 只接受能识别为只读的命令。
+- **会话权限**：`read-only` 会话在所有主机上都受同样的限制；`workspace-write` 和 `full-access` 会话以主机自身的 `access` 为准。
+- **使用者**：控制台中的你、通道的管理员，以及由你们创建的任务。其他通道成员、访客和子 Agent 没有该工具。
+- **外发确认**：开启 `mark_external_content` 后，主机返回的内容视为外部内容，之后不只是读取的调用需要你确认。
+
+<Warning>
+  只读检查只分析命令行，并不是服务器上的沙箱。需要严格的边界时，请使用只有必要权限的账号登录。主机列表只限制该工具：可以通过 `bash` 执行 `ssh` 的会话仍能访问你的密钥可登录的任何主机。
+</Warning>
+
+## 审计日志
+
+对已列出主机的每次调用都会追加到默认 Agent 工作空间的 `system/ssh_audit.jsonl`：时间、Agent、会话、主机、操作、命令或路径、结果、退出码和耗时。不记录文件内容和输出。文件达到 5 MB 时改名为 `ssh_audit.jsonl.1`，并覆盖之前的同名文件。
+
+```json
+{"time": "2026-12-29T08:00:00+00:00", "agent": "ops", "user": "", "session": "s1", "host": "web-1", "action": "exec", "target": "systemctl reload nginx", "outcome": "ok", "exit_code": 0, "duration_ms": 412}
+```
+
+`outcome` 的取值为 `ok`、`failed`、`refused`（被主机权限或安全检查拒绝）、`timeout`、`cancelled` 或 `unreachable`。被会话权限模式拒绝的调用不会到达该工具，因此不在日志中。

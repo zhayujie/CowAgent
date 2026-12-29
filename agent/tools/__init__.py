@@ -161,6 +161,7 @@ from agent.tools.phone import (
     PhoneUi,
 )
 from agent.tools.computer import Computer
+from agent.tools.ssh import SSH
 
 # Export all tools (including optional ones that might be None)
 __all__ = [
@@ -200,6 +201,7 @@ __all__ = [
     'PhoneHealth',
     'PhoneUi',
     'Computer',
+    'SSH',
 ]
 
 """

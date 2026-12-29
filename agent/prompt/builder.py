@@ -241,6 +241,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "ls": "list directory contents",
             "search_files": "search inside files by regex, or find files by name",
             "bash": "run shell commands",
+            "ssh": "run commands and read or change files on a remote server the user set up",
             "python": "run Python code (this device has no shell)",
             "terminal": "manage background processes",
             "web_search": "web search",
@@ -265,6 +266,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
             "ls": "列出目录内容",
             "search_files": "按正则搜索文件内容，或按文件名查找文件",
             "bash": "执行shell命令",
+            "ssh": "在用户配置的远程服务器上执行命令、读写文件",
             "python": "运行 Python 代码（本设备没有 shell）",
             "terminal": "管理后台进程",
             "web_search": "网络搜索",
@@ -285,7 +287,7 @@ def _build_tooling_section(tools: List[Any], language: str) -> List[str]:
     # Preferred display order
     tool_order = [
         "read", "write", "edit", "ls", "search_files",
-        "bash", "python", "terminal",
+        "bash", "ssh", "python", "terminal",
         "web_search", "web_fetch", "image_search", "browser",
         "memory_search", "memory_get",
         "env_config", "time", "scheduler", "task", "send", "vision", "subagent",

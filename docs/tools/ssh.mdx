@@ -1,0 +1,84 @@
+---
+title: ssh - Remote Servers
+description: "The ssh tool runs commands and reads, writes and edits files on remote servers over SSH, with per-host access levels, per-Agent visibility and an audit log. Nothing is installed on the servers."
+---
+
+Work on remote servers from one CowAgent, without deploying it on each of them. The Agent runs commands and reads or changes files on the hosts you list, using the OpenSSH client and the SSH setup of the machine CowAgent runs on.
+
+## Setup
+
+1. Make key-based login work in a terminal on the machine CowAgent runs on, and accept the host key there:
+
+   ```bash
+   ssh web-1
+   ```
+
+   Port, user, key and jump host come from `~/.ssh/config`, as for any `ssh` command. CowAgent stores no SSH credentials and never passes them to the model.
+
+2. List the hosts in `config.json`:
+
+   ```json
+   {
+     "tools": {
+       "ssh": {
+         "hosts": [
+           "db-1",
+           {
+             "name": "web-1",
+             "access": "full-access",
+             "workdir": "/srv/app",
+             "description": "nginx and the API",
+             "agents": ["ops"]
+           }
+         ]
+       }
+     }
+   }
+   ```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `name` | Yes | What the Agent calls the host. A plain string is short for an entry with only a name |
+| `target` | No | The alias in `~/.ssh/config`, or `user@host`. Defaults to `name` |
+| `access` | No | `read-only` (default) or `full-access` |
+| `workdir` | No | Where commands and relative paths start. Defaults to the remote home directory |
+| `description` | No | A note for the Agent about what the host is for |
+| `agents` | No | Ids of the Agents that may use the host. Defaults to all of them |
+
+The tool appears once at least one host is listed. The remote host needs a POSIX shell, so Windows servers are not supported.
+
+## Parameters
+
+| Parameter | Used by | Description |
+| --- | --- | --- |
+| `host` | all | Name of a listed host |
+| `action` | all | `exec`, `read`, `write` or `edit` |
+| `command` | `exec` | Shell command. Runs in `bash` where the host has it, otherwise in `sh` |
+| `timeout` | `exec` | Seconds to wait, default `120`, max `600` |
+| `path` | `read`, `write`, `edit` | File on the host |
+| `offset`, `limit` | `read` | First line and number of lines. A negative `offset` reads from the end of the file |
+| `content` | `write` | New content of the whole file |
+| `oldText`, `newText` | `edit` | Text to replace, which must occur exactly once, and its replacement |
+
+Each call opens a new shell. After a timeout or a stop, a command may keep running on the host.
+
+## Permissions
+
+- **Host access**: on a `read-only` host, `write` and `edit` are refused and `exec` accepts only commands recognized as read-only.
+- **Session permission**: a `read-only` session is limited in the same way on every host. In `workspace-write` and `full-access` sessions the host's own `access` decides.
+- **Who can use it**: you, in the console or as an admin of a channel, and the tasks you set up. Other channel members, guests and sub-agents do not get the tool.
+- **Outbound confirmation**: with `mark_external_content` on, output from a host counts as external content, and a call that does more than read then waits for your confirmation.
+
+<Warning>
+  The read-only check reads the command line; it is not a sandbox on the server. For a hard boundary, log in with an account that has only the rights it needs. The host list limits this tool only: a session that may run `ssh` through `bash` can still reach any host your keys open.
+</Warning>
+
+## Audit log
+
+Every call to a listed host is appended to `system/ssh_audit.jsonl` in the default Agent's workspace: time, Agent, session, host, action, command or path, outcome, exit code and duration. File contents and output are not recorded. At 5 MB the file is moved to `ssh_audit.jsonl.1`, replacing the previous one.
+
+```json
+{"time": "2026-12-29T08:00:00+00:00", "agent": "ops", "user": "", "session": "s1", "host": "web-1", "action": "exec", "target": "systemctl reload nginx", "outcome": "ok", "exit_code": 0, "duration_ms": 412}
+```
+
+`outcome` is `ok`, `failed`, `refused` (by the host's access or the safety check), `timeout`, `cancelled` or `unreachable`. Calls that the session's permission mode refuses never reach the tool and are not listed.
