@@ -85,7 +85,7 @@ class RunMedia:
                 block = self._block(path)
                 if isinstance(block, dict):
                     shown += [_text(_READ_SHOWN + path), block]
-                    self.in_request = True
+                    self.in_request = self.in_request or block["type"] != "text"
                 else:
                     shown.append(_text(f"{path} could not be attached: {block}"))
             return parts + [{"role": "user", "content": shown}]
@@ -105,11 +105,17 @@ class RunMedia:
             extra += [_text(_ATTACHED + json.dumps(list(blocks), ensure_ascii=False)), *blocks.values()]
         if len(blocks) < len(references) and self._endpoint is not None:
             extra.append(_text(_NOT_ATTACHED if not blocks else "(Any other audio/video file is not attached.)"))
+            # Say why, so that another way of looking is not passed off as this one.
+            failed = [f"{os.path.basename(p)}: {self._built[p]}" for p in references[:_MAX_FILES]
+                      if isinstance(self._built.get(p), MediaError)]
+            if failed:
+                extra.append(_text("Tell the user these could not be given to the model directly, and why: "
+                                   + "; ".join(failed)))
         recording = self._recording()
         block = self._block(recording) if recording else None
         if isinstance(block, dict):
             extra += [_text(_RECORDING_ATTACHED), block]
-        if blocks or isinstance(block, dict):
+        if any(b["type"] != "text" for b in blocks.values()) or isinstance(block, dict):
             self.in_request = True
         return extra
 
@@ -174,12 +180,19 @@ class RunMedia:
         with self._lock:
             if path not in self._built:
                 try:
-                    self._built[path] = self._uploads.block(path, self._endpoint)
+                    self._built[path] = self._uploads.block(path, self._endpoint, self._request_text())
                     logger.info(f"[Agent] Sending {os.path.basename(path)} to the main model directly")
                 except MediaError as e:
                     logger.warning(f"[Agent] Cannot attach {os.path.basename(path)}: {e}")
                     self._built[path] = e
             return self._built[path]
+
+    def _request_text(self) -> str:
+        content = (self._ex.run_user_message or {}).get("content")
+        if isinstance(content, list):
+            content = "\n".join(b.get("text") or "" for b in content
+                                if isinstance(b, dict) and b.get("type") == "text")
+        return content if isinstance(content, str) else ""
 
     def _reader(self):
         """The agent's ``read`` tool. Attaching a file reads it, so an agent without
