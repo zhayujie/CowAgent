@@ -203,7 +203,9 @@ def model_error_text(message: str, detail: str = "") -> str:
 _RE_HTTP_STATUS = re.compile(r"(?:status(?: code)?|error code|http)[:\s]+(\d{3})\b", re.IGNORECASE)
 _RE_BAD_API_KEY = re.compile(r"api[ _-]?key\b.{0,40}\b(?:invalid|not valid|incorrect)|(?:invalid|incorrect)[ _]api[ _-]?key", re.IGNORECASE)
 _AUTH_ERROR_MARKERS = ('authentication_error', 'unauthorized')
-_BALANCE_ERROR_MARKERS = ('insufficient balance', 'insufficient_balance', 'insufficient_quota')
+_BALANCE_ERROR_MARKERS = (
+    'insufficient balance', 'insufficient_balance', 'insufficient_quota', 'credit balance is too low',
+)
 _NOT_FOUND_ERROR_MARKERS = ('model_not_found', 'model not found')
 _PROVIDER_NOTE_CHARS = 200
 
@@ -246,6 +248,15 @@ def _setup_error_reason(error_str: str, provider_message: str = "") -> Optional[
     return None
 
 
+def _is_account_error(error_str: str) -> bool:
+    """True if the key, balance or model name is what failed, not the request.
+
+    403 is left out: some providers use it to reject the content.
+    """
+    match = _RE_HTTP_STATUS.search(error_str)
+    return not (match and match.group(1) == '403') and bool(_setup_error_reason(error_str))
+
+
 def format_tool_calls_for_log(tool_calls, tools) -> str:
     """One log line for a turn's tool calls: long values cut short, credentials left out."""
     rendered = []
@@ -270,12 +281,18 @@ _IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]", re.IGNORECASE
 _IMAGE_ATTACHED = (
     "If the task requires image analysis, use the images attached to this request directly. "
     "Use the vision tool only if you need an image that is not attached. "
+    "They come with this request only: later steps of this task get their paths, "
+    "and the vision tool shows one again. "
     "The attached image paths, in order, are: "
+)
+_IMAGE_SENT_EARLIER = (
+    "The images referenced above were attached to an earlier request of this task and are not "
+    "attached to this one. To look at one again, call the vision tool with its path rather than "
+    "relying on memory. Their paths, in order, are: "
 )
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
 _TOOL_IMAGE_ATTACHED = "The image from the tool result above is attached: "
-_TOOL_IMAGE_AGAIN = "This screenshot is attached again below; look at it yourself."
-_IMAGE_ALREADY_ATTACHED = "This image is already attached to the user's message; look at it directly."
+_TOOL_IMAGE_AGAIN = "This image is attached again below; look at it yourself."
 
 
 def _holds_tool_result(msg: Dict[str, Any], tool_use_id: str) -> bool:
@@ -328,6 +345,19 @@ def _is_context_overflow(error_str_lower: str) -> bool:
 def _is_thinking_signature_error(error_str_lower: str) -> bool:
     """Signed thinking was rejected, e.g. because what precedes it has changed since."""
     return "signature" in error_str_lower and "thinking" in error_str_lower
+
+
+def _unsigned(blocks: list) -> list:
+    """``blocks`` with their thinking unsigned (shown, but not sent back to the model)."""
+    result = []
+    for block in blocks:
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind == "redacted_thinking":
+            continue
+        if kind == "thinking" and "signature" in block:
+            block = {k: v for k, v in block.items() if k != "signature"}
+        result.append(block)
+    return result
 
 
 def _is_message_format_error(error_str_lower: str) -> bool:
@@ -674,6 +704,9 @@ class AgentStreamExecutor:
     # so all runs share the lock.
     _summary_lock = threading.Lock()
     _running = False
+    # Models that reject signed thinking once what precedes it has changed; any
+    # other that does so is added when it happens.
+    _thinking_bound_models = {"claude-sonnet-5-6"}
 
     def __init__(
             self,
@@ -738,16 +771,22 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # Models that have answered a request carrying the user's images; they
+        # are not sent those again. Per model, so a fallback still gets them.
+        self._run_images_seen: set = set()
+        self._run_images_in_request = False
+        # Whether requests carried something on the query that history does not.
+        self._run_query_amended = False
         # Images tool results carried, as (tool_use_id, path), and their blocks once
         # built: each is sent after its result, until the model replies.
         self._tool_images: List[tuple] = []
         self._tool_image_blocks: Dict[str, Dict[str, Any]] = {}
         # Every image a tool produced in this run, which vision then shows again.
         self._tool_image_paths: set = set()
-        # Set when the run fails because the model could not be reached or was
-        # overloaded rather than because of what was sent: the run stays in the
-        # history so a follow-up can carry it on.
-        self.failed_transiently = False
+        # Set when the run fails for a reason other than what was sent (outage,
+        # overload, empty balance, bad key): the run stays in the history so a
+        # follow-up can carry it on.
+        self.keep_failed_run = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success, result_hash) tuples
@@ -1458,6 +1497,8 @@ class AgentStreamExecutor:
         self.messages.append(self.run_user_message)
         self._run_images = None
         self._run_images_disabled = False
+        self._run_images_seen = set()
+        self._run_query_amended = False
         self._tool_images = []
         self._tool_image_blocks = {}
         self._tool_image_paths = set()
@@ -1957,6 +1998,7 @@ class AgentStreamExecutor:
             # cancel, an exception, or a run that ended on a tool turn. The
             # hint is not part of the conversation, so no exit may keep it.
             self._drop_pending_loop_hint()
+            self._unsign_amended_run()
             self._write_late_summaries()
             if self._run_media is not None:
                 self._run_media.close()
@@ -2252,6 +2294,8 @@ class AgentStreamExecutor:
         # Prepare messages
         messages = self._prepare_messages()
         sent_images = getattr(self, "_images_in_request", False)
+        sent_run_images = getattr(self, "_run_images_in_request", False)
+        image_model = self._model_name()
         run_media = self._run_media
         sent_media = run_media is not None and run_media.in_request
         turns = self._identify_complete_turns()
@@ -2373,6 +2417,8 @@ class AgentStreamExecutor:
                                 "role": "assistant",
                                 "content": [{"type": "text", "text": full_content}],
                             })
+                            if sent_run_images:
+                                self._run_images_seen.add(image_model)
                         self._emit_event("message_end", {
                             "content": full_content,
                             "tool_calls": [],
@@ -2529,6 +2575,7 @@ class AgentStreamExecutor:
             # Thinking signed for a history that has changed since, e.g. by an image
             # that is no longer sent. The model can go on without it.
             if _is_thinking_signature_error(error_str_lower) and self._unsign_thinking():
+                self._thinking_bound_models.add(image_model)
                 logger.warning(f"[Agent] Signed thinking was rejected, retrying without it: {e}")
                 return self._call_llm_stream(
                     retry_on_empty=retry_on_empty,
@@ -2591,6 +2638,9 @@ class AgentStreamExecutor:
                         messages=self.messages, user_id=user_id,
                         reason="overflow", max_messages=0
                     )
+
+                # What the model made of the user's images may be compacted away.
+                self._run_images_seen.clear()
 
                 # Smart-compaction recovery — reuse the same strategy as the
                 # proactive _trim_messages (discard the older half + inject an
@@ -2723,7 +2773,8 @@ class AgentStreamExecutor:
                     _exhausted=spent,
                 )
 
-            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
+            self.keep_failed_run = (is_retryable or is_unreachable or is_rate_limit
+                                    or _is_account_error(error_str))
 
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link
@@ -2886,6 +2937,10 @@ class AgentStreamExecutor:
         # Filter full_content one more time (in case tags were split across chunks)
         full_content = self._filter_think_tags(full_content)
         
+        # Only an actual answer counts: an empty response is asked again with the images.
+        if sent_run_images and (full_content or tool_calls):
+            self._run_images_seen.add(image_model)
+
         # Add assistant message to history (Claude format uses content blocks)
         assistant_msg = {"role": "assistant", "content": []}
         tool_use_blocks = [
@@ -2921,6 +2976,11 @@ class AgentStreamExecutor:
 
             assistant_msg["content"].extend(tool_use_blocks)
         
+        # Images leave the history again after this reply, so thinking signed
+        # with them in place would be rejected from the next request on.
+        if sent_images and image_model in self._thinking_bound_models:
+            assistant_msg["content"] = _unsigned(assistant_msg["content"])
+
         if gemini_raw_parts:
             assistant_msg["_gemini_raw_parts"] = gemini_raw_parts
 
@@ -3738,18 +3798,21 @@ class AgentStreamExecutor:
             content = msg.get("content")
             if msg.get("role") != "assistant" or not isinstance(content, list):
                 continue
-            blocks = []
-            for block in content:
-                kind = block.get("type") if isinstance(block, dict) else None
-                if kind == "redacted_thinking":
-                    found = True
-                    continue
-                if kind == "thinking" and "signature" in block:
-                    found = True
-                    block = {k: v for k, v in block.items() if k != "signature"}
-                blocks.append(block)
-            msg["content"] = blocks
+            unsigned = _unsigned(content)
+            if unsigned != content:
+                msg["content"] = unsigned
+                found = True
         return found
+
+    def _unsign_amended_run(self) -> None:
+        """Unsign this run's thinking if its requests carried more on the query than
+        history keeps: the next run sends the query without it."""
+        if not self._run_query_amended or self._model_name() not in self._thinking_bound_models:
+            return
+        start = self.run_start_index()
+        for msg in self.messages[start or 0:]:
+            if msg.get("role") == "assistant" and isinstance(msg.get("content"), list):
+                msg["content"] = _unsigned(msg["content"])
 
     def _token_budget_trim(self, turns: List[Dict], budget: int) -> Tuple[List[Dict], List[Dict]]:
         """
@@ -3963,6 +4026,7 @@ class AgentStreamExecutor:
         """What each history message is sent as, with the images that go along."""
         images = self._run_image_blocks()
         self._images_in_request = False
+        self._run_images_in_request = False
         if "vision" not in (self.tools or {}):
             return [[msg] for msg in self.messages]
 
@@ -3973,13 +4037,20 @@ class AgentStreamExecutor:
         self._tool_image_blocks = {path: block for path, block in self._tool_image_blocks.items() if path in kept}
         prepared = []
         for msg in self.messages:
+            original = msg
             parts = []
             content = msg.get("content")
-            held = [path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)]
+            # Once each, however many of this message's calls asked for it.
+            held = list(dict.fromkeys(
+                path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)))
             if msg is self.run_user_message and images and isinstance(content, list):
-                note = {"type": "text", "text": _IMAGE_ATTACHED + json.dumps(list(images), ensure_ascii=False)}
-                msg = {**msg, "content": content + [note, *images.values()]}
-                self._images_in_request = True
+                paths = json.dumps(list(images), ensure_ascii=False)
+                if self._model_name() in self._run_images_seen:
+                    msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_SENT_EARLIER + paths}]}
+                else:
+                    note = {"type": "text", "text": _IMAGE_ATTACHED + paths}
+                    msg = {**msg, "content": content + [note, *images.values()]}
+                    self._images_in_request = self._run_images_in_request = True
             elif held:
                 shown = []
                 for path in held:
@@ -4001,9 +4072,14 @@ class AgentStreamExecutor:
                     msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_NOT_ATTACHED}]}
                 else:
                     msg = {**msg, "content": f"{content}\n{_IMAGE_NOT_ATTACHED}"}
+            if original is self.run_user_message and msg is not original:
+                self._run_query_amended = True
             parts.append(msg)
             prepared.append(parts)
         return prepared
+
+    def _model_name(self) -> str:
+        return str(getattr(self.model, "model", "") or "")
 
     def _replied_since(self, tool_use_id: str) -> bool:
         for msg in reversed(self.messages):
@@ -4046,23 +4122,20 @@ class AgentStreamExecutor:
 
     def _image_again(self, tool_name: str, arguments: Dict) -> Optional[ToolResult]:
         """A vision call on an image the main model is given itself, answered without a
-        separate call: the user's own are in every request of this run, and a screenshot
-        a tool took is shown again."""
+        separate call: the user's own, or a screenshot a tool took, is shown to it again."""
         if tool_name != "vision" or self._run_images_disabled:
             return None
         path = str((arguments or {}).get("image") or "").strip()
         if not path:
             return None
-        if self._is_run_image(path):
-            return ToolResult.success(_IMAGE_ALREADY_ATTACHED)
-        if os.path.normpath(path) not in self._tool_image_paths:
+        if not self._is_run_image(path) and os.path.normpath(path) not in self._tool_image_paths:
             return None
         if self._native_vision(any_vision_model=True) is None:
             return None
         return ToolResult.success(_TOOL_IMAGE_AGAIN, image=path)
 
     def _is_run_image(self, path: str) -> bool:
-        """Whether ``path`` is one of the user's images this run's requests carry."""
+        """Whether ``path`` is one of the user's images the main model is given itself."""
         if not self._run_images or self.run_start_index() is None or not self._run_image_blocks():
             return False
         cwd = getattr(self.tools["vision"], "cwd", None) or os.getcwd()
@@ -4075,6 +4148,7 @@ class AgentStreamExecutor:
     def _run_image_blocks(self) -> Dict[str, Dict[str, Any]]:
         """Image blocks for the query's attached images, when the main model
         would be the one analyzing them anyway (see Vision.runs_on_main_model).
+        A request carries them until that model has answered one that did.
 
         Checked per request because a fallback can switch the model mid-run.
         Later runs only see the "[图片: path]" text, so the image never piles

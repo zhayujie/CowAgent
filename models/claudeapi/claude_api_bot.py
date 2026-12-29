@@ -254,6 +254,8 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                     )
 
                     if total_tokens == 0:
+                        # The request failed: forget the question, or the next one is sent after it.
+                        session.drop_unanswered_query()
                         reply = Reply(ReplyType.ERROR, reply_content)
                     elif not reply_content:
                         # E.g. a refusal. The API rejects an empty assistant turn in later requests.
