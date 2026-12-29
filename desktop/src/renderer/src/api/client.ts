@@ -85,6 +85,7 @@ import type {
   BrowserSettings,
 } from '../types'
 import { getLang, t } from '../i18n'
+import type { LiveAnswer } from '../lib/liveDictation'
 
 export interface ApiResult {
   status: string
@@ -553,6 +554,9 @@ class ApiClient {
     opts?: {
       stream?: boolean
       attachments?: Attachment[]
+      /** `message` is the transcript of this recording. */
+      voiceUrl?: string
+      /** `message` was dictated; implied by `voiceUrl`. */
       isVoice?: boolean
       lang?: string
       /** The conversation's owner Agent; defaults to the active one. */
@@ -582,7 +586,8 @@ class ApiClient {
       message,
       stream: opts?.stream ?? true,
       attachments: opts?.attachments,
-      is_voice: opts?.isVoice ?? false,
+      is_voice: !!(opts?.isVoice || opts?.voiceUrl),
+      voice_url: opts?.voiceUrl,
       lang: opts?.lang,
     }
     if (agentId) body.agent_id = agentId
@@ -2054,7 +2059,7 @@ class ApiClient {
   async listContacts(
     source: string,
     query: string
-  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; message?: string }> {
+  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; bots?: Record<string, string>; message?: string }> {
     return this.request('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ action: 'contacts_list', source, query }),
@@ -2094,6 +2099,7 @@ class ApiClient {
       'audio/ogg': 'ogg',
       'audio/mp4': 'm4a',
       'audio/mpeg': 'mp3',
+      'audio/wav': 'wav',
     }
     const mime = (audio.type || '').split(';')[0]
     const name =
@@ -2101,6 +2107,15 @@ class ApiClient {
     formData.append('file', audio, name)
     formData.append('transient', '1')
     return this.postFormData('/api/voice/asr', formData)
+  }
+
+  /** A recording that is transcribed while it goes on; see lib/liveDictation.ts. */
+  async voiceLive(path: string, body: Record<string, unknown>, timeoutMs: number): Promise<LiveAnswer> {
+    return this.request(`/api/voice/live${path}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
   }
 
   // With the reply's seq the backend also stores the audio on that message.

@@ -68,7 +68,7 @@ def _name_mentions(text, labels) -> str:
 
 class FeishuMessage(ChatMessage):
     # Message types __init__ can parse; anything else raises NotImplementedError.
-    SUPPORTED_TYPES = ("text", "image", "post", "file", "audio")
+    SUPPORTED_TYPES = ("text", "image", "post", "file", "audio", "media")
 
     def __init__(self, event: dict, is_group=False, access_token=None, bot_mention_keys=(), domain=FEISHU_DOMAIN,
                  *, attachment_cache_key=None):
@@ -248,11 +248,13 @@ class FeishuMessage(ChatMessage):
             self.has_file_attachments = bool(file_items)
             self.content = "\n".join(content_parts) if content_parts else "[富文本消息]"
             logger.info(f"[FeiShu] Received post message: {self.content}")
-        elif msg_type == "file":
+        elif msg_type in ("file", "media"):
+            # "media" is a video sent on its own.
             self.ctype = ContextType.FILE
+            self.is_video = msg_type == "media"
             content = json.loads(msg.get("content"))
             file_key = content.get("file_key")
-            file_name = content.get("file_name")
+            file_name = content.get("file_name") or ("video.mp4" if self.is_video else None)
 
             # 落到工作空间 tmp 下（绝对路径），与图片处理一致；
             # 否则相对路径 ./tmp 在 agent 工作区里 read 时会找不到。
@@ -291,6 +293,7 @@ class FeishuMessage(ChatMessage):
             self.attachments.extend(quoted["attachments"])
 
         self.from_user_id = sender.get("sender_id").get("open_id")
+        self.sender_union_id = sender.get("sender_id").get("union_id") or ""
         self.to_user_id = event.get("app_id")
         if is_group:
             # 群聊

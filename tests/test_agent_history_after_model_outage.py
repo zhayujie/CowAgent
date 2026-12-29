@@ -1,6 +1,7 @@
-"""A run that fails because the model could not be reached stays in the
-Agent's history, so a follow-up ("go on") carries it on. A request the
-provider rejected is still dropped, so it cannot fail every turn after it."""
+"""A run that fails because the model could not be reached, or because of the
+account (balance, key, model name), stays in the Agent's history, so a
+follow-up ("go on") carries it on. A request the provider rejected is still
+dropped, so it cannot fail every turn after it."""
 
 import threading
 
@@ -21,18 +22,32 @@ BAD_REQUEST = "Error code: 400 - content rejected by the provider's policy (Stat
     ("Rate limit reached (Status: 429)", ()),
     (LOOKUP_FAILED, ({"provider": "openai", "model": "backup-1"},)),
 ])
-def test_an_outage_marks_the_run_as_failed_transiently(monkeypatch, error, chain):
+def test_an_outage_marks_the_run_as_keep_failed_run(monkeypatch, error, chain):
     executor = _executor(_Model(error, chain=chain), monkeypatch)
     with pytest.raises(Exception):
         executor._call_llm_stream(retry_on_empty=False)
-    assert executor.failed_transiently
+    assert executor.keep_failed_run
 
 
-def test_a_rejected_request_is_not_transient(monkeypatch):
-    executor = _executor(_Model(BAD_REQUEST), monkeypatch)
+@pytest.mark.parametrize("error", [
+    "Your credit balance is too low to access the Anthropic API. (Status: 400, Code: , Type: )",
+    "Error code: 402 - Insufficient Balance (Status: 402)",
+    "Error code: 401 - invalid x-api-key (Status: 401)",
+    "Error code: 404 - model_not_found (Status: 404)",
+])
+def test_an_account_error_keeps_the_failed_run(monkeypatch, error):
+    executor = _executor(_Model(error), monkeypatch)
     with pytest.raises(Exception):
         executor._call_llm_stream(retry_on_empty=False)
-    assert not executor.failed_transiently
+    assert executor.keep_failed_run
+
+
+@pytest.mark.parametrize("error", [BAD_REQUEST, "Error code: 403 - flagged by moderation (Status: 403)"])
+def test_a_rejected_request_is_dropped(monkeypatch, error):
+    executor = _executor(_Model(error), monkeypatch)
+    with pytest.raises(Exception):
+        executor._call_llm_stream(retry_on_empty=False)
+    assert not executor.keep_failed_run
 
 
 class _FailingExecutor:
@@ -40,7 +55,7 @@ class _FailingExecutor:
 
     def __init__(self, *, messages, transient, **_):
         self.messages = list(messages)
-        self.failed_transiently = transient
+        self.keep_failed_run = transient
         self.run_user_message = None
 
     def run_stream(self, user_message):

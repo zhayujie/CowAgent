@@ -202,7 +202,7 @@ export async function sendMessage(
   sessionId: string,
   message: string,
   agentId?: string,
-  extra: {attachments?: OutgoingAttachment[]; isVoice?: boolean} = {},
+  extra: {attachments?: OutgoingAttachment[]; isVoice?: boolean; voiceUrl?: string} = {},
 ) {
   return http.request<SendMessageResult>('/message', {
     body: {
@@ -212,6 +212,7 @@ export async function sendMessage(
       agent_id: agentId,
       attachments: extra.attachments?.length ? extra.attachments : undefined,
       is_voice: extra.isVoice || undefined,
+      voice_url: extra.voiceUrl,
       client_type: deviceInfo().platform,
     },
   });
@@ -240,6 +241,17 @@ export async function transcribeVoice(file: PickedFile, agentId?: string) {
     form,
     60_000,
   );
+}
+
+export interface LiveVoiceAnswer {
+  id?: string;
+  sentences?: {text: string; final: boolean}[];
+  audio_url?: string;
+}
+
+/** Starts a recording that is transcribed as it goes on, or with `/<id>` adds audio to it. */
+export async function postLiveVoice(path: string, body: Record<string, unknown>, timeoutMs: number) {
+  return http.request<LiveVoiceAnswer>(`/api/voice/live${path}`, {body, timeoutMs});
 }
 
 /**

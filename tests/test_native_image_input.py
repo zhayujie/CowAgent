@@ -1,12 +1,15 @@
 """Images attached to a query go straight to a vision-capable main model, for the current run only."""
 
+import json
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from agent.protocol.agent_stream import (_IMAGE_ATTACHED, _IMAGE_NOT_ATTACHED, _TOOL_IMAGE_AGAIN,
-                                         _TOOL_IMAGE_ATTACHED, AgentStreamExecutor)
+from agent.protocol.agent_stream import (_IMAGE_ATTACHED, _IMAGE_NOT_ATTACHED, _IMAGE_SENT_EARLIER,
+                                         _TOOL_IMAGE_AGAIN, _TOOL_IMAGE_ATTACHED, AgentStreamExecutor)
+from agent.tools.base_tool import ToolResult
 from agent.tools.vision.vision import Vision
 from config import conf
 from models.claudeapi.claude_api_bot import ClaudeAPIBot
@@ -245,7 +248,7 @@ def test_vision_on_an_earlier_screenshot_shows_it_again_to_the_main_model(worksp
 def test_vision_on_an_image_no_tool_took_still_runs(workspace):
     ex = _executor(workspace, _Model())
     _start_run(ex, "describe it")
-    assert ex._screenshot_again("vision", {"image": str(workspace / "tmp" / "photo.png")}) is None
+    assert ex._image_again("vision", {"image": str(workspace / "tmp" / "photo.png")}) is None
 
 
 def test_vision_still_describes_a_screenshot_once_images_were_rejected(workspace):
@@ -253,9 +256,9 @@ def test_vision_still_describes_a_screenshot_once_images_were_rejected(workspace
     _start_run(ex, "operate the app")
     path = str(workspace / "tmp" / "photo.png")
     ex._tool_image_paths.add(path)
-    assert ex._screenshot_again("vision", {"image": path}) is not None
+    assert ex._image_again("vision", {"image": path}) is not None
     ex._run_images_disabled = True
-    assert ex._screenshot_again("vision", {"image": path}) is None
+    assert ex._image_again("vision", {"image": path}) is None
 
 
 def test_a_tool_image_goes_to_a_main_model_that_sees_even_with_another_vision_model(workspace, monkeypatch):
@@ -375,3 +378,278 @@ def test_claude_bot_converts_image_url_blocks():
         "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"},
     }
     assert msg["content"][1]["type"] == "image_url"
+
+
+# --- the user's images go up once per run -------------------------------------
+
+
+class _Probe:
+    name = "probe"
+    description = "probe"
+    params = {"type": "object", "properties": {}}
+
+    def execute_tool(self, arguments):
+        return ToolResult.success("probed")
+
+
+def _call(name, **arguments):
+    return {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"c{next(_ids)}", "function": {
+        "name": name, "arguments": json.dumps(arguments)}}]}, "finish_reason": "tool_calls"}]}
+
+
+def _say(text):
+    return {"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}
+
+
+def _error(message, status):
+    return {"error": {"message": message}, "status_code": status}
+
+
+_ids = count()
+_PROBE = lambda: _call("probe", n=next(_ids))
+
+
+class _Scripted(_Model):
+    """Answers each request with the next chunk, moving to ``backup`` when asked to fall back."""
+
+    def __init__(self, *script, backup=None):
+        super().__init__()
+        self.script = list(script)
+        self.backup = backup
+
+    def call_stream(self, request):
+        self.requests.append(request.messages)
+        yield self.script.pop(0)
+
+    def use_fallback(self):
+        if not self.backup:
+            return False
+        (self.model, sees), self.backup = self.backup, None
+        self.bot = SimpleNamespace(supports_vision=sees)
+        return True
+
+
+def _run(workspace, model, tools=None, query="what is this\n[图片: tmp/photo.png]"):
+    agent = SimpleNamespace(name="t", messages=[], tools=[], workspace_dir=None, memory_manager=None,
+                            _current_session_id="s", _current_agent_id="default", skill_manager=None,
+                            last_usage=None, _estimate_message_tokens=lambda m: 1,
+                            _estimate_text_tokens=lambda t: 1, max_context_tokens=None, context_reserve_tokens=None,
+                            _get_model_context_window=lambda: 200000)
+    ex = AgentStreamExecutor(agent=agent, model=model, system_prompt="", max_turns=10,
+                             tools=tools or [Vision({"cwd": str(workspace)}), _Probe()])
+    with patch.object(Vision, "execute", side_effect=AssertionError("no separate vision call")), \
+            patch.object(AgentStreamExecutor, "_trim_messages"), \
+            patch("agent.protocol.agent_stream.time.sleep"):
+        ex.run_stream(query)
+    assert model.script == []
+    return ex
+
+
+def _sent(model):
+    return [len(_images(request)) for request in model.requests]
+
+
+def _texts(request):
+    return [b.get("text") or "" for m in request if isinstance(m.get("content"), list)
+            for b in m["content"] if isinstance(b, dict) and b.get("type") == "text"]
+
+
+def _says(request, note):
+    return any(text.startswith(note) for text in _texts(request))
+
+
+def test_later_requests_of_a_run_carry_only_the_path(workspace):
+    model = _Scripted(_PROBE(), _PROBE(), _say("done"))
+
+    ex = _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 0]
+    assert _says(model.requests[0], _IMAGE_ATTACHED)
+    for request in model.requests[1:]:
+        assert _IMAGE_SENT_EARLIER + '["tmp/photo.png"]' in _texts(request)
+        assert not _says(request, _IMAGE_ATTACHED)
+    assert _images(ex.messages) == []
+
+
+@pytest.mark.parametrize("failure", [
+    _error("request timed out", 504),
+    {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+])
+def test_a_retried_first_request_still_carries_the_image(workspace, failure):
+    model = _Scripted(failure, _PROBE(), _say("done"))
+
+    _run(workspace, model)
+
+    assert _sent(model) == [1, 1, 0]
+
+
+def test_vision_shows_the_image_again_for_one_request(workspace):
+    model = _Scripted(_PROBE(), _call("vision", image="tmp/photo.png", question="q"), _PROBE(), _say("done"))
+
+    _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 1, 0]
+    assert _says(model.requests[2], _TOOL_IMAGE_ATTACHED)
+
+
+def test_vision_in_the_first_reply_shows_the_image_again(workspace):
+    model = _Scripted(_call("vision", image="tmp/photo.png", question="q"), _say("done"))
+
+    _run(workspace, model)
+
+    assert _sent(model) == [1, 1]
+    assert _says(model.requests[1], _TOOL_IMAGE_ATTACHED)
+
+
+def test_two_vision_calls_in_one_reply_attach_the_image_once(workspace):
+    twice = _call("vision", image="tmp/photo.png", question="a")
+    other = _call("vision", image="tmp/photo.png", question="b")["choices"][0]["delta"]["tool_calls"][0]
+    twice["choices"][0]["delta"]["tool_calls"].append({**other, "index": 1})
+    model = _Scripted(_PROBE(), twice, _say("done"))
+
+    _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 1]
+
+
+def test_a_fallback_model_gets_the_image_once_too(workspace):
+    model = _Scripted(_PROBE(), _error("invalid api key", 401), _PROBE(), _say("done"),
+                      backup=("vision-backup", True))
+
+    _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 1, 0]
+    assert model.model == "vision-backup"
+
+
+def test_a_text_only_fallback_is_pointed_to_the_vision_tool(workspace):
+    model = _Scripted(_PROBE(), _error("invalid api key", 401), _say("done"), backup=("text-backup", False))
+
+    ex = _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 0]
+    assert _says(model.requests[2], _IMAGE_NOT_ATTACHED) and not _says(model.requests[2], _IMAGE_SENT_EARLIER)
+    assert ex._image_again("vision", {"image": "tmp/photo.png"}) is None
+
+
+def test_without_a_vision_tool_nothing_is_attached_or_noted(workspace):
+    model = _Scripted(_PROBE(), _say("done"))
+
+    _run(workspace, model, tools=[_Probe()])
+
+    assert _sent(model) == [0, 0]
+    assert not any(_says(r, note) for r in model.requests
+                   for note in (_IMAGE_ATTACHED, _IMAGE_SENT_EARLIER, _IMAGE_NOT_ATTACHED))
+
+
+def test_a_compacted_context_gets_the_image_again(workspace):
+    model = _Scripted(_PROBE(), _error("prompt is too long: context length exceeded", 400), _say("done"))
+
+    with patch.object(AgentStreamExecutor, "_smart_compact_to_budget", return_value=True):
+        _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 1]
+
+
+def test_the_next_run_starts_over(workspace):
+    ex = _run(workspace, _Scripted(_say("hi")), query="hello")
+    model = ex.model = _Scripted(_say("seen"), _say("seen again"))
+    with patch.object(AgentStreamExecutor, "_trim_messages"):
+        ex.run_stream("first\n[图片: tmp/photo.png]")
+        ex.run_stream("second\n[图片: tmp/photo.png]")
+
+    assert _sent(model) == [1, 1]
+
+
+# --- models that bind signed thinking to what precedes it ---------------------
+
+
+class _Binding(_Model):
+    """Signs its thinking with the messages before it and rejects a request where they changed."""
+
+    def __init__(self, name, *script):
+        super().__init__(name=name)
+        self.script = list(script)
+        self.rejected = 0
+
+    def call_stream(self, request):
+        messages = json.loads(json.dumps(request.messages))
+        self.requests.append(messages)
+        for i, msg in enumerate(messages):
+            for block in msg["content"] if isinstance(msg["content"], list) else []:
+                if "signature" in block and block["signature"] != json.dumps(messages[:i]):
+                    self.rejected += 1
+                    yield _error("messages.1.content.0: Invalid `signature` in `thinking` block.", 400)
+                    return
+        chunk = self.script.pop(0)
+        choice = chunk["choices"][0]
+        thinking = {"type": "thinking", "thinking": "hm", "signature": json.dumps(messages)}
+        blocks = [thinking, {"type": "tool_use" if "tool_calls" in choice["delta"] else "text"}]
+        yield {"choices": [{**choice, "delta": {**choice["delta"], "_claude_content_blocks": blocks}}]}
+
+
+def _signed(ex):
+    return ["signature" in b for m in ex.messages if m["role"] == "assistant"
+            for b in m["content"] if b.get("type") == "thinking"]
+
+
+@pytest.fixture
+def bound(monkeypatch):
+    models = {"binding"}
+    monkeypatch.setattr(AgentStreamExecutor, "_thinking_bound_models", models)
+    monkeypatch.setattr(AgentStreamExecutor, "_is_thinking_enabled", lambda self: True)
+    return models
+
+
+def test_a_binding_model_is_not_rejected_when_the_image_is_left_out(workspace, bound):
+    model = _Binding("binding", _PROBE(), _PROBE(), _say("done"))
+
+    ex = _run(workspace, model)
+
+    assert model.rejected == 0 and _sent(model) == [1, 0, 0]
+    # The query goes out without the notes from the next run on.
+    assert _signed(ex) == [False, False, False]
+
+
+def test_the_same_holds_after_vision_shows_the_image_again(workspace, bound):
+    model = _Binding("binding", _PROBE(), _call("vision", image="tmp/photo.png", question="q"),
+                     _PROBE(), _say("done"))
+
+    ex = _run(workspace, model)
+
+    assert model.rejected == 0 and _sent(model) == [1, 0, 1, 0]
+    assert _signed(ex) == [False, False, False, False]
+
+
+def test_another_model_that_binds_is_learnt_from_its_first_rejection(workspace, bound):
+    model = _Binding("newcomer", _PROBE(), _PROBE(), _say("done"))
+    _run(workspace, model)
+    assert model.rejected == 1 and "newcomer" in bound
+
+    model = _Binding("newcomer", _PROBE(), _say("done"))
+    _run(workspace, model)
+    assert model.rejected == 0
+
+
+def test_other_models_keep_their_thinking(workspace, bound):
+    ex = _run(workspace, _Scripted(
+        {"choices": [{"delta": {"content": "ok", "_claude_content_blocks": [
+            {"type": "thinking", "thinking": "hm", "signature": "s"}, {"type": "text"}]},
+            "finish_reason": "stop"}]}))
+
+    assert _signed(ex) == [True]
+
+
+def test_the_next_message_is_not_rejected_either(workspace, bound):
+    model = _Binding("binding", _PROBE(), _say("done"), _PROBE(), _say("more"), _say("last"))
+    ex = _run(workspace, _Scripted(_say("hi")), query="hello")
+    ex.model = model
+
+    with patch.object(AgentStreamExecutor, "_trim_messages"):
+        ex.run_stream("what is this\n[图片: tmp/photo.png]")
+        ex.run_stream("and now?")
+        ex.run_stream("thanks")
+
+    assert model.rejected == 0 and model.script == []
+    # Runs that added nothing to their query keep their thinking.
+    assert _signed(ex) == [False, False, True, True, True]

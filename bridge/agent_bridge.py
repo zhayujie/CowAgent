@@ -2752,8 +2752,12 @@ class AgentBridge:
                 "content": [{"type": "text", "text": query}],
             }
             display = context.get("display") if context else None
-            if display:
-                user_msg["extras"] = {"display": display}
+            extras = {"display": display} if display else {}
+            voice_url = context.get("voice_url") if context else None
+            if voice_url:
+                extras["voice"] = {"url": voice_url}
+            if extras:
+                user_msg["extras"] = extras
             return store.append_messages(session_id, [user_msg], channel_type=channel_type)
         except Exception as e:
             logger.warning(

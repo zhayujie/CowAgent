@@ -93,6 +93,15 @@ def _import_optional_tools():
     except Exception as e:
         logger.error(f"[Tools] WebFetch failed to load: {e}")
 
+    # ImageSearch Tool (offered once a DeepSeek API key is configured)
+    try:
+        from agent.tools.image_search.image_search import ImageSearch
+        tools['ImageSearch'] = ImageSearch
+    except ImportError as e:
+        logger.error(f"[Tools] ImageSearch not loaded - missing dependency: {e}")
+    except Exception as e:
+        logger.error(f"[Tools] ImageSearch failed to load: {e}")
+
     # Vision Tool (conditionally loaded based on API key availability)
     try:
         from agent.tools.vision.vision import Vision
@@ -110,6 +119,7 @@ EnvConfig = _optional_tools.get('EnvConfig')
 SchedulerTool = _optional_tools.get('SchedulerTool')
 WebSearch = _optional_tools.get('WebSearch')
 WebFetch = _optional_tools.get('WebFetch')
+ImageSearch = _optional_tools.get('ImageSearch')
 Vision = _optional_tools.get('Vision')
 GoogleSearch = _optional_tools.get('GoogleSearch')
 FileSave = _optional_tools.get('FileSave')
@@ -175,6 +185,7 @@ __all__ = [
     'SchedulerTool',
     'WebSearch',
     'WebFetch',
+    'ImageSearch',
     'Vision',
     'BrowserTool',
     'McpTool',

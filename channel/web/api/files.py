@@ -7,13 +7,11 @@ _is_path_allowed.
 """
 
 import base64
-import datetime
 import hashlib
 import hmac
 import json
 import mimetypes
 import os
-import random
 import re
 import subprocess
 import sys
@@ -215,16 +213,16 @@ class VoiceAsrHandler:
             if ext not in (".webm", ".ogg", ".opus", ".mp4", ".m4a", ".mp3", ".wav"):
                 ext = ".webm"
 
+            from voice import recordings
             upload_dir = _get_upload_dir(agent_id)
             os.makedirs(upload_dir, exist_ok=True)
-            ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-            saved_name = f"voice_input_{ts}_{random.randint(0, 9999)}{ext}"
+            recordings.prune(upload_dir)
+            saved_name = recordings.new_name(ext)
             saved_path = os.path.join(upload_dir, saved_name)
             with open(saved_path, "wb") as f:
                 f.write(file_obj.file.read() if hasattr(file_obj, "file") else file_obj.value)
 
-            suffix = f"?agent_id={agent_id}" if agent_id else ""
-            audio_url = "" if transient else f"/uploads/{saved_name}{suffix}"
+            audio_url = "" if transient else recordings.url_for(saved_name, agent_id)
 
             # Baidu, Ali, Xunfei and Tencent read WAV only, and chat channels
             # convert every voice message before recognition; do the same for

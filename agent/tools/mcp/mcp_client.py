@@ -302,7 +302,7 @@ class McpClient:
                     if isinstance(resource.get("text"), str):
                         parts.append(resource["text"])
             text = "\n".join(parts)
-            if not parts and "structuredContent" in result:
+            if "structuredContent" in result and not text.strip():
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
             if result.get("isError"):
                 raise McpToolExecutionError(text or "MCP tool execution failed")
@@ -565,6 +565,8 @@ class McpClient:
             try:
                 data = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if not isinstance(data, dict):
                 continue
             if "id" not in data:
                 logger.debug(f"[MCP:{self.name}] notification skipped: {data.get('method', '?')}")
@@ -1187,9 +1189,10 @@ class McpClient:
                         msg = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
-                    # Skip notifications, and requests from the server: their
-                    # ids are the server's own and may equal ours.
-                    if "id" not in msg or "method" in msg:
+                    # Skip non-object JSON, notifications, and requests from
+                    # the server: their ids are the server's own and may equal
+                    # ours.
+                    if not isinstance(msg, dict) or "id" not in msg or "method" in msg:
                         continue
                     if expected_id is None or msg.get("id") == expected_id:
                         return msg

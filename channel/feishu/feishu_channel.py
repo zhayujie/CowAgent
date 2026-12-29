@@ -998,7 +998,7 @@ class FeiShuChanel(ChatChannel):
                 # 文件下载失败时主动通知用户，避免静默丢失
                 self._notify_download_failed(feishu_msg, is_group, receive_id_type, e)
                 return
-            file_cache.add(cache_key, feishu_msg.content, file_type='file')
+            file_cache.add(cache_key, feishu_msg.content, file_type='video' if feishu_msg.is_video else 'file')
             logger.info(f"[FeiShu] File cached: {feishu_msg.content}")
             return
 
@@ -2076,6 +2076,11 @@ class FeiShuChanel(ChatChannel):
             logger.debug(f"[FeiShu] {path} unavailable: code={res.get('code')}, msg={res.get('msg')}")
             return {}
         return res.get("data") or {}
+
+    def contact_person_id(self, msg) -> str:
+        """An open_id differs from bot to bot; the union_id is the person's
+        across every app of the same developer."""
+        return getattr(msg, "sender_union_id", "") or ""
 
     def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
         """Name and avatar of a person (needs contact:user.base:readonly) or a

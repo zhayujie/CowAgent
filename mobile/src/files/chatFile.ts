@@ -283,11 +283,17 @@ export function serverFileRef(href: string): string | null {
 }
 
 const KNOWN_EXT = new RegExp(`\\.(?:${FILE_EXTENSIONS.join('|')})$`, 'i');
-const SEGMENT = '[\\w.\\-\\u4e00-\\u9fa5]+';
+// Letters a path may hold besides \w and Chinese: accented Latin, combining marks
+// (macOS stores й and ü as two characters), Greek, Cyrillic, Korean. Scripts that
+// can join a word to the path without a space (Japanese kana, Thai, Arabic, Hebrew)
+// stay out, or that word would become part of the path.
+const NAME_LETTERS =
+  '\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u1e00-\\u1eff\\u0300-\\u052f\\u1100-\\u11ff\\uac00-\\ud7a3';
+const SEGMENT = `[\\w.\\-\\u4e00-\\u9fa5${NAME_LETTERS}]+`;
 // At least one separator and a known extension, so prose like "see report.html"
 // stays text; nothing path-like may precede it, which keeps URL tails out.
 const PATH_IN_TEXT = new RegExp(
-  `(^|[^\\w/\\\\.~:-])((?:~/|/|[A-Za-z]:[\\\\/])?(?:${SEGMENT}[\\\\/])+${SEGMENT}\\.(?:${FILE_EXTENSIONS.join('|')}))(?![\\w.\\-\\u4e00-\\u9fa5])`,
+  `(^|[^\\w/\\\\.~:\\-${NAME_LETTERS}])((?:~/|/|[A-Za-z]:[\\\\/])?(?:${SEGMENT}[\\\\/])+${SEGMENT}\\.(?:${FILE_EXTENSIONS.join('|')}))(?![\\w.\\-\\u4e00-\\u9fa5])`,
   'gi',
 );
 

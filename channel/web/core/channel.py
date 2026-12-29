@@ -851,30 +851,10 @@ class WebChannel(ChatChannel):
         return f"/uploads/{os.path.basename(reply.content)}{suffix}", ""
 
     @staticmethod
-    def _cleanup_stale_voice_recordings(max_age_seconds: int = 3600) -> None:
-        """Drop voice_input_* uploads older than max_age_seconds (run at startup)."""
-        try:
-            upload_dir = _get_upload_dir()
-            if not os.path.isdir(upload_dir):
-                return
-            now = time.time()
-            removed = 0
-            for name in os.listdir(upload_dir):
-                if not name.startswith("voice_input_"):
-                    continue
-                full = os.path.join(upload_dir, name)
-                try:
-                    if not os.path.isfile(full):
-                        continue
-                    if now - os.path.getmtime(full) > max_age_seconds:
-                        os.remove(full)
-                        removed += 1
-                except OSError:
-                    continue
-            if removed:
-                logger.info(f"[WebChannel] cleaned up {removed} stale voice recording(s) from {upload_dir}")
-        except Exception as e:
-            logger.warning(f"[WebChannel] voice cleanup failed: {e}")
+    def _cleanup_stale_voice_recordings() -> None:
+        """Drop old recordings of every Agent (run at startup)."""
+        from voice.recordings import prune_all
+        prune_all()
 
     def upload_file(self):
         """Handle file or directory upload via multipart/form-data.
@@ -1254,6 +1234,10 @@ class WebChannel(ChatChannel):
                 # _maybe_dispatch_auto_tts; don't set desire_rtype here or
                 # chat_channel would synthesize a duplicate VOICE reply.
                 context["is_voice_input"] = True
+                from voice.recordings import accept
+                voice_url = accept(json_data.get("voice_url"), resolved_agent_id)
+                if voice_url:
+                    context["voice_url"] = voice_url
             context["plays_growing_audio"] = _client_plays_growing_audio()
             # What the client shows for this turn in place of the message, which
             # the agent still receives in full (e.g. a prompt filled in from a form).

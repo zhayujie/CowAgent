@@ -2,7 +2,8 @@
 //
 // The sentence being spoken is recognised again and again from its start, each
 // result replacing the one before, so a half-heard phrase is corrected once the
-// rest of it is known. This works with any ASR provider, streaming or not.
+// rest of it is known. This works with any ASR provider; one that can stream is
+// used through liveDictation.ts instead.
 // Mirrors chat/voice-input.js of the web console.
 
 const TICK_MS = 50
@@ -16,7 +17,7 @@ const MIN_RECORDING_MS = 350 // lets the recorder capture at least one chunk
 const MIN_BLOB_BYTES = 256 // about a container header, without any audio
 
 const PUNCT = '[\\s，。！？、；：,.!?;:…]'
-const PUNCT_HEAD = new RegExp(`^${PUNCT}+`)
+export const PUNCT_HEAD = new RegExp(`^${PUNCT}+`)
 const PUNCT_TAIL = new RegExp(`${PUNCT}+$`)
 
 /** Silence that ends a sentence of this age: the longer it is, the shorter. */
@@ -183,7 +184,7 @@ export function createSpokenText(initial: string, caret: number): SpokenText {
   return { sync, put, isFrozen: (id) => !!items.get(id)?.frozen }
 }
 
-export type DictationState = 'idle' | 'recording' | 'busy'
+export type DictationState = 'idle' | 'starting' | 'recording' | 'busy'
 
 export interface DictationResult {
   /** Something was recorded and handed to the recogniser. */

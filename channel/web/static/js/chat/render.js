@@ -42,7 +42,8 @@ function parseAttachmentMarkers(content) {
     };
 }
 
-function createUserMessageEl(content, timestamp, attachments) {
+// `voiceUrl`: `content` is the transcript of that recording, shown under its player.
+function createUserMessageEl(content, timestamp, attachments, voiceUrl) {
     const el = document.createElement('div');
     el.className = 'flex justify-end px-4 sm:px-6 py-3 user-message-group';
 
@@ -56,11 +57,16 @@ function createUserMessageEl(content, timestamp, attachments) {
     }
 
     const attachHtml = userAttachmentsHtml(attachments);
-    const textHtml = content ? renderMarkdown(content) : '';
+    const textHtml = !content ? '' : (voiceUrl
+        ? `<div class="text-xs mt-1.5 leading-snug text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-words">${escapeHtml(content)}</div>`
+        : renderMarkdown(content));
+    const bubbleClass = voiceUrl
+        ? 'bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 rounded-2xl px-3 py-2'
+        : 'bg-primary-400 text-white rounded-2xl px-4 py-2.5 text-sm leading-relaxed';
     el.innerHTML = `
         <div class="max-w-[75%] sm:max-w-[60%]">
-            <div class="bg-primary-400 text-white rounded-2xl px-4 py-2.5 text-sm leading-relaxed msg-content user-bubble">
-                ${attachHtml}${textHtml}
+            <div class="${bubbleClass} msg-content user-bubble">
+                ${voiceUrl ? '<div class="user-voice-slot"></div>' : ''}${attachHtml}${textHtml}
             </div>
             <div class="flex items-center justify-end gap-2 mt-1.5">
                 <button class="edit-msg-btn text-xs text-slate-300 dark:text-slate-600 hover:text-primary-400 dark:hover:text-primary-400 transition-colors cursor-pointer" data-tip-float data-tooltip="${t('edit_message')}">
@@ -79,6 +85,13 @@ function createUserMessageEl(content, timestamp, attachments) {
     const files = (attachments || []).filter(a => a.file_path);
     if (files.length) el.dataset.attachments = JSON.stringify(files);
     highlightMentions(el.querySelector('.msg-content'), content);
+    if (voiceUrl) {
+        el.dataset.voiceUrl = voiceUrl;
+        const pill = renderVoicePill(voiceUrl);
+        // Recordings are only kept for a while; the transcript stays.
+        pill.querySelector('audio').addEventListener('error', () => pill.remove());
+        el.querySelector('.user-voice-slot').appendChild(pill);
+    }
     return el;
 }
 
@@ -1133,7 +1146,7 @@ function loadHistory(page, untilSeq) {
 
                 const ts = new Date(msg.created_at * 1000);
                 if (msg.role === 'user') {
-                    const el = createUserMessageEl(msg.content, ts);
+                    const el = createUserMessageEl(msg.content, ts, undefined, msg.extras?.voice?.url);
                     if (msg._seq !== undefined) el.dataset.seq = msg._seq;
                     fragment.appendChild(el);
                     return;
