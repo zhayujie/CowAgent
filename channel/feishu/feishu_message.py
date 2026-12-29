@@ -455,12 +455,23 @@ class FeishuMessage(ChatMessage):
     @staticmethod
     def _card_text(card) -> str:
         """The readable text of a card: its markdown and plain-text elements,
-        in order. Empty for a card laid out some other way."""
+        in order. Empty for a card laid out some other way.
+
+        ``raw_card_content`` may wrap the card as a ``json_card`` string whose
+        elements keep their text under ``property``."""
+        if isinstance(card, dict) and isinstance(card.get("json_card"), str):
+            try:
+                card = json.loads(card["json_card"])
+            except ValueError:
+                return ""
         parts = []
 
         def walk(node):
             if isinstance(node, dict):
+                prop = node.get("property")
                 text = node.get("content")
+                if text is None and isinstance(prop, dict):
+                    text = prop.get("content")
                 if node.get("tag") in ("markdown", "lark_md", "plain_text") and isinstance(text, str):
                     if text.strip():
                         parts.append(text.strip())

@@ -1,12 +1,16 @@
-"""Chat replies settled before a message reaches the agent: approve or reject
-("通过 5" / "驳回 5 原因"; "通过 5 选 2" picks an approval's second option),
-typed out or sent quoting the approval's card.
-Any other reply, including one quoting a task's notice, goes to the agent,
-which acts on the task with the ``task`` tool.
+"""Chat replies the program settles itself, without the conversation's model.
 
-A decision counts only for approvals whose
-notices were sent to the same conversation, so one chat cannot act on
-another's.
+``try_handle``: approve or reject ("通过 5" / "驳回 5 原因"; "通过 5 选 2"
+picks an approval's second option), typed out or sent quoting the approval's
+card. It runs before the message is queued.
+
+``try_forward``: a reply quoting a task's result or failure notice goes to
+that task. It runs where the model would have been called, once the sender's
+access has been settled.
+
+Everything else goes to the agent, which acts on tasks with the ``task`` tool.
+Both act only on what belongs to the conversation the reply came from, so one
+chat cannot act on another's.
 """
 
 from __future__ import annotations
@@ -30,6 +34,13 @@ _NEEDS_REF = frozenset({"同意", "拒绝"})
 # before it is still found.
 _APPROVAL_NOTICE_RE = re.compile(r"[【\[](?:待审批|Approval) #(\d+)")
 _NOTICE_HEAD = 80
+# The heading of a result or failure notice (notify.done_heading, failed_text).
+# Matched at the very start of the quote only.
+_TASK_NOTICE_RE = re.compile(r"(?:【任务 #(\d+) (?:已完成|执行失败)】|\[Task #(\d+) (?:done|failed)\])")
+# Weixin may put the quote's own title before the quoted text.
+_WEIXIN_TITLE_RE = re.compile(r"[^\n|【\[]{1,40} \| ")
+# What the channels leave in a message for an image or file sent along with it.
+_ATTACHMENT_RE = re.compile(r"\[(?:图片|视频|文件夹?)(?:下载失败)?: |\[富文本消息\]")
 # How channels put a quote in front of the reply (weixin, feishu).
 _QUOTE_WRAPPERS = ("[引用: {}]\n", "[Quoted message]\n{}\n[/Quoted message]\n\n")
 
@@ -74,6 +85,48 @@ def own_text(text: str, quoted: str) -> str:
             if at >= 0:
                 return (text[:at] + text[at + len(block):]).strip()
     return text.strip()
+
+
+def quoted_task(quoted: str, channel_type: str = "") -> Optional[int]:
+    """The task a quoted message is the result or failure notice of."""
+    quoted = (quoted or "").strip()
+    if channel_type == "weixin":
+        title = _WEIXIN_TITLE_RE.match(quoted)
+        if title:
+            quoted = quoted[title.end():]
+    m = _TASK_NOTICE_RE.match(quoted)
+    return int(m.group(1) or m.group(2)) if m else None
+
+
+def try_forward(text: str, conversation: dict, quoted: str = "", member=None) -> Optional[str]:
+    """Hand a reply quoting a task's notice to that task; return the receipt
+    to send, or None to let the agent have the message. The caller has already
+    established that the sender may use the agent."""
+    quoted = (quoted or "").strip()
+    task_id = quoted_task(quoted, conversation.get("channel_type", ""))
+    if task_id is None:
+        return None
+    message = own_text(text, quoted)
+    # Unchanged text means the quote could not be told apart from the reply.
+    if (not message or message == (text or "").strip() or message.startswith(("/", "#"))
+            or _ATTACHMENT_RE.search(message)):
+        return None
+
+    from agent import plugin
+    from agent.task.overview import belongs_to
+    from agent.task.runner import reply_to_task
+    from agent.tools.task.task import follow_text
+
+    task = st.get_task_store().get_task(task_id)
+    if not task or task.get("source") == st.SOURCE_SCHEDULE or not belongs_to(task, conversation):
+        return None
+    # A plugin that refuses the task tool refuses this way in as well.
+    if plugin.before_tool("task", {"action": "follow", "task_id": task_id, "message": message}):
+        return None
+    receipt = follow_text(reply_to_task(task_id, message, member), task_id)
+    if receipt:
+        logger.info(f"[Task] Quoted reply passed to #{task_id}")
+    return receipt
 
 
 def _belongs_to(item: dict, channel_type: str, receiver: str) -> bool:

@@ -8,7 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agent.task import store as st
-from agent.task.commands import own_text, quoted_approval, try_handle
+from agent.task.commands import own_text, quoted_approval, quoted_task, try_forward, try_handle
+from agent.tools.task.task import follow_text
+from bridge.context import Context, ContextType
 
 
 @pytest.fixture
@@ -155,7 +157,7 @@ def test_own_text_drops_the_quote_block():
     assert own_text("加个图表", "") == "加个图表"
 
 
-def test_quoting_a_task_notice_goes_to_the_agent(store):
+def test_quoting_a_task_notice_is_not_an_approval_decision(store):
     task = store.create_task("周报", "p", source=st.SOURCE_CHAT, origin=dict(_FEISHU))
     store.update_task(task["id"], status=st.DONE, result="r")
     quoted = f"【任务 #{task['id']} 已完成】周报\n\nr"
@@ -164,6 +166,81 @@ def test_quoting_a_task_notice_goes_to_the_agent(store):
         assert try_handle(text, "feishu", "u1", quoted=quoted) is None
         assert try_handle(f"[引用: {quoted}]\n这个结果什么意思", "feishu", "u1", quoted=quoted) is None
         reply.assert_not_called()
+
+
+def _quoted_reply(quoted, words, channel_type="feishu"):
+    wrapper = "[引用: {}]\n" if channel_type == "weixin" else "[Quoted message]\n{}\n[/Quoted message]\n\n"
+    return wrapper.format(quoted) + words
+
+
+def test_quoted_task_notices_are_recognized_only_by_their_heading():
+    from agent.task.notify import done_text, failed_text
+
+    task = {"id": 25, "title": "周报"}
+    for lang in ("zh", "en"):
+        with patch("common.i18n.get_language", return_value=lang):
+            for notice in (done_text(task, "r", quote_hint=True), failed_text(task, "boom")):
+                assert quoted_task(notice, "feishu") == 25, notice
+    for other in ("进展见下。【任务 #25 已完成】", "任务 #25 做完了", "【待审批 #25】任务 #3",
+                  "see [Task #25 done]", "周报 | 【任务 #25 已完成】"):
+        assert quoted_task(other, "feishu") is None, other
+    assert quoted_task("Cow | 【任务 #25 已完成】周报", "weixin") == 25
+
+
+def test_quoted_reply_goes_straight_to_its_task(store):
+    for channel_type in ("feishu", "weixin"):
+        origin = {"channel_type": channel_type, "receiver": "u1"}
+        task = store.create_task("周报", "p", source=st.SOURCE_CHAT, origin=origin)
+        store.update_task(task["id"], status=st.DONE, result="r")
+        quoted = f"【任务 #{task['id']} 已完成】周报\n\nr"
+        with patch("agent.task.runner.wake_runner"):
+            receipt = try_forward(_quoted_reply(quoted, "加个图表", channel_type), origin, quoted=quoted)
+        assert receipt == follow_text("reopened", task["id"])
+        assert store.take_pending_input(task["id"])[0] == "加个图表"
+
+
+def test_quoted_reply_left_to_the_agent(store):
+    chat = store.create_task("t", "p", source=st.SOURCE_CHAT, origin=dict(_FEISHU))["id"]
+    scheduled = store.create_task("s", "p", source=st.SOURCE_SCHEDULE, origin=dict(_FEISHU))["id"]
+
+    def forward(task_id, words, conversation=_FEISHU):
+        quoted = f"【任务 #{task_id} 已完成】t"
+        return try_forward(_quoted_reply(quoted, words), conversation, quoted=quoted)
+
+    cases = {
+        "schedule run": (scheduled, "go on"), "no such task": (999, "go on"),
+        "another chat": (chat, "go on", {**_FEISHU, "receiver": "u2"}),
+        "another channel": (chat, "go on", {**_FEISHU, "channel_type": "weixin"}),
+        "empty": (chat, "  "), "slash command": (chat, "/status"), "hash command": (chat, "#help"),
+        "image": (chat, "看这个\n[图片: /tmp/a.png]"), "file": (chat, "改一下\n[文件: /tmp/a.pdf]"),
+        "failed download": (chat, "看\n[图片下载失败: k]"),
+    }
+    with patch("agent.task.runner.reply_to_task", return_value="queued") as reply:
+        for name, args in cases.items():
+            assert forward(*args) is None, name
+        with patch("agent.plugin.before_tool", return_value="no"):
+            assert forward(chat, "go on") is None
+        reply.assert_not_called()
+    with patch("agent.task.runner.reply_to_task", return_value=None):
+        assert forward(chat, "go on") is None
+
+
+def test_only_senders_who_may_use_the_agent_reach_a_task(store):
+    from agent.guest import contacts
+    from channel.chat_channel import ChatChannel
+
+    task_id = store.create_task("t", "p", source=st.SOURCE_CHAT, origin=dict(_FEISHU))["id"]
+    quoted = f"【任务 #{task_id} 已完成】t"
+    channel = ChatChannel.__new__(ChatChannel)
+    for role, forwarded in ((contacts.MEMBER, True), (contacts.ADMIN, True),
+                            (contacts.GUEST, False), (contacts.BLOCKED, False)):
+        context = Context(ContextType.TEXT, _quoted_reply(quoted, "go on"))
+        context.kwargs = {**_FEISHU, "session_id": "u1", "access": contacts.Access(role=role),
+                          "msg": SimpleNamespace(quoted_content=quoted)}
+        with patch("agent.task.runner.reply_to_task", return_value="queued") as reply, \
+                patch.object(contacts, "answer_as_guest", return_value=None):
+            channel._generate_reply(context)
+        assert reply.called is forwarded, role
 
 
 def test_quoting_an_approval_card_names_the_approval(store):
@@ -213,6 +290,22 @@ def test_feishu_card_quote_reads_its_markdown():
     assert quoted["attachments"] == []
     empty = {"msg_type": "interactive", "body": {"content": "{}"}}
     assert msg._extract_quoted_content(empty, "om_parent")["text"] == ""
+
+
+def test_feishu_raw_card_quote_starts_with_the_heading():
+    from channel.feishu.feishu_message import FeishuMessage
+
+    def plain(text):
+        return {"tag": "plain_text", "property": {"content": text}}
+
+    # The shape raw_card_content returns a sent Markdown card in.
+    card = {"body": {"tag": "body", "property": {"elements": [{"tag": "markdown", "property": {
+        "elements": [plain("【任务 #5 已完成】周报"), {"tag": "br"}, plain("要点")]}}]}}}
+    content = json.dumps({"json_card": json.dumps(card, ensure_ascii=False), "card_schema": 2})
+    item = {"msg_type": "interactive", "body": {"content": content}}
+    quoted = FeishuMessage.__new__(FeishuMessage)._extract_quoted_content(item, "om_parent")["text"]
+    assert quoted == "【任务 #5 已完成】周报\n要点"
+    assert quoted_task(quoted, "feishu") == 5
 
 
 def test_weixin_keeps_the_quote_apart():

@@ -5,6 +5,7 @@ import threading
 import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from queue import Empty
+from typing import Optional
 
 from bridge.context import *
 from bridge.reply import *
@@ -293,7 +294,8 @@ class ChatChannel(Channel):
             logger.debug("[chat_channel] type={}, content={}".format(context.type, context.content))
             if context.type == ContextType.TEXT or context.type == ContextType.IMAGE_CREATE:  # 文字和图片消息
                 context["channel"] = e_context["channel"]
-                reply = super().build_reply_content(context.content, context)
+                reply = (self._forward_task_reply(context)
+                         or super().build_reply_content(context.content, context))
             elif context.type == ContextType.VOICE:  # 语音消息
                 cmsg = context["msg"]
                 cmsg.prepare()
@@ -678,9 +680,27 @@ class ChatChannel(Channel):
             else:
                 self.sessions[queue_key][0].put(context)
 
+    def _forward_task_reply(self, context: Context) -> Optional[Reply]:
+        """The receipt for a reply quoting a task's notice that went to the
+        task, or None when the agent should answer. Called after the access
+        checks in ``_generate_reply``, so guests never get here."""
+        quoted = str(getattr(context.get("msg"), "quoted_content", "") or "")
+        if context.type != ContextType.TEXT or not quoted:
+            return None
+        try:
+            from agent.members import member_of
+            from agent.task.commands import try_forward
+            from agent.task.overview import conversation_of
+
+            text = try_forward(context.content, conversation_of(context),
+                               quoted=quoted, member=member_of(context))
+        except Exception as e:
+            logger.warning(f"[chat_channel] Passing the reply to its task failed: {e}")
+            return None
+        return Reply(ReplyType.TEXT, text) if text else None
+
     def _handle_approval_reply(self, context: Context) -> bool:
-        """Settle an approval answered by chat ("通过 5"), or pass a reply
-        quoting a task's notice to that task; True when handled."""
+        """Settle an approval answered by chat ("通过 5"); True when handled."""
         try:
             from agent.task.commands import try_handle
             is_group = bool(context.get("isgroup", False))
