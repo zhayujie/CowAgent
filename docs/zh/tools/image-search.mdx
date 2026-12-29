@@ -1,15 +1,23 @@
 ---
 title: image_search - 图片搜索
-description: "image_search 工具按文字或参考图（URL 或本地文件）在网上搜索图片，调用 DeepSeek 搜索 API，复用模型的 deepseek_api_key，无需单独配置。"
+description: "image_search 工具按文字或参考图（URL 或本地文件）在网上搜索图片，支持 DeepSeek、CowAgent 和 LinkAI 厂商，复用模型的 API Key，无需单独配置。"
 ---
 
 在网上搜索图片，支持文字搜图（`text_to_image`）和以图搜图（`image_to_image`）。每条结果包含图片链接、缩略图链接、图片所在页面、摘要、站点名和日期。
 
-工具调用 [DeepSeek 搜索 API](https://api-docs.deepseek.com/guides/search)，端点和 API Key 与 [web_search](/zh/tools/web-search) 的 DeepSeek 后端相同。
+工具支持 [DeepSeek 搜索 API](https://api-docs.deepseek.com/guides/search) 、CowAgent 和 LinkAI 三个后端，API Key 与 [web_search](/zh/tools/web-search) 的对应后端相同。
 
 ## 配置
 
-不需要单独配置。工具读取 `deepseek_api_key`（DeepSeek 模型的 Key），为空时读环境变量 `DEEPSEEK_API_KEY`，同时遵循 `deepseek_api_base`。
+不需要单独配置，配了以下任一厂商的 Key 即可使用：
+
+| 后端 | 配置项 | 环境变量 | API 地址 |
+| --- | --- | --- | --- |
+| DeepSeek | `deepseek_api_key` | `DEEPSEEK_API_KEY` | `deepseek_api_base` |
+| CowAgent | `cowagent_api_key` | `COWAGENT_API_KEY` | `cowagent_api_base` |
+| LinkAI | `linkai_api_key` | `LINKAI_API_KEY` | `linkai_api_base` |
+
+配置多个时按 DeepSeek、CowAgent、LinkAI 的顺序选用。选择规则与 web_search 一致：`tools.web_search` 中固定的 `provider` 如果是这三个之一则优先使用，`disabled_providers` 里的厂商会跳过。
 
 ```json
 {
@@ -18,7 +26,7 @@ description: "image_search 工具按文字或参考图（URL 或本地文件）�
 ```
 
 <Note>
-  没有配置 DeepSeek Key 时，工具不会注册给 Agent。如果仍被调用，会返回错误并说明缺哪项配置。
+  没有配置 DeepSeek、CowAgent 或 LinkAI Key 时，工具不会注册给 Agent。如果仍被调用，会返回错误并说明缺哪项配置。
 </Note>
 
 ## 参数
@@ -35,8 +43,8 @@ description: "image_search 工具按文字或参考图（URL 或本地文件）�
 ### 参考图
 
 - 支持 JPEG、PNG、GIF（取首帧）和 WebP。本地文件按内容判断格式，不看扩展名。
-- 每边 10–8192 px，文件不超过 32 MiB。
-- URL 原样交给 DeepSeek 抓取；本地文件读取后以 base64 发送。保存凭证的文件会被拒绝，规则与文件类工具一致。
+- 每边 10–8192 px，文件不超过 32 MiB（CowAgent、LinkAI 后端的本地文件不超过 10 MiB）。
+- URL 原样交给搜索服务抓取；本地文件读取后以 base64 发送。保存凭证的文件会被拒绝，规则与文件类工具一致。
 
 ## 返回结果
 
@@ -63,7 +71,7 @@ description: "image_search 工具按文字或参考图（URL 或本地文件）�
 }
 ```
 
-`url` 是图片所在页面，`imageUrl` 是图片本身。空字段返回空字符串；DeepSeek 没返回 `originUrl` 和 `alt` 时，这两项不出现。`originUrl` 是图片在原网页上的地址，不保证能访问。
+`url` 是图片所在页面，`imageUrl` 是图片本身。空字段返回空字符串；搜索服务没返回 `originUrl` 和 `alt` 时，这两项不出现。`originUrl` 是图片在原网页上的地址，不保证能访问。
 
 <Warning>
   `imageUrl` 和 `thumbnailUrl` 是临时链接，约 7 天后过期（过期后返回 HTTP 410）。访问它们不需要 API Key，也不计费。过期后重新搜索即可拿到新链接，不要自行修改链接。
@@ -77,4 +85,5 @@ Agent 在回复里写 `![标题](imageUrl)` 即可展示图片。支持发图的
 
 - 408、429、5xx 和网络错误最多再重试 2 次（接口只读，重试安全）；其他 4xx 直接返回。
 - 400 包括参数无效、DeepSeek 无法获取或解析图片，以及内容审核（`Content Exists Risk`）；401 是 Key 无效，402 是余额不足。
+- CowAgent 后端按次从模型额度扣费，与网页搜索价格相同。
 - 截至目前，DeepSeek 按每 1000 次成功请求 0.75 美元计费，文字搜索和图片搜索共用每账号 100 QPS 的限额。最新数字以 DeepSeek 的[搜索 API 文档](https://api-docs.deepseek.com/guides/search)为准。
