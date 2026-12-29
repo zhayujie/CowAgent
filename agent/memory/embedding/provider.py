@@ -71,7 +71,8 @@ def _retry_after(response) -> Optional[float]:
     value = response.headers.get("Retry-After", "")
     try:
         delay = float(value)
-        return delay if delay >= 0 else None
+        if math.isfinite(delay) and delay >= 0:
+            return delay
     except (TypeError, ValueError):
         pass
     if isinstance(value, str) and value:

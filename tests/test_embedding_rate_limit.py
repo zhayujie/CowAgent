@@ -118,6 +118,18 @@ def test_a_google_retry_delay_past_the_budget_defers_to_the_next_sync(server):
     assert server["sleeps"] == []
 
 
+@pytest.mark.parametrize("header", ["-1", "NaN", "Infinity", "1e999"])
+def test_invalid_retry_after_preserves_google_delay(server, header):
+    response = _retry_info("37s", wrap=True)
+    response.headers = {"Retry-After": header}
+    server["script"] = [response] * 3
+    with pytest.raises(mod.EmbeddingRateLimitError) as exc:
+        _provider().embed_batch(["a"])
+    assert server["sizes"] == [1]
+    assert server["sleeps"] == []
+    assert exc.value.retry_after == 37
+
+
 def test_retry_after_header_wins_over_the_body(server):
     response = _retry_info("37s")
     response.headers = {"Retry-After": "1"}
