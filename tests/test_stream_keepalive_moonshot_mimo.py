@@ -117,3 +117,90 @@ def test_ordinary_data_still_parses(mod, class_name, base_attr, monkeypatch):
     assert [t for t in texts if t] == ["hi"], f"content chunks were {chunks}"
     assert not any(c.get("error") for c in chunks)
     json.dumps(chunks)  # the forwarded {} must stay JSON-serialisable
+
+
+def _moonshot_stream(chunks, monkeypatch):
+    lines = [f"data: {json.dumps(c)}".encode("utf-8") for c in chunks] + [DONE]
+    return _run(moonshot_bot, "MoonshotBot", "base_url", lines, monkeypatch, tick_seconds=1)
+
+
+def test_moonshot_reasoning_chunk_preserves_colocated_content_and_tool_calls(monkeypatch):
+    tc = {"index": 0, "id": "call_1", "function": {"name": "read", "arguments": '{"path": "a"}'}}
+    out = _moonshot_stream(
+        [
+            {
+                "choices": [{
+                    "delta": {
+                        "reasoning_content": "plan",
+                        "content": "answer",
+                        "tool_calls": [tc],
+                    },
+                    "finish_reason": "tool_calls",
+                }]
+            }
+        ],
+        monkeypatch,
+    )
+
+    assert not any(c.get("error") for c in out)
+    reasoning = "".join(
+        c["choices"][0]["delta"].get("reasoning_content", "")
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"]
+    )
+    content = "".join(
+        c["choices"][0]["delta"].get("content", "")
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"]
+    )
+    tool_calls = [
+        item
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"]
+        for item in c["choices"][0]["delta"].get("tool_calls", [])
+    ]
+    finish_reasons = [
+        c["choices"][0].get("finish_reason")
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"] and c["choices"][0].get("finish_reason")
+    ]
+    assert reasoning == "plan"
+    assert content == "answer"
+    assert tool_calls == [tc]
+    assert finish_reasons == ["tool_calls"]
+
+
+def test_moonshot_stream_tolerates_null_delta_tool_calls_and_function_fields(monkeypatch):
+    tc_null_args = {"index": 0, "id": "call_1", "function": {"name": "read", "arguments": None}}
+    tc_null_func = {"index": 1, "id": "call_2", "function": None}
+    out = _moonshot_stream(
+        [
+            None,
+            {"choices": [None]},
+            {"choices": [{"delta": {"content": "hi", "tool_calls": None}, "finish_reason": None}]},
+            {"choices": [{"delta": {"tool_calls": [tc_null_args, tc_null_func, None]}, "finish_reason": None}]},
+            {"choices": [{"delta": None, "finish_reason": "stop"}]},
+        ],
+        monkeypatch,
+    )
+
+    assert not any(c.get("error") for c in out), f"unexpected error chunks: {out}"
+    texts = [
+        c["choices"][0]["delta"].get("content")
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"] and c["choices"][0]["delta"].get("content")
+    ]
+    tool_calls = [
+        item
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"]
+        for item in c["choices"][0]["delta"].get("tool_calls", [])
+    ]
+    finish_reasons = [
+        c["choices"][0].get("finish_reason")
+        for c in out
+        if isinstance(c.get("choices"), list) and c["choices"] and c["choices"][0].get("finish_reason")
+    ]
+    assert texts == ["hi"]
+    assert tool_calls == [tc_null_args, tc_null_func]
+    assert finish_reasons == ["stop"]
