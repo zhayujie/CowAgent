@@ -1,16 +1,20 @@
 """
 Image search tool - find images by text or by a reference image.
 
-Backed by DeepSeek's official Search API (https://api-docs.deepseek.com/guides/search),
-the same ``POST /v1/tools/search`` endpoint and the same credential as the
-DeepSeek backend of web_search:
+Two backends with the same request and result shape:
+
+  - deepseek: DeepSeek's Search API (https://api-docs.deepseek.com/guides/search),
+    ``POST /v1/tools/search``.
+  - cowagent: the CowAgent model API, ``POST {api_base}/search``.
 
   - text_to_image: search images with a text query.
   - image_to_image: search with an image (URL or local file), optionally
     narrowed to a region and refined with a text query.
 
-Credential: conf.deepseek_api_key -> env DEEPSEEK_API_KEY. The tool is only
-offered to the agent when one of them is set.
+Credentials and selection are those of web_search: the first configured
+backend in its provider order, honouring its ``fixed`` strategy and
+``disabled_providers``. The tool is only offered to the agent when one of the
+backends is configured.
 """
 
 import base64
@@ -24,8 +28,7 @@ import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult, _as_int
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
-from agent.tools.web_search.providers import get_provider
-from agent.tools.web_search.web_search import deepseek_tools_url
+from agent.tools.web_search import web_search
 from common.log import logger
 from common.utils import expand_path
 from config import conf
@@ -41,6 +44,8 @@ RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
 # Limits of the query image (DeepSeek Search API).
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
+# The CowAgent API takes a smaller inline image.
+COWAGENT_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MIN_IMAGE_SIDE = 10
 MAX_IMAGE_SIDE = 8192
 MAX_URL_LENGTH = 8192
@@ -62,9 +67,28 @@ def _text(value) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _api_key() -> str:
-    provider = get_provider("deepseek")
-    return provider.api_key(conf()) if provider else ""
+# web_search providers that can also search images.
+BACKENDS = {"deepseek": "DeepSeek", "cowagent": "CowAgent"}
+
+
+def _backend() -> str:
+    """The backend to search with, or "" when none is configured."""
+    available = [name for name in web_search.configured_providers() if name in BACKENDS]
+    if web_search._configured_strategy() == "fixed":
+        pinned = web_search._configured_provider()
+        if pinned in available:
+            return pinned
+    return available[0] if available else ""
+
+
+def _endpoint(backend: str) -> Tuple[str, str]:
+    """``(url, api_key)`` of a backend."""
+    if backend == "cowagent":
+        from models.cowagent_provider import resolve_cowagent_credentials
+        api_key, api_base = resolve_cowagent_credentials()
+        return f"{api_base}/search", api_key
+    url = web_search.deepseek_tools_url(conf().get("deepseek_api_base"), "search")
+    return url, web_search._get_api_key("deepseek")
 
 
 def sniff_image(data: bytes) -> Optional[str]:
@@ -162,8 +186,8 @@ class ImageSearch(BaseTool):
 
     @staticmethod
     def is_available() -> bool:
-        """Offered to the agent once a DeepSeek API key is configured."""
-        return bool(_api_key())
+        """Offered to the agent once a backend is configured."""
+        return bool(_backend())
 
     # ------------------------------------------------------------------
     # Input handling
@@ -175,7 +199,7 @@ class ImageSearch(BaseTool):
             return path
         return os.path.abspath(os.path.join(self.cwd, path))
 
-    def _image_field(self, image: str, region: Optional[Dict[str, float]]) -> Dict[str, Any]:
+    def _image_field(self, image: str, region: Optional[Dict[str, float]], max_bytes: int) -> Dict[str, Any]:
         """The ``image`` object of the request: a URL as is, a local file as base64."""
         if image.startswith(("http://", "https://")):
             if len(image) > MAX_URL_LENGTH:
@@ -184,12 +208,12 @@ class ImageSearch(BaseTool):
                 raise ImageSearchError("image URL must not contain whitespace")
             field: Dict[str, Any] = {"url": image}
         else:
-            field = {"base64": self._read_local_image(image)}
+            field = {"base64": self._read_local_image(image, max_bytes)}
         if region:
             field["region"] = region
         return field
 
-    def _read_local_image(self, path: str) -> str:
+    def _read_local_image(self, path: str, max_bytes: int) -> str:
         resolved = self._resolve_path(path)
         # The file is sent to an external API, so it gets the same credential
         # guard as the file tools; the resolved path also catches symlinks.
@@ -198,13 +222,13 @@ class ImageSearch(BaseTool):
         if not os.path.isfile(resolved):
             raise ImageSearchError(f"image file not found: {path}")
         size = os.path.getsize(resolved)
-        if size > MAX_IMAGE_BYTES:
+        if size > max_bytes:
             raise ImageSearchError(
-                f"image is {size / 1048576:.1f} MiB, over the {MAX_IMAGE_BYTES // 1048576} MiB limit")
+                f"image is {size / 1048576:.1f} MiB, over the {max_bytes // 1048576} MiB limit")
         with open(resolved, "rb") as f:
-            data = f.read(MAX_IMAGE_BYTES + 1)
-        if len(data) > MAX_IMAGE_BYTES:
-            raise ImageSearchError(f"image is over the {MAX_IMAGE_BYTES // 1048576} MiB limit")
+            data = f.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ImageSearchError(f"image is over the {max_bytes // 1048576} MiB limit")
         if sniff_image(data) is None:
             raise ImageSearchError("unsupported image format; use JPEG, PNG, GIF or WebP")
         self._check_dimensions(data)
@@ -224,7 +248,7 @@ class ImageSearch(BaseTool):
             raise ImageSearchError(
                 f"image is {width}x{height} px; each side must be {MIN_IMAGE_SIDE}-{MAX_IMAGE_SIDE} px")
 
-    def build_payload(self, args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+    def build_payload(self, args: Dict[str, Any], backend: str = "deepseek") -> Tuple[Dict[str, Any], str]:
         """The request body and the search type for a tool call."""
         query = _text(args.get("query"))
         image = _text(args.get("image"))
@@ -246,7 +270,8 @@ class ImageSearch(BaseTool):
 
         payload: Dict[str, Any] = {
             "type": "image_to_image",
-            "image": self._image_field(image, region),
+            "image": self._image_field(
+                image, region, COWAGENT_MAX_IMAGE_BYTES if backend == "cowagent" else MAX_IMAGE_BYTES),
             "count": count,
         }
         if query:
@@ -284,8 +309,13 @@ class ImageSearch(BaseTool):
                     return resp
             time.sleep(RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)])
 
-    def _fail_for_status(self, resp, search_type: str) -> ToolResult:
+    def _fail_for_status(self, resp, search_type: str, backend: str) -> ToolResult:
         status = resp.status_code
+        if backend == "cowagent":
+            # Its messages are written for the user, e.g. where to top up credit.
+            if status == 401:
+                return ToolResult.fail("Error: Invalid CowAgent API key.")
+            return ToolResult.fail(f"Error: CowAgent API returned HTTP {status}: {self._error_message(resp)}")
         if status == 400:
             message = self._error_message(resp)
             if "Content Exists Risk" in message:
@@ -316,63 +346,69 @@ class ImageSearch(BaseTool):
                 "thumbnailUrl": img.get("thumbnail_url") or "",
                 "snippet": snippet,
                 "siteName": it.get("site_name") or "",
-                "datePublished": it.get("date") or "",
+                "datePublished": it.get("date") or it.get("published_at") or "",
             }
             # Optional: where the image sits on its page, and its alt text.
-            if img.get("originurl"):
-                item["originUrl"] = img["originurl"]
-            if img.get("image_alt"):
-                item["alt"] = img["image_alt"]
+            origin = img.get("originurl") or img.get("origin_url")
+            if origin:
+                item["originUrl"] = origin
+            alt = img.get("image_alt") or img.get("alt")
+            if alt:
+                item["alt"] = alt
             results.append(item)
         return results
 
     def execute(self, args: Dict[str, Any]) -> ToolResult:
-        api_key = _api_key()
-        if not api_key:
+        backend = _backend()
+        if not backend:
             return ToolResult.fail(
-                "Error: image_search needs a DeepSeek API key. Set deepseek_api_key in config.json "
-                "or the DEEPSEEK_API_KEY environment variable "
-                "(env_config(action=\"set\", key=\"DEEPSEEK_API_KEY\", value=\"your-key\")). "
-                "Get one at https://platform.deepseek.com"
+                "Error: image_search needs a DeepSeek or CowAgent API key. Set deepseek_api_key or "
+                "cowagent_api_key in config.json, or the DEEPSEEK_API_KEY / COWAGENT_API_KEY "
+                "environment variable (env_config(action=\"set\", key=..., value=\"your-key\"))."
             )
+        label = BACKENDS[backend]
 
         try:
-            payload, search_type = self.build_payload(args)
+            payload, search_type = self.build_payload(args, backend)
         except ImageSearchError as e:
             return ToolResult.fail(f"Error: {e}")
 
-        url = deepseek_tools_url(conf().get("deepseek_api_base"), "search")
+        url, api_key = _endpoint(backend)
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        logger.debug(f"[ImageSearch] {search_type}: count={payload['count']}, query={payload.get('query', '')!r}")
+        logger.debug(f"[ImageSearch] {backend} {search_type}: count={payload['count']}, query={payload.get('query', '')!r}")
 
         try:
             resp = self._post(url, headers, payload)
         except requests.Timeout:
-            return ToolResult.fail(f"Error: DeepSeek Search request timed out after {DEFAULT_TIMEOUT}s")
+            return ToolResult.fail(f"Error: {label} Search request timed out after {DEFAULT_TIMEOUT}s")
         except requests.ConnectionError:
-            return ToolResult.fail("Error: Failed to connect to DeepSeek Search API")
+            return ToolResult.fail(f"Error: Failed to connect to {label} Search API")
 
         if resp.status_code != 200:
-            return self._fail_for_status(resp, search_type)
+            return self._fail_for_status(resp, search_type, backend)
 
         try:
             data = resp.json()
         except ValueError:
-            return ToolResult.fail("Error: DeepSeek Search returned a response that is not JSON")
+            return ToolResult.fail(f"Error: {label} Search returned a response that is not JSON")
         if not isinstance(data, dict):
-            return ToolResult.fail("Error: DeepSeek Search returned an unexpected response")
+            return ToolResult.fail(f"Error: {label} Search returned an unexpected response")
         if data.get("error"):
             err = data["error"]
             # A relay set as deepseek_api_base may send the error as a plain string.
             if not isinstance(err, dict):
-                return ToolResult.fail(f"Error: DeepSeek Search returned an error: {str(err)[:200]}")
-            return ToolResult.fail(f"Error: DeepSeek Search returned {err.get('code')}: {err.get('message', '')}")
+                return ToolResult.fail(f"Error: {label} Search returned an error: {str(err)[:200]}")
+            return ToolResult.fail(f"Error: {label} Search returned {err.get('code')}: {err.get('message', '')}")
+
+        # A server without image search ignores `type` and answers with web pages.
+        if backend == "cowagent" and data.get("type") != search_type:
+            return ToolResult.fail("Error: this CowAgent API server does not support image search yet.")
 
         results = self._parse_results(data)
         return ToolResult.success({
             "type": search_type,
             "query": payload.get("query", ""),
-            "backend": "deepseek",
+            "backend": backend,
             "count": len(results),
             "results": results,
             "note": EXPIRY_NOTE,

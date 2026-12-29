@@ -93,7 +93,7 @@ def _import_optional_tools():
     except Exception as e:
         logger.error(f"[Tools] WebFetch failed to load: {e}")
 
-    # ImageSearch Tool (offered once a DeepSeek API key is configured)
+    # ImageSearch Tool (offered once a DeepSeek or CowAgent API key is configured)
     try:
         from agent.tools.image_search.image_search import ImageSearch
         tools['ImageSearch'] = ImageSearch
