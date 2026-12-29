@@ -19,6 +19,18 @@ def _ensure_project_on_path() -> None:
         sys.path.insert(0, root)
 
 
+def with_env_workspace(config: dict) -> dict:
+    """Overlay the AGENT_WORKSPACE override, as config.load_config() does."""
+    _ensure_project_on_path()
+    from config import SERVICE_WORKSPACE_ENV
+
+    value = os.environ.get("AGENT_WORKSPACE")
+    if value is not None:
+        # Under an agent's shell the variable holds the script's directory.
+        value = os.environ.get(SERVICE_WORKSPACE_ENV, value)
+    return {**config, "agent_workspace": value} if value else config
+
+
 def get_workspace_dir(agent_id: str = None) -> str:
     """Workspace directory of an Agent, defaulting to the configured default.
 
@@ -31,7 +43,7 @@ def get_workspace_dir(agent_id: str = None) -> str:
     from agent import team
     from agent.registry import AgentRegistry
 
-    registry = AgentRegistry.from_config(team.resolve(load_config_json()))
+    registry = AgentRegistry.from_config(team.resolve(with_env_workspace(load_config_json())))
     return registry.get(agent_id, require_enabled=False).workspace
 
 
