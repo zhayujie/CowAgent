@@ -284,6 +284,8 @@ SAFETY:
                 except Exception as e:
                     logger.debug(f"[Bash] Failed to load .env: {e}")
 
+            env.update(self._session_git_env(env))
+
             # getuid() only exists on Unix-like systems
             if hasattr(os, 'getuid'):
                 logger.debug(f"[Bash] Process UID: {os.getuid()}")
@@ -530,6 +532,18 @@ SAFETY:
                 output_text += f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines} ({format_size(DEFAULT_MAX_BYTES)} limit). Full output: {temp_file_path}]"
 
         return output_text, details
+
+    def _session_git_env(self, env: Dict[str, str]) -> Dict[str, str]:
+        """git settings for a read-only session; empty in the other modes."""
+        try:
+            from agent.permission.policy import READ_ONLY, read_only_git_env
+
+            agent = getattr(self, "context", None)
+            if agent is not None and agent.effective_permission_mode() == READ_ONLY:
+                return read_only_git_env(env)
+        except Exception as e:
+            logger.warning(f"[Bash] git settings skipped: {e}")
+        return {}
 
     def _sandboxed(self, command):
         """``command`` wrapped in the OS sandbox when the user turned it on,

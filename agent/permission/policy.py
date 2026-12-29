@@ -37,7 +37,7 @@ import shlex
 import sys
 import tempfile
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from agent.permission.powershell import POSIX_NAMED_ALIASES as _PWSH_NATIVE_NAMES
 from agent.permission.powershell import write_targets as _powershell_write_targets
@@ -604,10 +604,13 @@ def _split_words(text: str) -> List[str]:
         return [_SUBSTITUTION]
 
 
-def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
+def _skip_env_options(
+    args: List[str], dropped: Optional[List[str]] = None
+) -> Tuple[List[str], Optional[str]]:
     """Drop ``env``'s own options, returning the rest and the ``-C`` directory.
 
-    ``-S``/``--split-string`` holds the command itself, options included.
+    ``-S``/``--split-string`` holds the command itself, options included. The
+    variables it takes away are appended to ``dropped``, ``*`` for all of them.
     """
     chdir = None
     while args and args[0].startswith("-") and args[0] != "-":
@@ -622,12 +625,16 @@ def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
                 value, taken = (args[1] if len(args) > 1 else ""), 2
         else:
             for j, letter in enumerate(arg[1:], 1):
+                if letter == "i" and dropped is not None:
+                    dropped.append("*")
                 if letter in _ENV_SHORT_VALUE:
                     option, value = _ENV_SHORT_VALUE[letter], arg[j + 1:]
                     if not value:
                         value, taken = (args[1] if len(args) > 1 else ""), 2
                     break
         args = args[taken:]
+        if dropped is not None and option in ("ignore-environment", "unset"):
+            dropped.append(value if option == "unset" else "*")
         if option == "chdir":
             chdir = value
         elif option == "split-string":
@@ -653,13 +660,15 @@ def _command_name(
     assignments: Optional[List[str]] = None,
     chdirs: Optional[List[str]] = None,
     programs: Optional[List[str]] = None,
+    dropped: Optional[List[str]] = None,
 ) -> Tuple[Optional[str], List[str]]:
     """Return ``(command, args)``, unwrapping ``VAR=x``/``env``/``nohup``/... .
 
     So ``env FOO=1 nohup rm -rf /`` is classified as ``rm``. The ``VAR=x``
     words passed over are appended to ``assignments``, ``env -C`` targets to
-    ``chdirs``, and each program word as spelled (wrappers, then the command)
-    to ``programs``, when those lists are given.
+    ``chdirs``, each program word as spelled (wrappers, then the command) to
+    ``programs``, and variables ``env`` removes to ``dropped``, when those lists
+    are given.
     """
     args = list(tokens)
     while args:
@@ -682,7 +691,7 @@ def _command_name(
         if programs is not None and not (head in _KEYWORDS and len(args) > 1):
             programs.append(head)
         if name == "env":
-            args, chdir = _skip_env_options(args[1:])
+            args, chdir = _skip_env_options(args[1:], dropped)
             if chdir is not None and chdirs is not None:
                 chdirs.append(chdir)
             # env takes every leading operand holding a `=` as a variable.
@@ -1029,11 +1038,18 @@ _PROCESS_ENV = frozenset({
     "ZDOTDIR", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "PERL5LIB", "PERL5OPT",
     "RUBYOPT", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
     "CURL_CA_BUNDLE", "PLAYWRIGHT_BROWSERS_PATH", "AGENT_PERMISSION_MODE",
+    "HF_ENDPOINT",
 })
 _PROCESS_ENV_PREFIXES = (
     "WEB_SECURITY_", "AGENT_SECURITY", "COW_", "LD_", "DYLD_", "PYTHON", "GIT_", "XDG_",
 )
 _PROCESS_ENV_SUFFIXES = ("_PROXY", "NO_PROXY")
+# What env_config is for: credentials, the account and address they go with, and
+# the model a skill uses. Other names are the user's to set.
+_STORABLE_ENV_RE = re.compile(
+    r"[A-Z][A-Z0-9_]*_(KEY|SECRET|TOKEN|PASSWORD|PASSWD|COOKIE|ID|USER|USERNAME|ACCOUNT|EMAIL"
+    r"|API_BASE|API_URL|BASE_URL|ENDPOINT|REGION|MODEL|PROVIDER)"
+)
 # A config setting the environment overrides is only fair game when it holds
 # a credential or an endpoint for one, which is what env_config is for.
 _CREDENTIAL_SETTING_RE = re.compile(r"(_key|_secret|_token|_api_base|_base_url)$")
@@ -1045,6 +1061,7 @@ def _env_key_reaches_process(key: str) -> bool:
         upper in _PROCESS_ENV
         or upper.startswith(_PROCESS_ENV_PREFIXES)
         or upper.endswith(_PROCESS_ENV_SUFFIXES)
+        or not _STORABLE_ENV_RE.fullmatch(upper)
     ):
         return True
     try:
@@ -1061,10 +1078,10 @@ def _check_env_config_write(args: Dict[str, Any]) -> Decision:
     if action not in ("set", "delete") or not _env_key_reaches_process(key):
         return ALLOW
     return _deny(
-        f"'{key.strip()}' changes how CowAgent or the programs it starts behave "
-        f"(security settings, search paths, proxies or certificates), so this "
-        f"session cannot change it. API keys can still be set; ask the user to "
-        f"change this one or to switch the permission mode.",
+        f"'{key.strip()}' is not a credential or an API address, and may change how "
+        f"CowAgent or the programs it starts behave, so this session cannot "
+        f"change it. API keys can still be set; ask the user to change this one "
+        f"or to switch the permission mode.",
         WORKSPACE_WRITE,
     )
 
@@ -1400,7 +1417,8 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
 
         assignments: List[str] = []
         programs: List[str] = []
-        name, rest = _command_name(tokens, assignments, programs=programs)
+        dropped: List[str] = []
+        name, rest = _command_name(tokens, assignments, programs=programs, dropped=dropped)
         unsafe_var = _unsafe_read_only_assignment(assignments)
         if unsafe_var:
             return _deny(
@@ -1426,6 +1444,12 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
                 READ_ONLY,
             )
         if name == "git":
+            if any(var == "*" or var.upper().startswith("GIT_") for var in dropped):
+                return _deny(
+                    "git runs with this session's settings here, so 'env' cannot "
+                    "remove them. Run the git command without it.",
+                    READ_ONLY,
+                )
             decision = _check_git_read_only(rest)
             if not decision.allowed:
                 return decision
@@ -1455,6 +1479,20 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
                 READ_ONLY,
             )
     return ALLOW
+
+
+def read_only_git_env(env: Mapping[str, str]) -> Dict[str, str]:
+    """git settings for a read-only session, added to the config ``env`` carries:
+    a bare repository is used only when named with --git-dir (git 2.38+)."""
+    try:
+        count = max(int(env.get("GIT_CONFIG_COUNT") or 0), 0)
+    except ValueError:
+        count = 0
+    return {
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "safe.bareRepository",
+        f"GIT_CONFIG_VALUE_{count}": "explicit",
+    }
 
 
 def _skip_git_global_options(args: Sequence[str]) -> Sequence[str]:
