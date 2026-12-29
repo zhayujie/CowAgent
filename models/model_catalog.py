@@ -70,11 +70,33 @@ def provider_allowed(provider_id) -> bool:
     return not allowed or provider_id in allowed
 
 
-def _store_path() -> str:
+def _default_path() -> str:
     """Path to the catalog overlay under the instance's shared workspace
     (``<workspace>/system/models.json``, e.g. ``~/cow/system/models.json``)."""
     from common import state_dir
     return str(state_dir.models_catalog_file())
+
+
+def _own_path() -> str:
+    """The separate catalog file named by COW_MODEL_CATALOG_FILE, or "".
+
+    For an install that shares its workspace with another one but offers a
+    different model list. A relative name sits next to the default file."""
+    name = os.environ.get("COW_MODEL_CATALOG_FILE", "").strip()
+    if not name:
+        return ""
+    default = _default_path()
+    path = os.path.join(os.path.dirname(default), os.path.expanduser(name))
+    return "" if os.path.realpath(path) == os.path.realpath(default) else path
+
+
+def has_own_store() -> bool:
+    """Whether catalog writes go somewhere other than the default file."""
+    return bool(_own_path())
+
+
+def _store_path() -> str:
+    return _own_path() or _default_path()
 
 
 def normalize_entry(raw) -> dict:
@@ -161,7 +183,10 @@ def _migrate_legacy_config() -> dict:
     The old lists become ``overrides`` with no tombstones — the closest overlay
     to the old "replace the preset list" behaviour — so an early adopter keeps
     exactly the models they had. Best effort: any failure just leaves the old
-    key in place and yields {}."""
+    key in place and yields {}.
+
+    With a separate catalog file the old lists are only read: config.json and
+    the default file belong to the other install too."""
     try:
         from config import conf
         legacy = conf().get(LEGACY_CATALOG_KEY)
@@ -178,6 +203,8 @@ def _migrate_legacy_config() -> dict:
         if doc["overrides"]:
             providers[pid] = doc
     store = {"providers": providers}
+    if has_own_store():
+        return store
     try:
         _write_store(store)
         _strip_legacy_config_key()
@@ -215,6 +242,10 @@ def _read_store() -> dict:
     Never raises: a corrupt file yields an empty store rather than taking the
     whole models view down."""
     path = _store_path()
+    if has_own_store() and not os.path.exists(path):
+        # Start from what the user already had. Only reads go here; the first
+        # write creates the separate file with these entries in it.
+        path = _default_path()
     raw = None
     if os.path.exists(path):
         try:

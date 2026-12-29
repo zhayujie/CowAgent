@@ -1876,11 +1876,15 @@ class ModelsHandler:
         web.header("Content-Type", "application/json; charset=utf-8")
         try:
             local_config = conf()
-            return json.dumps({
+            payload = {
                 "status": "success",
                 "providers": self._provider_overview(),
                 "capabilities": self._capabilities(local_config),
-            }, ensure_ascii=False)
+            }
+            # Tells a client that saving the catalog here touches no other install.
+            if model_catalog.has_own_store():
+                payload["own_model_catalog"] = True
+            return json.dumps(payload, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[ModelsHandler] GET failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})

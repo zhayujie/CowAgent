@@ -9,7 +9,7 @@ def test_unset_allows_every_provider(monkeypatch):
 
 
 def test_a_pin_on_another_provider_is_ignored(monkeypatch):
-    monkeypatch.setenv("COW_MODEL_PROVIDERS", "linkai")
+    monkeypatch.setenv("COW_MODEL_PROVIDERS", "zhipu")
     assert AgentLLMModel._usable_pin("deepseek", "m") == (None, None)
-    assert AgentLLMModel._usable_pin("linkai", "m") == ("linkai", "m")
+    assert AgentLLMModel._usable_pin("zhipu", "m") == ("zhipu", "m")
     assert AgentLLMModel._usable_pin(None, "m") == (None, "m")
