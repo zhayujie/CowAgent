@@ -4,6 +4,7 @@ Frontmatter parsing for skills.
 
 import re
 import json
+import textwrap
 from typing import Dict, Any, Optional, List
 from agent.skills.types import SkillMetadata, SkillInstallSpec
 
@@ -11,6 +12,9 @@ from agent.skills.types import SkillMetadata, SkillInstallSpec
 # The closing fence may be the final line: an editor that writes no trailing
 # newline, or a skill that is frontmatter only, must still parse.
 FRONTMATTER_RE = re.compile(r'^\ufeff?---\s*\n(.*?)\n---\s*(?:\n|\Z)', re.DOTALL)
+
+# Splits before each unindented `key:`, keeping its nested lines with it.
+_TOP_LEVEL_KEY_RE = re.compile(r'^(?=\w[\w.-]*\s*:)', re.MULTILINE)
 
 
 def strip_frontmatter(content: str) -> str:
@@ -33,48 +37,43 @@ def parse_frontmatter(content: str) -> Dict[str, Any]:
     
     frontmatter_text = match.group(1)
     
-    # Try to use PyYAML for proper YAML parsing
     try:
-        import yaml
-        frontmatter = yaml.safe_load(frontmatter_text)
-        if not isinstance(frontmatter, dict):
-            frontmatter = {}
-        return frontmatter
-    except ImportError:
-        # Fallback to simple parsing if PyYAML not available
-        pass
+        frontmatter = _load_yaml(frontmatter_text)
+        return frontmatter if isinstance(frontmatter, dict) else {}
     except Exception:
-        # If YAML parsing fails, fall back to simple parsing
+        # PyYAML is missing, or a field is not valid YAML. Read the fields one
+        # by one, so that a bad one does not take the others with it.
         pass
-    
-    # Simple YAML-like parsing (supports key: value format only)
-    # This is a fallback for when PyYAML is not available
-    for line in frontmatter_text.split('\n'):
-        line = line.strip()
-        if not line or line.startswith('#'):
-            continue
-        
-        if ':' in line:
-            key, value = line.split(':', 1)
-            key = key.strip()
-            value = value.strip()
-            
-            # Try to parse as JSON if it looks like JSON
-            if value.startswith('{') or value.startswith('['):
-                try:
-                    value = json.loads(value)
-                except json.JSONDecodeError:
-                    pass
-            # Parse boolean values
-            elif value.lower() in ('true', 'false'):
-                value = value.lower() == 'true'
-            # Parse numbers
-            elif value.isdigit():
-                value = int(value)
-            
-            frontmatter[key] = value
-    
+
+    for field in _TOP_LEVEL_KEY_RE.split(textwrap.dedent(frontmatter_text)):
+        try:
+            parsed = _load_yaml(field)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            frontmatter.update(parsed)
+        elif _TOP_LEVEL_KEY_RE.match(field):
+            key, value = re.sub(r'^\s*#.*', '', field, flags=re.MULTILINE).split(':', 1)
+            frontmatter[key.strip()] = _parse_plain_value(' '.join(value.split()))
+
     return frontmatter
+
+
+def _load_yaml(text: str) -> Any:
+    import yaml
+    return yaml.safe_load(text)
+
+
+def _parse_plain_value(value: str) -> Any:
+    """Read a value without YAML: JSON, a boolean, a number, or the text itself."""
+    if value.startswith(('{', '[')):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    if value.lower() in ('true', 'false'):
+        return value.lower() == 'true'
+    return int(value) if value.isdigit() else value
 
 
 def parse_metadata(frontmatter: Dict[str, Any]) -> Optional[SkillMetadata]:
