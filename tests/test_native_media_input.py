@@ -98,6 +98,31 @@ def test_attached_files_go_with_their_message_and_stay_out_of_history(workspace)
     assert not _media(sent) and run_media._NOT_ATTACHED in _texts(sent)
 
 
+@pytest.mark.parametrize("first_upload_fails", [False, True])
+def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, first_upload_fails):
+    uploads = []
+
+    def upload(self, path, mime, endpoint):
+        uploads.append(endpoint)
+        if first_upload_fails and endpoint == ENDPOINT:
+            raise native_media.MediaError("upload refused")
+        return f"file-{len(uploads)}"
+
+    monkeypatch.setattr(native_media.MediaUploads, "_upload", upload)
+    ex = _executor(workspace, _Model())
+    _start(ex, "look\n[video: v.mp4]")
+    first = _media(ex._prepare_messages())
+    assert [b["file_id"] for b in first] == ([] if first_upload_fails else ["file-1"])
+
+    # A fallback can use another account at the same URL. Later requests on
+    # that account should reuse its upload, even with a fresh endpoint dict.
+    backup = {**ENDPOINT, "headers": {"Authorization": "Bearer backup"}}
+    monkeypatch.setattr(run_media, "endpoint_for", lambda model: dict(backup))
+    for _ in range(2):
+        assert [b["file_id"] for b in _media(ex._prepare_messages())] == ["file-2"]
+    assert uploads == [ENDPOINT, backup]
+
+
 def test_other_models_get_exactly_what_they_got_before(workspace, monkeypatch):
     monkeypatch.setattr(run_media, "endpoint_for", lambda model: None)
     ex = _executor(workspace, _Model())

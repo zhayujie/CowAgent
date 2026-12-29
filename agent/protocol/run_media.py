@@ -63,11 +63,19 @@ class RunMedia:
     # Requests
     # ------------------------------------------------------------------ #
 
+    def _set_endpoint(self, endpoint: Optional[Dict[str, Any]]) -> None:
+        # File IDs and upload failures belong to one account. A fallback
+        # can change credentials even when the Files URL stays the same.
+        with self._lock:
+            if endpoint != self._endpoint:
+                self._built.clear()
+                self._endpoint = endpoint
+
     def start_request(self) -> bool:
         """Whether this request may need media or a note about it. Checked per
         request because a fallback can switch the model mid-run."""
         self.in_request = False
-        self._endpoint = endpoint_for(self._ex.model) if self._reader() is not None else None
+        self._set_endpoint(endpoint_for(self._ex.model) if self._reader() is not None else None)
         # A file ``read`` promised still needs a word when it can't be sent.
         return self._endpoint is not None or bool(self._read)
 
@@ -142,7 +150,7 @@ class RunMedia:
         path = self._local_file(str(arguments.get("path") or arguments.get("location") or "").strip())
         if not path:
             return None
-        self._endpoint = endpoint_for(self._ex.model)
+        self._set_endpoint(endpoint_for(self._ex.model))
         if self._endpoint is None:
             return None
         if any(held == path for _, held in self._read) or self._sent_with_query(path):
