@@ -47,6 +47,16 @@ kill $(ps -ef | grep app.py | grep -v grep | awk '{print $2}')
 nohup python3 app.py & tail -f nohup.out
 ```
 
+## 設定ファイルの移行（推奨）
+
+2.3.2 以降、新規のソースデプロイでは `config.json` をコードと分けて `~/.cow` に置き、より安全になりました。既存の環境はそのままでも動作しますが、プロジェクトのルートで次のコマンドを実行して移行することをおすすめします：
+
+```bash
+cow stop
+mkdir -p ~/.cow && mv -n config.json ~/.cow/
+cow start
+```
+
 ## Docker アップグレード
 
 `docker-compose.yml` があるディレクトリで以下を実行します：

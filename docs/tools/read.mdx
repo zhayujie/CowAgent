@@ -39,7 +39,7 @@ Text files in other encodings than UTF-8, such as a GBK CSV from Excel or a UTF-
 
 ## Credential protection
 
-`~/.cow/.env` and CowAgent's own `config.json`, which hold API keys, cannot be read through this tool. Use the `env_config` tool for keys, and the console or `/config` for other settings.
+`~/.cow/.env` and `config.json`, which hold API keys, cannot be read through this tool. Use the `env_config` tool or the console instead.
 
 Other files can be read as usual, but API keys from `config.json`, `~/.cow/.env` and the environment are masked (for example `sk-*****b06`) in the output of every tool before the model sees it.
 

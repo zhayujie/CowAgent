@@ -59,12 +59,11 @@ The Agent's system workspace is located at `~/cow` by default and stores system 
     └── <agent-id>/    # Non-default agent's own workspace
 ```
 
-Configuration, keys and logs are stored separately in the `~/.cow` directory (older installs may keep `config.json` elsewhere, see [Manual Install](/guide/manual-install)):
+Configuration and secret keys are stored separately in the `~/.cow` directory for security:
 
 ```
 ~/.cow/
 ├── config.json        # Models, channels and other settings
-├── run.log            # Run log
 └── .env               # Secret keys for skills
 ```
 

@@ -32,7 +32,7 @@ cow update
 2. 点击 **检查更新**，才会拉取版本信息。这是唯一的网络请求；若有新版本，同一项会变成 **立即更新** 并带一个红点提示。
 3. 点击 **立即更新**。控制台复用 `cow update` 的同一条路径（`git pull`、安装依赖、重装 CLI），然后重启服务。菜单里的 **版本说明** 则会打开 GitHub releases 页面查看完整变更。
 
-更新只操作 git 代码目录：用户数据在仓库之外（`agent_workspace`，默认 `~/cow`），`config.json` 位于 `~/.cow`，旧实例则在项目目录中且已被 gitignore，所以 `git pull` 不会覆盖它们，无需备份。更新前会记录当前 git 提交，如果新代码无法 import，会重置回该提交，且不杀死正在运行的进程。
+更新只操作 git 代码目录：用户数据在仓库之外（`agent_workspace`，默认 `~/cow`），`config.json` 也被 gitignore，所以 `git pull` 不会覆盖它们，无需备份。更新前会记录当前 git 提交，如果新代码无法 import，会重置回该提交，且不杀死正在运行的进程。
 
 更新成功后，控制台会自动重连并显示新版本号。
 
@@ -72,6 +72,16 @@ cow restart
 # 或使用 nohup 直接运行
 kill $(ps -ef | grep app.py | grep -v grep | awk '{print $2}')
 nohup python3 app.py & tail -f nohup.out
+```
+
+## 迁移配置文件（推荐）
+
+2.3.2 起，新的源码部署把 `config.json` 放在 `~/.cow`，与代码目录分开，更安全。旧实例不迁移也能正常使用，建议在项目根目录下执行以下命令迁移：
+
+```bash
+cow stop
+mkdir -p ~/.cow && mv -n config.json ~/.cow/
+cow start
 ```
 
 ## Docker 升级

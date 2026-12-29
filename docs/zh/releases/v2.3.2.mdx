@@ -71,7 +71,7 @@ Agent 可以搜索网络图片，使用支持的模型时还能直接理解音�
 ## 🛠 其他
 
 - **备份与同步**：备份或回滚遇到目录读取失败时中止，同步时保留跳过的文件；Docker 镜像补充 `openssh-client` 和 `procps`（Thanks @ZedingZhang #4410, #4690）。
-- **配置与日志位置**：新部署的配置和日志统一放在 `~/.cow`，不再写入代码目录；代码目录中已有 `config.json` 的实例保持原位置，无需迁移。Agent 不再直接读写 `config.json`，其中的配置在控制台或用 `/config` 修改。
+- **配置文件位置**：新的源码部署把配置和日志放在 `~/.cow`，与代码目录分开；Agent 不再直接读写 `config.json`。
 - **其他修复**：修复 Windows 繁体中文识别、星期显示语言、限流组件关闭和 `hello` 插件问题，更新 `cow update` 说明（Thanks @mubarizmuradov #4559、@nivelux #4551, #4673、@pgqihere #4625、@kevinWangSheng #4613）。
 - **测试与评测**：修复 Windows 下的测试用例；仓库 `eval/` 目录新增记忆与安全评测脚本（Thanks @Luckyou-d #4405, #4418, #4455）。
 
@@ -83,7 +83,7 @@ Agent 可以搜索网络图片，使用支持的模型时还能直接理解音�
 
 升级前请注意：
 
-- 通过 `cow start` 启动且设置了 `COW_DATA_DIR` 时，`nohup.out` 改为写入该目录。
+- 源码部署建议把代码目录中的 `config.json` 移到 `~/.cow`，命令见 [更新升级文档](https://docs.cowagent.ai/zh/guide/upgrade)；不迁移也能正常使用。
 - 预览链接的签名密钥已更换，升级前打开的预览页需要重新打开。
 - 语音输入的结果现在填入输入框，需要手动发送。
 - 未指定 `voice_to_text` 时，优先选择支持流式识别的已配置厂商，其次是主模型所属厂商。
