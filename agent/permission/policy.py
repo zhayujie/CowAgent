@@ -271,6 +271,13 @@ _READ_ONLY_GIT_ENV = frozenset({"GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS"})
 # `PAGER=cat`, `GIT_PAGER=less`: a pager variable is fine with these values.
 _SAFE_PAGERS = frozenset({"", "cat", "less", "more"})
 
+# Where the system keeps its programs. Read-only mode runs a command spelled
+# with a path only from these.
+_SYSTEM_BIN_DIRS = frozenset({
+    "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin",
+})
+_WINDOWS_BIN_DIR_RE = re.compile(r"[a-z]:/windows(/system32)?", re.IGNORECASE)
+
 # git sub-commands that only read the repository.
 _GIT_READ_SUBCOMMANDS = frozenset({
     "status", "log", "diff", "show", "branch", "tag", "remote", "ls-files",
@@ -596,12 +603,14 @@ def _command_name(
     tokens: Sequence[str],
     assignments: Optional[List[str]] = None,
     chdirs: Optional[List[str]] = None,
+    programs: Optional[List[str]] = None,
 ) -> Tuple[Optional[str], List[str]]:
     """Return ``(command, args)``, unwrapping ``VAR=x``/``env``/``nohup``/... .
 
     So ``env FOO=1 nohup rm -rf /`` is classified as ``rm``. The ``VAR=x``
-    words passed over are appended to ``assignments``, and ``env -C`` targets
-    to ``chdirs``, when those lists are given.
+    words passed over are appended to ``assignments``, ``env -C`` targets to
+    ``chdirs``, and each program word as spelled (wrappers, then the command)
+    to ``programs``, when those lists are given.
     """
     args = list(tokens)
     while args:
@@ -621,6 +630,8 @@ def _command_name(
         name = os.path.basename(head).lower()
         if name.endswith(".exe"):
             name = name[:-4]
+        if programs is not None and not (head in _KEYWORDS and len(args) > 1):
+            programs.append(head)
         if name == "env":
             args, chdir = _skip_env_options(args[1:])
             if chdir is not None and chdirs is not None:
@@ -1245,6 +1256,20 @@ def _unsafe_read_only_assignment(assignments: Sequence[str]) -> Optional[str]:
     return None
 
 
+def _outside_system_dirs(program: str, shell: Optional[str]) -> bool:
+    """Whether ``program`` is spelled with a path to somewhere the system does
+    not keep programs, so its file name says nothing about what it does."""
+    windows = shell in _WINDOWS_SHELLS
+    if windows:
+        program = program.replace("\\", "/")
+    if "/" not in program:
+        return False
+    directory = program.rsplit("/", 1)[0]
+    if windows and _WINDOWS_BIN_DIR_RE.fullmatch(directory):
+        return False
+    return directory not in _SYSTEM_BIN_DIRS
+
+
 def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decision:
     command = str(args.get("command") or "").strip()
     if not command:
@@ -1271,7 +1296,8 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
             )
 
         assignments: List[str] = []
-        name, rest = _command_name(tokens, assignments)
+        programs: List[str] = []
+        name, rest = _command_name(tokens, assignments, programs=programs)
         unsafe_var = _unsafe_read_only_assignment(assignments)
         if unsafe_var:
             return _deny(
@@ -1283,6 +1309,13 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
             continue
         if name in _ESCALATION_COMMANDS:
             return _deny(f"'{name}' escalates privileges.", READ_ONLY)
+        by_path = next((p for p in programs if _outside_system_dirs(p, shell)), None)
+        if by_path is not None:
+            return _deny(
+                f"'{by_path}' names a program by path, so this session cannot tell "
+                f"what it does. Run the command by its name.",
+                READ_ONLY,
+            )
         if name == "git":
             decision = _check_git_read_only(rest)
             if not decision.allowed:
