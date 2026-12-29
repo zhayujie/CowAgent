@@ -423,6 +423,9 @@ class DeepSeekBot(Bot, OpenAICompatibleBot):
                     logger.warning(f"[DEEPSEEK] JSON decode error: {e}, data: {data_str[:200]}")
                     continue
 
+                if not isinstance(chunk, dict):
+                    continue
+
                 if chunk.get("error"):
                     error_data = chunk["error"]
                     error_msg = error_data.get("message", "Unknown error") if isinstance(error_data, dict) else str(error_data)
@@ -435,10 +438,15 @@ class DeepSeekBot(Bot, OpenAICompatibleBot):
                 if isinstance(chunk.get("usage"), dict):
                     stream_usage = chunk["usage"]
 
-                if not chunk.get("choices"):
+                choices = chunk.get("choices")
+                if not isinstance(choices, list) or not choices:
                     continue
-                choice = chunk["choices"][0]
-                delta = choice.get("delta", {})
+                choice = choices[0]
+                if not isinstance(choice, dict):
+                    continue
+                delta = choice.get("delta")
+                if not isinstance(delta, dict):
+                    delta = {}
 
                 if choice.get("finish_reason"):
                     finish_reason = choice["finish_reason"]
@@ -468,17 +476,24 @@ class DeepSeekBot(Bot, OpenAICompatibleBot):
                         }]
                     }
 
-                if "tool_calls" in delta and delta["tool_calls"]:
-                    for tool_call_chunk in delta["tool_calls"]:
+                tool_calls = delta.get("tool_calls")
+                if isinstance(tool_calls, list):
+                    for tool_call_chunk in tool_calls:
+                        if not isinstance(tool_call_chunk, dict):
+                            continue
                         index = tool_call_chunk.get("index", 0)
+                        func = tool_call_chunk.get("function")
+                        if not isinstance(func, dict):
+                            func = {}
                         if index not in current_tool_calls:
                             current_tool_calls[index] = {
                                 "id": tool_call_chunk.get("id", ""),
-                                "name": tool_call_chunk.get("function", {}).get("name", ""),
+                                "name": func.get("name", ""),
                                 "arguments": "",
                             }
-                        if "function" in tool_call_chunk and "arguments" in tool_call_chunk["function"]:
-                            current_tool_calls[index]["arguments"] += tool_call_chunk["function"]["arguments"]
+                        arguments = func.get("arguments")
+                        if isinstance(arguments, str):
+                            current_tool_calls[index]["arguments"] += arguments
 
                         yield {
                             "choices": [{
