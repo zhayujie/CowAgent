@@ -213,3 +213,69 @@ def test_the_session_team_panel_reports_an_owner_addressed_by_alias(registry):
     assert state["owner"]["id"] == "agent-abc"
     # The owner is not offered as a teammate to invite into its own conversation.
     assert [item["id"] for item in state["candidates"]] == ["ops"]
+
+
+def test_multi_mention_leading_chain_resolves_in_order():
+    from agent.team_addressing import addressed_agent_ids
+
+    assert addressed_agent_ids("@运维 @队长 检查一下", ROSTER) == ["ops", "leader"]
+    assert addressed_agent_ids("@ops, @leader, please check", ROSTER) == ["ops", "leader"]
+    assert addressed_agent_ids("@运维、@运维主管：请确认", ROSTER) == ["ops", "ops-lead"]
+    assert addressed_agent_ids("@ops; @leader check", ROSTER) == ["ops", "leader"]
+    assert addressed_agent_ids("@ops\n@leader check", ROSTER) == ["ops", "leader"]
+
+
+def test_multi_mention_deduplicates_and_preserves_order():
+    from agent.team_addressing import addressed_agent_ids
+
+    assert addressed_agent_ids("@运维 @ops @队长 @运维 hi", ROSTER) == ["ops", "leader"]
+
+
+def test_multi_mention_stops_at_clause_terminators_and_body_text():
+    from agent.team_addressing import addressed_agent_ids
+
+    # Mid-sentence mention without a leading address still returns empty.
+    assert addressed_agent_ids("帮我 @运维 和 @队长 一下", ROSTER) == []
+    # Body text between mentions is not a leading address chain.
+    assert addressed_agent_ids("@队长 say hi @运维 hello", ROSTER) == ["leader"]
+    # Colon / exclamation / question / full stop end the address prefix.
+    assert addressed_agent_ids("@队长: @运维 is down", ROSTER) == ["leader"]
+    assert addressed_agent_ids("@队长：@运维 挂了", ROSTER) == ["leader"]
+    assert addressed_agent_ids("@队长！@运维 快看", ROSTER) == ["leader"]
+    # Unknown mention ends the chain cleanly.
+    assert addressed_agent_ids("@队长 @财务 @运维 报销", ROSTER) == ["leader"]
+
+
+def test_strip_addressed_prefix_drops_entire_leading_chain():
+    from agent.team_addressing import strip_addressed_prefix
+
+    assert strip_addressed_prefix("@ops @leader check logs", ROSTER) == "check logs"
+    assert strip_addressed_prefix("@运维、@运维主管：请处理", ROSTER) == "请处理"
+    # Bare multi-address without body stays verbatim rather than becoming empty.
+    assert strip_addressed_prefix("@ops @leader", ROSTER) == "@ops @leader"
+    assert strip_addressed_prefix("@ops @leader   ", ROSTER) == "@ops @leader   "
+    # Non-addressed message is unchanged.
+    assert strip_addressed_prefix("帮我 @运维 一下", ROSTER) == "帮我 @运维 一下"
+
+
+def test_stamp_speaker_from_channel_records_multi_mentions(registry):
+    from types import SimpleNamespace
+
+    from agent.team_addressing import stamp_speaker_from_channel
+
+    ch = SimpleNamespace(bound_agent_id="agent-abc", members=["ops"])
+    ctx = {}
+    stamp_speaker_from_channel(ch, ctx, "@CowAgent @Ops please check")
+    assert ctx["speaker_agent_ids"] == ["agent-abc", "ops"]
+    # Owner is first, so single speaker_agent_id stays unset (owner speaks first).
+    assert "speaker_agent_id" not in ctx
+
+    ctx2 = {}
+    stamp_speaker_from_channel(ch, ctx2, "@Ops @CowAgent please check")
+    assert ctx2["speaker_agent_ids"] == ["ops", "agent-abc"]
+    assert ctx2["speaker_agent_id"] == "ops"
+
+    ctx3 = {}
+    stamp_speaker_from_channel(ch, ctx3, "@Ops please check")
+    assert "speaker_agent_ids" not in ctx3
+    assert ctx3["speaker_agent_id"] == "ops"

@@ -103,6 +103,22 @@ def task_link(task: dict) -> str:
     return f"[#{task['id']} {title}]({TASK_LINK_PREFIX}{task['id']})"
 
 
+def task_url(task: dict) -> str:
+    """The task's page in the Web console. Empty for the console's own tasks,
+    which show as cards, and while no ``web_public_url`` is configured."""
+    from config import conf
+
+    if (task.get("origin") or {}).get("channel_type") in (None, "", "web"):
+        return ""
+    base = str(conf().get("web_public_url") or "").strip().rstrip("/")
+    return f"{base}/task/{task['id']}" if base.startswith(("http://", "https://")) else ""
+
+
+def task_url_note(task: dict) -> str:
+    url = task_url(task)
+    return i18n.t(f"任务页面：{url}", f"Task page: {url}") if url else ""
+
+
 def done_heading(task_id: int, title: str, link: bool = False) -> str:
     """The first line of a finished task's result. A reply quoting it names the
     task by these words (see the ``task`` tool), so they must stay as they are."""

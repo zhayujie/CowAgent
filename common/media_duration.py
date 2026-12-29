@@ -6,6 +6,7 @@ report 0 and the caller keeps its own fallback.
 """
 
 import subprocess
+from decimal import Decimal
 
 from common.log import logger
 
@@ -22,7 +23,11 @@ def get_video_duration_ms(file_path: str, timeout: int = 10) -> int:
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         if result.returncode == 0:
-            return int(float(result.stdout.strip()) * 1000)
+            # Binary floats can turn 1.001000 seconds into 1000.999... ms.
+            seconds = Decimal(result.stdout.strip())
+            if not seconds.is_finite() or seconds < 0:
+                return 0
+            return int(seconds * 1000)
         logger.warning(f"[MediaDuration] ffprobe failed for {file_path}: {result.stderr}")
         return 0
     except FileNotFoundError:

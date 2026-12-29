@@ -7,6 +7,7 @@ tool answers with a precise local time, and the runtime section renders the
 date but never a time of day.
 """
 import re
+from datetime import datetime, timezone
 
 from agent.prompt.builder import _build_runtime_section, _build_tooling_section
 from agent.tools.current_time.current_time import TimeTool, current_time_info
@@ -22,6 +23,19 @@ def test_tool_returns_precise_local_time():
     assert result.status == "success"
     text = result.result
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \S+ \(UTC[+-]\d{2}(:\d{2})?\)", text), text
+
+
+def test_weekday_uses_app_language_even_with_a_french_time_locale(monkeypatch):
+    class FrenchDateTime(datetime):
+        def strftime(self, fmt):
+            return "samedi" if fmt == "%A" else super().strftime(fmt)
+
+    now = FrenchDateTime(2026, 9, 26, tzinfo=timezone.utc)
+    monkeypatch.setattr("agent.tools.current_time.current_time.now_in_timezone", lambda: now)
+    monkeypatch.setattr("common.i18n.get_language", lambda: "en")
+    assert current_time_info()["weekday"] == "Saturday"
+    monkeypatch.setattr("common.i18n.get_language", lambda: "zh")
+    assert current_time_info()["weekday"] == _fixed_time_info()["weekday"]
 
 
 def test_time_info_shape():

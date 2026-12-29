@@ -307,7 +307,11 @@ class DeepSeekVoice(Voice):
                 if isinstance(data, dict):
                     duration_ms += data.get("duration_ms") or 0
             if not texts:
-                return Reply(ReplyType.ERROR, _t("没有识别到说话内容，请再说一次", "No speech detected, please try again"))
+                return Reply(
+                    ReplyType.ERROR,
+                    _t("没有识别到说话内容，请再说一次", "No speech detected, please try again"),
+                    no_speech=True,
+                )
 
             text = _join_texts(texts)
             logger.info(f"[DeepSeekVoice] voiceToText text={text} duration_ms={duration_ms}")
@@ -365,7 +369,7 @@ class DeepSeekVoice(Voice):
 
             file_name = (
                 TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-                + str(random.randint(0, 1000)) + ".wav"
+                + "%08x" % random.getrandbits(32) + ".wav"
             )
             # A synthesis failure after streaming started cuts the connection;
             # save_response raises then and never leaves a truncated file behind.

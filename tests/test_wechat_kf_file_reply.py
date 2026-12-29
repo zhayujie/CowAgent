@@ -139,6 +139,38 @@ class TestWechatKfFileReply(unittest.TestCase):
         # _send_text(self, external_userid, open_kfid, content)
         self.assertEqual(sent_texts[0][2], "今日报告已生成：12 条告警，3 条待处理。")
 
+    def _send_file_with_note(self, note, errcode=0):
+        channel = _channel()
+        sent = []
+
+        def post(payload):
+            sent.append(payload)
+            return {"errcode": errcode if payload["msgtype"] == "text" else 0}
+
+        channel._post_send_msg = post
+        payload = Path(__file__).with_suffix(".bin")
+        payload.write_bytes(b"report-bytes")
+        self.addCleanup(payload.unlink)
+        reply = Reply(ReplyType.FILE, "file://{}".format(payload))
+        reply.text_content = note
+        with patch("time.sleep"):
+            channel.send(reply, _ctx())
+        return sent
+
+    def test_a_long_note_arrives_whole_before_the_file(self):
+        """One message holds 2048 bytes, about 680 Chinese characters."""
+        note = "**今日报告**\n" + "".join(f"第{i}条，进展正常。" for i in range(200))
+        sent = self._send_file_with_note(note)
+        texts = [p["text"]["content"] for p in sent[:-1]]
+        self.assertEqual(sent[-1]["msgtype"], "file")
+        self.assertLessEqual(max(len(t.encode("utf-8")) for t in texts), 2048)
+        self.assertTrue(texts[0].startswith("今日报告"))
+        self.assertTrue("".join(texts).endswith("第199条，进展正常。"))
+
+    def test_a_rejected_note_does_not_hold_back_the_file(self):
+        sent = self._send_file_with_note("今日报告已生成。", errcode=95001)
+        self.assertEqual(sent[-1]["msgtype"], "file")
+
 
 if __name__ == "__main__":
     unittest.main()

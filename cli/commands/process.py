@@ -8,7 +8,7 @@ from typing import List, Optional
 
 import click
 
-from cli.utils import _ensure_project_on_path, get_project_root, load_config_json
+from cli.utils import _ensure_project_on_path, get_data_root, get_project_root, load_config_json
 
 _IS_WIN = sys.platform == "win32"
 
@@ -39,7 +39,7 @@ def _get_pid_file():
 
 
 def _get_log_file():
-    return os.path.join(get_project_root(), "nohup.out")
+    return os.path.join(get_data_root(), "nohup.out")
 
 
 def _is_pid_alive(pid: int) -> bool:

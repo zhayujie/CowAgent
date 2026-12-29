@@ -9,6 +9,10 @@ from translate.factory import create_translator
 from voice.factory import create_voice
 
 
+# ASR vendors that auto mode prefers to the main model's: text comes while the user talks.
+STREAMING_ASR = ("dashscope", "volcengine")
+
+
 @singleton
 class Bridge(object):
     def __init__(self):
@@ -113,9 +117,10 @@ class Bridge(object):
 
     # ASR vendors in the web console's order, each with its api key field.
     _ASR_KEYS = (
+        ("dashscope_api_key", "dashscope"),
+        ("volcengine_speech_api_key", "volcengine"),
         ("deepseek_api_key", "deepseek"),
         ("open_ai_api_key", "openai"),
-        ("dashscope_api_key", "dashscope"),
         ("zhipu_ai_api_key", "zhipu"),
         ("mimo_api_key", "mimo"),
         ("cowagent_api_key", "cowagent"),
@@ -149,17 +154,18 @@ class Bridge(object):
     @classmethod
     def _auto_pick_voice_to_text(cls) -> str:
         """Pick an ASR provider by configured api keys when voice_to_text is
-        unset. Order matches the web console: deepseek → openai → dashscope →
-        zhipu → mimo → cowagent → linkai. Falls back to 'openai' when nothing
-        is configured so the original "missing key" error is preserved.
+        unset. Order matches the web console: dashscope → volcengine →
+        deepseek → openai → zhipu → mimo → cowagent → linkai. Falls back to
+        'openai' when nothing is configured so the original "missing key"
+        error is preserved.
         """
         return cls._pick_by_api_key(cls._ASR_KEYS) or "openai"
 
     def _voice_to_text_chain(self) -> list:
         """ASR providers to try in order. An explicitly chosen provider is
         used alone, so audio never reaches a vendor the user did not pick.
-        Auto mode starts with the main model's vendor, then every other
-        vendor that has an api key.
+        Auto mode starts with a vendor that can stream, then the main model's
+        vendor, then every other vendor that has an api key.
         """
         explicit = (conf().get("voice_to_text") or "").strip()
         legacy_linkai = (explicit == "openai" and conf().get("use_linkai")
@@ -167,13 +173,14 @@ class Bridge(object):
         if explicit and not legacy_linkai:
             return [explicit]
 
-        chain = []
+        streaming = () if legacy_linkai else STREAMING_ASR
+        chain = [p for k, p in self._ASR_KEYS if p in streaming and self._has_key(k)]
         chat_type = str(self.btype.get("chat") or "")
         main = self._ASR_BY_CHAT.get(chat_type)
         main_key = next((k for k, p in self._ASR_KEYS if p == main), "")
         if chat_type.startswith("custom:"):
             chain.append(chat_type)
-        elif main_key and self._has_key(main_key):
+        elif main_key and self._has_key(main_key) and main not in chain:
             chain.append(main)
         for key, provider in self._ASR_KEYS:
             if provider not in chain and self._has_key(key):
@@ -229,6 +236,10 @@ class Bridge(object):
                 reason = e
             logger.warning(f"[Bridge] voice_to_text via {provider} failed ({reason}), trying the next provider")
         return self._asr_bot(chain[-1]).voiceToText(voiceFile)
+
+    def voice_to_text_providers(self) -> list:
+        """The ASR providers audio may go to, in the order they are tried."""
+        return self._voice_to_text_chain()
 
     def _asr_bot(self, provider: str):
         if provider not in self.asr_bots:

@@ -157,7 +157,7 @@ class ToolBridge:
             if tool is None:
                 return {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}
             args = params.get("arguments")
-            return _result(tool.execute(args if isinstance(args, dict) else {}))
+            return _result(tool.execute_tool(args if isinstance(args, dict) else {}))
         raise LookupError(f"method not supported: {method}")
 
 

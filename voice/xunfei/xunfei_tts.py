@@ -133,8 +133,6 @@ def on_open(ws):
         d = json.dumps(d)
         # print("------>开始发送文本数据")
         ws.send(d)
-        if os.path.exists(outfile):
-            os.remove(outfile)
 
     thread.start_new_thread(run, ())
 
@@ -182,6 +180,8 @@ def xunfei_tts(APPID, APIKey, APISecret,BusinessArgsTTS, Text, OutFile):
         stream_error = None
         stream_completed = False
         outfile = OutFile
+        if os.path.exists(outfile):
+            os.remove(outfile)
         wsParam1 = Ws_Param(APPID,APIKey,APISecret,BusinessArgsTTS,Text)
         wsParam = wsParam1
         websocket.enableTrace(False)

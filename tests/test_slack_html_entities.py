@@ -15,6 +15,7 @@ def test_inbound_text_and_captions_decode_slack_entities(monkeypatch, is_group, 
     ch = cls.__new__(cls)
     ch.bot_user_id = "UBOT"
     ch._received_msgs = {}
+    ch._bot_threads = {}
     ch._compose_context = lambda ctype, content, **kwargs: mod.Context(ctype, content, kwargs)
     handled = []
     ch.produce = handled.append

@@ -13,6 +13,7 @@ import type {PickedFile} from '../media/types';
 import type {AgentProfile} from '../protocol/resources';
 import {readJSON, writeJSON} from '../storage/kv';
 import {resetOnSignOut} from './reset';
+import {useServerStore} from './serverStore';
 
 interface AgentState {
   /** Enabled Agents, the ones chats can go to. */
@@ -37,7 +38,13 @@ interface AgentState {
   setKnowledgeMode: (agentId: string, mode: 'shared' | 'own') => Promise<void>;
 }
 
-const CURRENT_KEY = 'agent:current';
+/** Where the choice was kept when all servers shared one. */
+const SHARED_KEY = 'agent:current';
+/** Kept per server: the chat a server is left on is read back from its own Agent. */
+const currentKey = () => `${SHARED_KEY}:${useServerStore.getState().activeId}`;
+
+const readCurrent = async () =>
+  (await readJSON<string | null>(currentKey(), null)) ?? readJSON<string | null>(SHARED_KEY, null);
 
 export const useAgentStore = create<AgentState>((set, get) => ({
   agents: [],
@@ -50,7 +57,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const server = http.getBaseUrl();
     const [res, saved] = await Promise.all([
       getAgents(),
-      get().currentId ? Promise.resolve(get().currentId) : readJSON<string | null>(CURRENT_KEY, null),
+      get().currentId ? Promise.resolve(get().currentId) : readCurrent(),
     ]);
     // A roster from the server just left must not land on the next one.
     if (http.getBaseUrl() !== server) {
@@ -75,7 +82,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       return;
     }
     set({currentId: agentId});
-    writeJSON(CURRENT_KEY, agentId).catch(() => undefined);
+    writeJSON(currentKey(), agentId).catch(() => undefined);
   },
 
   update: async (agentId, patch) => {
@@ -105,7 +112,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     await get().load();
     const after = get().currentId;
     if (after !== before) {
-      writeJSON(CURRENT_KEY, after).catch(() => undefined);
+      writeJSON(currentKey(), after).catch(() => undefined);
     }
   },
 

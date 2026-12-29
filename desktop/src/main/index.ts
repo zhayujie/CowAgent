@@ -11,6 +11,7 @@ import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateL
 import { setupThemeIPC, loadAppConfig } from './themes'
 import { setupHttpRelayIPC } from './http-relay'
 import { startComputerOverlay } from './computer-overlay'
+import { isExternalUrl } from './external-url'
 import {
   setupAppIconIPC,
   applyCachedAppIcon,
@@ -500,16 +501,16 @@ function createWindow() {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    if (isExternalUrl(url)) void shell.openExternal(url)
+    else console.warn(`[Electron] Not opening: ${url}`)
     return { action: 'deny' }
   })
 
-  // Last-resort backstop for a stray file drop: Chromium would navigate the
-  // renderer to the dropped file and the UI would be gone until restart.
-  // Renderer reloads keep the same URL, so they are unaffected.
+  // The window only ever shows the app, so a stray file drop does not replace
+  // the UI. Renderer reloads keep the same URL, so they are unaffected.
   mainWindow.webContents.on('will-navigate', (e, url) => {
-    if (url.startsWith('file:') && url !== mainWindow?.webContents.getURL()) {
-      console.warn(`[Electron] Blocked navigation to dropped file: ${url}`)
+    if (url !== mainWindow?.webContents.getURL()) {
+      console.warn(`[Electron] Blocked navigation: ${url}`)
       e.preventDefault()
     }
   })
@@ -909,7 +910,11 @@ app.whenReady().then(async () => {
   // permission requests isn't guaranteed without an explicit handler across
   // Electron versions/platforms, so allow them; other permission types keep
   // the same default allow behavior the app had without a handler.
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(true))
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    // A frame navigating to another scheme asks here rather than opening a window.
+    if (permission !== 'openExternal') return callback(true)
+    callback(isExternalUrl((details as { externalURL?: string }).externalURL))
+  })
 
   // On macOS the Chromium-layer handler above isn't enough: getUserMedia also
   // needs system-level (TCC) microphone authorization, which only the native

@@ -127,6 +127,20 @@ def test_endpoint_event_is_discovered_before_the_deadline():
     assert stream.lines_read == 3
 
 
+def test_initial_bom_does_not_hide_the_endpoint():
+    client = _client()
+    stream = _FakeStream([
+        b"\xef\xbb\xbfdata: /messages?sessionId=abc\n",
+        b"event: endpoint\n",
+        b"\n",
+    ])
+
+    with patch("urllib.request.urlopen", return_value=stream):
+        endpoint = client._sse_discover_endpoint()
+
+    assert endpoint == "http://mcp.test/messages?sessionId=abc"
+
+
 def test_keepalives_do_not_break_discovery_that_finishes_in_time(monkeypatch):
     """Keepalives are legitimate, so bailing on the first one would satisfy the
     test above while breaking every real server, which warms the stream for a
@@ -149,3 +163,46 @@ def test_shipped_deadline_stays_within_the_transport_timeouts():
     cannot hold up the servers behind it for long; the other HTTP calls in
     this module top out at 30s."""
     assert 0 < mcp_client._SSE_DISCOVERY_TIMEOUT <= 30
+
+
+def test_json_endpoint_resolves_relative_uri_against_sse_base():
+    client = _client()
+    stream = _FakeStream([
+        b"event: endpoint\n",
+        b'data: {"uri": "/messages?sessionId=abc"}\n',
+        b"\n",
+    ])
+
+    with patch("urllib.request.urlopen", return_value=stream):
+        endpoint = client._sse_discover_endpoint()
+
+    assert endpoint == "http://mcp.test/messages?sessionId=abc"
+
+
+def test_non_endpoint_sse_event_is_skipped_before_endpoint():
+    client = _client()
+    stream = _FakeStream([
+        b"event: ping\n",
+        b"data: ok\n",
+        b"\n",
+        b"event: endpoint\n",
+        b"data: /messages?sessionId=abc\n",
+    ])
+
+    with patch("urllib.request.urlopen", return_value=stream):
+        endpoint = client._sse_discover_endpoint()
+
+    assert endpoint == "http://mcp.test/messages?sessionId=abc"
+
+
+def test_relative_path_starting_with_http_resolves_against_sse_base():
+    client = _client()
+    stream = _FakeStream([
+        b"event: endpoint\n",
+        b"data: http_rpc?sessionId=abc\n",
+    ])
+
+    with patch("urllib.request.urlopen", return_value=stream):
+        endpoint = client._sse_discover_endpoint()
+
+    assert endpoint == "http://mcp.test/http_rpc?sessionId=abc"

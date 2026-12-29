@@ -135,6 +135,23 @@ FLAG_WRITES = [
     "awk -p '{}'",
     "awk --profile=x '{}'",
     "awk -f prog.awk f",
+    'awk \'BEGIN { x = /a"b/; system("id") }\'',
+    'awk \'BEGIN { if (1) /a"b/; system("id") }\'',
+    'awk \'BEGIN { x = 1 + /a"b/; system("id") }\'',
+    'awk \'BEGIN { x = /[]/"]/; system("id") }\'',
+    'awk \'BEGIN { x = /[[:alpha:]/"]/; system("id") }\'',
+    'awk \'BEGIN { x = /[[:a]/; system("id") # :] ]/\n}\'',
+    'awk --posix \'BEGIN { x = case / 1; system("id") # / }\'',
+    'awk \'BEGIN { switch ($0) { case /a"b/: system("id") } }\'',
+    'awk \'BEGIN { x = /a\\\r\n"b/; system("id") # " }\'',
+    'awk \'BEGIN { x = 2 \\\n/ 1; system("id") # /\n}\'',
+    'awk \'BEGIN { x = "a\\\r\n"; system("id") }\'',
+    'awk \'BEGIN { system \\\n ("id") }\'',
+    'awk \'BEGIN { print 1 \\\n > "/etc/passwd" }\'',
+    'awk \'BEGIN { print 1,\n 2 > "/etc/passwd" }\'',
+    'awk \'BEGIN { print 1, \\\n\n 2 > "/etc/passwd" }\'',
+    'awk \'BEGIN { print 1 > "/dev/null" ".pwn" }\'',
+    'awk \'BEGIN { print 1 > "/dev/null" var }\'',
     # the rest
     "find . -fprint0 F",
     "sort --compress-program=P f",
@@ -148,6 +165,16 @@ FLAG_WRITES = [
     "uniq - b",
     "less -o out file",
     "file -C -m m",
+    # bat runs its --pager command once paging is on
+    "bat --paging=always --pager P f",
+    "bat --pager=P f",
+    # bat writes its config file and its syntax/theme cache
+    "bat --generate-config-file",
+    "bat cache --build",
+    "bat cache --build --source src --target out",
+    "bat cache -b",
+    "bat cache --clear",
+    "bat cache -c",
 ]
 
 
@@ -180,6 +207,14 @@ FLAG_READS = [
     "awk -F: '{print $1 > \"/dev/stderr\"}' f",
     "awk '{ if ($1 > 5) print }' f",
     "awk '{print ($1 > 5)}' f",
+    "awk '{print $1 >= 5}' f",
+    "awk '{ if (1) /a|b/; print $1 }' f",
+    "awk '{ print 1 + /a|b/ }' f",
+    "awk '/[]/|]/ { print }' f",
+    'awk \'BEGIN { switch ($1) { case /a|b/: print "hit" } }\'',
+    'awk \'BEGIN { x = /a\\\r\n|b/; print x }\'',
+    'awk \'BEGIN { for (i=0; i<1; print "ok" > "/dev/stderr") i++ }\'',
+    'awk \'BEGIN { print 1 > ("/dev/stderr") }\'',
     "awk '$0 ~ /x|y/' f",
     "awk '{printf \"%s|%s\\n\", $1, $2}' f",
     "awk 'BEGIN{FS=\"|\"} {print $2}' f",
@@ -187,6 +222,12 @@ FLAG_READS = [
     "rg --pre-glob '*.gz' foo",
     "uniq -c f",
     "yq '.a' f.yaml",
+    "bat --paging=never f",
+    "bat -p f",
+    "bat cache",
+    "bat ./cache --plain",
+    "bat f cache --plain",
+    "bat --config-file",
 ]
 
 

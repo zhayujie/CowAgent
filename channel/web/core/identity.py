@@ -52,7 +52,10 @@ def device_id() -> str:
                 with open(path, "r", encoding="utf-8") as f:
                     value = f.read().strip()
         except OSError as e:
-            logger.warning(f"[Identity] Could not read {path}: {e}")
+            # Clients know this device by its id and hold their token back from
+            # any other: the one on disk must outlive a failed read.
+            logger.warning(f"[Identity] Could not read {path}, trying again next time: {e}")
+            return ""
         if not _ID_RE.match(value):
             value = "dev_" + secrets.token_hex(8)
             try:

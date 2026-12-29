@@ -212,8 +212,9 @@ _PARENT_CANCELLED = "The parent run was cancelled."
 class _RunRecord:
     """Share one terminal result between the supervisor and a late worker."""
 
-    def __init__(self):
+    def __init__(self, on_state=None):
         self._lock = threading.Lock()
+        self._on_state = on_state
         self._store = None
         self._run_id = ""
         self._result = None
@@ -225,12 +226,18 @@ class _RunRecord:
             if self._result is not None:
                 _close_run(store, run_id, self._result)
 
-    def finish(self, result):
+    def finish(self, result, *, cancel_event=None):
         with self._lock:
-            if self._result is None:
-                self._result = result
-                _close_run(self._store, self._run_id, result)
-            return self._result
+            if self._result is not None:
+                return self._result
+            self._result = result
+            if cancel_event is not None:
+                cancel_event.set()
+            _close_run(self._store, self._run_id, result)
+        # Only the thread that settled the run publishes its result. A slow
+        # observer must not keep the other thread waiting on this lock.
+        _notify(self._on_state, result["task_index"], result)
+        return result
 
 # Time left on the budget when a still-running sub agent is told to wrap up,
 # so it can write a report from what it has instead of being cut off with
@@ -243,29 +250,24 @@ _WRAP_UP_INSTRUCTION = (
 )
 
 
-def _unfinished(index: int, template, status: str, error: str, on_state=None) -> Dict[str, Any]:
+def _unfinished(index: int, template, status: str, error: str) -> Dict[str, Any]:
     """Result for a task that was stopped or timed out instead of finishing."""
-    result = {"task_index": index, "subagent_type": template.name,
-              "status": status, "error": error}
-    _notify(on_state, index, result)
-    return result
+    return {"task_index": index, "subagent_type": template.name,
+            "status": status, "error": error}
 
 
 def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
              on_state=None, on_event=None, steer_inbox=None, run_record=None) -> Dict[str, Any]:
+    run_record = run_record or _RunRecord(on_state)
     if cancel_event.is_set():
-        return _unfinished(index, template, "cancelled", _PARENT_CANCELLED, on_state)
+        return run_record.finish(_unfinished(index, template, "cancelled", _PARENT_CANCELLED))
     started = time.monotonic()
     run_id = uuid.uuid4().hex[:12]
     # Before identity_scope below, so the parent's run id is still ambient.
     run_store = _open_run(parent, run_id, template)
-    run_record = run_record or _RunRecord()
     run_record.register(run_store, run_id)
     if cancel_event.is_set():
-        result = run_record.finish({"task_index": index, "subagent_type": template.name,
-                                    "status": "cancelled", "error": _PARENT_CANCELLED})
-        _notify(on_state, index, result)
-        return result
+        return run_record.finish(_unfinished(index, template, "cancelled", _PARENT_CANCELLED))
     result: Dict[str, Any] = {"task_index": index, "subagent_type": template.name}
     _notify(on_state, index, {"status": "running", "subagent_type": template.name})
 
@@ -275,7 +277,9 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
             # Same contract as _notify: watching a run must not be able to
             # break it.
             try:
-                on_event(index, event)
+                # A blocked tool can return after its parent has closed the task.
+                if not cancel_event.is_set():
+                    on_event(index, event)
             except Exception as e:
                 logger.debug(f"[SubAgent] event callback failed: {e}")
 
@@ -298,9 +302,7 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
         result["error"] = str(e)
 
     result["duration_seconds"] = round(time.monotonic() - started, 2)
-    run_record.finish(result)
-    _notify(on_state, index, result)
-    return result
+    return run_record.finish(result)
 
 
 def run_tasks(
@@ -334,7 +336,7 @@ def run_tasks(
     from agent.protocol.steer import SteerInbox
 
     cancel_events = [threading.Event() for _ in tasks]
-    run_records = [_RunRecord() for _ in tasks]
+    run_records = [_RunRecord(on_state) for _ in tasks]
     steer_inboxes = [SteerInbox() for _ in tasks]
     resolved = []
     for task in tasks:
@@ -342,7 +344,7 @@ def run_tasks(
         resolved.append(templates[name] if name in templates else templates[_default_name(templates)])
 
     if cancel_event is not None and cancel_event.is_set():
-        return [_unfinished(i, t, "cancelled", _PARENT_CANCELLED, on_state)
+        return [run_records[i].finish(_unfinished(i, t, "cancelled", _PARENT_CANCELLED))
                 for i, t in enumerate(resolved)]
 
     pool = ThreadPoolExecutor(
@@ -393,15 +395,9 @@ def run_tasks(
                     # down at its next checkpoint, which may be a whole LLM
                     # response away, and will not report this itself.
                     future.cancel()
-                    result = run_records[index].finish({
-                        "task_index": index,
-                        "subagent_type": resolved[index].name,
-                        "status": "cancelled" if stopped else "timeout",
-                        "error": _PARENT_CANCELLED if stopped else timeout_error,
-                    })
-                    cancel_events[index].set()
-                    results[index] = result
-                    _notify(on_state, index, result)
+                    result = _unfinished(index, resolved[index], "cancelled" if stopped else "timeout",
+                                         _PARENT_CANCELLED if stopped else timeout_error)
+                    results[index] = run_records[index].finish(result, cancel_event=cancel_events[index])
                 break
             # Bounded so a user Stop reaches the children while they still run.
             wait(list(pending.values()), timeout=min(remaining, _POLL_SECONDS),

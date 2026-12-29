@@ -7,8 +7,7 @@ import {
   File as FileIcon,
   Loader2,
   AtSign,
-  Folder,
-  Mic
+  Folder
 } from 'lucide-react'
 import { t, tf, getLang } from '../i18n'
 import { product } from '@product'
@@ -20,6 +19,8 @@ import apiClient from '../api/client'
 import { PaperPlaneIcon } from './icons'
 import { WORKSPACE_DRAG_TYPE } from './FileTree'
 import { iconFor, colorFor } from '../lib/fileKind'
+import { useDictation } from '../hooks/useDictation'
+import MicButton, { ComposerTip } from './MicButton'
 import WorkspaceSelector from './WorkspaceSelector'
 import PermissionSelector from './PermissionSelector'
 import ModelSelector from './ModelSelector'
@@ -33,15 +34,6 @@ import { useMessageQueueStore, MESSAGE_QUEUE_MAX, type QueuedMessage } from '../
 
 export type ChatInputHandle = (text: string, attachments: Attachment[]) => void
 
-// Voice input needs MediaRecorder + getUserMedia; hide the mic when absent.
-const micSupported =
-  typeof navigator !== 'undefined' &&
-  !!navigator.mediaDevices?.getUserMedia &&
-  typeof window.MediaRecorder !== 'undefined'
-
-// Dispatched on window to start or stop voice input from outside the input.
-export const VOICE_TOGGLE_EVENT = 'cow:toggle-voice'
-
 interface SlashCommand {
   cmd: string
   desc: string
@@ -51,8 +43,8 @@ interface SlashCommand {
 }
 
 interface ChatInputProps {
-  /** `voiceUrl`: `message` is the transcript of that mic recording. */
-  onSend: (message: string, attachments: Attachment[], voiceUrl?: string) => void
+  /** `spoken`: the message was dictated, so the reply may be read out. */
+  onSend: (message: string, attachments: Attachment[], spoken?: boolean) => void
   onNewChat: () => void
   onStop: () => void
   onClearContext: () => void
@@ -121,159 +113,26 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Voice input: record via MediaRecorder, transcribe via the configured ASR
-  // provider and send it as a voice message (same flow as the web console's
-  // mic button).
-  const [micState, setMicState] = useState<'idle' | 'recording' | 'busy'>('idle')
-  const voiceSendableRef = useRef(false)
-  voiceSendableRef.current = !isStreaming && !compacting
-  const [micError, setMicError] = useState('')
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const streamRef = useRef<MediaStream | null>(null)
-  const chunksRef = useRef<Blob[]>([])
-  const micStartedAtRef = useRef(0)
-  const micErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const pickMicMimeType = () => {
-    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
-    for (const m of candidates) {
-      if (window.MediaRecorder.isTypeSupported?.(m)) return m
-    }
-    return ''
-  }
-
-  const flashMicError = (msg: string) => {
-    setMicError(msg)
-    if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current)
-    micErrorTimerRef.current = setTimeout(() => setMicError(''), 2500)
-  }
-
-  const stopMicStream = () => {
-    streamRef.current?.getTracks().forEach((tr) => tr.stop())
-    streamRef.current = null
-  }
-
-  const uploadRecording = async (blob: Blob) => {
-    setMicState('busy')
-    const recordedSid = draftSidRef.current
-    try {
-      const res = await apiClient.voiceAsr(blob)
-      const recognized = res.status === 'success' ? (res.text || '').trim() : ''
-      if (recognized && res.audio_url && voiceSendableRef.current && draftSidRef.current === recordedSid) {
-        onSend(recognized, [], res.audio_url)
-      } else if (recognized) {
-        // A running reply, a compaction or a switched conversation can't take
-        // it now: leave the transcript in the input to send when ready.
-        setText((prev) => (prev ? (prev.endsWith(' ') ? prev : prev + ' ') + recognized : recognized))
-        requestAnimationFrame(() => {
-          const el = textareaRef.current
-          if (el) {
-            el.focus()
-            el.selectionStart = el.selectionEnd = el.value.length
-            autoSize(el)
-          }
-        })
-      } else {
-        flashMicError(res.message || t('mic_error'))
-      }
-    } catch (e) {
-      flashMicError(`${t('mic_error')}: ${(e as Error).message}`)
-    } finally {
-      setMicState('idle')
-    }
-  }
-
-  const startRecording = async () => {
-    let stream: MediaStream
-    try {
-      const granted = await window.electronAPI?.requestMicAccess?.()
-      if (granted === false) {
-        flashMicError(t('mic_permission_denied'))
-        return
-      }
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch (e) {
-      // Surface the concrete failure name so a denied/missing-device/insecure
-      // context can be told apart instead of always blaming permissions.
-      const err = e as Error
-      flashMicError(`${t('mic_permission_denied')} (${err.name || 'Error'})`)
-      return
-    }
-    streamRef.current = stream
-    chunksRef.current = []
-    const mimeType = pickMicMimeType()
-    let recorder: MediaRecorder
-    try {
-      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
-    } catch (e) {
-      stopMicStream()
-      flashMicError(`${t('mic_error')}: ${(e as Error).message}`)
-      return
-    }
-    mediaRecorderRef.current = recorder
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data)
-    }
-    recorder.onstop = () => {
-      stopMicStream()
-      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' })
-      // 256 bytes ≈ container header only — treat as an accidental tap.
-      if (blob.size < 256) {
-        setMicState('idle')
-        flashMicError(t('mic_too_short'))
-        return
-      }
-      uploadRecording(blob)
-    }
-    // timeslice=250ms: flush a chunk every 250ms so very short taps aren't lost.
-    recorder.start(250)
-    micStartedAtRef.current = Date.now()
-    setMicState('recording')
-  }
-
-  const stopRecording = () => {
-    const recorder = mediaRecorderRef.current
-    if (!recorder || recorder.state === 'inactive') return
-    // Give the recorder a moment to capture at least one chunk on quick taps.
-    const elapsed = Date.now() - micStartedAtRef.current
-    const minMs = 350
-    if (elapsed < minMs) {
-      setTimeout(() => {
-        if (recorder.state !== 'inactive') recorder.stop()
-      }, minMs - elapsed)
-    } else {
-      recorder.stop()
-    }
-  }
-
-  const toggleMic = () => {
-    if (micState === 'recording') stopRecording()
-    else if (micState === 'idle') startRecording()
-  }
-  const toggleMicRef = useRef(toggleMic)
-  toggleMicRef.current = toggleMic
-
-  // The app menu's Voice Input shortcut.
-  useEffect(() => {
-    if (!micSupported) return
-    const onToggle = () => toggleMicRef.current()
-    window.addEventListener(VOICE_TOGGLE_EVENT, onToggle)
-    return () => window.removeEventListener(VOICE_TOGGLE_EVENT, onToggle)
-  }, [])
-
-  // Release the mic and timers when the chat page unmounts.
-  useEffect(() => {
-    return () => {
-      const recorder = mediaRecorderRef.current
-      if (recorder && recorder.state !== 'inactive') {
-        recorder.onstop = null
-        recorder.stop()
-      }
-      stopMicStream()
-      if (micErrorTimerRef.current) clearTimeout(micErrorTimerRef.current)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Whether the input holds dictated text, which decides if the reply is spoken
+  // under "reply with voice to voice".
+  const spokenRef = useRef(false)
+  // Voice input: never sent by itself.
+  const dictation = useDictation({
+    textareaRef,
+    key: () => draftSidRef.current,
+    isComposing: () => composingRef.current,
+    setText,
+    send: () => handleSubmitRef.current(),
+    onWrite: () => {
+      spokenRef.current = true
+    },
+    writeElsewhere: (sid, rewrite) => {
+      const draft = getDraft(sid)
+      const next = rewrite(draft.text)
+      if (next !== draft.text) setDraft(sid, { ...draft, text: next })
+    },
+  })
+  const flashError = dictation.flashError
 
   // Per-session model / permission chips follow the active conversation.
   useEffect(() => {
@@ -368,6 +227,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   // was typed in the previous one is already saved under its id.
   useEffect(() => {
     if (draftSidRef.current === sessionId) return
+    void dictation.stop()
+    spokenRef.current = false
     draftSidRef.current = sessionId
     const draft = getDraft(sessionId)
     setText(draft.text)
@@ -456,17 +317,17 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
         lang: getLang(),
       })
       .then((res) => {
-        if (res.inline_reply) flashMicError(res.inline_reply)
+        if (res.inline_reply) flashError(res.inline_reply)
       })
-      .catch((e) => flashMicError(tf('steer_failed', { error: (e as Error).message })))
+      .catch((e) => flashError(tf('steer_failed', { error: (e as Error).message })))
   }
 
   // While a reply runs a message waits in the list instead of being posted.
   // "/cancel" and "/steer" act on the running reply, so they never wait.
   // False when nothing was taken, leaving the composer as it is.
-  const submitOrQueue = (message: string, atts: Attachment[]): boolean => {
+  const submitOrQueue = (message: string, atts: Attachment[], spoken = false): boolean => {
     if (!isStreaming) {
-      onSend(message, atts)
+      onSend(message, atts, spoken)
       return true
     }
     if (/^\/cancel$/i.test(message) && atts.length === 0) {
@@ -479,29 +340,40 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     }
     // An upload still in flight lands in the composer after the message left.
     if (uploading) {
-      flashMicError(t('queue_uploading'))
+      flashError(t('queue_uploading'))
       return false
     }
-    if (!useMessageQueueStore.getState().enqueue(sessionId, message, atts)) {
-      flashMicError(tf('queue_full', { count: MESSAGE_QUEUE_MAX }))
+    if (!useMessageQueueStore.getState().enqueue(sessionId, message, atts, spoken)) {
+      flashError(tf('queue_full', { count: MESSAGE_QUEUE_MAX }))
       return false
     }
     return true
   }
 
   const handleSubmit = () => {
+    // Sending mid-dictation waits for the words still being recognised.
+    if (dictation.deferSend()) return
     const trimmed = text.trim()
-    if (!trimmed && attachments.length === 0) return
-    if (!submitOrQueue(trimmed, attachments)) return
+    if (compacting || (!trimmed && attachments.length === 0)) return
+    // Sent now, the message would miss a file that is still uploading.
+    if (uploading && !isStreaming) {
+      flashError(t('queue_uploading'))
+      return
+    }
+    if (!submitOrQueue(trimmed, attachments, spokenRef.current)) return
+    spokenRef.current = false
     setText('')
     setAttachments([])
     setSlashOpen(false)
     resetHeight()
   }
 
+  const handleSubmitRef = useRef(handleSubmit)
+  handleSubmitRef.current = handleSubmit
+
   const editQueued = (item: QueuedMessage) => {
     if (text.trim() || attachments.length) {
-      flashMicError(t('queue_edit_busy'))
+      flashError(t('queue_edit_busy'))
       return
     }
     if (!useMessageQueueStore.getState().take(sessionId, item.id)) return
@@ -644,6 +516,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const v = e.target.value
     setText(v)
+    if (!v) spokenRef.current = false
+    dictation.onEdit(v)
     autoSize(e.target)
     // open slash menu when the input starts with "/" and has no space
     setSlashOpen(v.startsWith('/') && !v.includes(' '))
@@ -827,7 +701,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
   // While a reply runs, a non-empty composer sends into the waiting list and an
   // empty one stops the reply, so one button covers send, queue and stop.
   const showStop = isStreaming && !hasContent
-  const canSend = hasContent && !compacting && !(isStreaming && uploading)
+  const canSend = hasContent && !compacting && !uploading
 
   return (
     <div className="composer-bar flex-shrink-0 border-t border-default bg-surface px-4 py-3">
@@ -1018,12 +892,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
             disabled={compacting}
             className="w-full px-4 pt-3 pb-0 bg-transparent text-content placeholder:text-content-tertiary focus:outline-none text-sm leading-relaxed resize-none overflow-y-hidden disabled:opacity-60 disabled:cursor-not-allowed"
           />
-          {micError && (
-            // Transient error tip above the input, mirroring the web console.
-            <div className="absolute right-3 bottom-full mb-2 px-2 py-1 rounded-md text-xs text-white bg-black/80 dark:bg-white/20 shadow-md pointer-events-none whitespace-nowrap z-10">
-              {micError}
-            </div>
-          )}
+          <ComposerTip text={dictation.error} />
         </div>
 
         {/* Toolbar row inside the card: chips on the left, actions on the right.
@@ -1082,37 +951,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
             {/* Agent picker sits on the far right, avatar-only, as the identity
                 the reply comes from. Only in multi-Agent mode. */}
             {multiAgent && <AgentSelector sessionId={sessionId} />}
-            {micSupported && (
-              <Tooltip
-                label={
-                  micState === 'recording'
-                    ? t('mic_recording_title')
-                    : micState === 'busy'
-                      ? t('mic_busy_title')
-                      : t('mic_idle_title')
-                }
-              >
-                <button
-                  onClick={toggleMic}
-                  disabled={micState === 'busy'}
-                  className={`w-8 h-8 flex items-center justify-center rounded-btn cursor-pointer transition-colors disabled:cursor-not-allowed ${
-                    micState === 'recording'
-                      ? 'text-red-500 animate-pulse hover:text-red-600'
-                      : micState === 'busy'
-                        ? 'text-accent'
-                        : 'text-content-tertiary hover:text-accent hover:bg-accent-soft'
-                  }`}
-                >
-                  {micState === 'recording' ? (
-                    <Square size={12} className="fill-current" />
-                  ) : micState === 'busy' ? (
-                    <Loader2 size={16} className="animate-spin" />
-                  ) : (
-                    <Mic size={16} />
-                  )}
-                </button>
-              </Tooltip>
-            )}
+            <MicButton dictation={dictation} />
             {showStop ? (
               <Tooltip label={t('msg_stop')}>
                 <button

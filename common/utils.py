@@ -25,13 +25,27 @@ def fsize(file):
         raise TypeError("Unsupported type")
 
 
+def flatten_to_rgb(img):
+    """Convert a PIL image to RGB for JPEG, with transparent areas on white rather than black."""
+    from PIL import Image
+    if img.mode in ("I", "I;16"):
+        # 16-bit grayscale: scale it to 8 bits, or the conversion below clips it to white.
+        img = img.point(lambda v: v / 256)
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        rgba = img.convert("RGBA")
+        img = Image.new("RGB", rgba.size, "white")
+        img.paste(rgba, mask=rgba)
+        return img
+    return img.convert("RGB")
+
+
 def compress_imgfile(file, max_size):
     if fsize(file) <= max_size:
         return file
     from PIL import Image, ImageOps
     file.seek(0)
     img = Image.open(file)
-    rgb_image = ImageOps.exif_transpose(img).convert("RGB")
+    rgb_image = flatten_to_rgb(ImageOps.exif_transpose(img))
     quality = 95
     min_quality = 10
     while True:

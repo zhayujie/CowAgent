@@ -19,7 +19,9 @@ from common.timezone import now_in_timezone
 from agent.memory.config import MemoryConfig, get_default_memory_config
 from agent.memory.storage import MemoryStorage, MemoryChunk, SearchResult
 from agent.memory.chunker import TextChunker
-from agent.memory.embedding import EmbeddingProvider, EmbeddingCache, OpenAIEmbeddingProvider
+from agent.memory.embedding import (
+    DoubaoEmbeddingProvider, EmbeddingCache, EmbeddingProvider, OpenAIEmbeddingProvider,
+)
 from agent.memory.embedding.provider import EmbeddingRateLimitError
 from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
@@ -423,14 +425,19 @@ class MemoryManager:
     def _embed_pending(self, texts: List[str]) -> Optional[List[List[float]]]:
         """Resume a rate-limited sync by input, since file and chunk order can change."""
         provider = self.embedding_provider
-        if not isinstance(provider, OpenAIEmbeddingProvider):
+        if not isinstance(provider, (OpenAIEmbeddingProvider, DoubaoEmbeddingProvider)):
             return provider.embed_batch(texts)
 
-        scope = MemoryStorage.compute_hash(json.dumps([
+        scope_parts = [
             self.config.embedding_provider, provider.api_base, provider.model, provider.dimensions,
-            provider.extra_headers, provider.supports_dim_param,
-            provider.needs_client_truncate, provider.needs_client_normalize,
-        ], sort_keys=True))
+            provider.extra_headers,
+        ]
+        if isinstance(provider, OpenAIEmbeddingProvider):
+            # Preserve the scope of existing OpenAI-compatible checkpoints.
+            scope_parts.extend([
+                provider.supports_dim_param, provider.needs_client_truncate, provider.needs_client_normalize,
+            ])
+        scope = MemoryStorage.compute_hash(json.dumps(scope_parts, sort_keys=True))
         saved = self.storage.pending_embeddings(scope, time.time())
         if saved is None:
             return None

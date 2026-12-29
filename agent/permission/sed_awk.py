@@ -46,18 +46,20 @@ _AWK_SHORT_VALUE = {"F": None, "v": None, "e": "source", "f": "file", "E": "exec
 
 _AWK_SHORT_ATTACHED = {"p": "profile", "o": "pretty-print", "d": "dump-variables", "D": "debug"}
 
-_AWK_STRING_RE = re.compile(r'"(?:\\.|[^"\\\n])*"')
+# Keywords after which `/` starts a regex literal rather than division.
+# `case` is handled only inside a `switch (...) { ... }` block so POSIX / mawk /
+# BSD awk programs that use `case` as a variable name (`case / 1`) still parse
+# `/` as division.
+_AWK_REGEX_KEYWORDS = frozenset({
+    "in", "return", "print", "printf", "else", "do", "exit",
+})
 
-# A regex literal can only start where an operand is expected; elsewhere `/`
-# divides. Matched so `|` inside `/a|b/` is not read as a pipe.
-_AWK_REGEX_RE = re.compile(
-    r"(^|[(,~!{};&|?:\n]\s*|\b(?:in|return|printf?)\s+)"
-    r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])*/"
-)
+# Control-flow keywords whose closing `)` is followed by a statement/pattern
+# (where `/` starts a regex literal), unlike grouping or function call `)`.
+_AWK_CONTROL_KEYWORDS = frozenset({"if", "while", "for"})
 
-_AWK_COMMENT_RE = re.compile(r"#[^\n]*")
-
-_AWK_SYSTEM_RE = re.compile(r"\bsystem\s*\(")
+# gawk's `@name(...)` calls the function named by a variable, `system` included.
+_AWK_SYSTEM_RE = re.compile(r"\bsystem\s*\(|@\s*(?!load\b|include\b|namespace\b)[A-Za-z_][\w:]*\s*[(\[]")
 
 _AWK_PIPE_RE = re.compile(r"(?<!\|)\|(?!\|)")
 
@@ -257,7 +259,10 @@ def _sed_effects_or_raise(script: str) -> List[Tuple[str, str]]:
                 break
             continue
         if command in ":btTv":
-            while i < n and script[i] not in ";\n":
+            # GNU sed ends a label (or version) at a blank too, and reads what
+            # follows as the next command.
+            i = skip_blanks(i)
+            while i < n and script[i] not in " \t;\n":
                 i += 1
             continue
         if command in "qQlL":
@@ -343,17 +348,291 @@ def awk_invocation(args: Sequence[str]) -> Tuple[List[str], List[Tuple[str, str]
     return programs, options, operands
 
 
+def _mask_awk_program(program: str) -> str:
+    """Blank out strings, regex literals, comments and line continuations while
+    preserving exact character offsets in ``program``."""
+    n = len(program)
+    out: List[str] = []
+    i = 0
+    expect_regex = True
+    last_ident = ""
+    # "control" for if/while/for headers, "switch" for switch headers, "" otherwise.
+    paren_kind: List[str] = []
+    brace_is_switch: List[bool] = []
+    after_switch_cond = False
+
+    while i < n:
+        ch = program[i]
+        if ch in " \t\r":
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\n":
+            out.append(ch)
+            expect_regex = True
+            last_ident = ""
+            i += 1
+            continue
+        if ch == "\\":
+            if program.startswith("\\\r\n", i):
+                out.append("   ")
+                i += 3
+                continue
+            if program.startswith("\\\n", i):
+                out.append("  ")
+                i += 2
+                continue
+            out.append(ch)
+            after_switch_cond = False
+            i += 1
+            continue
+        if ch == "#":
+            end = program.find("\n", i)
+            if end < 0:
+                end = n
+            out.append(" " * (end - i))
+            i = end
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n and program[j] != '"':
+                if program[j] == "\\":
+                    j += 3 if program.startswith("\\\r\n", j) else 2
+                    continue
+                if program[j] == "\n":
+                    break
+                j += 1
+            if j < n and program[j] == '"':
+                out.append('"' + "_" * (j - i - 1) + '"')
+                i = j + 1
+            else:
+                out.append(program[i:j])
+                i = j
+            expect_regex = False
+            last_ident = ""
+            after_switch_cond = False
+            continue
+        if ch == "/" and expect_regex:
+            j = i + 1
+            in_bracket = False
+            while j < n:
+                c = program[j]
+                if c == "\n":
+                    break
+                if in_bracket:
+                    if c == "\\":
+                        j += 3 if program.startswith("\\\r\n", j) else 2
+                        continue
+                    if c == "[" and program[j + 1:j + 2] in (":", ".", "="):
+                        delim = program[j + 1]
+                        end = program.find(delim + "]", j + 2)
+                        if end > j + 2 and "\n" not in program[j:end]:
+                            inner = program[j + 2:end]
+                            valid = (
+                                (inner.isascii() and inner.isalpha())
+                                if delim == ":"
+                                else ("]" not in inner or inner == "]")
+                            )
+                            if valid:
+                                j = end + 2
+                                continue
+                    if c == "]":
+                        in_bracket = False
+                    j += 1
+                    continue
+                if c == "\\":
+                    j += 3 if program.startswith("\\\r\n", j) else 2
+                    continue
+                if c == "[":
+                    in_bracket = True
+                    j += 1
+                    if j < n and program[j] == "^":
+                        j += 1
+                    if j < n and program[j] == "]":
+                        j += 1
+                    continue
+                if c == "/":
+                    break
+                j += 1
+            if j < n and program[j] == "/":
+                out.append("/" + "_" * (j - i - 1) + "/")
+                i = j + 1
+                expect_regex = False
+                last_ident = ""
+                after_switch_cond = False
+                continue
+            out.append(ch)
+            i += 1
+            expect_regex = True
+            last_ident = ""
+            after_switch_cond = False
+            continue
+        if ch.isalpha() or ch == "_":
+            j = i + 1
+            while j < n and (program[j].isalnum() or program[j] == "_"):
+                j += 1
+            word = program[i:j]
+            out.append(word)
+            expect_regex = (
+                word in _AWK_REGEX_KEYWORDS
+                or (word == "case" and bool(brace_is_switch) and brace_is_switch[-1])
+            )
+            last_ident = word
+            after_switch_cond = False
+            i = j
+            continue
+        if ch.isdigit() or (ch == "." and i + 1 < n and program[i + 1].isdigit()):
+            j = i + 1
+            while j < n and (program[j].isalnum() or program[j] == "."):
+                j += 1
+            out.append(program[i:j])
+            expect_regex = False
+            last_ident = ""
+            after_switch_cond = False
+            i = j
+            continue
+        if ch in "+-" and program.startswith(ch * 2, i):
+            out.append(ch * 2)
+            # Prefix `++`/`--` precedes an operand; postfix follows one and
+            # leaves `/` as division.
+            if not expect_regex:
+                expect_regex = False
+            last_ident = ""
+            after_switch_cond = False
+            i += 2
+            continue
+        if ch == "(":
+            out.append(ch)
+            if last_ident in _AWK_CONTROL_KEYWORDS:
+                paren_kind.append("control")
+            elif last_ident == "switch":
+                paren_kind.append("switch")
+            else:
+                paren_kind.append("")
+            expect_regex = True
+            last_ident = ""
+            after_switch_cond = False
+            i += 1
+            continue
+        if ch == ")":
+            out.append(ch)
+            kind = paren_kind.pop() if paren_kind else ""
+            expect_regex = kind == "control"
+            after_switch_cond = kind == "switch"
+            last_ident = ""
+            i += 1
+            continue
+        if ch == "{":
+            out.append(ch)
+            brace_is_switch.append(after_switch_cond)
+            expect_regex = True
+            last_ident = ""
+            after_switch_cond = False
+            i += 1
+            continue
+        if ch == "}":
+            out.append(ch)
+            if brace_is_switch:
+                brace_is_switch.pop()
+            expect_regex = True
+            last_ident = ""
+            after_switch_cond = False
+            i += 1
+            continue
+        if ch == "]":
+            out.append(ch)
+            expect_regex = False
+            last_ident = ""
+            after_switch_cond = False
+            i += 1
+            continue
+        out.append(ch)
+        expect_regex = True
+        last_ident = ""
+        after_switch_cond = False
+        i += 1
+
+    return "".join(out)
+
+
+_AWK_ESCAPE_RE = re.compile(r"\\(?:\r?\n|x([0-9a-fA-F]{1,2})|([0-7]{1,3})|(.))")
+
+_AWK_SIMPLE_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+}
+
+
+def _unescape_awk_string(raw: str) -> str:
+    def _replace(match: "re.Match[str]") -> str:
+        hex_digits, oct_digits, simple = match.groups()
+        if hex_digits is not None:
+            return chr(int(hex_digits, 16))
+        if oct_digits is not None:
+            return chr(int(oct_digits, 8) & 0xFF)
+        if simple is not None:
+            return _AWK_SIMPLE_ESCAPES.get(simple, simple)
+        return ""
+
+    return _AWK_ESCAPE_RE.sub(_replace, raw)
+
+
+def _skip_awk_ws(masked: str, pos: int) -> int:
+    n = len(masked)
+    while pos < n and masked[pos] in " \t":
+        pos += 1
+    return pos
+
+
+def _awk_redirect_target(program: str, masked: str, pos: int) -> Optional[str]:
+    """Decode a redirect target when it is composed solely of string literals
+    (optionally wrapped in balanced parentheses)."""
+    n = len(masked)
+    k = _skip_awk_ws(masked, pos)
+    parts: List[str] = []
+    paren_has_content: List[bool] = []
+    while k < n:
+        ch = masked[k]
+        if ch == "(":
+            paren_has_content.append(False)
+            k = _skip_awk_ws(masked, k + 1)
+        elif ch == ")":
+            if not paren_has_content:
+                break
+            if not paren_has_content.pop():
+                return None
+            if paren_has_content:
+                paren_has_content[-1] = True
+            k = _skip_awk_ws(masked, k + 1)
+        elif ch == '"':
+            end = masked.find('"', k + 1)
+            if end < 0:
+                return None
+            parts.append(_unescape_awk_string(program[k + 1:end]))
+            if paren_has_content:
+                paren_has_content[-1] = True
+            k = _skip_awk_ws(masked, end + 1)
+        else:
+            break
+    if not parts or paren_has_content:
+        return None
+    if k < n and masked[k] not in ";})\r\n":
+        return None
+    return "".join(parts).split("\x00", 1)[0]
+
+
 def awk_effects(program: str) -> List[Tuple[str, Optional[str]]]:
     """What an awk program does besides printing: ``("system()", None)``,
     ``("|", None)``, ``("@load", None)``, or ``(">", file)`` for an output
     redirect, where the file is None unless it is a string literal."""
-    # Blank out strings, regex literals and comments, keeping offsets, so
-    # their text is not read as operators.
-    masked = _AWK_STRING_RE.sub(lambda m: '"' + "_" * (len(m.group()) - 2) + '"', program)
-    masked = _AWK_REGEX_RE.sub(
-        lambda m: m.group(1) + "/" + "_" * (len(m.group()) - len(m.group(1)) - 2) + "/", masked,
-    )
-    masked = _AWK_COMMENT_RE.sub(lambda m: " " * len(m.group()), masked)
+    # Blank out strings, regex literals, comments and line continuations,
+    # keeping offsets, so their text is not read as operators.
+    masked = _mask_awk_program(program)
     effects: List[Tuple[str, Optional[str]]] = []
     if _AWK_SYSTEM_RE.search(masked):
         effects.append(("system()", None))
@@ -362,7 +641,8 @@ def awk_effects(program: str) -> List[Tuple[str, Optional[str]]]:
     if _AWK_DIRECTIVE_RE.search(masked):
         effects.append(("@load", None))
     for match in _AWK_PRINT_RE.finditer(masked):
-        # In an unparenthesized print list, a top-level `>` is a redirect.
+        # In an unparenthesized print list, a top-level `>` (or `>>`, but not
+        # the `>=` comparison operator) is a redirect.
         depth = 0
         j = match.end()
         while j < len(masked):
@@ -373,16 +653,25 @@ def awk_effects(program: str) -> List[Tuple[str, Optional[str]]]:
                 if not depth:
                     break
                 depth -= 1
-            elif char in ";{}\n" and not depth:
+            elif char == "\n" and not depth:
+                prev = j - 1
+                while prev >= match.end() and masked[prev] in " \t\r\n":
+                    prev -= 1
+                if prev >= match.end() and masked[prev] in ",?:":
+                    j += 1
+                    continue
+                if prev >= match.end() + 1 and masked[prev - 1:prev + 1] in ("&&", "||"):
+                    j += 1
+                    continue
+                break
+            elif char in ";{}" and not depth:
                 break
             elif char == ">" and not depth:
+                if masked.startswith("=", j + 1):
+                    j += 2
+                    continue
                 k = j + 1 + int(masked.startswith(">", j + 1))
-                while k < len(masked) and masked[k] in " \t":
-                    k += 1
-                target = None
-                if masked.startswith('"', k):
-                    end = masked.find('"', k + 1)
-                    target = program[k + 1:end] if end > 0 else None
+                target = _awk_redirect_target(program, masked, k)
                 effects.append((">", target))
                 break
             j += 1

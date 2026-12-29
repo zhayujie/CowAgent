@@ -94,7 +94,8 @@ export const useSpeechStore = create<SpeechState>((set, get) => ({
     } catch (e) {
       if (own === ticket) {
         set({playingId: null});
-        showToast(failure(e));
+        // A user's recording is only kept for a while.
+        showToast(message.role === 'user' ? tr('chat_recording_failed') : failure(e));
       }
     }
   },
@@ -112,10 +113,14 @@ onReplyVoiced((sessionId, messageId, audioUrl) => {
   if (useChatStore.getState().currentSessionId !== sessionId) {
     return;
   }
-  const message = (useChatStore.getState().messages[sessionId] ?? []).find(m => m.id === messageId);
-  if (!message) {
+  const messages = useChatStore.getState().messages[sessionId] ?? [];
+  const at = messages.findIndex(m => m.id === messageId);
+  // Speech plays by itself only while nothing has been asked since: speech
+  // that finishes after a newer question would cut into its answer.
+  if (at < 0 || messages.slice(at + 1).some(m => m.role === 'user')) {
     return;
   }
+  const message = messages[at];
   useSpeechStore
     .getState()
     .speak(sessionId, {...message, audioUrl})

@@ -540,8 +540,12 @@ class BrowserTool(BaseTool):
         return ToolResult.success(f"Selected option '{value}'.")
 
     def _do_scroll(self, args: Dict[str, Any]) -> ToolResult:
-        direction = args.get("direction", "down")
-        amount = args.get("amount", 500)
+        # Explicit JSON null leaves the key present so dict.get()'s default never applies.
+        raw_direction = args.get("direction")
+        direction = (raw_direction.strip().lower() if isinstance(raw_direction, str) else "") or "down"
+        amount = args.get("amount")
+        if amount is None:
+            amount = 500
         result = self._get_service().scroll(
             direction=direction, amount=amount, ref=args.get("ref"), selector=args.get("selector"),
         )

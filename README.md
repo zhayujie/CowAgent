@@ -55,7 +55,7 @@ CowAgent is multi-model, multi-channel and multi-agent, lightweight and built to
 | [Sync](https://docs.cowagent.ai/memory/sync) | Every change to memory, knowledge, skills and settings is versioned with diffs and undo, and synced across devices |
 | [Skills & Tools](https://docs.cowagent.ai/skills/index) | 10+ built-in tools with native MCP integration; install skills from [Skill Hub](https://skills.cowagent.ai/), GitHub or ClawHub, or create them in conversation |
 | [Automation](https://docs.cowagent.ai/tools/computer) | Operates apps on macOS, Windows and Android: reads the interface, then clicks, types and scrolls step by step |
-| [Channels](https://docs.cowagent.ai/channels/index) | Integrates with Web, WeChat, Feishu, DingTalk, WeCom, QQ, Official Accounts, Telegram, and Slack |
+| [Channels](https://docs.cowagent.ai/channels/index) | Integrates with Web, Telegram, Slack, Discord, WeChat, Feishu, DingTalk, WeCom, QQ, and Official Accounts |
 | Multimodal | First-class support for text, images, voice, and files — recognition, generation, and delivery |
 | [Models](https://docs.cowagent.ai/models/index) | Claude, GPT, Gemini, DeepSeek, Qwen, GLM, Kimi, MiniMax, Doubao, and more — swap providers from the Web console with one click |
 | [Deploy](https://docs.cowagent.ai/guide) | One-line installer, desktop client (macOS / Windows) and mobile app (iOS / Android / HarmonyOS, public beta), managed from one Web console |
@@ -147,13 +147,13 @@ CowAgent supports all mainstream LLM providers. **Chat, vision, image generation
 | Provider | Featured Models | Chat | Vision | Image Gen | ASR | TTS | Embedding |
 | --- | --- | :-: | :-: | :-: | :-: | :-: | :-: |
 | [DeepSeek](https://docs.cowagent.ai/models/deepseek) | deepseek-flash (V4.1) / pro | ✅ | ✅ | | ✅ | ✅ | |
-| [Claude](https://docs.cowagent.ai/models/claude) | claude-opus-5-5 / sonnet-5-5 | ✅ | ✅ | | | | |
+| [Claude](https://docs.cowagent.ai/models/claude) | claude-opus-5-6 / sonnet-5-6 | ✅ | ✅ | | | | |
 | [OpenAI](https://docs.cowagent.ai/models/openai) | gpt-6.3-astra / gpt-6.2-sol | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | [Gemini](https://docs.cowagent.ai/models/gemini) | gemini-4-neon | ✅ | ✅ | ✅ | | | ✅ |
 | [MiniMax](https://docs.cowagent.ai/models/minimax) | MiniMax-M3.1-Flash / M4 / M3 | ✅ | ✅ | ✅ | | ✅ | |
 | [GLM](https://docs.cowagent.ai/models/glm) | glm-5.3-flash, glm-5v-turbo | ✅ | ✅ | | ✅ | | ✅ |
 | [Qwen](https://docs.cowagent.ai/models/qwen) | qwen3.8-flash | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Kimi](https://docs.cowagent.ai/models/kimi) | kimi-k3.1-pro / kimi-k3 | ✅ | ✅ | | | | |
+| [Kimi](https://docs.cowagent.ai/models/kimi) | kimi-k3.2-flash / k3.1-pro | ✅ | ✅ | | | | |
 | [Doubao](https://docs.cowagent.ai/models/doubao) | doubao-seed-2.1 series | ✅ | ✅ | ✅ | | | ✅ |
 | [ERNIE](https://docs.cowagent.ai/models/qianfan) | ernie-5.1 | ✅ | ✅ | | | | |
 | [MiMo](https://docs.cowagent.ai/models/mimo) | mimo-v2.6-pro / flash | ✅ | ✅ | | ✅ | ✅ | |
@@ -244,6 +244,8 @@ Learn more: [Skills overview](https://docs.cowagent.ai/skills/index) · [Creatin
 <br/>
 
 ## 🏷 Changelog
+
+> **2026.12.30:** [v2.3.2](https://github.com/zhayujie/CowAgent/releases/tag/2.3.2) — Streaming voice input, image search, audio and video understanding, improvements to memory, tools, channels and models, and further security hardening.
 
 > **2026.12.16:** [v2.3.1](https://github.com/zhayujie/CowAgent/releases/tag/2.3.1) — Background tasks with approvals, computer and phone automation, data version history and cross-device sync, external agents, channel guest management, tool, model and security improvements.
 

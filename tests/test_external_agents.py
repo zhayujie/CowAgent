@@ -449,12 +449,39 @@ def test_speak_turn_streams_chunks(fake):
     assert chunks[-1]["segment_id"] == 1
 
 
-def test_cancel_stops_the_turn(fake):
-    transport, _, _ = fake
+def test_cancel_during_startup_does_not_send_a_prompt(fake, monkeypatch):
+    from agent.external.acp import AcpConnection
+
+    transport, work, entries = fake
+    entries[0]["share_assets"] = False
     cancel = threading.Event()
-    threading.Timer(0.5, cancel.set).start()
+    request = AcpConnection.request
+
+    def stop_during_startup(self, method, params, timeout=None):
+        result = request(self, method, params, timeout=timeout)
+        if method == "session/new":
+            cancel.set()
+        return result
+
+    monkeypatch.setattr(AcpConnection, "request", stop_during_startup)
+    target = work / "cancelled.txt"
+    result = transport.invoke(_request("fake", task=f"EDIT {target}", cancel=cancel))
+    assert cancel.is_set()
+    assert not result.ok and "cancelled" in result.error
+    assert not target.exists()
+    # The next turn is the first prompt for both CowAgent and the external engine.
+    assert transport.pool.sessions()[0].prompts == 0
+    assert "(prompt 1)" in transport.invoke(_request("fake")).content
+
+
+def test_cancel_stops_the_turn(fake):
+    transport, _, entries = fake
+    entries[0]["share_assets"] = False
+    cancel = threading.Event()
     started = time.monotonic()
-    result = transport.invoke(_request("fake", task="SLOW", cancel=cancel))
+    # SLOW emits one update before blocking. Cancel after dispatch even on slow startups.
+    result = transport.invoke(_request("fake", task="SLOW", cancel=cancel, timeout_seconds=5),
+                              on_event=lambda event: cancel.set())
     assert not result.ok and "cancelled" in result.error
     assert time.monotonic() - started < 8
     # The process survived the cancel and keeps its session.
@@ -761,6 +788,142 @@ def test_turns_for_an_engine_agent_go_to_its_peer(tmp_path, clean_transports, mo
         remove_transport(external.TRANSPORT_NAME)
 
 
+@pytest.mark.parametrize("request_id", ["r1", None])
+def test_stop_reaches_an_engine_answering_through_the_bridge(
+    tmp_path, clean_transports, monkeypatch, request_id
+):
+    """Stop cancels by request id (web), /cancel by session (IM channels)."""
+    import agent.external as external
+    from agent.protocol import get_cancel_registry
+    from agent.registry import set_agent_registry
+    from bridge.agent_bridge import AgentBridge
+    from bridge.context import Context, ContextType
+
+    cancels = get_cancel_registry()
+    stopped = []
+
+    class _Engine(_Stub):
+        def invoke(self, request, on_event=None):
+            # Stop is pressed while the engine is working.
+            stopped.append(cancels.cancel_request("r1") if request_id else cancels.cancel_session("s1"))
+            if request.cancel is not None and request.cancel.is_set():
+                return InvokeResult.failed("Claude was cancelled", "claude", "Claude")
+            return InvokeResult(status="done", content="kept going")
+
+    monkeypatch.setattr(external, "ensure_installed", lambda: None)
+    set_transport(_Engine("engine", ["claude"]))
+    registry = _roster(tmp_path, {"id": "claude", "name": "Claude",
+                                  "engine": {"protocol": "acp", "command": "x"}})
+    set_agent_registry(registry)
+    bridge = object.__new__(AgentBridge)
+    bridge.agent_registry = registry
+    monkeypatch.setattr(bridge, "route_context", lambda context: "host")
+    monkeypatch.setattr(bridge, "_shared_history", lambda *a: [])
+    monkeypatch.setattr(bridge, "_persist_messages", lambda *a, **k: None)
+    context = Context(ContextType.TEXT, "hi", kwargs={})
+    context["session_id"] = "s1"
+    context["speaker_agent_id"] = "claude"
+    if request_id:
+        context["request_id"] = request_id
+    try:
+        reply = bridge.agent_reply("@Claude hi", context=context)
+    finally:
+        set_agent_registry(None)
+    assert stopped == [True if request_id else 1]
+    assert reply.cancelled and reply.content == "_(Cancelled)_"
+    assert not cancels.has_active("s1")
+
+
+@pytest.fixture
+def engine_chat(tmp_path, clean_transports, monkeypatch):
+    """ask(text, answer) runs one turn of the engine Agent "claude" through the
+    bridge on a real store; answer() stands in for the engine."""
+    import agent.external as external
+    from agent.registry import set_agent_registry
+    from bridge.agent_bridge import AgentBridge
+    from bridge.context import Context, ContextType
+
+    registry = _roster(tmp_path, {"id": "claude", "name": "Claude", "workspace": str(tmp_path / "claude"),
+                                  "engine": {"protocol": "acp", "command": "x"}})
+    bridge = object.__new__(AgentBridge)
+    bridge.agent_registry = registry
+    monkeypatch.setattr(bridge, "route_context", lambda context: "claude")
+    monkeypatch.setattr(external, "ensure_installed", lambda: None)
+    requests = []
+
+    class _Engine(_Stub):
+        def invoke(self, request, on_event=None):
+            requests.append(request)
+            return answer[0]()
+
+    answer = [None]
+    set_transport(_Engine("engine", ["claude"]))
+    set_agent_registry(registry)
+    store = bridge.get_conversation_store("claude")
+
+    def ask(text, reply_with):
+        answer[0] = reply_with
+        events = []
+        context = Context(ContextType.TEXT, text, kwargs={})
+        context["session_id"] = "s1"
+        context["channel_type"] = "web"
+        context["request_id"] = "r1"
+        context["on_event"] = events.append
+        return bridge.agent_reply(text, context=context), events
+
+    def history():
+        return [(m["role"], m["content"][0]["text"]) for m in store.load_messages("s1")]
+
+    yield ask, history, store, requests
+    set_agent_registry(None)
+
+
+def test_a_question_to_an_engine_is_stored_while_it_works(engine_chat):
+    ask, history, _, requests = engine_chat
+    during = []
+
+    def work():
+        during.append(history())
+        return InvokeResult(status="done", content="renamed")
+
+    ask("rename the fields", work)
+    assert during == [[("user", "rename the fields")]]
+    assert history() == [("user", "rename the fields"), ("assistant", "renamed")]
+    # The engine gets the question as its task, not as earlier history too.
+    assert requests[0].task == "rename the fields" and requests[0].history == ()
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_failed_or_stopped_engine_turn_keeps_its_question(engine_chat, stopped):
+    from agent.protocol import get_cancel_registry
+
+    ask, history, store, _ = engine_chat
+    ask("first", lambda: InvokeResult(status="done", content="answer"))
+
+    def fail():
+        if stopped:
+            get_cancel_registry().cancel_request("r1")
+        return InvokeResult.failed("it broke", "claude", "Claude")
+
+    _, events = ask("second", fail)
+    assert history() == [("user", "first"), ("assistant", "answer"), ("user", "second")]
+    # Edit, retry and delete address the turn by this seq. Without it they
+    # would get the one of the turn before.
+    assert {"type": "user_stored", "data": {"user_seq": 2}} in events
+    assert store.get_latest_pair_seqs("s1")["user_seq"] == 2
+
+
+def test_an_engine_reply_does_not_bring_back_a_deleted_conversation(engine_chat):
+    ask, history, store, _ = engine_chat
+
+    def work():
+        store.clear_session("s1")
+        return InvokeResult(status="done", content="too late")
+
+    ask("sort the list", work)
+    assert history() == []
+
+
 def test_nothing_is_installed_without_engine_agents(tmp_path, clean_transports, monkeypatch):
     import agent.external as external
     from agent.registry import set_agent_registry
@@ -932,7 +1095,7 @@ def test_a_spoken_turn_records_and_shows_the_files_it_wrote(tmp_path, clean_tran
     monkeypatch.setattr("agent.protocol.artifact.artifact_root_for", lambda *a, **k: str(tmp_path))
     bridge = AgentBridge.__new__(AgentBridge)
     owner = types.SimpleNamespace(id="codex", name="Codex", workspace=str(tmp_path))
-    bridge.agent_registry = types.SimpleNamespace(get=lambda *a, **k: owner)
+    bridge.agent_registry = types.SimpleNamespace(get=lambda *a, **k: owner, default_agent_id="codex")
     bridge._session_members = lambda *a: []
     bridge._delegation_timeout = lambda: 60
     bridge._shared_history = lambda *a: []

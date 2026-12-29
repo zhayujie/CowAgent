@@ -42,6 +42,14 @@ _MAX_REMOTE_FILE_SECONDS = 300
 # is Slack bookkeeping and must not be answered as a prompt.
 _USER_MESSAGE_SUBTYPES = (None, "file_share", "thread_broadcast", "me_message")
 
+# Slack's own <...> syntax: user, channel and special mentions, dates and links.
+_SLACK_TOKEN_RE = re.compile(
+    r"(<(?:@[UW][A-Z0-9]+|#C[A-Z0-9]+|!(?:here|channel|everyone|subteam\^|date\^)"
+    r"|https?://|mailto:)[^<>\n]*>)"
+)
+# A quote marker, already escaped, at the start of a line.
+_ESCAPED_QUOTE_RE = re.compile(r"^[ \t]*(?:&gt;)+", re.M)
+
 
 @singleton
 class SlackChannel(ChatChannel):
@@ -58,6 +66,8 @@ class SlackChannel(ChatChannel):
         self._loop_thread = None
         # Idempotent dedup; Slack retries event delivery on slow ack
         self._received_msgs = ExpiredDict(60 * 60 * 1)
+        # (channel, thread_ts) -> whether the bot takes part in that thread
+        self._bot_threads = ExpiredDict(60 * 60 * 24)
 
         # Disable group whitelist / prefix checks (we handle triggering ourselves
         # in _should_reply_in_channel), aligned with telegram / feishu channels.
@@ -212,6 +222,9 @@ class SlackChannel(ChatChannel):
             if self._received_msgs.get(msg_uid):
                 return
             self._received_msgs[msg_uid] = True
+            if is_group:
+                # The reply goes into this thread, so its next messages are for the bot too.
+                self._bot_threads[(channel_id, event.get("thread_ts") or ts)] = True
 
             # Parse type + download media if needed, one entry per shared file.
             parsed = [self._parse_event(event, i) for i in range(len(event.get("files") or [None]))]
@@ -265,7 +278,8 @@ class SlackChannel(ChatChannel):
 
             if ctype == ContextType.TEXT:
                 # Fast-path: /cancel mirrors Web channel behaviour
-                if (content or "").strip().lower() in ("/cancel", "cancel"):
+                if (content or "").strip().lower() in ("/cancel", "cancel") \
+                        and self._may_cancel_here(event.get("user") or "", is_group, session_id):
                     self._do_cancel(session_id, channel_id, event)
                     return
 
@@ -302,6 +316,17 @@ class SlackChannel(ChatChannel):
             logger.debug(f"[Slack] received: type={ctype}, content={str(slack_msg.content)[:80]}")
         except Exception as e:
             logger.error(f"[Slack] _handle_event error: {e}", exc_info=True)
+
+    def _may_cancel_here(self, sender_id, is_group: bool, session_id: str) -> bool:
+        try:
+            from bridge.bridge import Bridge
+            agent_id = Bridge().get_agent_bridge().agent_router.resolve(
+                explicit_agent_id=getattr(self, "bound_agent_id", "") or None,
+            )
+            return self.may_cancel_runs(sender_id, is_group, agent_id, session_id)
+        except Exception as e:
+            logger.warning(f"[chat_channel] /cancel access check failed: {e}")
+            return False
 
     def _do_cancel(self, session_id: str, channel_id: str, event: dict):
         """Fast-path: /cancel calls cancel_session directly without going through agent."""
@@ -398,8 +423,38 @@ class SlackChannel(ChatChannel):
             return True
         if mode == "mention_only":
             return False
-        # mention_or_reply: follow up only within an existing thread
-        return bool(event.get("thread_ts"))
+        # mention_or_reply: follow up only within a thread the bot is in
+        thread_ts = event.get("thread_ts")
+        if not thread_ts:
+            return False
+        if self.bot_user_id and f"<@{self.bot_user_id}>" in (event.get("text") or ""):
+            return True
+        # Slack names the author of the thread's first message in every reply.
+        if self.bot_user_id and event.get("parent_user_id") == self.bot_user_id:
+            return True
+        return self._is_bot_in_thread(event.get("channel", ""), thread_ts)
+
+    def _is_bot_in_thread(self, channel_id: str, thread_ts: str) -> bool:
+        """Whether the bot wrote or was mentioned in a thread.
+
+        Slack is asked once per thread, for the ones from before a restart; the
+        bot only joins a thread later through _handle_event, which records it.
+        """
+        key = (channel_id, thread_ts)
+        known = self._bot_threads.get(key)
+        if known is not None:
+            return known
+        try:
+            reply = self._client.conversations_replies(channel=channel_id, ts=thread_ts, limit=999)
+            messages = reply.get("messages") or []
+        except Exception as e:
+            # E.g. a missing history scope. A thread that goes silent would be worse.
+            logger.warning(f"[Slack] cannot read thread {thread_ts} of {channel_id}, replying anyway: {e}")
+            return True
+        mention = f"<@{self.bot_user_id}>"
+        found = any(m.get("user") == self.bot_user_id or mention in (m.get("text") or "") for m in messages)
+        self._bot_threads[key] = found
+        return found
 
     def _strip_at_mention(self, content: str) -> str:
         """Strip <@BOT_USER_ID> from channel text."""
@@ -412,6 +467,18 @@ class SlackChannel(ChatChannel):
     def _decode_slack_entities(text: str) -> str:
         """Decode only Slack's three escapes, with ampersand last for a single pass."""
         return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+    @staticmethod
+    def _encode_slack_entities(text: str) -> str:
+        """Escape &, < and > so Slack shows them instead of reading them as its markup.
+
+        Mentions and links in Slack's own <...> syntax and quote markers at the
+        start of a line keep working.
+        """
+        parts = _SLACK_TOKEN_RE.split(text)
+        for i in range(0, len(parts), 2):  # odd items are the tokens
+            parts[i] = parts[i].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return _ESCAPED_QUOTE_RE.sub(lambda m: m.group().replace("&gt;", ">"), "".join(parts))
 
     @staticmethod
     def _compute_session_id(event: dict, is_group: bool) -> str:
@@ -506,7 +573,9 @@ class SlackChannel(ChatChannel):
                 return
             # Slack caps a message around 40k chars; split conservatively
             for chunk in split_markdown(text, 3500):
-                self._client.chat_postMessage(channel=channel_id, text=chunk, thread_ts=thread_ts)
+                self._client.chat_postMessage(
+                    channel=channel_id, text=self._encode_slack_entities(chunk), thread_ts=thread_ts,
+                )
                 progress["sent"] = True
 
         elif rtype == ReplyType.IMAGE:
@@ -529,7 +598,7 @@ class SlackChannel(ChatChannel):
 
         elif rtype in (ReplyType.VOICE, ReplyType.FILE, ReplyType.VIDEO):
             local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
-            caption = getattr(reply, "text_content", None) or None
+            caption = self._encode_slack_entities(getattr(reply, "text_content", None) or "") or None
             file_name = getattr(reply, "file_name", None) or None
             downloaded = None
             try:
@@ -551,4 +620,6 @@ class SlackChannel(ChatChannel):
 
         else:
             # Fallback: send as plain text
-            self._client.chat_postMessage(channel=channel_id, text=str(content), thread_ts=thread_ts)
+            self._client.chat_postMessage(
+                channel=channel_id, text=self._encode_slack_entities(str(content)), thread_ts=thread_ts,
+            )

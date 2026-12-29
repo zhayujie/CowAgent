@@ -111,14 +111,23 @@ if (-not $IsProjectDir) {
     $IsProjectDir = (Test-Path "$BaseDir\app.py") -and (Test-Path "$BaseDir\config-template.json")
 }
 
+# Directory holding config.json and the logs; mirrors cli/data_root.py.
+# Code that predates that file only looks in the project directory.
+function Get-DataDir {
+    if ($env:COW_DATA_DIR) { return ($env:COW_DATA_DIR -replace '^~', $HOME) }
+    if ((Test-Path "$BaseDir\config.json") -or -not (Test-Path "$BaseDir\cli\data_root.py")) { return $BaseDir }
+    return (Join-Path $env:USERPROFILE ".cow")
+}
+
 # Initialize $UiLang for management commands: prefer cow_lang from an existing
 # config.json, otherwise fall back to environment detection.
 function Initialize-UiLang {
     if ($script:UiLang) { return }
     $cfgLang = ""
-    if (Test-Path "$BaseDir\config.json") {
+    $cfgFile = Join-Path (Get-DataDir) "config.json"
+    if (Test-Path $cfgFile) {
         try {
-            $cfg = Get-Content "$BaseDir\config.json" -Raw | ConvertFrom-Json
+            $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json
             if ($cfg.cow_lang) { $cfgLang = "$($cfg.cow_lang)" }
         } catch {}
     }
@@ -531,14 +540,14 @@ function Add-ScriptsDirToPath {
 # Each entry: Provider / default model name / config key field / optional base.
 $ModelChoices = @{
     1  = @{ Provider = "DeepSeek";                Default = "deepseek-flash";                      Field = "deepseek_api_key" }
-    2  = @{ Provider = "Claude";                  Default = "claude-opus-5-5";                     Field = "claude_api_key";    BaseField = "claude_api_base" }
+    2  = @{ Provider = "Claude";                  Default = "claude-opus-5-6";                     Field = "claude_api_key";    BaseField = "claude_api_base" }
     3  = @{ Provider = "Gemini";                  Default = "gemini-4-neon";                       Field = "gemini_api_key";    BaseField = "gemini_api_base" }
     4  = @{ Provider = "OpenAI";                  Default = "gpt-6.2-sol";                         Field = "open_ai_api_key";   BaseField = "open_ai_api_base" }
     5  = @{ Provider = "MiniMax";                 Default = "MiniMax-M3.1-Flash";                  Field = "minimax_api_key" }
     6  = @{ Provider = "GLM";                     Default = "glm-5.3-flash";                       Field = "zhipu_ai_api_key" }
     7  = @{ Provider = "Qwen (DashScope)";        Default = "qwen3.8-flash";                       Field = "dashscope_api_key" }
     8  = @{ Provider = "Doubao (Volcengine Ark)"; Default = "doubao-seed-2-1-pro-260628"; Field = "ark_api_key" }
-    9  = @{ Provider = "Kimi (Moonshot)";         Default = "kimi-k3.1-pro";                       Field = "moonshot_api_key" }
+    9  = @{ Provider = "Kimi (Moonshot)";         Default = "kimi-k3.2-flash";                     Field = "moonshot_api_key" }
     10 = @{ Provider = "MiMo";                    Default = "mimo-v2.6-pro";                       Field = "mimo_api_key" }
     11 = @{ Provider = "CowAgent";                CowAgent = $true }
     12 = @{ Provider = "LinkAI";                  Default = "deepseek-flash";                      Field = "linkai_api_key";    Linkai = $true }
@@ -561,14 +570,14 @@ function Select-Vendor {
     Write-Host ""
     $options = @(
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)",
-        "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)",
+        "Claude (claude-opus-5-6, claude-sonnet-5-6, etc.)",
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)",
         "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)",
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)",
         "GLM (glm-5.3-flash, glm-5.3, etc.)",
         "Qwen (qwen3.8-flash, qwen3.8-max, etc.)",
         "Doubao (doubao-seed-2.1, etc.)",
-        "Kimi (kimi-k3.1-pro, kimi-k3, etc.)",
+        "Kimi (kimi-k3.2-flash, kimi-k3.1-pro, etc.)",
         "MiMo (mimo-v2.6-pro, etc.)",
         ("CowAgent (" + (T "填写 CowAgent API Key" "enter a CowAgent API key") + ")"),
         ("LinkAI (" + (T "一个 Key 接入所有模型" "access all models via one API") + ")"),
@@ -848,8 +857,11 @@ function New-ConfigFile {
     if ($loginFile) { Remove-Item $loginFile -ErrorAction SilentlyContinue }
 
     $jsonText = $config | ConvertTo-Json -Depth 5
-    [System.IO.File]::WriteAllText("$BaseDir\config.json", $jsonText, (New-Object System.Text.UTF8Encoding $false))
-    Write-Cow (T "配置文件创建成功。" "Configuration file created.")
+    $dataDir = Get-DataDir
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    $configFile = Join-Path $dataDir "config.json"
+    [System.IO.File]::WriteAllText($configFile, $jsonText, (New-Object System.Text.UTF8Encoding $false))
+    Write-Cow ((T "配置文件创建成功" "Configuration file created") + ": $configFile")
 }
 
 # Resolve the `cow` command, self-healing PATH if needed. When `cow` is missing
@@ -943,8 +955,6 @@ function Install-Mode {
             Show-Usage
             return
         }
-        Write-Warn (T "未找到 config.json，开始配置项目！" "No config.json found. Let's configure your project!")
-        Write-Host ""
         Assert-Python
     } else {
         Assert-Python
@@ -952,10 +962,17 @@ function Install-Mode {
     }
 
     Install-Dependencies
-    do { Select-Model } until (Configure-Model)
-    Select-Channel
-    Configure-Channel
-    New-ConfigFile
+    $configFile = Join-Path (Get-DataDir) "config.json"
+    if (Test-Path $configFile) {
+        # Left by the desktop app or an earlier install: use it as it is.
+        Write-Cow ((T "沿用已有配置" "Using the existing configuration") + ": $configFile")
+        Write-Warn (T "如需重新配置，运行 .\scripts\run.ps1 config" "Run '.\scripts\run.ps1 config' to reconfigure")
+    } else {
+        do { Select-Model } until (Configure-Model)
+        Select-Channel
+        Configure-Channel
+        New-ConfigFile
+    }
 
     # Auto-start after configuration for a true out-of-the-box experience.
     Write-Host ""

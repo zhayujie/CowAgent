@@ -122,6 +122,15 @@ def _bot_label(bot: Dict[str, Any], same_type: int) -> str:
     return bot["channel_label"]
 
 
+def bot_names() -> Dict[str, str]:
+    """What the running bots are called, by instance id."""
+    return {b["instance_id"]: b["name"] for b in _bots() if b["name"]}
+
+
+def has_real_name(name: Any) -> bool:
+    return str(name or "").strip().lower() not in _GENERIC_NAMES
+
+
 def _looked_up_name(entry: dict) -> str:
     """The chat's real name from its channel, when the directory has none.
     Asked once per process; a channel that cannot tell is not asked again."""
@@ -146,7 +155,7 @@ def _looked_up_name(entry: dict) -> str:
 
 def _display_name(entry: dict) -> str:
     name = str(entry.get("name") or "").strip()
-    if name and name.lower() not in _GENERIC_NAMES and name != entry.get("receiver"):
+    if has_real_name(name) and name != entry.get("receiver"):
         return name
     return _looked_up_name(entry)
 

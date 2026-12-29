@@ -23,6 +23,7 @@ from urllib.parse import quote, unquote
 
 from common.atomic_write import create_text_exclusive, write_text_atomic
 from common.log import logger
+from common.text_encoding import decode_text
 from config import conf
 from agent.memory.config import MemoryConfig
 from agent.memory.manager import MemoryManager
@@ -30,7 +31,14 @@ from agent.memory.manager import MemoryManager
 
 # Trailing "#anchor" is optional so section links still count as edges;
 # "<...>" is the CommonMark form for targets containing spaces.
-_GRAPH_LINK_RE = re.compile(r'\[[^\]]*\]\(\s*<?([^)#<>]+?\.md)>?(?:#[^)]*)?\s*\)', re.IGNORECASE)
+# A bare destination may contain balanced parentheses, a <...> one any of them,
+# and CommonMark allows an optional title after either.
+_GRAPH_LINK_RE = re.compile(
+    r'\[[^\]]*\]\(\s*(?:<(?=[^<>\n]*>))?'
+    r'((?:(?<=<)[^#<>\n]+?|(?<!<)(?:[^()#<>]|\([^()#<>]*\))+?)\.md)>?(?:#[^)]*?)?'
+    r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""",
+    re.IGNORECASE,
+)
 
 # Per-page H1 and outgoing links, keyed by absolute path and reused while the
 # file's mtime and size are unchanged. Listing a large base otherwise opens
@@ -106,10 +114,11 @@ class KnowledgeService:
         r'^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$',
         re.IGNORECASE,
     )
-    # An optional "— summary" suffix on an index line. Links are percent-encoded
-    # by _link(), so the path never contains ")", which lets the summary be
-    # matched non-greedily up to the end of the line.
-    INDEX_SUMMARY_RE = re.compile(r'\]\(([^)\s]+)\)\s*(?:—|–|--?)\s*(.+?)\s*$')
+    # Hand-written links can enclose paths with spaces or parentheses in <...>.
+    # Generated links percent-encode those characters.
+    INDEX_SUMMARY_RE = re.compile(
+        r'\]\((?:\s*<([^<>]+)>\s*|([^)\s]+))\)\s*(?:—|–|--?)\s*(.+?)\s*$'
+    )
     IMPORT_EXTENSIONS = {".md", ".txt"}
     MAX_IMPORT_FILES = 100
     MAX_IMPORT_FILE_SIZE = 10 * 1024 * 1024
@@ -394,11 +403,12 @@ class KnowledgeService:
             match = self.INDEX_SUMMARY_RE.search(line)
             if not match:
                 continue
-            target = unquote(match.group(1).strip())
+            bracketed, bare, summary = match.groups()
+            target = unquote(bracketed or bare)
             if target.startswith("./"):
                 target = target[2:]
             if target:
-                summaries[target] = match.group(2).strip()
+                summaries[target] = summary.strip()
         return summaries
 
     def _validate_document_paths(self, paths: Iterable[str]):
@@ -426,7 +436,11 @@ class KnowledgeService:
             return content
         if not isinstance(content, (bytes, bytearray)):
             raise ValueError("document content is required")
-        return bytes(content).decode("utf-8-sig", errors="replace")
+        content = bytes(content)
+        try:
+            return decode_text(content)[0]
+        except UnicodeDecodeError:
+            return content.decode("utf-8-sig", errors="replace")
 
     def _import_document(self, target_category: str, filename: str, content,
                          conflict_strategy: str) -> tuple:

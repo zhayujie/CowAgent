@@ -3,7 +3,7 @@ import { Download, Play, Square } from 'lucide-react'
 import apiClient from '../api/client'
 import { t } from '../i18n'
 import Tooltip from './Tooltip'
-import { playSpeech, stopSpeech, useSpeechPlaying, useSpeechTime } from '../lib/speech'
+import { playSpeech, stopSpeech, useSpeechDuration, useSpeechPlaying, useSpeechTime } from '../lib/speech'
 
 function fmt(s: number): string {
   if (!isFinite(s) || s < 0) s = 0
@@ -18,7 +18,15 @@ function fmt(s: number): string {
 const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }> = ({ speechKey, url, onAccent }) => {
   const playing = useSpeechPlaying(speechKey)
   const time = useSpeechTime(speechKey)
+  const playingDuration = useSpeechDuration(speechKey)
   const [duration, setDuration] = useState(0)
+  const [gone, setGone] = useState(false)
+
+  // Speech still being synthesized has no duration until it completes, which
+  // the playing audio learns first.
+  useEffect(() => {
+    if (playingDuration > 0) setDuration(playingDuration)
+  }, [playingDuration])
 
   useEffect(() => {
     const probe = new Audio()
@@ -26,9 +34,12 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
     probe.onloadedmetadata = () => {
       if (isFinite(probe.duration)) setDuration(probe.duration)
     }
+    // Recordings are only kept for a while; the text next to the pill stays.
+    probe.onerror = () => setGone(true)
     probe.src = apiClient.getFileUrl(url)
     return () => {
       probe.onloadedmetadata = null
+      probe.onerror = null
       probe.removeAttribute('src')
       probe.load()
     }
@@ -54,6 +65,8 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
     }
   }
 
+  if (gone) return null
+
   return (
     <div
       className={`flex items-center gap-2 px-2.5 py-1.5 w-full max-w-[260px] rounded-full text-xs select-none ${
@@ -76,7 +89,7 @@ const VoicePill: React.FC<{ speechKey: string; url: string; onAccent?: boolean }
       >
         <div className={`h-full ${onAccent ? 'bg-white' : 'bg-accent'}`} style={{ width: `${progress}%` }} />
       </div>
-      <span className="tabular-nums">{fmt(playing ? duration - time : duration)}</span>
+      <span className="tabular-nums">{fmt(playing ? (duration > 0 ? duration - time : time) : duration)}</span>
       <Tooltip label={t('msg_voice_download')}>
         <button
           type="button"

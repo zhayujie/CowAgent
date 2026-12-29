@@ -113,6 +113,19 @@ def _request_timeout(model_name: str):
     return 60
 
 
+def _stream_error_chunk(error) -> dict:
+    """Error chunk for an error Gemini sent after the 200 response started."""
+    if not isinstance(error, dict):
+        error = {"message": str(error)}
+    message = ": ".join(str(error[k]) for k in ("status", "message") if error.get(k))
+    logger.error(f"[Gemini] Stream error: {error}")
+    return {
+        "error": True,
+        "message": message or "Unknown stream error",
+        "status_code": error.get("code") or 500,
+    }
+
+
 def _close_response(response) -> None:
     """Release an HTTP response's underlying connection if it supports close()."""
     close = getattr(response, "close", None)
@@ -146,7 +159,7 @@ class GoogleGeminiBot(Bot):
         return "https://generativelanguage.googleapis.com"
 
     def reply(self, query, context: Context = None) -> Reply:
-        session_id = None
+        session = None
         try:
             if context.type != ContextType.TEXT:
                 logger.warn(f"[Gemini] Unsupported message type, type={context.type}")
@@ -167,7 +180,7 @@ class GoogleGeminiBot(Bot):
             if isinstance(response, dict) and response.get("error"):
                 error_message = response.get("message", "Failed to invoke [Gemini] api!")
                 logger.error(f"[Gemini] API error: {error_message}")
-                self.sessions.session_reply(error_message, session_id)
+                session.drop_unanswered_query()
                 return Reply(ReplyType.ERROR, error_message)
 
             choices = response.get("choices", []) if isinstance(response, dict) else []
@@ -187,14 +200,14 @@ class GoogleGeminiBot(Bot):
                     logger.warning(f"[Gemini] Safety rating: {category} - {probability}")
 
             error_message = "No valid response generated due to safety constraints."
-            self.sessions.session_reply(error_message, session_id)
+            session.drop_unanswered_query()
             return Reply(ReplyType.ERROR, error_message)
                     
         except Exception as e:
             logger.error(f"[Gemini] Error generating response: {str(e)}", exc_info=True)
             error_message = "Failed to invoke [Gemini] api!"
-            if session_id:
-                self.sessions.session_reply(error_message, session_id)
+            if session is not None:
+                session.drop_unanswered_query()
             return Reply(ReplyType.ERROR, error_message)
             
     def _convert_to_gemini_messages(self, messages: list):
@@ -405,10 +418,10 @@ class GoogleGeminiBot(Bot):
             candidates = body.get("candidates", [])
             text_parts = []
             for part in candidates[0].get("content", {}).get("parts", []) if candidates else []:
-                if "text" in part:
+                if "text" in part and not part.get("thought"):
                     text_parts.append(part["text"])
 
-            usage_meta = body.get("usageMetadata", {})
+            usage_meta = body.get("usageMetadata") or {}
             return {
                 "model": model_name,
                 "content": "".join(text_parts),
@@ -779,11 +792,14 @@ class GoogleGeminiBot(Bot):
             
             # Extract text and function calls
             text_content = ""
+            reasoning_content = ""
             tool_calls = []
             
             for part in parts:
-                # Check for text
-                if "text" in part:
+                # Thought parts carry reasoning, not answer text
+                if part.get("thought"):
+                    reasoning_content += part.get("text") or ""
+                elif "text" in part:
                     text_content += part["text"]
                     logger.debug(f"[Gemini] Text part: {part['text'][:100]}...")
                 
@@ -809,6 +825,8 @@ class GoogleGeminiBot(Bot):
                 "role": "assistant",
                 "content": text_content or None
             }
+            if reasoning_content:
+                message_dict["reasoning_content"] = reasoning_content
             if tool_calls:
                 message_dict["tool_calls"] = tool_calls
             
@@ -847,6 +865,7 @@ class GoogleGeminiBot(Bot):
             last_finish_reason = None
             last_safety_ratings = None
             prompt_block_feedback = None
+            undecoded_lines = []  # An error can come as JSON spread over plain lines
             raw_chunks = []  # Buffer raw chunks for diagnostics on empty response
             non_text_part_keys = []  # Track non-text/functionCall part keys (e.g. thoughtSignature)
             last_usage_meta = None  # Gemini reports usageMetadata (cumulative) per chunk
@@ -888,8 +907,15 @@ class GoogleGeminiBot(Bot):
                 
                 try:
                     chunk_data = json.loads(line)
+                    if not isinstance(chunk_data, dict):
+                        undecoded_lines.append(line)
+                        continue
                     chunk_count += 1
                     raw_chunks.append(chunk_data)
+
+                    if chunk_data.get("error"):
+                        yield _stream_error_chunk(chunk_data["error"])
+                        return
 
                     # Gemini reports usageMetadata (cumulative) on chunks — keep
                     # the latest so the final chunk can carry a real token count.
@@ -935,7 +961,10 @@ class GoogleGeminiBot(Bot):
                                     non_text_part_keys.append(k)
 
                         if "text" in part and part["text"]:
-                            has_content = True
+                            # Thought parts carry reasoning, not answer text
+                            is_thought = bool(part.get("thought"))
+                            if not is_thought:
+                                has_content = True
                             yield {
                                 "id": f"chatcmpl-{time.time()}",
                                 "object": "chat.completion.chunk",
@@ -943,7 +972,7 @@ class GoogleGeminiBot(Bot):
                                 "model": model_name,
                                 "choices": [{
                                     "index": 0,
-                                    "delta": {"content": part["text"]},
+                                    "delta": {"reasoning_content" if is_thought else "content": part["text"]},
                                     "finish_reason": None
                                 }]
                             }
@@ -969,8 +998,18 @@ class GoogleGeminiBot(Bot):
                     
                 except json.JSONDecodeError as je:
                     logger.debug(f"[Gemini] JSON decode error: {je}, line={line[:500]}")
+                    undecoded_lines.append(line)
                     continue
             
+            if undecoded_lines:
+                try:
+                    error = json.loads("\n".join(undecoded_lines)).get("error")
+                except (ValueError, AttributeError):
+                    error = None
+                if error:
+                    yield _stream_error_chunk(error)
+                    return
+
             # Send tool calls if any were collected
             if all_tool_calls and not has_sent_tool_calls:
                 delta = {"tool_calls": all_tool_calls}

@@ -119,3 +119,30 @@ def test_last_frame_with_an_error_code_is_a_failure(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="closed before the final audio frame"):
         xtts.xunfei_tts("app", "key", "secret", {}, "hello", str(tmp_path / "reply.mp3"))
+
+
+def test_fast_reply_is_not_deleted_after_send(tmp_path, monkeypatch):
+    class ImmediateReply:
+        def __init__(self, url, on_message, on_error, on_close):
+            self.on_message = on_message
+
+        def run_forever(self, **kwargs):
+            self.on_open(self)
+
+        def send(self, message):
+            self.on_message(self, json.dumps({
+                "code": 0,
+                "sid": "s",
+                "data": {"audio": base64.b64encode(b"new audio").decode(), "status": 2},
+            }))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(xtts.websocket, "WebSocketApp", ImmediateReply)
+    monkeypatch.setattr(xtts.thread, "start_new_thread", lambda callback, args: callback(*args))
+    output = tmp_path / "reply.mp3"
+    output.write_bytes(b"stale audio")
+
+    assert xtts.xunfei_tts("app", "key", "secret", {}, "hello", str(output)) == str(output)
+    assert output.read_bytes() == b"new audio"

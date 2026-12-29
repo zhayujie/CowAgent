@@ -26,6 +26,8 @@ import random
 import re
 import time
 from abc import ABC, abstractmethod
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from typing import List, Optional
 from urllib.parse import urlparse
 
@@ -55,8 +57,8 @@ RATE_LIMIT_MAX_WAIT = 10.0
 class EmbeddingRateLimitError(ValueError):
     """The inline retry budget ran out. A later sync can honor the remaining delay."""
 
-    def __init__(self, response):
-        super().__init__("Embedding API rate limit exceeded")
+    def __init__(self, response, message: str = "Embedding API rate limit exceeded"):
+        super().__init__(message)
         self.completed: List[List[float]] = []
         delay = _retry_after(response)
         if delay is None or not math.isfinite(delay):
@@ -65,13 +67,21 @@ class EmbeddingRateLimitError(ValueError):
 
 
 def _retry_after(response) -> Optional[float]:
-    """Seconds the server asked to wait: a numeric Retry-After header, else the
-    retryDelay of a google.rpc.RetryInfo detail in the error body."""
+    """Read Retry-After (seconds or HTTP-date), falling back to Google RetryInfo."""
+    value = response.headers.get("Retry-After", "")
     try:
-        delay = float(response.headers.get("Retry-After", ""))
+        delay = float(value)
         return delay if delay >= 0 else None
     except (TypeError, ValueError):
         pass
+    if isinstance(value, str) and value:
+        try:
+            deadline = parsedate_to_datetime(value)
+            if deadline.tzinfo is None:  # The legacy asctime form is also UTC.
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            return max(0.0, deadline.timestamp() - time.time())
+        except (ValueError, OverflowError, OSError):
+            pass
     try:
         body = response.json()
     except Exception:
@@ -488,6 +498,8 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
       * Auth: Bearer ARK API key.
     """
 
+    max_batch_size = EMBEDDING_VENDORS["doubao"]["max_batch_size"]
+
     def __init__(
         self,
         model: str,
@@ -544,7 +556,7 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
             if e.response.status_code == 401:
                 raise ValueError("Invalid Doubao (ark) embedding API key")
             elif e.response.status_code == 429:
-                raise ValueError("Doubao embedding API rate limit exceeded")
+                raise EmbeddingRateLimitError(e.response, "Doubao embedding API rate limit exceeded")
             else:
                 raise ValueError(
                     f"Doubao embedding API request failed: "
@@ -564,8 +576,15 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
         return self._call_api(text)
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        # Endpoint produces one embedding per call; loop. Order preserved.
-        return [self._call_api(t) for t in texts]
+        # Each completed request covers exactly one input.
+        out = []
+        for text in texts:
+            try:
+                out.append(self._call_api(text))
+            except EmbeddingRateLimitError as exc:
+                exc.completed = out
+                raise
+        return out
 
     @property
     def dimensions(self) -> int:

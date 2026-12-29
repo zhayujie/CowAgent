@@ -3,7 +3,7 @@ import {ActivityIndicator, Pressable, Text, View} from 'react-native';
 import Animated, {FadeIn, FadeOut} from 'react-native-reanimated';
 import {tr, trf} from '../i18n';
 import {checkLinkNow, useLinkStore} from '../store/linkStore';
-import {activeServer} from '../store/serverStore';
+import {activeServer, useServerStore} from '../store/serverStore';
 import {CHAT_WIDTH} from '../theme/layout';
 import {radius} from '../theme/palette';
 import {makeStyles, useTheme} from '../theme/theme';
@@ -15,21 +15,24 @@ export function LinkBanner() {
   const styles = useStyles();
   const down = useLinkStore(s => s.down);
   const checking = useLinkStore(s => s.checking);
+  const searching = useLinkStore(s => s.searching);
+  const problem = useServerStore(s => s.problem);
 
   if (!down) {
     return null;
   }
   const server = activeServer();
   const name = server?.name || (server ? hostOf(server.baseUrl) : '');
+  const hint = server?.local ? tr('link_local_hint') : searching ? tr('link_searching') : problem || tr('link_down_hint');
   return (
     <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} style={styles.wrap}>
       <View style={styles.card} accessibilityLiveRegion="polite">
         <View style={styles.dot} />
         <View style={styles.text}>
           <Text style={styles.title} numberOfLines={1}>
-            {trf('link_down', {name})}
+            {server?.local ? tr('link_local_down') : trf('link_down', {name})}
           </Text>
-          <Text style={styles.hint}>{tr('link_down_hint')}</Text>
+          <Text style={styles.hint}>{hint}</Text>
         </View>
         {checking ? (
           <View style={styles.retry}>

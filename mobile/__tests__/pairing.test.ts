@@ -185,18 +185,23 @@ describe('a token goes only to the device that issued it', () => {
     expect((calls.find(c => c.url.endsWith('/.well-known/cowagent'))!.init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
-  it('holds it back from another device at the same address and leaves', async () => {
+  it('holds it back from another device at the same address, and carries on once its own is back', async () => {
+    let id = 'dev_stranger';
     const calls = mockFetch({
-      'http://192.168.1.30:9899/.well-known/cowagent': answer('dev_stranger'),
-      'http://192.168.1.30:9899/api/ping': () => ({status: 401, body: {}}),
+      'http://192.168.1.30:9899/.well-known/cowagent': () => answer(id)(),
+      'http://192.168.1.30:9899/api/ping': () => ({body: {status: 'success'}}),
     });
     await useServerStore.getState().switchTo(office.id);
     await http.request('/api/ping').catch(() => undefined);
 
     expect(calls.some(c => JSON.stringify(c.init.headers ?? {}).includes('cowd.d_9.office'))).toBe(false);
-    expect(useServerStore.getState()).toMatchObject({authed: false, activeId: office.id});
+    expect(useServerStore.getState()).toMatchObject({authed: true, activeId: office.id});
     expect(useServerStore.getState().problem).toContain('Office');
     expect(await secureStore.get(`token:${office.id}`)).toBe('cowd.d_9.office');
+
+    id = 'dev_office';
+    await expect(http.request('/api/ping')).resolves.toMatchObject({status: 'success'});
+    expect(useServerStore.getState().problem).toBeNull();
   });
 
   it('takes the first id seen for a pairing from before ids', async () => {

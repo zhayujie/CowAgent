@@ -9,10 +9,8 @@ from typing import Dict
 from agent.tools.base_tool import BaseTool, ToolResult
 from common.timezone import now_in_timezone
 
-_WEEKDAYS_ZH = {
-    "Monday": "星期一", "Tuesday": "星期二", "Wednesday": "星期三",
-    "Thursday": "星期四", "Friday": "星期五", "Saturday": "星期六", "Sunday": "星期日",
-}
+_WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_WEEKDAYS_ZH = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 def current_time_info() -> Dict[str, str]:
@@ -24,14 +22,12 @@ def current_time_info() -> Dict[str, str]:
     hours, minutes = divmod(abs(offset) // 60, 60)
     tz_label = f"UTC{sign}{hours:02d}:{minutes:02d}" if minutes else f"UTC{sign}{hours:02d}"
 
-    weekday = now.strftime("%A")
     try:
         from common import i18n
         is_en = i18n.get_language() == "en"
     except Exception:
         is_en = False
-    if not is_en:
-        weekday = _WEEKDAYS_ZH.get(weekday, weekday)
+    weekday = (_WEEKDAYS_EN if is_en else _WEEKDAYS_ZH)[now.weekday()]
 
     return {
         "date": now.strftime("%Y-%m-%d"),

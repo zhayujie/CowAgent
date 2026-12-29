@@ -34,7 +34,7 @@ CowAgent 分为国内站和全球站两个站点，账号和 API Key 互不通�
 | `cowagent_api_base` | 国内站填 `https://api.cowagent.cn/v1`，全球站填 `https://api.cowagent.ai/v1`。不填时按界面语言选择：中文为国内站，其他语言为全球站 |
 | `model` | 填写下方模型 ID |
 
-可选模型：`deepseek-v4.1-flash`、`deepseek-v4-pro`、`deepseek-v4-flash`、`MiniMax-M3.1-Flash`、`MiniMax-M4`、`MiniMax-M3`、`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-2`、`claude-fable-5-1`、`gpt-6.2-sol`、`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-luna`、`gpt-6-astra`、`gemini-4-neon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-argon`、`gemini-3.8-flash`、`glm-5.3-flash`、`glm-5.3`、`qwen3.8-flash`、`qwen3.8-max`、`qwen3.6-plus`、`doubao-seed-2-1-turbo`、`kimi-k3.1-pro`、`kimi-k3`。完整列表与价格以控制台为准。
+可选模型：`deepseek-v4.1-flash`、`deepseek-v4-pro`、`deepseek-v4-flash`、`MiniMax-M3.1-Flash`、`MiniMax-M4`、`MiniMax-M3`、`claude-opus-5-6`、`claude-sonnet-5-6`、`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-2`、`claude-fable-5-1`、`gpt-6.2-sol`、`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-luna`、`gpt-6-astra`、`gemini-4-neon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-argon`、`gemini-3.8-flash`、`glm-5.3-flash`、`glm-5.3`、`qwen3.8-flash`、`qwen3.8-max`、`qwen3.6-plus`、`doubao-seed-2-1-turbo`、`kimi-k3.2-flash`、`kimi-k3.1-pro`、`kimi-k3`。完整列表与价格以控制台为准。
 
 ## 图像理解
 
@@ -83,9 +83,11 @@ CowAgent 分为国内站和全球站两个站点，账号和 API Key 互不通�
 ```json
 {
   "voice_to_text": "cowagent",
-  "voice_to_text_model": "deepseek-asr"
+  "voice_to_text_model": "qwen-audio-3.1-asr-flash-message"
 }
 ```
+
+`qwen-audio-3.1-asr-flash-message`（默认）和 `seed-asr-2.0` 支持流式，语音输入边说边出文字；`deepseek-asr` 和 `seed-asr` 在说完后识别。
 
 ## 语音合成
 

@@ -464,6 +464,20 @@ class SessionsHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+class RunningSessionsHandler:
+    """Which conversations have a reply in flight, for the marks in a session
+    list. Reads memory only, so a client can poll it while there are any."""
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            return json.dumps({"status": "success", "sessions": WebChannel().running_sessions()})
+        except Exception as e:
+            logger.error(f"[WebChannel] Running sessions API error: {e}")
+            return json.dumps({"status": "error", "message": str(e)})
+
+
 class SessionDetailHandler:
     def DELETE(self, session_id: str):
         _require_auth()
@@ -615,6 +629,32 @@ def _session_model_catalog() -> List[dict]:
         catalog.append({
             "id": pid,
             "label": pinfo["label"],
+            "models": models,
+        })
+
+    # Legacy single-provider custom config (bot_type="custom" with top-level
+    # custom_api_base/custom_api_key) has no presets and no custom_providers
+    # entry, so the loops above never surface it and the session picker is
+    # empty. Offer the active model plus any enabled fallback-chain models
+    # on the same provider, deduplicated.
+    if active_provider == "custom" and active_model:
+        models = [active_model]
+        fallback = local_config.get("chat_fallback") or {}
+        if isinstance(fallback, dict) and fallback.get("enabled"):
+            chain = fallback.get("chain")
+            if not isinstance(chain, list):
+                chain = [fallback]
+            for item in chain:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("provider") or "").strip() != "custom":
+                    continue
+                name = str(item.get("model") or "").strip()
+                if name and name not in models:
+                    models.append(name)
+        catalog.append({
+            "id": "custom",
+            "label": PROVIDER_MODELS["custom"]["label"],
             "models": models,
         })
 
@@ -1238,8 +1278,9 @@ class HistoryHandler:
                 last = messages[-1] if messages else {}
                 running = last.get("role") == "assistant" and last.get("run_state") == "running"
                 # Before the run starts there is nothing stored to line up
-                # with; once it has, only its own unfinished turn is followed.
-                if running or live["stored_seq"] is None:
+                # with; once it has, only its own unfinished turn is followed,
+                # or the teammate answering after a finished one.
+                if running or live["stored_seq"] is None or live.get("next_speaker"):
                     result["active_request"] = {
                         "request_id": live["request_id"],
                         "after_seq": live["after_seq"],

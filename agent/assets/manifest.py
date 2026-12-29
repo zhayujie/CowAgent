@@ -20,6 +20,10 @@ from typing import Iterator, List, Optional, Set, Tuple
 PERSONA_FILES = ("AGENT.md", "USER.md", "RULE.md", "MEMORY.md")
 TREE_DIRS = ("memory", "knowledge", "skills")
 MAX_FILE_BYTES = 5 * 1024 * 1024
+# History covers assets up to this much in all, in listing order; files past
+# it are left as history last recorded them, so a workspace that holds large
+# data sets is not copied into history whole.
+MAX_TOTAL_BYTES = 512 * 1024 * 1024
 
 _SKIP_DIRS = {"long-term", "node_modules", "__pycache__", ".evolution_backups", ".git", ".venv", "venv"}
 _SKIP_FILES = {".DS_Store", "skills_config.json"}

@@ -94,8 +94,9 @@ def normalize_origin(value) -> str:
 def _load() -> dict:
     global _cache
     path = _path()
-    if _cache is not None and _cache.get("_path") == path:
-        return _cache
+    known = _cache if _cache is not None and _cache.get("_path") == path else None
+    if known is not None and not known.get("_unread"):
+        return known
     doc = {"version": 1, "devices": [], "_path": path}
     if os.path.isfile(path):
         try:
@@ -103,8 +104,17 @@ def _load() -> dict:
                 loaded = json.load(f)
             if isinstance(loaded, dict) and isinstance(loaded.get("devices"), list):
                 doc["devices"] = [d for d in loaded["devices"] if isinstance(d, dict) and d.get("id")]
+        except OSError as e:
+            # The list is still there: keep it from being overwritten with one
+            # that lacks everybody in it, and read it again next time.
+            logger.warning(f"[Devices] Could not read {path}, trying again next time: {e}")
+            doc["_unread"] = True
         except Exception as e:
             logger.warning(f"[Devices] Ignoring unreadable {path}: {e}")
+    if known is not None:
+        # Signed in while the file could not be read.
+        ids = {d["id"] for d in doc["devices"]}
+        doc["devices"] += [d for d in known["devices"] if d["id"] not in ids]
     _cache = doc
     return doc
 
@@ -113,8 +123,10 @@ def _save(doc: dict) -> None:
     from common.atomic_write import write_json_atomic
 
     path = _path()
+    if doc.get("_unread"):
+        return
     try:
-        write_json_atomic(path, {k: v for k, v in doc.items() if k != "_path"}, indent=2)
+        write_json_atomic(path, {k: v for k, v in doc.items() if not k.startswith("_")}, indent=2)
     except OSError as e:
         logger.warning(f"[Devices] Could not save {path}, keeping the list in memory: {e}")
         return

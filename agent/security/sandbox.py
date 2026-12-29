@@ -192,6 +192,10 @@ def seatbelt_profile(writable: Sequence[str], protected: Sequence[str], network:
         "(deny file-write*)",
         f'(allow file-write* (subpath "/dev"){roots})',
     ]
+    # The directories holding them are not moved or removed either.
+    pinned = _parents_within([*protected, *hidden], writable)
+    if pinned:
+        rules.append("(deny file-write-unlink" + "".join(f" (literal {_sb_str(d)})" for d in pinned) + ")")
     if hidden:
         rules.append("(deny file-read* file-write*" + "".join(f" (subpath {_sb_str(h)})" for h in hidden) + ")")
     if not network:
@@ -229,14 +233,52 @@ def _placeholders() -> Tuple[str, str, str]:
         return root, file, folder
 
 
+def _reserve(path: str) -> None:
+    """Make sure a protected file exists, so there is something to bind over.
+
+    The new file reads the same as a missing one: blank, or an empty object for
+    the JSON stores that are parsed as they are. config.json is left alone, as
+    a blank one would not load.
+    """
+    name = os.path.basename(path)
+    if name == "config.json" or os.path.lexists(path):
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "x", encoding="utf-8") as f:
+            if name.endswith(".json") and name != "mcp.json":
+                f.write("{}\n")
+    except OSError as e:
+        logger.warning(f"[Sandbox] could not create {path}: {e}")
+
+
+def _parents_within(paths: Sequence[str], roots: Sequence[str]) -> List[str]:
+    """The directories between each path and the writable roots above it."""
+    out = set()
+    for path in paths:
+        for root in roots:
+            folder = os.path.dirname(path)
+            while folder != root and _inside(folder, root):
+                out.add(folder)
+                folder = os.path.dirname(folder)
+    return sorted(out)
+
+
 def bwrap_args(writable: Sequence[str], protected: Sequence[str], network: bool, cwd: Optional[str],
                hidden: Sequence[str] = ()) -> List[str]:
     args = list(_BWRAP_BASE)
     if not network:
         args.append("--unshare-net")
-    for w in writable:
-        if os.path.exists(w):
-            args += ["--bind", w, w]
+    roots = [w for w in writable if os.path.exists(w)]
+    for p in protected:
+        if any(_inside(p, root) for root in roots):
+            _reserve(p)
+    # The directories above protected and hidden files are bound too. Parents go
+    # first: a later bind of a parent would cover the ones below it.
+    pinned = _parents_within([*protected, *hidden], roots)
+    for folder in sorted(_unique([*roots, *pinned]), key=len):
+        if os.path.isdir(folder) or folder in roots:
+            args += ["--bind", folder, folder]
     # Bound after the roots so they stay read-only inside a writable root.
     for p in protected:
         if os.path.exists(p):

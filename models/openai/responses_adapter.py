@@ -88,6 +88,10 @@ def normalize_effort(effort: Optional[str], model: Optional[str] = None) -> Opti
 # Request translation: Chat Completions -> Responses
 # --------------------------------------------------------------------------- #
 
+# Audio and video parts, which Chat Completions has no counterpart for.
+_MEDIA_PARTS = ("input_audio", "input_video_reference")
+
+
 def _content_to_input_parts(content: Any, role: str) -> Any:
     """Convert a Chat-Completions message content into Responses content.
 
@@ -115,6 +119,9 @@ def _content_to_input_parts(content: Any, role: str) -> Any:
             url = image.get("url") if isinstance(image, dict) else image
             if url:
                 parts.append({"type": "input_image", "image_url": url})
+        elif itype in _MEDIA_PARTS and role == "user":
+            # Already in the Responses shape (see models/openai/native_media.py).
+            parts.append(dict(item))
     return parts
 
 
@@ -218,6 +225,14 @@ def tools_to_responses(tools: Optional[List[Dict[str, Any]]]) -> Optional[List[D
     return converted or None
 
 
+def _has_video_reference(input_items: List[Dict[str, Any]]) -> bool:
+    return any(
+        part.get("type") == "input_video_reference"
+        for item in input_items if isinstance(item.get("content"), list)
+        for part in item["content"]
+    )
+
+
 def build_responses_payload(
     *,
     model: str,
@@ -248,6 +263,8 @@ def build_responses_payload(
             if isinstance(function, dict):
                 choice = {"type": "function", "name": function.get("name")}
         payload["tool_choice"] = choice
+    if _has_video_reference(payload["input"]):
+        payload["tools"] = payload.get("tools", []) + [{"type": "video_read", "execution": "server"}]
     if max_output_tokens:
         payload["max_output_tokens"] = max_output_tokens
     effort = normalize_effort(reasoning_effort, model)
@@ -376,6 +393,7 @@ def responses_stream_to_chat_chunks(
     """
     # output_index -> tool_calls stream index
     tool_index_map: Dict[int, int] = {}
+    argument_parts: Dict[int, List[str]] = {}
     next_tool_index = 0
     saw_tool_call = False
     finished = False
@@ -427,6 +445,7 @@ def responses_stream_to_chat_chunks(
                 saw_tool_call = True
             delta = event.get("delta")
             if delta:
+                argument_parts.setdefault(out_idx, []).append(str(delta))
                 yield _text_chunk(model, {"tool_calls": [{
                     "index": tool_index_map[out_idx],
                     "function": {"arguments": str(delta)},
@@ -464,7 +483,12 @@ def responses_stream_to_chat_chunks(
             }
             return
 
-    # Some proxies omit an explicit completed event; make sure the agent sees a
-    # terminal finish_reason so it doesn't treat the turn as truncated.
+    # Some proxies omit response.completed. Only synthesize a finish reason
+    # when the arguments parse, so _parse_tool_args won't repair a cut-off call.
     if not finished:
+        for parts in argument_parts.values():
+            try:
+                json.loads("".join(parts))
+            except json.JSONDecodeError:
+                return
         yield _text_chunk(model, {}, "tool_calls" if saw_tool_call else "stop")

@@ -774,6 +774,9 @@ class QQChannel(ChatChannel):
         text = getattr(reply, "text_content", None)
         if text:
             self._active_send_text(text, receiver, is_group)
+            # The scheduler retries a failed send with this same reply; once the
+            # text is out, a retry should only redo the upload.
+            reply.text_content = None
             time.sleep(0.3)
 
         raw = reply.content if isinstance(reply.content, str) else str(reply.content or "")

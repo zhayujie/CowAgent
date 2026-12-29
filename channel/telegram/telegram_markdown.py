@@ -16,9 +16,10 @@ TEXT_LIMIT = 4096
 CAPTION_LIMIT = 1024
 
 _FENCE_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
-_TABLE_RE = re.compile(r"^[ \t]*\|.*\|[ \t]*(?:\n[ \t]*\|.*\|[ \t]*)*", re.M)
+_TABLE_RE = re.compile(r"^[ \t]*\|.*\|[ \t]*(?:\r?\n[ \t]*\|.*\|[ \t]*)*", re.M)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-_DIVIDER_CELL_RE = re.compile(r"^:?-{2,}:?$")
+_DIVIDER_CELL_RE = re.compile(r"^:?-+:?$")
+_CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*)$")
 _RULE_RE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
@@ -36,6 +37,9 @@ _STRIKE_RE = re.compile(r"~~(.+?)~~")
 _ITALIC_RE = re.compile(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])")
 _ITALIC_ALT_RE = re.compile(r"(?<![\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])")
 _LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)")
+# ASCII only and without "*", so text or a marker written right after a URL is not taken in;
+# trailing "_" and "~" close emphasis around it.
+_BARE_URL_RE = re.compile(r"https?://[!-)+-;=?-~]*[!-)+-;=?-^`-}]")
 
 _TAG_RE = re.compile(r"<(/?)(\w+)")
 _PLACEHOLDER_RE = re.compile("\x00(\\d+)\x00")
@@ -78,9 +82,11 @@ def to_telegram_html(text: str) -> str:
 def _render_table(block: str) -> str:
     """Lay a markdown table out as fixed-width text inside <pre>."""
     rows = []
-    for line in block.strip().split("\n"):
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if cells and all(_DIVIDER_CELL_RE.match(c) for c in cells if c):
+    for i, line in enumerate(block.strip().split("\n")):
+        # The table pattern makes sure of a pipe at both ends; "\|" is a pipe inside a cell.
+        cells = [c.strip().replace("\\|", "|") for c in _CELL_SPLIT_RE.split(line.strip()[1:-1])]
+        # Only the second row can be the separator: dashes further down are values.
+        if i == 1 and all(_DIVIDER_CELL_RE.match(c) for c in cells if c):
             continue  # the |---|---| separator has no visual role here
         rows.append(cells)
     if not rows:
@@ -131,7 +137,15 @@ def _render_inline(text: str) -> str:
     links = {}
     source = text
 
+    def park(rendered: str) -> str:
+        token = f"\x01link{len(links)}\x01"
+        while token in source:
+            token += "\x01"
+        links[token] = rendered
+        return token
+
     def emphasis(value: str) -> str:
+        value = _BARE_URL_RE.sub(lambda m: park(m.group(0)), value)
         value = _BOLD_RE.sub(_wrap("b"), value)
         value = _BOLD_ALT_RE.sub(_wrap("b"), value)
         value = _STRIKE_RE.sub(_wrap("s"), value)
@@ -140,15 +154,12 @@ def _render_inline(text: str) -> str:
 
     def link(m: re.Match) -> str:
         url = m.group(2).replace('"', "&quot;")
-        token = f"\x01link{len(links)}\x01"
-        while token in source:
-            token += "\x01"
-        links[token] = f'<a href="{url}">{emphasis(m.group(1))}</a>'
-        return token
+        return park(f'<a href="{url}">{emphasis(m.group(1))}</a>')
 
     # URLs are not Markdown source. Park the anchor while surrounding prose
     # is formatted, then restore it with the separately formatted label.
     text = emphasis(_LINK_RE.sub(link, text))
-    for token, rendered in links.items():
+    # Newest first: a link's label may hold the token of a bare URL parked before it.
+    for token, rendered in reversed(list(links.items())):
         text = text.replace(token, rendered)
     return text

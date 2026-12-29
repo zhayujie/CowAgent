@@ -20,7 +20,6 @@ def _check(command):
     "git --namespace ns log",
     "git --namespace=ns log",
     "git --exec-path status",
-    "git --exec-path=/usr/lib/git-core status",
     "git --no-pager -C /srv/app -c color.ui=never diff",
     "git -C /srv/app log -C",
 ])

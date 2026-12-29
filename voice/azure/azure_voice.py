@@ -3,6 +3,7 @@ azure voice service
 """
 import json
 import os
+import threading
 import uuid
 
 import azure.cognitiveservices.speech as speechsdk
@@ -21,6 +22,9 @@ Azure voice
 查看可用的 voice： https://speech.microsoft.com/portal/voicegallery
 
 """
+
+# Upper bound, in seconds, for recognizing one voice file
+RECOGNITION_TIMEOUT = 300
 
 
 class AzureVoice(Voice):
@@ -59,13 +63,39 @@ class AzureVoice(Voice):
     def voiceToText(self, voice_file):
         audio_config = speechsdk.AudioConfig(filename=voice_file)
         speech_recognizer = speechsdk.SpeechRecognizer(speech_config=self.speech_config, audio_config=audio_config)
-        result = speech_recognizer.recognize_once()
-        if result.reason == speechsdk.ResultReason.RecognizedSpeech:
-            logger.info("[Azure] voiceToText voice file name={} text={}".format(voice_file, result.text))
-            reply = Reply(ReplyType.TEXT, result.text)
+        # recognize_once() stops at the first pause or after 15 seconds, so run
+        # continuous recognition until the whole file has been processed.
+        texts = []
+        errors = []
+        done = threading.Event()
+
+        def on_recognized(evt):
+            if evt.result.reason == speechsdk.ResultReason.RecognizedSpeech and evt.result.text:
+                texts.append(evt.result.text)
+
+        def on_canceled(evt):
+            # Reaching the end of the file is also reported as a cancellation.
+            if evt.cancellation_details.reason == speechsdk.CancellationReason.Error:
+                errors.append(evt.cancellation_details.error_details)
+            done.set()
+
+        speech_recognizer.recognized.connect(on_recognized)
+        speech_recognizer.canceled.connect(on_canceled)
+        speech_recognizer.session_stopped.connect(lambda evt: done.set())
+        speech_recognizer.start_continuous_recognition()
+        try:
+            if not done.wait(RECOGNITION_TIMEOUT):
+                errors.append("timed out after {}s".format(RECOGNITION_TIMEOUT))
+        finally:
+            speech_recognizer.stop_continuous_recognition()
+
+        if texts and not errors:
+            separator = "" if self.speech_config.speech_recognition_language.startswith(("zh", "ja")) else " "
+            text = separator.join(texts)
+            logger.info("[Azure] voiceToText voice file name={} text={}".format(voice_file, text))
+            reply = Reply(ReplyType.TEXT, text)
         else:
-            cancel_details = result.cancellation_details
-            logger.error("[Azure] voiceToText error, result={}, errordetails={}".format(result, cancel_details))
+            logger.error("[Azure] voiceToText error, errordetails={}".format(errors or "no speech recognized"))
             reply = Reply(ReplyType.ERROR, "抱歉，语音识别失败")
         return reply
 

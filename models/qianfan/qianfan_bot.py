@@ -119,6 +119,10 @@ class QianfanBot(Bot, OpenAICompatibleBot):
             )
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
+            elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
+                # A thinking model can spend its whole output budget on reasoning and return no text.
+                session.drop_unanswered_query()
+                reply = Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
             elif reply_content["completion_tokens"] > 0:
                 self.sessions.session_reply(
                     reply_content["content"], session_id, reply_content["total_tokens"],
@@ -226,14 +230,14 @@ class QianfanBot(Bot, OpenAICompatibleBot):
             )
         )
 
-        if response.status_code >= 500 and retry_count < 2:
+        if session is not None and response.status_code >= 500 and retry_count < 2:
             time.sleep(3)
             return self.reply_text(session, args, retry_count + 1)
 
         if response.status_code == 401:
             content = "授权失败，请检查 Qianfan API Key 是否正确"
         elif response.status_code == 429:
-            if retry_count < 2:
+            if session is not None and retry_count < 2:
                 time.sleep(3)
                 return self.reply_text(session, args, retry_count + 1)
             content = "请求过于频繁，请稍后再试"

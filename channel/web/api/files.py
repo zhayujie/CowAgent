@@ -7,13 +7,11 @@ _is_path_allowed.
 """
 
 import base64
-import datetime
 import hashlib
 import hmac
 import json
 import mimetypes
 import os
-import random
 import re
 import subprocess
 import sys
@@ -21,12 +19,9 @@ from email.utils import formatdate, parsedate_to_datetime
 
 import web
 
-# ReplyType was never actually in scope here: web_channel.py reached for it
-# through "from bridge.context import *", which does not export it, so a TTS
-# reply raised NameError instead of being checked.
-from bridge.reply import ReplyType
 from channel.web.core._common import (
     _can_reveal_in_file_manager,
+    _client_plays_growing_audio,
     _is_path_allowed,
     _get_preview_secret,
     _get_query_token,
@@ -195,15 +190,20 @@ class UploadHandler:
 
 class VoiceAsrHandler:
     """Receive a mic recording, persist it under uploads/ and run ASR.
-    Returns {status, text, audio_url} so the UI can render a playback bubble."""
+    Returns {status, text, audio_url} so the UI can render a playback bubble.
+    With ``transient=1`` (dictation into the composer) only the text matters:
+    the recording is deleted once recognised and no audio_url is returned."""
     def POST(self):
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
 
         saved_path = None
+        wav_path = None
+        transient = False
         try:
             params = _raw_web_input()
             agent_id = _scoped_agent_id(params)
+            transient = str(params.get("transient") or "") == "1"
             file_obj = params.get("file")
             if file_obj is None:
                 return json.dumps({"status": "error", "message": "no audio file"})
@@ -213,19 +213,33 @@ class VoiceAsrHandler:
             if ext not in (".webm", ".ogg", ".opus", ".mp4", ".m4a", ".mp3", ".wav"):
                 ext = ".webm"
 
+            from voice import recordings
             upload_dir = _get_upload_dir(agent_id)
             os.makedirs(upload_dir, exist_ok=True)
-            ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-            saved_name = f"voice_input_{ts}_{random.randint(0, 9999)}{ext}"
+            recordings.prune(upload_dir)
+            saved_name = recordings.new_name(ext)
             saved_path = os.path.join(upload_dir, saved_name)
             with open(saved_path, "wb") as f:
                 f.write(file_obj.file.read() if hasattr(file_obj, "file") else file_obj.value)
 
-            suffix = f"?agent_id={agent_id}" if agent_id else ""
-            audio_url = f"/uploads/{saved_name}{suffix}"
+            audio_url = "" if transient else recordings.url_for(saved_name, agent_id)
+
+            # Baidu, Ali, Xunfei and Tencent read WAV only, and chat channels
+            # convert every voice message before recognition; do the same for
+            # the browser's webm/ogg/mp4 recording. Keep the original if the
+            # conversion is unavailable (no pydub/ffmpeg).
+            stt_path = saved_path
+            if ext != ".wav":
+                wav_path = os.path.splitext(saved_path)[0] + ".wav"
+                try:
+                    from voice.audio_convert import any_to_wav
+                    any_to_wav(saved_path, wav_path)
+                    stt_path = wav_path
+                except Exception as e:
+                    logger.warning(f"[VoiceAsrHandler] could not convert the recording to wav, using it as is: {e}")
 
             from bridge.bridge import Bridge
-            reply = Bridge().fetch_voice_to_text(saved_path)
+            reply = Bridge().fetch_voice_to_text(stt_path)
             if reply is None:
                 return json.dumps({
                     "status": "error",
@@ -240,6 +254,9 @@ class VoiceAsrHandler:
                     "text": reply.content or "",
                     "audio_url": audio_url,
                 })
+            if transient and reply.no_speech:
+                # A pause or some noise between sentences, not a failure.
+                return json.dumps({"status": "success", "text": "", "audio_url": ""})
             return json.dumps({
                 "status": "error",
                 "message": reply.content or "ASR failed",
@@ -248,6 +265,13 @@ class VoiceAsrHandler:
         except Exception as e:
             logger.exception(f"[VoiceAsrHandler] failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})
+        finally:
+            for path in (wav_path, saved_path if transient else None):
+                if path and os.path.exists(path):
+                    try:
+                        os.remove(path)
+                    except OSError as e:
+                        logger.debug(f"[VoiceAsrHandler] could not delete the recording: {e}")
 
 
 class VoiceTtsHandler:
@@ -284,15 +308,9 @@ class VoiceTtsHandler:
                 except Exception as e:
                     logger.debug(f"[VoiceTtsHandler] snapshot skipped: {e}")
 
-            from bridge.bridge import Bridge
-            reply = Bridge().fetch_text_to_voice(text)
-            if reply is None or reply.type != ReplyType.VOICE or not reply.content:
-                msg = getattr(reply, "content", "") or "tts failed"
-                return json.dumps({"status": "error", "message": str(msg)})
-
-            url = channel._publish_tts_audio(reply.content, agent_id)
+            url, error = channel._speak_to_upload(text, agent_id, _client_plays_growing_audio())
             if not url:
-                return json.dumps({"status": "error", "message": "publish failed"})
+                return json.dumps({"status": "error", "message": error})
 
             # Ambiguous old clients and changed/deleted targets still receive
             # playback, without putting old audio onto another message.
@@ -323,8 +341,21 @@ class UploadsHandler:
                 raise web.notfound()
             content_type = mimetypes.guess_type(full_path)[0] or "application/octet-stream"
             web.header('Content-Type', content_type)
-            web.header('Cache-Control', 'public, max-age=86400')
             _sandbox_active_content(content_type)
+            # Speech still being synthesized plays as it grows in a browser
+            # reading from the start. Other players get the finished file:
+            # Android's extractor dies on the open-ended wav header, and iOS
+            # asks for ranges (bytes=0-1) first.
+            from voice.long_tts import is_whole, live_reader, wait_written
+            range_header = ((web.ctx.get('env') or {}).get('HTTP_RANGE') or 'bytes=0-').strip()
+            if _client_plays_growing_audio() and range_header == 'bytes=0-':
+                body = live_reader(full_path)
+                if body is not None:
+                    web.header('Cache-Control', 'no-store')
+                    return body
+            else:
+                wait_written(full_path)
+            web.header('Cache-Control', 'public, max-age=86400' if is_whole(full_path) else 'no-store')
             return _file_body(full_path)
         except web.HTTPError:
             raise

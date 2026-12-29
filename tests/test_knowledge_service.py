@@ -534,6 +534,21 @@ def test_encoded_paths_keep_their_summary_across_rebuild(tmp_path):
     assert "— 每周训练记录" in index.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("target", ["<./June Report.md>", "<June%20Report.md>", " <./June Report.md> "])
+def test_angle_bracket_links_keep_their_summary_when_another_page_is_created(tmp_path, target):
+    svc, _ = service(tmp_path)
+    root = tmp_path / "knowledge"
+    (root / "June Report.md").write_text("# Report\n", encoding="utf-8")
+    index = root / "index.md"
+    index.write_text(f"- [Report]({target}) — June totals\n", encoding="utf-8")
+
+    svc.create_document("other.md", "# Other\n")
+
+    content = index.read_text(encoding="utf-8")
+    assert "[Report](./June%20Report.md) — June totals" in content
+    assert "[Other](./other.md)" in content
+
+
 def test_rename_and_move_rebuild_index(tmp_path):
     svc, _ = service(tmp_path)
     (tmp_path / "knowledge/old").mkdir()

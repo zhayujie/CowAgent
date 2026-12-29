@@ -869,10 +869,11 @@ class ChannelsHandler:
     @staticmethod
     def _handle_contacts_list(body: dict):
         from agent.guest import contacts, store
+        from agent.task.targets import bot_names
 
         people = contacts.directory(str(body.get("source") or ""), str(body.get("query") or ""))
         return json.dumps({"status": "success", "contacts": people, "sources": store.contact_sources(),
-                           "profiles": contacts.guest_pages()}, ensure_ascii=False)
+                           "profiles": contacts.guest_pages(), "bots": bot_names()}, ensure_ascii=False)
 
     @staticmethod
     def _handle_contacts_set_alias(body: dict):

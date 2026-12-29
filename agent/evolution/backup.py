@@ -136,7 +136,11 @@ def create_backup_from_changes(workspace_dir: Path, changes: dict) -> Optional[s
 
 
 def add_backup_changes(workspace_dir: Path, backup_id: str, changes: dict) -> bool:
-    """Add changed paths to an existing backup without replacing old entries."""
+    """Narrow a pre-pass backup to the paths the pass changed.
+
+    The initial backup holds every candidate file. Entries for files the pass
+    left alone are dropped, or undo would also revert later edits to them.
+    """
     if not changes:
         return True
     if not backup_id or not _BACKUP_ID_RE.match(backup_id):
@@ -151,7 +155,8 @@ def add_backup_changes(workspace_dir: Path, backup_id: str, changes: dict) -> bo
         if not isinstance(manifest, list):
             raise ValueError("backup manifest must contain file entries")
         _append_change_entries(ws, target, manifest, changes)
-        _write_manifest(target, manifest)
+        changed = {Path(path).resolve().relative_to(ws).as_posix() for path in changes}
+        _write_manifest(target, [entry for entry in manifest if entry["rel"] in changed])
         return True
     except Exception as e:
         logger.warning(f"[Evolution] Failed to extend backup {backup_id}: {e}")

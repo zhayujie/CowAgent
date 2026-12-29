@@ -69,7 +69,7 @@ const MIME: Record<string, string> = {
 
 export class MicPermissionError extends Error {}
 
-async function ensurePermission() {
+export async function ensurePermission() {
   if (Platform.OS === 'android') {
     const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
     if (res !== PermissionsAndroid.RESULTS.GRANTED) {

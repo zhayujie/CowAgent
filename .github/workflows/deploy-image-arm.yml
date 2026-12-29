@@ -9,10 +9,12 @@
 
 name: Create and publish a Docker image
 
+# Not on `create`: that also fires for new branches, whose builds would
+# take over the latest tags.
 on:
   push:
     branches: ['master']
-  create:
+    tags: ['[0-9]*']
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}

@@ -641,10 +641,11 @@ async function _channelAccessCall(action, extra) {
     return data;
 }
 
-// A contact's avatar, or its initial when the channel gave none.
+// A contact's avatar, or the first letter of its name when the channel gave
+// none. Not of its id: those all start with the same letter on some channels.
 function contactAvatarHTML(c, size) {
     const px = `width:${size}px;height:${size}px`;
-    const initial = escapeHtml(((c.name || c.id || '?').trim()[0] || '?').toUpperCase());
+    const initial = escapeHtml(((c.name || '').trim()[0] || '?').toUpperCase());
     const fallback = `<span class="rounded-full bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300 flex items-center justify-center flex-shrink-0 text-xs font-medium" style="${px}">${initial}</span>`;
     if (!c.avatar) return fallback;
     return `<img src="${escapeHtml(c.avatar)}" alt="" referrerpolicy="no-referrer" class="rounded-full object-cover flex-shrink-0" style="${px}"
@@ -819,7 +820,7 @@ function openChannelAdminDialog(needed) {
         const chip = c.owner && c.name ? `<span class="intg-chip">${escapeHtml(t('channel_access_owner_tag'))}</span>` : '';
         const sub = name !== c.id ? `<span class="intg-sub"><span class="mono">${escapeHtml(c.id)}</span></span>` : '';
         return `<div class="intg-row" data-pick="${i}">
-            ${contactAvatarHTML(Object.assign({}, c, {name}), 32)}
+            ${contactAvatarHTML(c, 32)}
             <div class="intg-main">
                 <div class="intg-name"><span>${escapeHtml(name)}</span>${chip}</div>
                 ${sub}
@@ -893,7 +894,7 @@ function _onChannelAdminAdded(name, data) {
 // =====================================================================
 // Users: everyone the instance has met, across channels and guest pages
 // =====================================================================
-let _contactsState = {source: '', query: '', rows: [], sources: [], profiles: [], timer: null};
+let _contactsState = {source: '', query: '', rows: [], sources: [], profiles: [], bots: {}, timer: null};
 
 function _contactSourceLabel(source) {
     if (source === 'web') return t('contacts_source_web');
@@ -922,6 +923,7 @@ async function fetchContacts() {
         _contactsState.rows = data.contacts || [];
         _contactsState.sources = data.sources || [];
         _contactsState.profiles = data.profiles || [];
+        _contactsState.bots = data.bots || {};
         renderContacts();
     } catch (e) {
         _wsToast(e.message || t('channels_save_error'));
@@ -956,12 +958,12 @@ function renderContacts() {
         // Under a name the owner gave, the one the channel reports.
         const reported = c.alias && c.channel_name && c.channel_name !== c.alias ? c.channel_name : '';
         return `<div class="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[.03] transition-colors" data-index="${i}">
-            ${contactAvatarHTML(Object.assign({}, c, {name}), 32)}
+            ${contactAvatarHTML(c, 32)}
             <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-sm text-slate-700 dark:text-slate-200 truncate">${escapeHtml(name)}</span>${badge}
                 </div>
-                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(_contactWhere(c, reported))} · <span class="font-mono">${escapeHtml(c.id)}</span></div>
+                <div class="text-xs text-slate-400 dark:text-slate-500 truncate">${escapeHtml(_contactWhere(c, reported))}${_contactOneId(c) ? ` · <span class="font-mono">${escapeHtml(c.id)}</span>` : ''}</div>
             </div>
             <div class="text-xs text-slate-400 dark:text-slate-500 text-right whitespace-nowrap">
                 <div>${c.messages ? escapeHtml(t('contacts_messages').replace('{n}', c.messages)) : ''}</div>
@@ -983,10 +985,24 @@ function _contactWhere(c, reported) {
     if (web) {
         const page = _contactsState.profiles.find(p => p.slug === c.instance_id);
         parts.push(page ? page.name : c.instance_id);
-    } else if (c.instance_id && c.instance_id !== c.channel_type) {
-        parts.push(c.instance_id);
+    } else {
+        const bots = _contactAccounts(c).map(a => a.instance_id).filter(id => id && id !== c.channel_type);
+        if (bots.length) parts.push(bots.map(_contactBotName).join(', '));
     }
     return parts.join(' · ');
+}
+
+// One person or group may have met several bots, under one id or one per bot.
+function _contactAccounts(c) {
+    return c.accounts && c.accounts.length ? c.accounts : [{ instance_id: c.instance_id, id: c.id }];
+}
+
+function _contactOneId(c) {
+    return _contactAccounts(c).every(a => a.id === c.id);
+}
+
+function _contactBotName(instanceId) {
+    return _contactsState.bots[instanceId] || instanceId;
 }
 
 // The owner's own name and avatar for a contact, shown instead of the channel's.
@@ -1017,7 +1033,10 @@ function openContactEditor(index) {
     _contactEdit = { c, avatar: c.alias_avatar || '' };
     input.value = c.alias || '';
     input.placeholder = c.channel_name || _contactDefaultName(c);
-    document.getElementById('contact-edit-meta').textContent = `${_contactWhere(c)} · ${c.id}`;
+    document.getElementById('contact-edit-meta').innerHTML = (_contactOneId(c)
+        ? [`${_contactWhere(c)} · ${c.id}`]
+        : _contactAccounts(c).map(a => `${_contactBotName(a.instance_id)} · ${a.id}`)
+    ).map(line => `<span class="block break-all">${escapeHtml(line)}</span>`).join('');
     _renderContactEditAvatar();
     overlay.classList.remove('hidden');
     setTimeout(() => input.focus(), 30);
@@ -1031,8 +1050,8 @@ function closeContactEditor() {
 function _renderContactEditAvatar() {
     if (!_contactEdit) return;
     const { c, avatar } = _contactEdit;
-    const name = document.getElementById('contact-edit-name').value.trim() || c.channel_name || _contactDefaultName(c);
-    document.getElementById('contact-edit-avatar').innerHTML = contactAvatarHTML({ name, id: c.id, avatar: avatar || c.channel_avatar }, 56);
+    const name = document.getElementById('contact-edit-name').value.trim() || c.channel_name || '';
+    document.getElementById('contact-edit-avatar').innerHTML = contactAvatarHTML({ name, avatar: avatar || c.channel_avatar }, 56);
     document.getElementById('contact-edit-reset').classList.toggle('hidden', !avatar);
 }
 

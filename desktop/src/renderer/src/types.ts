@@ -236,6 +236,8 @@ export interface ChatMessage {
   isCancelled?: boolean
   /** A reply that never reached its answer: cut off (a crash, a quit) or still running. */
   runState?: RunState
+  /** The stored run this reply belongs to (history only). */
+  runId?: string
   error?: string
   /** The provider's own reply for a failed model call, folded under the message. */
   errorDetail?: string
@@ -243,6 +245,8 @@ export interface ChatMessage {
   pushRequestId?: string
   /** The scheduled task that sent this message, shown as its card. */
   scheduleTaskId?: string
+  /** A pushed result with no visible question to regenerate. */
+  standalone?: boolean
 }
 
 export interface Attachment {
@@ -459,6 +463,7 @@ export type StreamEventType =
   | 'cancelled'
   | 'voice_attach'
   | 'stream_end'
+  | 'resync_required'
   | 'error'
 
 export interface StreamEvent {
@@ -626,8 +631,11 @@ export interface HistoryMessage {
   usage?: MessageUsage
   /** Set on an assistant turn whose run stopped short of its answer. */
   run_state?: RunState
+  run_id?: string
   /** Set on a message a scheduled task sent into this conversation. */
   schedule_task_id?: string
+  /** A pushed result with no visible question to regenerate. */
+  standalone?: boolean
 }
 
 export type RunState = 'interrupted' | 'running'
@@ -836,6 +844,8 @@ export interface CapabilityState {
   current_dim?: number | null
   suggested_provider?: string
   providers?: string[]
+  // asr only: providers that transcribe while the user is still talking
+  streaming_providers?: string[]
   // provider_models entries are string | {value,hint}
   provider_models?: Record<string, ModelEntry[]>
   // tts only: voices keyed by provider; linkai keyed further by model id
@@ -997,6 +1007,8 @@ export interface Contact {
   personal?: boolean
   messages: number
   last_seen: number
+  /** Every bot that met them, latest first; an older backend sends none. */
+  accounts?: { instance_id: string; id: string }[]
 }
 
 /** Settings for guests on a channel restricted to "guests with limits". */

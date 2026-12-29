@@ -102,6 +102,8 @@ class TencentVoice(Voice):
             req.PrimaryLanguage = 1
             req.SampleRate = 16000
             req.VoiceType = self.voice_type  # 客服女声
+            # TextToVoice returns wav unless asked otherwise; the reply is saved as .mp3.
+            req.Codec = "mp3"
 
             response = client.TextToVoice(req)
             

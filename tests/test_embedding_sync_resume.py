@@ -7,7 +7,7 @@ import requests
 
 from agent.memory.chunker import TextChunk
 from agent.memory.config import MemoryConfig
-from agent.memory.embedding import OpenAIEmbeddingProvider
+from agent.memory.embedding import DoubaoEmbeddingProvider, OpenAIEmbeddingProvider
 from agent.memory.manager import MemoryManager
 
 
@@ -19,16 +19,23 @@ def sync(tmp_path, monkeypatch):
     calls = []
 
     def post(url, headers, json, timeout):
-        texts = json["input"]
+        doubao = url.endswith("/embeddings/multimodal")
+        texts = [json["input"][0]["text"]] if doubao else json["input"]
         calls.append(texts)
         if len(calls) == 2:
             response = Mock(status_code=429, headers={})
+            response.raise_for_status.side_effect = requests.HTTPError(response=response)
+            if doubao:
+                response.headers["Retry-After"] = "16"
+                return response
             response.json.return_value = [{"error": {"details": [
                 {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "16s"}
             ]}}]
-            response.raise_for_status.side_effect = requests.HTTPError(response=response)
             return response
         response = Mock(status_code=200)
+        if doubao:
+            response.json.return_value = {"data": {"embedding": [float(texts[0]), 1.0]}}
+            return response
         response.json.return_value = {"data": [
             {"index": i, "embedding": [float(text), 1.0]} for i, text in enumerate(texts)
         ]}
@@ -37,11 +44,15 @@ def sync(tmp_path, monkeypatch):
     monkeypatch.setattr(requests, "post", post)
 
     @contextmanager
-    def open_manager(model="test", **kwargs):
-        provider = OpenAIEmbeddingProvider(
-            model=model, api_key="test", dimensions=2, max_batch_size=64, **kwargs
-        )
-        manager = MemoryManager(MemoryConfig(workspace_root=str(tmp_path)), embedding_provider=provider)
+    def open_manager(model="test", vendor="openai", **kwargs):
+        if vendor == "doubao":
+            provider = DoubaoEmbeddingProvider(model=model, api_key="test", **kwargs)
+        else:
+            provider = OpenAIEmbeddingProvider(
+                model=model, api_key="test", dimensions=2, max_batch_size=64, **kwargs
+            )
+        config = MemoryConfig(workspace_root=str(tmp_path), embedding_provider=vendor)
+        manager = MemoryManager(config, embedding_provider=provider)
         manager.chunker.chunk_markdown = lambda content: [
             TextChunk(line, i, i) for i, line in enumerate(content.splitlines(), 1)
         ]
@@ -70,6 +81,25 @@ def test_resume_after_restart(sync):
         assert manager.storage.get_file_hash(note.name) == manager.storage.compute_hash(note.read_text())
 
 
+def test_doubao_resumes_after_restart(sync):
+    open_manager, note, calls, clock = sync
+    note.write_text("0\n1\n2", encoding="utf-8")
+    with open_manager(vendor="doubao") as manager:
+        manager.sync_files()
+        assert manager.storage.get_file_hash(note.name) is None
+    with open_manager(vendor="doubao") as manager:
+        clock[0] += 15
+        manager.sync_files()
+        assert calls == [["0"], ["1"]]
+        clock[0] += 1
+        manager.sync_files()
+        assert calls == [["0"], ["1"], ["1"], ["2"]]
+        rows = manager.storage.conn.execute("SELECT embedding FROM chunks ORDER BY start_line")
+        vectors = [manager.storage._decode_embedding(row["embedding"]) for row in rows]
+        assert vectors == [[0, 1], [1, 1], [2, 1]]
+        assert manager.storage.get_meta("embedding_retry") is None
+
+
 def test_changed_input_during_cooldown(sync):
     open_manager, note, calls, clock = sync
     with open_manager() as manager:
@@ -85,12 +115,13 @@ def test_changed_input_during_cooldown(sync):
         assert [manager.storage._decode_embedding(row["embedding"]) for row in rows] == [[900, 1], [1, 1]]
 
 
+@pytest.mark.parametrize("vendor", ["openai", "doubao"])
 @pytest.mark.parametrize("settings", [{"model": "other"}, {"extra_headers": {"X-Route": "other"}}])
-def test_different_provider_does_not_reuse_checkpoint(sync, settings):
+def test_different_provider_does_not_reuse_checkpoint(sync, vendor, settings):
     open_manager, note, calls, clock = sync
-    with open_manager() as manager:
+    with open_manager(vendor=vendor) as manager:
         manager.sync_files()
-    with open_manager(**settings) as manager:
+    with open_manager(vendor=vendor, **settings) as manager:
         manager.sync_files()
         assert calls[2] == calls[0]
 

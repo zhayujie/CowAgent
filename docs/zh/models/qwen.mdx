@@ -22,6 +22,7 @@ description: "在 CowAgent 中配置通义千问（阿里百炼）：一份 dash
 | --- | --- |
 | `model` | 可填 `qwen3.8-flash`（推荐，1M 上下文 / 128K 最大输出，多模态）、`qwen3.8-max`、`qwen3.7-plus`、`qwen3.7-max`、`qwen3.6-plus`、`qwen3.5-plus`、`qwen3-max`、`qwen-max`、`qwen-plus`、`qwen-turbo`、`qwq-plus` 等 |
 | `dashscope_api_key` | 在 [百炼控制台](https://bailian.console.aliyun.com/?tab=model#/api-key) 创建，参考 [官方文档](https://bailian.console.aliyun.com/?tab=api#/api) |
+| `dashscope_api_base` | 可选，默认 `https://dashscope.aliyuncs.com/api/v1`。仅在业务空间专属域名上提供的模型需填该域名，如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1` |
 
 ## 图像理解
 
@@ -60,16 +61,20 @@ description: "在 CowAgent 中配置通义千问（阿里百炼）：一份 dash
 ```json
 {
   "voice_to_text": "dashscope",
-  "voice_to_text_model": "qwen3-asr-flash"
+  "voice_to_text_model": "qwen-audio-3.1-asr-flash-message"
 }
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `voice_to_text` | 设为 `dashscope` 启用通义千问 ASR |
-| `voice_to_text_model` | 可选，默认 `qwen3-asr-flash` |
+| `voice_to_text_model` | 可选，默认 `qwen-audio-3.1-asr-flash-message`（流式，边说边出文字）；设为 `qwen3-asr-flash` 则关闭流式，说完再识别 |
+| `voice_hotwords` | 可选，实时语音输入需要准确识别的人名、术语，例如 `["Kubernetes", "Milvus"]` |
+| `voice_input_polish` | 可选，默认 `true`，实时语音输入时去掉语气词和重复 |
 
 凭证自动复用 `dashscope_api_key`。单段音频建议小于 10MB、时长不超过 300 秒。
+
+Web 控制台、桌面客户端以及 iOS / Android App 的语音输入会边说边出文字，通过 WebSocket 使用 `qwen-audio-3.1-asr-flash-message` 模型，无需额外配置。该模型只用于实时语音，语音消息等音频文件由 `qwen3-asr-flash` 识别。
 
 ## 语音合成
 

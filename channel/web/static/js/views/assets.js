@@ -450,7 +450,7 @@ async function _syncRequest(item, path, body, timeout) {
 function _syncFailure(data) {
     const key = {
         invalid: 'assets_err_fill', invalid_code: 'devices_err_code_invalid', locked: 'assets_err_locked',
-        unreachable: 'assets_err_join_unreachable', self: 'devices_err_self', is_hub: 'assets_err_is_hub',
+        unreachable: 'assets_err_join_unreachable', git_unreachable: 'assets_err_git_unreachable', self: 'devices_err_self', is_hub: 'assets_err_is_hub',
         is_client: 'assets_err_is_client', already_syncing: 'assets_err_already',
         sync_unavailable: 'assets_err_upgrade', auth: 'assets_err_git_auth', not_found: 'assets_err_git_missing',
     }[data.reason];

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { askConfirm } from './confirmStore'
 import apiClient from '../api/client'
 import { useWorkspaceStore } from './workspaceStore'
 import { sessionOwner, useSessionStore } from './sessionStore'
@@ -9,8 +10,9 @@ import { isVoiceReplyOn, playSpeech } from '../lib/speech'
 import { useUnreadStore } from './unreadStore'
 import { parseAttachmentMarkers } from '../lib/fileKind'
 import { handoffPayload } from '../lib/handoff'
+import { leadingMentions } from '../lib/mentions'
 import { t } from '../i18n'
-import type { Artifact, ChatMessage, MessageStep, Attachment, StreamEvent, HistoryMessage, AgentBadge, ContextUsage } from '../types'
+import type { Artifact, ChatMessage, MessageStep, Attachment, StreamEvent, HistoryMessage, HistoryPage, AgentBadge, ContextUsage } from '../types'
 
 // Result of a synchronous context compaction (mirrors the backend payload).
 export interface CompactResult {
@@ -44,12 +46,13 @@ interface ChatState {
   ensureSession: (sid: string) => void
 
   /** `display` is shown for the turn instead of `text`, which the agent still gets.
-   *  `voiceUrl` sends `text` as the transcript of that recording. */
-  send: (sid: string, text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => Promise<void>
+   *  `voiceUrl` sends `text` as the transcript of that recording, `spoken` as
+   *  dictated text without one. */
+  send: (sid: string, text: string, attachments: Attachment[], display?: string, voiceUrl?: string, spoken?: boolean) => Promise<void>
   cancel: (sid: string) => Promise<void>
   regenerate: (sid: string, botMessageId: string) => Promise<void>
   editUserMessage: (sid: string, messageId: string) => { text: string; attachments: Attachment[] } | null
-  deleteMessage: (sid: string, userSeq: number, cascade: boolean) => Promise<void>
+  deleteMessage: (sid: string, userSeq: number) => Promise<void>
 
   /** With untilSeq, loads every page from `page` back to the one holding that
    *  message in a single request. Resolves false when it could not be fetched. */
@@ -88,17 +91,25 @@ const RELOAD_AFTER_DROP_ATTEMPTS = 30
 const RELOAD_AFTER_DROP_INTERVAL_MS = 2000
 
 const POST_DONE_TAIL_MS = 1500
-// The backend ends a stream at most 60s after `done` (SSE_POST_DONE_TAIL_SECONDS).
-const SPEECH_TAIL_MS = 65_000
+// The backend ends a stream at most 10 minutes after `done` while speech is
+// being made (SSE_TTS_TAIL_SECONDS), and sooner when there is none.
+const SPEECH_TAIL_MS = 605_000
 // With no speech to make, the backend ends the stream right after `done`.
 const SPEECH_PENDING_DELAY_MS = 400
 
 // A reply running with no stream here (the window was reloaded mid-reply, or
-// its stream dropped while the backend went on) is followed by rereading the
-// history until it ends.
+// its stream dropped while the backend went on) picks its stream up again from
+// the last stored step. One without a stream to pick up is followed by
+// rereading the history until it ends.
 const FOLLOW_RUNNING_INTERVAL_MS = 3000
 const followTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 const followReloads = new Set<string>()
+// The last resume of each request. The same point is not retried at once, nor
+// ever again when the backend's event log no longer reaches back to it.
+const resumes = new Map<string, { afterSeq: number; at: number; expired?: boolean }>()
+// Requests the user stopped: one still winding down must not be picked up again.
+const stoppedRequests = new Set<string>()
+export const wasStopped = (requestId: string): boolean => stoppedRequests.has(requestId)
 
 const EMPTY: SessionRuntime = {
   messages: [],
@@ -141,29 +152,6 @@ function sessionRoster(sid: string): AgentBadge[] {
     if (!roster.some((a) => a.id === m.id)) roster.push(m)
   }
   return roster
-}
-
-/**
- * The teammate a message hands the turn to, or '' for nobody. Mirrors the
- * server's rule: only a leading mention counts (naming someone mid-sentence is
- * talking *about* them), matched by display name or id, longest label first so
- * a name containing another name still resolves to the one written.
- */
-function addressedAgentId(text: string, roster: AgentBadge[]): string {
-  const stripped = (text || '').replace(/^\s+/, '')
-  if (!stripped.startsWith('@') || roster.length < 2) return ''
-  const labels: Array<[string, string]> = []
-  for (const a of roster) {
-    for (const label of [a.name, a.id]) {
-      if (label) labels.push([String(label), a.id])
-    }
-  }
-  labels.sort((x, y) => y[0].length - x[0].length)
-  for (const [label, id] of labels) {
-    const re = new RegExp(`^@${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s,，:：、。！？；!?;]|$)`, 'i')
-    if (re.test(stripped)) return id
-  }
-  return ''
 }
 
 const SUBSTEP_ARGS_CHARS = 90
@@ -228,6 +216,9 @@ function attachmentsFromSteps(steps: MessageStep[]): Attachment[] {
  */
 function historyToMessages(m: HistoryMessage): ChatMessage[] {
   const out = splitHistoryMessage(m)
+  if (m.standalone || m.schedule_task_id) {
+    for (const msg of out) msg.standalone = true
+  }
   // Ids derived from the stored seq stay the same across reloads, so rereading
   // the history (following a running reply) updates bubbles in place instead
   // of remounting every one of them.
@@ -286,6 +277,7 @@ function historyToMessage(m: HistoryMessage): ChatMessage {
       timestamp: m.created_at,
       userSeq: m._seq,
       attachments,
+      voiceUrl: (m.extras?.voice as { url?: string } | undefined)?.url || undefined,
     }
   }
 
@@ -334,6 +326,7 @@ function historyToMessage(m: HistoryMessage): ChatMessage {
     usage: m.usage,
     isCancelled: cancelled || undefined,
     runState: m.run_state,
+    runId: m.run_id,
     attachments: attachments.length > 0 ? attachments : undefined,
     artifacts: artifacts.length > 0 ? artifacts : undefined,
     scheduleTaskId: m.schedule_task_id || undefined,
@@ -356,6 +349,14 @@ export const useChatStore = create<ChatState>((set, get) => {
   const updateMsg = (sid: string, id: string, fn: (m: ChatMessage) => ChatMessage) =>
     patchMessages(sid, (msgs) => msgs.map((m) => (m.id === id ? fn(m) : m)))
 
+  // A reply's speech plays by itself only while nothing has been asked since:
+  // speech that finishes after a newer question would cut into its answer.
+  const isLatestReply = (sid: string, id: string): boolean => {
+    const msgs = get().sessions[sid]?.messages || []
+    const at = msgs.findIndex((m) => m.id === id)
+    return at >= 0 && !msgs.slice(at + 1).some((m) => m.role === 'user')
+  }
+
   // Free the session for the next turn and report how this one ended. Only the
   // first call per turn reports; later ones (a tail event, onerror) are no-ops.
   const endTurn = (sid: string, outcome: TurnOutcome) => {
@@ -365,8 +366,8 @@ export const useChatStore = create<ChatState>((set, get) => {
   }
 
   /** Attach an EventSource for a request and wire all SSE events to a bot message. */
-  const attachStream = (sid: string, requestId: string, botId: string) => {
-    const es = apiClient.createSSEStream(requestId)
+  const attachStream = (sid: string, requestId: string, botId: string, afterSeq?: number) => {
+    const es = apiClient.createSSEStream(requestId, afterSeq)
     streams[sid] = es
     // Known by the time the answer is in.
     void isVoiceReplyOn()
@@ -565,6 +566,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         case 'peer_start':
           if (!data.agent_id) break
           peers.push(openBubble(data.agent_id))
+          // This bubble is already new; a floor handed back just before must
+          // not make the first delta open another and leave this one empty.
+          resumed = false
           break
 
         case 'peer_end': {
@@ -781,8 +785,11 @@ export const useChatStore = create<ChatState>((set, get) => {
           // The answer is final: free the UI now (don't wait for onerror).
           completeTurn('done')
           if (!stopped) {
-            useUnreadStore.getState().mark(sid)
-            notifyRunDone(sid, 'done', data.content || '')
+            // Stopped from another client, it ends with `done` too.
+            if (!userCancelled) {
+              useUnreadStore.getState().mark(sid)
+              notifyRunDone(sid, 'done', data.content || '')
+            }
             useWorkspaceStore.getState().maybeAutoOpen()
           }
           // The backend keeps the stream open after `done` for the reply's
@@ -818,10 +825,20 @@ export const useChatStore = create<ChatState>((set, get) => {
               ...m,
               extras: { ...(m.extras || {}), audio: { url, kind: 'tts' } },
             }))
-            if (useSessionStore.getState().activeId === sid) playSpeech(main.id, url)
+            if (useSessionStore.getState().activeId === sid && isLatestReply(sid, main.id)) {
+              playSpeech(main.id, url)
+            }
           }
           finishStream('done')
           break
+
+        // The event log no longer reaches back to where this stream left off.
+        case 'resync_required': {
+          const resumed = resumes.get(requestId)
+          if (resumed) resumed.expired = true
+          dropStream()
+          break
+        }
 
         case 'error':
           // The backend restarted and no longer knows this request: the reply
@@ -861,6 +878,62 @@ export const useChatStore = create<ChatState>((set, get) => {
     }
   }
 
+  /** Follow a reply the backend is still streaming, from its last stored step on.
+   *  False when there is none, or it can't be picked up right now. */
+  const resumeStream = (sid: string, live: HistoryPage['active_request']): boolean => {
+    if (!live?.request_id || stoppedRequests.has(live.request_id)) return false
+    const afterSeq = live.after_seq || 0
+    const prev = resumes.get(live.request_id)
+    if (prev?.afterSeq === afterSeq && (prev.expired || Date.now() - prev.at < FOLLOW_RUNNING_INTERVAL_MS)) return false
+    resumes.set(live.request_id, { afterSeq, at: Date.now() })
+
+    const msgs = get().sessions[sid]?.messages || []
+    const last = msgs[msgs.length - 1]
+    const stored = last?.role === 'assistant' && last.runState === 'running'
+    const owner = sessionOwner(sid)
+    const bubble: ChatMessage = stored
+      ? { ...last, runState: undefined, isStreaming: true }
+      : {
+          id: uid('assistant'),
+          role: 'assistant',
+          content: '',
+          timestamp: Date.now() / 1000,
+          steps: [],
+          isStreaming: true,
+          extras: owner ? { agent_id: owner } : undefined,
+        }
+    patchMessages(sid, (all) => [...(stored ? all.slice(0, -1) : all), bubble])
+    patchSession(sid, { isStreaming: true, requestId: live.request_id })
+    attachStream(sid, live.request_id, bubble.id, afterSeq)
+    return true
+  }
+
+  /** Reread the history in a while, to follow a reply that has no stream here. */
+  const followLater = (sid: string) => {
+    clearTimeout(followTimers[sid])
+    followTimers[sid] = setTimeout(() => {
+      delete followTimers[sid]
+      followReloads.add(sid)
+      void get().loadHistory(sid, 1)
+    }, FOLLOW_RUNNING_INTERVAL_MS)
+  }
+
+  /** A new turn owns the live bubbles, but a reply above it that was still
+   *  running without a stream has to show how it went on. */
+  const refreshFollowed = (sid: string, fresh: ChatMessage[]) => {
+    let running = false
+    patchMessages(sid, (msgs) =>
+      msgs.map((m) => {
+        if (m.runState !== 'running' || !m.runId) return m
+        const now = fresh.filter((f) => f.role === 'assistant' && f.runId === m.runId).pop()
+        if (!now) return m
+        if (now.runState === 'running') running = true
+        return { ...now, id: m.id }
+      })
+    )
+    if (running) followLater(sid)
+  }
+
   /** Reload a session's history once the backend answers again, unless a new turn began. */
   const reloadAfterDrop = async (sid: string) => {
     for (let attempt = 0; attempt < RELOAD_AFTER_DROP_ATTEMPTS; attempt++) {
@@ -879,7 +952,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!get().sessions[sid]) patchSession(sid, { ...EMPTY })
     },
 
-    send: async (sid, text, attachments, display, voiceUrl) => {
+    send: async (sid, text, attachments, display, voiceUrl, spoken) => {
       const userMsg: ChatMessage = {
         id: uid('user'),
         role: 'user',
@@ -896,7 +969,15 @@ export const useChatStore = create<ChatState>((set, get) => {
       // Empty in single-Agent mode, so those replies keep the product logo
       // exactly as before.
       const owner = sessionOwner(sid)
-      const addressed = owner ? addressedAgentId(text, sessionRoster(sid)) : ''
+      const addressedIds: string[] = []
+      if (owner) {
+        for (const m of leadingMentions(text, sessionRoster(sid))) {
+          if (m.agent.id && !addressedIds.includes(m.agent.id)) {
+            addressedIds.push(m.agent.id)
+          }
+        }
+      }
+      const addressed = addressedIds[0] || ''
       const speakerAgentId = addressed || owner
       const botMsg: ChatMessage = {
         id: botId,
@@ -917,8 +998,10 @@ export const useChatStore = create<ChatState>((set, get) => {
           attachments: attachments.length ? attachments : undefined,
           agentId: owner || undefined,
           speakerAgentId: addressed && addressed !== owner ? addressed : undefined,
+          speakerAgentIds: addressedIds.length > 1 ? addressedIds : undefined,
           display: display || undefined,
-          isVoice: !!voiceUrl,
+          voiceUrl: voiceUrl || undefined,
+          isVoice: spoken,
         })
         // The server is the authority on who took the turn; repaint the live
         // bubble if it resolved the mention differently than we guessed.
@@ -947,6 +1030,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     cancel: async (sid) => {
       const s = get().sessions[sid]
       if (!s?.requestId) return
+      stoppedRequests.add(s.requestId)
       // Optimistically stop the UI right away: mark the last assistant bubble
       // cancelled and free the input. The stream is detached from the session
       // rather than closed: nothing more it says is shown, but a step running
@@ -973,7 +1057,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     regenerate: async (sid, botMessageId) => {
       const s = get().sessions[sid] || EMPTY
       const idx = s.messages.findIndex((m) => m.id === botMessageId)
-      if (idx < 0) return
+      if (idx < 0 || s.messages[idx].standalone) return
       // find the user message that produced this bot reply
       let userMsg: ChatMessage | null = null
       for (let i = idx - 1; i >= 0; i--) {
@@ -1024,13 +1108,20 @@ export const useChatStore = create<ChatState>((set, get) => {
       return { text: msg.content, attachments: msg.attachments || [] }
     },
 
-    deleteMessage: async (sid, userSeq, cascade) => {
+    deleteMessage: async (sid, userSeq) => {
+      if (get().sessions[sid]?.isStreaming) return
+      const confirmed = await askConfirm({
+        titleKey: 'msg_delete',
+        msgKey: 'msg_delete_confirm',
+        okKey: 'msg_delete',
+      })
+      if (!confirmed || get().sessions[sid]?.isStreaming) return
       try {
         await apiClient.deleteMessage({
           sessionId: sid,
           userSeq,
           deleteUser: true,
-          cascade,
+          cascade: false,
           agentId: sessionOwner(sid) || undefined,
         })
       } catch {
@@ -1044,9 +1135,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       const following = followReloads.delete(sid)
       try {
         const res = await apiClient.getHistory(sid, page, 20, sessionOwner(sid) || undefined, untilSeq)
-        // A turn sent while this was loading owns the live bubbles now.
-        if (page === 1 && get().sessions[sid]?.isStreaming) return true
         const uiMsgs = res.messages.flatMap(historyToMessages)
+        // A turn sent while this was loading owns the live bubbles now.
+        if (page === 1 && get().sessions[sid]?.isStreaming) {
+          if (following) refreshFollowed(sid, uiMsgs)
+          return true
+        }
         const current = get().sessions[sid]
         // Following a running reply rereads page 1 only; keep the older pages
         // the user already scrolled in rather than dropping back to 20 messages.
@@ -1064,14 +1158,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           const running = uiMsgs[uiMsgs.length - 1]?.runState === 'running'
           // A reply followed in the background (no stream here) just ended.
           if (following && !running) useUnreadStore.getState().mark(sid)
-          if (running) {
-            followTimers[sid] = setTimeout(() => {
-              delete followTimers[sid]
-              if (get().sessions[sid]?.isStreaming) return
-              followReloads.add(sid)
-              void get().loadHistory(sid, 1)
-            }, FOLLOW_RUNNING_INTERVAL_MS)
-          }
+          if (!resumeStream(sid, res.active_request) && (running || res.active_request)) followLater(sid)
         } else {
           // older page: prepend
           patchMessages(sid, (msgs) => [...uiMsgs, ...msgs])
@@ -1162,6 +1249,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         timestamp: Date.now() / 1000,
         pushRequestId: requestId,
         scheduleTaskId: scheduleTaskId || undefined,
+        standalone: !!scheduleTaskId || requestId?.startsWith('scheduler_') || requestId?.startsWith('task_push_'),
       }
       patchMessages(sid, (msgs) => [...msgs, msg])
       useUnreadStore.getState().mark(sid)
