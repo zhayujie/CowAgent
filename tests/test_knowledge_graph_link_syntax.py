@@ -39,6 +39,7 @@ def test_graph_keeps_links_with_markdown_titles(tmp_path, link):
     ("Python (legacy).md", '[Python](<Python (legacy).md> "Legacy")'),
     ("Python_(legacy).md", "[Python](Python_(legacy).md)"),
     ("Python (legacy).md", "[Python](Python%20%28legacy%29.md)"),
+    ("Python (legacy.md", "[Python](<Python (legacy.md>)"),
 ])
 def test_graph_keeps_links_to_filenames_with_parentheses(tmp_path, target, link):
     graph = make_graph(tmp_path, {

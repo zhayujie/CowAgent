@@ -31,10 +31,11 @@ from agent.memory.manager import MemoryManager
 
 # Trailing "#anchor" is optional so section links still count as edges;
 # "<...>" is the CommonMark form for targets containing spaces.
-# Destinations may contain balanced parentheses, and CommonMark allows an
-# optional title after the destination: "title", 'title', or (title).
+# A bare destination may contain balanced parentheses, a <...> one any of them,
+# and CommonMark allows an optional title after either.
 _GRAPH_LINK_RE = re.compile(
-    r'\[[^\]]*\]\(\s*<?((?:[^()#<>]|\([^()#<>]*\))+?\.md)>?(?:#[^)]*?)?'
+    r'\[[^\]]*\]\(\s*(?:<(?=[^<>\n]*>))?'
+    r'((?:(?<=<)[^#<>\n]+?|(?<!<)(?:[^()#<>]|\([^()#<>]*\))+?)\.md)>?(?:#[^)]*?)?'
     r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""",
     re.IGNORECASE,
 )
