@@ -22,8 +22,8 @@ Related docs: [Qwen](https://docs.cowagent.ai/models/qwen), [Doubao](https://doc
 
 The agent can search the web for images and, with a supported model, understand audio and video files directly.
 
-- **Image search**: the new `image_search` tool searches web images by text or by a reference image. It reuses `deepseek_api_key`, works as soon as the key is set, and is billed as DeepSeek search API usage (Thanks @pgqihere #4705).
-- **Audio and video understanding**: when the main model is `gpt-6.3-astra` called through the Responses API (except on Azure), audio and video files are passed directly to the model. The original audio of voice messages is not sent by default; set `voice_native_audio` to `true` to enable it. Media files are uploaded again after switching to a fallback account (Thanks @LKL-ZREO #4695).
+- **Image search**: the new `image_search` tool, available once a DeepSeek key is configured, searches web images by text or by a reference image (Thanks @pgqihere #4705).
+- **Audio and video understanding**: when the main model is `gpt-6.3-astra` called through the Responses API, audio and video files are passed directly to the model. The original audio of voice messages is not sent by default; set `voice_native_audio` to `true` to enable it. Media files are uploaded again after switching to a fallback account (Thanks @LKL-ZREO #4695).
 
 Related docs: [image_search - Image Search](https://docs.cowagent.ai/tools/image-search)
 
