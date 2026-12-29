@@ -9,6 +9,10 @@
                                     <h2 class="text-xl font-bold text-slate-800 dark:text-slate-100" data-i18n="logs_title">日志</h2>
                                     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1" data-i18n="logs_desc">实时日志输出 (run.log)</p>
                                 </div>
+                                <button id="logs-btn-reveal" class="workspace-icon-btn hidden" onclick="revealLogFile()"
+                                        data-tip-key="ws_reveal" data-tip-float data-tooltip-pos="bottom">
+                                    <i class="fas fa-folder-open"></i>
+                                </button>
                             </div>
                             <!-- Log Terminal -->
                             <div class="bg-slate-900 rounded-xl border border-slate-700 overflow-hidden shadow-lg">

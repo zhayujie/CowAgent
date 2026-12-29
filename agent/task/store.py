@@ -613,20 +613,27 @@ class TaskStore:
                     rows = [row for row in rows if row["id"] not in exclude_ids][:limit]
                 now = time.time()
                 for row in rows:
+                    task_id = row["id"]
                     cur = conn.execute(
                         """
                         UPDATE tasks SET status = ?, started_at = ?,
                                updated_at = ?, run_count = run_count + 1
                         WHERE id = ? AND status = ?
                         """,
-                        (RUNNING, now, now, row["id"], QUEUED),
+                        (RUNNING, now, now, task_id, QUEUED),
                     )
                     if cur.rowcount:
-                        claimed.append(row["id"])
+                        # The dispatcher can only launch a batch that returns in full.
+                        # A failed read must roll back every claim in this transaction.
+                        updated = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                        task = self._task_row(updated)
+                        if task is None:
+                            raise RuntimeError(f"Could not read back claimed task #{task_id}")
+                        claimed.append(task)
                 conn.commit()
+                return claimed
             finally:
                 conn.close()
-        return [t for t in (self.get_task(tid) for tid in claimed) if t]
 
     def release_unstarted(self, task: dict) -> None:
         """Undo this claim only. A stop that raced with startup has no worker to finish it."""

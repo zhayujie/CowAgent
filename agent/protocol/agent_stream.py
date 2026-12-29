@@ -2866,15 +2866,18 @@ class AgentStreamExecutor:
 
         # Parse tool calls
         tool_calls = []
+        seen_tool_ids = set()
         for idx in sorted(tool_calls_buffer.keys()):
             tc = tool_calls_buffer[idx]
             name = _streamed_tool_name(tc["name"], self.tools)
 
-            # Ensure tool call has a valid ID (some providers return empty/None IDs)
-            tool_id = tc.get("id") or ""
-            if not tool_id:
+            # Parallel results are keyed by ID. Only disambiguate completed
+            # calls, since fragments of one call may repeat the same ID.
+            tool_id = tc.get("id")
+            if not isinstance(tool_id, str) or not tool_id or tool_id in seen_tool_ids:
                 import uuid
                 tool_id = f"call_{uuid.uuid4().hex[:24]}"
+            seen_tool_ids.add(tool_id)
 
             args_str = tc.get("arguments") or ""
             arguments, parse_err = _parse_tool_args(args_str, stop_reason, name)

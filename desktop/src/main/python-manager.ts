@@ -169,7 +169,10 @@ export class PythonBackend extends EventEmitter {
    * that had no run.log in it at all.
    */
   getDataDir(): string {
-    return this.packaged ? COW_DATA_DIR : this.backendPath
+    if (this.packaged) return COW_DATA_DIR
+    // Dev: the choice cli/data_root.py makes for a checkout.
+    if (process.env.COW_DATA_DIR) return process.env.COW_DATA_DIR
+    return fs.existsSync(path.join(this.backendPath, 'config.json')) ? this.backendPath : COW_DATA_DIR
   }
 
   getDesktopToken(): string {
@@ -434,8 +437,8 @@ export class PythonBackend extends EventEmitter {
 
   /**
    * Read an explicit `web_port` from config.json, if the user pinned one. The
-   * packaged build keeps config in COW_DATA_DIR (~/.cow); dev reads it from the
-   * repo path. Returns null when unset, so the caller can auto-pick a free port
+   * packaged build keeps config in COW_DATA_DIR (~/.cow); dev reads it from
+   * getDataDir(). Returns null when unset, so the caller can auto-pick a free port
    * instead of fighting over a fixed one.
    */
   private readConfiguredPort(dataDir: string): number | null {

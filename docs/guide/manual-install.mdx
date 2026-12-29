@@ -53,10 +53,12 @@ cow help
 Copy the config template and edit:
 
 ```bash
-cp config-template.json config.json
+mkdir -p ~/.cow && cp -n config-template.json ~/.cow/config.json
 ```
 
-Fill in model API keys, channel type, and other settings in `config.json`. See the [model docs](/models/index) for details.
+Fill in model API keys, channel type, and other settings in `~/.cow/config.json`. See the [model docs](/models/index) for details.
+
+To run several instances on one machine, set `COW_DATA_DIR` to a separate directory for each.
 
 ### 5. Run
 

@@ -69,10 +69,10 @@ def get_builtin_skills_dir() -> str:
 
 
 def get_data_root() -> str:
-    # Mirrors config.get_data_root(): the desktop build keeps its data in
-    # COW_DATA_DIR, outside the read-only app bundle.
-    data_dir = os.environ.get("COW_DATA_DIR")
-    return os.path.expanduser(data_dir) if data_dir else get_project_root()
+    """Directory holding config.json and the logs, as the service resolves it."""
+    from cli.data_root import data_root
+
+    return data_root(get_project_root())
 
 
 def get_device_dir() -> str:
@@ -91,7 +91,7 @@ def _config_json_path() -> str:
 
 
 def load_config_json() -> dict:
-    """Load config.json from the data root (the project root outside the desktop build)."""
+    """Load config.json from the data root."""
     config_path = _config_json_path()
     if not os.path.exists(config_path):
         return {}
