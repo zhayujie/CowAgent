@@ -94,6 +94,15 @@ def test_dashscope_deepseek_keeps_the_model_native_effort_values():
     assert _values(deepseek_cap) == ["low", "high", "xhigh", "max"]
 
 
+@pytest.mark.parametrize("provider", ["moonshot", "linkai"])
+def test_kimi_k32_exposes_five_effort_values_and_keeps_medium(provider):
+    cap = get_reasoning_capability(provider, "kimi-k3.2-flash")
+
+    assert cap["default"] == "high"
+    assert _values(cap) == ["low", "medium", "high", "xhigh", "max"]
+    assert normalize_reasoning_effort(provider, "kimi-k3.2-flash", "medium") == "medium"
+
+
 def test_dashscope_kimi_k3_only_exposes_max_effort():
     cap = get_reasoning_capability("dashscope", "kimi/kimi-k3")
 

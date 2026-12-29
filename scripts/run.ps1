@@ -547,7 +547,7 @@ $ModelChoices = @{
     6  = @{ Provider = "GLM";                     Default = "glm-5.3-flash";                       Field = "zhipu_ai_api_key" }
     7  = @{ Provider = "Qwen (DashScope)";        Default = "qwen3.8-flash";                       Field = "dashscope_api_key" }
     8  = @{ Provider = "Doubao (Volcengine Ark)"; Default = "doubao-seed-2-1-pro-260628"; Field = "ark_api_key" }
-    9  = @{ Provider = "Kimi (Moonshot)";         Default = "kimi-k3.1-pro";                       Field = "moonshot_api_key" }
+    9  = @{ Provider = "Kimi (Moonshot)";         Default = "kimi-k3.2-flash";                     Field = "moonshot_api_key" }
     10 = @{ Provider = "MiMo";                    Default = "mimo-v2.6-pro";                       Field = "mimo_api_key" }
     11 = @{ Provider = "CowAgent";                CowAgent = $true }
     12 = @{ Provider = "LinkAI";                  Default = "deepseek-flash";                      Field = "linkai_api_key";    Linkai = $true }
@@ -577,7 +577,7 @@ function Select-Vendor {
         "GLM (glm-5.3-flash, glm-5.3, etc.)",
         "Qwen (qwen3.8-flash, qwen3.8-max, etc.)",
         "Doubao (doubao-seed-2.1, etc.)",
-        "Kimi (kimi-k3.1-pro, kimi-k3, etc.)",
+        "Kimi (kimi-k3.2-flash, kimi-k3.1-pro, etc.)",
         "MiMo (mimo-v2.6-pro, etc.)",
         ("CowAgent (" + (T "填写 CowAgent API Key" "enter a CowAgent API key") + ")"),
         ("LinkAI (" + (T "一个 Key 接入所有模型" "access all models via one API") + ")"),

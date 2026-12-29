@@ -17,7 +17,7 @@ class _Response:
         }
 
 
-@pytest.mark.parametrize("model", ["kimi-k3", "kimi-k3.1-pro"])
+@pytest.mark.parametrize("model", ["kimi-k3.2-flash", "kimi-k3", "kimi-k3.1-pro"])
 def test_reply_text_omits_sampling_params_for_kimi_k3(monkeypatch, model):
     from models.moonshot import moonshot_bot
     from models.session_manager import Session
