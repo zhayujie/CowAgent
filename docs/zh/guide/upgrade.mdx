@@ -76,12 +76,11 @@ nohup python3 app.py & tail -f nohup.out
 
 ## 迁移配置文件（推荐）
 
-2.3.2 起，新的源码部署把 `config.json` 放在 `~/.cow`，与代码目录分开，更安全。旧实例不迁移也能正常使用，建议在项目根目录下执行以下命令迁移：
+2.3.2 起，新的源码部署把 `config.json` 放在 `~/.cow`，与代码目录分开，更安全。旧实例不迁移也能正常使用，建议先执行 `cow update`，更新完成后在项目根目录下执行以下命令迁移：
 
 ```bash
-cow stop
 mkdir -p ~/.cow && mv -n config.json ~/.cow/
-cow start
+cow restart
 ```
 
 ## Docker 升级

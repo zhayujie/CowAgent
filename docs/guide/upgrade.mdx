@@ -76,12 +76,11 @@ nohup python3 app.py & tail -f nohup.out
 
 ## Move the config file (recommended)
 
-From 2.3.2, new source installs keep `config.json` in `~/.cow`, apart from the code, which is safer. Existing installs keep working as they are; to move the file, run this in the project root:
+From 2.3.2, new source installs keep `config.json` in `~/.cow`, apart from the code, which is safer. Existing installs keep working as they are; to move the file, run `cow update` first, then run this in the project root:
 
 ```bash
-cow stop
 mkdir -p ~/.cow && mv -n config.json ~/.cow/
-cow start
+cow restart
 ```
 
 ## Docker upgrade
