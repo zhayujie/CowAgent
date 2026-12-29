@@ -50,9 +50,21 @@ def _plain_docx_blocks(container):
             if content is not None:
                 yield from _plain_docx_blocks(content)
         elif element.tag == f"{_W}tbl":
+            columns = len(element.findall(f"{_W}tblGrid/{_W}gridCol"))
             for row in _plain_docx_children(element, f"{_W}tr"):
-                yield "\t".join("\n".join(_plain_docx_blocks(cell))
-                                for cell in _plain_docx_children(row, f"{_W}tc"))
+                values = []
+                for cell in _plain_docx_children(row, f"{_W}tc"):
+                    values.append("\n".join(_plain_docx_blocks(cell)))
+                    span = cell.find(f"{_W}tcPr/{_W}gridSpan")
+                    if span is not None:
+                        try:
+                            width = int(span.get(f"{_W}val", "1"))
+                        except ValueError:
+                            continue
+                        # Keep covered slots empty without expanding beyond the table grid.
+                        if 1 < width <= columns - len(values) + 1:
+                            values.extend([""] * (width - 1))
+                yield "\t".join(values)
 
 
 def _plain_docx_children(container, tag):
