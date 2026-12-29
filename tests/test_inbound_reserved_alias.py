@@ -13,6 +13,7 @@ def _registry(default_id, profiles=(("main-agent", "Main"), ("helper", "Helper")
 
 def _serve(trace, addressed, registry, monkeypatch, **overrides):
     from agent.multiagent.inbound import serve_invoke
+    from bridge.agent_bridge import AgentBridge
     from bridge.reply import Reply, ReplyType
     import config as config_module
 
@@ -20,6 +21,7 @@ def _serve(trace, addressed, registry, monkeypatch, **overrides):
 
     class Bridge:
         agent_registry = registry
+        _cancel_key = staticmethod(AgentBridge._cancel_key)
 
         def agent_reply(self, query, context=None, on_event=None):
             seen["context"] = context
