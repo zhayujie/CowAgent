@@ -285,6 +285,11 @@ class TelegramChannel(ChatChannel):
             agent_id = agent_bridge.agent_router.resolve(
                 explicit_agent_id=getattr(self, "bound_agent_id", "") or None,
             )
+            is_group = update.effective_chat.type in ("group", "supergroup")
+            if not self.may_cancel_runs(update.effective_user.id, is_group, agent_id, session_id):
+                # Answered, or not, like any other message from this sender.
+                await self._on_command_passthrough(update, _context)
+                return
             scoped_session_id = agent_bridge._cancel_key(
                 agent_id, session_id, agent_bridge.agent_registry.default_agent_id
             )
