@@ -644,7 +644,7 @@ def _get_preview_secret() -> bytes:
     origin and Chrome withholds the SameSite=Lax cookie. The signature in the
     URL is what authorizes the request instead.
     """
-    return _persistent_secret(os.path.join(get_data_root(), ".preview_secret"))
+    return _persistent_secret(os.path.join(get_device_dir(), "preview_secret"))
 
 
 def _get_auth_secret() -> bytes:
