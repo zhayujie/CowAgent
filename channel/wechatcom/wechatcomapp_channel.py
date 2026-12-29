@@ -79,7 +79,7 @@ class WechatComAppChannel(ChatChannel):
         logger.info("[wechatcom] 🤖 Ready to receive messages")
         
         # Build WSGI app with middleware (same as runsimple but without print)
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server
