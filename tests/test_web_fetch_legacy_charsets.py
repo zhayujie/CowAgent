@@ -175,3 +175,49 @@ def test_utf8_text_download_with_a_legacy_label_stays_utf8(fetch, path, content_
 
     assert result.status == "success", result.result
     assert text in result.result
+
+
+@pytest.mark.parametrize("charset", ["", "; charset=utf-8", "; charset=iso-8859-1"])
+@pytest.mark.parametrize(
+    "bom, codec",
+    [
+        pytest.param(b"\xef\xbb\xbf", "utf-8", id="utf-8"),
+        pytest.param(b"\xff\xfe", "utf-16-le", id="utf-16-le"),
+        pytest.param(b"\xfe\xff", "utf-16-be", id="utf-16-be"),
+    ],
+)
+def test_text_download_with_a_byte_order_mark(fetch, charset, bom, codec):
+    # Excel saves "Unicode Text" as UTF-16 and "CSV UTF-8" with a byte order mark. A server
+    # that does not look inside labels the file with its default charset, or not at all.
+    body = bom + "Größe,Menge\r\nStraße,5\r\n".encode(codec)
+
+    result = fetch("/table.csv", "text/csv" + charset, body)
+
+    assert result.status == "success", result.result
+    assert result.result.endswith("]\n\nGröße,Menge\nStraße,5\n")
+
+
+@pytest.mark.parametrize("charset", ["", "; charset=utf-8"])
+@pytest.mark.parametrize(
+    "text, codec",
+    [
+        pytest.param(JAPANESE_PARAGRAPH, "shift_jis", id="shift_jis"),
+        pytest.param(KOREAN_PARAGRAPH * 3, "euc_kr", id="euc-kr"),
+        pytest.param(CHINESE, "gbk", id="gbk"),
+    ],
+)
+def test_text_download_without_a_usable_charset_is_detected(fetch, charset, text, codec):
+    result = fetch("/minutes.txt", "text/plain" + charset, text.encode(codec))
+
+    assert result.status == "success", result.result
+    assert text in result.result
+
+
+def test_short_gbk_download_is_not_taken_for_another_encoding(fetch, monkeypatch):
+    # chardet takes some short Chinese texts for Korean, Japanese or Big5.
+    monkeypatch.setattr("chardet.detect", lambda data: {"encoding": "CP949"})
+
+    result = fetch("/tags.txt", "text/plain", "确文本才".encode("gbk"))
+
+    assert result.status == "success", result.result
+    assert "确文本才" in result.result
