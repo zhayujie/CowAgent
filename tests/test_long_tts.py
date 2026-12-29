@@ -194,7 +194,9 @@ def _frames(path):
 def _finish(path):
     """Wait until the background writer is entirely done with path."""
     long_tts.wait_written(path, 10)
-    assert long_tts._live_file(path) is None or long_tts._live_file(path).done
+    # The writer can unregister the file as soon as it wakes us.
+    live = long_tts._live_file(path)
+    assert live is None or live.done
 
 
 LONG_TEXT = "开头" + SENTENCE * 80  # 882 characters: several pieces, under the limit
