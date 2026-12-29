@@ -8,13 +8,19 @@ from typing import List, Optional
 
 import click
 
-from cli.utils import _ensure_project_on_path, get_data_root, get_project_root, load_config_json
+from cli.utils import (
+    _ensure_project_on_path,
+    get_data_root,
+    get_project_root,
+    load_config_json,
+    with_env_settings,
+)
 
 _IS_WIN = sys.platform == "win32"
 
 
 def _configured_channels() -> List[str]:
-    channel = load_config_json().get("channel_type", "")
+    channel = with_env_settings(load_config_json()).get("channel_type", "")
     if isinstance(channel, str):
         names = [c.strip() for c in channel.split(",") if c.strip()]
     elif isinstance(channel, (list, tuple)):
@@ -449,7 +455,7 @@ def status():
     project_root = get_project_root()
     click.echo(_t(f"  路径: {project_root}", f"  Path: {project_root}"))
 
-    cfg = load_config_json()
+    cfg = with_env_settings(load_config_json())
     if cfg:
         channel = cfg.get("channel_type", "unknown")
         if isinstance(channel, list):
