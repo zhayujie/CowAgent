@@ -243,6 +243,22 @@ def pwsh_to_posix(line: str) -> Optional[str]:
     return "".join(out)
 
 
+def _heredoc_body(text: str, i: int, heredoc: Tuple[str, bool, bool]) -> Tuple[List[str], int]:
+    """The lines of the here-document starting at ``text[i]``, and the index
+    past its terminator."""
+    word, _, strip_tabs = heredoc
+    body: List[str] = []
+    while i < len(text):
+        end = text.find("\n", i)
+        end = len(text) if end < 0 else end
+        line = text[i:end]
+        i = min(end + 1, len(text))
+        if (line.lstrip("\t") if strip_tabs else line) == word:
+            break
+        body.append(line)
+    return body, i
+
+
 def _read_backticks(text: str, i: int) -> Tuple[Optional[str], int]:
     """The command in the backquotes opening at ``text[i]`` and the index just
     past them, or ``(None, len(text))`` when they never close."""
@@ -285,14 +301,45 @@ def _closing_double_quote(text: str, i: int) -> int:
 def _matching_paren(text: str, i: int) -> int:
     """Index just past the ``)`` closing a group whose body starts at ``i``, or -1.
 
-    Quotes inside the group are skipped, so ``$(echo ")")`` closes where the
-    shell closes it.
+    Quotes, comments and here-document bodies inside the group are skipped, so
+    ``$(echo ")")`` closes where the shell closes it.
     """
     depth = 1
+    word_start = True
+    pending: List[Tuple[str, bool, bool]] = []
     while i < len(text):
         char = text[i]
+        starts, word_start = word_start, char in " \t\n;&|("
         if char == "\\":
             i += 2
+            continue
+        if char == "#" and starts:
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+            continue
+        if char == "\n" and pending:
+            i += 1
+            for heredoc in pending:
+                _, i = _heredoc_body(text, i, heredoc)
+            pending = []
+            continue
+        if text.startswith("<<", i) and not text.startswith("<<<", i) and text[i - 1:i] != "<":
+            j = i + 2
+            strip_tabs = text.startswith("-", j)
+            j += int(strip_tabs)
+            while j < len(text) and text[j] in " \t":
+                j += 1
+            word, quoted, end = _read_word(text, j)
+            # A number there is a shift, as in `$((1<<2))`.
+            if word and not word.isdigit():
+                pending.append((word, quoted, strip_tabs))
+                i = end
+                continue
+        if char == "`":
+            _, i = _read_backticks(text, i)
+            continue
+        if text.startswith("$'", i):
+            _, i = _decode_ansi_c(text, i + 2)
             continue
         if char == "'":
             end = text.find("'", i + 1)
@@ -563,17 +610,9 @@ def normalize_line(
         if char == "\n" and pending:
             out.append(char)
             i += 1
-            for word, quoted, strip_tabs in pending:
-                body: List[str] = []
-                while i < n:
-                    end = command.find("\n", i)
-                    end = n if end < 0 else end
-                    line = command[i:end]
-                    i = min(end + 1, n)
-                    if (line.lstrip("\t") if strip_tabs else line) == word:
-                        break
-                    body.append(line)
-                if not quoted:
+            for heredoc in pending:
+                body, i = _heredoc_body(command, i, heredoc)
+                if not heredoc[1]:
                     found = _inner_substitutions("\n".join(body))
                     if found is None:
                         return None
