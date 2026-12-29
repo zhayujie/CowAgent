@@ -503,7 +503,11 @@ class McpClient:
             return False
 
     def _drain_stderr(self):
-        for line in self._proc.stderr:
+        # A localized diagnostic must not stop the reader and leave the
+        # child blocked on a full pipe. Keep JSON-RPC on stdout strict.
+        stderr = self._proc.stderr
+        stderr.reconfigure(errors="replace")
+        for line in stderr:
             line = line.strip()
             if line:
                 logger.warning(f"[MCP:{self.name}] stderr: {line}")
