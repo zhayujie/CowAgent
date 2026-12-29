@@ -12,7 +12,7 @@ description: "CowAgent 2.3.2：ストリーミング音声入力、画像検索�
 
 音声入力は、話しながら文字が表示されるようになりました。認識結果はまず入力欄に入るため、修正してから送信でき、添付ファイルと一緒に送ることもできます。
 
-- **ストリーミング認識**：Web コンソール、デスクトップクライアント、iOS、Android は、話しながらの認識に対応しています（HarmonyOS は引き続き話し終えてから認識します）。Qwen、Doubao Speech、CowAgent、LinkAI を利用でき、タスクページの返信欄でも使えます。`voice_hotwords` で人名や用語を指定できます。言いよどみや繰り返しはデフォルトで取り除かれます。
+- **ストリーミング認識**：Web コンソール、デスクトップクライアント、iOS、Android は、話しながらの認識に対応しており、タスクページの返信欄でも使えます。ストリーミング認識は Qwen、Doubao Speech、CowAgent、LinkAI が対応しています。言いよどみや繰り返しはデフォルトで取り除かれます。
 - **返信の読み上げ**：デスクトップクライアントが返信の読み上げに対応し、長い返信は合成しながら再生します。Web とデスクトップでは音声バーに再生の進行状況が表示され、ダウンロードもできます（Thanks @zkjqd #4407, #4415）。
 - **互換性の修正**：WeChat、Web の録音、複数のプロバイダーにおける音声認識と音声合成の問題を修正しました（Thanks @xfurqan0 #4552, @pcbeingused33 #4533, #4536, @kstanghere #4639, #4644, #4645, @xqnode #4576, @Icheka #4490, @pgqihere #4626, #4635, #4636, @qiushi-dev #4556）。
 
@@ -22,8 +22,8 @@ description: "CowAgent 2.3.2：ストリーミング音声入力、画像検索�
 
 Agent は Web の画像を検索でき、対応モデルを使う場合は音声ファイルや動画ファイルを直接理解できます。
 
-- **画像検索**：`image_search` ツールを追加しました。テキストまたは参照画像で Web の画像を検索できます。`deepseek_api_key` を共用し、設定すればすぐに使えます。料金は DeepSeek の検索 API として課金されます（Thanks @pgqihere #4705）。
-- **音声・動画の理解**：メインモデルが `gpt-6.3-astra` で Responses API 経由で呼び出す場合（Azure を除く）、音声ファイルと動画ファイルをそのままモデルに渡します。音声メッセージの元の音声はデフォルトでは送信されません。`voice_native_audio` を `true` にすると有効になります。予備アカウントに切り替えた際は、メディアファイルを再アップロードします（Thanks @LKL-ZREO #4695）。
+- **画像検索**：`image_search` ツールを追加しました。DeepSeek の Key を設定すると、テキストからの画像検索と、画像からの画像検索に対応します（Thanks @pgqihere #4705）。
+- **音声・動画の理解**：メインモデルが `gpt-6.3-astra` で Responses API 経由で呼び出す場合、音声ファイルと動画ファイルをそのままモデルに渡します。音声メッセージの元の音声はデフォルトでは送信されません。`voice_native_audio` を `true` にすると有効になります。予備アカウントに切り替えた際は、メディアファイルを再アップロードします（Thanks @LKL-ZREO #4695）。
 
 関連ドキュメント：[image_search - 画像検索](https://docs.cowagent.ai/ja/tools/image-search)
 
@@ -62,7 +62,7 @@ Agent は Web の画像を検索でき、対応モデルを使う場合は音声
 - **新モデル**：`claude-opus-5-6`、`claude-sonnet-5-6`、`kimi-k3.2-flash` を追加し、`kimi-k3.2-flash` は Kimi の会話と画像認識のデフォルトモデルになりました。画像生成には `gemini-nano-banana-3`（LinkAI）を追加しました（Thanks @6vision #4618）。
 - **Chat API**：`external_api_tools_mode` を `delegate` にすると、呼び出し側が独自の `tools` を渡して自身で実行できます。デフォルトでは引き続き無視されます（Thanks @ykakade #4670, @592774447 #4160）。
 - **空の返信とエラー**：モデルが内容を返さない場合やリクエストを拒否した場合はエラーを表示し、空の返信やエラーメッセージを会話履歴に保存しないようにしました。リクエストが失敗した後、同じ質問が再送されることもなくなりました（Thanks @pgqihere #4605, #4612, #4619, #4620, #4623, #4624, #4707, #4708, @kstanghere #4616, #4617, #4621, #4622, #4709, #4710, @njagan04 #4555）。
-- **API の互換性**：DashScope（`qwen4-*` を含む）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、Doubao、iFlytek などのエンドポイント、パラメータ、ストリーミング解析の問題を修正しました。コンソールで `dashscope_api_base` を設定できます（Thanks @592774447 #4527, #4507, @pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567, @yakumo-hx #4459, @kstanghere #4586, #4637, #4640, #4642, @xqnode #4577, #4583, #4733, #4746, @pgqihere #4588, @fluffydans #4658, @foolcz #4686）。
+- **API の互換性**：DashScope（`qwen4-*` を含む）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、Doubao、iFlytek などのエンドポイント、パラメータ、ストリーミング解析の問題を修正しました。コンソールで DashScope の API ベース URL を設定できます（Thanks @592774447 #4527, #4507, @pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567, @yakumo-hx #4459, @kstanghere #4586, #4637, #4640, #4642, @xqnode #4577, #4583, #4733, #4746, @pgqihere #4588, @fluffydans #4658, @foolcz #4686）。
 - **管理コマンド**：一部のモデルで `/config model` による切り替えや `#reset` が反映されない問題を修正しました（Thanks @kstanghere #4595, #4597, @pgqihere #4593）。
 
 ## 🛡 セキュリティ強化

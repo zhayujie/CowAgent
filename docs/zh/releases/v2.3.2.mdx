@@ -12,7 +12,7 @@ description: CowAgent 2.3.2：流式语音输入、图片搜索和音视频理�
 
 语音输入支持边说边出文字，识别结果先进入输入框，修改后再发送，也可以和附件一起发送。
 
-- **流式识别**：Web 控制台、桌面客户端、iOS 和 Android 支持边说边识别（鸿蒙仍在说完后识别），可使用通义千问、豆包语音、CowAgent 和 LinkAI，任务页面的回复框同样适用；可用 `voice_hotwords` 指定人名和术语，识别结果默认去掉语气词和重复。
+- **流式识别**：Web 控制台、桌面客户端、iOS 和 Android 支持边说边识别，任务页面的回复框同样适用；通义千问、豆包语音、CowAgent、LinkAI 厂商支持流式识别，识别结果默认去掉语气词和重复。
 - **朗读回复**：桌面客户端支持朗读回复，长回复边合成边播放；Web 和桌面端以语音条展示播放进度，支持下载（Thanks @zkjqd #4407, #4415）。
 - **兼容修复**：修复微信、网页录音及多家厂商的语音识别与合成问题（Thanks @xfurqan0 #4552、@pcbeingused33 #4533, #4536、@kstanghere #4639, #4644, #4645、@xqnode #4576、@Icheka #4490、@pgqihere #4626, #4635, #4636、@qiushi-dev #4556）。
 
@@ -22,8 +22,8 @@ description: CowAgent 2.3.2：流式语音输入、图片搜索和音视频理�
 
 Agent 可以搜索网络图片，使用支持的模型时还能直接理解音频和视频文件。
 
-- **图片搜索**：新增 `image_search` 工具，支持按文字或参考图搜索网络图片。复用 `deepseek_api_key`，配置后即可使用，按 DeepSeek 搜索接口计费（Thanks @pgqihere #4705）。
-- **音视频理解**：主模型为 `gpt-6.3-astra` 且通过 Responses API 调用时（Azure 除外），音频和视频文件直接交给模型理解。语音消息的原声默认不发送，可将 `voice_native_audio` 设为 `true` 开启；切换备用账号时重新上传媒体文件（Thanks @LKL-ZREO #4695）。
+- **图片搜索**：新增 `image_search` 工具，配置 DeepSeek Key 后支持文搜图和图搜图（Thanks @pgqihere #4705）。
+- **音视频理解**：主模型为 `gpt-6.3-astra` 且通过 Responses API 调用时，音频和视频文件直接交给模型理解。语音消息的原声默认不发送，可将 `voice_native_audio` 设为 `true` 开启；切换备用账号时重新上传媒体文件（Thanks @LKL-ZREO #4695）。
 
 相关文档：[image_search - 图片搜索](https://docs.cowagent.ai/zh/tools/image-search)
 
@@ -62,7 +62,7 @@ Agent 可以搜索网络图片，使用支持的模型时还能直接理解音�
 - **新模型**：新增 `claude-opus-5-6`、`claude-sonnet-5-6` 和 `kimi-k3.2-flash`，其中 `kimi-k3.2-flash` 成为 Kimi 的默认对话与视觉模型；图像生成新增 `gemini-nano-banana-3`（LinkAI）（Thanks @6vision #4618）。
 - **对话 API**：将 `external_api_tools_mode` 设为 `delegate` 后，调用方可以传入自己的 `tools` 并自行执行；默认仍忽略（Thanks @ykakade #4670、@592774447 #4160）。
 - **空回复与错误**：模型没有返回内容或请求被拒绝时显示错误，不再把空回复或错误信息存入会话历史；请求失败后不再重复发送同一个问题（Thanks @pgqihere #4605, #4612, #4619, #4620, #4623, #4624, #4707, #4708、@kstanghere #4616, #4617, #4621, #4622, #4709, #4710、@njagan04 #4555）。
-- **接口兼容**：修复 DashScope（含 `qwen4-*`）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、豆包、讯飞等的接口地址、参数和流式解析问题；控制台可以设置 `dashscope_api_base`（Thanks @592774447 #4527, #4507、@pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567、@yakumo-hx #4459、@kstanghere #4586, #4637, #4640, #4642、@xqnode #4577, #4583, #4733, #4746、@pgqihere #4588、@fluffydans #4658、@foolcz #4686）。
+- **接口兼容**：修复 DashScope（含 `qwen4-*`）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、豆包、讯飞等的接口地址、参数和流式解析问题；控制台可以设置 DashScope 接口地址（Thanks @592774447 #4527, #4507、@pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567、@yakumo-hx #4459、@kstanghere #4586, #4637, #4640, #4642、@xqnode #4577, #4583, #4733, #4746、@pgqihere #4588、@fluffydans #4658、@foolcz #4686）。
 - **管理命令**：修复部分模型下 `/config model` 切换和 `#reset` 不生效（Thanks @kstanghere #4595, #4597、@pgqihere #4593）。
 
 ## 🛡 安全加固
