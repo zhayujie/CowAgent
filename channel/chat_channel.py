@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from queue import Empty
 
 from bridge.context import *
@@ -23,6 +24,38 @@ except Exception:
     pass
 
 handler_pool = ThreadPoolExecutor(max_workers=8)  # 处理消息的线程池
+
+
+# Who started each run in progress, by (agent, session); None for the owner's
+# own front ends.
+_run_starters: dict = {}
+_run_starters_lock = threading.Lock()
+
+
+@contextmanager
+def _running_for(context):
+    key = (context.get("agent_id") or "", context.get("session_id"))
+    access = context.get("access")
+    entry = [access.sender_id if access is not None else None]
+    with _run_starters_lock:
+        _run_starters.setdefault(key, []).append(entry)
+    try:
+        yield
+    finally:
+        with _run_starters_lock:
+            entries = _run_starters.get(key, [])
+            for index, item in enumerate(entries):
+                if item is entry:
+                    del entries[index]
+                    break
+            if not entries:
+                _run_starters.pop(key, None)
+
+
+def _started_every_run(agent_id, session_id, sender_id) -> bool:
+    with _run_starters_lock:
+        entries = _run_starters.get((agent_id or "", session_id), [])
+        return bool(sender_id and entries) and all(entry[0] == sender_id for entry in entries)
 
 
 class DeliveryUncertainError(RuntimeError):
@@ -224,12 +257,18 @@ class ChatChannel(Channel):
         # The single point where an inbound message is bound to an identity.
         # Everything below reads it from the ambient context instead of being
         # handed a workspace path.
-        access = contacts.resolve(context, self)
+        if "resolved_access" in context:
+            # Already resolved, and counted, by produce().
+            access = context["resolved_access"]
+            del context["resolved_access"]
+        else:
+            access = contacts.resolve(context, self)
         context["access"] = access
         with use_identity(self._identity_for(context)), contacts.use_access(access):
             logger.debug("[chat_channel] handling context: {}".format(context))
             # reply的构建步骤
-            reply = self._generate_reply(context)
+            with _running_for(context):
+                reply = self._generate_reply(context)
 
             logger.debug("[chat_channel] decorating reply: {}".format(reply))
 
@@ -653,17 +692,7 @@ class ChatChannel(Channel):
 
         # Fast path: /cancel must not enter the queue.
         if context.type == ContextType.TEXT and context.content:
-            stripped = context.content.strip().lower()
-            if stripped in self._BYPASS_QUEUE_COMMANDS:
-                self._handle_cancel_command(context, session_id)
-                self._release_claim(context, session_id)
-                return
-            if re.match(r"^/steer(?:\s|$)", stripped):
-                instruction = context.content.strip()[len("/steer"):].strip()
-                self._handle_steer_command(context, session_id, instruction)
-                self._release_claim(context, session_id)
-                return
-            if self._handle_approval_reply(context):
+            if self._handle_chat_command(context, session_id):
                 self._release_claim(context, session_id)
                 return
 
@@ -678,7 +707,54 @@ class ChatChannel(Channel):
             else:
                 self.sessions[queue_key][0].put(context)
 
-    def _handle_approval_reply(self, context: Context) -> bool:
+    def _handle_chat_command(self, context: Context, session_id: str) -> bool:
+        """Act on /cancel, /steer or an approval reply without queueing it, as
+        far as the sender may; False leaves the message to the normal path."""
+        stripped = context.content.strip().lower()
+        cancel = stripped in self._BYPASS_QUEUE_COMMANDS
+        steer = bool(re.match(r"^/steer(?:\s|$)", stripped))
+        if not (cancel or steer or self._is_approval_reply(context)):
+            return False
+        access = contacts.resolve(context, self)
+        context["resolved_access"] = access
+        scope = contacts.control_scope(access)
+        if scope == contacts.CONTROL_NONE:
+            return False
+        if not (cancel or steer):
+            may_decide = None
+            if scope == contacts.CONTROL_OWN:
+                def may_decide(approval):
+                    return contacts.started_by(approval.get("origin"), access)
+            return self._handle_approval_reply(context, may_decide)
+        if scope == contacts.CONTROL_OWN and not _started_every_run(
+                context.get("agent_id"), session_id, access.sender_id):
+            self._send_reply(context, Reply(ReplyType.TEXT, _t(
+                "只有管理员或任务发起人可以执行这个操作。",
+                "Only an admin or whoever started the task can do this.")))
+        elif cancel:
+            self._handle_cancel_command(context, session_id)
+        else:
+            instruction = context.content.strip()[len("/steer"):].strip()
+            self._handle_steer_command(context, session_id, instruction)
+        return True
+
+    def may_cancel_runs(self, sender_id: str, is_group: bool, agent_id: str, session_id: str) -> bool:
+        """For a channel that handles /cancel itself instead of through produce()."""
+        access = contacts.access_of(self.channel_type, getattr(self, "instance_id", ""), str(sender_id), is_group)
+        scope = contacts.control_scope(access)
+        if scope == contacts.CONTROL_OWN:
+            return _started_every_run(agent_id, session_id, access.sender_id)
+        return scope == contacts.CONTROL_ANY
+
+    def _is_approval_reply(self, context: Context) -> bool:
+        try:
+            from agent.task.commands import is_decision
+            return is_decision(context.content, str(getattr(context.get("msg"), "quoted_content", "") or ""))
+        except Exception as e:
+            logger.warning(f"[chat_channel] Approval reply check failed: {e}")
+            return False
+
+    def _handle_approval_reply(self, context: Context, may_decide=None) -> bool:
         """Settle an approval answered by chat ("通过 5"), or pass a reply
         quoting a task's notice to that task; True when handled."""
         try:
@@ -688,6 +764,7 @@ class ChatChannel(Channel):
                 context.get("channel_type") or "",
                 str(context.get("receiver") or ""),
                 quoted=str(getattr(context.get("msg"), "quoted_content", "") or ""),
+                may_decide=may_decide,
             )
         except Exception as e:
             logger.warning(f"[chat_channel] Approval reply check failed: {e}")

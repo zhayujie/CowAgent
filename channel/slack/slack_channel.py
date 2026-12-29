@@ -278,7 +278,8 @@ class SlackChannel(ChatChannel):
 
             if ctype == ContextType.TEXT:
                 # Fast-path: /cancel mirrors Web channel behaviour
-                if (content or "").strip().lower() in ("/cancel", "cancel"):
+                if (content or "").strip().lower() in ("/cancel", "cancel") \
+                        and self._may_cancel_here(event.get("user") or "", is_group, session_id):
                     self._do_cancel(session_id, channel_id, event)
                     return
 
@@ -315,6 +316,17 @@ class SlackChannel(ChatChannel):
             logger.debug(f"[Slack] received: type={ctype}, content={str(slack_msg.content)[:80]}")
         except Exception as e:
             logger.error(f"[Slack] _handle_event error: {e}", exc_info=True)
+
+    def _may_cancel_here(self, sender_id, is_group: bool, session_id: str) -> bool:
+        try:
+            from bridge.bridge import Bridge
+            agent_id = Bridge().get_agent_bridge().agent_router.resolve(
+                explicit_agent_id=getattr(self, "bound_agent_id", "") or None,
+            )
+            return self.may_cancel_runs(sender_id, is_group, agent_id, session_id)
+        except Exception as e:
+            logger.warning(f"[chat_channel] /cancel access check failed: {e}")
+            return False
 
     def _do_cancel(self, session_id: str, channel_id: str, event: dict):
         """Fast-path: /cancel calls cancel_session directly without going through agent."""

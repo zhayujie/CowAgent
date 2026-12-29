@@ -20,6 +20,7 @@ from agent.tools.scheduler.time_utils import (
 )
 
 from agent.guest.contacts import created_by_admin, is_admin_turn
+from agent.task.origin import origin_from_context
 from agent.tools.base_tool import BaseTool, ToolResult
 from bridge.context import Context
 from common import i18n
@@ -305,6 +306,10 @@ class SchedulerTool(BaseTool):
         msg = context.kwargs.get("msg")
         if msg and hasattr(msg, 'sender_staff_id') and not context.get("isgroup", False):
             action["dingtalk_sender_staff_id"] = msg.sender_staff_id
+        origin = origin_from_context(context)
+        for key in ("sender_id", "sender_instance"):
+            if origin.get(key):
+                action[key] = origin[key]
         
         # The Agent this task runs as. Stored on the task (not implied by which
         # file it lives in) so the global scheduler can scope execution to it and

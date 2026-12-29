@@ -519,6 +519,56 @@ def _plugin_rewrite(access: Access, sender_name: str, msg: Any) -> Access:
                    user_id=str(out.get("user_id") or ""))
 
 
+# --- running tasks and approvals ---------------------------------------------
+
+# What a sender may do with /cancel, /steer and approval replies.
+CONTROL_ANY = "any"    # act on whatever the conversation is running
+CONTROL_OWN = "own"    # only on what they started themselves
+CONTROL_NONE = "none"  # not a command: handled like any other message
+
+
+def control_scope(access: Optional[Access]) -> str:
+    """``access`` is None for the owner's own front ends. Members of a group on
+    a channel that has admins control only what they started; without admins,
+    and in private chats, they control the conversation as a whole."""
+    if access is None or access.role == ADMIN:
+        return CONTROL_ANY
+    if access.role in (GUEST, BLOCKED):
+        return CONTROL_NONE
+    if not access.is_group:
+        return CONTROL_ANY
+    try:
+        return CONTROL_OWN if store.contacts_with_role(access.instance_id, ADMIN) else CONTROL_ANY
+    except Exception as e:
+        logger.warning(f"[Contacts] Could not read the admins of {access.instance_id}: {e}")
+        return CONTROL_OWN
+
+
+def access_of(channel_type: str, instance_id: str, sender: str, is_group: bool) -> Access:
+    """A sender's access for a callback that carries no message, such as a
+    button click. Records nothing."""
+    instance_id = instance_id or channel_type
+    access = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group)
+    if is_personal(channel_type):
+        return replace(access, role=ADMIN)
+    try:
+        contact = store.get_contact(instance_id, sender) if sender else None
+        if contact and contact.get("role") == ADMIN:
+            return replace(access, role=ADMIN)
+        others = _policy(instance_id, channel_type)["others"]
+    except Exception as e:
+        logger.warning(f"[Contacts] Access check failed: {e}")
+        return replace(access, role=BLOCKED)
+    return replace(access, role=others) if others else access
+
+
+def started_by(origin: Optional[dict], access: Access) -> bool:
+    """Whether the task or approval with this origin was set up by this sender."""
+    origin = origin or {}
+    return bool(access.sender_id) and origin.get("sender_id") == access.sender_id \
+        and origin.get("sender_instance") == access.instance_id
+
+
 # --- guest replies -----------------------------------------------------------
 
 def _guest_id(*parts: str) -> str:
