@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from agent.tools.scheduler.time_utils import occurrences_between, upcoming_occurrences
+from common.log import logger
 
 # More slots than this for one task on one day are shown as a summary.
 DENSE_PER_DAY = 6
@@ -159,7 +160,11 @@ def build_calendar(schedules: List[dict], executions: List[dict],
             [] if _spec(schedule).get("type") == "interval" else by_schedule.get(sid, [])
         )
         on_board = [ex for ex in mine if ex["board_task_id"] is not None]
-        slots = _slots(schedule, start, end, now)
+        try:
+            slots = _slots(schedule, start, end, now)
+        except Exception as exc:
+            logger.warning(f"[Scheduler] Skipping calendar slots for task {sid}: {exc}")
+            continue
         first = 0
         for i, at in enumerate(slots):
             window_end = min(slots[i + 1] if i + 1 < len(slots) else at + 86400, at + 86400)
