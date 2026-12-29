@@ -151,7 +151,9 @@ class QQChannel(ChatChannel):
             logger.warning("[QQ] A session is already open, closing it before reconnecting")
             self.stop()
 
-        self.app_id = self.cfg("qq_app_id", "")
+        # AppIDs are all digits, so config.json or the QQ_APP_ID variable can
+        # hand over an int; getAppAccessToken rejects a numeric appId.
+        self.app_id = str(self.cfg("qq_app_id", "") or "")
         self.app_secret = self.cfg("qq_app_secret", "")
 
         if not self.app_id or not self.app_secret:
