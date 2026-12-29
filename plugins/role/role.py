@@ -85,7 +85,8 @@ class Role(Plugin):
     def _load_role_file(self, filepath):
         """从roles/目录加载单个角色文件，同title则覆盖内置角色，否则追加"""
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            # utf-8-sig: a role file saved by a Windows editor starts with a BOM
+            with open(filepath, "r", encoding="utf-8-sig") as f:
                 role = json.load(f)
             tags = role.get("tags", [])
             if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
