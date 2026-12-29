@@ -364,7 +364,7 @@ class WebSearch(BaseTool):
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        payload = {"query": query, "count": count, "freshness": freshness, "summary": summary}
+        payload = {"query": query, "count": count, "freshness": freshness, "summary": bool(summary)}
 
         logger.debug(f"[WebSearch] bocha: query='{query}', count={count}")
         resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
