@@ -53,10 +53,26 @@ cow help
 Copy the config template and edit:
 
 ```bash
-cp config-template.json config.json
+mkdir -p ~/.cow && cp -n config-template.json ~/.cow/config.json
 ```
 
-Fill in model API keys, channel type, and other settings in `config.json`. See the [model docs](/models/index) for details.
+Fill in model API keys, channel type, and other settings in `~/.cow/config.json`. If the file already exists (from the desktop client, for example), the command above leaves it alone and it is used as is. See the [model docs](/models/index) for details.
+
+<Accordion title="Where the config file lives, and running several instances">
+  CowAgent uses the first of these as its data directory. It holds `config.json` and the logs `run.log` and `nohup.out`:
+
+  1. The directory in the `COW_DATA_DIR` environment variable, if set
+  2. The project directory, if it contains a `config.json` (installs from before 2.3.2 keep working this way, with nothing to migrate)
+  3. `~/.cow`
+
+  The desktop client also uses `~/.cow`, so it shares its settings with a source install on the same machine. When both have the same IM channel configured, don't run them at the same time, or both will connect to the same bot.
+
+  To run a separate instance, give it its own data directory, and set a different `agent_workspace` and `web_port` in that directory's `config.json`:
+
+  ```bash
+  COW_DATA_DIR=~/.cow-b python3 app.py
+  ```
+</Accordion>
 
 ### 5. Run
 

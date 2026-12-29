@@ -182,7 +182,7 @@ class TestSharedGuard(_TempHomeCase):
 
     def test_ordinary_paths_not_blocked(self):
         self.assertFalse(is_credential_path(os.path.join(self.workspace, "a.txt")))
-        self.assertFalse(is_credential_path(os.path.join(self.tmp, ".cow", "config.json")))
+        self.assertFalse(is_credential_path(os.path.join(self.workspace, "config.json")))
 
 
 if __name__ == "__main__":

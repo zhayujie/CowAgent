@@ -45,7 +45,17 @@ def test_default_ignores_working_directory(monkeypatch, tmp_path):
     # from the project root; both must resolve the same download dir.
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
     monkeypatch.delenv("COW_DATA_DIR", raising=False)
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    project_root, home = tmp_path / "project", tmp_path / "home"
+    project_root.mkdir()
+    home.mkdir()
+    monkeypatch.setattr(browser_env, "_PROJECT_ROOT", str(project_root))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.chdir(tmp_path)
 
-    assert browser_env.browsers_download_dir() == os.path.join(project_root, "ms-playwright")
+    assert browser_env.browsers_download_dir() == str(home / ".cow" / "ms-playwright")
+    # One downloaded into the project by an earlier version is still used.
+    (project_root / "ms-playwright").mkdir()
+    assert browser_env.browsers_download_dir() == str(project_root / "ms-playwright")
+    (project_root / "config.json").write_text("{}")
+    assert browser_env.browsers_download_dir() == str(project_root / "ms-playwright")

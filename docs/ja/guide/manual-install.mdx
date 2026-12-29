@@ -53,10 +53,26 @@ cow help
 設定テンプレートをコピーして編集します：
 
 ```bash
-cp config-template.json config.json
+mkdir -p ~/.cow && cp -n config-template.json ~/.cow/config.json
 ```
 
-`config.json` にモデルの API キー、チャネルタイプ、その他の設定を入力します。詳細は[モデルのドキュメント](/ja/models/index)を参照してください。
+`~/.cow/config.json` にモデルの API キー、チャネルタイプ、その他の設定を入力します。ファイルが既にある場合（デスクトップクライアントを導入済みの場合など）、上のコマンドは上書きしないため、そのまま利用できます。詳細は[モデルのドキュメント](/ja/models/index)を参照してください。
+
+<Accordion title="設定ファイルの場所と複数インスタンス">
+  CowAgent は次の順でデータディレクトリを決めます。`config.json` とログ（`run.log`、`nohup.out`）はここに置かれます：
+
+  1. 環境変数 `COW_DATA_DIR` で指定したディレクトリ
+  2. プロジェクトディレクトリ（`config.json` がある場合）。2.3.2 より前のインストールは元の場所をそのまま使い、移行は不要です
+  3. `~/.cow`
+
+  デスクトップクライアントも `~/.cow` を使うため、同じマシンのソースデプロイと設定を共有します。両方に同じ IM チャネルを設定している場合は、同じボットに二重接続しないよう、同時に実行しないでください。
+
+  独立したインスタンスを実行するには、専用のデータディレクトリを指定し、その `config.json` で `agent_workspace` と `web_port` を別の値にします：
+
+  ```bash
+  COW_DATA_DIR=~/.cow-b python3 app.py
+  ```
+</Accordion>
 
 ### 5. 実行
 

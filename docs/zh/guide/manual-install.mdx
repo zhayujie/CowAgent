@@ -69,10 +69,26 @@ cow install-browser
 复制配置文件模板并编辑：
 
 ```bash
-cp config-template.json config.json
+mkdir -p ~/.cow && cp -n config-template.json ~/.cow/config.json
 ```
 
-在 `config.json` 中填写模型 API Key 和通道类型等配置，详细说明参考各 [模型文档](/zh/models/minimax)。
+在 `~/.cow/config.json` 中填写模型 API Key 和通道类型等配置。如果该文件已存在（例如装过桌面客户端），上面的命令不会覆盖它，直接沿用即可。详细说明参考各 [模型文档](/zh/models/minimax)。
+
+<Accordion title="配置文件位置与多实例">
+  CowAgent 按以下顺序确定数据目录，`config.json` 以及日志 `run.log`、`nohup.out` 都在其中：
+
+  1. 环境变量 `COW_DATA_DIR` 指定的目录
+  2. 项目目录（其中已有 `config.json` 时）。2.3.2 之前安装的实例继续使用原位置，无需迁移
+  3. `~/.cow`
+
+  桌面客户端同样使用 `~/.cow`，因此会与同一台电脑上的源码部署共用配置。两者配置了相同的 IM 通道时不要同时运行，否则会重复连接同一个机器人。
+
+  如需运行独立的第二个实例，为它指定单独的数据目录，并在该目录的 `config.json` 中设置不同的 `agent_workspace` 和 `web_port`：
+
+  ```bash
+  COW_DATA_DIR=~/.cow-b python3 app.py
+  ```
+</Accordion>
 
 ### 5. 运行
 
