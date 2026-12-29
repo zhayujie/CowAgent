@@ -111,14 +111,23 @@ if (-not $IsProjectDir) {
     $IsProjectDir = (Test-Path "$BaseDir\app.py") -and (Test-Path "$BaseDir\config-template.json")
 }
 
+# Directory holding config.json and the logs; mirrors cli/data_root.py.
+# Code that predates that file only looks in the project directory.
+function Get-DataDir {
+    if ($env:COW_DATA_DIR) { return ($env:COW_DATA_DIR -replace '^~', $HOME) }
+    if ((Test-Path "$BaseDir\config.json") -or -not (Test-Path "$BaseDir\cli\data_root.py")) { return $BaseDir }
+    return (Join-Path $env:USERPROFILE ".cow")
+}
+
 # Initialize $UiLang for management commands: prefer cow_lang from an existing
 # config.json, otherwise fall back to environment detection.
 function Initialize-UiLang {
     if ($script:UiLang) { return }
     $cfgLang = ""
-    if (Test-Path "$BaseDir\config.json") {
+    $cfgFile = Join-Path (Get-DataDir) "config.json"
+    if (Test-Path $cfgFile) {
         try {
-            $cfg = Get-Content "$BaseDir\config.json" -Raw | ConvertFrom-Json
+            $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json
             if ($cfg.cow_lang) { $cfgLang = "$($cfg.cow_lang)" }
         } catch {}
     }
@@ -848,8 +857,11 @@ function New-ConfigFile {
     if ($loginFile) { Remove-Item $loginFile -ErrorAction SilentlyContinue }
 
     $jsonText = $config | ConvertTo-Json -Depth 5
-    [System.IO.File]::WriteAllText("$BaseDir\config.json", $jsonText, (New-Object System.Text.UTF8Encoding $false))
-    Write-Cow (T "配置文件创建成功。" "Configuration file created.")
+    $dataDir = Get-DataDir
+    New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    $configFile = Join-Path $dataDir "config.json"
+    [System.IO.File]::WriteAllText($configFile, $jsonText, (New-Object System.Text.UTF8Encoding $false))
+    Write-Cow ((T "配置文件创建成功" "Configuration file created") + ": $configFile")
 }
 
 # Resolve the `cow` command, self-healing PATH if needed. When `cow` is missing
@@ -943,8 +955,6 @@ function Install-Mode {
             Show-Usage
             return
         }
-        Write-Warn (T "未找到 config.json，开始配置项目！" "No config.json found. Let's configure your project!")
-        Write-Host ""
         Assert-Python
     } else {
         Assert-Python
@@ -952,10 +962,17 @@ function Install-Mode {
     }
 
     Install-Dependencies
-    do { Select-Model } until (Configure-Model)
-    Select-Channel
-    Configure-Channel
-    New-ConfigFile
+    $configFile = Join-Path (Get-DataDir) "config.json"
+    if (Test-Path $configFile) {
+        # Left by the desktop app or an earlier install: use it as it is.
+        Write-Cow ((T "沿用已有配置" "Using the existing configuration") + ": $configFile")
+        Write-Warn (T "如需重新配置，运行 .\scripts\run.ps1 config" "Run '.\scripts\run.ps1 config' to reconfigure")
+    } else {
+        do { Select-Model } until (Configure-Model)
+        Select-Channel
+        Configure-Channel
+        New-ConfigFile
+    }
 
     # Auto-start after configuration for a true out-of-the-box experience.
     Write-Host ""

@@ -69,10 +69,12 @@ cow install-browser
 复制配置文件模板并编辑：
 
 ```bash
-cp config-template.json config.json
+mkdir -p ~/.cow && cp -n config-template.json ~/.cow/config.json
 ```
 
-在 `config.json` 中填写模型 API Key 和通道类型等配置，详细说明参考各 [模型文档](/zh/models/minimax)。
+在 `~/.cow/config.json` 中填写模型 API Key 和通道类型等配置，详细说明参考各 [模型文档](/zh/models/minimax)。
+
+同一台电脑运行多个实例时，用环境变量 `COW_DATA_DIR` 为每个实例指定单独的目录。
 
 ### 5. 运行
 

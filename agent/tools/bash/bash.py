@@ -15,7 +15,7 @@ from typing import Dict, Any, Tuple
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.bash import background, exit_codes
 from agent.tools.bash.decode import decode_output
-from agent.tools.utils.credentials import DENIED_MESSAGE, credential_paths
+from agent.tools.utils.credentials import DENIED_MESSAGE, names_credential_path
 from agent.tools.utils.script_env import script_env
 from agent.tools.utils.truncate import truncate_tail, format_size, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES
 from common.log import logger
@@ -247,10 +247,8 @@ SAFETY:
                 f"Use run_in_background=true for a command that runs this long."
             )
 
-        # Security check: Prevent direct access to the credential file and device directories
-        if re.search(r'\.cow[/\\](\.env|device)', command) or any(
-            p and p in command for p in credential_paths()
-        ):
+        # Security check: Prevent direct access to credential files and device directories
+        if names_credential_path(command, self.cwd):
             return ToolResult.fail(DENIED_MESSAGE)
 
         # Optional safety check - only warn about extremely dangerous commands

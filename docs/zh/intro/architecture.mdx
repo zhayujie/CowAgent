@@ -59,10 +59,11 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
     └── <agent-id>/    # Non-default agent's own workspace
 ```
 
-秘钥文件单独存储在 `~/.cow` 目录（出于安全考虑）：
+配置和秘钥文件单独存储在 `~/.cow` 目录（出于安全考虑）：
 
 ```
 ~/.cow/
+├── config.json        # Models, channels and other settings
 └── .env               # Secret keys for skills
 ```
 

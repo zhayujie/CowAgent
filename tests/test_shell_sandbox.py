@@ -386,6 +386,8 @@ def _hidden_box(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "_temp_dirs", lambda: [])
     monkeypatch.setattr("agent.tools.utils.credentials.credential_paths",
                         lambda: [str(home / "creds.env"), str(home / "device")])
+    # Let the commands past the check on their text, to reach the sandbox itself.
+    monkeypatch.setattr("agent.tools.bash.bash.names_credential_path", lambda command, cwd: False)
     tool = Bash({"cwd": str(root)})
     tool.context = _agent(roots=[str(root)])
     raw = {"agent_security": {"sandbox": True, "sandbox_hidden_paths": [str(home / "ssh")]}}

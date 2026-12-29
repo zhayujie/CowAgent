@@ -17,6 +17,7 @@ from typing import Callable, Iterable, Optional, Set
 import click
 
 from cli.config_json import merge_duplicate_keys
+from cli.data_root import data_root
 from cli.utils import _ensure_project_on_path, get_project_root
 
 
@@ -75,8 +76,7 @@ def _archive_database(archive, path: Path, member: str, staging: Path):
 
 
 def _data_root() -> Path:
-    configured = os.environ.get("COW_DATA_DIR")
-    return Path(configured).expanduser().resolve() if configured else Path(get_project_root()).resolve()
+    return Path(data_root(get_project_root())).resolve()
 
 
 def _read_config(data_root: Path) -> dict:
