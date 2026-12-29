@@ -135,13 +135,16 @@ class TaskRunner:
             # The rest of this batch is already RUNNING. Give each its turn
             # even if this worker could not start or recovery itself fails.
             logger.exception(f"[Task] Could not launch #{task['id']}")
-            with self._lock:
-                self._active.pop(task["id"], None)
-                self._scheduled.discard(task["id"])
+            self._release_worker(task["id"])
             try:
                 st.get_task_store().release_unstarted(task)
             except Exception:
                 logger.exception(f"[Task] Could not release claim for #{task['id']}")
+
+    def _release_worker(self, task_id: int) -> None:
+        with self._lock:
+            self._active.pop(task_id, None)
+            self._scheduled.discard(task_id)
 
     def _start_worker(self, task: dict) -> None:
         agent_bridge = _get_bridge()
@@ -155,16 +158,23 @@ class TaskRunner:
                 self._scheduled.add(task["id"])
 
         def run():
-            from agent.protocol import get_cancel_registry
-
-            registry = get_cancel_registry()
-            session_id = task.get("session_id") or st.task_session_id(task["id"])
-            session_key = agent_bridge._cancel_key(agent_id, session_id, default_id)
-            registry.register(cancel_key, session_id=session_key)
             try:
-                self._run(task, agent_id, token)
+                from agent.protocol import get_cancel_registry
+
+                registry = get_cancel_registry()
+                session_id = task.get("session_id") or st.task_session_id(task["id"])
+                session_key = agent_bridge._cancel_key(agent_id, session_id, default_id)
+                registry.register(cancel_key, session_id=session_key)
+                try:
+                    self._run(task, agent_id, token)
+                finally:
+                    registry.unregister(cancel_key)
+            except Exception:
+                logger.exception(f"[Task] Unhandled error in worker for #{task['id']}")
             finally:
-                registry.unregister(cancel_key)
+                # A failed stop update or approval expiry must not tie up a slot.
+                self._release_worker(task["id"])
+                self._wake.set()
 
         threading.Thread(
             target=run, daemon=True,
@@ -197,10 +207,6 @@ class TaskRunner:
                 # Approvals the round raised while winding down die with it.
                 store.expire_for_task(task_id)
                 logger.info(f"[Task] #{task_id} cancelled")
-            with self._lock:
-                self._active.pop(task_id, None)
-                self._scheduled.discard(task_id)
-            self._wake.set()
 
     def _finish(self, task: dict, reply, step_limit: int = 0) -> None:
         from bridge.reply import ReplyType

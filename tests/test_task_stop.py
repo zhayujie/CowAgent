@@ -2,6 +2,7 @@
 """Stopping tasks: a stopped run, a stopped reply and what comes after."""
 
 import json
+import sqlite3
 import threading
 import time
 from types import SimpleNamespace
@@ -306,6 +307,42 @@ def test_failed_worker_start_does_not_strand_a_claimed_batch(store, source, stop
         row = store.get_task(first["id"])
         assert row["status"] == (st.CANCELLED if stop else st.DONE)
         assert row["run_count"] == (0 if stop else 1)
+
+
+@pytest.mark.parametrize("source", [st.SOURCE_MANUAL, st.SOURCE_SCHEDULE])
+@pytest.mark.parametrize("failure", ["update_task", "expire_for_task"])
+def test_cleanup_error_releases_the_worker_and_wakes_the_queue(store, source, failure):
+    from bridge.agent_bridge import AgentBridge
+
+    store.create_task("first", "do it", source=source)
+    first, = store.claim_next(1)
+    second = store.create_task("second", "do it")
+    active = runner.TaskRunner()
+    bridge = SimpleNamespace(agent_registry=SimpleNamespace(default_agent_id="main"),
+                             _cancel_key=AgentBridge._cancel_key)
+    with patch.object(runner, "_get_bridge", return_value=bridge), \
+            patch.object(runner, "task_settings", return_value={"max_concurrency": 1}), \
+            patch.object(runner, "deliver_result"), \
+            patch.object(runner, "_run_agent", return_value=_reply()), \
+            patch.object(threading.Thread, "start", autospec=True) as start:
+        active._launch(first)
+        if failure == "expire_for_task":
+            store.update_task(first["id"], status=st.STOPPING)
+        # Run after _launch returns so its startup recovery cannot mask a leaked slot.
+        with patch.object(store, failure, side_effect=sqlite3.OperationalError("database is locked")) as failed:
+            start.call_args.args[0].run()
+        failed.assert_called_once()
+        assert store.get_task(first["id"])["status"] == (st.DONE if failure == "update_task" else st.CANCELLED)
+        assert not active.is_active(first["id"])
+        assert first["id"] not in active._scheduled
+        assert active._wake.is_set()
+
+        with patch.object(active._stop, "is_set", side_effect=[False, True]), \
+                patch.object(active._wake, "wait"):
+            active._loop()
+        assert start.call_count == 2
+        start.call_args.args[0].run()
+        assert store.get_task(second["id"])["status"] == st.DONE
 
 
 def test_releasing_an_old_claim_does_not_requeue_a_new_round(store):
