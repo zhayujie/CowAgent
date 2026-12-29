@@ -1,11 +1,11 @@
 ---
 title: image_search - 图片搜索
-description: "image_search 工具按文字或参考图（URL 或本地文件）在网上搜索图片，支持 DeepSeek 和 CowAgent 厂商，复用模型的 API Key，无需单独配置。"
+description: "image_search 工具按文字或参考图（URL 或本地文件）在网上搜索图片，支持 DeepSeek、CowAgent 和 LinkAI 厂商，复用模型的 API Key，无需单独配置。"
 ---
 
 在网上搜索图片，支持文字搜图（`text_to_image`）和以图搜图（`image_to_image`）。每条结果包含图片链接、缩略图链接、图片所在页面、摘要、站点名和日期。
 
-工具支持 [DeepSeek 搜索 API](https://api-docs.deepseek.com/guides/search) 和 CowAgent 两个后端，API Key 与 [web_search](/zh/tools/web-search) 的对应后端相同。
+工具支持 [DeepSeek 搜索 API](https://api-docs.deepseek.com/guides/search) 、CowAgent 和 LinkAI 三个后端，API Key 与 [web_search](/zh/tools/web-search) 的对应后端相同。
 
 ## 配置
 
@@ -15,8 +15,9 @@ description: "image_search 工具按文字或参考图（URL 或本地文件）�
 | --- | --- | --- | --- |
 | DeepSeek | `deepseek_api_key` | `DEEPSEEK_API_KEY` | `deepseek_api_base` |
 | CowAgent | `cowagent_api_key` | `COWAGENT_API_KEY` | `cowagent_api_base` |
+| LinkAI | `linkai_api_key` | `LINKAI_API_KEY` | `linkai_api_base` |
 
-两个都配置时默认用 DeepSeek。选择规则与 web_search 一致：`tools.web_search` 中固定的 `provider` 如果是其中之一则优先使用，`disabled_providers` 里的厂商会跳过。
+配置多个时按 DeepSeek、CowAgent、LinkAI 的顺序选用。选择规则与 web_search 一致：`tools.web_search` 中固定的 `provider` 如果是这三个之一则优先使用，`disabled_providers` 里的厂商会跳过。
 
 ```json
 {
@@ -25,7 +26,7 @@ description: "image_search 工具按文字或参考图（URL 或本地文件）�
 ```
 
 <Note>
-  没有配置 DeepSeek 或 CowAgent Key 时，工具不会注册给 Agent。如果仍被调用，会返回错误并说明缺哪项配置。
+  没有配置 DeepSeek、CowAgent 或 LinkAI Key 时，工具不会注册给 Agent。如果仍被调用，会返回错误并说明缺哪项配置。
 </Note>
 
 ## 参数
@@ -42,7 +43,7 @@ description: "image_search 工具按文字或参考图（URL 或本地文件）�
 ### 参考图
 
 - 支持 JPEG、PNG、GIF（取首帧）和 WebP。本地文件按内容判断格式，不看扩展名。
-- 每边 10–8192 px，文件不超过 32 MiB（CowAgent 后端的本地文件不超过 10 MiB）。
+- 每边 10–8192 px，文件不超过 32 MiB（CowAgent、LinkAI 后端的本地文件不超过 10 MiB）。
 - URL 原样交给搜索服务抓取；本地文件读取后以 base64 发送。保存凭证的文件会被拒绝，规则与文件类工具一致。
 
 ## 返回结果

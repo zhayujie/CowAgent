@@ -22,7 +22,7 @@ description: "CowAgent 2.3.2：ストリーミング音声入力、画像検索�
 
 Agent は Web の画像を検索でき、対応モデルを使う場合は音声ファイルや動画ファイルを直接理解できます。
 
-- **画像検索**：`image_search` ツールを追加しました。DeepSeek または CowAgent の Key を設定すると、テキストからの画像検索と、画像からの画像検索に対応します（Thanks @pgqihere #4705）。
+- **画像検索**：`image_search` ツールを追加しました。DeepSeek、CowAgent、LinkAI のいずれかの Key を設定すると、テキストからの画像検索と、画像からの画像検索に対応します（Thanks @pgqihere #4705）。
 - **音声・動画の理解**：メインモデルが `gpt-6.3-astra` で Responses API 経由で呼び出す場合、音声ファイルと動画ファイルをそのままモデルに渡します。音声メッセージの元の音声はデフォルトでは送信されません。`voice_native_audio` を `true` にすると有効になります。予備アカウントに切り替えた際は、メディアファイルを再アップロードします（Thanks @LKL-ZREO #4695）。
 
 関連ドキュメント：[image_search - 画像検索](https://docs.cowagent.ai/ja/tools/image-search)

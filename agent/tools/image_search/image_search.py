@@ -1,11 +1,12 @@
 """
 Image search tool - find images by text or by a reference image.
 
-Two backends with the same request and result shape:
+Three backends with the same result shape:
 
   - deepseek: DeepSeek's Search API (https://api-docs.deepseek.com/guides/search),
     ``POST /v1/tools/search``.
   - cowagent: the CowAgent model API, ``POST {api_base}/search``.
+  - linkai: the ``image-search`` plugin, ``POST {api_base}/v1/plugin/execute``.
 
   - text_to_image: search images with a text query.
   - image_to_image: search with an image (URL or local file), optionally
@@ -30,7 +31,7 @@ from agent.tools.base_tool import BaseTool, ToolResult, _as_int
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.web_search import web_search
 from common.log import logger
-from common.utils import expand_path
+from common.utils import expand_path, get_cloud_headers
 from config import conf
 
 DEFAULT_TIMEOUT = 30
@@ -44,8 +45,8 @@ RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
 # Limits of the query image (DeepSeek Search API).
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
-# The CowAgent API takes a smaller inline image.
-COWAGENT_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+# The CowAgent and LinkAI APIs take a smaller inline image.
+RELAY_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MIN_IMAGE_SIDE = 10
 MAX_IMAGE_SIDE = 8192
 MAX_URL_LENGTH = 8192
@@ -68,7 +69,7 @@ def _text(value) -> str:
 
 
 # web_search providers that can also search images.
-BACKENDS = {"deepseek": "DeepSeek", "cowagent": "CowAgent"}
+BACKENDS = {"deepseek": "DeepSeek", "cowagent": "CowAgent", "linkai": "LinkAI"}
 
 
 def _backend() -> str:
@@ -87,6 +88,9 @@ def _endpoint(backend: str) -> Tuple[str, str]:
         from models.cowagent_provider import resolve_cowagent_credentials
         api_key, api_base = resolve_cowagent_credentials()
         return f"{api_base}/search", api_key
+    if backend == "linkai":
+        api_base = (conf().get("linkai_api_base") or "https://api.link-ai.tech").rstrip("/")
+        return f"{api_base}/v1/plugin/execute", web_search._get_api_key("linkai")
     url = web_search.deepseek_tools_url(conf().get("deepseek_api_base"), "search")
     return url, web_search._get_api_key("deepseek")
 
@@ -271,7 +275,7 @@ class ImageSearch(BaseTool):
         payload: Dict[str, Any] = {
             "type": "image_to_image",
             "image": self._image_field(
-                image, region, COWAGENT_MAX_IMAGE_BYTES if backend == "cowagent" else MAX_IMAGE_BYTES),
+                image, region, MAX_IMAGE_BYTES if backend == "deepseek" else RELAY_MAX_IMAGE_BYTES),
             "count": count,
         }
         if query:
@@ -316,6 +320,10 @@ class ImageSearch(BaseTool):
             if status == 401:
                 return ToolResult.fail("Error: Invalid CowAgent API key.")
             return ToolResult.fail(f"Error: CowAgent API returned HTTP {status}: {self._error_message(resp)}")
+        if backend == "linkai":
+            if status == 401:
+                return ToolResult.fail("Error: Invalid LinkAI API key.")
+            return ToolResult.fail(f"Error: LinkAI API returned HTTP {status}: {self._error_message(resp)}")
         if status == 400:
             message = self._error_message(resp)
             if "Content Exists Risk" in message:
@@ -362,9 +370,9 @@ class ImageSearch(BaseTool):
         backend = _backend()
         if not backend:
             return ToolResult.fail(
-                "Error: image_search needs a DeepSeek or CowAgent API key. Set deepseek_api_key or "
-                "cowagent_api_key in config.json, or the DEEPSEEK_API_KEY / COWAGENT_API_KEY "
-                "environment variable (env_config(action=\"set\", key=..., value=\"your-key\"))."
+                "Error: image_search needs a DeepSeek, CowAgent or LinkAI API key. Set deepseek_api_key, "
+                "cowagent_api_key or linkai_api_key in config.json, or DEEPSEEK_API_KEY / "
+                "COWAGENT_API_KEY / LINKAI_API_KEY in the environment (env_config(action=\"set\", key=..., value=\"your-key\"))."
             )
         label = BACKENDS[backend]
 
@@ -375,10 +383,14 @@ class ImageSearch(BaseTool):
 
         url, api_key = _endpoint(backend)
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        body = payload
+        if backend == "linkai":
+            headers = get_cloud_headers(api_key)
+            body = {"code": "image-search", "args": payload}
         logger.debug(f"[ImageSearch] {backend} {search_type}: count={payload['count']}, query={payload.get('query', '')!r}")
 
         try:
-            resp = self._post(url, headers, payload)
+            resp = self._post(url, headers, body)
         except requests.Timeout:
             return ToolResult.fail(f"Error: {label} Search request timed out after {DEFAULT_TIMEOUT}s")
         except requests.ConnectionError:
@@ -391,6 +403,15 @@ class ImageSearch(BaseTool):
             data = resp.json()
         except ValueError:
             return ToolResult.fail(f"Error: {label} Search returned a response that is not JSON")
+        if backend == "linkai" and isinstance(data, dict):
+            if not data.get("success"):
+                return ToolResult.fail(f"Error: LinkAI image search failed: {data.get('message') or 'unknown error'}")
+            data = data.get("data")
+            if isinstance(data, str):
+                try:
+                    data = json.loads(data)
+                except ValueError:
+                    data = None
         if not isinstance(data, dict):
             return ToolResult.fail(f"Error: {label} Search returned an unexpected response")
         if data.get("error"):
@@ -400,9 +421,9 @@ class ImageSearch(BaseTool):
                 return ToolResult.fail(f"Error: {label} Search returned an error: {str(err)[:200]}")
             return ToolResult.fail(f"Error: {label} Search returned {err.get('code')}: {err.get('message', '')}")
 
-        # A server without image search ignores `type` and answers with web pages.
-        if backend == "cowagent" and data.get("type") != search_type:
-            return ToolResult.fail("Error: this CowAgent API server does not support image search yet.")
+        # A relay without image search may ignore `type` and answers with web pages.
+        if backend != "deepseek" and data.get("type") != search_type:
+            return ToolResult.fail(f"Error: this {label} API server does not support image search yet.")
 
         results = self._parse_results(data)
         return ToolResult.success({

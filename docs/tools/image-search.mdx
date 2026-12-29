@@ -1,22 +1,23 @@
 ---
 title: image_search - Image Search
-description: "The image_search tool finds images on the web by a text query or by a reference image (a URL or a local file), using the DeepSeek or CowAgent provider and the same API key as the model."
+description: "The image_search tool finds images on the web by a text query or by a reference image (a URL or a local file), using the DeepSeek, CowAgent or LinkAI provider and the same API key as the model."
 ---
 
 Search the web for images, either with text (`text_to_image`) or with a reference image (`image_to_image`). Each result carries the image link, a thumbnail link, the page the image appears on, a snippet, the site name and the date.
 
-The tool has two backends, [DeepSeek's Search API](https://api-docs.deepseek.com/guides/search) and CowAgent, with the same API keys as those backends of [web_search](/tools/web-search).
+The tool has three backends: [DeepSeek's Search API](https://api-docs.deepseek.com/guides/search), CowAgent and LinkAI, with the same API keys as those backends of [web_search](/tools/web-search).
 
 ## Configuration
 
-No separate setup: a key for either provider is enough.
+No separate setup: a key for any one of these providers is enough.
 
 | Backend | Setting | Environment variable | API base |
 | --- | --- | --- | --- |
 | DeepSeek | `deepseek_api_key` | `DEEPSEEK_API_KEY` | `deepseek_api_base` |
 | CowAgent | `cowagent_api_key` | `COWAGENT_API_KEY` | `cowagent_api_base` |
+| LinkAI | `linkai_api_key` | `LINKAI_API_KEY` | `linkai_api_base` |
 
-With both configured, DeepSeek is used. Selection follows web_search: a `provider` pinned in `tools.web_search` wins if it is one of the two, and providers in `disabled_providers` are skipped.
+With several configured, the order is DeepSeek, CowAgent, LinkAI. Selection follows web_search: a `provider` pinned in `tools.web_search` wins if it is one of the three, and providers in `disabled_providers` are skipped.
 
 ```json
 {
@@ -25,7 +26,7 @@ With both configured, DeepSeek is used. Selection follows web_search: a `provide
 ```
 
 <Note>
-  Without a DeepSeek or CowAgent key the tool is not registered with the Agent. If it is called anyway, it returns an error that says which setting is missing.
+  Without a DeepSeek, CowAgent or LinkAI key the tool is not registered with the Agent. If it is called anyway, it returns an error that says which setting is missing.
 </Note>
 
 ## Tool Parameters
@@ -42,7 +43,7 @@ The search type follows the arguments: with `image` it is `image_to_image`, othe
 ### Reference images
 
 - Supported formats: JPEG, PNG, GIF (first frame) and WebP. A local file is identified by its content, not its extension.
-- Each side must be 10–8192 px and the file at most 32 MiB (10 MiB for a local file on the CowAgent backend).
+- Each side must be 10–8192 px and the file at most 32 MiB (10 MiB for a local file on the CowAgent and LinkAI backends).
 - A URL is passed to the search service as is. A local file is read and sent as base64. Files that hold credentials are refused, as with the file tools.
 
 ## Result

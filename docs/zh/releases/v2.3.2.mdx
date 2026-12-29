@@ -22,7 +22,7 @@ description: CowAgent 2.3.2：流式语音输入、图片搜索和音视频理�
 
 Agent 可以搜索网络图片，使用支持的模型时还能直接理解音频和视频文件。
 
-- **图片搜索**：新增 `image_search` 工具，配置 DeepSeek 或 CowAgent 的 Key 后支持文搜图和图搜图（Thanks @pgqihere #4705）。
+- **图片搜索**：新增 `image_search` 工具，配置 DeepSeek、CowAgent 或 LinkAI 的 Key 后支持文搜图和图搜图（Thanks @pgqihere #4705）。
 - **音视频理解**：主模型为 `gpt-6.3-astra` 且通过 Responses API 调用时，音频和视频文件直接交给模型理解。语音消息的原声默认不发送，可将 `voice_native_audio` 设为 `true` 开启；切换备用账号时重新上传媒体文件（Thanks @LKL-ZREO #4695）。
 
 相关文档：[image_search - 图片搜索](https://docs.cowagent.ai/zh/tools/image-search)

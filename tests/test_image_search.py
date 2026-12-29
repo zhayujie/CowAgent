@@ -1,6 +1,6 @@
 # encoding:utf-8
 """
-Unit tests for the image_search tool (text_to_image / image_to_image on DeepSeek and CowAgent).
+Unit tests for the image_search tool (text_to_image / image_to_image on DeepSeek, CowAgent and LinkAI).
 
 Covers request bodies for both search types, region validation, local files
 (base64, format sniffing, size and dimension limits, credential guard), HTTP
@@ -365,10 +365,28 @@ class TestCowAgent(ImageSearchTestCase):
                 self.assertEqual(result.status, "error")
                 self.assertIn(fragment, result.result)
         self.write("big.png", _png_bytes())
-        with patch.object(module, "COWAGENT_MAX_IMAGE_BYTES", 10):
+        with patch.object(module, "RELAY_MAX_IMAGE_BYTES", 10):
             result, post = self.run_tool({"image": "big.png"})
         self.assertIn("limit", result.result)
         post.assert_not_called()
+
+
+class TestLinkAI(ImageSearchTestCase):
+    def test_plugin_request_and_responses(self):
+        self.cfg = {"linkai_api_key": "link-key"}
+        data = json.dumps({"type": "text_to_image", "results": [_item()]})
+        result, post = self.run_tool({"query": "q"}, _fake_response(200, {"success": True, "data": data}))
+        self.assertEqual(post.call_args[0][0], "https://api.link-ai.tech/v1/plugin/execute")
+        self.assertEqual(post.call_args[1]["json"], {
+            "code": "image-search", "args": {"type": "text_to_image", "query": "q", "count": 10}})
+        self.assertEqual((result.result["backend"], result.result["count"]), ("linkai", 1))
+
+        for body, fragment in (({"success": False, "message": "no such plugin"}, "no such plugin"),
+                               ({"success": True, "data": {"webPages": {}}}, "does not support image search")):
+            with self.subTest(body=body):
+                result, _ = self.run_tool({"query": "q"}, _fake_response(200, body))
+                self.assertEqual(result.status, "error")
+                self.assertIn(fragment, result.result)
 
 
 class TestAvailability(ImageSearchTestCase):
@@ -377,7 +395,8 @@ class TestAvailability(ImageSearchTestCase):
         pin = lambda **block: {**both, "tools": {"web_search": block}}
         cases = [
             ({}, ""),
-            ({"linkai_api_key": "l"}, ""),
+            ({"linkai_api_key": "l"}, "linkai"),
+            ({"cowagent_api_key": "c", "linkai_api_key": "l"}, "cowagent"),
             ({"cowagent_api_key": "c"}, "cowagent"),
             (both, "deepseek"),
             (pin(strategy="fixed", provider="cowagent"), "cowagent"),

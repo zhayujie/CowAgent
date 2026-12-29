@@ -1,22 +1,23 @@
 ---
 title: image_search - 画像検索
-description: "image_search ツールは、テキストまたは参照画像（URL かローカルファイル）で Web 上の画像を検索します。DeepSeek と CowAgent のプロバイダーに対応し、モデル用の API キーをそのまま利用します。"
+description: "image_search ツールは、テキストまたは参照画像（URL かローカルファイル）で Web 上の画像を検索します。DeepSeek、CowAgent、LinkAI のプロバイダーに対応し、モデル用の API キーをそのまま利用します。"
 ---
 
 Web 上の画像を、テキスト（`text_to_image`）または参照画像（`image_to_image`）で検索します。各結果には、画像のリンク、サムネイルのリンク、画像が載っているページ、スニペット、サイト名、日付が含まれます。
 
-バックエンドは [DeepSeek の Search API](https://api-docs.deepseek.com/guides/search) と CowAgent の 2 つです。API キーは [web_search](/ja/tools/web-search) の同じバックエンドと共通です。
+バックエンドは [DeepSeek の Search API](https://api-docs.deepseek.com/guides/search) 、CowAgent、LinkAI の 3 つです。API キーは [web_search](/ja/tools/web-search) の同じバックエンドと共通です。
 
 ## 設定
 
-個別の設定は不要で、どちらかのプロバイダーのキーがあれば使えます。
+個別の設定は不要で、いずれかのプロバイダーのキーがあれば使えます。
 
 | バックエンド | 設定項目 | 環境変数 | API ベース |
 | --- | --- | --- | --- |
 | DeepSeek | `deepseek_api_key` | `DEEPSEEK_API_KEY` | `deepseek_api_base` |
 | CowAgent | `cowagent_api_key` | `COWAGENT_API_KEY` | `cowagent_api_base` |
+| LinkAI | `linkai_api_key` | `LINKAI_API_KEY` | `linkai_api_base` |
 
-両方ある場合は DeepSeek を使います。選択の規則は web_search と同じで、`tools.web_search` で固定した `provider` がこの 2 つのどちらかなら優先し、`disabled_providers` のプロバイダーは除外します。
+複数ある場合は DeepSeek、CowAgent、LinkAI の順で使います。選択の規則は web_search と同じで、`tools.web_search` で固定した `provider` がこの 3 つのいずれかなら優先し、`disabled_providers` のプロバイダーは除外します。
 
 ```json
 {
@@ -25,7 +26,7 @@ Web 上の画像を、テキスト（`text_to_image`）または参照画像（`
 ```
 
 <Note>
-  DeepSeek と CowAgent のどちらのキーもない場合、このツールは Agent に登録されません。それでも呼ばれたときは、どの設定が足りないかを示すエラーを返します。
+  DeepSeek、CowAgent、LinkAI のいずれのキーもない場合、このツールは Agent に登録されません。それでも呼ばれたときは、どの設定が足りないかを示すエラーを返します。
 </Note>
 
 ## パラメータ
@@ -42,7 +43,7 @@ Web 上の画像を、テキスト（`text_to_image`）または参照画像（`
 ### 参照画像
 
 - 対応形式は JPEG、PNG、GIF（最初のフレーム）、WebP です。ローカルファイルは拡張子ではなく中身で判定します。
-- 各辺は 10〜8192 px、ファイルは 32 MiB 以下です（CowAgent バックエンドのローカルファイルは 10 MiB 以下）。
+- 各辺は 10〜8192 px、ファイルは 32 MiB 以下です（CowAgent と LinkAI バックエンドのローカルファイルは 10 MiB 以下）。
 - URL はそのまま検索サービスに渡します。ローカルファイルは読み込んで base64 で送ります。認証情報を含むファイルは、ファイル系ツールと同じ規則で拒否されます。
 
 ## 結果
