@@ -540,7 +540,13 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
             return {}, _cut_off_message("the output token limit", tool_name)
         return {}, None
     try:
-        return json.loads(args_str), None
+        arguments = json.loads(args_str)
+        if not isinstance(arguments, dict):
+            return {}, (
+                "Tool arguments must be a JSON object. The call did not run. "
+                "Retry with an object, or {} for a tool that takes no arguments."
+            )
+        return arguments, None
     except json.JSONDecodeError as e:
         if truncated_by_limit or not finish_reason or not args_str.rstrip().endswith("}"):
             if truncated_by_limit:
