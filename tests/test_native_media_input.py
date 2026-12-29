@@ -56,6 +56,8 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(run_media, "endpoint_for", lambda model: ENDPOINT)
     monkeypatch.setattr(native_media, "get_video_duration_ms", lambda path: 1000)
     monkeypatch.setattr(native_media.MediaUploads, "_upload", lambda self, path, mime, endpoint: "file-1")
+    monkeypatch.setattr(native_media.MediaUploads, "_watch",
+                        lambda self, video, request, endpoint: f"a crossing, asked: {request}")
     monkeypatch.setattr("agent.tools.read.transcript.transcribe", lambda path, cancelled: ["[00:00] spoken words"])
     return tmp_path
 
@@ -88,7 +90,9 @@ def test_attached_files_go_with_their_message_and_stay_out_of_history(workspace)
     ex = _executor(workspace, _Model())
     _start(ex, f"look\n[文件: {workspace}/a.mp3]\n[video: v.mp4]")
     sent = ex._prepare_messages()
-    assert [b["type"] for b in _media(sent)] == ["input_audio", "input_video_reference"]
+    # The video goes as an account of it, since video_read can't sit beside tools.
+    assert [b["type"] for b in _media(sent)] == ["input_audio"]
+    assert "a crossing, asked: look" in _texts(sent)
     assert ex._run_media.in_request
     assert not _media(ex.messages)
     # A later turn has the path only, and says so.
@@ -155,9 +159,9 @@ def test_reading_a_file_shows_it_once(workspace):
     _start(ex, "check the video you made")
     assert _answer_read(ex, "v.mp4").result == run_media._READ_ATTACHED
     sent = ex._prepare_messages()
-    assert len(_media(sent)) == 1
+    assert not _media(sent) and not ex._run_media.in_request
     # In a message of its own, after the tool result.
-    assert sent[-2]["content"][0]["type"] == "tool_result" and _media(sent[-1:])
+    assert sent[-2]["content"][0]["type"] == "tool_result" and "a crossing" in _texts(sent[-1:])
     assert ex._run_media.read("read", {"path": f"{workspace}/v.mp4"}, "t2").result == run_media._READ_AGAIN
 
 
@@ -205,7 +209,7 @@ def test_a_server_error_that_repeats_also_drops_the_media(workspace, monkeypatch
 def test_a_file_already_read_is_reported_missing_once_the_model_rejects_it(workspace):
     ex = _executor(workspace, _Model())
     _start(ex, "look")
-    _answer_read(ex, "v.mp4")
+    _answer_read(ex, "a.mp3")
     ex._run_media.disabled = True
     sent = ex._prepare_messages()
     assert not _media(sent) and "could not be attached" in _texts(sent)
@@ -270,6 +274,45 @@ def test_payload_carries_media_and_adds_video_read_only_for_video():
     assert payload(video)["tools"][-1] == {"type": "video_read", "execution": "server"}
 
 
+def test_a_video_is_watched_in_a_request_without_the_agents_tools(tmp_path, monkeypatch):
+    import requests
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"video")
+    sent = []
+
+    class _Stream:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def iter_lines(self):
+            return [b'data: {"type": "response.output_text.delta", "delta": "a car"}',
+                    b'data: {"type": "response.completed"}']
+
+    monkeypatch.setattr(native_media.MediaUploads, "_upload", lambda self, path, mime, endpoint: "file-1")
+    monkeypatch.setattr(requests, "post", lambda url, json, **kwargs: sent.append(json) or _Stream())
+    endpoint = {**ENDPOINT, "model": "gpt-6.3-astra", "responses_url": "https://api.openai.com/v1/responses"}
+    block = native_media.MediaUploads().block(str(video), endpoint, "what happens?")
+    assert block["type"] == "text" and block["text"].endswith("a car")
+    assert [t["type"] for t in sent[0]["tools"]] == ["video_read"]
+    assert "what happens?" in sent[0]["input"][0]["content"][0]["text"]
+
+
+def test_a_video_that_cannot_be_watched_is_reported(workspace, monkeypatch):
+    def refuse(self, video, request, endpoint):
+        raise native_media.MediaError("refused")
+
+    monkeypatch.setattr(native_media.MediaUploads, "_watch", refuse)
+    ex = _executor(workspace, _Model())
+    _start(ex, "look\n[video: v.mp4]")
+    text = _texts(ex._prepare_messages())
+    assert run_media._NOT_ATTACHED in text and "v.mp4: refused" in text
+
+
 def test_large_audio_goes_inline_when_there_is_no_files_api(tmp_path, monkeypatch):
     import requests
     audio = tmp_path / "a.mp3"
@@ -298,10 +341,11 @@ def test_the_upload_is_streamed_expires_and_is_deleted(tmp_path, monkeypatch):
         return SimpleNamespace(status_code=200, json=lambda: {"id": "file-9"})
 
     monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(native_media.MediaUploads, "_watch", lambda self, video, request, endpoint: video["file_id"])
     deleted = []
     monkeypatch.setattr(native_media, "_delete_files", lambda files: deleted.extend(files))
     uploads = native_media.MediaUploads()
-    assert uploads.block(str(video), ENDPOINT)["file_id"] == "file-9"
+    assert uploads.block(str(video), ENDPOINT)["text"].endswith("file-9")
     assert len(seen["body"]) == seen["length"] and b"v" * 3000 in seen["body"]
     assert b"expires_after[seconds]" in seen["body"] and b"private name" not in seen["body"]
     uploads.close()
