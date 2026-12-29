@@ -132,6 +132,15 @@ PROVIDER_MODELS = OrderedDict([
         "api_base_placeholder": _PLACEHOLDER_DOUBAO,
         "models": [const.DOUBAO_SEED_2_1_PRO, const.DOUBAO_SEED_2_1_TURBO, const.DOUBAO_SEED_2_PRO, const.DOUBAO_SEED_2_CODE],
     }),
+    # Speech has its own console and keys; the Ark key above is refused there.
+    ("volcengine", {
+        "label": {"zh": "豆包语音", "en": "Doubao Speech"},
+        "api_key_field": "volcengine_speech_api_key",
+        "api_base_key": None,
+        "api_base_default": "",
+        "models": [],
+        "chat": False,
+    }),
     ("qianfan", {
         "label": {"zh": "百度", "en": "ERNIE"},
         "api_key_field": "qianfan_api_key",
@@ -207,6 +216,11 @@ def provider_model_names(provider_id: str):
     if provider_id == const.CODEX:
         return cached_models()
     return PROVIDER_MODELS.get(provider_id, {}).get("models") or []
+
+
+def chat_provider_ids() -> list:
+    """Vendors that serve chat models, in display order."""
+    return [pid for pid, meta in PROVIDER_MODELS.items() if meta.get("chat", True)]
 
 
 def is_real_key(value: str) -> bool:

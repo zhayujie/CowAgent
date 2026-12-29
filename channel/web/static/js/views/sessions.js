@@ -109,6 +109,7 @@ function _applyInputTooltips() {
     // tooltip follows the current locale.
     set('optimize-btn', 'optimize_idle_title');
     set('mic-btn', 'mic_idle_title');
+    set('board-detail-mic', 'mic_idle_title');
     // Send button only carries a tooltip while a reply runs (stop or queue).
     if (sendBtnMode === 'cancel') renderRunningSendBtn();
     else _setBtnTooltip(sendBtn, '');

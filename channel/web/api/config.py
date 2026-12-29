@@ -26,6 +26,7 @@ from channel.web.core._common import (
 from channel.web.core import access, identity
 from channel.web.core.providers import (
     PROVIDER_MODELS,
+    chat_provider_ids,
     legacy_custom_in_use,
     mask_key,
     provider_model_names,
@@ -50,7 +51,7 @@ class ConfigHandler:
         "cowagent_api_base",
         "open_ai_api_key", "deepseek_api_key", "qianfan_api_key", "claude_api_key", "gemini_api_key",
         "zhipu_ai_api_key", "dashscope_api_key", "moonshot_api_key",
-        "ark_api_key", "minimax_api_key", "linkai_api_key", "custom_api_key", "mimo_api_key",
+        "ark_api_key", "volcengine_speech_api_key", "minimax_api_key", "linkai_api_key", "custom_api_key", "mimo_api_key",
         "cowagent_api_key",
         "custom_providers",
         "agent_max_context_tokens", "agent_max_context_turns", "agent_max_steps",
@@ -92,7 +93,8 @@ class ConfigHandler:
 
             providers = {}
             provider_model = local_config.get("model", "")
-            for pid, p in PROVIDER_MODELS.items():
+            for pid in chat_provider_ids():
+                p = PROVIDER_MODELS[pid]
                 models = provider_model_names(pid)
                 reasoning_by_model = {
                     model: provider_reasoning_metadata(pid, model)

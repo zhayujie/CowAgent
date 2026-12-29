@@ -163,6 +163,7 @@ const zh = {
   settings_voice_reply_footer: '决定何时以语音回复用户',
   settings_no_vendor_for_cap: '还没有能提供这项能力的厂商，先在「模型厂商」里填入 API Key',
   settings_no_api_key: '未配置 API Key',
+  settings_streaming: '流式',
   settings_select_model: '选择模型',
   settings_select_voice: '选择音色',
 
@@ -506,6 +507,7 @@ const en: Record<keyof typeof zh, string> = {
   settings_voice_reply_footer: 'When to reply with voice',
   settings_no_vendor_for_cap: 'No provider offers this yet. Add an API key under "Providers" first',
   settings_no_api_key: 'No API key',
+  settings_streaming: 'Streaming',
   settings_select_model: 'Select a model',
   settings_select_voice: 'Select a voice',
 

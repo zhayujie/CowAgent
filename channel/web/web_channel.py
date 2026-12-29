@@ -104,6 +104,9 @@ from channel.web.api.themes import (  # noqa: F401
 from channel.web.api.update import (  # noqa: F401
     UpdateCheckHandler, UpdateStartHandler, UpdateStatusHandler, VersionHandler,
 )
+from channel.web.api.voice_live import (  # noqa: F401
+    VoiceLiveAudioHandler, VoiceLiveHandler,
+)
 from channel.web.api.workspace import (  # noqa: F401
     ProjectBrowseHandler, ProjectCreateHandler, ProjectManageHandler,
     ProjectOrderHandler, ProjectSelectHandler, ProjectsHandler,
@@ -188,6 +191,8 @@ URLS = (
     '/api/projects/order', 'ProjectOrderHandler',
     '/api/projects/manage', 'ProjectManageHandler',
     '/api/voice/asr', 'VoiceAsrHandler',
+    '/api/voice/live', 'VoiceLiveHandler',
+    '/api/voice/live/([0-9a-f]{32})', 'VoiceLiveAudioHandler',
     '/api/voice/tts', 'VoiceTtsHandler',
     '/poll', 'PollHandler',
     '/stream', 'StreamHandler',

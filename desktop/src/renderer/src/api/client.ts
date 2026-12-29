@@ -86,6 +86,7 @@ import type {
   BrowserSettings,
 } from '../types'
 import { getLang, t } from '../i18n'
+import type { LiveAnswer } from '../lib/liveDictation'
 
 export interface ApiResult {
   status: string
@@ -2099,6 +2100,7 @@ class ApiClient {
       'audio/ogg': 'ogg',
       'audio/mp4': 'm4a',
       'audio/mpeg': 'mp3',
+      'audio/wav': 'wav',
     }
     const mime = (audio.type || '').split(';')[0]
     const name =
@@ -2106,6 +2108,15 @@ class ApiClient {
     formData.append('file', audio, name)
     formData.append('transient', '1')
     return this.postFormData('/api/voice/asr', formData)
+  }
+
+  /** A recording that is transcribed while it goes on; see lib/liveDictation.ts. */
+  async voiceLive(path: string, body: Record<string, unknown>, timeoutMs: number): Promise<LiveAnswer> {
+    return this.request(`/api/voice/live${path}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
   }
 
   // With the reply's seq the backend also stores the audio on that message.

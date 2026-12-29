@@ -90,7 +90,7 @@ DeepSeek は CowAgent のデフォルトベンダーで、`deepseek_api_key` 1 �
 
 | パラメータ | 説明 |
 | --- | --- |
-| `voice_to_text` | `deepseek` で有効化。空欄の場合は設定済みの API Key から自動選択し、DeepSeek が優先されます |
+| `voice_to_text` | `deepseek` で有効化。空欄の場合は設定済みの API Key から自動選択し、ストリーミング対応の Tongyi Qianwen と Doubao 音声、メインモデルのベンダーの順に優先されます |
 
 `deepseek_api_key` を再利用し、モデルの指定は不要です。21 言語を自動判別し、1 件あたり最長 120 秒です。Web コンソールの録音はそのまま認識でき、AMR / SILK / MP3 などの形式はオプション依存（`requirements-optional.txt`）と ffmpeg が必要です。
 

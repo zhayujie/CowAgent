@@ -54,6 +54,23 @@ Vision モデルを手動で指定したい場合は：
 
 選択可能なモデル：`seedream-5.0-lite`、`seedream-4.5`。
 
+## 音声認識
+
+```json
+{
+  "voice_to_text": "volcengine",
+  "volcengine_speech_api_key": "YOUR_API_KEY"
+}
+```
+
+| パラメータ | 説明 |
+| --- | --- |
+| `voice_to_text` | `volcengine` に設定すると Doubao の音声認識が有効になります |
+| `volcengine_speech_api_key` | [Doubao 音声コンソール](https://console.volcengine.com/speech/app) の API Key。ストリーミング音声認識 2.0 の有効化が必要です。旧コンソールのアプリは `APP_ID:ACCESS_TOKEN` を指定します。`ark_api_key` は音声には使えません |
+| `voice_to_text_model` | 任意。デフォルトは `volc.seedasr.sauc.duration`（ストリーミング音声認識 2.0） |
+
+音声入力は話しながらテキストが表示されます。`voice_hotwords` と `voice_input_polish` の使い方は [Tongyi Qianwen](/ja/models/qwen) と同じです。
+
 ## ベクトル
 
 ```json
