@@ -69,7 +69,8 @@ def format_size(bytes_count: int) -> str:
     """Format bytes as human-readable size"""
     if bytes_count < 1024:
         return f"{bytes_count}B"
-    elif bytes_count < 1024 * 1024:
+    # Compare the rounded value, so 1048575 bytes reads 1.0MB and not 1024.0KB
+    elif round(bytes_count / 1024, 1) < 1024:
         return f"{bytes_count / 1024:.1f}KB"
     else:
         return f"{bytes_count / (1024 * 1024):.1f}MB"
