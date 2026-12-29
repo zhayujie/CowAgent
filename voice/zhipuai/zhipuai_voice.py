@@ -69,7 +69,7 @@ class ZhipuAIVoice(Voice):
             text = (payload.get("text") or "").strip()
             if not text:
                 logger.error(f"[ZhipuAIVoice] voiceToText empty text: {payload}")
-                return Reply(ReplyType.ERROR, "我暂时还无法听清您的语音，请稍后再试吧~")
+                return Reply(ReplyType.ERROR, "我暂时还无法听清您的语音，请稍后再试吧~", no_speech=True)
 
             logger.info(f"[ZhipuAIVoice] voiceToText model={model} text={text}")
             return Reply(ReplyType.TEXT, text)
@@ -140,7 +140,7 @@ class ZhipuAIVoice(Voice):
 
             file_name = (
                 TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-                + str(random.randint(0, 1000)) + "." + ext
+                + "%08x" % random.getrandbits(32) + "." + ext
             )
             with open(file_name, "wb") as f:
                 f.write(audio_bytes)

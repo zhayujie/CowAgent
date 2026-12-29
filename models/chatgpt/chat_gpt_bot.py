@@ -188,11 +188,18 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                 )
             )
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
+                # The request failed: forget the question, or the next one is sent after it.
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
+            elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
+                # A thinking model can spend its whole output budget on reasoning and return no text.
+                session.drop_unanswered_query()
+                reply = Reply(ReplyType.ERROR, _t("我现在有点累了，等会再来吧", "I'm a bit tired right now. Please try again later."))
             elif reply_content["completion_tokens"] > 0:
                 self.sessions.session_reply(reply_content["content"], session_id, reply_content["total_tokens"])
                 reply = Reply(ReplyType.TEXT, reply_content["content"])
             else:
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
                 logger.debug("[CHATGPT] reply {} used 0 tokens.".format(reply_content))
             return reply
@@ -470,6 +477,7 @@ class AzureChatGPTBot(ChatGPTBot):
             url = "{}openai/deployments/{}/images/generations?api-version={}".format(endpoint, conf().get("azure_openai_dalle_deployment_id","text_to_image"),api_version)
             api_key = conf().get("azure_openai_dalle_api_key") or conf().get("open_ai_api_key")
             headers = {"api-key": api_key, "Content-Type": "application/json"}
+            response = None
             try:
                 body = {"prompt": query, "size": conf().get("image_create_size", "1024x1024"), "quality": conf().get("dalle3_image_quality", "standard")}
                 response = requests.post(url, headers=headers, json=body, timeout=180)
@@ -487,10 +495,18 @@ class AzureChatGPTBot(ChatGPTBot):
 
             except requests.exceptions.RequestException as e:
                 # 捕获所有请求相关的异常
-                try:
-                    error_detail = response.json().get('error', {}).get('message', str(e))
-                except ValueError:
-                    error_detail = str(e)
+                error_detail = str(e)
+                if response is not None:
+                    try:
+                        payload = response.json()
+                    except ValueError:
+                        payload = None
+                    if isinstance(payload, dict):
+                        error_obj = payload.get("error")
+                        if isinstance(error_obj, dict) and error_obj.get("message"):
+                            error_detail = error_obj["message"]
+                        elif isinstance(error_obj, str) and error_obj:
+                            error_detail = error_obj
                 error_message = f"{error_detail}"
                 logger.error(error_message)
                 return False, error_message

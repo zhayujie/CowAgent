@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from cli.utils import _ensure_project_on_path, get_project_root
+from cli.utils import _ensure_project_on_path, get_data_root, get_project_root
 
 logger = logging.getLogger(__name__)
 
@@ -543,7 +543,7 @@ def run_web_update_worker() -> None:
     status = read_update_status(root)
     python = status.get("python") or sys.executable
     old_pid = int(status.get("old_pid") or 0)
-    log_file = status.get("log_file") or os.path.join(root, "nohup.out")
+    log_file = status.get("log_file") or os.path.join(get_data_root(), "nohup.out")
     pid_file = status.get("pid_file") or os.path.join(root, ".cow.pid")
 
     _configure_worker_logging(log_file)

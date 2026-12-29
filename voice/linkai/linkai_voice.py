@@ -16,6 +16,12 @@ from voice import audio_convert
 from voice.voice import Voice
 
 
+def _linkai_api_base():
+    # A base copied with a trailing slash ("https://api.link-ai.tech/") would
+    # build "//v1/audio/...", which the gateway answers with a 404.
+    return (conf().get("linkai_api_base") or "https://api.link-ai.tech").strip().rstrip("/")
+
+
 class LinkAIVoice(Voice):
     def __init__(self):
         pass
@@ -23,7 +29,7 @@ class LinkAIVoice(Voice):
     def voiceToText(self, voice_file):
         logger.debug("[LinkVoice] voice file name={}".format(voice_file))
         try:
-            url = conf().get("linkai_api_base", "https://api.link-ai.tech") + "/v1/audio/transcriptions"
+            url = _linkai_api_base() + "/v1/audio/transcriptions"
             headers = {"Authorization": "Bearer " + conf().get("linkai_api_key")}
             apply_client_source(headers)
             apply_cloud_user(headers)
@@ -74,7 +80,7 @@ class LinkAIVoice(Voice):
 
     def textToVoice(self, text):
         try:
-            url = conf().get("linkai_api_base", "https://api.link-ai.tech") + "/v1/audio/speech"
+            url = _linkai_api_base() + "/v1/audio/speech"
             headers = {"Authorization": "Bearer " + conf().get("linkai_api_key")}
             apply_client_source(headers)
             apply_cloud_user(headers)
@@ -98,7 +104,7 @@ class LinkAIVoice(Voice):
                 logger.error(f"[LinkVoice] textToVoice error, status_code={res.status_code}, msg={msg}")
                 res.close()
                 return Reply(ReplyType.ERROR, "抱歉，语音合成失败")
-            tmp_file_name = TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + str(random.randint(0, 1000)) + ".mp3"
+            tmp_file_name = TmpDir().path() + datetime.datetime.now().strftime('%Y%m%d%H%M%S') + "%08x" % random.getrandbits(32) + ".mp3"
             try:
                 save_response(res, tmp_file_name, MAX_FILE_BYTES)
             except MediaTooLargeError:

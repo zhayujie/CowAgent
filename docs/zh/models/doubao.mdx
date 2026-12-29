@@ -54,6 +54,23 @@ description: "在 CowAgent 中配置豆包（火山方舟）模型：一份 ark_
 
 可选模型：`seedream-5.0-lite`、`seedream-4.5`。
 
+## 语音识别
+
+```json
+{
+  "voice_to_text": "volcengine",
+  "volcengine_speech_api_key": "YOUR_API_KEY"
+}
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `voice_to_text` | 设为 `volcengine` 启用豆包语音识别 |
+| `volcengine_speech_api_key` | [豆包语音控制台](https://console.volcengine.com/speech/app) 的 API Key，需先开通流式语音识别 2.0；旧版控制台的应用填 `APP_ID:ACCESS_TOKEN`。语音服务不能使用 `ark_api_key` |
+| `voice_to_text_model` | 可选，默认 `volc.seedasr.sauc.duration`（豆包流式语音识别 2.0） |
+
+语音输入会边说边出文字，`voice_hotwords` 和 `voice_input_polish` 的用法与 [通义千问](/zh/models/qwen) 相同。
+
 ## 向量
 
 ```json

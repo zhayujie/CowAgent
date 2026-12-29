@@ -15,11 +15,12 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from agent.tools.scheduler.time_utils import occurrences_between, upcoming_occurrences
+from common.log import logger
 
 # More slots than this for one task on one day are shown as a summary.
 DENSE_PER_DAY = 6
-# Enough for a task firing every minute through a week.
-MAX_SLOTS = 12000
+# The calendar API accepts 14 days. Allow a minute per slot even on a 25-hour day.
+MAX_SLOTS = 14 * 25 * 60
 # The scheduler still fires an occurrence this late (see SchedulerService._is_task_due).
 CATCH_UP_SECONDS = 600
 # A run may start a little before its slot when clocks drift.
@@ -159,7 +160,11 @@ def build_calendar(schedules: List[dict], executions: List[dict],
             [] if _spec(schedule).get("type") == "interval" else by_schedule.get(sid, [])
         )
         on_board = [ex for ex in mine if ex["board_task_id"] is not None]
-        slots = _slots(schedule, start, end, now)
+        try:
+            slots = _slots(schedule, start, end, now)
+        except Exception as exc:
+            logger.warning(f"[Scheduler] Skipping calendar slots for task {sid}: {exc}")
+            continue
         first = 0
         for i, at in enumerate(slots):
             window_end = min(slots[i + 1] if i + 1 < len(slots) else at + 86400, at + 86400)
@@ -170,6 +175,10 @@ def build_calendar(schedules: List[dict], executions: List[dict],
             k = first
             while k < len(mine) and mine[k]["at"] < window_end:
                 if id(mine[k]) not in used and mine[k]["trigger"] != "manual":
+                    # Outside catch-up, leave an early start for the next slot.
+                    if (i + 1 < len(slots) and mine[k]["at"] > at + CATCH_UP_SECONDS
+                            and mine[k]["at"] >= slots[i + 1] - EARLY_SECONDS):
+                        break
                     match = mine[k]
                     break
                 k += 1

@@ -10,7 +10,8 @@ import time
 
 import web
 
-from channel.web.core._common import _require_auth
+from channel.web.api.files import _reveal_path
+from channel.web.core._common import _can_reveal_in_file_manager, _require_auth
 from common.log import logger
 from common.utils import tail_lines
 from config import get_data_root
@@ -112,3 +113,22 @@ class LogsDownloadHandler:
         web.header('Cache-Control', 'no-store')
         # No Content-Length: the app keeps appending to run.log while it streams.
         return _stream_file(handle)
+
+
+class LogsRevealHandler:
+    """POST /api/logs/reveal: show run.log in the system file manager."""
+
+    def POST(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        if not _can_reveal_in_file_manager():
+            return json.dumps({"status": "error", "message": "Only available on this machine"})
+        log_path = os.path.join(get_data_root(), "run.log")
+        if not os.path.isfile(log_path):
+            return json.dumps({"status": "error", "message": "run.log not found"})
+        try:
+            _reveal_path(os.path.realpath(log_path))
+        except OSError as e:
+            logger.error(f"[WebChannel] Reveal log failed: {e}")
+            return json.dumps({"status": "error", "message": str(e)})
+        return json.dumps({"status": "success"})

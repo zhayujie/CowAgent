@@ -339,6 +339,10 @@ class TaskTool(BaseTool):
             text += i18n.t(f"\n这些地方会先请用户确认：{labels}。可以顺带告诉用户。",
                            f"\nIt will check with the user at: {labels}. You may mention this.")
         text += _model_note(model)
+        from agent.task.notify import task_url_note
+
+        if task_url_note(task):
+            text += "\n" + task_url_note(task)
         if notify_to and target is None:
             known = "、".join(targets.describe(targets.apply_target({}, t))["label"]
                              for t in targets.list_targets()[:8])

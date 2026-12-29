@@ -68,16 +68,27 @@ it('clears once the device answers, so screens reload', async () => {
   expect(useLinkStore.getState()).toMatchObject({down: false, checking: false, recovered: before + 1});
 });
 
-it('ignores answers from other addresses and never watches this phone', async () => {
+it('ignores answers from other addresses', async () => {
   http.onReach?.('https://other.example', false);
   http.onReach?.('https://other.example', false);
   expect(useLinkStore.getState().down).toBe(false);
+});
 
-  useServerStore.setState({activeId: LOCAL_SERVER_ID});
+it('brings the built-in agent back when it stops answering', async () => {
+  const reviveLocal = jest.fn(async () => undefined);
+  useServerStore.setState({activeId: LOCAL_SERVER_ID, reviveLocal});
   await flush();
-  fetchMock.mockClear();
+  reachable = false;
   http.onReach?.(local.baseUrl, false);
-  await advance(60_000);
-  expect(fetchMock).not.toHaveBeenCalled();
-  expect(useLinkStore.getState().down).toBe(false);
+  expect(reviveLocal).not.toHaveBeenCalled();
+  await advance(2000);
+  expect(reviveLocal).toHaveBeenCalledTimes(1);
+});
+
+it('does not count something else answering at the address as the device', async () => {
+  http.setIdentityCheck(async () => 'wrong_device');
+  http.onReach?.(home.baseUrl, false);
+  await advance(2000);
+  expect(useLinkStore.getState().down).toBe(true);
+  http.setIdentityCheck(null);
 });

@@ -82,13 +82,7 @@ class TestTokenBucket(unittest.TestCase):
             bucket.close()
 
     def test_close_stops_the_generator_without_blocking(self):
-        """close() signals the generator and returns promptly.
-
-        The generator sleeps for 1/rate between tokens, so it may still be
-        asleep when close() returns. What close() must guarantee is that it
-        signals a stop and does not wait for that sleep - and that a missed
-        join can never delay process exit, because the thread is a daemon.
-        """
+        """close() wakes the generator without waiting out a refill interval."""
         bucket = TokenBucket(20, 1)
         started = time.monotonic()
         bucket.close()
@@ -96,7 +90,7 @@ class TestTokenBucket(unittest.TestCase):
 
         self.assertFalse(bucket.is_running)
         # Well under one refill interval, so close() is not waiting it out.
-        self.assertLess(elapsed, 60 / bucket.rate)
+        self.assertLess(elapsed, 1 / bucket.rate)
         self.assertTrue(bucket._thread.daemon)
 
 

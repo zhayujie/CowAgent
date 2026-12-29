@@ -37,7 +37,7 @@ import shlex
 import sys
 import tempfile
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from agent.permission.powershell import POSIX_NAMED_ALIASES as _PWSH_NATIVE_NAMES
 from agent.permission.powershell import write_targets as _powershell_write_targets
@@ -46,11 +46,14 @@ from agent.permission.sed_awk import awk_invocation as _awk_invocation
 from agent.permission.sed_awk import sed_effects as _sed_effects
 from agent.permission.sed_awk import sed_invocation as _sed_invocation
 from agent.permission.shell_syntax import SUBSTITUTION as _SUBSTITUTION
+from agent.permission.shell_syntax import Word as _Word
 from agent.permission.shell_syntax import abbreviates as _abbreviates
-from agent.permission.shell_syntax import backticks_to_substitutions as _backticks_to_substitutions
+from agent.permission.shell_syntax import cmd_to_posix as _cmd_to_posix
 from agent.permission.shell_syntax import is_operator as _is_operator
+from agent.permission.shell_syntax import lex_line as _lex_line
 from agent.permission.shell_syntax import long_option as _long_option
 from agent.permission.shell_syntax import normalize_line as _normalize_line
+from agent.permission.shell_syntax import pwsh_to_posix as _pwsh_to_posix
 from agent.permission.shell_syntax import split_substitutions as _split_substitutions
 
 from common.deployment import is_desktop, is_mobile
@@ -153,7 +156,7 @@ _ACTION_TOOLS: Dict[str, Tuple[str, frozenset]] = {
 # fires on a first-party tool, and so unknown names are the only ones guessed at.
 _KNOWN_TOOLS = frozenset({
     "read", "ls", "search_files", "memory_search", "memory_get", "web_search",
-    "web_fetch", "vision", "send", "subagent", "bash", "write", "edit",
+    "web_fetch", "image_search", "vision", "send", "subagent", "bash", "write", "edit",
     "browser", "scheduler", "env_config", "evolution_undo", "time",
     # Confined while it runs, write by write (see check_write_path).
     "python",
@@ -231,6 +234,7 @@ _READ_ONLY_WRITE_LONG = {
     "rg": ("pre", "hostname-bin"),
     "ag": ("pager",),
     "ack": ("pager",),
+    "bat": ("pager", "generate-config-file"),
     "less": ("log-file", "LOG-FILE"),
     "file": ("compile",),
 }
@@ -258,7 +262,7 @@ _AWK_DEFAULT_OUTPUT = {"profile": "awkprof.out", "pretty-print": "awkprof.out",
 _READ_ONLY_RISKY_ENV = frozenset({
     "PATH", "HOME", "ENV", "BASH_ENV", "PROMPT_COMMAND", "PS4", "IFS", "SHELL",
     "EDITOR", "VISUAL", "LESSOPEN", "LESSCLOSE", "ZDOTDIR", "PERL5LIB",
-    "PERL5OPT", "RUBYOPT",
+    "PERL5OPT", "RUBYOPT", "PWD",
 })
 _READ_ONLY_RISKY_ENV_PREFIXES = ("GIT_", "LD_", "DYLD_", "XDG_", "PYTHON")
 _READ_ONLY_RISKY_ENV_SUFFIXES = ("PATH", "_OPTIONS", "_OPTS", "_CONFIG")
@@ -266,6 +270,36 @@ _READ_ONLY_RISKY_ENV_SUFFIXES = ("PATH", "_OPTIONS", "_OPTS", "_CONFIG")
 _READ_ONLY_GIT_ENV = frozenset({"GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS"})
 # `PAGER=cat`, `GIT_PAGER=less`: a pager variable is fine with these values.
 _SAFE_PAGERS = frozenset({"", "cat", "less", "more"})
+
+# Where the system keeps its programs. Read-only mode runs a command spelled
+# with a path only from these.
+_SYSTEM_BIN_DIRS = frozenset({
+    "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin",
+})
+_WINDOWS_BIN_DIR_RE = re.compile(r"[a-z]:/windows(/system32)?", re.IGNORECASE)
+
+# Commands whose options can write a file, start a program or change a setting:
+# read-only mode needs to see every argument they get.
+_LITERAL_ARGUMENT_COMMANDS = frozenset({
+    "find", "fd", "sort", "xxd", "uniq", "yq", "rg", "ag", "ack", "less", "file",
+    "tree", "sed", "awk", "git", "date", "hostname", "sysctl", "ip", "ifconfig", "bat",
+})
+
+# Commands that only read whatever arguments `xargs` hands them.
+_XARGS_READERS = frozenset({
+    "cat", "head", "tail", "wc", "nl", "cut", "od", "strings", "grep", "egrep", "fgrep",
+    "ls", "stat", "du", "echo", "basename", "dirname", "realpath", "readlink",
+    "md5", "md5sum", "sha1sum", "sha256sum", "shasum", "cksum",
+})
+
+# `[[ a -eq b ]]` reads both sides as arithmetic.
+_ARITHMETIC_TESTS = frozenset({"-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+_INTEGER_RE = re.compile(r"-?\d+|\$[?#]")
+
+# A PowerShell script block that only compares a property of the piped object.
+_PWSH_PROPERTY_RE = re.compile(r"\$(?:_|PSItem)(?:\.\w+)*", re.IGNORECASE)
+_PWSH_COMPARISON_RE = re.compile(r"-[ci]?(?:eq|ne|gt|lt|ge|le|like|notlike|match|notmatch|contains)", re.IGNORECASE)
+_PWSH_PROPERTY_CALL_RE = re.compile(r"\$(?:_|PSItem)[.\w]*\s*(?:\(|::)", re.IGNORECASE)
 
 # git sub-commands that only read the repository.
 _GIT_READ_SUBCOMMANDS = frozenset({
@@ -310,7 +344,8 @@ _GIT_SAFE_CONFIG_KEYS = frozenset({
 
 # Long options of the read sub-commands that write a file (`diff --output`)
 # or run a program (`grep --open-files-in-pager`, `ls-remote --upload-pack`).
-_GIT_UNSAFE_LONG = ("output", "open-files-in-pager", "upload-pack")
+# (`ls-remote --exec` is another name for `--upload-pack`.)
+_GIT_UNSAFE_LONG = ("output", "open-files-in-pager", "upload-pack", "exec")
 # Their short forms, per sub-command.
 _GIT_UNSAFE_SHORT = {"grep": "O", "ls-remote": "u"}
 
@@ -323,14 +358,23 @@ _GIT_LIST_OR_CREATE = frozenset({"branch", "tag"})
 
 # Flags that make those sub-commands list. `-a` is branch-only: it annotates a tag.
 _GIT_LISTING_FLAGS = frozenset({
-    "-l", "--list", "-v", "--verbose", "-i", "--ignore-case",
-    "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
-    "--format", "--sort", "--color", "--column", "--no-column",
+    "-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
 })
 
 _GIT_EXTRA_LISTING_FLAGS = {
-    "branch": frozenset({"-a", "-r", "--all", "--remotes"}),
+    "branch": frozenset({"-a", "-r", "--all", "--remotes", "-av", "-avv", "-rv", "-rvv", "-va", "-vva"}),
+    # `git tag -v NAME` verifies a tag; under branch, `-v NAME` creates one.
+    "tag": frozenset({"-v", "--verify", "-n"}),
 }
+
+# Listing options whose value may be the next word.
+_GIT_LISTING_VALUE_FLAGS = frozenset({"--sort", "--format"})
+
+# `git reflog` verbs that remove or write entries.
+_GIT_REFLOG_WRITE_VERBS = frozenset({"expire", "delete", "drop", "write"})
+
+# `git config` options whose value is the next word.
+_GIT_CONFIG_VALUE_OPTIONS = frozenset({"-f", "--file", "--blob", "--type", "--default"})
 
 # `git remote` verbs that change remotes; bare `git remote` / `show` only read.
 _GIT_REMOTE_WRITE_VERBS = frozenset({
@@ -433,7 +477,7 @@ _NULL_SINKS = frozenset({
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", "{", "}", "\n", ";;", ";&", ";;&"})
 
 # One shell operator, longest first, for splitting a glued operator token.
-_OPERATOR_RE = re.compile(r"&>>|;;&|&&|\|\||;;|;&|\|&|>>|<<<|<<|>&|<&|&>|<>|>\||[;&|()<>]")
+_OPERATOR_RE = re.compile(r"&>>|;;&|&&|\|\||;;|;&|\|&|>>|<<<|<<|>&|<&|&>|<>|>\||[;&|()<>\n]")
 
 # Wrapper options whose value is a separate token; unskipped, the value would
 # be read as the wrapped command. ``env`` has its own parser below: the value
@@ -449,10 +493,13 @@ _WRAPPER_VALUE_OPTIONS = {
     "xargs": frozenset({
         "-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a",
         "--replace", "--max-args", "--max-procs", "--delimiter",
-        "--max-lines", "--max-chars", "--eof", "--arg-file",
+        "--max-lines", "--max-chars", "--eof", "--arg-file", "--process-slot-var",
     }),
     "watch": frozenset({"-n", "--interval"}),
 }
+
+# Words that may come before a command without being one.
+_KEYWORDS = frozenset({"{", "!", "if", "then", "elif", "else", "while", "until", "do", "coproc"})
 
 # GNU env's options; ``-S`` / ``--split-string`` carries the command line itself.
 _ENV_LONG_OPTIONS = (
@@ -474,6 +521,7 @@ _MAX_NESTING = 8
 
 def _collect_segments(
     command: str, segments: List[List[str]], shell: Optional[str] = None, depth: int = 0,
+    evaluated: Optional[List[str]] = None,
 ) -> bool:
     """Append the token lists of ``command`` and of anything it substitutes.
 
@@ -482,26 +530,27 @@ def _collect_segments(
     if depth > _MAX_NESTING:
         return False
     posix = shell not in _WINDOWS_SHELLS
-    normalized = _normalize_line(command, posix=posix, comments=shell != "cmd")
+    if depth == 0 and shell == "cmd":
+        command = _cmd_to_posix(command)
+    elif depth == 0 and shell == "pwsh":
+        command = _pwsh_to_posix(command)
+        if command is None:
+            return False
+    normalized = _normalize_line(command, posix=posix, comments=shell != "cmd", evaluated=evaluated)
     if normalized is None:
         return False
     command, expansions = normalized
-    split = _split_substitutions(_backticks_to_substitutions(command), posix=posix)
+    split = _split_substitutions(command, posix=posix)
     if split is None:
         return False
     outer, bodies = split
     # Classify substituted bodies first so the outer command cannot mask them.
     for body in expansions + bodies:
-        if not _collect_segments(body, segments, shell, depth + 1):
+        if not _collect_segments(body, segments, shell, depth + 1, evaluated):
             return False
 
-    lexer = shlex.shlex(outer, posix=True, punctuation_chars=True)
-    if shell == "cmd":
-        lexer.commenters = ""
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError:
+    tokens = _lex_line(outer)
+    if tokens is None:
         return False
 
     current: List[str] = []
@@ -509,7 +558,7 @@ def _collect_segments(
         # The lexer glues adjacent operators into one token (`);`, `&&(`),
         # which would hide the command after them inside this segment.
         for part in _OPERATOR_RE.findall(token) if _is_operator(token) else (token,):
-            if part in _SEPARATORS:
+            if _is_operator(part) and part in _SEPARATORS or part in ("{", "}") and _groups(part, current):
                 if current:
                     segments.append(current)
                     current = []
@@ -520,15 +569,30 @@ def _collect_segments(
     return True
 
 
-def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[List[str]]]:
+def _groups(brace: str, current: Sequence[str]) -> bool:
+    """Whether ``{`` / ``}`` here opens or closes a group. Anywhere else it is an
+    ordinary word, as in ``find . -exec cat {} +``."""
+    if isinstance(brace, _Word):
+        return False
+    return all(word in _KEYWORDS for word in current) or current[0] in ("function", "coproc")
+
+
+def _parse_segments(
+    command: str, shell: Optional[str] = None, evaluated: Optional[List[str]] = None,
+) -> Optional[List[List[str]]]:
     """Split a command line into per-command token lists, honoring quotes.
 
     ``punctuation_chars`` makes the lexer emit ``&&``, ``|``, ``>`` and friends
     as their own tokens while leaving quoted text alone, so ``grep "a|b"`` is one
     command and not two. Returns None when the line cannot be lexed at all.
     """
+    command = command or ""
+    if shell in _WINDOWS_SHELLS:
+        # A backslash is a path separator there, not an escape. Doubling it
+        # keeps `del C:\\x` from lexing as the drive-relative `C:x`.
+        command = command.replace("\\", "\\\\")
     segments: List[List[str]] = []
-    if not _collect_segments(command or "", segments, shell):
+    if not _collect_segments(command, segments, shell, evaluated=evaluated):
         return None
     return segments
 
@@ -540,10 +604,13 @@ def _split_words(text: str) -> List[str]:
         return [_SUBSTITUTION]
 
 
-def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
+def _skip_env_options(
+    args: List[str], dropped: Optional[List[str]] = None
+) -> Tuple[List[str], Optional[str]]:
     """Drop ``env``'s own options, returning the rest and the ``-C`` directory.
 
-    ``-S``/``--split-string`` holds the command itself, options included.
+    ``-S``/``--split-string`` holds the command itself, options included. The
+    variables it takes away are appended to ``dropped``, ``*`` for all of them.
     """
     chdir = None
     while args and args[0].startswith("-") and args[0] != "-":
@@ -558,12 +625,16 @@ def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
                 value, taken = (args[1] if len(args) > 1 else ""), 2
         else:
             for j, letter in enumerate(arg[1:], 1):
+                if letter == "i" and dropped is not None:
+                    dropped.append("*")
                 if letter in _ENV_SHORT_VALUE:
                     option, value = _ENV_SHORT_VALUE[letter], arg[j + 1:]
                     if not value:
                         value, taken = (args[1] if len(args) > 1 else ""), 2
                     break
         args = args[taken:]
+        if dropped is not None and option in ("ignore-environment", "unset"):
+            dropped.append(value if option == "unset" else "*")
         if option == "chdir":
             chdir = value
         elif option == "split-string":
@@ -571,21 +642,42 @@ def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
     return args, chdir
 
 
+def _option_width(arg: str, value_options: Iterable[str]) -> int:
+    """2 when the wrapper option ``arg`` takes the next word as its value."""
+    if arg in value_options:
+        return 2
+    if arg.startswith("--"):
+        longs = [option[2:] for option in value_options if option.startswith("--")]
+        return 2 if "=" not in arg and _abbreviates(arg, longs) else 1
+    for j, letter in enumerate(arg[1:], 1):
+        if "-" + letter in value_options:
+            return 2 if j == len(arg) - 1 else 1
+    return 1
+
+
 def _command_name(
     tokens: Sequence[str],
     assignments: Optional[List[str]] = None,
     chdirs: Optional[List[str]] = None,
+    programs: Optional[List[str]] = None,
+    dropped: Optional[List[str]] = None,
 ) -> Tuple[Optional[str], List[str]]:
     """Return ``(command, args)``, unwrapping ``VAR=x``/``env``/``nohup``/... .
 
     So ``env FOO=1 nohup rm -rf /`` is classified as ``rm``. The ``VAR=x``
-    words passed over are appended to ``assignments``, and ``env -C`` targets
-    to ``chdirs``, when those lists are given.
+    words passed over are appended to ``assignments``, ``env -C`` targets to
+    ``chdirs``, each program word as spelled (wrappers, then the command) to
+    ``programs``, and variables ``env`` removes to ``dropped``, when those lists
+    are given.
     """
     args = list(tokens)
     while args:
         head = args[0]
         if _is_operator(head):
+            # A redirect in front of the command takes its target with it.
+            args = args[2:] if "<" in head or ">" in head else args[1:]
+            continue
+        if head.isdigit() and len(args) > 1 and _is_operator(args[1]):
             args = args[1:]
             continue
         if _ASSIGNMENT_RE.match(head):
@@ -596,18 +688,28 @@ def _command_name(
         name = os.path.basename(head).lower()
         if name.endswith(".exe"):
             name = name[:-4]
+        if programs is not None and not (head in _KEYWORDS and len(args) > 1):
+            programs.append(head)
         if name == "env":
-            args, chdir = _skip_env_options(args[1:])
+            args, chdir = _skip_env_options(args[1:], dropped)
             if chdir is not None and chdirs is not None:
                 chdirs.append(chdir)
+            # env takes every leading operand holding a `=` as a variable.
+            while args and "=" in args[0]:
+                if assignments is not None:
+                    assignments.append(args[0])
+                args = args[1:]
             continue
         if name in _WRAPPER_COMMANDS:
             value_options = _WRAPPER_VALUE_OPTIONS.get(name, ())
             args = args[1:]
             while args and args[0].startswith("-"):
-                args = args[2:] if args[0] in value_options else args[1:]
+                args = args[_option_width(args[0], value_options):]
             if name == "timeout" and args and _TIMEOUT_DURATION_RE.match(args[0]):
                 args = args[1:]
+            continue
+        if head in _KEYWORDS and not isinstance(head, _Word) and len(args) > 1:
+            args = args[1:]
             continue
         return name, args[1:]
     return None, []
@@ -936,11 +1038,18 @@ _PROCESS_ENV = frozenset({
     "ZDOTDIR", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "PERL5LIB", "PERL5OPT",
     "RUBYOPT", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
     "CURL_CA_BUNDLE", "PLAYWRIGHT_BROWSERS_PATH", "AGENT_PERMISSION_MODE",
+    "HF_ENDPOINT",
 })
 _PROCESS_ENV_PREFIXES = (
     "WEB_SECURITY_", "AGENT_SECURITY", "COW_", "LD_", "DYLD_", "PYTHON", "GIT_", "XDG_",
 )
 _PROCESS_ENV_SUFFIXES = ("_PROXY", "NO_PROXY")
+# What env_config is for: credentials, the account and address they go with, and
+# the model a skill uses. Other names are the user's to set.
+_STORABLE_ENV_RE = re.compile(
+    r"[A-Z][A-Z0-9_]*_(KEY|SECRET|TOKEN|PASSWORD|PASSWD|COOKIE|ID|USER|USERNAME|ACCOUNT|EMAIL"
+    r"|API_BASE|API_URL|BASE_URL|ENDPOINT|REGION|MODEL|PROVIDER)"
+)
 # A config setting the environment overrides is only fair game when it holds
 # a credential or an endpoint for one, which is what env_config is for.
 _CREDENTIAL_SETTING_RE = re.compile(r"(_key|_secret|_token|_api_base|_base_url)$")
@@ -952,6 +1061,7 @@ def _env_key_reaches_process(key: str) -> bool:
         upper in _PROCESS_ENV
         or upper.startswith(_PROCESS_ENV_PREFIXES)
         or upper.endswith(_PROCESS_ENV_SUFFIXES)
+        or not _STORABLE_ENV_RE.fullmatch(upper)
     ):
         return True
     try:
@@ -968,10 +1078,10 @@ def _check_env_config_write(args: Dict[str, Any]) -> Decision:
     if action not in ("set", "delete") or not _env_key_reaches_process(key):
         return ALLOW
     return _deny(
-        f"'{key.strip()}' changes how CowAgent or the programs it starts behave "
-        f"(security settings, search paths, proxies or certificates), so this "
-        f"session cannot change it. API keys can still be set; ask the user to "
-        f"change this one or to switch the permission mode.",
+        f"'{key.strip()}' is not a credential or an API address, and may change how "
+        f"CowAgent or the programs it starts behave, so this session cannot "
+        f"change it. API keys can still be set; ask the user to change this one "
+        f"or to switch the permission mode.",
         WORKSPACE_WRITE,
     )
 
@@ -1020,6 +1130,20 @@ def _operands(args: Sequence[str], value_flags: Iterable[str] = ()) -> List[str]
         if arg.isdigit() and nxt and _is_operator(nxt):
             continue
         out.append(arg)
+    return out
+
+
+def _without_redirects(args: Sequence[str]) -> List[str]:
+    """The words the program gets: no ``2>/dev/null`` or ``2>&1``."""
+    out: List[str] = []
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+        elif _is_operator(arg):
+            skip = True
+        elif not (arg.isdigit() and i + 1 < len(args) and _is_operator(args[i + 1])):
+            out.append(arg)
     return out
 
 
@@ -1074,7 +1198,109 @@ def _read_only_write_form(
     if name == "uniq":
         operands = _operands(args, _UNIQ_VALUE_FLAGS)
         return operands[1] if len(operands) > 1 else None
+    if name == "bat" and args and args[0] == "cache":
+        # `bat cache --build` writes the syntax/theme cache (or --target DIR)
+        # and `--clear` deletes it. bat only takes `cache` as the first word.
+        for arg in args[1:]:
+            if _abbreviates(arg, ("build", "clear")) or (
+                _is_short_cluster(arg) and any(c in "bc" for c in arg[1:])
+            ):
+                return f"cache {arg}"
     return None
+
+
+# `date`, `hostname` and `sysctl` print system state, and change it when given
+# a value: the clock, the host name, a kernel parameter. POSIX spellings only:
+# cmd's `date /t` and PowerShell's `date -Format` read the same words differently.
+_DATE_VALUE_FLAGS = frozenset({"--date", "--file", "--reference", "--rfc-3339"})
+# A short cluster whose last letter takes the next word as its value, as in `date -ud @0`.
+_DATE_VALUE_CLUSTER_RE = re.compile(r"-[^dfrvIs]*[dfrv]")
+
+
+def _system_setting_form(name: str, args: Sequence[str]) -> Optional[str]:
+    """The option or operand through which *name* changes a system setting, or None."""
+    if name == "date":
+        for arg in args:
+            if _abbreviates(arg, ("set",)):
+                return arg
+            if _is_short_cluster(arg):
+                for letter in arg[1:]:
+                    if letter == "s":
+                        return arg
+                    if letter in "dfrvI":
+                        break  # the rest of the word is this option's value
+        # `date MMDDhhmm[[CC]YY]` sets the clock; only a `+FORMAT` operand prints.
+        # BSD `date -j` parses the operand without setting anything.
+        if any(_is_short_cluster(a) and "j" in a[1:] for a in args):
+            return None
+        clusters = {a for a in args if _DATE_VALUE_CLUSTER_RE.fullmatch(a)}
+        for operand in _operands(args, _DATE_VALUE_FLAGS | clusters):
+            if not operand.startswith("+"):
+                return operand
+        return None
+    if name == "hostname":
+        for arg in args:
+            if _abbreviates(arg, ("file", "boot")):
+                return arg
+            if _is_short_cluster(arg) and any(c in "Fb" for c in arg[1:]):
+                return arg
+        operands = _operands(args)
+        return operands[0] if operands else None
+    if name == "sysctl":
+        for arg in args:
+            if _abbreviates(arg, ("write", "load", "system")):
+                return arg
+            if _is_short_cluster(arg) and any(c in "wpf" for c in arg[1:]):
+                return arg
+        for operand in _operands(args):
+            if "=" in operand:
+                return operand
+    if name == "ip":
+        return _ip_setting_form(args)
+    if name == "ifconfig":
+        # `ifconfig [-a] [IFACE]` prints; any word after the interface sets it
+        # (`ifconfig eth0 down`, `ifconfig eth0 10.0.0.2`), except for a lone
+        # address family, which picks what is printed (`ifconfig en0 inet`).
+        operands = _operands(args)
+        if len(operands) == 2 and operands[1] in ("inet", "inet6", "ether"):
+            return None
+        return operands[1] if len(operands) > 1 else None
+    return None
+
+
+# `ip [OPTIONS] OBJECT [COMMAND ...]`. A bare object lists it; other commands
+# change the network configuration, and `ip netns exec` / `ip vrf exec` run
+# another program. ip matches commands by prefix in an order that differs per
+# object (`ip link s` is `set`), so only these words read.
+_IP_READ_COMMANDS = frozenset({
+    "show", "sh", "list", "lst", "ls", "l", "get", "help", "showdump", "identify",
+    "pids", "list-id", "xstats", "afstats",
+})
+# The objects for which `s` is `show`, as people type them.
+_IP_S_SHOWS = frozenset({
+    "a", "addr", "address", "r", "ro", "route", "ru", "rule", "n", "neigh",
+})
+_IP_VALUE_OPTIONS = frozenset({
+    "-f", "-family", "-n", "-netns", "-l", "-loops", "-rc", "-rcvbuf",
+})
+
+
+def _ip_setting_form(args: Sequence[str]) -> Optional[str]:
+    words = _without_redirects(args)
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        opt = "-" + words[i].lstrip("-")
+        if len(opt) > 1 and "-batch".startswith(opt):
+            return words[i]  # runs the commands listed in a file
+        i += 2 if opt in _IP_VALUE_OPTIONS else 1
+    if i >= len(words) or words[i] == "monitor":
+        return None  # `ip monitor` only watches
+    command = words[i + 1] if i + 1 < len(words) else None
+    if command is None or command.startswith("-") or command in _IP_READ_COMMANDS:
+        return None
+    if command == "s" and words[i] in _IP_S_SHOWS:
+        return None
+    return f"{words[i]} {command}"
 
 
 def _unsafe_read_only_assignment(assignments: Sequence[str]) -> Optional[str]:
@@ -1096,13 +1322,69 @@ def _unsafe_read_only_assignment(assignments: Sequence[str]) -> Optional[str]:
     return None
 
 
+def _outside_system_dirs(program: str, shell: Optional[str]) -> bool:
+    """Whether ``program`` is spelled with a path to somewhere the system does
+    not keep programs, so its file name says nothing about what it does."""
+    windows = shell in _WINDOWS_SHELLS
+    if windows:
+        program = program.replace("\\", "/")
+    if "/" not in program:
+        return False
+    directory = program.rsplit("/", 1)[0]
+    if windows and _WINDOWS_BIN_DIR_RE.fullmatch(directory):
+        return False
+    return directory not in _SYSTEM_BIN_DIRS
+
+
+def _runtime_argument(
+    name: str, rest: Sequence[str], tokens: Sequence[str], programs: Sequence[str], assigns: bool,
+) -> Optional[str]:
+    """Why what ``name`` will do cannot be known before the line runs, or None.
+
+    ``assigns``: the line sets variables, so their values are its own.
+    """
+    wrappers = [os.path.basename(word).lower() for word in (programs[:-1] if name else programs)]
+    if "watch" in wrappers:
+        return "'watch' runs its arguments as a new command line"
+    if "xargs" in wrappers:
+        if name is None and len(wrappers) > 1:
+            return "'xargs' supplies the command to run from its input"
+        if name is not None and name not in _XARGS_READERS:
+            return f"'xargs' adds arguments to '{name}' from its input"
+    if wrappers:
+        before = tokens[:len(tokens) - len(rest) - (1 if name else 0)]
+        if any(getattr(word, "splits", False) for word in before):
+            return "an unquoted expansion in front of the command can add words to it"
+    if name is None:
+        return None
+    open_words = [word for word in rest if getattr(word, "open", False)]
+    if name in _LITERAL_ARGUMENT_COMMANDS and open_words:
+        return f"'{name}' gets '{open_words[0].replace(_SUBSTITUTION, '$(...)')}', known only when it runs"
+    if name == "printf" and rest and (rest[0].startswith("-v") or getattr(rest[0], "open", False)):
+        return "'printf -v' assigns to a name only known from its arguments"
+    if name in ("test", "[", "[["):
+        if assigns and open_words:
+            return f"'{name}' gets a value set on this line"
+        for flag, operand in zip(rest, rest[1:]):
+            if flag == "-v" and ("[" in operand or getattr(operand, "open", False)):
+                return f"'{name} -v' with a subscript or an expansion depends on a value"
+    if name == "[[":
+        for i, word in enumerate(rest):
+            if word in _ARITHMETIC_TESTS:
+                sides = [rest[i - 1] if i else "", rest[i + 1] if i + 1 < len(rest) else ""]
+                if not all(_INTEGER_RE.fullmatch(side) for side in sides):
+                    return f"'[[ {word} ]]' with operands other than numbers depends on their values"
+    return None
+
+
 def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decision:
     command = str(args.get("command") or "").strip()
     if not command:
         # Reading from or killing a background job the agent itself started.
         return ALLOW
 
-    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command, shell)
+    evaluated: List[str] = []
+    segments = _parse_segments(command, shell, evaluated)
     if segments is None:
         return _deny(
             "this command could not be parsed, and an unparsable command cannot be "
@@ -1112,7 +1394,19 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
     if _PWSH_ELEVATION_RE.search(command):
         return _deny("'Start-Process -Verb RunAs' escalates privileges.", READ_ONLY)
 
+    if evaluated:
+        return _deny(
+            f"'{evaluated[0]}' evaluates the value of a variable, so this session "
+            f"cannot confirm it is read-only. Write the value out.",
+            READ_ONLY,
+        )
+
+    assigns = any(_ASSIGNMENT_RE.match(token) for tokens in segments for token in tokens)
     for tokens in segments:
+        if shell == "pwsh" and _PWSH_PROPERTY_RE.fullmatch(tokens[0]) and (
+            len(tokens) == 1 or _PWSH_COMPARISON_RE.fullmatch(tokens[1])
+        ) and not _PWSH_PROPERTY_CALL_RE.search(command):
+            continue
         real_targets = [t for t in _redirect_targets(tokens) if t not in _NULL_SINKS]
         if real_targets:
             return _deny(
@@ -1122,7 +1416,9 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
             )
 
         assignments: List[str] = []
-        name, rest = _command_name(tokens, assignments)
+        programs: List[str] = []
+        dropped: List[str] = []
+        name, rest = _command_name(tokens, assignments, programs=programs, dropped=dropped)
         unsafe_var = _unsafe_read_only_assignment(assignments)
         if unsafe_var:
             return _deny(
@@ -1130,11 +1426,30 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
                 f"this session cannot set it. Run the command without it.",
                 READ_ONLY,
             )
+        runtime = _runtime_argument(name, rest, tokens, programs, assigns) if shell != "cmd" else None
+        if runtime:
+            return _deny(
+                f"{runtime}, so it cannot be confirmed read-only. Write the arguments out.",
+                READ_ONLY,
+            )
         if name is None:
             continue
         if name in _ESCALATION_COMMANDS:
             return _deny(f"'{name}' escalates privileges.", READ_ONLY)
+        by_path = next((p for p in programs if _outside_system_dirs(p, shell)), None)
+        if by_path is not None:
+            return _deny(
+                f"'{by_path}' names a program by path, so this session cannot tell "
+                f"what it does. Run the command by its name.",
+                READ_ONLY,
+            )
         if name == "git":
+            if any(var == "*" or var.upper().startswith("GIT_") for var in dropped):
+                return _deny(
+                    "git runs with this session's settings here, so 'env' cannot "
+                    "remove them. Run the git command without it.",
+                    READ_ONLY,
+                )
             decision = _check_git_read_only(rest)
             if not decision.allowed:
                 return decision
@@ -1144,6 +1459,12 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
             return _deny(
                 f"'{name} {write_form}' writes a file or runs another program without "
                 f"a redirect, so this session cannot run it.",
+                READ_ONLY,
+            )
+        setting = _system_setting_form(name, rest) if shell is None else None
+        if setting is not None:
+            return _deny(
+                f"'{name} {setting}' changes a system setting, so this session cannot run it.",
                 READ_ONLY,
             )
         if shell == "pwsh" and tokens[0].lower() in _PWSH_READ_ONLY_COMMANDS:
@@ -1158,6 +1479,20 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
                 READ_ONLY,
             )
     return ALLOW
+
+
+def read_only_git_env(env: Mapping[str, str]) -> Dict[str, str]:
+    """git settings for a read-only session, added to the config ``env`` carries:
+    a bare repository is used only when named with --git-dir (git 2.38+)."""
+    try:
+        count = max(int(env.get("GIT_CONFIG_COUNT") or 0), 0)
+    except ValueError:
+        count = 0
+    return {
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "safe.bareRepository",
+        f"GIT_CONFIG_VALUE_{count}": "explicit",
+    }
 
 
 def _skip_git_global_options(args: Sequence[str]) -> Sequence[str]:
@@ -1198,8 +1533,43 @@ def _git_output_paths(args: Sequence[str]) -> List[str]:
     return _option_values(args, longs=("output",))
 
 
+def _git_redirected_program_source(options: Sequence[str]) -> Optional[str]:
+    """The global option that makes git take programs from a chosen directory:
+    its helpers (``--exec-path``), or a config that names them (``--git-dir``)."""
+    for i, arg in enumerate(options):
+        if arg.startswith("--exec-path="):
+            return arg
+        if arg == "--git-dir" or arg.startswith("--git-dir="):
+            value = arg.partition("=")[2] if "=" in arg else "".join(options[i + 1:i + 2])
+            # A repository's own `.git` is the one git would use anyway.
+            if value.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1] != ".git":
+                return f"--git-dir={value}"
+    return None
+
+
+def _git_config_reads(args: Sequence[str]) -> bool:
+    """Whether ``git config`` is told to read before its first operand; git
+    takes anything after that as more operands, a read flag included."""
+    words = iter(args[list(args).index("config") + 1:])
+    for word in words:
+        if word in _GIT_CONFIG_READ_FLAGS:
+            return True
+        if word == "--" or not word.startswith("-"):
+            return False
+        if word in _GIT_CONFIG_VALUE_OPTIONS:
+            next(words, None)
+    return False
+
+
 def _check_git_read_only(args: Sequence[str]) -> Decision:
     overrides = _git_config_overrides(args)
+    source = _git_redirected_program_source(args[:len(args) - len(_skip_git_global_options(args))])
+    if source:
+        return _deny(
+            f"'git {source}' can make git run programs from that directory, so this "
+            f"session cannot run it.",
+            READ_ONLY,
+        )
     args = _skip_git_global_options(args)
     positional = [a for a in args if not a.startswith("-") and not _is_operator(a)]
     sub = positional[0].lower() if positional else ""
@@ -1233,9 +1603,12 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
     # clear the write-flag check at the end (`git branch -v -D topic`).
     if sub in _GIT_LIST_OR_CREATE:
         listing = _GIT_LISTING_FLAGS | _GIT_EXTRA_LISTING_FLAGS.get(sub, frozenset())
-        if len(positional) > 1 and not any(a in listing for a in args):
+        values = {i + 1 for i, a in enumerate(args) if a in _GIT_LISTING_VALUE_FLAGS}
+        names = [a for i, a in enumerate(args)
+                 if i not in values and not a.startswith("-") and not _is_operator(a)]
+        if len(names) > 1 and not any(a.split("=", 1)[0] in listing for a in args):
             return _deny(
-                f"'git {sub} {positional[1]}' creates a {sub}, so it was refused. "
+                f"'git {sub} {names[1]}' creates a {sub}, so it was refused. "
                 f"Listing is read-only: 'git {sub}', or 'git {sub} -l <pattern>'.",
                 READ_ONLY,
             )
@@ -1246,6 +1619,8 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
                     f"'git remote {verb}' changes the repository's remotes.",
                     READ_ONLY,
                 )
+    if sub == "reflog" and len(positional) > 1 and positional[1].lower() in _GIT_REFLOG_WRITE_VERBS:
+        return _deny(f"'git reflog {positional[1]}' changes the reflog.", READ_ONLY)
     # A second operand makes symbolic-ref set the ref instead of reading it.
     if sub == "symbolic-ref" and len(positional) > 2:
         return _deny(
@@ -1254,7 +1629,7 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
             READ_ONLY,
         )
     if sub == "config":
-        if not any(a in _GIT_CONFIG_READ_FLAGS for a in args):
+        if not _git_config_reads(args):
             return _deny("'git config' without --get/--list can write config.", READ_ONLY)
         return ALLOW
     write_flags = _GIT_WRITE_FLAGS | _GIT_BRANCH_WRITE_FLAGS if sub == "branch" else _GIT_WRITE_FLAGS
@@ -1444,7 +1819,7 @@ def _link_sources(name: str, args: Sequence[str], cwd: str) -> List[Tuple[str, s
         return []
     resolved = []
     for source in sources:
-        expanded = os.path.expanduser(source)
+        expanded = os.path.expanduser(source.replace(_SUBSTITUTION, "_"))
         if symbolic and not relative and not os.path.isabs(expanded):
             # A relative symlink target is relative to the link, not to cwd.
             resolved.append((source, os.path.realpath(os.path.join(_real(link_dir, cwd), expanded)), True))
@@ -1518,9 +1893,7 @@ def _check_workspace_line(
                     WORKSPACE_WRITE,
                 )
 
-    # A backslash is a path separator in cmd and pwsh, not an escape. Doubling
-    # it keeps `del C:\x` from lexing as the drive-relative `C:x`.
-    segments = _parse_segments(command.replace("\\", "\\\\") if shell in _WINDOWS_SHELLS else command, shell)
+    segments = _parse_segments(command, shell)
     if segments is None:
         # cmd and PowerShell quote differently from the POSIX lexer (`echo
         # don't`, `@'...'@`), so a line it cannot read is usually fine there,

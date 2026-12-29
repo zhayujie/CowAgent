@@ -135,13 +135,16 @@ class TaskRunner:
             # The rest of this batch is already RUNNING. Give each its turn
             # even if this worker could not start or recovery itself fails.
             logger.exception(f"[Task] Could not launch #{task['id']}")
-            with self._lock:
-                self._active.pop(task["id"], None)
-                self._scheduled.discard(task["id"])
+            self._release_worker(task["id"])
             try:
                 st.get_task_store().release_unstarted(task)
             except Exception:
                 logger.exception(f"[Task] Could not release claim for #{task['id']}")
+
+    def _release_worker(self, task_id: int) -> None:
+        with self._lock:
+            self._active.pop(task_id, None)
+            self._scheduled.discard(task_id)
 
     def _start_worker(self, task: dict) -> None:
         agent_bridge = _get_bridge()
@@ -155,16 +158,23 @@ class TaskRunner:
                 self._scheduled.add(task["id"])
 
         def run():
-            from agent.protocol import get_cancel_registry
-
-            registry = get_cancel_registry()
-            session_id = task.get("session_id") or st.task_session_id(task["id"])
-            session_key = agent_bridge._cancel_key(agent_id, session_id, default_id)
-            registry.register(cancel_key, session_id=session_key)
             try:
-                self._run(task, agent_id, token)
+                from agent.protocol import get_cancel_registry
+
+                registry = get_cancel_registry()
+                session_id = task.get("session_id") or st.task_session_id(task["id"])
+                session_key = agent_bridge._cancel_key(agent_id, session_id, default_id)
+                registry.register(cancel_key, session_id=session_key)
+                try:
+                    self._run(task, agent_id, token)
+                finally:
+                    registry.unregister(cancel_key)
+            except Exception:
+                logger.exception(f"[Task] Unhandled error in worker for #{task['id']}")
             finally:
-                registry.unregister(cancel_key)
+                # A failed stop update or approval expiry must not tie up a slot.
+                self._release_worker(task["id"])
+                self._wake.set()
 
         threading.Thread(
             target=run, daemon=True,
@@ -197,10 +207,6 @@ class TaskRunner:
                 # Approvals the round raised while winding down die with it.
                 store.expire_for_task(task_id)
                 logger.info(f"[Task] #{task_id} cancelled")
-            with self._lock:
-                self._active.pop(task_id, None)
-                self._scheduled.discard(task_id)
-            self._wake.set()
 
     def _finish(self, task: dict, reply, step_limit: int = 0) -> None:
         from bridge.reply import ReplyType
@@ -298,6 +304,8 @@ def _reply_text(reply) -> str:
 def _build_prompt(task: dict) -> str:
     """The message for this round: the brief on the first one, after that
     whatever the user decided in between."""
+    from agent.task.notify import task_url_note
+
     pending = (task.get("pending_input") or "").strip()
     if task.get("run_count", 1) > 1 and pending:
         return pending
@@ -309,6 +317,8 @@ def _build_prompt(task: dict) -> str:
             "请用户确认只能用 request_approval，不要通过发消息、邮件、命令行工具或其他机器人联系用户、等待回复。"
         )
         parts = [brief, f"任务描述：\n{task.get('prompt') or ''}"]
+        if task_url_note(task):
+            parts.append(task_url_note(task))
         if pending:
             parts.append(pending)
         return "\n\n".join(parts)
@@ -330,6 +340,8 @@ def _build_prompt(task: dict) -> str:
     if context:
         parts.append(i18n.t("发起任务时的对话摘录：\n", "Excerpt of the conversation it came from:\n") + context)
     parts.append(i18n.t("任务内容：\n", "Task:\n") + (task.get("prompt") or ""))
+    if task_url_note(task):
+        parts.append(task_url_note(task))
     from agent.task.checkpoints import brief_note
 
     note = brief_note(task.get("checkpoints") or [])
@@ -463,10 +475,41 @@ def deliver_result(task: Optional[dict], reply=None) -> None:
                     # An open chat shows it live; the stored copy covers the rest.
                     send_text_to_origin(origin, _web_result_text(task, result))
                 else:
-                    send_text_to_origin(origin, done_text(task, result, quote_hint=can_quote_reply(task)))
+                    text = _split_files(reply)[0] if reply is not None else result
+                    send_text_to_origin(origin, done_text(task, text, quote_hint=can_quote_reply(task)))
+                    _send_files(origin, _split_files(reply)[1])
         notify_task_done(task, result)
     except Exception as e:
         logger.warning(f"[Task] Delivering result of #{task.get('id')} failed: {e}")
+
+
+def _split_files(reply) -> tuple:
+    """A reply as its words and, each a reply of its own, the files it carries."""
+    from bridge.reply import Reply, ReplyType
+
+    if reply is None:
+        return "", []
+    kinds = (ReplyType.FILE, ReplyType.IMAGE_URL, ReplyType.VIDEO_URL, ReplyType.IMAGE, ReplyType.VIDEO)
+    words = getattr(reply, "text_content", "") if reply.type in kinds else reply.content
+    files = []
+    for item in [reply] + list(getattr(reply, "extra_replies", None) or []):
+        if item.type not in kinds or not item.content:
+            continue
+        single = Reply(item.type, item.content)
+        for key in ("file_type", "file_name"):
+            if getattr(item, key, None):
+                setattr(single, key, getattr(item, key))
+        files.append(single)
+    return str(words or "").strip(), files
+
+
+def _send_files(origin: dict, files: list) -> None:
+    """Each file is a message of its own, so one that cannot be sent does not
+    hold up the rest."""
+    from agent.task.origin import send_to_origin
+
+    for item in files:
+        send_to_origin(origin, item)
 
 
 def _web_result_text(task: dict, result: str) -> str:
@@ -537,8 +580,8 @@ def _record_schedule_run(task: dict, status: str, error: str = "", output: str =
 
 
 def _deliver_scheduled(task: dict, result: str, reply=None) -> None:
-    """A scheduled run delivers exactly as it did before tasks existed: the
-    reply itself, plus a record in the scheduler's run history."""
+    """A scheduled run delivers its reply without a task heading, plus a record
+    in the scheduler's run history."""
     from agent.task.origin import send_text_to_origin, send_to_origin
     from agent.tools.scheduler import integration as sched
 
@@ -550,8 +593,19 @@ def _deliver_scheduled(task: dict, result: str, reply=None) -> None:
     # No chat to send to: the result is read on the board and in the run history.
     kept = sched.is_console_only(sched_task.get("action"))
     delivered = False
+    text, files = _split_files(reply) if reply is not None else (result, [])
     if result and not origin.get("silent") and not kept:
-        delivered = send_to_origin(origin, reply) if reply is not None else send_text_to_origin(origin, result)
+        if reply is None:
+            delivered = send_text_to_origin(origin, result)
+        elif origin.get("channel_type") == "web":
+            delivered = send_to_origin(origin, reply)
+        else:
+            if text and files:
+                delivered = send_text_to_origin(origin, text)
+            else:
+                delivered = send_to_origin(origin, reply)
+                files = files[1:]
+            _send_files(origin, files)
     ok = delivered or kept or not result or origin.get("silent")
     run_id = _record_schedule_run(
         task, status="done" if ok else "error",
@@ -561,7 +615,7 @@ def _deliver_scheduled(task: dict, result: str, reply=None) -> None:
     if delivered:
         sched._remember_delivered_output(
             _get_bridge(), sched_task, origin.get("channel_type") or "",
-            reply.content if reply is not None else result,
+            text or (reply.content if reply is not None else result),
             task.get("agent_id") or "", run_id=run_id,
         )
 

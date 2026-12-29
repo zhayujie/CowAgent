@@ -14,6 +14,8 @@ from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils.credentials import DENIED_MESSAGE, is_credential_path
 from agent.tools.utils.file_state import note_read
 from agent.tools.utils.truncate import truncate_head, format_size, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES
+from common.pdf_text import pdf_page_text
+from common.text_encoding import decode_text
 from common.utils import expand_path
 
 EMPTY_FILE_NOTICE = "[File exists but is empty]"
@@ -115,7 +117,7 @@ class Read(BaseTool):
     """Tool for reading file contents"""
     
     name: str = "read"
-    description: str = f"Read or inspect file contents. For text/PDF/Word/Excel/PPT files, returns content (truncated to {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB). Each line is prefixed with its line number as `12|content` - these prefixes are display aids for locating lines and are NOT part of the file, so strip them whenever you reuse the content (in edit's oldText/newText, when writing it elsewhere, or when quoting it to the user). For images/videos/audio, returns metadata only (file info, size, type). Use offset/limit for large text files."
+    description: str = f"Read or inspect file contents. For text/PDF/Word/Excel/PPT files, returns content (truncated to {DEFAULT_MAX_LINES} lines or {DEFAULT_MAX_BYTES // 1024}KB). Each line is prefixed with its line number as `12|content` - these prefixes are display aids for locating lines and are NOT part of the file, so strip them whenever you reuse the content (in edit's oldText/newText, when writing it elsewhere, or when quoting it to the user). For images, returns metadata only (file info, size, type). For audio/video, gives the media itself or a transcript when available, otherwise metadata. Use offset/limit for large text files."
     
     params: dict = {
         "type": "object",
@@ -147,7 +149,7 @@ class Read(BaseTool):
         # File type categories
         self.image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.ico'}
         self.video_extensions = {'.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.webm', '.m4v'}
-        self.audio_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma'}
+        self.audio_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma', '.oga', '.opus', '.amr'}
         self.binary_extensions = {'.exe', '.dll', '.so', '.dylib', '.bin', '.dat', '.db', '.sqlite'}
         self.archive_extensions = {'.zip', '.tar', '.gz', '.rar', '.7z', '.bz2', '.xz'}
         self.pdf_extensions = {'.pdf'}
@@ -239,11 +241,11 @@ class Read(BaseTool):
         if file_ext in self.image_extensions:
             return self._read_image(absolute_path, file_ext)
         
-        # Check if video/audio/binary/archive - return metadata only
+        # Video/binary/archive - metadata only; audio adds its transcript
         if file_ext in self.video_extensions:
             return self._return_file_metadata(absolute_path, "video", file_size)
         if file_ext in self.audio_extensions:
-            return self._return_file_metadata(absolute_path, "audio", file_size)
+            return self._read_audio(absolute_path, path, file_size, offset, limit)
         if file_ext in self.binary_extensions or file_ext in self.archive_extensions:
             return self._return_file_metadata(absolute_path, "binary", file_size)
         
@@ -437,6 +439,22 @@ class Read(BaseTool):
         
         return ToolResult.success(result)
     
+    def _read_audio(self, absolute_path: str, display_path: str, file_size: int, offset, limit) -> ToolResult:
+        """The file's metadata with what is said in it, or why that is missing."""
+        result = self._return_file_metadata(absolute_path, "audio", file_size)
+        from agent.tools.read.transcript import TranscriptError, transcribe
+        try:
+            lines = transcribe(absolute_path, self.is_cancelled)
+        except (TranscriptError, OSError) as e:
+            result.result["transcript_error"] = str(e)
+            return result
+        page, error = self._paginate(lines, offset, limit, display_path)
+        if error:
+            return ToolResult.fail(error)
+        result.result["transcript"] = page.pop("content")
+        result.result.update(page)
+        return result
+
     def _read_image(self, absolute_path: str, file_ext: str) -> ToolResult:
         """
         Read image file - always return metadata only (images should be sent, not read into context)
@@ -501,17 +519,20 @@ class Read(BaseTool):
                     "message": f"文件过大 ({format_size(file_size)} > 50MB)，无法读取内容。文件路径: {absolute_path}"
                 })
             
-            # Read file (utf-8-sig strips BOM automatically on Windows)
             # Note: Truncation is unified via truncate_head (DEFAULT_MAX_LINES / DEFAULT_MAX_BYTES)
             # so that offset/limit can paginate the entire file correctly.
-            with open(absolute_path, 'r', encoding='utf-8-sig') as f:
-                content = f.read()
+            with open(absolute_path, 'rb') as f:
+                content, encoding = decode_text(f.read())
+            content = content.replace('\r\n', '\n').replace('\r', '\n')
 
             result, error = self._paginate(
                 split_lines(content), offset, limit, display_path
             )
             if error:
                 return ToolResult.fail(error)
+            if encoding != 'utf-8':
+                # Needed to open the file in a script, and to save it unchanged.
+                result["encoding"] = encoding
 
             # Record the read so edit/write can warn if the file changes later.
             note_read(absolute_path)
@@ -615,7 +636,7 @@ class Read(BaseTool):
             # parse in full and the model rarely needs every page.
             text_parts = []
             for page_num in range(first_page, last_page + 1):
-                page_text = reader.pages[page_num - 1].extract_text()
+                page_text = pdf_page_text(reader.pages[page_num - 1])
                 if page_text.strip():
                     text_parts.append(f"--- Page {page_num} ---\n{page_text}")
 

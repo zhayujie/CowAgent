@@ -81,7 +81,8 @@ def any_to_wav(any_path, wav_path):
         return
     # Silk decodes with pysilk alone, so WeChat voice notes need neither pydub nor ffmpeg.
     if any_path.endswith(".sil") or any_path.endswith(".silk") or any_path.endswith(".slk"):
-        return sil_to_wav(any_path, wav_path)
+        # 16 kHz like the formats below: Baidu, Ali and Xunfei get the bare PCM and are told it is 16 kHz.
+        return sil_to_wav(any_path, wav_path, rate=16000)
     if not _pydub_available:
         raise ImportError("pydub is required for audio conversion. Please install it with: pip install pydub")
     # pydub 0.23.0+ 会将 parameters 追加到 ffmpeg 命令的输出文件 `-` 之后，

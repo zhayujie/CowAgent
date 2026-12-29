@@ -90,7 +90,7 @@ DeepSeek 是 CowAgent 的默认模型厂商，一个 `deepseek_api_key` 即可�
 
 | 参数 | 说明 |
 | --- | --- |
-| `voice_to_text` | 设为 `deepseek` 启用；留空时按已配置的 API Key 自动选择，DeepSeek 优先 |
+| `voice_to_text` | 设为 `deepseek` 启用；留空时按已配置的 API Key 自动选择，支持流式的通义千问、豆包语音优先，其次是主模型所属厂商 |
 
 凭证复用 `deepseek_api_key`，无需指定模型。支持 21 种语言自动识别，单段音频最长 120 秒。网页端录音可直接识别，AMR / SILK / MP3 等格式需安装可选依赖（`requirements-optional.txt`）和 ffmpeg。
 

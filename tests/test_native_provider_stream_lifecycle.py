@@ -392,3 +392,80 @@ def test_gemini_http_error_closes_response_if_body_read_fails(monkeypatch):
     assert chunks[0]["error"] is True
     assert "broken error body" in chunks[0]["message"]
     response.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["success", "http_error", "stream_error", "keepalive_timeout", "early_close", "read_error"],
+)
+def test_linkai_stream_response_lifecycle(monkeypatch, mode):
+    from models.linkai import link_ai_bot
+    from models.linkai.link_ai_bot import LinkAIBot
+
+    _clear_proxy_env(monkeypatch)
+    monkeypatch.setattr(link_ai_bot, "conf", lambda: {})
+
+    if mode == "http_error":
+        response = Mock(status_code=500, text='{"error":{"message":"server down"}}')
+    else:
+        response = Mock(status_code=200, text="")
+        if mode == "stream_error":
+            response.iter_lines.return_value = iter([
+                b'data: {"type":"error","error":{"message":"Overloaded","http_code":"429"}}',
+            ])
+        elif mode == "read_error":
+            response.iter_lines.side_effect = RuntimeError("broken read")
+        elif mode == "keepalive_timeout":
+            clock = {"now": 0.0}
+
+            class _Clock:
+                @staticmethod
+                def monotonic():
+                    return clock["now"]
+
+            monkeypatch.setattr(link_ai_bot, "time", _Clock())
+
+            def _keepalive_lines():
+                for _ in range(12):
+                    clock["now"] += 20.0
+                    yield b": keep-alive"
+
+            response.iter_lines.side_effect = _keepalive_lines
+        else:
+            response.iter_lines.return_value = iter([
+                b'data: {"choices":[{"delta":{"content":"hel"}}]}',
+                b'data: {"choices":[{"delta":{"content":"lo"}}]}',
+                b"data: [DONE]",
+            ])
+
+    monkeypatch.setattr(link_ai_bot.requests, "post", Mock(return_value=response))
+    bot = LinkAIBot.__new__(LinkAIBot)
+    stream = bot._handle_linkai_stream_response("https://api.link-ai.tech", {}, {"stream": True})
+
+    if mode == "early_close":
+        first = next(stream)
+        assert first["choices"][0]["delta"]["content"] == "hel"
+        stream.close()
+    else:
+        chunks = list(stream)
+        if mode == "success":
+            text = "".join(
+                c["choices"][0]["delta"].get("content", "")
+                for c in chunks
+                if c.get("choices")
+            )
+            assert text == "hello"
+        elif mode == "http_error":
+            assert chunks[0]["error"] is True
+            assert chunks[0]["status_code"] == 500
+        elif mode == "stream_error":
+            assert chunks[0]["error"] is True
+            assert chunks[0]["status_code"] == 429
+        elif mode == "keepalive_timeout":
+            assert chunks[-1]["error"] is True
+            assert chunks[-1]["status_code"] == 504
+        elif mode == "read_error":
+            assert chunks[-1]["error"] is True
+            assert chunks[-1]["status_code"] == 500
+
+    response.close.assert_called_once()

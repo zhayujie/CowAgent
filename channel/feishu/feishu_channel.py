@@ -297,6 +297,8 @@ class FeiShuChanel(ChatChannel):
     STALE_MSG_MAX_AGE_S = 600
     # How long to wait before retrying the bot open_id lookup after a failure.
     BOT_OPEN_ID_RETRY_INTERVAL_S = 60
+    # How long a chat's member names are reused.
+    MEMBER_NAMES_TTL_S = 600
 
     def __init__(self):
         super().__init__()
@@ -314,6 +316,8 @@ class FeiShuChanel(ChatChannel):
         self.feishu_domain = FEISHU_DOMAIN
         self._bot_open_id = None  # cached bot open_id for @-mention matching
         self._bot_open_id_fetched_at = 0.0  # last lookup attempt, for retry backoff
+        # chat_id -> (open_id -> name, expires_at), see chat_member_names().
+        self._chat_member_names = {}
         # When this channel started serving. Set in startup(); 0 means "unknown",
         # which lets every message through rather than dropping it silently.
         self._startup_ts = 0.0
@@ -463,7 +467,7 @@ class FeiShuChanel(ChatChannel):
         )
         app = web.application(urls, globals(), autoreload=False)
         port = self.cfg("feishu_port", 9891)
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server
@@ -786,7 +790,8 @@ class FeiShuChanel(ChatChannel):
         approval_action = feishu_approval_card.parse_action(action)
         if approval_action is not None:
             response = feishu_approval_card.handle_action(
-                approval_action, callback_receivers, self.instance_id or ""
+                approval_action, callback_receivers, self.instance_id or "",
+                str(operator.get("open_id") or ""),
             )
             logger.info(
                 f"[FeiShu] approval card action handled, "
@@ -994,7 +999,7 @@ class FeiShuChanel(ChatChannel):
                 # 文件下载失败时主动通知用户，避免静默丢失
                 self._notify_download_failed(feishu_msg, is_group, receive_id_type, e)
                 return
-            file_cache.add(cache_key, feishu_msg.content, file_type='file')
+            file_cache.add(cache_key, feishu_msg.content, file_type='video' if feishu_msg.is_video else 'file')
             logger.info(f"[FeiShu] File cached: {feishu_msg.content}")
             return
 
@@ -1131,6 +1136,9 @@ class FeiShuChanel(ChatChannel):
                 logger.info(f"[FeiShu] Sending text before file: {reply.text_content[:50]}...")
                 text_reply = Reply(ReplyType.TEXT, reply.text_content)
                 self._send(text_reply, context)
+                # A failed upload raises and ChatChannel._send retries this
+                # send(); clear the text so the retry does not post it again.
+                reply.text_content = None
                 import time
                 time.sleep(0.3)  # 短暂延迟，确保文本先到达
 
@@ -1518,7 +1526,7 @@ class FeiShuChanel(ChatChannel):
                 _create_and_send_card()
                 return
 
-            if event_type in ("turn_start", "reasoning_update"):
+            if event_type in ("turn_start", "message_start", "reasoning_update"):
                 with lock:
                     progress_state.consume(event)
                 return
@@ -1647,6 +1655,7 @@ class FeiShuChanel(ChatChannel):
         # current_text 只承载当前正在流式渲染的那张卡片的内容；message_end / agent_end
         # 时会把它定型并 reset。
         current_text = [""]                # 当前卡片正在累加的 LLM 输出
+        ended_len = [0]                    # Part of current_text from finished messages
         card_id = [None]                   # 当前流式卡片的实体 ID（每段独立）
         message_id = [None]                # 当前卡片发送后的消息 ID（仅日志用）
         # 占位发送是同步进行的，但用一个 in-flight 标记防止并发的多条 message_update
@@ -1920,7 +1929,12 @@ class FeiShuChanel(ChatChannel):
                 if disabled[0]:
                     return
 
-            if event_type == "message_update":
+            if event_type == "message_start":
+                # Repeated when the model call is retried: drop the failed attempt.
+                with lock:
+                    current_text[0] = current_text[0][:ended_len[0]]
+
+            elif event_type == "message_update":
                 delta = data.get("delta", "")
                 if not delta:
                     return
@@ -1965,11 +1979,14 @@ class FeiShuChanel(ChatChannel):
                 tool_calls = data.get("tool_calls", []) or []
                 if not tool_calls:
                     # 没有工具调用：本轮即最终回复，留给 agent_end 统一处理。
+                    with lock:
+                        ended_len[0] = len(current_text[0])
                     return
 
                 with lock:
                     text_to_finalize = current_text[0].rstrip()
                     current_text[0] = ""
+                    ended_len[0] = 0
 
                 if not text_to_finalize:
                     return
@@ -2061,6 +2078,11 @@ class FeiShuChanel(ChatChannel):
             return {}
         return res.get("data") or {}
 
+    def contact_person_id(self, msg) -> str:
+        """An open_id differs from bot to bot; the union_id is the person's
+        across every app of the same developer."""
+        return getattr(msg, "sender_union_id", "") or ""
+
     def contact_profile(self, external_id: str, kind: str) -> Optional[dict]:
         """Name and avatar of a person (needs contact:user.base:readonly) or a
         group (needs im:chat:readonly or a similar chat scope)."""
@@ -2071,6 +2093,36 @@ class FeiShuChanel(ChatChannel):
         user = data.get("user") or {}
         avatar = user.get("avatar") or {}
         return {"name": user.get("name") or "", "avatar": avatar.get("avatar_72") or ""} if user else None
+
+    def chat_member_names(self, chat_id: str) -> dict:
+        """The people of a chat by open_id (needs im:chat:readonly or
+        im:chat.members:read), including members of another tenant, whom the
+        contact API refuses (41050)."""
+        now = time.time()
+        cached = self._chat_member_names.get(chat_id)
+        if cached and now < cached[1]:
+            return cached[0]
+        names: dict = {}
+        page_token = ""
+        while True:
+            params = {"member_id_type": "open_id", "page_size": 100}
+            if page_token:
+                params["page_token"] = page_token
+            data = self._open_api_get(f"/open-apis/im/v1/chats/{chat_id}/members", params)
+            if not data:
+                break
+            for item in data.get("items") or []:
+                member_id = str(item.get("member_id") or "").strip()
+                name = str(item.get("name") or "").strip()
+                if member_id and name:
+                    names[member_id] = name
+            page_token = str(data.get("page_token") or "").strip()
+            if not data.get("has_more") or not page_token:
+                break
+        self._chat_member_names[chat_id] = (names, now + self.MEMBER_NAMES_TTL_S)
+        if not names:
+            logger.info(f"[FeiShu] Chat member names unavailable for {chat_id}; unnamed members keep their ids")
+        return names
 
     def suggest_admin(self) -> Optional[dict]:
         """The app's owner, when it is a member of the organization."""
@@ -2197,9 +2249,9 @@ class FeiShuChanel(ChatChannel):
         temp_file = None
 
         try:
-            # For file:// URLs (local files), upload directly
-            if video_url.startswith("file://"):
-                local_path = video_url[7:]  # Remove file:// prefix
+            # Local files (file:// URLs or plain paths), upload directly
+            if not video_url.startswith(("http://", "https://")):
+                local_path = video_url[7:] if video_url.startswith("file://") else video_url
                 if not os.path.exists(local_path):
                     logger.error(f"[FeiShu] local video file not found: {local_path}")
                     return None
@@ -2350,9 +2402,10 @@ class FeiShuChanel(ChatChannel):
         """
         logger.debug(f"[FeiShu] start process file, file_url={file_url}")
 
-        # Check if it's a local file path (file:// protocol)
-        if file_url.startswith("file://"):
-            local_path = file_url[7:]  # Remove "file://" prefix
+        # Local files come as file:// URLs or plain paths (the keyword plugin
+        # and the LinkAI bot hand over the path of the file they downloaded).
+        if not file_url.startswith(("http://", "https://")):
+            local_path = file_url[7:] if file_url.startswith("file://") else file_url
             logger.info(f"[FeiShu] uploading local file: {local_path}")
 
             if not os.path.exists(local_path):

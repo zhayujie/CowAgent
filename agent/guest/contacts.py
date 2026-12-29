@@ -53,7 +53,7 @@ CLAIM_ATTEMPTS = 5
 _CLAIM_RE = re.compile(r"^/claim\s+(\d{6})$", re.IGNORECASE)
 
 # Channels that are the owner's own front ends, not people reaching the bot.
-_OWNER_CHANNELS = frozenset({"web", "terminal"})
+_OWNER_CHANNELS = frozenset({"web", "terminal", "openai_api"})
 # Bots on a personal account that only the account's owner can message. Their
 # senders are recorded (scheduled tasks reach them there) and are always admins.
 PERSONAL_CHANNELS = frozenset({"weixin"})
@@ -125,7 +125,7 @@ def sender_of(msg: Any, is_group: bool) -> tuple:
 
 
 def _record(context, channel, channel_type: str, instance_id: str, sender: str, name: str,
-            is_group: bool) -> None:
+            is_group: bool, person_id: str = "") -> None:
     receiver = str(context.get("receiver") or "").strip()
     session_id = str(context.get("dm_base_session") or context.get("session_id") or "").strip()
     msg = context.get("msg")
@@ -135,9 +135,12 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             row = store.touch_contact(
                 channel_type, instance_id, external_id=sender, name=name, avatar=avatar,
                 receiver="" if is_group else receiver, session_id="" if is_group else session_id,
-                count=True, user_id="" if is_group else _user_id(channel, msg),
+                count=True, user_id="" if is_group else _user_id(channel, msg), person_id=person_id,
             )
             _complete_profile(channel, row)
+            if not name and row and not row.get("name"):
+                chat_id = receiver if is_group else str(getattr(msg, "chat_id", "") or "").strip()
+                _complete_chat_names(channel, channel_type, instance_id, chat_id)
         if is_group and receiver:
             group_name = str(getattr(msg, "other_user_nickname", "") or "").strip()
             row = store.touch_contact(
@@ -147,6 +150,19 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
             _complete_profile(channel, row)
     except Exception as e:
         logger.warning(f"[Contacts] Could not record a contact: {e}")
+
+
+def person_id_of(channel, msg) -> str:
+    """The id a channel keeps for one person across all of its bots, from its
+    optional ``contact_person_id(msg)``; "" where ids differ per bot only."""
+    lookup = getattr(channel, "contact_person_id", None)
+    if not callable(lookup):
+        return ""
+    try:
+        return str(lookup(msg) or "").strip()
+    except Exception as e:
+        logger.debug(f"[Contacts] Person id lookup failed: {e}")
+        return ""
 
 
 def _user_id(channel, msg) -> str:
@@ -178,11 +194,18 @@ def _complete_profile(channel, row: Optional[Dict[str, Any]]) -> None:
         if now - _profile_tried.get(key, 0) < PROFILE_RETRY:
             return
         _profile_tried[key] = now
-        global _profile_pool
+    _submit(_fetch_profile, lookup, dict(row))
+
+
+def _submit(fn, *args) -> None:
+    """Run a look-up off the message path."""
+    global _profile_pool
+    with _profile_lock:
         if _profile_pool is None:
             from concurrent.futures import ThreadPoolExecutor
             _profile_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="contact-profile")
-    _profile_pool.submit(_fetch_profile, lookup, dict(row))
+        pool = _profile_pool
+    pool.submit(fn, *args)
 
 
 def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
@@ -194,6 +217,25 @@ def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
             store.update_contact_profile(row["id"], name=name, avatar=avatar)
     except Exception as e:
         logger.debug(f"[Contacts] Profile lookup failed for {row['external_id']}: {e}")
+
+
+def _complete_chat_names(channel, channel_type: str, instance_id: str, chat_id: str) -> None:
+    """Name the unnamed members of a chat from its member list, which also names
+    people of another organization. ``chat_member_names(chat_id)`` returns
+    {external_id: name}; the channel caches it, an empty answer included."""
+    lookup = getattr(channel, "chat_member_names", None)
+    if chat_id and callable(lookup):
+        _submit(_fill_chat_names, lookup, channel_type, instance_id, chat_id)
+
+
+def _fill_chat_names(lookup, channel_type: str, instance_id: str, chat_id: str) -> None:
+    try:
+        names = lookup(chat_id)
+        filled = store.fill_contact_names(channel_type, instance_id, names) if names else 0
+        if filled:
+            logger.info(f"[Contacts] Named {filled} unnamed member(s) of {channel_type} chat {chat_id}")
+    except Exception as e:
+        logger.debug(f"[Contacts] Chat member names failed for {chat_id}: {e}")
 
 
 # --- claim codes -------------------------------------------------------------
@@ -249,8 +291,8 @@ MESSAGE_DB_WAIT = 1.0
 
 
 def is_admin_turn(context) -> bool:
-    """Whether a turn comes from the owner: the console or terminal, a personal channel, an admin
-    of an IM channel, or a task one of them set up."""
+    """Whether a turn comes from the owner: the console, terminal or chat API, a personal channel,
+    an admin of an IM channel, or a task one of them set up."""
     if context is None:
         return False
     if context.get("is_task") or context.get("is_scheduled_task"):
@@ -386,7 +428,7 @@ def _resolve(context, channel=None) -> Optional[Access]:
     instance_id = str(context.get("instance_id") or channel_type)
     is_group = bool(context.get("isgroup", False))
     sender, name = sender_of(msg, is_group)
-    _record(context, channel, channel_type, instance_id, sender, name, is_group)
+    _record(context, channel, channel_type, instance_id, sender, name, is_group, person_id_of(channel, msg))
 
     base = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group,
                   group_id=str(context.get("receiver") or "") if is_group else "")
@@ -475,6 +517,56 @@ def _plugin_rewrite(access: Access, sender_name: str, msg: Any) -> Access:
                     f"an admin on {access.instance_id}")
     return replace(access, role=role, guest_profile=str(out.get("guest_profile") or ""),
                    user_id=str(out.get("user_id") or ""))
+
+
+# --- running tasks and approvals ---------------------------------------------
+
+# What a sender may do with /cancel, /steer and approval replies.
+CONTROL_ANY = "any"    # act on whatever the conversation is running
+CONTROL_OWN = "own"    # only on what they started themselves
+CONTROL_NONE = "none"  # not a command: handled like any other message
+
+
+def control_scope(access: Optional[Access]) -> str:
+    """``access`` is None for the owner's own front ends. Members of a group on
+    a channel that has admins control only what they started; without admins,
+    and in private chats, they control the conversation as a whole."""
+    if access is None or access.role == ADMIN:
+        return CONTROL_ANY
+    if access.role in (GUEST, BLOCKED):
+        return CONTROL_NONE
+    if not access.is_group:
+        return CONTROL_ANY
+    try:
+        return CONTROL_OWN if store.contacts_with_role(access.instance_id, ADMIN) else CONTROL_ANY
+    except Exception as e:
+        logger.warning(f"[Contacts] Could not read the admins of {access.instance_id}: {e}")
+        return CONTROL_OWN
+
+
+def access_of(channel_type: str, instance_id: str, sender: str, is_group: bool) -> Access:
+    """A sender's access for a callback that carries no message, such as a
+    button click. Records nothing."""
+    instance_id = instance_id or channel_type
+    access = Access(channel_type=channel_type, instance_id=instance_id, sender_id=sender, is_group=is_group)
+    if is_personal(channel_type):
+        return replace(access, role=ADMIN)
+    try:
+        contact = store.get_contact(instance_id, sender) if sender else None
+        if contact and contact.get("role") == ADMIN:
+            return replace(access, role=ADMIN)
+        others = _policy(instance_id, channel_type)["others"]
+    except Exception as e:
+        logger.warning(f"[Contacts] Access check failed: {e}")
+        return replace(access, role=BLOCKED)
+    return replace(access, role=others) if others else access
+
+
+def started_by(origin: Optional[dict], access: Access) -> bool:
+    """Whether the task or approval with this origin was set up by this sender."""
+    origin = origin or {}
+    return bool(access.sender_id) and origin.get("sender_id") == access.sender_id \
+        and origin.get("sender_instance") == access.instance_id
 
 
 # --- guest replies -----------------------------------------------------------
@@ -668,15 +760,52 @@ def access_summary(channel_type: str, instance_id: str) -> Dict[str, Any]:
             "access_unclaimed": is_unclaimed(channel_type, instance_id)}
 
 
+def _same_contact(row: Dict[str, Any]) -> tuple:
+    """What tells that two bots met the same one. A chat has one id for every
+    bot in it. A person often has one per bot, so only the id the channel keeps
+    for them across its bots counts: an equal id or name alone could be
+    someone else's."""
+    if row["source"] != "web":
+        if row["kind"] == "group":
+            return row["source"], "group", row["external_id"]
+        if row.get("person_id"):
+            return row["source"], "person", row["person_id"]
+    return row["source"], row["instance_id"], row["kind"], row["external_id"]
+
+
+def _merged_view(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One contact from its rows, most recently seen first. It carries the id
+    of the latest; ``accounts`` lists them all."""
+    from agent.task.targets import has_real_name
+
+    first = rows[0]
+    named = next((r for r in rows if has_real_name(r["name"])), first)
+    pick = {**first, "name": named["name"]}
+    for key in ("avatar", "alias", "alias_avatar", "person_id"):
+        pick[key] = next((r[key] for r in rows if r.get(key)), "")
+    pick["role"] = ADMIN if any(r["role"] == ADMIN for r in rows) else first["role"]
+    pick["messages"] = sum(r["messages"] for r in rows)
+    view = contact_view(pick)
+    view["accounts"] = [{"instance_id": r["instance_id"], "id": r["external_id"], "messages": r["messages"],
+                         "last_seen": r["last_seen"]} for r in rows]
+    return view
+
+
+def merge_contacts(rows: List[Dict[str, Any]], query: str = "") -> List[Dict[str, Any]]:
+    """Views of these rows, one per person or group however many bots met
+    them; ``query`` keeps those with a matching name or id."""
+    query = (query or "").strip().lower()
+    met: Dict[tuple, List[Dict[str, Any]]] = {}
+    for row in rows:
+        met.setdefault(_same_contact(row), []).append(row)
+    return [_merged_view(same) for same in met.values()
+            if not query or any(query in str(r.get(k) or "").lower()
+                                for r in same for k in ("alias", "name", "external_id"))]
+
+
 def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[str, Any]]:
     """Everyone the instance has met, across channels and guest pages."""
-    query = (query or "").strip().lower()
-    out = []
-    for row in store.list_contacts(source=source, limit=limit):
-        if query and not any(query in str(row.get(k) or "").lower() for k in ("alias", "name", "external_id")):
-            continue
-        out.append(contact_view(row))
-    return out
+    return merge_contacts(store.list_contacts(source=source, limit=limit), query)
 
 
 ALIAS_MAX = 40
@@ -694,11 +823,15 @@ def set_alias(instance_id: str, external_id: str, kind: str, name: str, avatar: 
     if avatar and (len(avatar) > ALIAS_AVATAR_MAX or not _AVATAR_RE.match(avatar)):
         raise ValueError(i18n.t("头像需要是 64 KB 以内的 PNG、JPEG 或 WebP 图片",
                                 "Avatar must be a PNG, JPEG or WebP image under 64 KB"))
-    row = store.set_contact_alias(str(instance_id or ""), str(external_id or ""), kind,
-                                  alias=name, alias_avatar=avatar)
+    row = store.get_contact(str(instance_id or ""), str(external_id or ""), kind)
     if row is None:
         raise ValueError(i18n.t("找不到这个用户", "Contact not found"))
-    return contact_view(row)
+    # The same one as other bots know them.
+    same = [row] + [r for r in store.list_contacts(source=row["source"])
+                    if r["id"] != row["id"] and _same_contact(r) == _same_contact(row)]
+    same.sort(key=lambda r: r["last_seen"], reverse=True)
+    store.set_contact_alias([r["id"] for r in same], alias=name, alias_avatar=avatar)
+    return _merged_view([{**r, "alias": name, "alias_avatar": avatar} for r in same])
 
 
 # --- admins a channel can vouch for ------------------------------------------

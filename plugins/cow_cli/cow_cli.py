@@ -666,10 +666,11 @@ class CowCliPlugin(Plugin):
             os.path.join(project_root, "nohup.out"),
             os.path.join(project_root, "run.log"),
         ]
-        # Desktop and mobile builds log under their data directory instead.
-        data_dir = os.environ.get("COW_DATA_DIR")
-        if data_dir:
-            candidates.insert(0, os.path.join(os.path.expanduser(data_dir), "run.log"))
+        from config import get_data_root
+
+        data_dir = get_data_root()
+        if os.path.realpath(data_dir) != os.path.realpath(project_root):
+            candidates[:0] = [os.path.join(data_dir, "run.log"), os.path.join(data_dir, "nohup.out")]
         import glob as glob_mod
         candidates.extend(sorted(glob_mod.glob(os.path.join(project_root, "logs", "*.log")), reverse=True))
         for f in candidates:
@@ -688,7 +689,7 @@ class CowCliPlugin(Plugin):
         sub = args.strip().lower()
         if sub == "clear":
             # Kept for backward compatibility; /clear is the preferred form.
-            return self._context_clear(agent, session_id)
+            return self._context_clear(agent, session_id, e_context)
         else:
             return self._context_info(agent, session_id)
 
@@ -696,7 +697,7 @@ class CowCliPlugin(Plugin):
         """Clear the current conversation context (alias of /context clear)."""
         session_id = self._get_session_id(e_context, fallback=session_id)
         agent = self._get_agent(session_id, e_context)
-        return self._context_clear(agent, session_id)
+        return self._context_clear(agent, session_id, e_context)
 
     def _context_info(self, agent, session_id: str) -> str:
         if not agent:
@@ -769,13 +770,23 @@ class CowCliPlugin(Plugin):
             f"Older conversation was summarized; recent turns are kept as-is.",
         )
 
-    def _context_clear(self, agent, session_id: str) -> str:
+    def _context_clear(self, agent, session_id: str, e_context: EventContext = None) -> str:
         if not agent:
             return _t("⚠️ Agent 未初始化", "⚠️ Agent not initialized")
 
         with agent.messages_lock:
             count = len(agent.messages)
             agent.messages.clear()
+
+        # A runtime rebuilt later (a restart, an edited Agent) restores the stored
+        # conversation from its context boundary, so that has to move as well.
+        try:
+            from bridge.bridge import Bridge
+            agent_bridge = Bridge().get_agent_bridge()
+            agent_id = agent_bridge.route_context(e_context["context"]) if e_context is not None else None
+            agent_bridge.get_conversation_store(agent_id).clear_context(session_id)
+        except Exception as e:
+            logger.warning(f"[CowCli] stored context of session={session_id} not cleared: {e}")
 
         return _t(f"✅ 已清除当前对话上下文 ({count} 条消息)", f"✅ Conversation context cleared ({count} messages)")
 
@@ -923,6 +934,7 @@ class CowCliPlugin(Plugin):
     def _resolve_bot_type_for_model(model_name: str) -> str:
         """Resolve bot_type from model name, matching AgentBridge mapping."""
         from common import const
+        from config import conf
         _EXACT = {
             "wenxin": const.BAIDU, "wenxin-4": const.BAIDU,
             "xunfei": const.XUNFEI, const.QWEN: const.QWEN_DASHSCOPE,
@@ -940,6 +952,7 @@ class CowCliPlugin(Plugin):
             ("moonshot", const.MOONSHOT), ("kimi", const.MOONSHOT),
             ("doubao", const.DOUBAO), ("deepseek", const.DEEPSEEK),
             ("ernie", const.QIANFAN),
+            ("mimo-", const.MIMO),
         ]
         if not model_name:
             return const.OPENAI
@@ -953,6 +966,10 @@ class CowCliPlugin(Plugin):
         for prefix, btype in _PREFIX:
             if lowered_model.startswith(prefix):
                 return btype
+        # With use_azure_chatgpt the model is an Azure deployment name, served
+        # by the Azure bot (same fallback as Bridge.__init__).
+        if conf().get("use_azure_chatgpt", False):
+            return const.CHATGPTONAZURE
         return const.OPENAI
 
     # ------------------------------------------------------------------

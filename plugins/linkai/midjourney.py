@@ -69,7 +69,8 @@ class MJTask:
 # midjourney bot
 class MJBot:
     def __init__(self, config, fetch_group_app_code):
-        self.base_url = conf().get("linkai_api_base", "https://api.link-ai.tech") + "/v1/img/midjourney"
+        base = (conf().get("linkai_api_base") or "https://api.link-ai.tech").strip().rstrip("/")
+        self.base_url = base + "/v1/img/midjourney"
         self.headers = {"Authorization": "Bearer " + conf().get("linkai_api_key")}
         self.config = config
         self.fetch_group_app_code = fetch_group_app_code

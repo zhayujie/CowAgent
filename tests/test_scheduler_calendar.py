@@ -67,6 +67,12 @@ def test_slots_match_runs_and_the_rest_are_missed_or_scheduled():
     assert result["items"][0]["run"]["run_id"] == "r1"
 
 
+def test_an_early_run_does_not_fill_yesterdays_missed_slot():
+    runs = [{"task_id": "daily", "status": "done", "started_at": _ts(2026, 11, 24, 8, 59)}]
+    result = build_calendar([_schedule()], executions_from_runs(runs, set()), BOUNDS[:3], _ts(2026, 11, 24, 12))
+    assert _by_day(result) == {0: ["missed"], 1: ["done"]}
+
+
 def test_a_slot_just_passed_is_still_scheduled():
     now = _ts(2026, 11, 23, 9, 5)
     result = build_calendar([_schedule()], [], BOUNDS[:2], now)
@@ -140,6 +146,18 @@ def test_a_task_firing_many_times_a_day_is_summed_up():
     (summary,) = result["summaries"]
     assert summary["count"] == 24
     assert summary["counts"] == {"done": 12, "missed": 1, "scheduled": 11}
+
+
+def test_every_minute_interval_covers_all_fourteen_calendar_days():
+    bounds = [_ts(2026, 11, day) for day in range(10, 25)]
+    task = _schedule("minute", schedule={"type": "interval", "seconds": 60, "timezone": "Asia/Shanghai"},
+                     next_run_at=datetime.fromtimestamp(bounds[0], _TZ).isoformat())
+
+    result = build_calendar([task], [], bounds, bounds[0])
+
+    assert [(s["day"], s["count"]) for s in result["summaries"]] == [
+        (day, 1440) for day in range(14)
+    ]
 
 
 def test_an_interval_shows_only_slots_ahead():
@@ -234,3 +252,16 @@ def test_a_dense_day_summary_survives_a_schedule_that_is_not_a_mapping():
     result = build_calendar([task], executions, BOUNDS, _ts(2026, 11, 23, 12))
     assert [s["count"] for s in result["summaries"]] == [7]
     assert result["summaries"][0]["every_seconds"] is None
+
+
+def test_invalid_schedule_keeps_its_history_and_other_tasks_slots():
+    tasks = [_schedule("broken", expr="not a cron"), _schedule(),
+             _schedule("bad_date", schedule={"type": "once", "run_at": "not a date"}),
+             _schedule("bad_zone", schedule={"type": "cron", "expression": "0 9 * * *", "timezone": "No/Zone"}),
+             _schedule("bad_expr", expr=5)]
+    at = _ts(2026, 11, 23, 8)
+    result = build_calendar(tasks, [_execution("broken", at)], BOUNDS[:2], _ts(2026, 11, 23, 12))
+
+    assert [(item["schedule_id"], item["status"], item["at"]) for item in result["items"]] == [
+        ("broken", "done", at), ("daily", "missed", _ts(2026, 11, 23, 9)),
+    ]

@@ -62,6 +62,10 @@ def create_voice(voice_type):
         from voice.dashscope.dashscope_voice import DashScopeVoice
 
         return DashScopeVoice()
+    elif voice_type == "volcengine":
+        from voice.volcengine.volcengine_voice import VolcengineVoice
+
+        return VolcengineVoice()
     elif voice_type == "zhipu" or voice_type == "zhipuai":
         from voice.zhipuai.zhipuai_voice import ZhipuAIVoice
 

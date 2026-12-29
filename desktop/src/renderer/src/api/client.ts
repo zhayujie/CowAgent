@@ -85,6 +85,7 @@ import type {
   BrowserSettings,
 } from '../types'
 import { getLang, t } from '../i18n'
+import type { LiveAnswer } from '../lib/liveDictation'
 
 export interface ApiResult {
   status: string
@@ -553,6 +554,9 @@ class ApiClient {
     opts?: {
       stream?: boolean
       attachments?: Attachment[]
+      /** `message` is the transcript of this recording. */
+      voiceUrl?: string
+      /** `message` was dictated; implied by `voiceUrl`. */
       isVoice?: boolean
       lang?: string
       /** The conversation's owner Agent; defaults to the active one. */
@@ -560,6 +564,8 @@ class ApiClient {
       /** A teammate addressed for this turn (group chat); the owner still owns
        *  the conversation, this only changes who answers. */
       speakerAgentId?: string
+      /** Multiple teammates addressed in order (multi-@ group chat). */
+      speakerAgentIds?: string[]
       /** Shown for this turn instead of `message`, which the agent still gets in full. */
       display?: string
     }
@@ -569,6 +575,7 @@ class ApiClient {
     stream: boolean
     inline_reply?: string
     speaker?: string
+    speakers?: string[]
     message?: string
   }> {
     // Route to a specific Agent when asked, else the active one. Empty (legacy
@@ -579,12 +586,17 @@ class ApiClient {
       message,
       stream: opts?.stream ?? true,
       attachments: opts?.attachments,
-      is_voice: opts?.isVoice ?? false,
+      is_voice: !!(opts?.isVoice || opts?.voiceUrl),
+      voice_url: opts?.voiceUrl,
       lang: opts?.lang,
     }
     if (agentId) body.agent_id = agentId
     if (opts?.speakerAgentId) body.speaker_agent_id = opts.speakerAgentId
+    if (opts?.speakerAgentIds && opts.speakerAgentIds.length > 1) {
+      body.speaker_agent_ids = opts.speakerAgentIds
+    }
     if (opts?.display) body.display = opts.display
+    body.client_type = 'desktop'
     return this.request('/message', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -894,6 +906,16 @@ class ApiClient {
     return this.request<{ status: string } & SessionsPage>(
       `/api/sessions?page=${page}&page_size=${pageSize}&scope=all`
     )
+  }
+
+  /** Conversations with a reply in flight on the backend. */
+  async getRunningSessions(): Promise<Array<{ session_id: string; agent_id: string; request_id: string }>> {
+    const res = await this.request<{
+      status: string
+      sessions?: Array<{ session_id: string; agent_id: string; request_id: string }>
+    }>('/api/running_sessions')
+    if (res.status !== 'success') throw new Error('running sessions unavailable')
+    return res.sessions || []
   }
 
   async deleteSession(sessionId: string, agentId?: string): Promise<ApiResult> {
@@ -2037,7 +2059,7 @@ class ApiClient {
   async listContacts(
     source: string,
     query: string
-  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; message?: string }> {
+  ): Promise<{ status: string; contacts?: Contact[]; sources?: string[]; profiles?: { slug: string; name: string }[]; bots?: Record<string, string>; message?: string }> {
     return this.request('/api/channels', {
       method: 'POST',
       body: JSON.stringify({ action: 'contacts_list', source, query }),
@@ -2067,7 +2089,8 @@ class ApiClient {
   // Voice
   // ---------------------------------------------------------
 
-  async voiceAsr(audio: File | Blob): Promise<{ status: string; text?: string; audio_url?: string; message?: string }> {
+  // The backend drops the recording once it is recognised.
+  async voiceAsr(audio: File | Blob): Promise<{ status: string; text?: string; message?: string }> {
     const formData = new FormData()
     // Match the file suffix to the actual container so the backend picks the
     // right extension (mirrors the web console's mic upload).
@@ -2076,12 +2099,23 @@ class ApiClient {
       'audio/ogg': 'ogg',
       'audio/mp4': 'm4a',
       'audio/mpeg': 'mp3',
+      'audio/wav': 'wav',
     }
     const mime = (audio.type || '').split(';')[0]
     const name =
       audio instanceof File && audio.name ? audio.name : `recording.${extByMime[mime] || 'webm'}`
     formData.append('file', audio, name)
+    formData.append('transient', '1')
     return this.postFormData('/api/voice/asr', formData)
+  }
+
+  /** A recording that is transcribed while it goes on; see lib/liveDictation.ts. */
+  async voiceLive(path: string, body: Record<string, unknown>, timeoutMs: number): Promise<LiveAnswer> {
+    return this.request(`/api/voice/live${path}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
   }
 
   // With the reply's seq the backend also stores the audio on that message.
@@ -2108,6 +2142,11 @@ class ApiClient {
   // string like the other file endpoints so it works under web_password.
   getLogDownloadUrl(): string {
     return this.withToken(`${this.baseUrl}/api/logs/download`)
+  }
+
+  async revealLog(): Promise<void> {
+    const data = await this.request<{ status: string; message?: string }>('/api/logs/reveal', { method: 'POST' })
+    if (data.status !== 'success') throw new Error(data.message)
   }
 
   async getVersion(): Promise<string> {

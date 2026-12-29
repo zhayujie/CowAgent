@@ -21,6 +21,7 @@ import {
   View,
 } from 'react-native';
 import {tr, trf} from '../i18n';
+import type {LiveVoice} from '../media/liveVoice';
 import type {Recording} from '../media/types';
 import type {AgentBadge, PermissionMode, WorkspaceHit} from '../protocol/resources';
 import type {PendingAttachment} from '../store/composerStore';
@@ -51,7 +52,7 @@ interface Props {
   onStop: () => void;
   /** While a reply runs: holds the text for after it. Returning false keeps it in the box. */
   onQueue?: (text: string) => boolean | void;
-  onVoice: (rec: Recording) => void;
+  onVoice: (rec: Recording | LiveVoice) => void;
   /** A voice message is still being turned into text. */
   transcribing: boolean;
   attachments: PendingAttachment[];

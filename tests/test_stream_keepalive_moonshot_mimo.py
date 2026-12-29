@@ -26,6 +26,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from agent.protocol.agent_stream import AgentStreamExecutor  # noqa: E402
 from models.mimo import mimo_bot  # noqa: E402
 from models.moonshot import moonshot_bot  # noqa: E402
 
@@ -117,3 +118,87 @@ def test_ordinary_data_still_parses(mod, class_name, base_attr, monkeypatch):
     assert [t for t in texts if t] == ["hi"], f"content chunks were {chunks}"
     assert not any(c.get("error") for c in chunks)
     json.dumps(chunks)  # the forwarded {} must stay JSON-serialisable
+
+
+def _moonshot_stream(chunks, monkeypatch):
+    lines = [f"data: {json.dumps(c)}".encode("utf-8") for c in chunks] + [DONE]
+    return _run(moonshot_bot, "MoonshotBot", "base_url", lines, monkeypatch, tick_seconds=1)
+
+
+def _choices(out):
+    return [c["choices"][0] for c in out if c.get("choices")]
+
+
+def _joined(out, key):
+    return "".join(c["delta"].get(key) or "" for c in _choices(out))
+
+
+def _tool_calls(out):
+    return [tc for c in _choices(out) for tc in c["delta"].get("tool_calls", [])]
+
+
+def _finish_reasons(out):
+    return [c["finish_reason"] for c in _choices(out) if c.get("finish_reason")]
+
+
+def test_moonshot_reasoning_chunk_preserves_colocated_content_and_tool_calls(monkeypatch):
+    tc = {"index": 0, "id": "call_1", "function": {"name": "read", "arguments": '{"path": "a"}'}}
+    out = _moonshot_stream(
+        [
+            {
+                "choices": [{
+                    "delta": {
+                        "reasoning_content": "plan",
+                        "content": "answer",
+                        "tool_calls": [tc],
+                    },
+                    "finish_reason": "tool_calls",
+                }]
+            }
+        ],
+        monkeypatch,
+    )
+
+    assert not any(c.get("error") for c in out)
+    assert _joined(out, "reasoning_content") == "plan"
+    assert _joined(out, "content") == "answer"
+    assert _tool_calls(out) == [tc]
+    assert _finish_reasons(out) == ["tool_calls"]
+
+
+def test_moonshot_stream_tolerates_null_delta_tool_calls_and_function_fields(monkeypatch):
+    tc_null_args = {"index": 0, "id": "call_1", "function": {"name": "read", "arguments": None}}
+    tc_null_func = {"index": 1, "id": "call_2", "function": None}
+    out = _moonshot_stream(
+        [
+            None,
+            {"choices": [None]},
+            {"choices": [{"delta": {"content": "hi", "tool_calls": None}, "finish_reason": None}]},
+            {"choices": [{"delta": {"tool_calls": [tc_null_args, tc_null_func, None]}, "finish_reason": None}]},
+            {"choices": [{"delta": None, "finish_reason": "stop"}]},
+        ],
+        monkeypatch,
+    )
+
+    assert not any(c.get("error") for c in out), f"unexpected error chunks: {out}"
+    assert _joined(out, "content") == "hi"
+    assert _tool_calls(out) == [tc_null_args, tc_null_func]
+    assert _finish_reasons(out) == ["stop"]
+
+
+def test_null_tool_function_from_moonshot_is_accepted_by_the_agent(monkeypatch):
+    out = _moonshot_stream(
+        [
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "call_1", "function": {"name": "read", "arguments": '{"path": "a"}'}},
+            ]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": None}]}, "finish_reason": "tool_calls"}]},
+        ],
+        monkeypatch,
+    )
+    model = SimpleNamespace(model="m", call_stream=lambda request: iter(out))
+    executor = AgentStreamExecutor(agent=None, model=model, system_prompt="", tools=[])
+
+    _, tool_calls, _ = executor._call_llm_stream(retry_on_empty=False, max_retries=0)
+
+    assert [(t["name"], t["arguments"]) for t in tool_calls] == [("read", {"path": "a"})]

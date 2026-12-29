@@ -49,6 +49,51 @@ def _shared_knowledge_dir(workspace_root: str) -> str:
         return ""
 
 
+def shared_knowledge_root(workspace_root: str) -> str:
+    """The team's knowledge base, when the Agent at ``workspace_root`` uses that
+    one and it lies outside its workspace. "" for every other case.
+
+    Only a registered Agent has a shared base to fall back to; a guest's or any
+    other directory keeps its own ``knowledge/``. A ``knowledge`` link that leads
+    anywhere but the shared base does not count either: write access follows
+    from this path, and an Agent can create links in its own workspace.
+    """
+    if not workspace_root:
+        return ""
+    try:
+        from agent.registry import get_agent_registry
+        from common import state_dir
+
+        workspaces = [p.workspace for p in get_agent_registry().list() if p.workspace]
+        if _real(workspace_root) not in {_real(w) for w in workspaces}:
+            return ""
+        shared = state_dir.shared_root()
+        root = _real(shared / "knowledge")
+        used = _real(state_dir.knowledge_dir(base=workspace_root))
+    except Exception:
+        return ""
+    if used != root or _relative(root, shared) != "knowledge" or _relative(root, workspace_root):
+        return ""
+    return root
+
+
+def shared_knowledge_target(path: str, workspace_root: str) -> str:
+    """Absolute path of a ``knowledge/...`` page in the shared base, or "" when
+    ``path`` already means the right file.
+
+    memory_search and index.md name every page as ``knowledge/...``. Creating a
+    shared one in the workspace would also create ``knowledge/`` there, which
+    ``state_dir`` reads as the Agent opting out: it loses every shared page.
+    """
+    if os.path.isabs(path) or path.startswith("~"):
+        return ""
+    parts = os.path.normpath(path).split(os.sep)
+    if len(parts) < 2 or parts[0] != "knowledge":
+        return ""
+    root = shared_knowledge_root(workspace_root)
+    return os.path.join(root, *parts[1:]) if root else ""
+
+
 def indexes_rel_path(rel_path: str) -> bool:
     """Whether a path relative to a scanned root feeds the index.
 

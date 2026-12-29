@@ -64,3 +64,24 @@ def test_reveal_is_refused_when_not_local(request_from, monkeypatch, tmp_path):
     request_from("10.0.0.5", {"path": str(tmp_path)})
     assert json.loads(files.FileRevealHandler().POST())["status"] == "error"
     assert opened == []
+
+
+def test_the_log_page_reveals_run_log_only_on_this_machine(request_from, monkeypatch, tmp_path):
+    from channel.web.api import logs
+
+    opened = []
+    monkeypatch.setattr(logs, "_require_auth", lambda: None)
+    monkeypatch.setattr(logs, "_reveal_path", opened.append)
+    monkeypatch.setattr(logs, "get_data_root", lambda: str(tmp_path))
+    request_from("127.0.0.1")
+
+    monkeypatch.setattr(logs, "_can_reveal_in_file_manager", lambda: True)
+    assert json.loads(logs.LogsRevealHandler().POST())["status"] == "error"
+    log = tmp_path / "run.log"
+    log.write_text("x")
+    assert json.loads(logs.LogsRevealHandler().POST())["status"] == "success"
+    assert opened == [str(log.resolve())]
+
+    monkeypatch.setattr(logs, "_can_reveal_in_file_manager", lambda: False)
+    assert json.loads(logs.LogsRevealHandler().POST())["status"] == "error"
+    assert len(opened) == 1

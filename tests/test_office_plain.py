@@ -22,6 +22,19 @@ def test_docx_plain_matches_python_docx(tmp_path):
     assert docx_text_plain(path) == "\n".join(iter_docx_body_text(docx.Document(path)))
 
 
+def test_docx_plain_preserves_nonbreaking_hyphens(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "code.docx"
+    doc = docx.Document()
+    # Word can store the hyphen in a product code as a separate run element.
+    run = doc.add_paragraph().add_run("AB")
+    run._r.append(docx.oxml.OxmlElement("w:noBreakHyphen"))
+    run.add_text("123")
+    doc.save(path)
+
+    assert docx_text_plain(path) == "AB-123"
+
+
 def test_pptx_plain_follows_slide_order(tmp_path):
     pptx = pytest.importorskip("pptx")
     from pptx.util import Inches
@@ -45,6 +58,28 @@ def test_pptx_plain_follows_slide_order(tmp_path):
     expected = [list(iter_pptx_shape_text(s.shapes)) for s in pptx.Presentation(path).slides]
     assert pptx_slides_plain(path) == expected
     assert expected[0][0] == "Title two"
+
+
+@pytest.mark.parametrize("flag", ["1", "true"])
+def test_pptx_plain_skips_spanned_cells(tmp_path, flag):
+    pptx = pytest.importorskip("pptx")
+    from pptx.util import Inches
+
+    path = tmp_path / "merged.pptx"
+    prs = pptx.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    grid = slide.shapes.add_table(2, 3, 0, 0, Inches(6), Inches(2)).table
+    grid.cell(0, 0).text = "Region"
+    grid.cell(0, 0).merge(grid.cell(1, 1))
+    grid.cell(0, 1)._tc.set("hMerge", flag)
+    grid.cell(1, 0)._tc.set("vMerge", flag)
+    grid.cell(0, 2).text = "Sales"
+    grid.cell(1, 2).text = "42"
+    prs.save(path)
+
+    expected = [list(iter_pptx_shape_text(s.shapes)) for s in pptx.Presentation(path).slides]
+    assert expected == [["Region\tSales", "42"]]
+    assert pptx_slides_plain(path) == expected
 
 
 def test_web_fetch_reads_office_without_the_libraries(tmp_path, monkeypatch):

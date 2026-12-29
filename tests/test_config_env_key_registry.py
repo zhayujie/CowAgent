@@ -22,8 +22,8 @@ an alias:
   writes them back out on every startup -- a value saved in config.json reverted
   on the next `load_config()`.
 * `DASHSCOPE_API_BASE` / `MINIMAX_API_BASE` are written but never read back, as
-  `skills/image-generation/scripts/generate.py` takes them as host roots and
-  appends `/api/v1` itself while the bots expect the versioned base.
+  `skills/image-generation/scripts/generate.py` also accepts a bare host root
+  while the bots expect the versioned base.
 """
 import json
 import os
@@ -100,7 +100,7 @@ def test_every_endpoint_in_the_table_can_be_set_from_the_environment(tmp_path, m
 
 
 def test_the_skill_facing_bases_are_exported_but_never_imported(tmp_path, monkeypatch):
-    """`generate.py` appends `/api/v1` to the host root it reads; the bots don't."""
+    """`generate.py` also accepts a bare host root; the bots don't."""
     for name in ("DASHSCOPE_API_BASE", "MINIMAX_API_BASE"):
         monkeypatch.setenv(name, "")
     _load_saved(tmp_path, monkeypatch, {

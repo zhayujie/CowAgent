@@ -163,6 +163,7 @@ const zh = {
   settings_voice_reply_footer: '决定何时以语音回复用户',
   settings_no_vendor_for_cap: '还没有能提供这项能力的厂商，先在「模型厂商」里填入 API Key',
   settings_no_api_key: '未配置 API Key',
+  settings_streaming: '流式',
   settings_select_model: '选择模型',
   settings_select_voice: '选择音色',
 
@@ -334,6 +335,9 @@ const zh = {
   menu_remote_device: '远程设备',
   link_down: '无法连接到 {name}',
   link_down_hint: '检查网络，或确认设备上的服务在运行',
+  link_searching: '正在查找它的新地址',
+  link_local_down: '内置 Agent 暂时没有响应',
+  link_local_hint: '正在自动恢复',
 };
 
 const en: Record<keyof typeof zh, string> = {
@@ -503,6 +507,7 @@ const en: Record<keyof typeof zh, string> = {
   settings_voice_reply_footer: 'When to reply with voice',
   settings_no_vendor_for_cap: 'No provider offers this yet. Add an API key under "Providers" first',
   settings_no_api_key: 'No API key',
+  settings_streaming: 'Streaming',
   settings_select_model: 'Select a model',
   settings_select_voice: 'Select a voice',
 
@@ -674,6 +679,9 @@ const en: Record<keyof typeof zh, string> = {
   menu_remote_device: 'Remote device',
   link_down: "Can't reach {name}",
   link_down_hint: 'Check your network, or make sure the service is running on that device',
+  link_searching: 'Looking for its new address',
+  link_local_down: 'The built-in agent is not responding',
+  link_local_hint: 'Bringing it back',
 };
 
 export default {zh, en};

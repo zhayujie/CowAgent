@@ -3,7 +3,7 @@ title: web_search - 联网搜索
 description: "web_search 工具联网搜索实时信息、新闻和研究资料，支持博查、百度千帆、智谱、CowAgent、Tavily、Serply、SearXNG 等多个搜索后端及匿名模式，可在 Web 控制台可视化配置厂商与策略。"
 ---
 
-搜索互联网获取实时信息、新闻、研究等内容。支持博查、百度千帆、智谱、CowAgent、LinkAI、DeepSeek、AnySearch、Serply、Tavily、Outcrawl、Firecrawl、Context.dev、SpecStream、Olostep、SearchApi、SearXNG、Keenable、SerpApi、TinyFish 十九个后端。Keenable 另提供需手动开启的匿名模式（无需密钥）；各厂商配置凭证（或开启匿名模式）后即可使用。
+搜索互联网获取实时信息、新闻、研究等内容。支持博查、百度千帆、智谱、CowAgent、LinkAI、DeepSeek、AnySearch、Serply、Tavily、Outcrawl、Firecrawl、Context.dev、SpecStream、Olostep、SearchApi、SearXNG、Keenable、SerpApi、TinyFish、Seltz 二十个后端。Keenable 另提供需手动开启的匿名模式（无需密钥）；各厂商配置凭证（或开启匿名模式）后即可使用。
 
 <Tip>
   推荐通过 [Web 控制台](/zh/channels/web) 的「模型管理 → 搜索」面板可视化配置厂商与策略，无需手动编辑配置文件。
@@ -32,14 +32,17 @@ description: "web_search 工具联网搜索实时信息、新闻和研究资料�
 | Keenable | 可选配置项 `tools.web_search.keenable_api_key`，或设置 `keenable_anonymous: true` 免密钥使用 | [Keenable](https://keenable.ai) |
 | SerpApi | `tools.web_search.serpapi_api_key` 或环境变量 `SERPAPI_API_KEY` | [SerpApi 控制台](https://serpapi.com/manage-api-key)（[Google 搜索 API](https://serpapi.com/search-api)） |
 | TinyFish | `tools.web_search.tinyfish_api_key` 或环境变量 `TINYFISH_API_KEY` | [TinyFish 控制台](https://agent.tinyfish.ai/api-keys)（[文档](https://docs.tinyfish.ai/tinysearch)） |
+| Seltz | `tools.web_search.seltz_api_key` 或环境变量 `SELTZ_API_KEY` | [Seltz 控制台](https://console.seltz.ai/api-keys)（[文档](https://docs.seltz.ai/search/search-concepts)） |
 
 SerpApi 每次只请求一页 Google 自然搜索结果，按 `count` 返回，最多 10 条。不翻页，不生成摘要，也不使用 `freshness`。调用使用 SerpApi 账户额度；添加密钥不会改变已配置厂商的自动路由优先级。
 
 TinyFish 每次请求一页结果，按 `count` 返回，最多 10 条。支持 `freshness`：`oneDay` 至 `oneYear` 转换为最近时间窗口，`YYYY-MM-DD..YYYY-MM-DD` 转换为日期区间；不使用 `summary`。密钥通过 `X-API-Key` 请求头发送。添加密钥不会改变已配置厂商的自动路由优先级。
 
+Seltz 按 `count` 返回结果，每条包含页面中与查询最相关的片段。支持 `freshness`：`oneDay` 至 `oneYear` 转换为截至当前的时间窗口，`YYYY-MM-DD..YYYY-MM-DD` 转换为日期区间；不使用 `summary`。API 不返回页面标题，因此标题取自页面开头的标题行，没有时使用站点域名。密钥通过 `x-api-key` 请求头发送。添加密钥不会改变已配置厂商的自动路由优先级。
+
 SerpApi 的搜索和 Extract 都通过请求 URL 传递 `api_key`。HTTP 客户端和代理的日志（包括警告）可能包含完整的 URL，保存或分享前请隐去密钥。与直接抓取一样，CowAgent 在读取每个数据块后检查传输时限；如果服务器持续缓慢发送数据，实际耗时可能超过该时限。
 
-Context.dev 请求与查询相关的 Highlights 作为摘要；Highlights 不可用时标注为搜索描述，结果不完整时返回错误。该后端忽略 `freshness` 和 `summary`；调用消耗所配置账户的积分。
+Context.dev 请求与查询相关的 Highlights 作为摘要；Highlights 不可用时标注为搜索描述，结果不完整时返回错误。该后端将 `oneDay`、`oneWeek`、`oneMonth`、`oneYear` 作为 `freshness` 发送；日期区间和 `summary` 会被忽略；调用消耗所配置账户的积分。
 
 博查、Serply、Tavily 需要单独配置专用密钥；智谱、百度千帆、CowAgent、LinkAI、DeepSeek 直接复用对应模型的 API Key，配好模型即同时获得搜索能力。SearXNG 为自托管方案，只需配置实例 URL。AnySearch 需手动开启匿名模式：将 `tools.web_search.anysearch_anonymous` 设为 `true`（或在控制台「搜索」面板留空密钥保存）后即可免密钥调用；配置 `tools.web_search.anysearch_api_key`（未配置时回退到环境变量 `ANYSEARCH_API_KEY`）后无需开启匿名模式，额度与权限以 AnySearch 服务端为准。Keenable 需手动开启：将 `tools.web_search.keenable_anonymous` 设为 `true`（或在控制台「搜索」面板留空密钥保存）后调用公共接口，按 IP 限流（10 次/秒、1000 次/小时）；配置可选的 `keenable_api_key`（或 `KEENABLE_API_KEY`）后限制解除，且无需开启匿名模式。
 
@@ -56,7 +59,7 @@ Context.dev 请求与查询相关的 Highlights 作为摘要；Highlights 不可
 }
 ```
 
-- `auto`（默认）：由 Agent 在已配置的厂商中智能选择，并可在一次任务中多次调用、切换不同厂商以获取更全面的结果；未指定时按 `deepseek → bocha → qianfan → zhipu → cowagent → linkai → anysearch → serply → tavily → outcrawl → firecrawl → context → specstream → olostep → searchapi → searxng → keenable → serpapi → tinyfish` 顺序兜底。
+- `auto`（默认）：由 Agent 在已配置的厂商中智能选择，并可在一次任务中多次调用、切换不同厂商以获取更全面的结果；未指定时按 `deepseek → bocha → qianfan → zhipu → cowagent → linkai → anysearch → serply → tavily → outcrawl → firecrawl → context → specstream → olostep → searchapi → searxng → keenable → serpapi → tinyfish → seltz` 顺序兜底。
 
 - `fixed`：固定使用 `provider` 指定的厂商；该厂商凭证缺失时自动回落到 auto 顺序。
 

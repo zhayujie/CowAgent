@@ -10,7 +10,6 @@ from .truncate import (
 )
 
 from .diff import (
-    strip_bom,
     detect_line_ending,
     normalize_to_lf,
     restore_line_endings,
@@ -40,7 +39,6 @@ __all__ = [
     'DEFAULT_MAX_LINES',
     'DEFAULT_MAX_BYTES',
     'GREP_MAX_LINE_LENGTH',
-    'strip_bom',
     'detect_line_ending',
     'normalize_to_lf',
     'restore_line_endings',

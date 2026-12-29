@@ -243,7 +243,8 @@ class DiscordChannel(ChatChannel):
 
             if ctype == ContextType.TEXT:
                 # Fast-path: /cancel mirrors Web channel behaviour
-                if (content or "").strip().lower() in ("/cancel", "cancel"):
+                if (content or "").strip().lower() in ("/cancel", "cancel") \
+                        and self._may_cancel_here(message.author.id, is_group, session_id):
                     await self._do_cancel(session_id, message)
                     return
 
@@ -278,6 +279,17 @@ class DiscordChannel(ChatChannel):
 
         except Exception as e:
             logger.error(f"[Discord] _on_message error: {e}", exc_info=True)
+
+    def _may_cancel_here(self, sender_id, is_group: bool, session_id: str) -> bool:
+        try:
+            from bridge.bridge import Bridge
+            agent_id = Bridge().get_agent_bridge().agent_router.resolve(
+                explicit_agent_id=getattr(self, "bound_agent_id", "") or None,
+            )
+            return self.may_cancel_runs(sender_id, is_group, agent_id, session_id)
+        except Exception as e:
+            logger.warning(f"[chat_channel] /cancel access check failed: {e}")
+            return False
 
     async def _do_cancel(self, session_id: str, message):
         """Fast-path: /cancel calls cancel_session directly without going through agent."""
@@ -514,9 +526,7 @@ class DiscordChannel(ChatChannel):
             text = str(content) if content is not None else ""
             if not text:
                 return
-            for chunk in split_markdown(text, DISCORD_MSG_LIMIT):
-                await channel.send(chunk)
-                progress["sent"] = True
+            await self._send_text(channel, text, progress)
 
         elif rtype == ReplyType.IMAGE:
             # Already a local BytesIO; send it directly
@@ -536,10 +546,24 @@ class DiscordChannel(ChatChannel):
             local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
             caption = getattr(reply, "text_content", None) or None
             file_name = getattr(reply, "file_name", None) or None
+            # Text over the message limit fails the upload itself, so it
+            # follows the file as messages of its own.
+            overflow = None
+            if caption and len(caption) > DISCORD_MSG_LIMIT:
+                caption, overflow = None, caption
             await channel.send(content=caption, file=discord.File(local, filename=file_name))
+            progress["sent"] = True
+            if overflow:
+                await self._send_text(channel, overflow, progress)
 
         else:
             # Fallback: send as plain text
             await channel.send(str(content))
 
         logger.info(f"[Discord] sent reply (type={rtype}, channel={channel_id})")
+
+    @staticmethod
+    async def _send_text(channel, text: str, progress: dict):
+        for chunk in split_markdown(text, DISCORD_MSG_LIMIT):
+            await channel.send(chunk)
+            progress["sent"] = True

@@ -1,3 +1,4 @@
+import {faKeyboard} from '@fortawesome/free-regular-svg-icons';
 import {
   faArrowUp,
   faBan,
@@ -10,6 +11,7 @@ import {
   faEllipsis,
   faHand,
   faHourglassHalf,
+  faMicrophone,
   faPaperclip,
   faStop,
   faUser,
@@ -18,9 +20,9 @@ import type {IconDefinition} from '@fortawesome/fontawesome-svg-core';
 import {useIsFocused} from '@react-navigation/native';
 import type {StackScreenProps} from '@react-navigation/stack';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Image, Platform, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Image, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {boardTaskAction, getBoardTask, getHistory, replyBoardTask, serverFileUrl} from '../api/cowApi';
+import {boardTaskAction, getBoardTask, getHistory, replyBoardTask, serverFileUrl, transcribeVoice} from '../api/cowApi';
 import {ApiError} from '../api/http';
 import {AvoidKeyboard} from '../components/AvoidKeyboard';
 import {AttachSheet, type AttachSource} from '../components/ComposerSheets';
@@ -32,13 +34,15 @@ import {SHEET_DISMISS_MS} from '../components/Sheet';
 import {ApprovalCard} from '../components/TaskParts';
 import {showToast, ToastHost} from '../components/Toast';
 import {EmptyState, IconButton, PageHeader} from '../components/ui';
+import {HoldToTalk, VoiceOverlay, type Spoken} from '../components/VoiceInput';
 import {tr, trf, type MessageKey} from '../i18n';
 import type {RootStackParamList} from '../navigation/types';
 import type {HistoryMessage, HistoryPage} from '../protocol/events';
 import type {BoardTask, TaskApproval} from '../protocol/resources';
 import {openFileRef, useImageViewer} from '../files/openFile';
+import {LiveVoice} from '../media/liveVoice';
 import {canTakePhoto, pickDocuments, pickPhotos, takePhoto} from '../media/picker';
-import {useAgentStore} from '../store/agentStore';
+import {agentParam, useAgentStore} from '../store/agentStore';
 import {fromHistoryMessage, splitAttachments, type ChatMessage} from '../store/chatStore';
 import {MAX_ATTACHMENTS, useTaskComposerStore} from '../store/composerStore';
 import {describeConnectError} from '../store/serverStore';
@@ -186,6 +190,9 @@ export function BoardTaskScreen({navigation, route}: Props) {
   const [inputHeight, setInputHeight] = useState(INPUT_LINE);
   const growInput = (height: number) => setInputHeight(Math.min(INPUT_MAX, Math.max(INPUT_LINE, height)));
   const [sending, setSending] = useState(false);
+  const input = useRef<TextInput>(null);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const attachments = useTaskComposerStore(s => s.items);
   const [stopping, setStopping] = useState(false);
@@ -459,8 +466,9 @@ export function BoardTaskScreen({navigation, route}: Props) {
   }, [task?.agent_id, agents, roster, defaultId]);
   const agentName = agent?.name || task?.agent_id || 'Agent';
 
-  const send = async () => {
-    const message = draft.trim();
+  /** Sends the draft, or what was said. */
+  const send = async (spoken?: string) => {
+    const message = spoken ?? draft.trim();
     const store = useTaskComposerStore.getState();
     const files = store.items
       .filter(a => a.status === 'done' && a.path)
@@ -480,8 +488,43 @@ export function BoardTaskScreen({navigation, route}: Props) {
       await refresh();
     } catch (e) {
       showToast(trf('board_action_failed', {error: describeConnectError(e)}));
+      // What was said is not lost: it can be sent again as text.
+      if (spoken) {
+        setDraft(spoken);
+        setVoiceMode(false);
+      }
     } finally {
       setSending(false);
+    }
+  };
+
+  const sendVoice = async (rec: Spoken) => {
+    setTranscribing(true);
+    try {
+      const res = await (rec instanceof LiveVoice
+        ? rec.result()
+        : transcribeVoice(rec, agentParam(task?.agent_id)));
+      const text = res.text?.trim();
+      if (text) {
+        await send(text);
+      } else {
+        showToast(tr('voice_not_heard'));
+      }
+    } catch (e) {
+      showToast(trf('voice_failed', {error: describeConnectError(e)}));
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const toggleVoice = () => {
+    if (voiceMode) {
+      setVoiceMode(false);
+      // The text box mounts on the next render.
+      setTimeout(() => input.current?.focus(), 60);
+    } else {
+      Keyboard.dismiss();
+      setVoiceMode(true);
     }
   };
 
@@ -650,18 +693,30 @@ export function BoardTaskScreen({navigation, route}: Props) {
               onRemove={id => useTaskComposerStore.getState().remove(id)}
               onRetry={id => useTaskComposerStore.getState().retry(id, task.session_id, task.agent_id || null)}
             />
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              onContentSizeChange={e => growInput(e.nativeEvent.contentSize.height)}
-              onChange={Platform.OS === 'web' ? e => growInput(webContentHeight(e) ?? inputHeight) : undefined}
-              placeholder={tr(placeholder)}
-              placeholderTextColor={t.t3}
-              selectionColor={t.accent}
-              cursorColor={t.accent}
-              multiline
-              style={[styles.input, {height: inputHeight}]}
-            />
+            {voiceMode ? (
+              <HoldToTalk
+                disabled={transcribing || sending || uploading || task.status === 'stopping'}
+                waitLabel={
+                  transcribing ? tr('chat_transcribing') : uploading ? tr('composer_uploading_a11y') : undefined
+                }
+                agentId={task.agent_id || ''}
+                onRecorded={sendVoice}
+              />
+            ) : (
+              <TextInput
+                ref={input}
+                value={draft}
+                onChangeText={setDraft}
+                onContentSizeChange={e => growInput(e.nativeEvent.contentSize.height)}
+                onChange={Platform.OS === 'web' ? e => growInput(webContentHeight(e) ?? inputHeight) : undefined}
+                placeholder={tr(placeholder)}
+                placeholderTextColor={t.t3}
+                selectionColor={t.accent}
+                cursorColor={t.accent}
+                multiline
+                style={[styles.input, {height: inputHeight}]}
+              />
+            )}
             <View style={styles.composerBar}>
               <Pressable
                 accessibilityRole="button"
@@ -671,6 +726,17 @@ export function BoardTaskScreen({navigation, route}: Props) {
                 style={({pressed}) => [styles.attach, pressed && styles.pressed]}>
                 <Icon icon={faPaperclip} size={17} color={t.t2} />
               </Pressable>
+              <View style={styles.barSpacer} />
+              {(voiceMode || !draft.trim()) && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={voiceMode ? tr('composer_to_keyboard') : tr('composer_to_voice')}
+                  onPress={toggleVoice}
+                  hitSlop={4}
+                  style={({pressed}) => [styles.attach, pressed && styles.pressed]}>
+                  <Icon icon={voiceMode ? faKeyboard : faMicrophone} size={18} color={t.t2} />
+                </Pressable>
+              )}
               {canStop ? (
                 <Pressable
                   accessibilityRole="button"
@@ -685,12 +751,12 @@ export function BoardTaskScreen({navigation, route}: Props) {
                     <Icon icon={faStop} size={12} color={t.onAccent} />
                   )}
                 </Pressable>
-              ) : (
+              ) : voiceMode ? null : (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr('board_send')}
                   disabled={!canSend}
-                  onPress={send}
+                  onPress={() => send()}
                   hitSlop={6}
                   style={({pressed}) => [styles.send, !canSend && styles.sendOff, pressed && styles.pressed]}>
                   {sending ? (
@@ -712,6 +778,7 @@ export function BoardTaskScreen({navigation, route}: Props) {
         canTakePhoto={canTakePhoto}
         remaining={MAX_ATTACHMENTS - attachments.length}
       />
+      <VoiceOverlay />
       <ToastHost bottom={insets.bottom + 120} />
     </View>
   );
@@ -1068,7 +1135,8 @@ const useStyles = makeStyles(t => ({
     color: t.t1,
     textAlignVertical: 'top',
   },
-  composerBar: {flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 4, paddingBottom: 8},
+  composerBar: {flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingTop: 4, paddingBottom: 8},
+  barSpacer: {flex: 1},
   attach: {width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center'},
   send: {width: 38, height: 38, borderRadius: 19, marginRight: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.green},
   sendOff: {backgroundColor: t.bg3},

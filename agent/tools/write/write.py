@@ -7,7 +7,8 @@ import os
 from typing import Dict, Any
 
 from agent.tools.base_tool import BaseTool, ToolResult
-from common.atomic_write import write_text_atomic
+from common.atomic_write import write_bytes_atomic
+from common.text_encoding import decode_text, encode_text, is_certain, missing_characters, needs_plain_utf8
 from agent.tools.utils.credentials import is_credential_path
 from agent.tools.utils.diff import (
     detect_line_ending,
@@ -81,15 +82,24 @@ class Write(BaseTool):
             # Check before writing - our own write would reset the mtime.
             warning = staleness_warning(absolute_path)
 
-            previous = None
+            previous, encoding, raw_previous = None, 'utf-8', b''
             if os.path.isfile(absolute_path):
                 try:
-                    # newline='' leaves the file's own line endings in place
-                    # for detect_line_ending() below.
-                    with open(absolute_path, 'r', encoding='utf-8', newline='') as f:
-                        previous = f.read()
+                    # Decoding the bytes leaves the file's own line endings in
+                    # place for detect_line_ending() below.
+                    with open(absolute_path, 'rb') as f:
+                        raw_previous = f.read()
+                    previous, encoding = decode_text(raw_previous)
                 except (OSError, UnicodeDecodeError):
-                    previous = None
+                    pass  # Not text, so there is no encoding to keep.
+            if content.startswith('\ufeff') or needs_plain_utf8(absolute_path, content, encoding):
+                # Content with its own byte order mark asks for UTF-8 with one.
+                encoding, raw_previous = 'utf-8', b''
+            elif not is_certain(raw_previous, encoding) and not content.isascii():
+                return ToolResult.fail(
+                    f"Error: the encoding of {path} is not certain ({encoding} or gbk), so it was left "
+                    f"unchanged. Write it with a script that names the right encoding."
+                )
             # The syntax check gets the LF text a text-mode read would give.
             blocking, syntax_warning = syntax_review(
                 absolute_path, normalize_to_lf(previous) if previous is not None else None, content
@@ -105,13 +115,22 @@ class Write(BaseTool):
                 if previous and ('\n' in previous or '\r' in previous):
                     ending = detect_line_ending(previous)
                 content = restore_line_endings(content, ending)
-            # newline='' writes content as is; on Windows text mode would turn
-            # every '\n' into '\r\n' again, and '\r\n' into '\r\r\n'.
-            write_text_atomic(absolute_path, content, newline='')
+            # An existing file keeps its encoding and its byte order mark, as with
+            # edit: Excel opens a CSV without the mark in the code page of the system.
+            try:
+                data = encode_text(content, encoding, raw_previous)
+            except UnicodeEncodeError:
+                return ToolResult.fail(
+                    f"Error: {path} is saved in {encoding}, which has no "
+                    f"{missing_characters(content, encoding)}. "
+                    f"Nothing was written - replace this in content and retry, or begin "
+                    f"content with U+FEFF to save the file as UTF-8."
+                )
+            write_bytes_atomic(absolute_path, data)
             note_write(absolute_path)
             
             # Get bytes written
-            bytes_written = len(content.encode('utf-8'))
+            bytes_written = len(data)
             
             # Auto-sync to memory database if this is a memory file
             if self.memory_manager and feeds_memory_index(
@@ -127,6 +146,8 @@ class Write(BaseTool):
                 "path": path,
                 "bytes_written": bytes_written
             }
+            if encoding != 'utf-8':
+                result["encoding"] = encoding
             warnings = [w for w in (warning, syntax_warning) if w]
             if warnings:
                 result["warning"] = " ".join(warnings)

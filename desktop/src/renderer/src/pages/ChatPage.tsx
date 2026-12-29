@@ -323,7 +323,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
   }, [messages, activeId, isStreaming, cancelQueuedScroll, scrollToBottom, updateScrollButton])
 
   const handleSend = useCallback(
-    async (text: string, attachments: Attachment[], display?: string, voiceUrl?: string) => {
+    async (text: string, attachments: Attachment[], display?: string, spoken?: boolean) => {
       const sid = activeId
       const isFirst = (useChatStore.getState().sessions[sid]?.messages.length ?? 0) === 0
       titlePendingRef.current = isFirst
@@ -333,7 +333,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       followBottomRef.current = true
       cancelQueuedScroll()
       useTimelineStore.getState().setJumping(false)
-      await send(sid, text, attachments, display, voiceUrl)
+      await send(sid, text, attachments, display, undefined, spoken)
       // After the first message, refresh the list and ask backend to title it.
       if (isFirst) {
         try {
@@ -378,7 +378,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
 
   const handleDelete = useCallback(
     (msg: ChatMessage) => {
-      if (msg.userSeq != null) deleteMessage(activeId, msg.userSeq, true)
+      if (msg.userSeq != null) deleteMessage(activeId, msg.userSeq)
     },
     [deleteMessage, activeId]
   )
@@ -437,7 +437,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       }
       // A navigator jump loads the pages it needs itself.
       if (useTimelineStore.getState().jumping) return
-      if (el.scrollTop < 40 && s?.historyHasMore && !loadingMore && !isStreaming) {
+      if (el.scrollTop < 40 && s?.historyHasMore && !loadingMore) {
         setLoadingMore(true)
         const prevHeight = el.scrollHeight
         const prevScrollTop = el.scrollTop
@@ -457,7 +457,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
           })
       }
     },
-    [activeId, cancelQueuedScroll, loadHistory, loadingMore, isStreaming, updateScrollButton]
+    [activeId, cancelQueuedScroll, loadHistory, loadingMore, updateScrollButton]
   )
 
   // A sent question only gets its seq once the turn is persisted, which leaves
@@ -583,9 +583,9 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
                     // A teammate's bubble is part of the asking Agent's turn, not
                     // a turn of its own: regenerating it would re-run the whole
                     // turn, which the asking Agent's own bubble already offers.
-                    onRegenerate={msg.extras?.peer ? undefined : handleRegenerate}
+                    onRegenerate={msg.standalone || msg.extras?.peer ? undefined : handleRegenerate}
                     onEdit={handleEdit}
-                    onDelete={handleDelete}
+                    onDelete={isStreaming ? undefined : handleDelete}
                     onMediaLoad={handleMediaLoad}
                     turnSeq={turnSeqs[i]}
                     lang={getLang()}
@@ -618,7 +618,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
       </div>
 
       <ChatInput
-        onSend={(text, attachments, voiceUrl) => void handleSend(text, attachments, undefined, voiceUrl)}
+        onSend={(text, attachments, spoken) => void handleSend(text, attachments, undefined, spoken)}
         onNewChat={handleNewChat}
         onStop={handleStop}
         onClearContext={handleClearContext}

@@ -536,6 +536,9 @@ class ExternalSession:
             raise AcpError(f"{self.spec.name} is still working on another request")
         try:
             self.ensure_started()
+            # A stop may have arrived during startup or while waiting for the previous turn.
+            if cancel is not None and cancel.is_set():
+                raise Stopped("cancelled")
             self._turn = turn
             self.prompts += 1
             if self._context_pending:

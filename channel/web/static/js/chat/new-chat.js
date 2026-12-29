@@ -122,6 +122,8 @@ function newChat(optimistic = true, inherit = true) {
     if (typeof resetTimeline === 'function') resetTimeline();
     stopBotSpeech();
     messagesDiv.innerHTML = '';
+    historyLoading = false;
+    historyEpoch++;
     resetChatScrollForSession();
     const ws = document.createElement('div');
     ws.id = 'welcome-screen';

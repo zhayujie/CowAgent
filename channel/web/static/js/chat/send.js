@@ -4,6 +4,7 @@
 
 // Regenerate bot response: find the preceding user message and resend it
 async function regenerateResponse(botMsgEl) {
+    if (botMsgEl.dataset.standalone) return;
     let prevEl = botMsgEl.previousElementSibling;
     while (prevEl && !prevEl.classList.contains('user-message-group')) {
         prevEl = prevEl.previousElementSibling;
@@ -14,8 +15,10 @@ async function regenerateResponse(botMsgEl) {
         return;
     }
 
-    const userContent = prevEl.dataset.rawContent;
-    if (!userContent) {
+    const userContent = prevEl.dataset.rawContent || '';
+    const attachments = messageAttachments(prevEl);
+    const voiceUrl = prevEl.dataset.voiceUrl;
+    if (!userContent && !attachments.length) {
         console.warn('No content in preceding user message');
         return;
     }
@@ -24,25 +27,48 @@ async function regenerateResponse(botMsgEl) {
     // (because /message will create a fresh user message + new bot reply)
     // Must await to ensure delete completes before /message is sent
     const owner = chatTurnOwner();
-    const regenAddressed = addressedAgentId(userContent);
+    const regenAddressedList = typeof addressedAgentIds === 'function'
+        ? addressedAgentIds(userContent)
+        : [];
+    const regenAddressed = regenAddressedList[0] || addressedAgentId(userContent);
     const userSeq = prevEl.dataset.seq;
     if (userSeq && !await deletePersistedMessage(userSeq, { delete_user: true })) return;
 
-    // Remove both the old user message and bot message from DOM
-    if (prevEl.parentNode) prevEl.parentNode.removeChild(prevEl);
-    if (botMsgEl.parentNode) botMsgEl.parentNode.removeChild(botMsgEl);
+    // Remove the old user message and every reply to it from DOM: several
+    // teammates may have answered. A pushed result in between stays.
+    let nextEl = prevEl.nextElementSibling;
+    while (nextEl && !nextEl.classList.contains('user-message-group')) {
+        const el = nextEl;
+        nextEl = el.nextElementSibling;
+        if (el.classList.contains('bot-message-group') && !el.dataset.standalone) el.remove();
+    }
+    prevEl.remove();
 
     // The original turn was deleted even if the user switched chats while
     // waiting. Complete its replacement without drawing in the new chat.
     const timestamp = new Date();
     let loadingEl = null;
     if (isCurrentTurnOwner(owner)) {
-        addUserMessage(userContent, timestamp);
+        if (voiceUrl) addUserVoiceMessage(voiceUrl, userContent, timestamp);
+        else addUserMessage(userContent, timestamp, attachments);
         loadingEl = addLoadingIndicator();
     }
     const body = { ...owner, message: userContent, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
+    if (attachments.length) body.attachments = attachmentPayload(attachments);
     if (regenAddressed) body.speaker_agent_id = regenAddressed;
+    if (regenAddressedList.length > 1) body.speaker_agent_ids = regenAddressedList;
+    if (voiceUrl) Object.assign(body, { is_voice: true, voice_url: voiceUrl });
     postChatTurn(body, loadingEl, timestamp);
+}
+
+// What the server needs of each attached file.
+function attachmentPayload(attachments) {
+    return attachments.map(a => ({
+        file_path: a.file_path,
+        file_name: a.file_name,
+        file_type: a.file_type,
+        file_count: a.file_count,
+    }));
 }
 
 function chatTurnOwner() {
@@ -57,6 +83,7 @@ function sendMessage() {
     // Do NOT branch on sendBtnMode here: Enter should always send (so
     // typing "/cancel" submits normally). Cancel is wired only to the
     // send button's pointer click — see send-btn listener above.
+    if (typeof voiceInput !== 'undefined' && voiceInput.deferSend()) return;
 
     const rawText = chatInput.value.trim();
     const quoteText = typeof getComposerQuote === 'function' ? getComposerQuote() : '';
@@ -67,15 +94,17 @@ function sendMessage() {
         : rawText;
 
     const queued = shouldQueueMessage(text);
-    // An upload still in flight has no path yet; a waiting message could not
-    // pick it up later.
-    if (queued && uploadingCount > 0) {
+    // An upload still in flight has no path yet, so the message would leave
+    // without its file. Only stopping and steering don't wait for it.
+    if (pendingAttachments.some(a => a._uploading) && !_bypassesQueue(text)) {
         _wsToast(t('queue_uploading'));
         return;
     }
 
-    const attachments = [...pendingAttachments];
-    if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText })) return;
+    const attachments = pendingAttachments.filter(a => !a._uploading);
+    const spoken = typeof composerSpoken !== 'undefined' && composerSpoken;
+    if (queued && !enqueueMessage(text, attachments, { raw: rawText, quote: quoteText, spoken })) return;
+    if (spoken) composerSpoken = false;
 
     if (rawText) {
         inputHistory.push(rawText);
@@ -85,18 +114,19 @@ function sendMessage() {
 
     chatInput.value = '';
     resetComposerHeight();
-    pendingAttachments = [];
+    pendingAttachments = pendingAttachments.filter(a => a._uploading);
     renderAttachmentPreview();
     if (typeof clearComposerQuote === 'function') clearComposerQuote();
     saveComposerDraft();
     if (queued) return;
 
-    dispatchMessage(text, attachments);
+    dispatchMessage(text, attachments, spoken);
 }
 
 // Post one user turn and stream its reply. The composer is not touched here:
 // a waiting message goes out through this too, while the user may be typing.
-function dispatchMessage(text, attachments) {
+// `spoken`: the text was dictated, so the reply may be read out.
+function dispatchMessage(text, attachments, spoken) {
     const ws = document.getElementById('welcome-screen');
     const isFirstMessage = !!ws;
     if (ws) ws.remove();
@@ -116,18 +146,17 @@ function dispatchMessage(text, attachments) {
     dispatchingKeys.add(dispatchKey);
 
     const body = { ...chatTurnOwner(), message: text, stream: true, tool_confirm: true, timestamp: timestamp.toISOString(), lang: currentLang };
-    // Naming somebody hands them the turn. Sent explicitly because the composer
-    // already knows who it wrote, and the server re-checks it either way.
-    const addressed = addressedAgentId(text);
+    // Naming one or more teammates hands them the turn in order. Sent
+    // explicitly because the composer already knows who it wrote, and the
+    // server re-checks it either way.
+    const addressedList = typeof addressedAgentIds === 'function'
+        ? addressedAgentIds(text)
+        : [];
+    const addressed = addressedList[0] || addressedAgentId(text);
     if (addressed) body.speaker_agent_id = addressed;
-    if (attachments.length > 0) {
-        body.attachments = attachments.map(a => ({
-            file_path: a.file_path,
-            file_name: a.file_name,
-            file_type: a.file_type,
-            file_count: a.file_count,
-        }));
-    }
+    if (addressedList.length > 1) body.speaker_agent_ids = addressedList;
+    if (spoken) body.is_voice = true;
+    if (attachments.length > 0) body.attachments = attachmentPayload(attachments);
 
     postChatTurn(body, loadingEl, timestamp, titleInfo, dispatchKey);
 }
@@ -201,6 +230,7 @@ function reloadHistoryView() {
     historyPage = 0;
     historyHasMore = false;
     historyLoading = false;
+    historyEpoch++;
     loadHistory(1);
 }
 
@@ -243,7 +273,12 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
             reasoningText = '';
         }
         if (botEl && contentEl) {
-            if (accumulatedText.trim()) contentEl.innerHTML = renderMarkdown(accumulatedText);
+            if (accumulatedText.trim()) {
+                contentEl.innerHTML = renderMarkdown(accumulatedText);
+                contentEl.dataset.rawMd = accumulatedText;
+                const copyBtn = botEl.querySelector('.copy-msg-btn');
+                if (copyBtn) copyBtn.style.display = '';
+            }
             contentEl.classList.remove('sse-streaming');
             applyHighlighting(botEl);
         }
@@ -275,10 +310,13 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
     const ownerKey = runtimeSessionKey(ownerSession, ownerAgent);
     const isActive = () => isCurrentTurnOwner(owner);
     sessionActiveRequest[ownerKey] = requestId;
+    // An earlier result's dot must not resurface while this reply is running.
+    if (typeof clearSessionUnread === 'function') clearSessionUnread(ownerSession, ownerAgent);
     updateEditButtonsState();
     refreshSessionStatus();
     // Per-request event buffer used to rebuild the bubble on re-attach.
-    const buffer = streamBuffers[requestId] || { items: [], timestamp };
+    // A resumed reply only sees what came after its stored steps.
+    const buffer = streamBuffers[requestId] || { items: [], timestamp, partial: !!resume };
     streamBuffers[requestId] = buffer;
     // The conversation is free again once the answer is stored ("done"): with
     // auto TTS on, the stream stays open up to a minute longer for the audio,
@@ -845,6 +883,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                 if (!botEl && finalText) {
                     if (loadingEl) { loadingEl.remove(); loadingEl = null; }
                     addBotMessage(finalText, new Date((item.timestamp || Date.now() / 1000) * 1000), requestId);
+                } else if (!botEl) {
+                    if (loadingEl) { loadingEl.remove(); loadingEl = null; }
                 } else if (botEl) {
                     contentEl.classList.remove('sse-streaming');
                     if (finalText) contentEl.innerHTML = renderMarkdown(finalText);
@@ -960,6 +1000,8 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
     }
 
     function connect() {
+        // A reconnect that was waiting while another stream took this reply over.
+        if (streamBuffers[requestId] !== buffer) return;
         const es = new EventSource(
             `/stream?request_id=${encodeURIComponent(requestId)}`
             + `&after_seq=${lastSeq}`
@@ -987,6 +1029,10 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                 if (previousIndex >= 0) buffer.items.splice(previousIndex, 1);
             }
             if (buffer.items.length < 5000) buffer.items.push(item);
+            else buffer.partial = true;
+            if (item.type === 'resync_required' && resume) {
+                expiredResumes.set(requestId, resume.afterSeq || 0);
+            }
             if (seq) lastSeq = seq;
 
             // done is persisted before it is published. Remember that state
@@ -1002,10 +1048,14 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                 // poller (maybeNotifyScheduledRun), which forces a notice across
                 // all sessions and dedupes by run id. Notifying here too would
                 // double-pop, so skip scheduler streams.
-                if (!isSchedulerRequest(requestId)) {
-                    notifyTaskFinished(ownerSession, 'done', item.content, ownerAgent);
+                // A stopped reply ends with "done" too, but nothing finished:
+                // the next message may already be running in its place.
+                if (!cancelled) {
+                    if (!isSchedulerRequest(requestId)) {
+                        notifyTaskFinished(ownerSession, 'done', item.content, ownerAgent);
+                    }
+                    markSessionUnread(ownerSession, ownerAgent);
                 }
-                markSessionUnread(ownerSession, ownerAgent);
                 releaseOwner();
             } else if (item.type === 'cancelled') {
                 // Recorded here as well: a session in the background skips rendering.
@@ -1169,6 +1219,7 @@ function startPolling() {
                     addBotMessage(data.content, new Date(data.timestamp * 1000), rid, {
                         extras: { output_truncated: data.output_truncated },
                         schedule_task_id: data.schedule_task_id || '',
+                        standalone: isSchedulerRequest(rid) || !!rid?.startsWith('task_push_'),
                     });
                     if (typeof linkTaskPushBubbles === 'function') linkTaskPushBubbles();
                     scrollChatToBottom();

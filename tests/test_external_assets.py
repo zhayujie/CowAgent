@@ -8,7 +8,6 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
 from types import SimpleNamespace
 
 import http.client
@@ -21,6 +20,8 @@ from agent.external.spec import load_specs
 from agent.external.tools import ToolBridge
 from agent.external.transport import ExternalAgentTransport
 from agent.multiagent.transport import MODE_CLEAR, MODE_SPEAK, InvokeRequest
+from common.timezone import now_in_timezone
+from config import conf
 
 FAKE_AGENT = os.path.join(os.path.dirname(__file__), "acp_fake_agent.py")
 
@@ -286,7 +287,7 @@ def test_turns_are_written_back_when_the_session_ends(engine):
 
 
 def _today_file(workspace):
-    return workspace / "memory" / f"{datetime.now().strftime('%Y-%m-%d')}.md"
+    return workspace / "memory" / f"{now_in_timezone().strftime('%Y-%m-%d')}.md"
 
 
 def test_write_back_lands_in_the_daily_memory(tmp_path, monkeypatch):
@@ -300,7 +301,10 @@ def test_write_back_lands_in_the_daily_memory(tmp_path, monkeypatch):
     assert not assets.write_back(str(tmp_path), [])
 
 
-def test_nightly_pass_summarizes_live_sessions(tmp_path, monkeypatch):
+# The two zones are 26 hours apart, so at least one is on another date than the server.
+@pytest.mark.parametrize("timezone", ["", "Etc/GMT+12", "Etc/GMT-14"])
+def test_nightly_pass_summarizes_live_sessions(tmp_path, monkeypatch, timezone):
+    monkeypatch.setitem(conf(), "timezone", timezone)
     manager = _memory(tmp_path)
     monkeypatch.setattr(assets, "memory_manager", lambda ws: manager)
     dreamed = []

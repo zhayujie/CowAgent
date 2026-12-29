@@ -47,7 +47,9 @@ CLAUDE_4_5_SONNET = "claude-sonnet-4-5"  # Claude Sonnet 4.5 - Agent recommended
 CLAUDE_4_6_SONNET = "claude-sonnet-4-6"  # Claude Sonnet 4.6 - Agent recommended model
 CLAUDE_SONNET_5 = "claude-sonnet-5"      # Claude Sonnet 5 - balanced Claude 5 flagship
 CLAUDE_OPUS_5 = "claude-opus-5"          # Claude Opus 5 - previous Opus flagship
-CLAUDE_OPUS_5_5 = "claude-opus-5-5"      # Claude Opus 5.5 - default flagship model for Claude
+CLAUDE_OPUS_5_6 = "claude-opus-5-6"      # Claude Opus 5.6 - default flagship model for Claude
+CLAUDE_SONNET_5_6 = "claude-sonnet-5-6"  # Claude Sonnet 5.6 - balanced speed and intelligence
+CLAUDE_OPUS_5_5 = "claude-opus-5-5"      # Claude Opus 5.5 - previous flagship model
 CLAUDE_SONNET_5_5 = "claude-sonnet-5-5"  # Claude Sonnet 5.5 - balanced speed and intelligence
 CLAUDE_HAIKU_5_5 = "claude-haiku-5-5"    # Claude Haiku 5.5 - fastest, for high-volume tasks
 
@@ -177,7 +179,8 @@ GLM_4_7 = "glm-4.7"  # GLM-4.7 - Agent recommended model
 
 # Kimi (Moonshot)
 MOONSHOT = "moonshot"
-KIMI_K3_1_PRO = "kimi-k3.1-pro"  # Kimi K3.1 Pro - Agent recommended model (default), 1M context
+KIMI_K3_2_FLASH = "kimi-k3.2-flash"  # Kimi K3.2 Flash - Agent recommended model (default), 1M context
+KIMI_K3_1_PRO = "kimi-k3.1-pro"  # Kimi K3.1 Pro - strongest for complex tasks, 1M context
 KIMI_K3_1_PRO_HIGHSPEED = "kimi-k3.1-pro-highspeed"  # Kimi K3.1 Pro highspeed
 KIMI_K3 = "kimi-k3"  # Kimi K3
 KIMI_K2_7_CODE = "kimi-k2.7-code"  # Kimi K2.7 Code
@@ -245,7 +248,7 @@ MODEL_LIST = [
               MIMO, MIMO_V2_6_PRO, MIMO_V2_6_FLASH, MIMO_V2_5_PRO, MIMO_V2_5, MIMO_V2_PRO, MIMO_V2_OMNI, MIMO_V2_FLASH,
 
               # Claude
-              CLAUDE_OPUS_5_5, CLAUDE_SONNET_5_5, CLAUDE_HAIKU_5_5, CLAUDE_OPUS_5, CLAUDE_SONNET_5, CLAUDE_FABLE_5_1, CLAUDE_FABLE_5, CLAUDE3, CLAUDE_4_8_OPUS, CLAUDE_4_7_OPUS, CLAUDE_4_6_SONNET, CLAUDE_4_6_OPUS, CLAUDE_4_OPUS, CLAUDE_4_5_SONNET, CLAUDE_4_SONNET, CLAUDE_3_OPUS, CLAUDE_3_OPUS_0229,
+              CLAUDE_OPUS_5_6, CLAUDE_SONNET_5_6, CLAUDE_OPUS_5_5, CLAUDE_SONNET_5_5, CLAUDE_HAIKU_5_5, CLAUDE_OPUS_5, CLAUDE_SONNET_5, CLAUDE_FABLE_5_1, CLAUDE_FABLE_5, CLAUDE3, CLAUDE_4_8_OPUS, CLAUDE_4_7_OPUS, CLAUDE_4_6_SONNET, CLAUDE_4_6_OPUS, CLAUDE_4_OPUS, CLAUDE_4_5_SONNET, CLAUDE_4_SONNET, CLAUDE_3_OPUS, CLAUDE_3_OPUS_0229,
               CLAUDE_35_SONNET, CLAUDE_35_SONNET_1022, CLAUDE_35_SONNET_0620, CLAUDE_3_SONNET, CLAUDE_3_HAIKU,
               "claude", "claude-3-haiku", "claude-3-sonnet", "claude-3-opus", "claude-3.5-sonnet",
 
@@ -278,7 +281,7 @@ MODEL_LIST = [
 
               # Kimi (Moonshot)
               MOONSHOT, "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k",
-              KIMI_K3_1_PRO, KIMI_K3_1_PRO_HIGHSPEED, KIMI_K3, KIMI_K2_7_CODE, KIMI_K2_7_CODE_HIGHSPEED, KIMI_K2_6, KIMI_K2_5, KIMI_K2,
+              KIMI_K3_2_FLASH, KIMI_K3_1_PRO, KIMI_K3_1_PRO_HIGHSPEED, KIMI_K3, KIMI_K2_7_CODE, KIMI_K2_7_CODE_HIGHSPEED, KIMI_K2_6, KIMI_K2_5, KIMI_K2,
 
               # ModelScope
               MODELSCOPE,

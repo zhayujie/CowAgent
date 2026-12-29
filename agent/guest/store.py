@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS guest_contacts (
     first_seen  REAL NOT NULL DEFAULT 0,
     last_seen   REAL NOT NULL DEFAULT 0,
     alias        TEXT NOT NULL DEFAULT '',
-    alias_avatar TEXT NOT NULL DEFAULT ''
+    alias_avatar TEXT NOT NULL DEFAULT '',
+    person_id    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_guest_contacts_key ON guest_contacts(instance_id, external_id);
 CREATE INDEX IF NOT EXISTS idx_guest_contacts_receiver ON guest_contacts(instance_id, receiver);
@@ -150,6 +151,7 @@ _ADDED_COLUMNS = (
     ("guest_contacts", "alias", "TEXT NOT NULL DEFAULT ''"),
     ("guest_contacts", "alias_avatar", "TEXT NOT NULL DEFAULT ''"),
     ("guest_contacts", "user_id", "TEXT NOT NULL DEFAULT ''"),
+    ("guest_contacts", "person_id", "TEXT NOT NULL DEFAULT ''"),
     ("guest_channel_access", "guest", "TEXT NOT NULL DEFAULT ''"),
 )
 
@@ -718,14 +720,15 @@ def _contact_row(conn: sqlite3.Connection, instance_id: str, kind: str, column: 
 
 def touch_contact(source: str, instance_id: str, *, external_id: str = "", kind: str = "user",
                   name: str = "", avatar: str = "", receiver: str = "", session_id: str = "",
-                  count: bool = False, user_id: str = "") -> Optional[Dict[str, Any]]:
+                  count: bool = False, user_id: str = "", person_id: str = "") -> Optional[Dict[str, Any]]:
     """Record that a contact was seen and return its row.
 
     Without ``external_id`` the contact is found by ``receiver`` (falling back
     to a row whose id is that receiver) and created with it as its id. Empty
     values never overwrite stored ones; ``count`` adds one message.
     ``user_id`` is the contact's ID within the organization (a DingTalk staff
-    ID), which some channels need to message the contact first.
+    ID), which some channels need to message the contact first; ``person_id``
+    is the one they keep across all of a channel's bots.
     """
     external_id = str(external_id or "").strip()
     receiver = str(receiver or "").strip()
@@ -759,6 +762,8 @@ def touch_contact(source: str, instance_id: str, *, external_id: str = "", kind:
             )
         if user_id:
             conn.execute("UPDATE guest_contacts SET user_id = ? WHERE id = ?", (user_id, row_id))
+        if person_id:
+            conn.execute("UPDATE guest_contacts SET person_id = ? WHERE id = ?", (person_id, row_id))
         out = conn.execute("SELECT * FROM guest_contacts WHERE id = ?", (row_id,)).fetchone()
     return dict(out)
 
@@ -773,17 +778,31 @@ def update_contact_profile(contact_id: int, *, name: str = "", avatar: str = "")
         )
 
 
-def set_contact_alias(instance_id: str, external_id: str, kind: str, *, alias: str,
-                      alias_avatar: str) -> Optional[Dict[str, Any]]:
+def fill_contact_names(source: str, instance_id: str, names: Dict[str, str]) -> int:
+    """Name the contacts of one channel instance that have no name yet, from a
+    {external_id: name} map (a chat's member list). Returns how many rows were
+    named; a name already stored is never overwritten."""
+    filled = 0
+    with _db(write=True) as conn:
+        for external_id, name in names.items():
+            external_id = str(external_id or "").strip()
+            name = str(name or "").strip()
+            if not external_id or not name:
+                continue
+            cur = conn.execute(
+                "UPDATE guest_contacts SET name = ? WHERE source = ? AND instance_id = ?"
+                " AND kind = 'user' AND external_id = ? AND name = ''",
+                (name, source, instance_id, external_id),
+            )
+            filled += cur.rowcount or 0
+    return filled
+
+
+def set_contact_alias(contact_ids: List[int], *, alias: str, alias_avatar: str) -> None:
     """The name and avatar the owner gave a contact; empty falls back to the channel's."""
     with _db(write=True) as conn:
-        row = _contact_row(conn, instance_id, kind, "external_id", external_id)
-        if row is None:
-            return None
-        conn.execute("UPDATE guest_contacts SET alias = ?, alias_avatar = ? WHERE id = ?",
-                     (alias, alias_avatar, row["id"]))
-        out = conn.execute("SELECT * FROM guest_contacts WHERE id = ?", (row["id"],)).fetchone()
-    return dict(out)
+        conn.executemany("UPDATE guest_contacts SET alias = ?, alias_avatar = ? WHERE id = ?",
+                         [(alias, alias_avatar, int(i)) for i in contact_ids])
 
 
 def get_contact(instance_id: str, external_id: str, kind: str = "user") -> Optional[Dict[str, Any]]:

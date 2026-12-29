@@ -55,6 +55,42 @@ def _client():
     return client
 
 
+@pytest.mark.parametrize("response", [
+    pytest.param(_Response(status=202), id="accepted"),
+    pytest.param(_Response(status=200), id="empty-body"),
+    pytest.param(_Response({"jsonrpc": "2.0", "id": 1}), id="missing-result"),
+    pytest.param(_Response({"jsonrpc": "2.0", "id": 1, "result": None}), id="null-result"),
+])
+def test_initialize_requires_a_result_before_notifying(response):
+    client = McpClient({"name": "test", "type": "streamable-http", "url": "http://mcp.test"})
+
+    with patch("urllib.request.urlopen", return_value=response) as post:
+        assert client.initialize() is False
+
+    assert not client._initialized
+    assert client.last_error
+    post.assert_called_once()
+    assert _request_payload(post.call_args[0][0])["method"] == "initialize"
+
+
+def test_failed_reinitialization_does_not_replay_the_tool_call():
+    client = _client()
+    methods = []
+
+    def urlopen(request, timeout):
+        methods.append(_request_payload(request)["method"])
+        if request.headers.get("Mcp-session-id") == "expired":
+            raise _http_error(request)
+        return _Response(status=202)
+
+    with patch("urllib.request.urlopen", side_effect=urlopen):
+        with pytest.raises(McpToolCallError):
+            client.call_tool("ping", {})
+
+    assert methods == ["tools/call", "initialize"]
+    assert not client._initialized
+
+
 def test_reinitializes_and_retries_after_expired_session():
     client = _client()
     requests = []

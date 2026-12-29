@@ -183,8 +183,8 @@ def test_the_substituted_command_becomes_its_own_segment():
     segments = _parse_segments("cat <(tee out.txt)")
     assert ["tee", "out.txt"] in segments
 
-    # A subshell is one segment already; substitution must not change that.
-    assert _parse_segments("echo $(rm -rf x)") == [["echo", "$"], ["rm", "-rf", "x"]]
+    # The words around a substitution stay with their own command.
+    assert _parse_segments("echo $(rm -rf x) y") == [["rm", "-rf", "x"], ["echo", "\x00", "y"]]
 
 
 def test_a_parenthesis_inside_quotes_does_not_open_a_substitution():

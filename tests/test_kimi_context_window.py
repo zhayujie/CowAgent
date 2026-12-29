@@ -8,7 +8,7 @@ from agent.protocol.agent import Agent, resolve_family_spec
 
 
 @pytest.mark.parametrize(
-    "model", ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]
+    "model", ["kimi-k3.2-flash", "kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]
 )
 def test_kimi_k3_and_k31_use_their_1m_context_window(model):
     assert resolve_family_spec(model) == (1048576, 131072)

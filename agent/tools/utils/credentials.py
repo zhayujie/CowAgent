@@ -10,15 +10,15 @@ surrounding lines).
 Scope is deliberately narrow (the credential file and its process-environment
 aliases) so this does not re-broaden the block that issue #2863 intentionally
 narrowed to ~/.cow/.env. See also issue #2913 for the bypasses handled here.
-The one other place covered is the device directories (``config.get_device_dir``
+Also covered are config.json, which holds the same keys (see ``_config_files``),
+and the device directories (``config.get_device_dir``
 and the others beside it): the console's session key and the list of who may
 sign in, where a line the agent wrote would let someone in.
 
-Keys also live in config.json and the process environment, which the agent
-may legitimately read (config.json to troubleshoot, the environment through
-scripts). ``redact_secrets`` therefore masks the known secret values in a
-tool's output rather than refusing the read: the model still sees the shape
-of the config, never the keys themselves.
+Keys also reach scripts through the process environment, and a program the
+agent runs can open config.json itself (``cow`` commands need to).
+``redact_secrets`` therefore masks the known secret values in every tool's
+output as well.
 """
 
 import os
@@ -37,7 +37,8 @@ _PROC_ENVIRON_RE = re.compile(r"^/proc/(\d+|self|thread-self)/environ$")
 
 DENIED_MESSAGE = (
     "Error: Access denied. API keys and credentials must be accessed "
-    "through the env_config tool only."
+    "through the env_config tool only. Other settings in config.json are "
+    "changed by the user, in the console or with the /config command."
 )
 
 
@@ -76,7 +77,38 @@ def is_credential_path(absolute_path: str) -> bool:
         root_real = os.path.realpath(root).replace(os.sep, "/")
         if any(c == root_real or c.startswith(root_real + "/") for c in candidates):
             return True
+
+    # 4. config.json, and the backups kept beside it.
+    for path in _config_files():
+        real = os.path.realpath(path).replace(os.sep, "/")
+        if any(c == real or c.startswith(real + ".") for c in candidates):
+            return True
     return False
+
+
+def _config_files() -> List[str]:
+    """Every config.json an install on this machine may use: this one's, the
+    default one and the one an older install keeps in the project directory."""
+    from config import get_data_root, get_root
+
+    roots = {get_data_root(), get_root(), expand_path("~/.cow")}
+    return [os.path.join(root, "config.json") for root in roots]
+
+
+_CONFIG_WORD_RE = re.compile(r"[^\s'\"`=@<>;|&(){},]*config\.json[^\s'\"`<>;|&(){},]*")
+
+
+def names_credential_path(command: str, cwd: str) -> bool:
+    """Whether a shell command names protected credential data outright. A
+    path the command builds as it runs is not seen here."""
+    if re.search(r"\.cow[/\\](\.env|device|config\.json)", command):
+        return True
+    if any(p and p in command for p in credential_paths()):
+        return True
+    return any(
+        is_credential_path(os.path.join(cwd, os.path.expanduser(os.path.expandvars(word))))
+        for word in _CONFIG_WORD_RE.findall(command)
+    )
 
 
 def _credential_file() -> str:
@@ -93,8 +125,8 @@ def credential_paths() -> List[str]:
     """The concrete paths behind :func:`is_credential_path`: the credential
     file and the device directories.
 
-    The shell sandbox hides these from commands, so a shell reaches no more
-    than the file tools do. ``/proc/<pid>/environ`` is a pattern rather than a
+    The shell sandbox hides these from commands. config.json is not among them:
+    ``cow`` commands run by a skill read it to find the workspace. ``/proc/<pid>/environ`` is a pattern rather than a
     path; the sandbox runs commands in a PID namespace of their own, where the
     agent's process is not visible.
     """

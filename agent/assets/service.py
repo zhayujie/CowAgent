@@ -530,7 +530,13 @@ class AssetService:
             username, token = parts.username or "", parts.password
         url = _strip_auth(url)
         remote = Remote(url, username or ("git" if token else ""), token or "")
-        head = remote.head()
+        try:
+            head = remote.head()
+        except SyncError as e:
+            logger.warning(f"[Assets] Cannot use git repository {url}: {e}")
+            if e.reason == "unreachable":
+                raise SyncError(str(e), "git_unreachable") from e
+            raise
         self._save_credential({"username": username or ("git" if token else ""), "password": token or ""})
         self._save_settings({
             "mode": MODE_GIT, "url": _strip_auth(url), "remote_name": _git_name(url),

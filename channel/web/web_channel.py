@@ -56,7 +56,7 @@ from channel.web.api.knowledge import (  # noqa: F401
     KnowledgeActionHandler, KnowledgeGraphHandler, KnowledgeImportHandler,
     KnowledgeListHandler, KnowledgeReadHandler,
 )
-from channel.web.api.logs import LogsDownloadHandler, LogsHandler  # noqa: F401
+from channel.web.api.logs import LogsDownloadHandler, LogsHandler, LogsRevealHandler  # noqa: F401
 from channel.web.api.memory import (  # noqa: F401
     MemoryContentHandler, MemoryHandler,
 )
@@ -80,7 +80,7 @@ from channel.web.api.sessions import (  # noqa: F401
     HistoryHandler, MessageDeleteHandler, PromptOptimizeHandler,
     SessionClearContextHandler, SessionCompactContextHandler,
     SessionContextUsageHandler, SessionDetailHandler, SessionSettingsHandler,
-    SessionTitleHandler, SessionsHandler, UserMessagesHandler,
+    RunningSessionsHandler, SessionTitleHandler, SessionsHandler, UserMessagesHandler,
 )
 from channel.web.api.skills import (  # noqa: F401
     McpServerTestHandler, McpServersHandler,
@@ -98,6 +98,9 @@ from channel.web.api.themes import (  # noqa: F401
 )
 from channel.web.api.update import (  # noqa: F401
     UpdateCheckHandler, UpdateStartHandler, UpdateStatusHandler, VersionHandler,
+)
+from channel.web.api.voice_live import (  # noqa: F401
+    VoiceLiveAudioHandler, VoiceLiveHandler,
 )
 from channel.web.api.workspace import (  # noqa: F401
     ProjectBrowseHandler, ProjectCreateHandler, ProjectManageHandler,
@@ -172,6 +175,8 @@ URLS = (
     '/api/projects/order', 'ProjectOrderHandler',
     '/api/projects/manage', 'ProjectManageHandler',
     '/api/voice/asr', 'VoiceAsrHandler',
+    '/api/voice/live', 'VoiceLiveHandler',
+    '/api/voice/live/([0-9a-f]{32})', 'VoiceLiveAudioHandler',
     '/api/voice/tts', 'VoiceTtsHandler',
     '/poll', 'PollHandler',
     '/stream', 'StreamHandler',
@@ -229,6 +234,7 @@ URLS = (
     '/api/agents/([^/]+)/avatar', 'AgentAvatarHandler',
     '/api/agents/([^/]+)/files/([^/]+)', 'AgentCoreFileHandler',
     '/api/sessions', 'SessionsHandler',
+    '/api/running_sessions', 'RunningSessionsHandler',
     '/api/sessions/(.*)/generate_title', 'SessionTitleHandler',
     '/api/prompt/optimize', 'PromptOptimizeHandler',
     '/api/sessions/(.*)/clear_context', 'SessionClearContextHandler',
@@ -240,6 +246,7 @@ URLS = (
     '/api/history', 'HistoryHandler',
     '/api/messages/delete', 'MessageDeleteHandler',
     '/api/logs/download', 'LogsDownloadHandler',
+    '/api/logs/reveal', 'LogsRevealHandler',
     '/api/logs', 'LogsHandler',
     '/api/version', 'VersionHandler',
     '/api/update/check', 'UpdateCheckHandler',

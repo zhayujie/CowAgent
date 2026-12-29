@@ -327,6 +327,22 @@ if [ -f "${BASE_DIR}/config-template.json" ] && [ -f "${BASE_DIR}/app.py" ]; the
     IS_PROJECT_DIR=true
 fi
 
+# Directory holding config.json and the logs; mirrors cli/data_root.py.
+# Code that predates that file (an older checkout or a lagging mirror) only
+# looks in the project directory.
+data_dir() {
+    local home_dir="$HOME/.cow"
+    if [ -n "${COW_DATA_DIR:-}" ]; then
+        echo "${COW_DATA_DIR/#\~/$HOME}"
+    elif [ -e "${BASE_DIR}/config.json" ] || [ -L "${BASE_DIR}/config.json" ] || [ ! -f "${BASE_DIR}/cli/data_root.py" ]; then
+        echo "${BASE_DIR}"
+    elif [ -f "${home_dir}/config.json" ] || { mkdir -p "$home_dir" 2>/dev/null && [ -w "$home_dir" ]; }; then
+        echo "$home_dir"
+    else
+        echo "${BASE_DIR}"
+    fi
+}
+
 # Check and install tool
 check_and_install_tool() {
     local tool_name=$1
@@ -604,13 +620,13 @@ select_vendor() {
     local sel
     select_menu sel "$(t "选择模型厂商" "Select a model vendor")" \
         "DeepSeek (deepseek-flash, deepseek-v4-pro, etc.)" \
-        "Claude (claude-opus-5-5, claude-sonnet-5-5, etc.)" \
+        "Claude (claude-opus-5-6, claude-sonnet-5-6, etc.)" \
         "OpenAI (gpt-6.2-sol, gpt-6.3-astra, etc.)" \
         "Gemini (gemini-4-neon, gemini-3.8-flash, etc.)" \
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)" \
         "GLM (glm-5.3-flash, glm-5.3, etc.)" \
         "Qwen (qwen3.8-flash, qwen3.8-max, etc.)" \
-        "Kimi (kimi-k3.1-pro, kimi-k3, etc.)" \
+        "Kimi (kimi-k3.2-flash, kimi-k3.1-pro, etc.)" \
         "Doubao (doubao-seed-2.1, etc.)" \
         "MiMo (mimo-v2.6-pro, etc.)" \
         "CowAgent ($(t "填写 CowAgent API Key" "enter a CowAgent API key"))" \
@@ -684,13 +700,13 @@ configure_model() {
             select_vendor
             case "$vendor_choice" in
                 1) read_model_config "DeepSeek" "deepseek-flash" "DEEPSEEK_KEY" ;;
-                2) read_model_config "Claude" "claude-opus-5-5" "CLAUDE_KEY" ;;
+                2) read_model_config "Claude" "claude-opus-5-6" "CLAUDE_KEY" ;;
                 3) read_model_config "OpenAI" "gpt-6.2-sol" "OPENAI_KEY" ;;
                 4) read_model_config "Gemini" "gemini-4-neon" "GEMINI_KEY" ;;
                 5) read_model_config "MiniMax" "MiniMax-M3.1-Flash" "MINIMAX_KEY" ;;
                 6) read_model_config "GLM" "glm-5.3-flash" "ZHIPU_KEY" ;;
                 7) read_model_config "Qwen (DashScope)" "qwen3.8-flash" "DASHSCOPE_KEY" ;;
-                8) read_model_config "Kimi (Moonshot)" "kimi-k3.1-pro" "MOONSHOT_KEY" ;;
+                8) read_model_config "Kimi (Moonshot)" "kimi-k3.2-flash" "MOONSHOT_KEY" ;;
                 9) read_model_config "Doubao (Volcengine Ark)" "doubao-seed-2-1-pro-260628" "ARK_KEY" ;;
                 10) read_model_config "MiMo" "mimo-v2.6-pro" "MIMO_KEY" ;;
                 11) cowagent_key || { model_retry_hint; return 1; } ;;
@@ -870,6 +886,11 @@ configure_channel() {
 create_config_file() {
     echo -e "${GREEN}📝 $(t "正在生成 config.json" "Generating config.json")...${NC}"
 
+    local config_file
+    config_file="$(data_dir)/config.json"
+    mkdir -p "$(dirname "$config_file")"
+
+    CONFIG_FILE="$config_file" \
     CHANNEL_TYPE="$CHANNEL_TYPE" \
     MODEL_NAME="$MODEL_NAME" \
     OPENAI_KEY="${OPENAI_KEY:-}" \
@@ -979,12 +1000,13 @@ login_file = e('COWAGENT_LOGIN_FILE')
 if login_file and os.path.isfile(login_file) and os.path.getsize(login_file):
     with open(login_file) as f:
         base.update(json.load(f))
-with open('config.json', 'w') as f:
+os.umask(0o077)
+with open(e('CONFIG_FILE'), 'w') as f:
     json.dump(base, f, indent=2, ensure_ascii=False)
 "
     [ -n "${COWAGENT_LOGIN_FILE:-}" ] && rm -f "$COWAGENT_LOGIN_FILE"
 
-    echo -e "${GREEN}✅ $(t "配置文件创建成功" "Configuration file created successfully").${NC}"
+    echo -e "${GREEN}✅ $(t "配置文件创建成功" "Configuration file created successfully"): ${config_file}${NC}"
 }
 
 # Start project
@@ -1002,17 +1024,17 @@ start_project() {
         cd "${BASE_DIR}"
         cow start --no-logs
     else
-        if [ ! -f "${BASE_DIR}/nohup.out" ]; then
-            touch "${BASE_DIR}/nohup.out"
+        if [ ! -f "$(data_dir)/nohup.out" ]; then
+            touch "$(data_dir)/nohup.out"
         fi
 
         OS_TYPE=$(uname)
 
         if [[ "$OS_TYPE" == "Linux" ]]; then
-            nohup setsid $PYTHON_CMD "${BASE_DIR}/app.py" > "${BASE_DIR}/nohup.out" 2>&1 &
+            nohup setsid $PYTHON_CMD "${BASE_DIR}/app.py" > "$(data_dir)/nohup.out" 2>&1 &
             echo -e "${GREEN}${EMOJI_COW} CowAgent started on Linux (using $PYTHON_CMD)${NC}"
         elif [[ "$OS_TYPE" == "Darwin" ]]; then
-            nohup $PYTHON_CMD "${BASE_DIR}/app.py" > "${BASE_DIR}/nohup.out" 2>&1 &
+            nohup $PYTHON_CMD "${BASE_DIR}/app.py" > "$(data_dir)/nohup.out" 2>&1 &
             echo -e "${GREEN}${EMOJI_COW} CowAgent started on macOS (using $PYTHON_CMD)${NC}"
         else
             echo -e "${RED}❌ Unsupported OS: ${OS_TYPE}${NC}"
@@ -1061,7 +1083,7 @@ start_project() {
 
     echo -e "${YELLOW}$(t "显示最近日志（Ctrl+C 退出，Agent 继续运行）" "Showing recent logs (Ctrl+C to exit, agent keeps running)"):${NC}"
     sleep 2
-    tail -n 30 -f "${BASE_DIR}/nohup.out"
+    tail -n 30 -f "$(data_dir)/nohup.out"
 }
 
 # Show usage
@@ -1115,7 +1137,7 @@ has_cow() {
 
 # Start service
 cmd_start() {
-    if [ ! -f "${BASE_DIR}/config.json" ]; then
+    if [ ! -f "$(data_dir)/config.json" ]; then
         echo -e "${RED}${EMOJI_CROSS} $(t "未找到 config.json" "config.json not found")${NC}"
         echo -e "${YELLOW}$(t "请先运行 './run.sh' 进行配置" "Please run './run.sh' to configure first")${NC}"
         exit 1
@@ -1197,17 +1219,17 @@ cmd_status() {
             pid=$(get_pid)
             echo -e "${GREEN}$(t "状态" "Status"):${NC} ✅ $(t "运行中" "Running")"
             echo -e "${GREEN}PID:${NC}    ${pid}"
-            if [ -f "${BASE_DIR}/nohup.out" ]; then
-                echo -e "${GREEN}$(t "日志" "Logs"):${NC}   ${BASE_DIR}/nohup.out"
+            if [ -f "$(data_dir)/nohup.out" ]; then
+                echo -e "${GREEN}$(t "日志" "Logs"):${NC}   $(data_dir)/nohup.out"
             fi
         else
             echo -e "${YELLOW}$(t "状态" "Status"):${NC} ⭐ $(t "已停止" "Stopped")"
         fi
 
-        if [ -f "${BASE_DIR}/config.json" ]; then
+        if [ -f "$(data_dir)/config.json" ]; then
             # `|| true`: grep returns 1 when the key is absent (set -e safe).
-            model=$(grep -o '"model"[[:space:]]*:[[:space:]]*"[^"]*"' "${BASE_DIR}/config.json" 2>/dev/null | cut -d'"' -f4 || true)
-            channel=$(grep -o '"channel_type"[[:space:]]*:[[:space:]]*"[^"]*"' "${BASE_DIR}/config.json" 2>/dev/null | cut -d'"' -f4 || true)
+            model=$(grep -o '"model"[[:space:]]*:[[:space:]]*"[^"]*"' "$(data_dir)/config.json" 2>/dev/null | cut -d'"' -f4 || true)
+            channel=$(grep -o '"channel_type"[[:space:]]*:[[:space:]]*"[^"]*"' "$(data_dir)/config.json" 2>/dev/null | cut -d'"' -f4 || true)
             echo -e "${GREEN}$(t "模型" "Model"):${NC}  ${model:-$(t "（未配置）" "(not set)")}"
             echo -e "${GREEN}$(t "渠道" "Channel"):${NC} ${channel:-$(t "（未配置）" "(not set)")}"
         fi
@@ -1222,11 +1244,11 @@ cmd_logs() {
         cd "${BASE_DIR}"
         cow logs -f
     else
-        if [ -f "${BASE_DIR}/nohup.out" ]; then
+        if [ -f "$(data_dir)/nohup.out" ]; then
             echo -e "${YELLOW}$(t "查看日志（Ctrl+C 退出）" "Viewing logs (Ctrl+C to exit)"):${NC}"
-            tail -f "${BASE_DIR}/nohup.out"
+            tail -f "$(data_dir)/nohup.out"
         else
-            echo -e "${RED}❌ $(t "日志文件未找到" "Log file not found"): ${BASE_DIR}/nohup.out${NC}"
+            echo -e "${RED}❌ $(t "日志文件未找到" "Log file not found"): $(data_dir)/nohup.out${NC}"
         fi
     fi
 }
@@ -1243,9 +1265,9 @@ cmd_config() {
     echo ""
     echo -e "${YELLOW}${EMOJI_WRENCH} $(t "正在重新配置 CowAgent" "Reconfiguring CowAgent")...${NC}"
     
-    if [ -f "${BASE_DIR}/config.json" ]; then
-        backup_file="${BASE_DIR}/config.json.backup.$(date +%s)"
-        cp "${BASE_DIR}/config.json" "${backup_file}"
+    if [ -f "$(data_dir)/config.json" ]; then
+        backup_file="$(data_dir)/config.json.backup.$(date +%s)"
+        cp "$(data_dir)/config.json" "${backup_file}"
         echo -e "${GREEN}✅ $(t "已备份配置到" "Backed up config to"): ${backup_file}${NC}"
     fi
     
@@ -1344,9 +1366,6 @@ install_mode() {
             return
         fi
         
-        echo -e "${YELLOW}📝 $(t "未找到 config.json，开始配置项目" "No config.json found. Let's configure your project")!${NC}"
-        echo ""
-        
         # Project directory already exists, skip clone
         check_python_version
     else
@@ -1357,11 +1376,22 @@ install_mode() {
     
     # Install dependencies and configure
     install_dependencies
-    until select_model && configure_model; do :; done
-    select_channel
-    configure_channel
-    menu_session_end
-    create_config_file
+    if [ -f "$(data_dir)/config.json" ]; then
+        # Left by the desktop app or an earlier install: use it as it is.
+        menu_session_end
+        echo -e "${GREEN}✅ $(t "沿用已有配置" "Using the existing configuration"): $(data_dir)/config.json${NC}"
+        echo -e "${YELLOW}$(t "如需重新配置，运行 ./run.sh config" "Run './run.sh config' to reconfigure")${NC}"
+        if is_running; then
+            show_usage
+            return
+        fi
+    else
+        until select_model && configure_model; do :; done
+        select_channel
+        configure_channel
+        menu_session_end
+        create_config_file
+    fi
     
     # Auto-start after configuration for a true out-of-the-box experience.
     echo ""
@@ -1382,10 +1412,10 @@ require_project_dir() {
 init_ui_lang() {
     [ -n "$UI_LANG" ] && return
     local cfg_lang=""
-    if [ -f "${BASE_DIR}/config.json" ]; then
+    if [ -f "$(data_dir)/config.json" ]; then
         # `|| true`: grep returns 1 when cow_lang is absent, which would abort
         # the whole script under `set -e` at the very first management command.
-        cfg_lang=$(grep -o '"cow_lang"[[:space:]]*:[[:space:]]*"[^"]*"' "${BASE_DIR}/config.json" 2>/dev/null | cut -d'"' -f4 || true)
+        cfg_lang=$(grep -o '"cow_lang"[[:space:]]*:[[:space:]]*"[^"]*"' "$(data_dir)/config.json" 2>/dev/null | cut -d'"' -f4 || true)
     fi
     case "$cfg_lang" in
         zh) UI_LANG="zh" ;;

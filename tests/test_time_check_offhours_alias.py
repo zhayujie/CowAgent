@@ -1,5 +1,6 @@
 """Off hours, only the config reload commands get through."""
 
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -24,7 +25,7 @@ def _send(text):
     channel = _Channel()
     conf = {"chat_time_module": True, "chat_start_time": "00:00", "chat_stop_time": "00:01"}
     with patch("common.time_check.config.conf", return_value=conf), \
-            patch("common.time_check.time.strftime", return_value="12:00"):
+            patch("common.time_check.now_in_timezone", return_value=datetime(2026, 1, 1, 12)):
         channel.handle_single(_Msg(text))
     return channel.reached
 

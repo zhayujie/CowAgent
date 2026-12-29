@@ -20,6 +20,8 @@ class FeishuProgressState:
         self.status = "running"
         self.turns = 0
         self.current_text = ""
+        # Length of the part of ``current_text`` that belongs to finished messages.
+        self._ended_len = 0
         # Committed text of already-finished turns (pre-tool commentary), kept
         # so the card shows the full multi-turn flow rather than only the last.
         self._committed_text = ""
@@ -62,6 +64,12 @@ class FeishuProgressState:
             if self.turns > 1 and self.current_text.strip():
                 self._committed_text += self.current_text.rstrip() + "\n\n---\n\n"
             self.current_text = ""
+            self._ended_len = 0
+            return
+
+        if event_type == "message_start":
+            # Repeated when the model call is retried: drop the failed attempt.
+            self.current_text = self.current_text[:self._ended_len]
             return
 
         if event_type == "reasoning_update":
@@ -73,6 +81,7 @@ class FeishuProgressState:
             return
 
         if event_type == "message_end":
+            self._ended_len = len(self.current_text)
             self._commit_reasoning()
             return
 

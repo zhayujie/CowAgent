@@ -56,16 +56,17 @@ def test_cursor_cycle_is_rejected(tmp_path):
 
 
 @pytest.mark.parametrize("data", [{"value": 42, "label": "café"}, {}])
-def test_structured_only_result_survives(tmp_path, data):
-    with native_client(tmp_path, call_result={"content": [], "structuredContent": data}) as client:
+@pytest.mark.parametrize("content", [[], [{"type": "text", "text": ""}]])
+def test_structured_result_survives_missing_or_empty_text(tmp_path, data, content):
+    with native_client(tmp_path, call_result={"content": content, "structuredContent": data}) as client:
         result = client.call_tool("fixture", {})
     assert json.loads(result) == data
 
 
 def test_text_result_is_not_duplicated_by_structured_content(tmp_path):
-    call = {"content": [{"type": "text", "text": "existing"}], "structuredContent": {"value": 42}}
+    call = {"content": [{"type": "text", "text": " existing "}], "structuredContent": {"value": 42}}
     with native_client(tmp_path, call_result=call) as client:
-        assert client.call_tool("fixture", {}) == "existing"
+        assert client.call_tool("fixture", {}) == " existing "
 
 
 @pytest.mark.parametrize("content, detail", [
@@ -79,8 +80,12 @@ def test_is_error_reaches_tool_status(tmp_path, content, detail):
     assert detail in result.result
 
 
-def test_structured_error_detail_reaches_tool_status(tmp_path):
-    call = {"content": [], "structuredContent": {"reason": "quota"}, "isError": True}
+@pytest.mark.parametrize("content", [
+    [],
+    [{"type": "text", "text": " "}, {"type": "resource", "resource": {"uri": "file:///detail", "text": "\t"}}],
+])
+def test_structured_error_detail_reaches_tool_status(tmp_path, content):
+    call = {"content": content, "structuredContent": {"reason": "quota"}, "isError": True}
     with native_client(tmp_path, call_result=call) as client:
         result = McpTool(client, {"name": "fixture"}, "fixture").execute({})
     assert result.status == "error"

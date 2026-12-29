@@ -137,7 +137,7 @@ class CustomVoice(Voice):
                 )
                 response.close()
                 return Reply(ReplyType.ERROR, "遇到了一点小问题，请稍后再问我吧")
-            file_name = TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S") + str(random.randint(0, 1000)) + ".mp3"
+            file_name = TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S") + "%08x" % random.getrandbits(32) + ".mp3"
             try:
                 save_response(response, file_name, MAX_FILE_BYTES)
             except MediaTooLargeError:

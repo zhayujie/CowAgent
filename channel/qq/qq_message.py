@@ -1,4 +1,5 @@
 import os
+import re
 
 from bridge.context import ContextType
 from channel.chat_message import ChatMessage, safe_filename
@@ -58,6 +59,19 @@ def _download_attachment(att: dict, msg_id: str, idx: int) -> str:
         return ""
 
 
+def _strip_bot_mentions(content: str, mentions) -> str:
+    """Drop the bot's own <@!id> tokens from a guild channel message.
+
+    Unlike group messages, an AT_MESSAGE_CREATE event keeps the @-mention in
+    its content ("<@!123> hello"); the mentioned bot is the entry of
+    ``mentions`` flagged ``bot``.
+    """
+    for user in mentions or []:
+        if isinstance(user, dict) and user.get("bot") and user.get("id"):
+            content = re.sub(r"<@!?" + re.escape(str(user["id"])) + r">", "", content)
+    return content
+
+
 class QQMessage(ChatMessage):
     """Message wrapper for QQ Bot (websocket long-connection mode)."""
 
@@ -72,7 +86,10 @@ class QQMessage(ChatMessage):
         from_user_id = author.get("member_openid", "") or author.get("id", "")
         group_openid = event_data.get("group_openid", "")
 
-        content = event_data.get("content", "").strip()
+        content = event_data.get("content", "")
+        if event_type == "AT_MESSAGE_CREATE":
+            content = _strip_bot_mentions(content, event_data.get("mentions"))
+        content = content.strip()
 
         attachments = event_data.get("attachments", []) or []
         # A standalone file / image is cached by the channel and attached to the

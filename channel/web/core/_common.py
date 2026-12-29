@@ -106,6 +106,8 @@ class SSEStreamState:
     last_active: float = field(default_factory=time.monotonic)
     main_done: bool = False
     main_done_at: Optional[float] = None
+    # Auto speech is being made for the answer, which a long one can take minutes.
+    tts_pending: bool = False
     stream_complete: bool = False
     completed_at: Optional[float] = None
     closed: bool = False
@@ -642,7 +644,7 @@ def _get_preview_secret() -> bytes:
     origin and Chrome withholds the SameSite=Lax cookie. The signature in the
     URL is what authorizes the request instead.
     """
-    return _persistent_secret(os.path.join(get_data_root(), ".preview_secret"))
+    return _persistent_secret(os.path.join(get_device_dir(), "preview_secret"))
 
 
 def _get_auth_secret() -> bytes:
@@ -909,6 +911,14 @@ class WebMessage(ChatMessage):
         self.other_user_id = other_user_id
 
 
+def _client_plays_growing_audio() -> bool:
+    """Whether this request comes from a browser, which plays speech while it is
+    still being synthesized. The mobile app's native player fails on it, so it
+    is only handed speech once complete."""
+    env = web.ctx.get("env") or {}
+    return "Mozilla/" in (env.get("HTTP_USER_AGENT") or "")
+
+
 def _request_agent_id(source) -> str:
     value = getattr(source, "agent_id", None)
     if value is None:
@@ -1003,6 +1013,12 @@ def _addressed_agent_id(text: str, roster: List[dict]) -> str:
     from agent.team_addressing import addressed_agent_id
 
     return addressed_agent_id(text, roster)
+
+
+def _addressed_agent_ids(text: str, roster: List[dict]) -> List[str]:
+    from agent.team_addressing import addressed_agent_ids
+
+    return addressed_agent_ids(text, roster)
 
 
 def _live_channel_manager():

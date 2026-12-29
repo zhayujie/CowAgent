@@ -38,7 +38,7 @@ RUN apt-get update \
     && PERL_BASE_VER="$(apt-cache madison perl-base | awk '{print $3}' | head -n1)" \
     && apt-get install -y --allow-downgrades "perl-base=${PERL_BASE_VER}" \
     && apt-get install -y --no-install-recommends bash ffmpeg espeak libavcodec-extra tzdata \
-        ca-certificates curl git jq xz-utils \
+        ca-certificates curl git jq xz-utils openssh-client procps \
     && if [ "$INSTALL_NODE" = "true" ]; then \
         NODE_ARCH="$(dpkg --print-architecture | sed 's/^amd64$/x64/')" \
         && NODE_DIST="https://nodejs.org/dist/v${NODE_VERSION}" \

@@ -142,6 +142,63 @@ class TestEditReindent(_Case):
     def test_reindent_helper_ignores_unindented_old_text(self):
         self.assertEqual(reindent_replacement("    a", "a", "b"), "b")
 
+    def test_dedented_block_takes_the_file_indentation(self):
+        # The model often drops the indentation the whole block shares.
+        cases = {
+            "yaml": (
+                "c.yml",
+                "services:\n  web:\n    image: a\n    ports: 80\n",
+                "web:\n  image: a", "web:\n  image: b\n\n  tty: true",
+                "services:\n  web:\n    image: b\n\n    tty: true\n    ports: 80\n",
+            ),
+            "python": (
+                "a.py",
+                "class A:\n    def f(self):\n        x = 1\n\n        return x\n",
+                "def f(self):\n    x = 1\n\n    return x", "def f(self):\n    return 2",
+                "class A:\n    def f(self):\n        return 2\n",
+            ),
+            "tabs": (
+                "a.go",
+                "func f() {\n\tif ok {\n\t\ta()\n\t}\n}\n",
+                "if ok {\n\ta()\n}", "if ok {\n\tb()\n}",
+                "func f() {\n\tif ok {\n\t\tb()\n\t}\n}\n",
+            ),
+        }
+        for label, (name, before, old, new, after) in cases.items():
+            with self.subTest(label):
+                path = self._write(name, before)
+                result = self.edit.execute({"path": path, "oldText": old, "newText": new})
+                self.assertEqual(result.status, "success", result.result)
+                self.assertEqual(self._read_back(path), after)
+
+    def test_dedented_block_uses_the_indentation_of_each_occurrence(self):
+        path = self._write("d.txt", "  a:\n    b\n      a:\n        b\n")
+        result = self.edit.execute(
+            {"path": path, "oldText": "a:\n  b", "newText": "a:\n  c", "replaceAll": True}
+        )
+        self.assertEqual(result.status, "success", result.result)
+        self.assertEqual(self._read_back(path), "  a:\n    c\n      a:\n        c\n")
+
+    def test_block_with_only_the_first_line_trimmed_is_not_shifted(self):
+        # The other lines already carry the file's indentation. The spacing
+        # around "=" is what makes this a fuzzy match.
+        path = self._write("a.py", "class A:\n    def f(self):\n        x  =  1\n")
+        result = self.edit.execute({
+            "path": path,
+            "oldText": "def f(self):\n        x = 1",
+            "newText": "def f(self):\n        x = 2",
+        })
+        self.assertEqual(result.status, "success", result.result)
+        self.assertEqual(self._read_back(path), "class A:\n    def f(self):\n        x = 2\n")
+
+    def test_block_matched_partway_through_a_line_is_not_shifted(self):
+        path = self._write("a.js", "  x = f(a,\n    b);\n")
+        result = self.edit.execute(
+            {"path": path, "oldText": "f(a,\n  b)", "newText": "f(a,\n  c)"}
+        )
+        self.assertEqual(result.status, "success", result.result)
+        self.assertEqual(self._read_back(path), "  x = f(a,\n  c);\n")
+
 
 class TestEditReplaceAll(_Case):
     def test_duplicate_text_rejected_without_flag(self):

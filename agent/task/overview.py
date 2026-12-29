@@ -8,10 +8,12 @@ was started from, so one chat never sees another's work.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from common import i18n
 from common.log import logger
+from common.timezone import configured_timezone
 
 from agent.task import store as st
 
@@ -125,7 +127,9 @@ def status_line(task: dict, now: Optional[float] = None) -> str:
 
 
 def task_line(task: dict, now: Optional[float] = None) -> str:
-    return f"#{task['id']}「{task.get('title') or ''}」{status_line(task, now)}"
+    from agent.task.notify import task_url
+
+    return f"#{task['id']}「{task.get('title') or ''}」{status_line(task, now)} {task_url(task)}".rstrip()
 
 
 def task_lines(tasks: List[dict], now: Optional[float] = None) -> List[str]:
@@ -158,7 +162,7 @@ def recent_steps(task: dict, limit: int = 6) -> List[str]:
 
 
 def _clock(ts) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+    return datetime.fromtimestamp(ts, configured_timezone()).strftime("%Y-%m-%d %H:%M") if ts else ""
 
 
 def task_detail(task: dict, result_chars: int = 1500) -> str:
@@ -167,6 +171,10 @@ def task_detail(task: dict, result_chars: int = 1500) -> str:
         i18n.t("状态：", "Status: ") + status_line(task),
         i18n.t("创建：", "Created: ") + _clock(task.get("created_at")),
     ]
+    from agent.task.notify import task_url_note
+
+    if task_url_note(task):
+        lines.append(task_url_note(task))
     if task.get("started_at"):
         lines.append(i18n.t("开始：", "Started: ") + _clock(task["started_at"]))
     if task.get("finished_at"):

@@ -358,6 +358,42 @@ class TestQianfanBot(unittest.TestCase):
         self.assertTrue(result["error"])
         self.assertEqual(result["message"], "请求失败：bad image")
 
+    def test_call_vision_does_not_retry_reply_text_on_429_or_5xx(self):
+        cases = [
+            (429, {"error": {"message": "rate limited"}}, "请求过于频繁，请稍后再试"),
+            (502, {"error": {"message": "upstream unavailable"}}, "请求失败：upstream unavailable"),
+        ]
+        for status_code, payload, expected_message in cases:
+            with self.subTest(status_code=status_code):
+                fake_conf = self._fake_conf()
+                fake_response = MagicMock()
+                fake_response.status_code = status_code
+                fake_response.json.return_value = payload
+                fake_response.text = str(payload)
+
+                with patch("models.qianfan.qianfan_bot.conf", return_value=fake_conf):
+                    with patch("models.qianfan.qianfan_bot.SessionManager"):
+                        from models.qianfan.qianfan_bot import QianfanBot
+
+                        bot = QianfanBot()
+                        with patch(
+                            "models.qianfan.qianfan_bot.requests.post",
+                            return_value=fake_response,
+                        ) as post, patch(
+                            "models.qianfan.qianfan_bot.time"
+                        ) as mock_time, patch.object(
+                            bot, "reply_text", wraps=bot.reply_text
+                        ) as reply_text:
+                            result = bot.call_vision(
+                                image_url="data:image/png;base64,AAAA",
+                                question="这张图里有什么？",
+                            )
+
+                self.assertEqual(result, {"error": True, "message": expected_message})
+                post.assert_called_once()
+                mock_time.sleep.assert_not_called()
+                reply_text.assert_not_called()
+
 
 class TestQianfanSurfaces(unittest.TestCase):
     def _read(self, relative_path):

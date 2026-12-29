@@ -12,7 +12,14 @@ No project deps — importable from any layer without circular imports.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Dict, Optional
+
+# A cancel can arrive before its run has registered a token (the message is
+# still queued, or was just taken off the queue). The id is remembered for this
+# long so the run is cancelled the moment it registers.
+_PRECANCEL_TTL_SECONDS = 300
+_PRECANCEL_MAX = 512
 
 
 class AgentCancelledError(Exception):
@@ -43,6 +50,8 @@ class CancelTokenRegistry:
         self._by_request: Dict[str, _CancelEntry] = {}
         # session_id -> set of request_ids currently in flight (usually 1).
         self._by_session: Dict[str, set] = {}
+        # request_id -> time.monotonic() of a cancel that beat registration.
+        self._precancelled: Dict[str, float] = {}
 
     def register(self, request_id: str, session_id: Optional[str] = None) -> threading.Event:
         """Create (or return existing) cancel event for a request.
@@ -58,6 +67,8 @@ class CancelTokenRegistry:
                 self._by_request[request_id] = entry
                 if session_id:
                     self._by_session.setdefault(session_id, set()).add(request_id)
+                if self._precancelled.pop(request_id, None) is not None:
+                    entry.event.set()
             return entry.event
 
     def get_event(self, request_id: str) -> Optional[threading.Event]:
@@ -77,6 +88,25 @@ class CancelTokenRegistry:
             return False
         entry.event.set()
         return True
+
+    def precancel(self, request_id: str) -> None:
+        """Remember a cancel for a request that has not registered yet.
+
+        The request is cancelled as soon as ``register`` sees it. Entries expire,
+        so an id that never registers does not linger.
+        """
+        if not request_id:
+            return
+        now = time.monotonic()
+        with self._lock:
+            self._precancelled = {
+                rid: ts for rid, ts in self._precancelled.items()
+                if now - ts < _PRECANCEL_TTL_SECONDS
+            }
+            if len(self._precancelled) >= _PRECANCEL_MAX:
+                oldest = min(self._precancelled, key=self._precancelled.get)
+                self._precancelled.pop(oldest, None)
+            self._precancelled[request_id] = now
 
     def cancel_session(self, session_id: str) -> int:
         """Trigger cancel for every in-flight request of a session.

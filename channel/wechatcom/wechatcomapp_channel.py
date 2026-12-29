@@ -79,7 +79,7 @@ class WechatComAppChannel(ChatChannel):
         logger.info("[wechatcom] 🤖 Ready to receive messages")
         
         # Build WSGI app with middleware (same as runsimple but without print)
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server
@@ -233,7 +233,8 @@ class WechatComAppChannel(ChatChannel):
             # in ChatChannel only covers IMAGE_URL.
             text_content = getattr(reply, "text_content", None)
             if text_content:
-                self.client.message.send_text(self.agent_id, receiver, text_content)
+                # As a text reply: WeCom cuts a message at 2048 bytes without an error.
+                self.send(Reply(ReplyType.TEXT, text_content), context)
                 # Clear after delivery so a retry of _send_file does not duplicate the text.
                 reply.text_content = None
             self._send_file(reply, receiver)

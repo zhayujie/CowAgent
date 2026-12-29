@@ -3,6 +3,7 @@
   "timezone": "",
   "channel_type": "web",
   "model": "deepseek-flash",
+  "chat_max_retries": 3,
   "deepseek_api_key": "",
   "deepseek_api_base": "https://api.deepseek.com/v1",
   "qianfan_api_key": "",

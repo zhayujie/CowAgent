@@ -29,6 +29,11 @@ class Session(object):
         assistant_item = {"role": "assistant", "content": reply}
         self.messages.append(assistant_item)
 
+    def drop_unanswered_query(self):
+        """Forget the last query when it got no answer, so later requests don't resend it."""
+        if self.messages and self.messages[-1].get("role") == "user":
+            self.messages.pop()
+
     def discard_exceeding(self, max_tokens=None, cur_tokens=None):
         raise NotImplementedError
 

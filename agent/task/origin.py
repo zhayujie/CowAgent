@@ -24,7 +24,8 @@ def origin_from_context(context: Optional[Context]) -> Dict[str, Any]:
             "channel_type": channel_type,
             "receiver": str(context.get("receiver") or ""),
             "is_group": bool(context.get("isgroup", False)),
-            "session_id": str(context.get("session_id") or ""),
+            # A one-off request keeps no conversation to put the result into.
+            "session_id": "" if context.get("one_off") else str(context.get("session_id") or ""),
             "instance_id": str(context.get("instance_id") or ""),
             "agent_id": str(context.get("agent_id") or ""),
         }
@@ -32,6 +33,13 @@ def origin_from_context(context: Optional[Context]) -> Dict[str, Any]:
         staff_id = getattr(msg, "sender_staff_id", None) if msg is not None else None
         if staff_id:
             origin["dingtalk_sender_staff_id"] = staff_id
+        if msg is not None:
+            from agent.guest.contacts import sender_of
+
+            sender, _ = sender_of(msg, origin["is_group"])
+            if sender:
+                origin["sender_id"] = sender
+                origin["sender_instance"] = origin["instance_id"] or channel_type
         return origin
     except Exception as e:
         logger.debug(f"[Task] Could not read origin from context: {e}")
@@ -57,12 +65,20 @@ def origin_from_scheduled_action(action: dict, agent_id: str = "") -> Dict[str, 
         origin["silent"] = True
     if "by_admin" in action:
         origin["by_admin"] = bool(action["by_admin"])
+    for key in ("sender_id", "sender_instance"):
+        if action.get(key):
+            origin[key] = action[key]
     return origin
+
+
+# Callers that only read the reply to their own request; nothing can be pushed to them.
+_REPLY_ONLY = ("openai_api", "agent")
 
 
 def is_deliverable(origin: Optional[dict]) -> bool:
     origin = origin or {}
-    return bool(origin.get("channel_type") and origin.get("receiver"))
+    channel_type = origin.get("channel_type")
+    return bool(channel_type and channel_type not in _REPLY_ONLY and origin.get("receiver"))
 
 
 def delivery_context(origin: dict, content: str = "") -> Context:

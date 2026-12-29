@@ -28,7 +28,8 @@ from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, check_prefix
 from channel.web.core import providers
 from channel.web.core._common import (
-    _addressed_agent_id, _attachment_refs, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
+    _addressed_agent_ids, _attachment_refs, _build_artifact_payload, _build_preview_url, _cancel_reply_text,
+    _client_plays_growing_audio,
     _desktop_token_matches, _first_value, _get_upload_dir, _get_workspace_root,
     IMAGE_EXTENSIONS, _is_loopback_request, _is_password_enabled,
     _is_within_directory, _log_bind_failure, MAX_LOCAL_IMPORT_BYTES,
@@ -44,6 +45,11 @@ from config import conf
 from common.deployment import is_app_bundled, is_mobile
 
 
+def _post_done_tail(channel, state) -> float:
+    """How long a stream may run on after `done`: longer while speech is being made."""
+    return channel.SSE_TTS_TAIL_SECONDS if state.tts_pending else channel.SSE_POST_DONE_TAIL_SECONDS
+
+
 @singleton
 class WebChannel(ChatChannel):
     NOT_SUPPORT_REPLYTYPE = [ReplyType.VOICE]
@@ -51,6 +57,7 @@ class WebChannel(ChatChannel):
     SSE_REPLAY_MAX_EVENTS = 5000
     SSE_REPLAY_MAX_BYTES = 4 * 1024 * 1024
     SSE_POST_DONE_TAIL_SECONDS = 60
+    SSE_TTS_TAIL_SECONDS = 600
     SSE_COMPLETED_TTL_SECONDS = 60
     SSE_IDLE_TIMEOUT_SECONDS = 1800
     # Requests without an SSE log (``stream: false`` polling, scheduler pushes)
@@ -255,8 +262,9 @@ class WebChannel(ChatChannel):
                 # Absolutize workspace-relative media so images/videos the agent
                 # embedded render for non-default agents too. Only affects the
                 # displayed copy; TTS below still reads the original text.
-                display_content = content
-                if reply.type == ReplyType.TEXT and content:
+                multi_streamed = bool(getattr(reply, "multi_speaker_streamed", False))
+                display_content = "" if multi_streamed else content
+                if not multi_streamed and reply.type == ReplyType.TEXT and content:
                     try:
                         display_content = _rewrite_relative_media(
                             content, _get_workspace_root(session_id, agent_id)
@@ -279,11 +287,17 @@ class WebChannel(ChatChannel):
                 # blocked; the resulting audio URL is pushed via a follow-up
                 # `voice_attach` SSE event and persisted to messages.extras.
                 tts_pending = False
-                if reply.type == ReplyType.TEXT and content.strip():
+                if not multi_streamed and reply.type == ReplyType.TEXT and content.strip():
                     tts_pending = self._maybe_dispatch_auto_tts(
                         request_id, session_id, content, context
                     )
-                if not tts_pending:
+                if tts_pending:
+                    with self._sse_streams_lock:
+                        state = self.sse_streams.get(request_id)
+                    if state is not None:
+                        with state.condition:
+                            state.tts_pending = True
+                else:
                     self._publish_sse_event(request_id, {"type": "stream_end"})
                 return
 
@@ -622,18 +636,18 @@ class WebChannel(ChatChannel):
                     publish(payload)
 
             elif event_type in ("agent_start", "turn_end"):
-                self._mark_stored_point(request_id, advance_only=event_type == "turn_end")
+                self._mark_stored_point(request_id)
 
         return on_event
 
-    def _mark_stored_point(self, request_id: str, advance_only: bool) -> None:
+    def _mark_stored_point(self, request_id: str) -> None:
         """Record where the stored transcript and the event log line up.
 
         The run starts after its query is stored, and each step is stored
         before turn_end is announced, so at either moment the newest stored
-        message and the newest event describe the same point. A step that did
-        not get stored leaves the transcript where it was; the earlier mark
-        then stays, rather than one that would skip the missing step.
+        message and the newest event describe the same point. When nothing new
+        was stored (a lost step, or the next teammate just starting) the earlier
+        mark stays, rather than one that would skip what is only in the log.
         """
         with self._sse_streams_lock:
             state = self.sse_streams.get(request_id)
@@ -651,7 +665,7 @@ class WebChannel(ChatChannel):
         if stored_seq is None:
             return
         with state.condition:
-            if advance_only and state.stored_seq is not None and stored_seq <= state.stored_seq:
+            if state.stored_seq is not None and stored_seq <= state.stored_seq:
                 return
             state.stored_seq = stored_seq
             state.stored_event_seq = state.next_seq - 1
@@ -663,8 +677,11 @@ class WebChannel(ChatChannel):
         transcript up to ``stored_seq`` and follow the stream after
         ``after_seq``. ``stored_seq`` is None before the run has started, when
         nothing of the reply is stored and the whole stream is to follow.
-        None when nothing is in flight.
+        ``next_speaker`` is set when a teammate has taken the floor since then.
+        None when nothing is in flight. A turn still waiting in the session
+        queue does not hide the one running ahead of it.
         """
+        waiting = None
         try:
             from agent.registry import get_agent_registry
             owner = get_agent_registry().get(agent_id).id
@@ -679,13 +696,38 @@ class WebChannel(ChatChannel):
                 continue
             with state.condition:
                 if state.closed or state.main_done or state.stream_complete:
-                    return None
-                return {
+                    break
+                live = {
                     "request_id": request_id,
                     "stored_seq": state.stored_seq,
                     "after_seq": state.stored_event_seq,
                 }
-        return None
+                if any(item["type"] == "peer_start" and item["seq"] > state.stored_event_seq
+                       for item, _ in state.events):
+                    live["next_speaker"] = True
+            if live["stored_seq"] is not None:
+                return live
+            waiting = waiting or live
+        return waiting
+
+    def running_sessions(self) -> List[dict]:
+        """Every reply still in flight, as ``{"session_id", "agent_id", "request_id"}``."""
+        with self._sse_streams_lock:
+            streams = list(self.sse_streams.items())
+        running = []
+        for request_id, state in streams:
+            session_id = self.request_to_session.get(request_id)
+            if not session_id:
+                continue
+            with state.condition:
+                if state.closed or state.main_done or state.stream_complete:
+                    continue
+            running.append({
+                "session_id": session_id,
+                "agent_id": self.request_to_agent.get(request_id) or "",
+                "request_id": request_id,
+            })
+        return running
 
     # ------------------------------------------------------------------
     # TTS auto-dispatch
@@ -739,7 +781,8 @@ class WebChannel(ChatChannel):
                 return False
             threading.Thread(
                 target=self._synthesize_tts_async,
-                args=(request_id, session_id, text, context.get("agent_id")),
+                args=(request_id, session_id, text, context.get("agent_id"),
+                      bool(context.get("plays_growing_audio"))),
                 daemon=True,
             ).start()
             return True
@@ -753,19 +796,12 @@ class WebChannel(ChatChannel):
         session_id: str,
         text: str,
         agent_id: str = None,
+        growing: bool = False,
     ) -> None:
         try:
-            from bridge.bridge import Bridge
-            reply = Bridge().fetch_text_to_voice(text)
-            if reply is None or reply.type != ReplyType.VOICE or not reply.content:
-                logger.warning(
-                    f"[WebChannel] TTS produced no audio for request {request_id}: "
-                    f"reply={reply}"
-                )
-                return
-            url = self._publish_tts_audio(reply.content, agent_id)
+            url, error = self._speak_to_upload(text, agent_id, growing)
             if not url:
-                logger.warning(f"[WebChannel] TTS publish failed for request {request_id}")
+                logger.warning(f"[WebChannel] TTS produced no audio for request {request_id}: {error}")
                 return
             payload = {"audio": {"url": url, "kind": "tts"}}
             try:
@@ -797,51 +833,28 @@ class WebChannel(ChatChannel):
             self._publish_sse_event(request_id, {"type": "stream_end"})
 
     @staticmethod
-    def _publish_tts_audio(src_path: str, agent_id: str = None) -> str:
-        """Move a TTS file into uploads/ and return its public URL."""
-        try:
-            if not src_path or not os.path.isfile(src_path):
-                logger.warning(f"[WebChannel] publish_tts_audio missing source: {src_path!r}")
-                return ""
-            ext = os.path.splitext(src_path)[1].lower() or ".mp3"
-            upload_dir = _get_upload_dir(agent_id)
-            os.makedirs(upload_dir, exist_ok=True)
-            ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-            dst_name = f"voice_reply_{ts}_{random.randint(0, 9999)}{ext}"
-            dst_path = os.path.join(upload_dir, dst_name)
-            shutil.move(src_path, dst_path)
-            logger.debug(f"[WebChannel] publish_tts_audio moved {src_path} -> {dst_path}")
-            suffix = f"?agent_id={agent_id}" if agent_id else ""
-            return f"/uploads/{dst_name}{suffix}"
-        except Exception as e:
-            logger.warning(f"[WebChannel] publish_tts_audio failed: {e}")
-            return ""
+    def _speak_to_upload(text: str, agent_id: str = None, growing: bool = False):
+        """Synthesize text into uploads/ and return (url, error).
+
+        With `growing`, long speech is still being written when this returns and
+        the uploads route streams it as it grows; otherwise it returns complete.
+        """
+        from voice.long_tts import speak, wait_written
+        ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        dest = os.path.join(_get_upload_dir(agent_id), f"voice_reply_{ts}_{random.randint(0, 9999)}")
+        reply = speak(text, dest)
+        if reply is None or reply.type != ReplyType.VOICE or not reply.content:
+            return "", str(getattr(reply, "content", "") or "tts failed")
+        if not growing:
+            wait_written(reply.content)
+        suffix = f"?agent_id={agent_id}" if agent_id else ""
+        return f"/uploads/{os.path.basename(reply.content)}{suffix}", ""
 
     @staticmethod
-    def _cleanup_stale_voice_recordings(max_age_seconds: int = 3600) -> None:
-        """Drop voice_input_* uploads older than max_age_seconds (run at startup)."""
-        try:
-            upload_dir = _get_upload_dir()
-            if not os.path.isdir(upload_dir):
-                return
-            now = time.time()
-            removed = 0
-            for name in os.listdir(upload_dir):
-                if not name.startswith("voice_input_"):
-                    continue
-                full = os.path.join(upload_dir, name)
-                try:
-                    if not os.path.isfile(full):
-                        continue
-                    if now - os.path.getmtime(full) > max_age_seconds:
-                        os.remove(full)
-                        removed += 1
-                except OSError:
-                    continue
-            if removed:
-                logger.info(f"[WebChannel] cleaned up {removed} stale voice recording(s) from {upload_dir}")
-        except Exception as e:
-            logger.warning(f"[WebChannel] voice cleanup failed: {e}")
+    def _cleanup_stale_voice_recordings() -> None:
+        """Drop old recordings of every Agent (run at startup)."""
+        from voice.recordings import prune_all
+        prune_all()
 
     def upload_file(self):
         """Handle file or directory upload via multipart/form-data.
@@ -1180,21 +1193,52 @@ class WebChannel(ChatChannel):
             context["receiver"] = session_id
             context["request_id"] = request_id
             context["agent_id"] = resolved_agent_id
-            # Addressing a teammate hands them the turn. The conversation still
-            # belongs to `resolved_agent_id`, so this only changes who answers.
-            # The composer already knows who it wrote; parsing the text is the
-            # fallback for a mention typed by hand or replayed from history.
+            # Which app it was sent from. The channel stays "web" for all of them.
+            try:
+                from channel.web.api.devices import request_client_type
+                context["client_type"] = request_client_type(json_data.get("client_type"))
+            except Exception as e:
+                logger.debug(f"[WebChannel] Client type unknown: {e}")
+            # Addressing one or more teammates hands them the turn in order.
+            # The conversation still belongs to `resolved_agent_id`, so this
+            # only changes who answers. The composer may pass explicit ids;
+            # parsing the text is the fallback for mentions typed by hand or
+            # sent by older clients.
             roster = _session_roster(session_id, resolved_agent_id)
-            addressed = (json_data.get("speaker_agent_id") or "").strip()
-            if not addressed or not any(item["id"] == addressed for item in roster):
-                addressed = _addressed_agent_id(typed_prompt, roster)
-            if addressed and addressed != resolved_agent_id:
-                context["speaker_agent_id"] = addressed
+            roster_ids = {item["id"] for item in roster}
+            raw_speakers = json_data.get("speaker_agent_ids")
+            addressed_list = []
+            if isinstance(raw_speakers, list):
+                for item in raw_speakers:
+                    sid = str(item or "").strip()
+                    if sid and sid in roster_ids and sid not in addressed_list:
+                        addressed_list.append(sid)
+            if not addressed_list:
+                parsed = _addressed_agent_ids(typed_prompt, roster)
+                if len(parsed) > 1:
+                    addressed_list = parsed
+                else:
+                    single = (json_data.get("speaker_agent_id") or "").strip()
+                    if single and single in roster_ids:
+                        addressed_list = [single]
+                    elif parsed:
+                        addressed_list = parsed
+            if len(addressed_list) > 1:
+                context["speaker_agent_ids"] = addressed_list
+                if addressed_list[0] != resolved_agent_id:
+                    context["speaker_agent_id"] = addressed_list[0]
+            elif len(addressed_list) == 1 and addressed_list[0] != resolved_agent_id:
+                context["speaker_agent_id"] = addressed_list[0]
             if is_voice_input:
                 # Web channel runs its own TTS post-pipeline via
                 # _maybe_dispatch_auto_tts; don't set desire_rtype here or
                 # chat_channel would synthesize a duplicate VOICE reply.
                 context["is_voice_input"] = True
+                from voice.recordings import accept
+                voice_url = accept(json_data.get("voice_url"), resolved_agent_id)
+                if voice_url:
+                    context["voice_url"] = voice_url
+            context["plays_growing_audio"] = _client_plays_growing_audio()
             # What the client shows for this turn in place of the message, which
             # the agent still receives in full (e.g. a prompt filled in from a form).
             display = json_data.get("display")
@@ -1210,14 +1254,17 @@ class WebChannel(ChatChannel):
 
             threading.Thread(target=self.produce, args=(context,)).start()
 
-            return json.dumps({
+            response_payload = {
                 "status": "success",
                 "request_id": request_id,
                 "stream": use_sse,
                 # Lets the live bubble carry the right name and face while the
                 # reply streams, before any of it has been persisted.
                 "speaker": context.get("speaker_agent_id") or "",
-            })
+            }
+            if len(addressed_list) > 1:
+                response_payload["speakers"] = addressed_list
+            return json.dumps(response_payload)
 
         except Exception as e:
             logger.error(f"Error processing message: {e}")
@@ -1276,8 +1323,7 @@ class WebChannel(ChatChannel):
                     state.main_done
                     and not state.stream_complete
                     and state.main_done_at is not None
-                    and now - state.main_done_at
-                    >= self.SSE_POST_DONE_TAIL_SECONDS
+                    and now - state.main_done_at >= _post_done_tail(self, state)
                 ):
                     overdue.append(request_id)
         for request_id in overdue:
@@ -1413,8 +1459,7 @@ class WebChannel(ChatChannel):
                         state.main_done
                         and not state.stream_complete
                         and state.main_done_at is not None
-                        and now - state.main_done_at
-                        >= self.SSE_POST_DONE_TAIL_SECONDS
+                        and now - state.main_done_at >= _post_done_tail(self, state)
                     )
                     if state.events:
                         first_seq = state.events[0][0]["seq"]
@@ -1519,6 +1564,7 @@ class WebChannel(ChatChannel):
 
             registry = get_cancel_registry()
             cancelled = 0
+            dequeued = False
 
             if request_id:
                 scoped_request_id = agent_bridge._cancel_key(
@@ -1528,8 +1574,37 @@ class WebChannel(ChatChannel):
                 )
                 if registry.cancel_request(scoped_request_id):
                     cancelled = 1
-
-            if cancelled == 0 and session_id:
+                else:
+                    # No running turn carries this id: it is still waiting in
+                    # the session queue behind the turn before it (a stopped
+                    # turn can take a while to wind down). Take it off the
+                    # queue so it never runs. Falling back to the session here
+                    # would only re-stop that earlier turn and leave this one
+                    # to run in full.
+                    removed, active = self.cancel_message(
+                        session_id, request_id, agent_id=agent_id,
+                    )
+                    if removed:
+                        cancelled = removed
+                        dequeued = True
+                    elif active:
+                        cancelled = 1
+                    else:
+                        # Not queued either: it was just taken off the queue
+                        # and has not registered yet, or it is already over.
+                        # Remember the id so a turn about to start is stopped,
+                        # and stop whatever else the session is running (the
+                        # id may be scoped differently, e.g. a task-board run).
+                        registry.precancel(scoped_request_id)
+                        if session_id:
+                            cancelled = registry.cancel_session(
+                                agent_bridge._cancel_key(
+                                    agent_id,
+                                    session_id,
+                                    agent_bridge.agent_registry.default_agent_id,
+                                )
+                            )
+            elif session_id:
                 scoped_session_id = agent_bridge._cancel_key(
                     agent_id,
                     session_id,
@@ -1544,6 +1619,10 @@ class WebChannel(ChatChannel):
                     "request_id": request_id,
                     "timestamp": time.time(),
                 })
+                if dequeued:
+                    # Nothing will ever run for this request, so close its
+                    # stream now instead of leaving the client waiting.
+                    self._publish_sse_event(request_id, {"type": "stream_end"})
 
             logger.info(
                 f"[WebChannel] cancel request: request_id={request_id!r}, "
@@ -1727,7 +1806,7 @@ class WebChannel(ChatChannel):
         from channel.web.core.request_guard import guard_requests
 
         # Build WSGI app with middleware (same as runsimple but without print)
-        func = guard_requests(web.httpserver.StaticMiddleware(app.wsgifunc()))
+        func = guard_requests(app.wsgifunc())
         func = web.httpserver.LogMiddleware(func)
 
         # The app shells probe and load the console over plain http.

@@ -33,6 +33,7 @@ from common.expired_dict import ExpiredDict
 from common.log import logger
 from common.media_download import MAX_FILE_BYTES, MAX_IMAGE_BYTES, download_to_file, remove_download
 from common.singleton import singleton
+from common.utils import flatten_to_rgb
 from common.ws_client_compat import websocket_app_run_forever
 from config import conf
 
@@ -366,7 +367,7 @@ class WecomBotChannel(ChatChannel):
         # treated as a (signature-failing) WeCom callback.
         urls = (re.escape(CALLBACK_PATH), "channel.wecom_bot.wecom_bot_channel.WecomBotCallbackController")
         app = web.application(urls, globals(), autoreload=False)
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server
@@ -497,7 +498,8 @@ class WecomBotChannel(ChatChannel):
                 if not state:
                     return
 
-                if event_type == "turn_start":
+                # A repeated message_start is a retry: drop the failed attempt.
+                if event_type in ("turn_start", "message_start"):
                     state["current"] = ""
                 elif event_type == "message_update":
                     delta = edata.get("delta", "")
@@ -792,7 +794,8 @@ class WecomBotChannel(ChatChannel):
             if not state:
                 return
 
-            if event_type == "turn_start":
+            # A repeated message_start is a retry: drop the failed attempt.
+            if event_type in ("turn_start", "message_start"):
                 state["current"] = ""
 
             elif event_type == "message_update":
@@ -894,6 +897,9 @@ class WecomBotChannel(ChatChannel):
             text = getattr(reply, "text_content", "") or ""
             note = (text + "\n\n" if text else "") + "（该消息类型无法在企微回调模式下直接发送）"
             self._callback_finalize_text(stream_id, note, append=True)
+        elif reply.type in (ReplyType.ERROR, ReplyType.INFO):
+            # Not part of the streamed answer, so it must not give way to it.
+            self._callback_finalize_text(stream_id, str(reply.content), append=True)
         else:
             self._callback_finalize_text(stream_id, str(reply.content))
 
@@ -1137,6 +1143,9 @@ class WecomBotChannel(ChatChannel):
                 self._send_file(reply.content, receiver, is_group, req_id, media_type="video")
             elif reply.type == ReplyType.VOICE:
                 self._send_voice(reply.content, receiver, is_group, req_id)
+            elif reply.type in (ReplyType.ERROR, ReplyType.INFO):
+                # Not part of the streamed answer, so it must not give way to it.
+                self._send_text(str(reply.content), receiver, is_group, req_id, append=True)
             else:
                 logger.warning(f"[WecomBot] Unsupported reply type: {reply.type}, falling back to text")
                 self._send_text(str(reply.content), receiver, is_group, req_id)
@@ -1177,12 +1186,21 @@ class WecomBotChannel(ChatChannel):
         if state and (state["committed"] or state["last_push_len"]):
             self._finish_stream(req_id, state["stream_id"], state["committed"] + state["current"])
 
-    def _send_text(self, content: str, receiver: str, is_group: bool, req_id: str = None):
-        """Send text/markdown reply. Reuses stream state if available (streaming mode)."""
+    def _send_text(self, content: str, receiver: str, is_group: bool, req_id: str = None,
+                   append: bool = False):
+        """Send text/markdown reply. Reuses stream state if available (streaming mode).
+
+        A finished answer is already in the stream, so the streamed text wins over
+        ``content``. With ``append``, ``content`` is added after the streamed text.
+        """
         if req_id:
             state = self._stream_states.pop(req_id, None)
             if state:
-                final_content = state["committed"] + state["current"] if state["committed"] else content
+                streamed = state["committed"] + state["current"]
+                if append and streamed.strip():
+                    final_content = streamed.rstrip() + "\n\n" + content
+                else:
+                    final_content = streamed if state["committed"] else content
                 stream_id = state["stream_id"]
             else:
                 final_content = content
@@ -1314,7 +1332,7 @@ class WecomBotChannel(ChatChannel):
                 img.save(out_path, "PNG")
             else:
                 out_path = state_dir.tmp_file("wecom_fmt", ".jpg")
-                img.convert("RGB").save(out_path, "JPEG", quality=90)
+                flatten_to_rgb(img).save(out_path, "JPEG", quality=90)
             logger.info(f"[WecomBot] Image converted from {fmt} -> {out_path}")
             return out_path
         except Exception as e:
@@ -1330,9 +1348,7 @@ class WecomBotChannel(ChatChannel):
             # Bake the EXIF orientation into the pixels before
             # re-encoding: a bare re-save drops the tag, leaving a
             # portrait photo sideways in every viewer.
-            img = ImageOps.exif_transpose(Image.open(file_path))
-            if img.mode == "RGBA":
-                img = img.convert("RGB")
+            img = flatten_to_rgb(ImageOps.exif_transpose(Image.open(file_path)))
 
             out_path = state_dir.tmp_file("wecom_compressed", ".jpg")
             quality = 85

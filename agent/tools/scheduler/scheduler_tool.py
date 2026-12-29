@@ -20,6 +20,7 @@ from agent.tools.scheduler.time_utils import (
 )
 
 from agent.guest.contacts import created_by_admin, is_admin_turn
+from agent.task.origin import origin_from_context
 from agent.tools.base_tool import BaseTool, ToolResult
 from bridge.context import Context
 from common import i18n
@@ -305,6 +306,10 @@ class SchedulerTool(BaseTool):
         msg = context.kwargs.get("msg")
         if msg and hasattr(msg, 'sender_staff_id') and not context.get("isgroup", False):
             action["dingtalk_sender_staff_id"] = msg.sender_staff_id
+        origin = origin_from_context(context)
+        for key in ("sender_id", "sender_instance"):
+            if origin.get(key):
+                action[key] = origin[key]
         
         # The Agent this task runs as. Stored on the task (not implied by which
         # file it lives in) so the global scheduler can scope execution to it and
@@ -326,8 +331,8 @@ class SchedulerTool(BaseTool):
         next_run = self._calculate_next_run(task_data)
         if next_run:
             # A one-time task whose run time has already passed would be
-            # stored all the same, then deleted on the service's first
-            # tick once the catch-up window has passed
+            # stored all the same, then marked as missed on the service's
+            # first tick once the catch-up window has passed
             # (SchedulerService._is_task_due): the reminder never fires
             # and only a server-side log says why. Refuse it here, where
             # the caller can still pick another time - the service's own
@@ -413,6 +418,13 @@ class SchedulerTool(BaseTool):
             return None, _SchedulerError(f"错误: 任务 '{task_id}' 不存在")
         return task, None
 
+    @staticmethod
+    def _no_next_run(task: dict) -> str:
+        """What to show for a task without a next run: a one-time task missed its time."""
+        schedule = task.get("schedule")
+        missed = isinstance(schedule, dict) and schedule.get("type") == "once"
+        return "已错过，未执行" if missed and not task.get("last_run_at") else "未知"
+
     def _list_tasks(self, **kwargs) -> str:
         """List the calling Agent's tasks"""
         from agent.task.overview import schedule_visible
@@ -429,7 +441,11 @@ class SchedulerTool(BaseTool):
             status = "✅" if task.get("enabled", True) else "❌"
             schedule_desc = self._format_schedule_description(task.get("schedule", {}))
             next_run = task.get("next_run_at")
-            next_run_str = display_local(next_run, task_timezone(task)).strftime('%m-%d %H:%M') if next_run else "未知"
+            next_run_str = (
+                display_local(next_run, task_timezone(task)).strftime('%m-%d %H:%M')
+                if next_run
+                else self._no_next_run(task)
+            )
             
             lines.append(
                 f"{status} [{task['id']}] {task['name']}\n"
@@ -472,9 +488,17 @@ class SchedulerTool(BaseTool):
         action = task.get("action", {})
         next_run = task.get("next_run_at")
         zone = task_timezone(task)
-        next_run_str = display_local(next_run, zone).strftime('%Y-%m-%d %H:%M:%S') if next_run else "未知"
+        next_run_str = (
+            display_local(next_run, zone).strftime('%Y-%m-%d %H:%M:%S')
+            if next_run
+            else self._no_next_run(task)
+        )
         last_run = task.get("last_run_at")
         last_run_str = display_local(last_run, zone).strftime('%Y-%m-%d %H:%M:%S') if last_run else "从未执行"
+        # Unlike the two above, a naive created_at is always the server's wall clock.
+        created = display_local(task['created_at'])
+        if zone is not None:
+            created = created.astimezone(zone)
         if action.get("type") == "agent_task":
             content_line = f"AI任务: {action.get('task_description')}"
         else:
@@ -490,7 +514,7 @@ class SchedulerTool(BaseTool):
             f"{content_line}\n"
             f"下次执行: {next_run_str}\n"
             f"上次执行: {last_run_str}\n"
-            f"创建时间: {display_local(task['created_at']).strftime('%Y-%m-%d %H:%M:%S')}"
+            f"创建时间: {created.strftime('%Y-%m-%d %H:%M:%S')}"
         )
 
     def _update_task(self, **kwargs) -> str:

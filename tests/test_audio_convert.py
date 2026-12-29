@@ -113,6 +113,18 @@ class TestAnyToWavSilkWithoutPydub(unittest.TestCase):
         with open(self.dst, "rb") as f:
             self.assertEqual(f.read(), b"RIFF-wav")
 
+    def test_silk_decodes_at_the_rate_speech_recognition_expects(self):
+        """Baidu, Ali and Xunfei get the PCM alone and are told it is 16 kHz."""
+        rates = []
+
+        def decode_file(path, to_wav=False, sample_rate=None):
+            rates.append(sample_rate)
+            return b"RIFF-wav"
+
+        with patch.object(audio_convert, "pysilk", SimpleNamespace(decode_file=decode_file), create=True):
+            audio_convert.any_to_wav(self.src, self.dst)
+        self.assertEqual(rates, [16000])
+
     @unittest.skipUnless(
         getattr(getattr(audio_convert, "pysilk", None), "decode_file", None),
         "needs pysilk-mod (requirements-optional.txt)",
@@ -125,8 +137,9 @@ class TestAnyToWavSilkWithoutPydub(unittest.TestCase):
         with patch.object(audio_convert, "_pydub_available", False):
             audio_convert.any_to_wav(self.src, self.dst)
         with wave.open(self.dst, "rb") as w:
-            self.assertEqual(w.getframerate(), 24000)
-            self.assertGreater(w.getnframes(), 0)
+            self.assertEqual(w.getframerate(), 16000)
+            # One second of audio, give or take the codec's 20 ms frames.
+            self.assertAlmostEqual(w.getnframes(), 16000, delta=1600)
 
     def test_other_formats_still_require_pydub(self):
         mp3 = os.path.join(self._tmp.name, "a.mp3")
