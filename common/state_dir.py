@@ -116,6 +116,14 @@ def _user_base(identity, base) -> Path:
     return Path(base) if base is not None else user_root(identity)
 
 
+def _blank_file(path: Path) -> bool:
+    """A file with nothing in it opts out of nothing."""
+    try:
+        return path.is_file() and path.stat().st_size < 64 and not path.read_bytes().strip()
+    except OSError:
+        return False
+
+
 def _shared_or_own(identity, base, *parts: str) -> Path:
     """Shared copy, unless this Agent has one of its own.
 
@@ -129,7 +137,7 @@ def _shared_or_own(identity, base, *parts: str) -> Path:
     opted out contributes to the shared copy rather than quietly forking it.
     """
     own = _agent_base(identity, base).joinpath(*parts)
-    if own.exists():
+    if own.exists() and not _blank_file(own):
         return own
     return shared_root().joinpath(*parts)
 
