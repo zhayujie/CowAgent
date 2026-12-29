@@ -598,7 +598,7 @@ class MinimaxBot(Bot):
 
             current_content = []
             current_tool_calls = {}
-            current_reasoning = []
+            current_reasoning = {}
             finish_reason = None
             chunk_count = 0
             stream_usage = None  # Provider-reported token usage
@@ -702,12 +702,9 @@ class MinimaxBot(Bot):
                                 else 0
                             )
 
-                            # Accumulate reasoning text
-                            while len(current_reasoning) <= reasoning_index:
-                                slot_id = reasoning_id if len(current_reasoning) == reasoning_index else f"reasoning-text-{len(current_reasoning) + 1}"
-                                current_reasoning.append({"id": slot_id, "text": ""})
-
-                            current_reasoning[reasoning_index]["text"] += reasoning_text
+                            # Keyed by index: a large one from the server must not size a list.
+                            slot = current_reasoning.setdefault(reasoning_index, {"id": reasoning_id, "text": ""})
+                            slot["text"] += reasoning_text
 
                             yield {
                                 "choices": [{
@@ -782,7 +779,7 @@ class MinimaxBot(Bot):
             # Log complete reasoning_details for debugging
             if current_reasoning:
                 logger.debug("[MINIMAX] ===== Complete Reasoning Details =====")
-                for i, reasoning in enumerate(current_reasoning):
+                for i, (_, reasoning) in enumerate(sorted(current_reasoning.items())):
                     reasoning_text = reasoning.get("text", "")
                     logger.debug(f"[MINIMAX] Reasoning {i+1} (length={len(reasoning_text)}):")
                     logger.debug(f"[MINIMAX] {reasoning_text}")

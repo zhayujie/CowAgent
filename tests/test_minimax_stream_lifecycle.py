@@ -65,7 +65,7 @@ def test_stream_handles_sparse_reasoning_details_index(monkeypatch):
     events = _run_stream(
         monkeypatch,
         [
-            b'data: {"choices":[{"delta":{"reasoning_details":[{"index":2,"id":"r-2","text":"step two"}]}}]}',
+            b'data: {"choices":[{"delta":{"reasoning_details":[{"index":1000000000000,"id":"r-2","text":"step two"}]}}]}',
             b"data: [DONE]",
         ],
     )
