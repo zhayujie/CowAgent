@@ -566,6 +566,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         case 'peer_start':
           if (!data.agent_id) break
           peers.push(openBubble(data.agent_id))
+          // This bubble is already new; a floor handed back just before must
+          // not make the first delta open another and leave this one empty.
+          resumed = false
           break
 
         case 'peer_end': {
