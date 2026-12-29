@@ -913,7 +913,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
     // A frame navigating to another scheme asks here rather than opening a window.
     if (permission !== 'openExternal') return callback(true)
-    callback(isExternalUrl((details as Electron.OpenExternalPermissionRequest).externalURL))
+    callback(isExternalUrl((details as { externalURL?: string }).externalURL))
   })
 
   // On macOS the Chromium-layer handler above isn't enough: getUserMedia also
