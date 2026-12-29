@@ -74,7 +74,7 @@ kill $(ps -ef | grep app.py | grep -v grep | awk '{print $2}')
 nohup python3 app.py & tail -f nohup.out
 ```
 
-## Move the config file (recommended)
+## Move the config file (recommended) {#move-config}
 
 From 2.3.2, new source installs keep `config.json` in `~/.cow`, apart from the code, which is safer. Existing installs keep working as they are; to move the file, run `cow update` first, then run this in the project root:
 
