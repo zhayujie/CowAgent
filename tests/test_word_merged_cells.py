@@ -5,7 +5,7 @@ from threading import Thread
 import pytest
 from agent.tools.read.read import Read
 from agent.tools.web_fetch.web_fetch import WebFetch
-from common.office_text import iter_docx_body_text
+from common.office_text import docx_text_plain, iter_docx_body_text
 
 
 def _document(layout):
@@ -85,3 +85,14 @@ def test_covered_slots_stay_empty_and_flat_table_output_is_unchanged():
     for cell, value in zip(table.rows[1].cells, ["Same", "Same", "Last"]):
         cell.text = value
     assert list(iter_docx_body_text(document)) == ["Heading\t\tRight column", "Same\tSame\tLast"]
+
+
+@pytest.mark.parametrize("layout", ["horizontal", "vertical", "rectangle", "nested"])
+def test_plain_reader_preserves_merged_grid_columns(tmp_path, layout):
+    document = _document(layout)
+    if layout == "rectangle":
+        document.tables[0].cell(0, 2).text = "Right column"
+    path = tmp_path / "merged.docx"
+    document.save(path)
+
+    assert docx_text_plain(path) == "\n".join(iter_docx_body_text(document))
