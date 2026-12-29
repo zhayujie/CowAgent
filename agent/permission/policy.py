@@ -262,7 +262,7 @@ _AWK_DEFAULT_OUTPUT = {"profile": "awkprof.out", "pretty-print": "awkprof.out",
 _READ_ONLY_RISKY_ENV = frozenset({
     "PATH", "HOME", "ENV", "BASH_ENV", "PROMPT_COMMAND", "PS4", "IFS", "SHELL",
     "EDITOR", "VISUAL", "LESSOPEN", "LESSCLOSE", "ZDOTDIR", "PERL5LIB",
-    "PERL5OPT", "RUBYOPT",
+    "PERL5OPT", "RUBYOPT", "PWD",
 })
 _READ_ONLY_RISKY_ENV_PREFIXES = ("GIT_", "LD_", "DYLD_", "XDG_", "PYTHON")
 _READ_ONLY_RISKY_ENV_SUFFIXES = ("PATH", "_OPTIONS", "_OPTS", "_CONFIG")
@@ -277,6 +277,29 @@ _SYSTEM_BIN_DIRS = frozenset({
     "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin",
 })
 _WINDOWS_BIN_DIR_RE = re.compile(r"[a-z]:/windows(/system32)?", re.IGNORECASE)
+
+# Commands whose options can write a file, start a program or change a setting:
+# read-only mode needs to see every argument they get.
+_LITERAL_ARGUMENT_COMMANDS = frozenset({
+    "find", "fd", "sort", "xxd", "uniq", "yq", "rg", "ag", "ack", "less", "file",
+    "tree", "sed", "awk", "git", "date", "hostname", "sysctl", "ip", "ifconfig", "bat",
+})
+
+# Commands that only read whatever arguments `xargs` hands them.
+_XARGS_READERS = frozenset({
+    "cat", "head", "tail", "wc", "nl", "cut", "od", "strings", "grep", "egrep", "fgrep",
+    "ls", "stat", "du", "echo", "basename", "dirname", "realpath", "readlink",
+    "md5", "md5sum", "sha1sum", "sha256sum", "shasum", "cksum",
+})
+
+# `[[ a -eq b ]]` reads both sides as arithmetic.
+_ARITHMETIC_TESTS = frozenset({"-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+_INTEGER_RE = re.compile(r"-?\d+|\$[?#]")
+
+# A PowerShell script block that only compares a property of the piped object.
+_PWSH_PROPERTY_RE = re.compile(r"\$(?:_|PSItem)(?:\.\w+)*", re.IGNORECASE)
+_PWSH_COMPARISON_RE = re.compile(r"-[ci]?(?:eq|ne|gt|lt|ge|le|like|notlike|match|notmatch|contains)", re.IGNORECASE)
+_PWSH_PROPERTY_CALL_RE = re.compile(r"\$(?:_|PSItem)[.\w]*\s*(?:\(|::)", re.IGNORECASE)
 
 # git sub-commands that only read the repository.
 _GIT_READ_SUBCOMMANDS = frozenset({
@@ -460,7 +483,7 @@ _WRAPPER_VALUE_OPTIONS = {
     "xargs": frozenset({
         "-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a",
         "--replace", "--max-args", "--max-procs", "--delimiter",
-        "--max-lines", "--max-chars", "--eof", "--arg-file",
+        "--max-lines", "--max-chars", "--eof", "--arg-file", "--process-slot-var",
     }),
     "watch": frozenset({"-n", "--interval"}),
 }
@@ -488,6 +511,7 @@ _MAX_NESTING = 8
 
 def _collect_segments(
     command: str, segments: List[List[str]], shell: Optional[str] = None, depth: int = 0,
+    evaluated: Optional[List[str]] = None,
 ) -> bool:
     """Append the token lists of ``command`` and of anything it substitutes.
 
@@ -502,7 +526,7 @@ def _collect_segments(
         command = _pwsh_to_posix(command)
         if command is None:
             return False
-    normalized = _normalize_line(command, posix=posix, comments=shell != "cmd")
+    normalized = _normalize_line(command, posix=posix, comments=shell != "cmd", evaluated=evaluated)
     if normalized is None:
         return False
     command, expansions = normalized
@@ -512,7 +536,7 @@ def _collect_segments(
     outer, bodies = split
     # Classify substituted bodies first so the outer command cannot mask them.
     for body in expansions + bodies:
-        if not _collect_segments(body, segments, shell, depth + 1):
+        if not _collect_segments(body, segments, shell, depth + 1, evaluated):
             return False
 
     tokens = _lex_line(outer)
@@ -543,7 +567,9 @@ def _groups(brace: str, current: Sequence[str]) -> bool:
     return all(word in _KEYWORDS for word in current) or current[0] in ("function", "coproc")
 
 
-def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[List[str]]]:
+def _parse_segments(
+    command: str, shell: Optional[str] = None, evaluated: Optional[List[str]] = None,
+) -> Optional[List[List[str]]]:
     """Split a command line into per-command token lists, honoring quotes.
 
     ``punctuation_chars`` makes the lexer emit ``&&``, ``|``, ``>`` and friends
@@ -556,7 +582,7 @@ def _parse_segments(command: str, shell: Optional[str] = None) -> Optional[List[
         # keeps `del C:\\x` from lexing as the drive-relative `C:x`.
         command = command.replace("\\", "\\\\")
     segments: List[List[str]] = []
-    if not _collect_segments(command, segments, shell):
+    if not _collect_segments(command, segments, shell, evaluated=evaluated):
         return None
     return segments
 
@@ -597,6 +623,19 @@ def _skip_env_options(args: List[str]) -> Tuple[List[str], Optional[str]]:
         elif option == "split-string":
             args = _split_words(value) + args
     return args, chdir
+
+
+def _option_width(arg: str, value_options: Iterable[str]) -> int:
+    """2 when the wrapper option ``arg`` takes the next word as its value."""
+    if arg in value_options:
+        return 2
+    if arg.startswith("--"):
+        longs = [option[2:] for option in value_options if option.startswith("--")]
+        return 2 if "=" not in arg and _abbreviates(arg, longs) else 1
+    for j, letter in enumerate(arg[1:], 1):
+        if "-" + letter in value_options:
+            return 2 if j == len(arg) - 1 else 1
+    return 1
 
 
 def _command_name(
@@ -646,7 +685,7 @@ def _command_name(
             value_options = _WRAPPER_VALUE_OPTIONS.get(name, ())
             args = args[1:]
             while args and args[0].startswith("-"):
-                args = args[2:] if args[0] in value_options else args[1:]
+                args = args[_option_width(args[0], value_options):]
             if name == "timeout" and args and _TIMEOUT_DURATION_RE.match(args[0]):
                 args = args[1:]
             continue
@@ -1270,13 +1309,55 @@ def _outside_system_dirs(program: str, shell: Optional[str]) -> bool:
     return directory not in _SYSTEM_BIN_DIRS
 
 
+def _runtime_argument(
+    name: str, rest: Sequence[str], tokens: Sequence[str], programs: Sequence[str], assigns: bool,
+) -> Optional[str]:
+    """Why what ``name`` will do cannot be known before the line runs, or None.
+
+    ``assigns``: the line sets variables, so their values are its own.
+    """
+    wrappers = [os.path.basename(word).lower() for word in (programs[:-1] if name else programs)]
+    if "watch" in wrappers:
+        return "'watch' runs its arguments as a new command line"
+    if "xargs" in wrappers:
+        if name is None and len(wrappers) > 1:
+            return "'xargs' supplies the command to run from its input"
+        if name is not None and name not in _XARGS_READERS:
+            return f"'xargs' adds arguments to '{name}' from its input"
+    if wrappers:
+        before = tokens[:len(tokens) - len(rest) - (1 if name else 0)]
+        if any(getattr(word, "splits", False) for word in before):
+            return "an unquoted expansion in front of the command can add words to it"
+    if name is None:
+        return None
+    open_words = [word for word in rest if getattr(word, "open", False)]
+    if name in _LITERAL_ARGUMENT_COMMANDS and open_words:
+        return f"'{name}' gets '{open_words[0].replace(_SUBSTITUTION, '$(...)')}', known only when it runs"
+    if name == "printf" and rest and (rest[0].startswith("-v") or getattr(rest[0], "open", False)):
+        return "'printf -v' assigns to a name only known from its arguments"
+    if name in ("test", "[", "[["):
+        if assigns and open_words:
+            return f"'{name}' gets a value set on this line"
+        for flag, operand in zip(rest, rest[1:]):
+            if flag == "-v" and ("[" in operand or getattr(operand, "open", False)):
+                return f"'{name} -v' with a subscript or an expansion depends on a value"
+    if name == "[[":
+        for i, word in enumerate(rest):
+            if word in _ARITHMETIC_TESTS:
+                sides = [rest[i - 1] if i else "", rest[i + 1] if i + 1 < len(rest) else ""]
+                if not all(_INTEGER_RE.fullmatch(side) for side in sides):
+                    return f"'[[ {word} ]]' with operands other than numbers depends on their values"
+    return None
+
+
 def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decision:
     command = str(args.get("command") or "").strip()
     if not command:
         # Reading from or killing a background job the agent itself started.
         return ALLOW
 
-    segments = _parse_segments(command, shell)
+    evaluated: List[str] = []
+    segments = _parse_segments(command, shell, evaluated)
     if segments is None:
         return _deny(
             "this command could not be parsed, and an unparsable command cannot be "
@@ -1286,7 +1367,19 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
     if _PWSH_ELEVATION_RE.search(command):
         return _deny("'Start-Process -Verb RunAs' escalates privileges.", READ_ONLY)
 
+    if evaluated:
+        return _deny(
+            f"'{evaluated[0]}' evaluates the value of a variable, so this session "
+            f"cannot confirm it is read-only. Write the value out.",
+            READ_ONLY,
+        )
+
+    assigns = any(_ASSIGNMENT_RE.match(token) for tokens in segments for token in tokens)
     for tokens in segments:
+        if shell == "pwsh" and _PWSH_PROPERTY_RE.fullmatch(tokens[0]) and (
+            len(tokens) == 1 or _PWSH_COMPARISON_RE.fullmatch(tokens[1])
+        ) and not _PWSH_PROPERTY_CALL_RE.search(command):
+            continue
         real_targets = [t for t in _redirect_targets(tokens) if t not in _NULL_SINKS]
         if real_targets:
             return _deny(
@@ -1303,6 +1396,12 @@ def _check_bash_read_only(args: Dict[str, Any], shell: Optional[str]) -> Decisio
             return _deny(
                 f"setting '{unsafe_var}' can point a program at other code to run, so "
                 f"this session cannot set it. Run the command without it.",
+                READ_ONLY,
+            )
+        runtime = _runtime_argument(name, rest, tokens, programs, assigns) if shell != "cmd" else None
+        if runtime:
+            return _deny(
+                f"{runtime}, so it cannot be confirmed read-only. Write the arguments out.",
                 READ_ONLY,
             )
         if name is None:

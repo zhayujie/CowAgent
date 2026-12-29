@@ -23,6 +23,30 @@ _STRUCTURAL = "<>&|;()\n{}"
 _MASK = {char: chr(0xE000 + n) for n, char in enumerate(_STRUCTURAL)}
 _UNMASK = str.maketrans({masked: char for char, masked in _MASK.items()})
 
+# Put in front of an expansion while lexing: in double quotes, or bare.
+_QUOTED_EXPANSION, _BARE_EXPANSION = "\ue100", "\ue101"
+_MARKS = str.maketrans("", "", _QUOTED_EXPANSION + _BARE_EXPANSION)
+_EXPANSION_RE = re.compile(r"\$[A-Za-z_0-9{(@*#?!$-]|\x00")
+_BRACE_EXPANSION_RE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+# Variables the shell itself keeps, which hold paths rather than options.
+_PATH_VARIABLE_RE = re.compile(r"\$(?:(?:HOME|PWD)(?![A-Za-z0-9_])|\{(?:HOME|PWD)\})")
+
+# Arithmetic naming a variable, and the parameter forms that evaluate one, so
+# what they do depends on a value not written on the line.
+_ARITHMETIC_NAME_RE = re.compile(r"(?<![\w#])[A-Za-z_]|[$`]")
+# Operands that are always a number.
+_NUMBER_SOURCE_RE = re.compile(
+    r"\$[?#]|\$\(\s*date\s+\+(?:%[sjYmdHMSN])+\s*\)"
+    r"|\$\([^()$`;&<>]*\|\s*wc\s+-[lwc]\s*\)|\$\(\s*wc\s+-[lwc]\s*<\s*[\w./-]+\s*\)"
+)
+_EVALUATING_PARAMETER_RE = re.compile(
+    r"\$\["
+    r"|\$\{[^}]*@P\}"
+    r"|\$\{![A-Za-z_]\w*\}"
+    r"|\$\{[#!]?\w+\[(?![0-9@*]+\])"
+    r"|\$\{\w+:(?![-=?+])(?![\s0-9()+-]*(?::[\s0-9()+-]*)?\})"
+)
+
 # ``<(cmd)`` / ``>(cmd)``: shlex emits ``<(`` as a plain token.
 _PROCESS_SUBST_CHARS = frozenset({"<", ">"})
 
@@ -45,7 +69,15 @@ _ANSI_C_HEX_WIDTH = {"x": 2, "u": 4, "U": 8}
 
 
 class Word(str):
-    """A word holding quoted characters that would otherwise read as syntax."""
+    """A word that is not plain text: it holds quoted characters that would
+    otherwise read as syntax, or parts only known when the line runs.
+
+    ``open``: it could turn into any argument, an option included.
+    ``splits``: it could turn into several words.
+    """
+
+    open = False
+    splits = False
 
 
 def is_operator(token: str) -> bool:
@@ -83,6 +115,8 @@ def _mask_quoted(line: str) -> str:
                 out.append(char + following)
             i += 2
             continue
+        if quote != "'" and _EXPANSION_RE.match(line, i):
+            out.append(_QUOTED_EXPANSION if quote else _BARE_EXPANSION)
         if quote:
             if char == quote:
                 quote = ""
@@ -111,9 +145,28 @@ def lex_line(line: str) -> Optional[List[str]]:
         return None
     words: List[str] = []
     for token in tokens:
-        plain = token.translate(_UNMASK)
-        words.append(Word(plain) if plain != token else token)
+        plain = token.translate(_MARKS).translate(_UNMASK)
+        braces = bool(_BRACE_EXPANSION_RE.search(token))
+        if plain == token and not braces:
+            words.append(token)
+            continue
+        word = Word(plain)
+        word.splits = braces or _BARE_EXPANSION in token
+        word.open = braces or _is_open(token)
+        words.append(word)
     return words
+
+
+def _is_open(token: str) -> bool:
+    found = re.search(f"[{_QUOTED_EXPANSION}{_BARE_EXPANSION}]", token)
+    if not found:
+        return False
+    rest = token.translate(_MARKS)
+    if len(_PATH_VARIABLE_RE.findall(rest)) == len(_EXPANSION_RE.findall(rest)):
+        return False
+    prefix = token[:found.start()]
+    # Text in front that is not a dash keeps a quoted expansion an operand.
+    return _BARE_EXPANSION in token or not prefix or prefix.startswith("-")
 
 
 def cmd_to_posix(line: str) -> str:
@@ -147,7 +200,7 @@ _PWSH_QUOTES = str.maketrans({
 
 def pwsh_to_posix(line: str) -> Optional[str]:
     """Rewrite PowerShell syntax for the lexer: typographic quotes, the backtick
-    escape, comments, and script blocks, whose commands run."""
+    escape, comments and script blocks."""
     line = line.translate(_PWSH_QUOTES)
     out: List[str] = []
     quote = ""
@@ -165,7 +218,7 @@ def pwsh_to_posix(line: str) -> Optional[str]:
         elif char in "'\"":
             quote = char
         elif char == "#" and (not out or out[-1][-1:] in (" ", "\t", "\n", ";", "|", "&", "(")):
-            # A line comment, in which `<#` or a quote opens nothing.
+            # A line comment.
             end = line.find("\n", i)
             i = n if end < 0 else end
             continue
@@ -272,6 +325,10 @@ def _arithmetic_end(text: str, i: int) -> Optional[int]:
     if close < 0:
         return None
     return close + 1 if text.startswith(")", close) else -1
+
+
+def _names_a_value(expression: str) -> bool:
+    return bool(_ARITHMETIC_NAME_RE.search(_NUMBER_SOURCE_RE.sub("0", expression)))
 
 
 def _decode_ansi_c(text: str, i: int) -> Tuple[Optional[str], int]:
@@ -389,6 +446,7 @@ def _starts_word(out: Sequence[str]) -> bool:
 
 def normalize_line(
     command: str, posix: bool = True, comments: bool = True,
+    evaluated: Optional[List[str]] = None,
 ) -> Optional[Tuple[str, List[str]]]:
     """Rewrite ``command`` into what the lexer below can read faithfully.
 
@@ -404,8 +462,12 @@ def normalize_line(
     ``((x))`` is plain grouping, so ``posix`` turns them off. ``comments`` is
     off for cmd, which has no ``#`` comment.
 
+    Forms that evaluate a variable's value are appended to ``evaluated``, when
+    that list is given.
+
     Returns None when the line cannot be read statically.
     """
+    evaluated = [] if evaluated is None else evaluated
     out: List[str] = []
     expansions: List[str] = []
     pending: List[Tuple[str, bool, bool]] = []
@@ -426,6 +488,14 @@ def normalize_line(
             out.append(command[i:i + 2])
             i += 2
             continue
+        if posix and char == "$":
+            form = _EVALUATING_PARAMETER_RE.match(command, i)
+            if form:
+                evaluated.append(form.group())
+            if quote and command.startswith("$((", i):
+                end = _arithmetic_end(command, i) or 0
+                if end > 0 and _names_a_value(command[i + 3:end - 2]):
+                    evaluated.append(command[i:end])
         if posix and char == "`":
             body, i = _read_backticks(command, i)
             if body is None:
@@ -472,6 +542,8 @@ def normalize_line(
                 if found is None:
                     return None
                 expansions.extend(found)
+                if _names_a_value(command[start:end - 2]):
+                    evaluated.append(command[i:end])
                 out.append("0" if char == "$" else "true")
                 i = end
                 continue
@@ -506,6 +578,12 @@ def normalize_line(
                     if found is None:
                         return None
                     expansions.extend(found)
+                    text = "\n".join(body)
+                    evaluated.extend(m.group() for m in _EVALUATING_PARAMETER_RE.finditer(text))
+                    evaluated.extend(
+                        m.group() for m in re.finditer(r"\$\(\([^)]*", text)
+                        if _names_a_value(m.group()[3:])
+                    )
             pending = []
             continue
         if char in "'\"":
