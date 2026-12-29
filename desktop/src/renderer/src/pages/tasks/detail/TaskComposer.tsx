@@ -4,6 +4,8 @@ import { File as FileIcon, Loader2, Paperclip, Square, X } from 'lucide-react'
 import { t } from '../../../i18n'
 import apiClient from '../../../api/client'
 import Tooltip from '../../../components/Tooltip'
+import MicButton, { ComposerTip } from '../../../components/MicButton'
+import { useDictation } from '../../../hooks/useDictation'
 import { PaperPlaneIcon } from '../../../components/icons'
 import type { Attachment } from '../../../types'
 import type { BoardTaskDetail } from '../../../taskTypes'
@@ -40,6 +42,13 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSen
   const fileInputRef = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const mode = composerMode(task)
+  const dictation = useDictation({
+    textareaRef: inputRef,
+    key: () => String(task.id),
+    isComposing: () => composing.current,
+    setText,
+    send: () => void send(),
+  })
 
   useLayoutEffect(() => {
     const el = inputRef.current
@@ -85,6 +94,8 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSen
   const showStop = canStop && !hasContent
   const canSend = !sending && !uploading && task.status !== 'stopping' && hasContent
   const send = async () => {
+    // Sending mid-dictation waits for the words still being recognised.
+    if (dictation.deferSend()) return
     const message = text.trim()
     if (!canSend) return
     if (await onSend(message, files)) {
@@ -125,23 +136,29 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSen
             ))}
           </div>
         )}
-        <textarea
-          ref={inputRef}
-          rows={1}
-          value={text}
-          placeholder={t(mode.placeholder)}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={onPaste}
-          onCompositionStart={() => (composing.current = true)}
-          onCompositionEnd={() => (composing.current = false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !composing.current && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              void send()
-            }
-          }}
-          className="block w-full px-4 pt-3 pb-0 bg-transparent text-content placeholder:text-content-tertiary focus:outline-none text-sm leading-relaxed resize-none overflow-y-auto"
-        />
+        <div className="relative">
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={text}
+            placeholder={t(mode.placeholder)}
+            onChange={(e) => {
+              setText(e.target.value)
+              dictation.onEdit(e.target.value)
+            }}
+            onPaste={onPaste}
+            onCompositionStart={() => (composing.current = true)}
+            onCompositionEnd={() => (composing.current = false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !composing.current && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void send()
+              }
+            }}
+            className="block w-full px-4 pt-3 pb-0 bg-transparent text-content placeholder:text-content-tertiary focus:outline-none text-sm leading-relaxed resize-none overflow-y-auto"
+          />
+          <ComposerTip text={dictation.error} />
+        </div>
         <input
           ref={fileInputRef}
           type="file"
@@ -166,6 +183,7 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSen
           <span className={`flex-1 min-w-0 text-xs truncate ${shownError ? 'text-danger' : 'text-content-tertiary'}`}>
             {shownError || (mode.hint ? t(mode.hint) : '')}
           </span>
+          <MicButton dictation={dictation} />
           {showStop ? (
             <Tooltip label={t('msg_stop')}>
               <button

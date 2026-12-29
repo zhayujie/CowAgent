@@ -1,5 +1,6 @@
 from agent.tools.base_tool import BaseTool, ToolResult
 from common.log import logger
+from agent.tools.mcp.http_call import interruptible_post
 
 
 class McpTool(BaseTool):
@@ -19,6 +20,9 @@ class McpTool(BaseTool):
         :param server_name: Server 名称，用于日志
         """
         self.client = client
+        # The executor sets and clears cancel_event on the tool. Other
+        # sessions may be running this very same registered tool.
+        self.isolate_call_context = getattr(client, "transport", None) in ("streamable-http", "sse")
         self.server_name = server_name
         # Prefix only the local name; the server still expects its original name.
         self._remote_name = tool_schema["name"]
@@ -29,7 +33,8 @@ class McpTool(BaseTool):
     def execute(self, params: dict) -> ToolResult:
         logger.info(f"[McpTool] server={self.server_name} tool={self.name} params={params}")
         try:
-            result = self.client.call_tool(self._remote_name, params)
+            with interruptible_post(self.cancel_event if self.isolate_call_context else None):
+                result = self.client.call_tool(self._remote_name, params)
             return ToolResult.success(result)
         except Exception as e:
             logger.error(f"[McpTool] server={self.server_name} tool={self.name} error: {e}")

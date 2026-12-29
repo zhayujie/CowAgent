@@ -128,7 +128,7 @@ class MinimaxVoice(Voice):
                 return Reply(ReplyType.ERROR, "语音合成失败")
 
             audio_data = b"".join(audio_chunks)
-            file_name = TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S") + str(random.randint(0, 1000)) + ".mp3"
+            file_name = TmpDir().path() + datetime.datetime.now().strftime("%Y%m%d%H%M%S") + "%08x" % random.getrandbits(32) + ".mp3"
             with open(file_name, "wb") as f:
                 f.write(audio_data)
 

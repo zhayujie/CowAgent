@@ -21,6 +21,7 @@ Supports:
 import os
 import re
 import uuid
+from html import unescape
 from html.parser import HTMLParser
 from typing import Dict, Any, Optional, Set
 from urllib.parse import urlparse, unquote, urljoin
@@ -33,6 +34,7 @@ from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, tru
 from agent.tools.utils.url_safety import validate_url_safe, safe_get
 from common.log import logger
 from common.media_download import MediaTooLargeError, read_response, save_response
+from common.pdf_text import pdf_page_text
 from config import conf
 
 
@@ -94,6 +96,19 @@ def _match_document_content_type(content_type: str) -> str:
         if ct_prefix in ct_lower:
             return suffix
     return ""
+
+
+# How an HTML page starts; a BOM, an XML declaration and comments may come first.
+_HTML_START_RE = re.compile(
+    rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _is_html_page(content_type: str, start: bytes) -> bool:
+    """Whether a response is a page. Some servers label plain files text/html, so look inside too."""
+    return "html" in (content_type or "").lower() and _HTML_START_RE.match(start) is not None
+
 
 _CHARSET_RE = re.compile(r'charset\s*=\s*["\']?\s*([\w\-]+)', re.IGNORECASE)
 _META_CHARSET_RE = re.compile(rb'<meta[^>]+charset\s*=\s*["\']?\s*([\w\-]+)', re.IGNORECASE)
@@ -209,6 +224,16 @@ def _parse_content_length(response: requests.Response) -> int:
         return 0
 
 
+def _unwrap_cdata(markup: str) -> str:
+    """Replace each CDATA section with its content.
+
+    Feeds usually wrap headlines and summaries in them, and HTMLParser drops
+    them silently as unknown declarations.
+    """
+    head, *sections = markup.split("<![CDATA[")
+    return head + "".join(section.replace("]]>", "", 1) for section in sections)
+
+
 # Stands in for a <pre> block while the text around it is normalized. Page text
 # can't contain it: the parser drops NUL characters, as browsers do.
 _PRE_MARK = "\0"
@@ -234,20 +259,33 @@ class _PageTextParser(HTMLParser):
         # Decode character references once, in text rather than in markup.
         super().__init__(convert_charrefs=True)
         self.parts = []
-        self.hidden_tag = None
+        self.hidden_tags = []
         self.pre_blocks = []
         self.pre_parts = []
         self.pre_depth = 0
         self.base_url = base_url
+        self.seen_base_href = False
         self.seen_images = set()
 
     def handle_starttag(self, tag, attrs):
-        if self.hidden_tag:
+        # Templates may nest and contain scripts, styles and placeholder images.
+        if tag in ("script", "style", "template"):
+            self.hidden_tags.append(tag)
+        if self.hidden_tags:
             return
-        if tag in ("script", "style"):
-            self.hidden_tag = tag
-        elif tag == "br" or tag in self._BLOCK_TAGS:
+        if tag == "br" or tag in self._BLOCK_TAGS:
             self._line_break(forced=tag == "br")
+        elif tag == "base" and not self.seen_base_href:
+            attributes = dict(attrs)
+            if "href" in attributes:
+                self.seen_base_href = True
+                try:
+                    base = urljoin(self.base_url, (attributes["href"] or "").strip())
+                    parsed = urlparse(base)
+                except ValueError:
+                    return
+                if parsed.scheme in ("http", "https") and parsed.hostname:
+                    self.base_url = base
         elif tag == "img" and not self.pre_depth:
             self._image(dict(attrs))
         if tag == "pre":
@@ -262,8 +300,12 @@ class _PageTextParser(HTMLParser):
                     if v and v.strip() and not v.strip().lower().startswith("data:")), "")
         if not src:
             return
-        url = urljoin(self.base_url, src) if self.base_url else src
-        if urlparse(url).scheme not in ("http", "https") or url in self.seen_images:
+        try:
+            url = urljoin(self.base_url, src) if self.base_url else src
+            scheme = urlparse(url).scheme
+        except ValueError:
+            return
+        if scheme not in ("http", "https") or url in self.seen_images:
             return
         self.seen_images.add(url)
         alt = re.sub(r"[\[\]\s]+", " ", attrs.get("alt") or "").strip()
@@ -271,9 +313,9 @@ class _PageTextParser(HTMLParser):
         self.parts.append(f"![{alt}]({url})")
 
     def handle_endtag(self, tag):
-        if self.hidden_tag:
-            if tag == self.hidden_tag:
-                self.hidden_tag = None
+        if self.hidden_tags:
+            if tag == self.hidden_tags[-1]:
+                self.hidden_tags.pop()
         elif tag in self._BLOCK_TAGS:
             if tag == "pre" and self.pre_depth:
                 self.pre_depth -= 1
@@ -283,7 +325,7 @@ class _PageTextParser(HTMLParser):
 
     def handle_data(self, data):
         data = data.replace(_PRE_MARK, "")
-        if data and not self.hidden_tag:
+        if data and not self.hidden_tags:
             (self.pre_parts if self.pre_depth else self.parts).append(data)
 
     def close(self):
@@ -361,7 +403,10 @@ class WebFetch(BaseTool):
             return ToolResult.fail(f"Error: {e}")
 
         if _is_document_url(url):
-            return self._fetch_document(url)
+            result = self._fetch_document(url)
+            if result is not None:
+                return result
+            # A page about the file, such as a README.md on GitHub: read it as a page.
 
         if provider == "deepseek":
             return self._fetch_deepseek(url)
@@ -633,10 +678,17 @@ class WebFetch(BaseTool):
             response.encoding = self._detect_encoding(response)
             html = response.text
             media_type = content_type.split(";", 1)[0].strip().lower()
-            if media_type in ("text/plain", "application/json"):
+            # Markdown, CSV and other text formats are returned as served: the
+            # page parser drops anything shaped like a tag ("List<String>") and
+            # collapses spacing and indentation.
+            if media_type == "application/json" or (
+                media_type.startswith("text/") and "html" not in media_type and "xml" not in media_type
+            ):
                 title = "Untitled"
                 text = html
             else:
+                if "xml" in media_type:
+                    html = _unwrap_cdata(html)
                 title = self._extract_title(html)
                 text = self._extract_text(html, response.url or url)
 
@@ -648,8 +700,11 @@ class WebFetch(BaseTool):
     # ---- Document fetching ----
 
     def _fetch_document(self, url: str, suffix: Optional[str] = None,
-                        response: Optional[requests.Response] = None) -> ToolResult:
-        """Download or reuse a document response and extract its text content."""
+                        response: Optional[requests.Response] = None) -> Optional[ToolResult]:
+        """Download or reuse a document response and extract its text content.
+
+        Returns None when the URL answers with an HTML page instead of the file it names.
+        """
         try:
             suffix = suffix or _get_url_suffix(url)
             parsed = urlparse(url)
@@ -693,8 +748,15 @@ class WebFetch(BaseTool):
                 self._cleanup_file(local_path)
                 return ToolResult.fail(f"Error: Failed to download file: {e}")
 
+            content_type = response.headers.get("Content-Type", "")
+            with open(local_path, "rb") as f:
+                is_page = _is_html_page(content_type, f.read(4096))
+            if is_page:
+                self._cleanup_file(local_path)
+                return None
+
             try:
-                charset = _extract_charset_from_content_type(response.headers.get("Content-Type", ""))
+                charset = _extract_charset_from_content_type(content_type)
                 text = self._parse_document(local_path, suffix, charset=charset)
             except Exception as e:
                 self._cleanup_file(local_path)
@@ -713,7 +775,12 @@ class WebFetch(BaseTool):
             file_size = os.path.getsize(local_path)
             header = f"[Document: {filename} | Size: {format_size(file_size)} | Saved to: {local_path}]\n\n"
 
-            if truncation.truncated:
+            if truncation.first_line_exceeds_limit:
+                # Bound the slice before encoding and drop any incomplete final character.
+                limit = truncation.max_bytes
+                result_text = text[:limit].encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+                header += "[Content truncated: showing a partial first line]\n\n"
+            elif truncation.truncated:
                 header += f"[Content truncated: showing {truncation.output_lines} of {truncation.total_lines} lines]\n\n"
 
             return ToolResult.success(header + result_text)
@@ -749,8 +816,8 @@ class WebFetch(BaseTool):
         reader = PdfReader(file_path)
         text_parts = []
         for page_num, page in enumerate(reader.pages, 1):
-            page_text = page.extract_text()
-            if page_text and page_text.strip():
+            page_text = pdf_page_text(page)
+            if page_text.strip():
                 text_parts.append(f"--- Page {page_num}/{len(reader.pages)} ---\n{page_text}")
 
         return "\n\n".join(text_parts)
@@ -894,7 +961,9 @@ class WebFetch(BaseTool):
     @staticmethod
     def _extract_title(html: str) -> str:
         match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
-        return match.group(1).strip() if match else "Untitled"
+        # As in a browser tab: character references decoded, whitespace collapsed.
+        title = " ".join(unescape(match.group(1)).split()) if match else ""
+        return title or "Untitled"
 
     @staticmethod
     def _extract_text(html: str, base_url: str = "") -> str:

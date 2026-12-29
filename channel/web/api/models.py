@@ -26,6 +26,7 @@ from channel.web.core._common import (
 )
 from channel.web.core.providers import (
     PROVIDER_MODELS,
+    chat_provider_ids,
     is_real_key,
     legacy_custom_in_use,
     mask_key,
@@ -81,6 +82,9 @@ def _models_endpoint(provider_id: str, api_base: str) -> str:
         base += "/v1"
     if provider_id == "minimax" and not base.endswith(("/v1", "/models")):
         base += "/v1"
+    # DashScope's SDK base (/api/v1) has no model list; the compatible route does.
+    if provider_id == "dashscope" and base.endswith("/api/v1"):
+        base = base[: -len("/api/v1")] + "/compatible-mode/v1"
     if base.endswith("/models"):
         return base
     return base + "/models"
@@ -329,7 +333,7 @@ class ModelsHandler:
 
     # Capability -> provider ids drawn from PROVIDER_MODELS.
     # Order doubles as the auto-pick order (mirrors Bridge._auto_pick_*).
-    _ASR_PROVIDERS = ["deepseek", "openai", "dashscope", "zhipu", "mimo", "cowagent", "linkai"]
+    _ASR_PROVIDERS = ["dashscope", "volcengine", "deepseek", "openai", "zhipu", "mimo", "cowagent", "linkai"]
     # Web-console white-list. Other vendors stay usable via direct config.
     _TTS_PROVIDERS = ["deepseek", "openai", "minimax", "dashscope", "mimo", "cowagent", "linkai"]
 
@@ -388,7 +392,11 @@ class ModelsHandler:
             {"value": "whisper-1",              "hint": "2027-02-26 下线"},
         ],
         "dashscope": [
-            {"value": "qwen3-asr-flash", "hint": "覆盖普通话、方言与主流外语"},
+            {"value": "qwen-audio-3.1-asr-flash-message", "hint": "流式 · 边说边出文字"},
+            {"value": "qwen3-asr-flash", "hint": "非流式 · 说完再识别"},
+        ],
+        "volcengine": [
+            {"value": "volc.seedasr.sauc.duration", "hint": "豆包流式语音识别 2.0 · 边说边出文字"},
         ],
         "zhipu": [
             {"value": "glm-asr-2512", "hint": "智谱语音识别"},
@@ -398,6 +406,8 @@ class ModelsHandler:
         ],
         "cowagent": [
             {"value": "", "hint": "默认"},
+            {"value": "qwen-audio-3.1-asr-flash-message", "hint": "通义千问 · 流式"},
+            {"value": "seed-asr-2.0", "hint": "豆包 · 流式"},
             {"value": "deepseek-asr", "hint": "DeepSeek"},
             {"value": "seed-asr", "hint": "豆包语音识别 · 中英文"},
         ],
@@ -406,6 +416,8 @@ class ModelsHandler:
         # value means "let the gateway pick its default engine".
         "linkai": [
             {"value": "", "hint": "默认"},
+            {"value": "qwen-audio-3.1-asr-flash-message", "hint": "通义千问 · 流式"},
+            {"value": "doubao-asr-2.0", "hint": "豆包 · 流式"},
             {"value": "deepseek-asr", "hint": "DeepSeek"},
             {"value": "doubao", "hint": "火山豆包"},
             {"value": "whisper-1", "hint": "OpenAI Whisper"},
@@ -699,12 +711,12 @@ class ModelsHandler:
             const.GPT_4o,
         ],
         "doubao":    [const.DOUBAO_SEED_2_1_PRO, const.DOUBAO_SEED_2_1_TURBO, const.DOUBAO_SEED_2_PRO],
-        "moonshot":  [const.KIMI_K2_6],
+        "moonshot":  [const.KIMI_K3_2_FLASH, const.KIMI_K2_6],
         "dashscope": [const.QWEN38_FLASH, const.QWEN37_PLUS, const.QWEN36_PLUS],
         # claude-sonnet-5 stays first here (unlike the chat lists): the first
         # entry is the auto-picked vision model, and image understanding does
         # not justify the Opus price.
-        "claudeAPI": [const.CLAUDE_SONNET_5, const.CLAUDE_OPUS_5_5, const.CLAUDE_SONNET_5_5, const.CLAUDE_HAIKU_5_5, const.CLAUDE_OPUS_5, const.CLAUDE_FABLE_5_1, const.CLAUDE_FABLE_5, const.CLAUDE_4_8_OPUS, const.CLAUDE_4_7_OPUS, const.CLAUDE_4_6_SONNET, const.CLAUDE_4_6_OPUS],
+        "claudeAPI": [const.CLAUDE_SONNET_5, const.CLAUDE_OPUS_5_6, const.CLAUDE_SONNET_5_6, const.CLAUDE_OPUS_5_5, const.CLAUDE_SONNET_5_5, const.CLAUDE_HAIKU_5_5, const.CLAUDE_OPUS_5, const.CLAUDE_FABLE_5_1, const.CLAUDE_FABLE_5, const.CLAUDE_4_8_OPUS, const.CLAUDE_4_7_OPUS, const.CLAUDE_4_6_SONNET, const.CLAUDE_4_6_OPUS],
         "gemini":    [const.GEMINI_4_NEON, const.GEMINI_4_CARBON, const.GEMINI_4_HYDROGEN, const.GEMINI_4_ARGON, const.GEMINI_38_FLASH, const.GEMINI_37_FLASH, const.GEMINI_36_FLASH, const.GEMINI_35_FLASH, const.GEMINI_31_FLASH_LITE_PRE, const.GEMINI_31_PRO_PRE, const.GEMINI_3_FLASH_PRE],
         "qianfan":   [const.ERNIE_45_TURBO_VL],
         # glm-5.3-flash is natively multimodal and dispatched as-is; the
@@ -751,6 +763,7 @@ class ModelsHandler:
             const.QWEN38_FLASH,
             const.QWEN37_PLUS,
             const.DOUBAO_SEED_2_1_PRO,
+            const.KIMI_K3_2_FLASH,
             const.KIMI_K2_6,
             const.CLAUDE_SONNET_5,
             const.CLAUDE_FABLE_5_1,
@@ -803,6 +816,7 @@ class ModelsHandler:
             "gpt-image-2.6-flare",
             "gpt-image-2.6-sunburst",
             {"value": "gemini-nano-banana-2.1", "hint": "Nano Banana 2.1"},
+            {"value": "gemini-nano-banana-3", "hint": "Nano Banana 3"},
             "gpt-image-2",
             {"value": "gemini-3.1-flash-image-preview", "hint": "Nano Banana 2"},
             {"value": "gemini-3-pro-image-preview",     "hint": "Nano Banana Pro"},
@@ -1062,7 +1076,7 @@ class ModelsHandler:
         provider_ids = []
         custom_cards = cls._custom_provider_cards(local_config)
         keep_legacy_custom = legacy_custom_in_use(local_config)
-        for pid in PROVIDER_MODELS.keys():
+        for pid in chat_provider_ids():
             if pid == "custom" and custom_cards:
                 provider_ids.extend(c["id"] for c in custom_cards)
                 if keep_legacy_custom:
@@ -1090,7 +1104,7 @@ class ModelsHandler:
         model lists, so a vendor without a catalog still offers its presets
         while a catalogued one offers its catalog instead.
         """
-        return {pid: list(provider_model_names(pid)) for pid in PROVIDER_MODELS}
+        return {pid: list(provider_model_names(pid)) for pid in chat_provider_ids()}
 
     @classmethod
     def _chat_fallback_capability(cls, local_config: dict) -> dict:
@@ -1163,7 +1177,7 @@ class ModelsHandler:
     # OpenAI are handled separately below so use_linkai can promote LinkAI
     # to the front of the chain.
     _VISION_AUTO_ORDER = [
-        ("moonshot",  "moonshot_api_key",  const.KIMI_K2_6),
+        ("moonshot",  "moonshot_api_key",  const.KIMI_K3_2_FLASH),
         ("doubao",    "ark_api_key",       const.DOUBAO_SEED_2_PRO),
         ("dashscope", "dashscope_api_key", const.QWEN37_PLUS),
         ("claudeAPI", "claude_api_key",    const.CLAUDE_SONNET_5),
@@ -1323,10 +1337,21 @@ class ModelsHandler:
         # current selection. `suggested_provider` previews which vendor
         # the bridge auto-picker would land on (purely a UX hint, NOT
         # persisted). Once the user saves a vendor, we lock onto it.
+        from bridge.bridge import STREAMING_ASR
+        from voice.live import streaming_providers
         explicit = (local_config.get("voice_to_text") or "").strip().lower()
         suggested = ""
         if not explicit:
-            for pid in cls._ASR_PROVIDERS:
+            # Same order as Bridge._voice_to_text_chain: vendors that stream,
+            # the main model's vendor, the rest.
+            main = cls._chat_capability(local_config).get("current_provider") or ""
+            first = [*STREAMING_ASR, main]
+            for pid in first + [p for p in cls._ASR_PROVIDERS if p not in first]:
+                if pid.startswith("custom:"):
+                    suggested = pid
+                    break
+                if pid not in cls._ASR_PROVIDERS:
+                    continue
                 meta = PROVIDER_MODELS.get(pid) or {}
                 key_field = meta.get("api_key_field")
                 if key_field and is_real_key(local_config.get(key_field, "")):
@@ -1344,6 +1369,7 @@ class ModelsHandler:
             "suggested_provider": suggested,
             "current_model": (local_config.get("voice_to_text_model") or "") if explicit else "",
             "providers": providers,
+            "streaming_providers": streaming_providers(),
             "provider_models": cls._apply_catalog(cls._ASR_PROVIDER_MODELS, "asr", custom_cards),
         }
 
@@ -1691,6 +1717,7 @@ class ModelsHandler:
         "qwen3.7-plus": {"context_window": 1000000},
         "qwen3.7-max": {"context_window": 1000000},
         "qwen3.6-plus": {"context_window": 128000},
+        "kimi-k3.2-flash": {"capabilities": ["text", "vision"], "context_window": 1048576, "max_output_tokens": 131072},
         "kimi-k3.1-pro": {"capabilities": ["text", "vision"], "context_window": 1048576, "max_output_tokens": 131072},
         "kimi-k3.1-pro-highspeed": {"capabilities": ["text", "vision"], "context_window": 1048576, "max_output_tokens": 131072},
         "kimi-k3": {"capabilities": ["text", "vision"], "context_window": 1048576},
@@ -1737,6 +1764,8 @@ class ModelsHandler:
         "gpt-4.1": {"context_window": 1047576, "max_output_tokens": 32768},
         "gpt-4.1-mini": {"context_window": 1047576, "max_output_tokens": 32768},
         "gpt-4o": {"context_window": 128000, "max_output_tokens": 16384},
+        "claude-opus-5-6": {"context_window": 1000000, "max_output_tokens": 128000},
+        "claude-sonnet-5-6": {"context_window": 1000000, "max_output_tokens": 128000},
         "claude-opus-5-5": {"context_window": 1000000, "max_output_tokens": 128000},
         "claude-sonnet-5-5": {"context_window": 1000000, "max_output_tokens": 128000},
         "claude-haiku-5-5": {"context_window": 1000000, "max_output_tokens": 128000},
@@ -2875,7 +2904,7 @@ class ModelsHandler:
         instead.
         """
         provider = (data.get("provider") or "bocha").strip().lower()
-        if provider not in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "tinyfish"):
+        if provider not in ("bocha", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "tinyfish", "seltz"):
             return json.dumps({"status": "error", "message": f"unsupported search provider: {provider!r}"})
 
         if provider in ("anysearch", "keenable"):

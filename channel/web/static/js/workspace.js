@@ -907,6 +907,12 @@ document.addEventListener('click', async (e) => {
 // Inline path chips: turn local paths mentioned in text into clickable chips
 // =====================================================================
 const WS_PATH_EXTS = Object.values(WS_KIND_BY_EXT).flat().join('|');
+// What a file or folder name is made of here: \w, dots, dashes, Chinese, accented
+// Latin, combining marks (macOS stores й and ü as two characters), Greek, Cyrillic,
+// Korean. Scripts that can join a word to the path without a space (Japanese kana,
+// Thai, Arabic, Hebrew) stay out, or that word would become part of the path.
+const WS_NAME_CHARS = '\\w.\\-\\u4e00-\\u9fa5'
+    + '\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u1e00-\\u1eff\\u0300-\\u052f\\u1100-\\u11ff\\uac00-\\ud7a3';
 // Absolute (/Users/..., C:\...), home-relative (~/cow/...) or workspace-relative
 // (websites/report.html) paths, always anchored on a known file extension and
 // containing at least one separator, which keeps prose like "see report.html"
@@ -915,7 +921,7 @@ const WS_PATH_EXTS = Object.values(WS_KIND_BY_EXT).flat().join('|');
 // (CJK included) means a match only starts where a path-like run starts; else
 // each CJK char is a start and long Chinese paragraphs scan in quadratic time.
 const WS_PATH_RE = new RegExp(
-    '(^|[^\\w/\\\\.~:\\-\\u4e00-\\u9fa5])((?:~\\/|\\/|[A-Za-z]:\\\\)?(?:[\\w.\\-\\u4e00-\\u9fa5]+[\\/\\\\])+[\\w.\\-\\u4e00-\\u9fa5]+\\.(?:'
+    `(^|[^/\\\\~:${WS_NAME_CHARS}])((?:~\\/|\\/|[A-Za-z]:\\\\)?(?:[${WS_NAME_CHARS}]+[\\/\\\\])+[${WS_NAME_CHARS}]+\\.(?:`
     + WS_PATH_EXTS + '))(?=$|[^\\w.\\-\\u4e00-\\u9fa5]|$)',
     'gi'
 );

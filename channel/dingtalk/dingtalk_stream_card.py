@@ -132,6 +132,8 @@ class DingTalkCardStreamer:
         self.cancelled = False
         self.committed = ""
         self.current = ""
+        # Length of the part of ``current`` that belongs to finished messages.
+        self._ended_len = 0
         self._lock = threading.Lock()
         self._queue: queue.Queue = queue.Queue()
         self._worker: Optional[threading.Thread] = None
@@ -147,6 +149,12 @@ class DingTalkCardStreamer:
             if self.disabled:
                 return
 
+        if event_type == "message_start":
+            # Repeated when the model call is retried: drop the failed attempt.
+            with self._lock:
+                self.current = self.current[:self._ended_len]
+            return
+
         if event_type == "message_update":
             delta = data.get("delta") or ""
             if not delta:
@@ -160,12 +168,13 @@ class DingTalkCardStreamer:
 
         if event_type == "message_end":
             tool_calls = data.get("tool_calls") or []
-            if not tool_calls:
-                return
             with self._lock:
-                if self.current.strip():
+                if tool_calls and self.current.strip():
                     self.committed += self.current.rstrip() + "\n\n---\n\n"
                     self.current = ""
+                self._ended_len = len(self.current)
+            if not tool_calls:
+                return
             if self.card is not None:
                 self._enqueue_stream(force=True)
             return

@@ -57,7 +57,7 @@ _MODEL_SPECS = {
     # MiniMax-M3.1-Flash: 1M context, 512K max output.
     "minimax": {"prefix": "minimax-m3.1-flash", "window": 1000000, "max_output": 524288,
                 "fallback_window": 128000},
-    # Kimi K3 / K3.1 Pro / Highspeed: 1M context, 128K default max output.
+    # Kimi K3 / K3.1 Pro / K3.2 Flash: 1M context, 128K default max output.
     "kimi": {"prefix": "kimi-k3", "window": 1048576, "max_output": 131072,
              "fallback_window": 128000},
 }
@@ -272,10 +272,16 @@ class Agent:
         The working directory is where the user's work belongs; the Agent's own
         state root has to stay writable regardless, or memory, skills and
         knowledge - which live there by design - would break in project mode.
+        An Agent on the shared knowledge base writes to that one as well.
         """
+        from agent.tools.utils.memory_path import shared_knowledge_root
+
         roots = [self.effective_cwd()]
         if self.workspace_dir:
             roots.append(self.workspace_dir)
+            shared = shared_knowledge_root(self.workspace_dir)
+            if shared:
+                roots.append(shared)
         return roots
 
     def protected_paths(self) -> list:
@@ -554,8 +560,8 @@ class Agent:
         estimates the trimmer budgets against (`_estimate_*`), not real
         tokenizer output — hence `estimated` in the payload.
 
-        `used` may exceed `limit`: the trimmer budgets the system prompt and
-        history but not the tool schemas, which still occupy the window.
+        `used` may exceed `limit`: this chart counts all available tool
+        definitions, while the trimmer budgets for on-demand MCP retrieval.
 
         :return: Usage dict with a `breakdown` of system/tools/history/free.
         """
@@ -880,7 +886,7 @@ class Agent:
                 with self.messages_lock:
                     self.messages.clear()
                     logger.info("[Agent] Cleared Agent message history after executor recovery")
-            elif executor.failed_transiently:
+            elif executor.keep_failed_run:
                 # The stored history already holds this run's query and steps;
                 # keep them here too, or a follow-up starts without them.
                 with self.messages_lock:

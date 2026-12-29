@@ -93,6 +93,7 @@ const FAILURE_KEYS: Record<string, MessageKey> = {
   invalid_code: 'assets_err_code',
   locked: 'assets_err_locked',
   unreachable: 'assets_err_join_unreachable',
+  git_unreachable: 'assets_err_git_unreachable',
   self: 'assets_err_self',
   is_hub: 'assets_err_is_hub',
   is_client: 'assets_err_is_client',

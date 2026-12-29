@@ -86,7 +86,10 @@ class MemoryGetTool(BaseTool):
         from agent.tools.base_tool import ToolResult
         
         path = args.get("path")
-        start_line = args.get("start_line", 1)
+        start_line = args.get("start_line")
+        if start_line is None:
+            # Models send an explicit null for an optional argument too.
+            start_line = 1
         num_lines = args.get("num_lines")
         
         if not path:

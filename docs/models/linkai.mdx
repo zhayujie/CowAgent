@@ -40,7 +40,7 @@ Once configured, the Agent's Vision tool automatically calls multimodal models v
 }
 ```
 
-Available models: `deepseek-flash` (default), `gpt-4.1-mini`, `gpt-5.4-mini`, `qwen3.8-flash`, `qwen3.7-plus`, `doubao-seed-2-1-pro-260628`, `kimi-k2.6`, `claude-sonnet-5`, `claude-fable-5-1`, `claude-fable-5`, `gemini-3.1-flash-lite-preview`, etc.
+Available models: `deepseek-flash` (default), `gpt-4.1-mini`, `gpt-5.4-mini`, `qwen3.8-flash`, `qwen3.7-plus`, `doubao-seed-2-1-pro-260628`, `kimi-k3.2-flash`, `kimi-k2.6`, `claude-sonnet-5`, `claude-fable-5-1`, `claude-fable-5`, `gemini-3.1-flash-lite-preview`, etc.
 
 ## Image Generation
 
@@ -61,6 +61,7 @@ Available models: `deepseek-flash` (default), `gpt-4.1-mini`, `gpt-5.4-mini`, `q
 | `gpt-image-2.6-flare` | OpenAI |
 | `gpt-image-2.6-sunburst` | OpenAI |
 | `gemini-nano-banana-2.1` | Nano Banana 2.1 |
+| `gemini-nano-banana-3` | Nano Banana 3 |
 | `gpt-image-2` | OpenAI |
 | `gemini-3.1-flash-image-preview` | Nano Banana 2 |
 | `gemini-3-pro-image-preview` | Nano Banana Pro |
@@ -74,7 +75,7 @@ Available models: `deepseek-flash` (default), `gpt-4.1-mini`, `gpt-5.4-mini`, `q
 }
 ```
 
-Credentials are automatically reused from `linkai_api_key`. Pick the recognition engine with `voice_to_text_model`: leave it empty for the gateway default, or set `doubao`, `whisper-1`, `baidu` or `deepseek-asr`.
+Credentials are automatically reused from `linkai_api_key`. Pick the recognition engine with `voice_to_text_model`: leave it empty for the gateway default, or set `qwen-audio-3.1-asr-flash-message` or `doubao-asr-2.0`, or `deepseek-asr`, `doubao`, `whisper-1` or `baidu`. With the default and the first two, text appears while you speak.
 
 ## Text-to-Speech (TTS)
 

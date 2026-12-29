@@ -9,6 +9,10 @@ import { ContactAvatar } from './channelUi'
 
 type Profile = { slug: string; name: string }
 
+// One person or group may have met several bots, under one id or one per bot.
+const accountsOf = (c: Contact) => (c.accounts?.length ? c.accounts : [{ instance_id: c.instance_id, id: c.id }])
+const hasOneId = (c: Contact) => accountsOf(c).every((a) => a.id === c.id)
+
 // The name a contact falls back to when neither the owner nor the channel named it.
 const defaultName = (c: Contact) => (c.channel_type === 'web' ? tf('contacts_web_visitor', { id: c.id.slice(-6) }) : c.id)
 
@@ -25,6 +29,7 @@ const UsersTab: React.FC<{
   const [rows, setRows] = useState<Contact[] | null>(null)
   const [sources, setSources] = useState<string[]>([])
   const [profiles, setProfiles] = useState<Profile[]>([])
+  const [bots, setBots] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState<Contact | null>(null)
 
   useEffect(() => {
@@ -39,6 +44,7 @@ const UsersTab: React.FC<{
       setRows(data.contacts || [])
       setSources(data.sources || [])
       setProfiles(data.profiles || [])
+      setBots(data.bots || {})
     } catch (e) {
       onNotice((e as Error).message || t('channels_save_error'))
     }
@@ -52,12 +58,17 @@ const UsersTab: React.FC<{
   // Every source there is, not just those in the filtered rows.
   const allSources = Array.from(new Set([...channelSources, ...sources, ...(source ? [source] : [])]))
 
+  const botName = (instanceId: string) => bots[instanceId] || instanceId
+
   const where = (c: Contact, reported = '') => {
     const web = c.channel_type === 'web'
     const parts = [label(c.channel_type)]
     if (reported) parts.push(reported)
     if (web) parts.push(profiles.find((p) => p.slug === c.instance_id)?.name || c.instance_id)
-    else if (c.instance_id && c.instance_id !== c.channel_type) parts.push(c.instance_id)
+    else {
+      const met = accountsOf(c).map((a) => a.instance_id).filter((id) => id && id !== c.channel_type)
+      if (met.length) parts.push(met.map(botName).join(', '))
+    }
     return parts.join(' · ')
   }
 
@@ -107,7 +118,8 @@ const UsersTab: React.FC<{
                     {c.role === 'admin' ? tag(t('channel_access_admins')) : c.kind === 'group' ? tag(t('contacts_group')) : null}
                   </div>
                   <div className="text-xs text-content-tertiary truncate">
-                    {where(c, reported)} · <span className="font-mono">{c.id}</span>
+                    {where(c, reported)}
+                    {hasOneId(c) && <> · <span className="font-mono">{c.id}</span></>}
                   </div>
                 </div>
                 <div className="text-xs text-content-tertiary text-right whitespace-nowrap">
@@ -122,7 +134,11 @@ const UsersTab: React.FC<{
       {editing && (
         <ContactEditor
           contact={editing}
-          meta={`${where(editing)} · ${editing.id}`}
+          meta={
+            hasOneId(editing)
+              ? [`${where(editing)} · ${editing.id}`]
+              : accountsOf(editing).map((a) => `${botName(a.instance_id)} · ${a.id}`)
+          }
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)
@@ -164,7 +180,7 @@ function cropAvatar(file: File): Promise<string> {
 /** The owner's own name and avatar for a contact, shown instead of the channel's. */
 const ContactEditor: React.FC<{
   contact: Contact
-  meta: string
+  meta: string[]
   onClose: () => void
   onSaved: () => void
   onNotice: (text: string) => void
@@ -234,7 +250,9 @@ const ContactEditor: React.FC<{
               </button>
             )}
           </div>
-          <p className="mt-1 text-xs text-content-tertiary truncate">{meta}</p>
+          {meta.map((line) => (
+            <p key={line} className="mt-1 text-xs text-content-tertiary break-all">{line}</p>
+          ))}
         </div>
         <input
           ref={fileRef}

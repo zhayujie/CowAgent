@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from queue import Empty
 
 from bridge.context import *
@@ -25,8 +26,62 @@ except Exception:
 handler_pool = ThreadPoolExecutor(max_workers=8)  # 处理消息的线程池
 
 
+# Who started each run in progress, by (agent, session); None for the owner's
+# own front ends.
+_run_starters: dict = {}
+_run_starters_lock = threading.Lock()
+
+
+@contextmanager
+def _running_for(context):
+    key = (context.get("agent_id") or "", context.get("session_id"))
+    access = context.get("access")
+    entry = [access.sender_id if access is not None else None]
+    with _run_starters_lock:
+        _run_starters.setdefault(key, []).append(entry)
+    try:
+        yield
+    finally:
+        with _run_starters_lock:
+            entries = _run_starters.get(key, [])
+            for index, item in enumerate(entries):
+                if item is entry:
+                    del entries[index]
+                    break
+            if not entries:
+                _run_starters.pop(key, None)
+
+
+def _started_every_run(agent_id, session_id, sender_id) -> bool:
+    with _run_starters_lock:
+        entries = _run_starters.get((agent_id or "", session_id), [])
+        return bool(sender_id and entries) and all(entry[0] == sender_id for entry in entries)
+
+
 class DeliveryUncertainError(RuntimeError):
     """The receiver may already have the reply. Do not send it again."""
+
+
+# A bare URL in running text ends at whitespace or CJK/fullwidth/Arabic
+# punctuation. CJK replies put no space after a URL, so a plain [^\s]+ run
+# swallows the following punctuation and any later URL into one match. The
+# punctuation is listed explicitly: whole Unicode blocks (\u3000-\u303f,
+# \uff00-\uffef) also hold letters and digits that are valid in file names
+# (fullwidth digits, halfwidth katakana, the iteration mark U+3005).
+_BARE_URL_CHARS = r'[^\s\u3001\u3002\u3008-\u3011\u201c\u201d\u2026\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f\u060c\u061b]'
+
+# What follows the file extension of a media URL is part of it: a query string
+# (a signed URL fails without it), a fragment, a CDN suffix (a.jpg!small,
+# a.png/revision/latest), or more of the query when the extension is inside it
+# (/_next/image?url=%2Fa.png&w=640). ASCII only, as CJK text can follow a URL
+# without a space, and without the punctuation that ends a sentence.
+_URL_SUFFIX = r'(?:[?#&%!@~/][A-Za-z0-9\-._~:/?#@!$&+,;=%]*(?<![.,:;!?#@~/]))?'
+
+# The file extension in a link's path tells what it is, whatever syntax it is in.
+_MEDIA_TYPES = {
+    '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image',
+    '.mp4': 'video', '.avi': 'video', '.mov': 'video', '.wmv': 'video', '.flv': 'video',
+}
 
 
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑
@@ -165,7 +220,9 @@ class ChatChannel(Channel):
                     logger.warning(f"[chat_channel] Nickname '{nick_name}' in blacklist, ignore")
                     return None
 
-                match_prefix = check_prefix(content, conf().get("single_chat_prefix", [""]))
+                # An empty or null list means no prefix is required; the web
+                # channel already adds none to the message in that case.
+                match_prefix = check_prefix(content, conf().get("single_chat_prefix") or [""])
                 if match_prefix is not None:  # 判断如果匹配到自定义前缀，则返回过滤掉前缀+空格后的内容
                     content = content.replace(match_prefix, "", 1).strip()
                 elif context["origin_ctype"] == ContextType.VOICE:  # 如果源消息是私聊的语音消息，允许不匹配前缀，放宽条件
@@ -200,12 +257,18 @@ class ChatChannel(Channel):
         # The single point where an inbound message is bound to an identity.
         # Everything below reads it from the ambient context instead of being
         # handed a workspace path.
-        access = contacts.resolve(context, self)
+        if "resolved_access" in context:
+            # Already resolved, and counted, by produce().
+            access = context["resolved_access"]
+            del context["resolved_access"]
+        else:
+            access = contacts.resolve(context, self)
         context["access"] = access
         with use_identity(self._identity_for(context)), contacts.use_access(access):
             logger.debug("[chat_channel] handling context: {}".format(context))
             # reply的构建步骤
-            reply = self._generate_reply(context)
+            with _running_for(context):
+                reply = self._generate_reply(context)
 
             logger.debug("[chat_channel] decorating reply: {}".format(reply))
 
@@ -287,19 +350,29 @@ class ChatChannel(Channel):
                 reply = self._safe_voice_to_text(stt_path)
                 if reply is None:
                     reply = Reply(ReplyType.ERROR, "语音识别失败，请重试或发送文字消息")
-                # Remove each temp file independently so one failure doesn't skip the other.
-                for path in {file_path, wav_path}:
-                    try:
-                        os.remove(path)
-                    except Exception:
-                        pass
+                try:
+                    if reply.type == ReplyType.TEXT:
+                        new_context = self._compose_context(ContextType.TEXT, reply.content, **context.kwargs)
+                        if not new_context:
+                            return
+                        # A channel's own _compose_context may derive another
+                        # session id; the transcript belongs to the conversation
+                        # the voice message was queued under.
+                        if context.get("session_id"):
+                            new_context["session_id"] = context["session_id"]
+                        voice_url = self._keep_recording(file_path, stt_path, new_context)
+                        if voice_url:
+                            new_context["voice_url"] = voice_url
+                finally:
+                    # Remove each temp file independently so one failure doesn't skip the other.
+                    for path in {file_path, wav_path}:
+                        try:
+                            os.remove(path)
+                        except Exception:
+                            pass
 
                 if reply.type == ReplyType.TEXT:
-                    new_context = self._compose_context(ContextType.TEXT, reply.content, **context.kwargs)
-                    if new_context:
-                        reply = self._generate_reply(new_context)
-                    else:
-                        return
+                    reply = self._generate_reply(new_context)
             elif context.type == ContextType.IMAGE:  # 图片消息，当前仅做下载保存到本地的逻辑
                 memory.USER_IMAGE_CACHE[context["session_id"]] = {
                     "path": context.content,
@@ -313,6 +386,18 @@ class ChatChannel(Channel):
                 logger.warning("[chat_channel] unknown context type: {}".format(context.type))
                 return
         return reply
+
+    @staticmethod
+    def _keep_recording(path, decoded_path, context) -> str:
+        """Keep a voice message for playback in the conversation; "" when it cannot be."""
+        try:
+            from bridge.bridge import Bridge
+            from voice import recordings
+            agent_id = Bridge().get_agent_bridge().route_context(context)
+            return recordings.keep(path, decoded_path, agent_id)
+        except Exception as e:
+            logger.warning(f"[chat_channel] could not keep the voice message: {e}")
+            return ""
 
     def _safe_text_to_voice(self, text):
         """Synthesise ``text`` into a voice Reply, or ``None`` when TTS is unusable.
@@ -473,23 +558,20 @@ class ChatChannel(Channel):
             (r'!\[.*?\]\(([^\)]+)\)', 'image'),   # ![alt](url) - 默认图片
             (r'<img[^>]+src=["\']([^"\']+)["\']', 'image'),  # <img src="url">
             (r'<video[^>]+src=["\']([^"\']+)["\']', 'video'),  # <video src="url">
-            (r'https?://[^\s]+\.(?:jpg|jpeg|png|gif|webp)', 'image'),  # 直接的图片URL
-            (r'https?://[^\s]+\.(?:mp4|avi|mov|wmv|flv)', 'video'),  # 直接的视频URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:jpg|jpeg|png|gif|webp){_URL_SUFFIX}', 'image'),  # 直接的图片URL
+            (rf'https?://{_BARE_URL_CHARS}+\.(?:mp4|avi|mov|wmv|flv){_URL_SUFFIX}', 'video'),  # 直接的视频URL
         ]
         
         for pattern, media_type in patterns:
             matches = re.findall(pattern, content, re.IGNORECASE)
             for match in matches:
-                media_items.append((match, media_type))
+                # Markdown has no video syntax: ![](clip.mp4) is a video, not an image.
+                ext = os.path.splitext(re.split(r'[?#]', match)[0])[1].lower()
+                media_items.append((match, _MEDIA_TYPES.get(ext, media_type)))
         
         # 去重（保持顺序）并限制最多5个
-        seen = set()
-        unique_items = []
-        for url, mtype in media_items:
-            if url not in seen:
-                seen.add(url)
-                unique_items.append((url, mtype))
-        media_items = unique_items[:5]
+        # By URL and type: ![](play?file=clip.mp4&t=1) matches as an image and as a video.
+        media_items = list(dict.fromkeys(media_items))[:5]
         
         if media_items:
             logger.info(f"[chat_channel] Extracted {len(media_items)} media item(s) from reply")
@@ -505,7 +587,7 @@ class ChatChannel(Channel):
                     if url.startswith(('http://', 'https://')):
                         if media_type == 'video':
                             media_reply = Reply(ReplyType.VIDEO_URL, url)
-                            media_reply.file_name = os.path.basename(url)
+                            media_reply.file_name = os.path.basename(re.split(r'[?#]', url)[0])
                         else:
                             media_reply = Reply(ReplyType.IMAGE_URL, url)
                     elif os.path.exists(url):
@@ -610,23 +692,13 @@ class ChatChannel(Channel):
 
         # Fast path: /cancel must not enter the queue.
         if context.type == ContextType.TEXT and context.content:
-            stripped = context.content.strip().lower()
-            if stripped in self._BYPASS_QUEUE_COMMANDS:
-                self._handle_cancel_command(context, session_id)
+            if self._handle_chat_command(context, session_id):
                 self._release_claim(context, session_id)
                 return
-            if re.match(r"^/steer(?:\s|$)", stripped):
-                instruction = context.content.strip()[len("/steer"):].strip()
-                self._handle_steer_command(context, session_id, instruction)
-                self._release_claim(context, session_id)
-                return
-            if re.match(r"^/result(?:\s|$)", stripped) and hasattr(self, "handle_task_result"):
+            if re.match(r"^/result(?:\s|$)", context.content.strip(), re.IGNORECASE) and hasattr(self, "handle_task_result"):
                 if self.handle_task_result(context, agent_id):
                     self._release_claim(context, session_id)
                     return
-            if self._handle_approval_reply(context):
-                self._release_claim(context, session_id)
-                return
 
         with self.lock:
             if queue_key not in self.sessions:
@@ -639,7 +711,54 @@ class ChatChannel(Channel):
             else:
                 self.sessions[queue_key][0].put(context)
 
-    def _handle_approval_reply(self, context: Context) -> bool:
+    def _handle_chat_command(self, context: Context, session_id: str) -> bool:
+        """Act on /cancel, /steer or an approval reply without queueing it, as
+        far as the sender may; False leaves the message to the normal path."""
+        stripped = context.content.strip().lower()
+        cancel = stripped in self._BYPASS_QUEUE_COMMANDS
+        steer = bool(re.match(r"^/steer(?:\s|$)", stripped))
+        if not (cancel or steer or self._is_approval_reply(context)):
+            return False
+        access = contacts.resolve(context, self)
+        context["resolved_access"] = access
+        scope = contacts.control_scope(access)
+        if scope == contacts.CONTROL_NONE:
+            return False
+        if not (cancel or steer):
+            may_decide = None
+            if scope == contacts.CONTROL_OWN:
+                def may_decide(approval):
+                    return contacts.started_by(approval.get("origin"), access)
+            return self._handle_approval_reply(context, may_decide)
+        if scope == contacts.CONTROL_OWN and not _started_every_run(
+                context.get("agent_id"), session_id, access.sender_id):
+            self._send_reply(context, Reply(ReplyType.TEXT, _t(
+                "只有管理员或任务发起人可以执行这个操作。",
+                "Only an admin or whoever started the task can do this.")))
+        elif cancel:
+            self._handle_cancel_command(context, session_id)
+        else:
+            instruction = context.content.strip()[len("/steer"):].strip()
+            self._handle_steer_command(context, session_id, instruction)
+        return True
+
+    def may_cancel_runs(self, sender_id: str, is_group: bool, agent_id: str, session_id: str) -> bool:
+        """For a channel that handles /cancel itself instead of through produce()."""
+        access = contacts.access_of(self.channel_type, getattr(self, "instance_id", ""), str(sender_id), is_group)
+        scope = contacts.control_scope(access)
+        if scope == contacts.CONTROL_OWN:
+            return _started_every_run(agent_id, session_id, access.sender_id)
+        return scope == contacts.CONTROL_ANY
+
+    def _is_approval_reply(self, context: Context) -> bool:
+        try:
+            from agent.task.commands import is_decision
+            return is_decision(context.content, str(getattr(context.get("msg"), "quoted_content", "") or ""))
+        except Exception as e:
+            logger.warning(f"[chat_channel] Approval reply check failed: {e}")
+            return False
+
+    def _handle_approval_reply(self, context: Context, may_decide=None) -> bool:
         """Settle an approval answered by chat ("通过 5"), or pass a reply
         quoting a task's notice to that task; True when handled."""
         try:
@@ -649,6 +768,7 @@ class ChatChannel(Channel):
                 context.get("channel_type") or "",
                 str(context.get("receiver") or ""),
                 quoted=str(getattr(context.get("msg"), "quoted_content", "") or ""),
+                may_decide=may_decide,
             )
         except Exception as e:
             logger.warning(f"[chat_channel] Approval reply check failed: {e}")
@@ -842,7 +962,13 @@ class ChatChannel(Channel):
                     context = context_queue.get_nowait()
                     context_queue.task_done()
                     message = context.get("msg") if context is not None else None
-                    if getattr(message, "msg_id", None) == message_id:
+                    # Channels key a message by its msg_id; the web channel's
+                    # handle for a turn (what its Stop button sends) is the
+                    # request_id on the context.
+                    if (
+                        getattr(message, "msg_id", None) == message_id
+                        or (context is not None and context.get("request_id") == message_id)
+                    ):
                         removed += 1
                     else:
                         kept.append(context)

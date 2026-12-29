@@ -17,6 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Optional
 
+from agent.tools.mcp.http_call import check_stopped, open_post, wait_for_event
 from common.log import logger
 from common.deployment import is_desktop, is_mobile
 
@@ -123,6 +124,13 @@ class McpHttpStatusError(IOError):
     def __init__(self, message: str, code: int):
         super().__init__(message)
         self.code = code
+
+
+def _iter_sse_lines(stream):
+    """Ignore one leading UTF-8 BOM per stream and tolerate stray bytes."""
+    for index, raw_line in enumerate(stream):
+        encoding = "utf-8-sig" if index == 0 else "utf-8"
+        yield raw_line.decode(encoding, errors="replace").rstrip("\n\r")
 
 
 def _response_socket(resp):
@@ -283,9 +291,18 @@ class McpClient:
             self._raise_for_rpc_error(resp)
             result = resp.get("result") or {}
             content = result.get("content", [])
-            parts = [item.get("text", "") for item in content if item.get("type") == "text"]
+            parts = []
+            for item in content:
+                if item.get("type") == "text":
+                    parts.append(item.get("text", ""))
+                elif item.get("type") == "resource":
+                    # An embedded text resource carries the payload itself
+                    # (e.g. a file's contents); binary blobs are skipped.
+                    resource = item.get("resource") or {}
+                    if isinstance(resource.get("text"), str):
+                        parts.append(resource["text"])
             text = "\n".join(parts)
-            if not parts and "structuredContent" in result:
+            if "structuredContent" in result and not text.strip():
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
             if result.get("isError"):
                 raise McpToolExecutionError(text or "MCP tool execution failed")
@@ -486,7 +503,11 @@ class McpClient:
             return False
 
     def _drain_stderr(self):
-        for line in self._proc.stderr:
+        # A localized diagnostic must not stop the reader and leave the
+        # child blocked on a full pipe. Keep JSON-RPC on stdout strict.
+        stderr = self._proc.stderr
+        stderr.reconfigure(errors="replace")
+        for line in stderr:
             line = line.strip()
             if line:
                 logger.warning(f"[MCP:{self.name}] stderr: {line}")
@@ -548,6 +569,8 @@ class McpClient:
             try:
                 data = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if not isinstance(data, dict):
                 continue
             if "id" not in data:
                 logger.debug(f"[MCP:{self.name}] notification skipped: {data.get('method', '?')}")
@@ -655,30 +678,42 @@ class McpClient:
         deadline = time.monotonic() + _SSE_DISCOVERY_TIMEOUT
         resp = urllib.request.urlopen(req, timeout=10)
         try:
-            lines = iter(resp)
-            for raw_line in lines:
+            from urllib.parse import urljoin
+            lines = _iter_sse_lines(resp)
+            event_name = None
+            for line in lines:
                 if time.monotonic() > deadline:
                     raise TimeoutError(
                         f"[MCP:{self.name}] No endpoint event within "
                         f"{_SSE_DISCOVERY_TIMEOUT}s of opening the SSE stream"
                     )
-                # errors="replace" to match _sse_read_loop: a stray byte in the
-                # endpoint event must not fail server initialization.
-                line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
+                if line == "":
+                    event_name = None
+                    continue
+                if line.startswith(":"):
+                    continue
+                if line.startswith("event:"):
+                    event_name = line[len("event:"):].strip() or None
+                    continue
                 if line.startswith("data:"):
+                    if event_name is not None and event_name != "endpoint":
+                        continue
                     data = line[len("data:"):].strip()
+                    if not data:
+                        continue
                     # Some servers send JSON with a "uri" or plain path
                     if data.startswith("{"):
                         parsed = json.loads(data)
-                        endpoint = parsed.get("uri") or parsed.get("url") or parsed.get("endpoint")
-                    elif data.startswith("http"):
-                        # Plain absolute URL
-                        endpoint = data
+                        raw_endpoint = (
+                            parsed.get("uri") or parsed.get("url") or parsed.get("endpoint")
+                            if isinstance(parsed, dict)
+                            else None
+                        )
                     else:
-                        # Relative path: resolve against SSE base
-                        from urllib.parse import urljoin
-                        endpoint = urljoin(self._sse_url, data)
-                    break
+                        raw_endpoint = data
+                    if isinstance(raw_endpoint, str) and raw_endpoint.strip():
+                        endpoint = urljoin(self._sse_url, raw_endpoint.strip())
+                        break
             if not endpoint:
                 raise ValueError(f"[MCP:{self.name}] No endpoint event received from SSE stream")
             # Re-validate the server-supplied POST endpoint to block redirects
@@ -695,8 +730,7 @@ class McpClient:
         """Hand each JSON-RPC response on the stream to its waiting request."""
         event, data_buf = "message", []
         try:
-            for raw_line in lines:
-                line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
+            for line in lines:
                 if line == "":
                     if data_buf and event == "message":
                         self._sse_deliver("\n".join(data_buf))
@@ -785,7 +819,7 @@ class McpClient:
                 return direct
             remaining = deadline - time.monotonic()
             try:
-                msg = waiter.get(timeout=max(remaining, 0))
+                msg = wait_for_event(waiter, max(remaining, 0))
             except queue.Empty:
                 raise TimeoutError(
                     f"[MCP:{self.name}] SSE response timed out after {self._timeout}s"
@@ -812,7 +846,7 @@ class McpClient:
             headers={"Content-Type": "application/json", **self._http_headers},
         )
         try:
-            resp = urllib.request.urlopen(req, timeout=30)
+            resp = open_post(self, req, message)
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -995,6 +1029,7 @@ class McpClient:
             err.read()
         except Exception:
             pass
+        check_stopped()
 
         # First try a silent refresh with the stored refresh token.
         if not retried and self._oauth is not None and self._oauth.refresh():
@@ -1055,7 +1090,7 @@ class McpClient:
         )
 
         try:
-            resp = urllib.request.urlopen(req, timeout=30)
+            resp = open_post(self, req, message)
         except urllib.error.HTTPError as e:
             # 401 is the spec-compliant "needs authorization" signal.
             if e.code == 401 and not self._has_static_auth():
@@ -1076,6 +1111,7 @@ class McpClient:
                     e.read()
                 except Exception:
                     pass
+                check_stopped()
                 self._replace_expired_http_session(sid)
                 return self._streamable_http_post(
                     message,
@@ -1157,15 +1193,12 @@ class McpClient:
         effective = timeout if timeout is not None else self._timeout
         deadline = time.monotonic() + effective
         data_buf: list = []
-        for raw_line in resp:
+        for line in _iter_sse_lines(resp):
             if time.monotonic() > deadline:
                 raise TimeoutError(
                     f"[MCP:{self.name}] streamable-http SSE response read "
                     f"timed out after {effective}s"
                 )
-            # errors="replace" to match _sse_read_loop: one stray byte in a
-            # stream must not fail the whole tools/call.
-            line = raw_line.decode("utf-8", errors="replace").rstrip("\n\r")
             if line == "":
                 # End of an SSE event, attempt to parse accumulated data
                 if data_buf:
@@ -1175,9 +1208,10 @@ class McpClient:
                         msg = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
-                    # Skip notifications, and requests from the server: their
-                    # ids are the server's own and may equal ours.
-                    if "id" not in msg or "method" in msg:
+                    # Skip non-object JSON, notifications, and requests from
+                    # the server: their ids are the server's own and may equal
+                    # ours.
+                    if not isinstance(msg, dict) or "id" not in msg or "method" in msg:
                         continue
                     if expected_id is None or msg.get("id") == expected_id:
                         return msg
@@ -1266,10 +1300,12 @@ class McpClient:
             "clientInfo": {"name": "CowAgent", "version": "1.0"},
         }
         self._handshake_error = None
-        # Temporarily mark as initialized so _send_request doesn't block
-        self._initialized = True
         try:
             resp = self._send_request("initialize", init_params)
+            self._raise_for_rpc_error(resp)
+            # Unlike a tool's return value, InitializeResult must be an object.
+            if not isinstance(resp.get("result"), dict):
+                raise RuntimeError("MCP initialize response must contain a result object")
         except Exception as e:
             self._initialized = False
             self._handshake_error = e
@@ -1278,14 +1314,8 @@ class McpClient:
                 logger.warning(f"[MCP:{self.name}] Handshake initialize failed: {e}")
             return False
 
-        if "error" in resp:
-            self._initialized = False
-            self.last_error = f"handshake error: {resp['error']}"
-            if log_failure:
-                logger.warning(f"[MCP:{self.name}] Handshake error: {resp['error']}")
-            return False
-
         self._send_notification("notifications/initialized", {})
+        self._initialized = True
         logger.debug(f"[MCP:{self.name}] Handshake complete")
         return True
 

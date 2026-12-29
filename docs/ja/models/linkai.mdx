@@ -40,7 +40,7 @@ description: "LinkAI プラットフォームの linkai_api_key ひとつで Ope
 }
 ```
 
-選択可能なモデル：`deepseek-flash`（デフォルト）、`gpt-4.1-mini`、`gpt-5.4-mini`、`qwen3.8-flash`、`qwen3.7-plus`、`doubao-seed-2-1-pro-260628`、`kimi-k2.6`、`claude-sonnet-5`、`claude-fable-5-1`、`claude-fable-5`、`gemini-3.1-flash-lite-preview` など。
+選択可能なモデル：`deepseek-flash`（デフォルト）、`gpt-4.1-mini`、`gpt-5.4-mini`、`qwen3.8-flash`、`qwen3.7-plus`、`doubao-seed-2-1-pro-260628`、`kimi-k3.2-flash`、`kimi-k2.6`、`claude-sonnet-5`、`claude-fable-5-1`、`claude-fable-5`、`gemini-3.1-flash-lite-preview` など。
 
 ## 画像生成
 
@@ -61,6 +61,7 @@ description: "LinkAI プラットフォームの linkai_api_key ひとつで Ope
 | `gpt-image-2.6-flare` | OpenAI |
 | `gpt-image-2.6-sunburst` | OpenAI |
 | `gemini-nano-banana-2.1` | Nano Banana 2.1 |
+| `gemini-nano-banana-3` | Nano Banana 3 |
 | `gpt-image-2` | OpenAI |
 | `gemini-3.1-flash-image-preview` | Nano Banana 2 |
 | `gemini-3-pro-image-preview` | Nano Banana Pro |
@@ -74,7 +75,7 @@ description: "LinkAI プラットフォームの linkai_api_key ひとつで Ope
 }
 ```
 
-認証情報は `linkai_api_key` を自動的に再利用します。`voice_to_text_model` で認識エンジンを選択でき、空欄ならゲートウェイのデフォルトエンジン、または `doubao`、`whisper-1`、`baidu`、`deepseek-asr` を指定できます。
+認証情報は `linkai_api_key` を自動的に再利用します。`voice_to_text_model` で認識エンジンを選択でき、空欄ならゲートウェイのデフォルトエンジン、または `qwen-audio-3.1-asr-flash-message`、`doubao-asr-2.0`、`deepseek-asr`、`doubao`、`whisper-1`、`baidu` を指定できます。デフォルトと最初の 2 つはストリーミング対応で、話しながらテキストが表示されます。
 
 ## 音声合成
 

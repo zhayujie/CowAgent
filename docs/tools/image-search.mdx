@@ -1,0 +1,89 @@
+---
+title: image_search - Image Search
+description: "The image_search tool finds images on the web by a text query or by a reference image (a URL or a local file), using the DeepSeek, CowAgent or LinkAI provider and the same API key as the model."
+---
+
+Search the web for images, either with text (`text_to_image`) or with a reference image (`image_to_image`). Each result carries the image link, a thumbnail link, the page the image appears on, a snippet, the site name and the date.
+
+The tool has three backends: [DeepSeek's Search API](https://api-docs.deepseek.com/guides/search), CowAgent and LinkAI, with the same API keys as those backends of [web_search](/tools/web-search).
+
+## Configuration
+
+No separate setup: a key for any one of these providers is enough.
+
+| Backend | Setting | Environment variable | API base |
+| --- | --- | --- | --- |
+| DeepSeek | `deepseek_api_key` | `DEEPSEEK_API_KEY` | `deepseek_api_base` |
+| CowAgent | `cowagent_api_key` | `COWAGENT_API_KEY` | `cowagent_api_base` |
+| LinkAI | `linkai_api_key` | `LINKAI_API_KEY` | `linkai_api_base` |
+
+With several configured, the order is DeepSeek, CowAgent, LinkAI. Selection follows web_search: a `provider` pinned in `tools.web_search` wins if it is one of the three, and providers in `disabled_providers` are skipped.
+
+```json
+{
+  "deepseek_api_key": "sk-..."
+}
+```
+
+<Note>
+  Without a DeepSeek, CowAgent or LinkAI key the tool is not registered with the Agent. If it is called anyway, it returns an error that says which setting is missing.
+</Note>
+
+## Tool Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | string | Without `image` | Text to search for. With `image` it is an optional hint, such as "same style poster" |
+| `image` | string | No | Reference image for search by image: an HTTP(S) URL or a local file path |
+| `region` | object | No | Only with `image`. Part of the image to search, as relative coordinates `x_min`, `y_min`, `x_max`, `y_max` in [0, 1]. Omitted edges default to the whole image; `x_max` must be greater than `x_min` and `y_max` greater than `y_min` |
+| `count` | integer | No | Number of results (1–50, default 10) |
+
+The search type follows the arguments: with `image` it is `image_to_image`, otherwise `text_to_image`.
+
+### Reference images
+
+- Supported formats: JPEG, PNG, GIF (first frame) and WebP. A local file is identified by its content, not its extension.
+- Each side must be 10–8192 px and the file at most 32 MiB (10 MiB for a local file on the CowAgent and LinkAI backends).
+- A URL is passed to the search service as is. A local file is read and sent as base64. Files that hold credentials are refused, as with the file tools.
+
+## Result
+
+```json
+{
+  "type": "text_to_image",
+  "query": "red panda",
+  "backend": "deepseek",
+  "count": 1,
+  "results": [
+    {
+      "title": "Red panda",
+      "url": "https://example.com/pandas",
+      "imageUrl": "https://...",
+      "thumbnailUrl": "https://...",
+      "snippet": "...",
+      "siteName": "Example",
+      "datePublished": "2026-06-01T08:00:00+08:00",
+      "originUrl": "https://img.example.com/panda.jpg",
+      "alt": "a red panda in a tree"
+    }
+  ],
+  "note": "..."
+}
+```
+
+`url` is the page, `imageUrl` the image itself. Empty fields are returned as empty strings; `originUrl` and `alt` are left out when the search service does not return them. `originUrl` is the image's address on the source page and may not be reachable.
+
+<Warning>
+  `imageUrl` and `thumbnailUrl` are temporary links that expire after about 7 days (HTTP 410 once expired). They need no API key and are not billed. Search again to get fresh links, and do not edit them.
+</Warning>
+
+## Showing images to the user
+
+The Agent shows an image by putting `![title](imageUrl)` in its reply. On channels that send images, the reply text is scanned for such links, and up to five images per reply are downloaded and sent. The links have no file extension, so a bare URL is not recognized; only the Markdown form is.
+
+## Errors, retries and cost
+
+- 408, 429 and 5xx responses and network errors are retried up to two more times, since the API only reads. Other 4xx responses are returned right away.
+- 400 covers invalid arguments, an image DeepSeek cannot fetch or decode, and content review (`Content Exists Risk`). 401 is a bad key and 402 is an empty balance.
+- The CowAgent backend charges your model credit per search, at the same price as web search.
+- At the time of writing, DeepSeek bills 0.75 USD per 1,000 successful requests, and text and image search share one limit of 100 QPS per account. See DeepSeek's [Search API docs](https://api-docs.deepseek.com/guides/search) for current figures.

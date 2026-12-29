@@ -13,8 +13,8 @@ cow update
 
 The command runs the following automatically:
 
-1. Pull the latest code (`git pull`)
-2. Stop the running service
+1. Stop the running service
+2. Pull the latest code (`git pull`)
 3. Update Python dependencies
 4. Reinstall the CLI
 5. Start the service
@@ -72,6 +72,15 @@ cow restart
 # Or restart manually with nohup
 kill $(ps -ef | grep app.py | grep -v grep | awk '{print $2}')
 nohup python3 app.py & tail -f nohup.out
+```
+
+## Move the config file (recommended) {#move-config}
+
+From 2.3.2, new source installs keep `config.json` in `~/.cow`, apart from the code, which is safer. Existing installs keep working as they are; to move the file, run `cow update` first, then run this in the project root:
+
+```bash
+mkdir -p ~/.cow && mv -n config.json ~/.cow/
+cow restart
 ```
 
 ## Docker upgrade

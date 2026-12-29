@@ -94,6 +94,10 @@ class ModelScopeBot(Bot):
 
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
                 reply = Reply(ReplyType.TEXT, reply_content["content"])
+            elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
+                # A thinking model can spend its whole output budget on reasoning and return no text.
+                session.drop_unanswered_query()
+                reply = Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
             elif reply_content["completion_tokens"] > 0:
                 self.sessions.session_reply(
                     reply_content["content"],
@@ -653,6 +657,13 @@ class ModelScopeBot(Bot):
                     if not choice:
                         continue
                     
+                    # Read finish_reason before any branch below skips the
+                    # chunk: providers often send it on an empty delta or on
+                    # the last tool-call delta, and the final chunk must carry
+                    # it so the agent can tell a cut-off reply from a full one.
+                    if choice.get("finish_reason"):
+                        finish_reason = choice["finish_reason"]
+                    
                     delta = choice.get("delta")
                     if not delta:
                         continue
@@ -678,10 +689,14 @@ class ModelScopeBot(Bot):
                             
                             index = tool_call_chunk.get("index", 0)
                             func_info = tool_call_chunk.get("function") or {}
+                            call_id = tool_call_chunk.get("id") or ""
                             
                             if index not in current_tool_calls:
+                                # Only the first delta needs a fallback. A new ID and
+                                # name on an argument fragment would start another call.
+                                call_id = call_id or "call_{}".format(index)
                                 current_tool_calls[index] = {
-                                    "id": tool_call_chunk.get("id") or "",
+                                    "id": call_id,
                                     "name": func_info.get("name") or "",
                                     "arguments": ""
                                 }
@@ -695,10 +710,10 @@ class ModelScopeBot(Bot):
                             
                             cleaned_chunk = {
                                 "index": index,
-                                "id": tool_call_chunk.get("id") or "call_{}".format(index),
+                                "id": call_id,
                                 "type": "function",
                                 "function": {
-                                    "name": func_info.get("name") or current_tool_calls[index].get("name", ""),
+                                    "name": func_info.get("name") or "",
                                     "arguments": func_info.get("arguments") or ""
                                 }
                             }
@@ -731,7 +746,6 @@ class ModelScopeBot(Bot):
                     }
                     
                     if choice.get("finish_reason"):
-                        finish_reason = choice["finish_reason"]
                         yield_chunk["choices"][0]["finish_reason"] = finish_reason
                     
                     yield yield_chunk

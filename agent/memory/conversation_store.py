@@ -18,6 +18,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -125,6 +126,17 @@ CREATE INDEX IF NOT EXISTS idx_runs_parent
 CREATE INDEX IF NOT EXISTS idx_runs_task
     ON runs (task_source, task_id);
 """
+
+# Added after the runs table first shipped; CREATE TABLE IF NOT EXISTS never
+# adds them to an existing table. Empty on runs recorded before that.
+# channel_type is the channel the turn came in through. client_type is the app
+# behind it (web / desktop / ios / android / harmony): every console client
+# shares the "web" channel, which delivery and session lists rely on, so the
+# app is told apart here and never by a new channel_type.
+_RUNS_ADDED_COLUMNS = (
+    ("channel_type", "TEXT NOT NULL DEFAULT ''"),
+    ("client_type", "TEXT NOT NULL DEFAULT ''"),
+)
 
 # Artifacts are auxiliary too: an index of the user-facing files conversations
 # produced, so they can be browsed in one place instead of session by session.
@@ -311,7 +323,9 @@ def _first_line_preview(text: str, max_chars: int = 60) -> str:
 # (scheduler injection / self-evolution undo). They must stay in the stored
 # content (the LLM reads them, e.g. to find a backup_id for undo) but should
 # never be shown verbatim to the user in the chat history UI.
-_SCHEDULED_DISPLAY_MARKERS = ("[SCHEDULED]", "Scheduled task")
+# Legacy "Scheduled task" text is indistinguishable from a user question.
+# Keep ambiguous turns visible and out of automatic retention.
+_SCHEDULED_DISPLAY_MARKER = "[SCHEDULED]"
 _TASK_DISPLAY_MARKER = "[TASK]"
 _EVOLUTION_DISPLAY_MARKER = "[EVOLUTION]"
 # An instruction sent to a run in flight (agent_stream's steering text). The
@@ -330,9 +344,7 @@ def _steering_display(text: str) -> Optional[str]:
 def _is_internal_user_marker(text: str) -> bool:
     """True if a user-turn text is an internal injection marker (hide from UI)."""
     t = (text or "").lstrip()
-    return t.startswith(_TASK_DISPLAY_MARKER) or any(
-        t.startswith(m) for m in _SCHEDULED_DISPLAY_MARKERS
-    )
+    return t.startswith((_TASK_DISPLAY_MARKER, _SCHEDULED_DISPLAY_MARKER))
 
 
 def _is_evolution_text(text: str) -> bool:
@@ -357,7 +369,7 @@ def _message_is_scheduled_marker(raw_content: Any) -> bool:
     """True when a stored user message is the ``[SCHEDULED]`` injection marker
     that precedes a scheduled task's delivered assistant reply."""
     t = _message_plain_text(raw_content).lstrip()
-    return any(t.startswith(m) for m in _SCHEDULED_DISPLAY_MARKERS)
+    return t.startswith(_SCHEDULED_DISPLAY_MARKER)
 
 
 def _clean_display_text(text: str) -> str:
@@ -445,6 +457,18 @@ def _usage_from_extras(raw_extras: Any) -> Optional[Dict[str, Any]]:
     return usage if isinstance(usage, dict) and usage else None
 
 
+def _voice_urls(rows: List[tuple]) -> List[str]:
+    urls = []
+    for (raw,) in rows:
+        try:
+            voice = json.loads(raw).get("voice")
+            if voice.get("url"):
+                urls.append(voice["url"])
+        except (ValueError, AttributeError):
+            continue
+    return urls
+
+
 def _group_into_display_turns(
     rows: List[tuple],
     include_thinking: bool = True,
@@ -468,7 +492,8 @@ def _group_into_display_turns(
     and the final answer appear inside the same bubble.
 
     Grouping rules:
-    - A visible user message starts a new group.
+    - A visible user message starts a new group, and so does a change of
+      author: teammates answering one message in turn each keep their own reply.
     - tool_result user messages are internal; their content is attached to the
       matching tool_use entry via tool_use_id and they never become own turns.
     - All assistant messages within a group are merged:
@@ -483,6 +508,7 @@ def _group_into_display_turns(
     groups: List[tuple] = []
     cur_user: Optional[tuple] = None
     cur_rest: List[tuple] = []
+    cur_author = ""
     started = False
 
     for row in rows:
@@ -510,8 +536,15 @@ def _group_into_display_turns(
                 groups.append((cur_user, cur_rest))
             cur_user = (content, created_at, extras, seq, run_id or "")
             cur_rest = []
+            cur_author = ""
             started = True
         else:
+            author = extras.get("agent_id") if role == "assistant" else ""
+            if author:
+                if started and cur_author and author != cur_author:
+                    groups.append((cur_user, cur_rest))
+                    cur_user, cur_rest = None, []
+                cur_author = author
             cur_rest.append((role, content, created_at, extras, seq, run_id or ""))
 
     if started:
@@ -528,19 +561,24 @@ def _group_into_display_turns(
     # A run a steer split into several groups is still going only in its last.
     last_group_of_run = {run_id: i for i, run_id in enumerate(group_runs) if run_id}
 
+    standalone = False
     for group_index, (user_row, rest) in enumerate(groups):
-        # User turn
+        # User turn. A later speaker's group has none and keeps `standalone`.
         if user_row:
             content, created_at, u_extras, user_seq, _u_run = user_row
             text = _extract_display_text(content)
             # Hide internal injection markers (scheduler / self-evolution) so the
             # user never sees a synthetic "[SCHEDULED] self-evolution" bubble;
             # the assistant reply that follows is still rendered.
-            if text and not _is_internal_user_marker(text):
+            standalone = _is_internal_user_marker(text)
+            if text and not standalone:
                 turn = {"role": "user", "content": text, "created_at": created_at}
                 display = u_extras.get("display") or _steering_display(text)
                 if isinstance(display, str) and display:
                     turn["display"] = display
+                voice = u_extras.get("voice")
+                if isinstance(voice, dict) and voice.get("url"):
+                    turn["extras"] = {"voice": voice}
                 if user_seq is not None:
                     turn["_seq"] = user_seq
                 turns.append(turn)
@@ -625,6 +663,9 @@ def _group_into_display_turns(
                 "steps": steps,
                 "created_at": final_ts or (user_row[1] if user_row else 0),
             }
+            if standalone:
+                # The preceding visible question belongs to a different turn.
+                turn["standalone"] = True
             if run_state:
                 turn["run_state"] = run_state
             if run_id:
@@ -916,7 +957,7 @@ class ConversationStore:
         Returns:
             True when the messages were written. An empty batch, a missing
             session with ``create_if_missing=False``, or a non-default Agent
-            on a database with legacy keys returns False.
+            with legacy keys or an unresolved history import returns False.
         """
         if not messages:
             return False
@@ -924,6 +965,15 @@ class ConversationStore:
         if run_id is None:
             from common.utils import current_agent_run_id
             run_id = current_agent_run_id() or ""
+
+        # The source may already own seq 0..N in this session. Wait before
+        # taking the store lock or allocating the first live sequence number.
+        if self._agent_id and not _ensure_history_imported(self):
+            logger.error(
+                f"[ConversationStore] Cannot save messages for Agent '{self._agent_id}' "
+                "until its history import succeeds."
+            )
+            return False
 
         now = int(time.time())
         with self._lock:
@@ -1126,12 +1176,19 @@ class ConversationStore:
         return result
 
     def clear_session(self, session_id: str) -> None:
-        """Delete all messages and the session record for a given session_id."""
+        """Delete all messages and the session record for a given session_id,
+        along with the voice messages recorded in it."""
+        recordings = []
         with self._lock:
             conn = self._connect()
             try:
                 with conn:
                     aid = self._agent_id
+                    recordings = _voice_urls(conn.execute(
+                        "SELECT extras FROM messages WHERE agent_id = ? AND session_id = ? "
+                        "AND role = 'user' AND extras LIKE '%\"voice\"%'",
+                        (aid, session_id),
+                    ).fetchall())
                     conn.execute(
                         "DELETE FROM messages WHERE agent_id = ? AND session_id = ?",
                         (aid, session_id),
@@ -1142,6 +1199,9 @@ class ConversationStore:
                     )
             finally:
                 conn.close()
+        if recordings:
+            from voice.recordings import remove
+            remove(recordings, self._agent_id or None)
 
     def delete_message_pair(self, session_id: str, user_seq: int, delete_user: bool = True, cascade: bool = False) -> int:
         """Delete a user message and/or its corresponding assistant reply.
@@ -1257,8 +1317,7 @@ class ConversationStore:
             session_id: Session to prune.
             keep_last_n: Maximum scheduler pairs to retain (must be >= 0).
             markers: Text prefixes that identify scheduler user messages.
-                Defaults to ``["[SCHEDULED]", "Scheduled task"]`` so that
-                pairs written by older versions are also recognised.
+                Defaults to the explicit ``[SCHEDULED]`` marker.
 
         Returns:
             Number of message rows deleted.
@@ -1266,7 +1325,7 @@ class ConversationStore:
         if keep_last_n < 0:
             keep_last_n = 0
         if markers is None:
-            markers = ["[SCHEDULED]", "Scheduled task"]
+            markers = [_SCHEDULED_DISPLAY_MARKER]
 
         def _matches_marker(raw_content: str) -> bool:
             try:
@@ -1475,6 +1534,7 @@ class ConversationStore:
         (
             run_id, agent_id, user_id, session_id, parent_run_id,
             task_id, task_source, status, started_at, ended_at, error, raw_extras,
+            channel_type, client_type,
         ) = row
         try:
             extras = json.loads(raw_extras) if raw_extras else {}
@@ -1495,11 +1555,14 @@ class ConversationStore:
             "ended_at": ended_at,
             "error": error,
             "extras": extras,
+            "channel_type": channel_type,
+            "client_type": client_type,
         }
 
     _RUN_COLUMNS = (
         "run_id, agent_id, user_id, session_id, parent_run_id, "
-        "task_id, task_source, status, started_at, ended_at, error, extras"
+        "task_id, task_source, status, started_at, ended_at, error, extras, "
+        "channel_type, client_type"
     )
 
     def create_run(
@@ -1515,6 +1578,8 @@ class ConversationStore:
         status: str = "running",
         extras: Optional[Dict[str, Any]] = None,
         started_at: Optional[float] = None,
+        channel_type: str = "",
+        client_type: str = "",
     ) -> bool:
         """Record the start of a run. Idempotent: a second call with the same
         run_id is ignored so a retried entry point does not duplicate the row.
@@ -1541,12 +1606,13 @@ class ConversationStore:
                         INSERT OR IGNORE INTO runs
                             (run_id, agent_id, user_id, session_id, parent_run_id,
                              task_id, task_source, status, started_at, ended_at,
-                             error, extras)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?)
+                             error, extras, channel_type, client_type)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)
                         """,
                         (
                             run_id, agent_id, user_id, session_id, parent_run_id,
                             task_id, task_source, status, now, extras_json,
+                            channel_type, client_type,
                         ),
                     )
                     return cur.rowcount > 0
@@ -1848,7 +1914,7 @@ class ConversationStore:
         extras = detail.pop("extras", {}) or {}
         detail["task_name"] = extras.get("task_name", "")
         detail["action_type"] = extras.get("action_type", "")
-        detail["channel_type"] = extras.get("channel_type", "")
+        detail["channel_type"] = extras.get("channel_type") or run["channel_type"]
         detail["instance_id"] = extras.get("instance_id", "")
         detail["trigger"] = extras.get("trigger", "")
         detail["output_preview"] = extras.get("output_preview", "")
@@ -2627,6 +2693,16 @@ class ConversationStore:
         try:
             self._retire_incompatible_runs_table(conn)
             conn.executescript(_RUNS_DDL)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+            for name, decl in _RUNS_ADDED_COLUMNS:
+                if name in cols:
+                    continue
+                try:
+                    conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {decl}")
+                except sqlite3.OperationalError as e:
+                    # Another process opening the same file got there first.
+                    if "duplicate column" not in str(e).lower():
+                        raise
             conn.commit()
             self._runs_ready = True
         except Exception as e:
@@ -3132,6 +3208,34 @@ def clear_conversation_store_cache() -> None:
 # ---------------------------------------------------------------------------
 
 _CONV_TABLES = ("sessions", "messages", "runs")
+_pending_imports: Dict[tuple, threading.Event] = {}
+_failed_imports: Dict[tuple, str] = {}
+
+
+def _ensure_history_imported(store: ConversationStore) -> bool:
+    """Retry a failed copy before a live write can take a source sequence."""
+    key = (store._db_path, store._agent_id)
+    pending = _pending_imports.get(key)
+    if pending is not None and key not in _failed_imports:
+        pending.wait()
+    if key not in _failed_imports:
+        return True
+
+    # A new attempt can start on another writer or at startup. Join it
+    # without holding either store lock, or claim one retry for this append.
+    with _store_lock:
+        source = _failed_imports.get(key)
+        if source is None:
+            return True
+        pending = _pending_imports.get(key)
+        if pending is None:
+            ready = threading.Event()
+            _pending_imports[key] = ready
+    if pending is None:
+        _merge_secondary_agents(store, {key: (source, ready)})
+    else:
+        pending.wait()
+    return key not in _failed_imports
 
 
 def _mark_migration_done(conn: sqlite3.Connection, key: str, value: str = "") -> None:
@@ -3169,9 +3273,9 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
     * **Level 2 (multi-Agent only, asynchronous):** copy each *non-default*
       Agent's conversation rows into the global file, tagged with that Agent's
       id, then rename the source tables aside (never drop). This reads other
-      Agents' files and only affects when their history becomes visible in the
-      aggregate view, so it runs on a background thread and resumes on the next
-      start if interrupted.
+      Agents' files on a background thread. A live append waits for its own
+      Agent's import so it cannot claim a sequence number from the old file.
+      A failed copy can be retried by the next writer or at the next startup.
 
     Safe to call any number of times; both levels are guarded by their own
     idempotency checks.
@@ -3195,7 +3299,10 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
             try:
                 default_store._ensure_composite_key(conn)
             except Exception as e:
-                logger.warning(f"[ConvMigrate] composite-key upgrade failed: {e}")
+                # Legacy keys can silently discard another Agent's rows on
+                # INSERT OR IGNORE. Leave its source and merge marker untouched.
+                logger.warning(f"[ConvMigrate] composite-key upgrade failed, skipping merge: {e}")
+                return
             finally:
                 conn.close()
         # The rebuild swapped the physical tables; drop the cached schema
@@ -3213,76 +3320,79 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
     # Clearing forces every subsequent open to re-resolve to the global file.
     clear_conversation_store_cache()
 
-    if kickoff_async:
-        threading.Thread(
-            target=_merge_secondary_agents,
-            args=(),
-            name="conv-merge",
-            daemon=True,
-        ).start()
-    else:
-        _merge_secondary_agents()
+    from common.utils import expand_path
 
-
-def _merge_secondary_agents() -> None:
-    """Copy each non-default Agent's conversation tables into the global file.
-
-    Per Agent: one transaction, ``INSERT OR IGNORE`` for idempotency, a
-    ``_migration_meta`` marker so a restart never repeats it, and a rename of
-    the source tables to ``*_migrated_<ts>`` so the rows stay recoverable and a
-    lost marker still cannot double-import (the source table is simply gone).
-    A failure is logged and isolated to that Agent; the source file keeps
-    serving until the next attempt.
-    """
-    try:
-        from agent.registry import get_agent_registry
-        from common.utils import expand_path
-        registry = get_agent_registry()
-    except Exception:
+    # Publish the barriers before returning control to the channels. Use the
+    # same roster snapshot for the worker, even if the registry changes.
+    pending = {}
+    for profile in agents:
+        if profile.id == registry.default_agent_id:
+            continue
+        try:
+            workspace = Path(expand_path(str(profile.workspace))).resolve()
+            src = workspace / "memory" / "long-term" / "index.db"
+            if src == default_store._db_path or not src.exists():
+                continue
+        except Exception as e:
+            logger.warning(f"[ConvMigrate] Cannot resolve source for '{profile.id}': {e}")
+            continue
+        key = (default_store._db_path, profile.id)
+        with _store_lock:
+            if key not in _pending_imports:
+                ready = threading.Event()
+                _pending_imports[key] = ready
+                pending[key] = (str(src), ready)
+    if not pending:
         return
 
-    default_id = registry.default_agent_id
-    global_store = get_conversation_store()
-    global_path = str(global_store._db_path)
-
-    for profile in registry.list(include_disabled=True):
-        if profile.id == default_id:
-            continue
-        agent_id = profile.id
+    if kickoff_async:
         try:
-            src_path = str(
-                Path(expand_path(str(profile.workspace))).resolve()
-                / "memory" / "long-term" / "index.db"
-            )
-        except Exception:
-            continue
-        if src_path == global_path or not Path(src_path).exists():
-            continue
+            threading.Thread(
+                target=_merge_secondary_agents, args=(default_store, pending),
+                name="conv-merge", daemon=True,
+            ).start()
+            return
+        except Exception as e:
+            logger.warning(f"[ConvMigrate] Could not start merge worker, importing inline: {e}")
+    _merge_secondary_agents(default_store, pending)
 
+
+def _merge_secondary_agents(global_store: ConversationStore, pending: dict) -> None:
+    """Copy each source once and release its writers before the next import."""
+    for key, (src_path, ready) in pending.items():
+        _, agent_id = key
         marker = f"merged_agent:{agent_id}"
-        with global_store._lock:
-            conn = global_store._raw_connect()
-            try:
-                if _migration_done(conn, marker):
-                    continue
-                _merge_one_agent(conn, src_path, agent_id)
-                _mark_migration_done(conn, marker, src_path)
-                conn.commit()
-                logger.info(
-                    f"[ConvMigrate] merged conversations for agent '{agent_id}' "
-                    f"from {src_path}"
-                )
-            except Exception as e:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
-                logger.warning(
-                    f"[ConvMigrate] merge for agent '{agent_id}' failed "
-                    f"({e}); source left intact, will retry next start"
-                )
-            finally:
-                conn.close()
+        success = False
+        try:
+            with global_store._lock, closing(global_store._raw_connect()) as conn:
+                if not _migration_done(conn, marker):
+                    # ATTACH would create an empty file if the source went
+                    # missing between the initial discovery and a retry.
+                    if not Path(src_path).is_file():
+                        raise FileNotFoundError(src_path)
+                    _merge_one_agent(conn, src_path, agent_id)
+                    _mark_migration_done(conn, marker, src_path)
+                    conn.commit()
+                    logger.info(
+                        f"[ConvMigrate] merged conversations for agent '{agent_id}' "
+                        f"from {src_path}"
+                    )
+                success = True
+        except Exception as e:
+            logger.warning(
+                f"[ConvMigrate] merge for agent '{agent_id}' failed "
+                f"({e}); will retry before the next append or at startup"
+            )
+        finally:
+            # Publish the outcome before releasing even a writer that arrived
+            # while opening the global database was still in progress.
+            with _store_lock:
+                if success:
+                    _failed_imports.pop(key, None)
+                else:
+                    _failed_imports[key] = src_path
+                del _pending_imports[key]
+                ready.set()
 
 
 def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> None:
@@ -3346,16 +3456,22 @@ def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> 
             if "runs" in src_tables:
                 # runs already carry agent_id (uuid run_id never collides);
                 # backfill only the empties to this source's owner.
+                run_cols = {row[1] for row in conn.execute("PRAGMA src.table_info(runs)")}
+                channel_type, client_type = (
+                    name if name in run_cols else "''" for name, _ in _RUNS_ADDED_COLUMNS
+                )
                 conn.execute(
-                    """
+                    f"""
                     INSERT OR IGNORE INTO runs
                         (run_id, agent_id, user_id, session_id, parent_run_id,
-                         task_id, task_source, status, started_at, ended_at, error, extras)
+                         task_id, task_source, status, started_at, ended_at, error, extras,
+                         channel_type, client_type)
                     SELECT run_id,
                            CASE WHEN COALESCE(agent_id, '') = '' THEN ? ELSE agent_id END,
                            user_id, session_id, parent_run_id,
                            task_id, task_source, status, started_at, ended_at,
-                           COALESCE(error, ''), COALESCE(extras, '')
+                           COALESCE(error, ''), COALESCE(extras, ''),
+                           {channel_type}, {client_type}
                     FROM src.runs
                     """,
                     (agent_id,),

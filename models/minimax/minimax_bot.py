@@ -107,6 +107,10 @@ class MinimaxBot(Bot):
             )
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
+            elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
+                # A thinking model can spend its whole output budget on reasoning and return no text.
+                session.drop_unanswered_query()
+                reply = Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
             elif reply_content["completion_tokens"] > 0:
                 self.sessions.session_reply(reply_content["content"], session_id, reply_content["total_tokens"])
                 if reply_content.get("reasoning_content"):
@@ -247,7 +251,7 @@ class MinimaxBot(Bot):
             if "error" in data:
                 return {"error": True, "message": data["error"].get("message", str(data["error"]))}
             content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-            usage = data.get("usage", {})
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
             return {
                 "model": vision_model,
                 "content": content,
@@ -594,7 +598,7 @@ class MinimaxBot(Bot):
 
             current_content = []
             current_tool_calls = {}
-            current_reasoning = []
+            current_reasoning = {}
             finish_reason = None
             chunk_count = 0
             stream_usage = None  # Provider-reported token usage
@@ -637,12 +641,20 @@ class MinimaxBot(Bot):
                     logger.warning(f"[MINIMAX] JSON decode error: {e}, data: {data_str[:100]}")
                     continue
 
+                if not isinstance(chunk, dict):
+                    continue
+
                 # Check for error response (MiniMax format)
-                if chunk.get("type") == "error" or "error" in chunk:
-                    error_data = chunk.get("error", {})
-                    error_msg = error_data.get("message", "Unknown error")
-                    error_type = error_data.get("type", "")
-                    http_code = error_data.get("http_code", "")
+                if chunk.get("type") == "error" or chunk.get("error"):
+                    error_data = chunk.get("error")
+                    if isinstance(error_data, dict):
+                        error_msg = error_data.get("message", "Unknown error")
+                        error_type = error_data.get("type", "")
+                        http_code = error_data.get("http_code", "")
+                    else:
+                        error_msg = str(error_data) if error_data else chunk.get("message", "Unknown error")
+                        error_type = ""
+                        http_code = ""
                     
                     logger.error(f"[MINIMAX] API error: {error_msg} (type: {error_type}, code: {http_code})")
                     
@@ -658,11 +670,16 @@ class MinimaxBot(Bot):
                 if isinstance(chunk.get("usage"), dict):
                     stream_usage = chunk["usage"]
 
-                if not chunk.get("choices"):
+                choices = chunk.get("choices")
+                if not isinstance(choices, list) or not choices:
                     continue
 
-                choice = chunk["choices"][0]
-                delta = choice.get("delta", {})
+                choice = choices[0]
+                if not isinstance(choice, dict):
+                    continue
+                delta = choice.get("delta")
+                if not isinstance(delta, dict):
+                    delta = {}
 
                 if delta.get("reasoning_content"):
                     yield {"choices": [{"index": 0, "delta": {
@@ -671,18 +688,23 @@ class MinimaxBot(Bot):
                     }}]}
 
                 # Retain compatibility with older reasoning_details responses.
-                elif "reasoning_details" in delta:
+                elif isinstance(delta.get("reasoning_details"), list):
                     for reasoning in delta["reasoning_details"]:
-                        if "text" in reasoning:
+                        if not isinstance(reasoning, dict):
+                            continue
+                        reasoning_text = reasoning.get("text")
+                        if isinstance(reasoning_text, str) and reasoning_text:
                             reasoning_id = reasoning.get("id", "reasoning-text-1")
-                            reasoning_index = reasoning.get("index", 0)
-                            reasoning_text = reasoning["text"]
+                            raw_index = reasoning.get("index", 0)
+                            reasoning_index = (
+                                raw_index
+                                if isinstance(raw_index, int) and not isinstance(raw_index, bool) and raw_index >= 0
+                                else 0
+                            )
 
-                            # Accumulate reasoning text
-                            if reasoning_index >= len(current_reasoning):
-                                current_reasoning.append({"id": reasoning_id, "text": ""})
-
-                            current_reasoning[reasoning_index]["text"] += reasoning_text
+                            # Keyed by index: a large one from the server must not size a list.
+                            slot = current_reasoning.setdefault(reasoning_index, {"id": reasoning_id, "text": ""})
+                            slot["text"] += reasoning_text
 
                             yield {
                                 "choices": [{
@@ -718,21 +740,27 @@ class MinimaxBot(Bot):
                     }
 
                 # Handle tool calls
-                if "tool_calls" in delta:
+                if isinstance(delta.get("tool_calls"), list):
                     for tool_call_chunk in delta["tool_calls"]:
+                        if not isinstance(tool_call_chunk, dict):
+                            continue
                         index = tool_call_chunk.get("index", 0)
+                        func = tool_call_chunk.get("function")
+                        if not isinstance(func, dict):
+                            func = {}
                         if index not in current_tool_calls:
                             # Start new tool call
                             current_tool_calls[index] = {
-                                "id": tool_call_chunk.get("id", ""),
+                                "id": tool_call_chunk.get("id") or "",
                                 "type": "tool_use",
-                                "name": tool_call_chunk.get("function", {}).get("name", ""),
+                                "name": func.get("name") or "",
                                 "input": ""
                             }
                         
                         # Accumulate tool call arguments
-                        if "function" in tool_call_chunk and "arguments" in tool_call_chunk["function"]:
-                            current_tool_calls[index]["input"] += tool_call_chunk["function"]["arguments"]
+                        arguments = func.get("arguments")
+                        if isinstance(arguments, str):
+                            current_tool_calls[index]["input"] += arguments
 
                         # Yield OpenAI-format tool call delta
                         yield {
@@ -751,7 +779,7 @@ class MinimaxBot(Bot):
             # Log complete reasoning_details for debugging
             if current_reasoning:
                 logger.debug("[MINIMAX] ===== Complete Reasoning Details =====")
-                for i, reasoning in enumerate(current_reasoning):
+                for i, (_, reasoning) in enumerate(sorted(current_reasoning.items())):
                     reasoning_text = reasoning.get("text", "")
                     logger.debug(f"[MINIMAX] Reasoning {i+1} (length={len(reasoning_text)}):")
                     logger.debug(f"[MINIMAX] {reasoning_text}")

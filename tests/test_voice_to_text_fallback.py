@@ -1,8 +1,8 @@
 # encoding:utf-8
 """Bridge.fetch_voice_to_text in auto mode.
 
-An unset voice_to_text means "follow the main model": the main model's vendor
-is tried first, then every other vendor that has an api key, so one failing
+With voice_to_text unset, a vendor that can stream is tried first, then the main
+model's vendor, then every other vendor that has an api key, so one failing
 vendor does not cost the user their voice message. A provider the user picked
 explicitly is used alone.
 """
@@ -48,21 +48,39 @@ KEYS = dict(deepseek_api_key="d", linkai_api_key="l", dashscope_api_key="q")
 
 
 class TestVoiceToTextFallback(unittest.TestCase):
-    def test_main_model_vendor_goes_first(self):
-        bridge, calls, factory, conf = _bridge("linkai", {}, use_linkai=True, **KEYS)
+    def test_a_vendor_that_streams_goes_first(self):
+        bridge, calls, factory, conf = _bridge("deepseek", {}, **KEYS)
         with factory, conf:
             reply = bridge.fetch_voice_to_text("/tmp/a.ogg")
-        self.assertEqual(calls, ["linkai"])
-        self.assertEqual(reply.content, "linkai")
+            self.assertEqual(bridge.voice_to_text_providers(), ["dashscope", "deepseek", "linkai"])
+        self.assertEqual(calls, ["dashscope"])
+        self.assertEqual(reply.content, "dashscope")
+
+    def test_own_streaming_keys_come_in_a_fixed_order(self):
+        bridge, calls, factory, conf = _bridge("linkai", {}, volcengine_speech_api_key="v", **KEYS)
+        with factory, conf:
+            self.assertEqual(bridge.voice_to_text_providers(), ["dashscope", "volcengine", "linkai", "deepseek"])
+
+    def test_a_relay_goes_first_only_as_the_main_model_vendor(self):
+        keys = dict(deepseek_api_key="d", mimo_api_key="m", cowagent_api_key="c", linkai_api_key="l")
+        for chat, expected in (
+            ("linkai", ["linkai", "deepseek", "mimo", "cowagent"]),
+            ("cowagent", ["cowagent", "deepseek", "mimo", "linkai"]),
+            ("deepseek", ["deepseek", "mimo", "cowagent", "linkai"]),
+            ("claudeAPI", ["deepseek", "mimo", "cowagent", "linkai"]),
+        ):
+            bridge, calls, factory, conf = _bridge(chat, {}, **keys)
+            with factory, conf:
+                self.assertEqual(bridge.voice_to_text_providers(), expected)
 
     def test_failed_vendor_falls_through_to_the_next_configured_one(self):
-        outcomes = {"linkai": Reply(ReplyType.ERROR, "quota"), "deepseek": RuntimeError("down")}
+        outcomes = {"linkai": Reply(ReplyType.ERROR, "quota"), "dashscope": RuntimeError("down")}
         bridge, calls, factory, conf = _bridge("linkai", outcomes, **KEYS)
         with factory, conf:
             reply = bridge.fetch_voice_to_text("/tmp/a.ogg")
-        self.assertEqual(calls, ["linkai", "deepseek", "dashscope"])
+        self.assertEqual(calls, ["dashscope", "linkai", "deepseek"])
         self.assertEqual(reply.type, ReplyType.TEXT)
-        self.assertEqual(reply.content, "dashscope")
+        self.assertEqual(reply.content, "deepseek")
 
     def test_last_failure_is_returned_when_every_vendor_fails(self):
         outcomes = {name: Reply(ReplyType.ERROR, name) for name in ("linkai", "deepseek", "dashscope")}
@@ -70,7 +88,7 @@ class TestVoiceToTextFallback(unittest.TestCase):
         with factory, conf:
             reply = bridge.fetch_voice_to_text("/tmp/a.ogg")
         self.assertEqual(reply.type, ReplyType.ERROR)
-        self.assertEqual(reply.content, "dashscope")
+        self.assertEqual(reply.content, "deepseek")
 
     def test_main_vendor_without_asr_uses_the_configured_ones(self):
         bridge, calls, factory, conf = _bridge("claudeAPI", {}, claude_api_key="c", mimo_api_key="m")

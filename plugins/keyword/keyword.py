@@ -5,10 +5,11 @@ import os
 import tempfile
 from pathlib import Path
 import requests
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 import plugins
 from bridge.context import ContextType
 from bridge.reply import Reply, ReplyType
+from channel.chat_message import safe_filename
 from common import state_dir
 from common.atomic_write import write_json_atomic
 from common.log import logger
@@ -96,7 +97,12 @@ class Keyword(Plugin):
                 
             elif is_http_url and url_path.endswith((".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar")):
             # 如果是以 http:// 或 https:// 开头，且".pdf", ".doc", ".docx", ".xls", "xlsx",".zip", ".rar"结尾，则下载文件到tmp目录并发送给用户
-                file_name = os.path.basename(parsed_url.path)
+                # URL paths are percent-encoded, so a file whose name has spaces
+                # or non-ASCII characters would reach the user as e.g.
+                # "price%20list.pdf". Decode it before it becomes the name the
+                # user sees, and keep the decoded name to one path component.
+                raw_name = os.path.basename(parsed_url.path)
+                file_name = safe_filename(unquote(raw_name)) or "download" + os.path.splitext(raw_name)[1]
                 # 下载到 Agent 受管的 tmp 目录。不要自己拼 "tmp"：那是相对进程 CWD
                 # 解析的，打包后的桌面端控制不了 CWD，甚至可能没有写权限——
                 # 原来那句 makedirs 会直接抛错，被外层 except 吞掉后关键词静默不回复。

@@ -53,10 +53,12 @@ cow help
 設定テンプレートをコピーして編集します：
 
 ```bash
-cp config-template.json config.json
+mkdir -p ~/.cow && cp -n config-template.json ~/.cow/config.json
 ```
 
-`config.json` にモデルの API キー、チャネルタイプ、その他の設定を入力します。詳細は[モデルのドキュメント](/ja/models/index)を参照してください。
+`~/.cow/config.json` にモデルの API キー、チャネルタイプ、その他の設定を入力します。詳細は[モデルのドキュメント](/ja/models/index)を参照してください。
+
+同じマシンで複数のインスタンスを動かす場合は、環境変数 `COW_DATA_DIR` でそれぞれ別のディレクトリを指定します。
 
 ### 5. 実行
 

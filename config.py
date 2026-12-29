@@ -10,6 +10,7 @@ import re
 import sys
 import time
 
+from cli.data_root import data_root
 from common.log import logger
 from common import i18n
 from cli.config_json import deep_merge_dicts as _deep_merge_dicts, merge_duplicate_keys
@@ -26,7 +27,7 @@ available_setting = {
     "cow_lang": "auto",
     # Optional IANA timezone name (e.g. "Asia/Shanghai", "America/Los_Angeles")
     # used as the default zone for daily memory dates, temporal decay, nightly
-    # flush, prompt dates, the time tool, and scheduled tasks. Empty string
+    # flush, prompt dates, the time tool, chat hours, and scheduled tasks. Empty string
     # falls back to the host/server local timezone (Docker users can also set TZ).
     "timezone": "",
     # openai api config
@@ -49,6 +50,8 @@ available_setting = {
     # chatgpt model; when use_azure_chatgpt is true, this is the Azure model deployment name
     "model": "deepseek-flash",  # options: gpt-4o, gpt-4o-mini, gpt-4-turbo, claude-3-sonnet, wenxin, moonshot, qwen-turbo, xunfei, glm-4, minimax, gemini, etc. See common/const.py for the full list
     "bot_type": "",  # optional; for OpenAI-compatible third-party services set "openai" or "custom" (in custom mode switching model won't auto-switch bot_type). See common/const.py for bot names; inferred from model name if left empty
+    # Additional attempts per primary streaming call. Zero disables retries.
+    "chat_max_retries": 3,
     # Fallback chat models, tried in order after the primary one has failed
     # permanently for a turn (all retries exhausted). Opt-in: an empty `chain`
     # disables the switch and the error surfaces as before.
@@ -166,8 +169,12 @@ available_setting = {
     "always_reply_voice": False,  # whether to always reply with voice
     "voice_to_text": "openai",  # speech recognition engine: openai,baidu,google,azure,xunfei,ali
     "text_to_voice": "openai",  # TTS engine: openai,baidu,google,azure,xunfei,ali,pytts(offline),elevenlabs,edge(online)
+    "voice_native_audio": False,  # also send the recording of a voice message to a main model that takes audio
+    "voice_hotwords": [],  # names and terms voice input should recognise, e.g. ["CowAgent", "Kubernetes"]; for ASR engines that transcribe live
+    "voice_input_polish": True,  # drop filler words and repetitions from live voice input
     "text_to_voice_model": "tts-1",
     "tts_voice_id": "alloy",
+    "tts_max_chars": 1000,  # longest text spoken per reply in the web console and apps, cut at a sentence end; 0 for no limit
     # baidu voice api config; required when using Baidu speech recognition and TTS
     "baidu_app_id": "",
     "baidu_api_key": "",
@@ -245,7 +252,7 @@ available_setting = {
     # Slack config (Socket Mode, no public IP required)
     "slack_bot_token": "",  # Bot User OAuth Token, like xoxb-...
     "slack_app_token": "",  # App-Level Token (generated after enabling Socket Mode), like xapp-...
-    "slack_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply in thread, recommended) | mention_only(@ only) | all(every message)
+    "slack_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply in a thread the bot is in, recommended) | mention_only(@ only) | all(every message)
     # Discord config (Gateway connection, no public IP required)
     "discord_token": "",  # Discord Bot Token (generated on the Bot page of the Developer Portal)
     "discord_group_trigger": "mention_or_reply",  # Channel trigger: mention_or_reply(@ or reply to bot, recommended) | mention_only(@ only) | all(every message)
@@ -277,6 +284,8 @@ available_setting = {
     # Doubao (Volcano Ark) platform config
     "ark_api_key": "",
     "ark_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+    # Doubao speech recognition: an API key of the speech console, or "APP_ID:ACCESS_TOKEN" of the older one
+    "volcengine_speech_api_key": "",
     # ModelScope community platform config
     "modelscope_api_key": "",
     "modelscope_base_url": "https://api-inference.modelscope.cn/v1/chat/completions",
@@ -311,6 +320,7 @@ available_setting = {
     "external_api_enabled": False,  # serve the OpenAI-compatible /v1 chat API
     "external_api_token": "",  # API key for the /v1 chat API; kept while the API is off
     "external_api_default_stream": False,  # response mode when a request omits "stream"
+    "external_api_tools_mode": "ignore",  # a request's own "tools": "ignore", or "delegate" to offer them to the model
     "web_session_expire_days": 30,  # Auth session expiry in days
     "web_file_serve_root": "~",  # Root dir the /api/file endpoint may serve; "/" allows the whole filesystem
     # Guest share: public chat pages (/share/<token>) backed by guest profiles in
@@ -613,6 +623,7 @@ CONFIG_TO_ENV = {
     "moonshot_base_url": "MOONSHOT_API_BASE",
     "ark_api_key": "ARK_API_KEY",
     "ark_base_url": "ARK_API_BASE",
+    "volcengine_speech_api_key": "VOLCENGINE_SPEECH_API_KEY",
     "dashscope_api_key": "DASHSCOPE_API_KEY",
     "dashscope_api_base": "DASHSCOPE_API_BASE",
     # Channel credentials (used by skills that check env vars)
@@ -633,6 +644,11 @@ CONFIG_TO_ENV = {
     "qq_app_secret": "QQ_APP_SECRET",
     "weixin_token": "WEIXIN_TOKEN",
 }
+
+# Scripts run by an agent get AGENT_WORKSPACE set to their own directory. This
+# carries the value the service itself was started with (empty: none), so a
+# service started from such a script does not take that directory as its workspace.
+SERVICE_WORKSPACE_ENV = "COW_SERVICE_AGENT_WORKSPACE"
 
 # The same table read backwards, for the import pass below. It is the authority
 # on which variable feeds which key, because the two spellings are not always
@@ -656,11 +672,11 @@ FILL_ONLY_KEYS = frozenset({
 })
 
 # Variables this module writes from config but never reads back into it.
-# skills/image-generation/scripts/generate.py treats DASHSCOPE_API_BASE and
-# MINIMAX_API_BASE as host roots and appends `/api/v1`, `/v1` itself, while
-# dashscope_bot / minimax_bot expect the versioned base already in the value.
-# The two consumers disagree on the format, so importing one would break chat
-# for whoever exported it in the skill's shape.
+# skills/image-generation/scripts/generate.py accepts DASHSCOPE_API_BASE and
+# MINIMAX_API_BASE with or without the version path, but dashscope_bot /
+# minimax_bot expect the versioned base already in the value. A bare host root
+# is valid for the skill only, so importing one would break chat for whoever
+# exported it in that shape.
 EXPORT_ONLY_ENV = frozenset({
     "dashscope_api_base",
     "minimax_api_base",
@@ -678,12 +694,12 @@ def load_config():
     logger.info(" \\____\\___/ \\_/\\_//_/   \\_\\__, |\\___|_| |_|\\__|")
     logger.info("                          |___/                 ")
     logger.info("")
-    # User config lives in the data root: source deployments use CWD (./), while
-    # the desktop build points COW_DATA_DIR at ~/.cow so config survives updates.
     user_config_path = os.path.join(get_data_root(), "config.json")
     config_path = user_config_path
-    if not os.path.exists(config_path):
-        logger.info("config file not found, falling back to config-template.json")
+    if os.path.exists(config_path):
+        logger.info(f"[INIT] config file: {config_path}")
+    else:
+        logger.info(f"[INIT] {config_path} not found, falling back to config-template.json")
         config_path = get_config_template_path()
 
     config_str = read_file(config_path)
@@ -756,6 +772,9 @@ def load_config():
         # skip comment fields starting with an underscore
         if name.startswith("_"):
             continue
+        # Under an agent's shell this is the script's directory, not ours.
+        if name == "agent_workspace":
+            value = os.environ.get(SERVICE_WORKSPACE_ENV, value)
         # A blank value is a placeholder (docker-compose lists every key as
         # ''), not a request to wipe what the user saved in config.json.
         if value == "":
@@ -1084,17 +1103,11 @@ def read_config_template():
 def get_data_root():
     """Directory for writable user data (config.json, user_datas.pkl, run.log).
 
-    The desktop build sets COW_DATA_DIR (e.g. ~/.cow) so data lives in the
-    user's home rather than inside the read-only app bundle and survives app
-    updates. When unset (source deployment), it falls back to get_root(), so
-    existing behavior is unchanged.
+    See cli.data_root for how it is chosen.
     """
-    data_dir = os.environ.get("COW_DATA_DIR")
-    if data_dir:
-        data_dir = os.path.expanduser(data_dir)
-        os.makedirs(data_dir, exist_ok=True)
-        return data_dir
-    return get_root()
+    path = data_root(get_root())
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 def get_device_base_dir() -> str:

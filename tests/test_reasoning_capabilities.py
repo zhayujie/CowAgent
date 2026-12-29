@@ -39,7 +39,7 @@ def test_zhipu_exposes_native_effort_values_without_disable_aliases():
     assert _values(cap) == ["low", "medium", "high", "xhigh", "max"]
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+@pytest.mark.parametrize("model", ["claude-opus-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"])
 def test_claude_5_models_expose_all_effort_values(model):
     cap = get_reasoning_capability("claudeAPI", model)
 
@@ -92,6 +92,15 @@ def test_dashscope_deepseek_keeps_the_model_native_effort_values():
     assert deepseek_cap["supported"] is True
     assert deepseek_cap["default"] == "high"
     assert _values(deepseek_cap) == ["low", "high", "xhigh", "max"]
+
+
+@pytest.mark.parametrize("provider", ["moonshot", "linkai"])
+def test_kimi_k32_exposes_five_effort_values_and_keeps_medium(provider):
+    cap = get_reasoning_capability(provider, "kimi-k3.2-flash")
+
+    assert cap["default"] == "high"
+    assert _values(cap) == ["low", "medium", "high", "xhigh", "max"]
+    assert normalize_reasoning_effort(provider, "kimi-k3.2-flash", "medium") == "medium"
 
 
 def test_dashscope_kimi_k3_only_exposes_max_effort():

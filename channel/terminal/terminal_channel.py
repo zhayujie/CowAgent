@@ -341,7 +341,8 @@ class TerminalChannel(ChatChannel):
             except (KeyboardInterrupt, EOFError):
                 self._shutdown()
             msg_id += 1
-            trigger_prefixs = conf().get("single_chat_prefix", [""])
+            # An empty or null list means no prefix is required.
+            trigger_prefixs = conf().get("single_chat_prefix") or [""]
             if check_prefix(prompt, trigger_prefixs) is None:
                 prompt = trigger_prefixs[0] + prompt  # add trigger prefix to untriggered messages
 

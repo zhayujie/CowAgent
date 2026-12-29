@@ -90,7 +90,7 @@ Under thinking mode, `reasoning_effort` controls reasoning intensity:
 
 | Parameter | Description |
 | --- | --- |
-| `voice_to_text` | Set to `deepseek` to enable it. When empty, a provider is picked from the configured API keys, DeepSeek first |
+| `voice_to_text` | Set to `deepseek` to enable it. When empty, a provider is picked from the configured API keys: Qwen and Doubao Speech first, as they can stream, then the main model's vendor |
 
 Reuses `deepseek_api_key`; no model needs to be set. 21 languages are detected automatically, and each clip can be up to 120 seconds. Web console recordings work out of the box; AMR / SILK / MP3 and other formats need the optional dependencies (`requirements-optional.txt`) and ffmpeg.
 

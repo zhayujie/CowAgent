@@ -28,9 +28,15 @@ dashscope_models = {
 
 # Model name prefixes that require MultiModalConversation API instead of Generation API.
 # Qwen3.5+ omni / max series only accept the multimodal-generation endpoint;
-# calling the text Generation endpoint returns "url error". qwen3.8-max is one
-# of these — all official examples use MultiModalConversation.call.
-MULTIMODAL_MODEL_PREFIXES = ("qwen3.5-", "qwen3.6-", "qwen3.7-plus", "qwen3.8-")
+# calling the text Generation endpoint returns "url error". qwen3.8-max and
+# qwen4-max are among these — all official examples use MultiModalConversation.call.
+MULTIMODAL_MODEL_PREFIXES = (
+    "qwen3.5-",
+    "qwen3.6-",
+    "qwen3.7-plus",
+    "qwen3.8-",
+    "qwen4-",
+)
 
 
 def _openai_usage(usage: dict) -> dict:
@@ -74,14 +80,15 @@ class DashscopeBot(Bot):
         the ``DASHSCOPE_API_BASE`` env var, so we must push it into the SDK here.
         When unset we leave the SDK default (public endpoint) untouched.
 
-        Note: a custom base URL that points at a Bailian *dedicated deployment*
-        endpoint (``*.maas.aliyuncs.com``) will only accept that deployment's
-        own model id — calling it with a public model name (e.g. ``qwen3.8-max``)
-        returns ``InvalidParameter - url error``. Leave this empty to use public
-        models.
+        The SDK expects ``https://<host>/api/v1``, for example a workspace
+        endpoint ``https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1``.
+        The OpenAI-compatible form of the same host (``/compatible-mode/v1``)
+        is accepted and rewritten.
         """
-        api_base = conf().get("dashscope_api_base")
+        api_base = (conf().get("dashscope_api_base") or "").strip().rstrip("/")
         if api_base:
+            if api_base.endswith("/compatible-mode/v1"):
+                api_base = api_base[: -len("/compatible-mode/v1")] + "/api/v1"
             dashscope.base_http_api_url = api_base
 
     @staticmethod
@@ -126,11 +133,18 @@ class DashscopeBot(Bot):
                 )
             )
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
+                # The request failed: forget the question, or the next one is sent after it.
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
+            elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
+                # A thinking model can spend its whole output budget on reasoning and return no text.
+                session.drop_unanswered_query()
+                reply = Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
             elif reply_content["completion_tokens"] > 0:
                 self.sessions.session_reply(reply_content["content"], session_id, reply_content["total_tokens"])
                 reply = Reply(ReplyType.TEXT, reply_content["content"])
             else:
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
                 logger.debug("[DASHSCOPE] reply {} used 0 tokens.".format(reply_content))
             return reply
@@ -150,18 +164,26 @@ class DashscopeBot(Bot):
             dashscope.api_key = self.api_key
             self._apply_base_url()
             model = dashscope_models.get(self.model_name, self.model_name)
+            # Same sampling settings as call_with_tools(), so `temperature` and
+            # `top_p` in config.json apply outside agent mode too.
+            sampling = {
+                "temperature": conf().get("temperature", 0.85),
+                "top_p": conf().get("top_p", 0.8),
+            }
             if self._is_multimodal_model(self.model_name):
                 mm_messages = self._prepare_messages_for_multimodal(session.messages)
                 response = MultiModalConversation.call(
                     model=model,
                     messages=mm_messages,
-                    result_format="message"
+                    result_format="message",
+                    **sampling
                 )
             else:
                 response = self.client.call(
                     model,
                     messages=session.messages,
-                    result_format="message"
+                    result_format="message",
+                    **sampling
                 )
             if response.status_code == HTTPStatus.OK:
                 resp_dict = self._response_to_dict(response)

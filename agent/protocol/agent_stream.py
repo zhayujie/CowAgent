@@ -8,13 +8,17 @@ import copy
 import hashlib
 import json
 import os
+import queue
 import re
+import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import List, Dict, Any, Optional, Callable, Tuple
 
+from agent.protocol.caller_tools import can_hand_over
 from agent.protocol.cancel import AgentCancelledError
 from agent.protocol.models import LLMRequest, LLMModel
+from agent.protocol.run_media import RunMedia
 from agent.protocol.message_utils import (
     sanitize_claude_messages,
     compress_turn_to_text_only,
@@ -26,7 +30,9 @@ from agent.tools.base_tool import BaseTool, ToolResult, is_tool_available, rende
 from agent.tools.utils.credentials import redact_secrets
 from common.const import SILENT_REPLY_MARKER
 from common.log import logger
+from common.stream_cancel import cancellable_chunks
 from common.i18n import t as _t
+from common.utils import expand_path
 
 # Optional: repair malformed JSON args from non-strict providers (e.g. unescaped quotes in long content).
 try:
@@ -75,6 +81,7 @@ _RE_HTTP_400 = re.compile(r"\b400\b")
 # Same treatment for the rate-limit status: "1429" / "4294967295" are counts,
 # not HTTP 429.
 _RE_HTTP_429 = re.compile(r"\b429\b")
+_RE_SERVER_ERROR = re.compile(r"\b50[0-4]\b")
 
 _CONTEXT_OVERFLOW_MARKERS = (
     "context length exceeded", "maximum context length", "prompt is too long",
@@ -196,7 +203,9 @@ def model_error_text(message: str, detail: str = "") -> str:
 _RE_HTTP_STATUS = re.compile(r"(?:status(?: code)?|error code|http)[:\s]+(\d{3})\b", re.IGNORECASE)
 _RE_BAD_API_KEY = re.compile(r"api[ _-]?key\b.{0,40}\b(?:invalid|not valid|incorrect)|(?:invalid|incorrect)[ _]api[ _-]?key", re.IGNORECASE)
 _AUTH_ERROR_MARKERS = ('authentication_error', 'unauthorized')
-_BALANCE_ERROR_MARKERS = ('insufficient balance', 'insufficient_balance', 'insufficient_quota')
+_BALANCE_ERROR_MARKERS = (
+    'insufficient balance', 'insufficient_balance', 'insufficient_quota', 'credit balance is too low',
+)
 _NOT_FOUND_ERROR_MARKERS = ('model_not_found', 'model not found')
 _PROVIDER_NOTE_CHARS = 200
 
@@ -239,6 +248,15 @@ def _setup_error_reason(error_str: str, provider_message: str = "") -> Optional[
     return None
 
 
+def _is_account_error(error_str: str) -> bool:
+    """True if the key, balance or model name is what failed, not the request.
+
+    403 is left out: some providers use it to reject the content.
+    """
+    match = _RE_HTTP_STATUS.search(error_str)
+    return not (match and match.group(1) == '403') and bool(_setup_error_reason(error_str))
+
+
 def format_tool_calls_for_log(tool_calls, tools) -> str:
     """One log line for a turn's tool calls: long values cut short, credentials left out."""
     rendered = []
@@ -259,15 +277,22 @@ def format_tool_calls_for_log(tool_calls, tools) -> str:
 
 
 # Image references the channels append to the user query, e.g. "[图片: tmp/a.png]".
-_IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]")
+_IMAGE_MARKER_RE = re.compile(r"\[(?:图片|Image):\s*([^\]]+)\]", re.IGNORECASE)
 _IMAGE_ATTACHED = (
     "If the task requires image analysis, use the images attached to this request directly. "
     "Use the vision tool only if you need an image that is not attached. "
+    "They come with this request only: later steps of this task get their paths, "
+    "and the vision tool shows one again. "
     "The attached image paths, in order, are: "
+)
+_IMAGE_SENT_EARLIER = (
+    "The images referenced above were attached to an earlier request of this task and are not "
+    "attached to this one. To look at one again, call the vision tool with its path rather than "
+    "relying on memory. Their paths, in order, are: "
 )
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
 _TOOL_IMAGE_ATTACHED = "The image from the tool result above is attached: "
-_TOOL_IMAGE_AGAIN = "This screenshot is attached again below; look at it yourself."
+_TOOL_IMAGE_AGAIN = "This image is attached again below; look at it yourself."
 
 
 def _holds_tool_result(msg: Dict[str, Any], tool_use_id: str) -> bool:
@@ -315,6 +340,24 @@ def _is_context_overflow(error_str_lower: str) -> bool:
     if "[context_overflow]" in error_str_lower:
         return True
     return any(m in error_str_lower for m in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def _is_thinking_signature_error(error_str_lower: str) -> bool:
+    """Signed thinking was rejected, e.g. because what precedes it has changed since."""
+    return "signature" in error_str_lower and "thinking" in error_str_lower
+
+
+def _unsigned(blocks: list) -> list:
+    """``blocks`` with their thinking unsigned (shown, but not sent back to the model)."""
+    result = []
+    for block in blocks:
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind == "redacted_thinking":
+            continue
+        if kind == "thinking" and "signature" in block:
+            block = {k: v for k, v in block.items() if k != "signature"}
+        result.append(block)
+    return result
 
 
 def _is_message_format_error(error_str_lower: str) -> bool:
@@ -497,7 +540,13 @@ def _parse_tool_args(args_str: str, finish_reason: Optional[str],
             return {}, _cut_off_message("the output token limit", tool_name)
         return {}, None
     try:
-        return json.loads(args_str), None
+        arguments = json.loads(args_str)
+        if not isinstance(arguments, dict):
+            return {}, (
+                "Tool arguments must be a JSON object. The call did not run. "
+                "Retry with an object, or {} for a tool that takes no arguments."
+            )
+        return arguments, None
     except json.JSONDecodeError as e:
         if truncated_by_limit or not finish_reason or not args_str.rstrip().endswith("}"):
             if truncated_by_limit:
@@ -527,10 +576,22 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
     Some providers send complete calls without `index`. Defaulting every one
     to slot 0 would glue parallel calls into a single unparseable argument
     string, so an unindexed delta that names a new call gets a new slot.
+    Others repeat one `index` for parallel calls, so a named delta with a new
+    id gets a new slot too.
     """
     index = tc_delta.get("index")
     if index is not None:
-        return index
+        slots = [slot for slot, call in buffer.items() if call.get("index") == index]
+        if not slots:
+            return max(buffer) + 1 if index in buffer else index
+        call_id = tc_delta.get("id")
+        if call_id:
+            for slot in slots:
+                if buffer[slot]["id"] == call_id:
+                    return slot
+            if buffer[slots[-1]]["id"] and (tc_delta.get("function") or {}).get("name"):
+                return max(buffer) + 1
+        return slots[-1]
     if not buffer:
         return 0
     last = max(buffer)
@@ -546,6 +607,88 @@ def _tool_call_slot(buffer: dict, tc_delta: dict) -> int:
     return last
 
 
+def _streamed_tool_name(parts: List[str], tools: dict) -> str:
+    """Join name fragments unless the provider repeated or expanded a known name."""
+    # Wait for all the deltas. Two consecutive "l"s can start "llm_search".
+    joined = "".join(parts)
+    if len(parts) < 2 or not tools or joined in tools:
+        return joined
+    if parts[-1] in tools and all(right.startswith(left) for left, right in zip(parts, parts[1:])):
+        return parts[-1]
+    return joined
+
+
+# Yielded by _iter_with_cancel when a cancel arrived while no chunk was coming.
+_STREAM_CANCELLED = object()
+_CANCEL_POLL_SECONDS = 0.5
+_STREAM_CLOSE_WAIT_SECONDS = 10
+
+
+def _iter_with_cancel(stream, cancel_event, poll=_CANCEL_POLL_SECONDS):
+    """Iterate a blocking chunk stream, but notice a cancel while it is silent.
+
+    A model call can sit for a minute or more before its first chunk (large
+    context, a slow or retrying upstream). Polling the cancel flag only when a
+    chunk arrives would leave a stopped run alive that whole time. The stream
+    is read on a helper thread and the flag checked every ``poll`` seconds;
+    on cancel ``_STREAM_CANCELLED`` is yielded and the helper is abandoned. It
+    closes the stream itself once its pending read returns.
+    """
+    if cancel_event is None:
+        yield from stream
+        return
+
+    chunks = queue.Queue()
+    abandoned = threading.Event()
+
+    def pump():
+        try:
+            for chunk in stream:
+                chunks.put(("chunk", chunk))
+                if abandoned.is_set():
+                    break
+            chunks.put(("end", None))
+        except BaseException as e:  # handed to the consumer, which re-raises
+            chunks.put(("error", e))
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+    worker = threading.Thread(
+        target=contextvars.copy_context().run, args=(pump,),
+        name="llm-stream-reader", daemon=True,
+    )
+    worker.start()
+    stalled = False
+    try:
+        while True:
+            try:
+                kind, value = chunks.get(timeout=poll)
+            except queue.Empty:
+                if cancel_event.is_set():
+                    stalled = True
+                    yield _STREAM_CANCELLED
+                    return
+                continue
+            if kind == "chunk":
+                yield value
+            elif kind == "end":
+                return
+            else:
+                raise value
+    finally:
+        abandoned.set()
+        if not stalled:
+            # The stream is still delivering, so its pending read returns soon.
+            # Close it before returning: callers release the session only after
+            # the model call has really ended.
+            worker.join(_STREAM_CLOSE_WAIT_SECONDS)
+
+
 class AgentStreamExecutor:
     """
     Agent Stream Executor
@@ -559,6 +702,17 @@ class AgentStreamExecutor:
 
     # Set per run in __init__; the default covers executors built without it.
     cancel_event = None
+
+    # Audio and video the main model takes itself, one per run (see RunMedia).
+    _run_media: Optional[RunMedia] = None
+    # Summaries that became ready during a run are written into the history once
+    # it is over; see _build_context_summary_callback. Writing one is instant,
+    # so all runs share the lock.
+    _summary_lock = threading.Lock()
+    _running = False
+    # Models that reject signed thinking once what precedes it has changed; any
+    # other that does so is added when it happens.
+    _thinking_bound_models = {"claude-sonnet-5-6"}
 
     def __init__(
             self,
@@ -623,16 +777,22 @@ class AgentStreamExecutor:
         self._run_images: Optional[Dict[str, Dict[str, Any]]] = None
         self._run_images_disabled = False
         self._images_in_request = False
+        # Models that have answered a request carrying the user's images; they
+        # are not sent those again. Per model, so a fallback still gets them.
+        self._run_images_seen: set = set()
+        self._run_images_in_request = False
+        # Whether requests carried something on the query that history does not.
+        self._run_query_amended = False
         # Images tool results carried, as (tool_use_id, path), and their blocks once
         # built: each is sent after its result, until the model replies.
         self._tool_images: List[tuple] = []
         self._tool_image_blocks: Dict[str, Dict[str, Any]] = {}
         # Every image a tool produced in this run, which vision then shows again.
         self._tool_image_paths: set = set()
-        # Set when the run fails because the model could not be reached or was
-        # overloaded rather than because of what was sent: the run stays in the
-        # history so a follow-up can carry it on.
-        self.failed_transiently = False
+        # Set when the run fails for a reason other than what was sent (outage,
+        # overload, empty balance, bad key): the run stays in the history so a
+        # follow-up can carry it on.
+        self.keep_failed_run = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success, result_hash) tuples
@@ -656,6 +816,7 @@ class AgentStreamExecutor:
         # call sees it, then it is removed again: the user never wrote it, so
         # it must not be stored as a user turn or summarised into memory.
         self._pending_loop_hint: Optional[Dict[str, Any]] = None
+        self._late_summaries: List[Callable[[], None]] = []
 
     @staticmethod
     def _normalize_stream_usage(stream_usage: Dict[str, Any]) -> Dict[str, int]:
@@ -1314,20 +1475,25 @@ class AgentStreamExecutor:
                     del self.messages[idx]
                 return
 
-    def run_stream(self, user_message: str) -> str:
+    def run_stream(self, user_message: str, tool_results: Optional[List[Dict]] = None) -> str:
         """
         Execute streaming reasoning loop
         
         Args:
             user_message: User message
+            tool_results: tool_result blocks answering the calls the history ends
+                with. The run carries on from them instead of a user message.
             
         Returns:
             Final response text
         """
+        with self._summary_lock:
+            self._running = True
+
         # Add user message (Claude format - use content blocks for consistency)
         self.run_user_message = {
             "role": "user",
-            "content": [
+            "content": list(tool_results) if tool_results else [
                 {
                     "type": "text",
                     "text": user_message
@@ -1337,14 +1503,23 @@ class AgentStreamExecutor:
         self.messages.append(self.run_user_message)
         self._run_images = None
         self._run_images_disabled = False
+        self._run_images_seen = set()
+        self._run_query_amended = False
         self._tool_images = []
         self._tool_image_blocks = {}
         self._tool_image_paths = set()
+        self._run_media = RunMedia(self)
         try:
             from agent.security import outbound
             self._outbound_grants = outbound.take_refused(self.agent)
         except Exception as e:
             logger.warning(f"[Outbound] Could not read held calls: {e}")
+
+        # Reset the run-scoped MCP tool-retrieval accumulator. On-demand tool
+        # retrieval only grows this set within a run, so a tool that already
+        # produced a tool_use never disappears from the schema mid-run (which
+        # would make Claude/MiniMax raise a message-format error).
+        self._retrieved_mcp_names = set()
 
         # Trim context ONCE before the agent loop starts, not during tool steps.
         # This ensures tool_use/tool_result chains created during the current run
@@ -1357,12 +1532,6 @@ class AgentStreamExecutor:
         self._validate_and_fix_messages()
 
         self._emit_event("agent_start")
-
-        # Reset the run-scoped MCP tool-retrieval accumulator. On-demand tool
-        # retrieval only grows this set within a run, so a tool that already
-        # produced a tool_use never disappears from the schema mid-run (which
-        # would make Claude/MiniMax raise a message-format error).
-        self._retrieved_mcp_names = set()
 
         final_response = ""
         turn = 0
@@ -1552,6 +1721,18 @@ class AgentStreamExecutor:
                         break
 
                 logger.info(f"🔧 {format_tool_calls_for_log(tool_calls, self.tools)}")
+
+                if can_hand_over(tool_calls, self.tools):
+                    self._drain_and_close_steering()
+                    self._emit_event("caller_tool_calls", {"tool_calls": tool_calls})
+                    self._emit_event("turn_end", {
+                        "turn": turn,
+                        "has_tool_calls": True,
+                        "tool_count": len(tool_calls),
+                        "stop_reason": stop_reason
+                    })
+                    finished_with_answer = True
+                    break
 
                 # Execute tools
                 tool_results = []
@@ -1823,6 +2004,10 @@ class AgentStreamExecutor:
             # cancel, an exception, or a run that ended on a tool turn. The
             # hint is not part of the conversation, so no exit may keep it.
             self._drop_pending_loop_hint()
+            self._unsign_amended_run()
+            self._write_late_summaries()
+            if self._run_media is not None:
+                self._run_media.close()
             final_response = final_response.strip() if final_response else final_response
             if cancelled:
                 # Emit before agent_end so channels can mark UI as cancelled
@@ -2067,7 +2252,7 @@ class AgentStreamExecutor:
             logger.warning(f"[Agent] chat fallback unavailable: {e}")
             return False
 
-    def _call_llm_stream(self, retry_on_empty=True, retry_count=0, max_retries=3,
+    def _call_llm_stream(self, retry_on_empty=True, retry_count=0, max_retries=None,
                          _overflow_stage: int = 0,
                          _on_fallback: bool = False,
                          _exhausted: Optional[List[str]] = None) -> Tuple[str, List[Dict], Optional[str]]:
@@ -2077,7 +2262,8 @@ class AgentStreamExecutor:
         Args:
             retry_on_empty: Whether to retry once if empty response is received
             retry_count: Current retry attempt (internal use)
-            max_retries: Maximum number of retries for API errors
+            max_retries: Maximum number of retries for API errors. None reads
+                ``chat_max_retries`` from config.
             _overflow_stage: Context-overflow recovery escalation level (internal):
                 0 = first hit, 1 = after aggressive trim, 2 = after hard compaction.
             _on_fallback: Whether this attempt is already running on a fallback
@@ -2098,6 +2284,13 @@ class AgentStreamExecutor:
             model that chose to stop from one cut off at the output token limit
             ("length" / "max_tokens").
         """
+        if max_retries is None:
+            from config import conf
+            max_retries = conf().get("chat_max_retries", 3)
+            if type(max_retries) is not int or max_retries < 0:
+                logger.warning(f"[Agent] Invalid chat_max_retries {max_retries!r}, using 3")
+                max_retries = 3
+
         # Validate and fix message history (e.g. orphaned tool_result blocks).
         # Context trimming is done once in run_stream() before the loop starts,
         # NOT here — trimming mid-execution would strip the current run's
@@ -2107,6 +2300,10 @@ class AgentStreamExecutor:
         # Prepare messages
         messages = self._prepare_messages()
         sent_images = getattr(self, "_images_in_request", False)
+        sent_run_images = getattr(self, "_run_images_in_request", False)
+        image_model = self._model_name()
+        run_media = self._run_media
+        sent_media = run_media is not None and run_media.in_request
         turns = self._identify_complete_turns()
         logger.info(f"Sending {len(messages)} messages ({len(turns)} turns) to LLM")
 
@@ -2181,7 +2378,7 @@ class AgentStreamExecutor:
         full_content = ""
         self._reset_think_stream()
         full_reasoning = ""
-        tool_calls_buffer = {}  # {index: {id, name, arguments}}
+        tool_calls_buffer = {}  # {slot: {index, id, name, arguments}}
         gemini_raw_parts = None  # Preserve Gemini thoughtSignature for round-trip
         claude_blocks = None  # Claude's block layout with signed thinking, for round-trip
         stop_reason = None  # Track why the stream stopped
@@ -2190,16 +2387,19 @@ class AgentStreamExecutor:
         try:
             stream = self.model.call_stream(request)
 
-            # Probe cancel every N chunks to bound reaction time without
-            # checking on every token.
+            # Probe steering periodically; cancellation also interrupts the
+            # blocking provider read through the bound cancel event.
             _cancel_probe_counter = 0
             _CANCEL_PROBE_EVERY = 8
 
-            for chunk in stream:
+            for chunk in _iter_with_cancel(
+                cancellable_chunks(stream, self.cancel_event), self.cancel_event
+            ):
                 _cancel_probe_counter += 1
-                if _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
+                cancelled = self.cancel_event is not None and self.cancel_event.is_set()
+                if chunk is _STREAM_CANCELLED or cancelled or _cancel_probe_counter >= _CANCEL_PROBE_EVERY:
                     _cancel_probe_counter = 0
-                    if self.cancel_event is not None and self.cancel_event.is_set():
+                    if cancelled:
                         # Persist partial text only; tool_use args may be
                         # truncated mid-stream and would fail validation.
                         logger.info("[Agent] cancel detected mid-stream, aborting LLM call")
@@ -2223,6 +2423,8 @@ class AgentStreamExecutor:
                                 "role": "assistant",
                                 "content": [{"type": "text", "text": full_content}],
                             })
+                            if sent_run_images:
+                                self._run_images_seen.add(image_model)
                         self._emit_event("message_end", {
                             "content": full_content,
                             "tool_calls": [],
@@ -2335,18 +2537,19 @@ class AgentStreamExecutor:
 
                             if index not in tool_calls_buffer:
                                 tool_calls_buffer[index] = {
+                                    "index": tc_delta.get("index"),
                                     "id": "",
-                                    "name": "",
+                                    "name": [],
                                     "arguments": ""
                                 }
 
                             if tc_delta.get("id"):
                                 tool_calls_buffer[index]["id"] = tc_delta["id"]
 
-                            if "function" in tc_delta:
-                                func = tc_delta["function"]
+                            func = tc_delta.get("function")
+                            if isinstance(func, dict):
                                 if func.get("name"):
-                                    tool_calls_buffer[index]["name"] = func["name"]
+                                    tool_calls_buffer[index]["name"].append(func["name"])
                                 if func.get("arguments"):
                                     tool_calls_buffer[index]["arguments"] += func["arguments"]
 
@@ -2374,6 +2577,38 @@ class AgentStreamExecutor:
             self._check_cancelled()
             error_str = str(e)
             error_str_lower = error_str.lower()
+
+            # Thinking signed for a history that has changed since, e.g. by an image
+            # that is no longer sent. The model can go on without it.
+            if _is_thinking_signature_error(error_str_lower) and self._unsign_thinking():
+                self._thinking_bound_models.add(image_model)
+                logger.warning(f"[Agent] Signed thinking was rejected, retrying without it: {e}")
+                return self._call_llm_stream(
+                    retry_on_empty=retry_on_empty,
+                    retry_count=retry_count,
+                    max_retries=max_retries,
+                    _overflow_stage=_overflow_stage,
+                    _on_fallback=_on_fallback,
+                    _exhausted=_exhausted,
+                )
+
+            # Same for audio and video, dropped before the images: far fewer
+            # models take them, and they are the larger part of the request.
+            # A 400 is a refusal even when worded like an outage ("audio_input_unavailable").
+            # A relay may answer them with a server error, so one that repeats counts too.
+            if sent_media and (not _is_retryable_error(error_str_lower)
+                               or _RE_HTTP_400.search(error_str_lower)
+                               or (retry_count and _RE_SERVER_ERROR.search(error_str_lower))):
+                run_media.disabled = True
+                logger.warning(f"[Agent] Request with audio/video failed, retrying without it: {e}")
+                return self._call_llm_stream(
+                    retry_on_empty=retry_on_empty,
+                    retry_count=retry_count,
+                    max_retries=max_retries,
+                    _overflow_stage=_overflow_stage,
+                    _on_fallback=_on_fallback,
+                    _exhausted=_exhausted,
+                )
 
             # The model may not accept images after all. Retry without them before
             # the classification below, which could read the rejection as a broken
@@ -2410,6 +2645,9 @@ class AgentStreamExecutor:
                         reason="overflow", max_messages=0
                     )
 
+                # What the model made of the user's images may be compacted away.
+                self._run_images_seen.clear()
+
                 # Smart-compaction recovery — reuse the same strategy as the
                 # proactive _trim_messages (discard the older half + inject an
                 # LLM summary, or compress to text-only when turns are few),
@@ -2419,7 +2657,7 @@ class AgentStreamExecutor:
                 # Message-format errors have no token budget to hit, so they skip
                 # straight to the context reset below.
                 if is_context_overflow and _overflow_stage == 0:
-                    if self._smart_compact_to_budget(error_str):
+                    if self._smart_compact_to_budget(error_str, tools_schema or []):
                         logger.warning("🔄 Smart-compacted context to fit the reported limit, retrying...")
                         return self._call_llm_stream(
                             retry_on_empty=retry_on_empty,
@@ -2541,7 +2779,8 @@ class AgentStreamExecutor:
                     _exhausted=spent,
                 )
 
-            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
+            self.keep_failed_run = (is_retryable or is_unreachable or is_rate_limit
+                                    or _is_account_error(error_str))
 
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link
@@ -2627,24 +2866,28 @@ class AgentStreamExecutor:
 
         # Parse tool calls
         tool_calls = []
+        seen_tool_ids = set()
         for idx in sorted(tool_calls_buffer.keys()):
             tc = tool_calls_buffer[idx]
+            name = _streamed_tool_name(tc["name"], self.tools)
 
-            # Ensure tool call has a valid ID (some providers return empty/None IDs)
-            tool_id = tc.get("id") or ""
-            if not tool_id:
+            # Parallel results are keyed by ID. Only disambiguate completed
+            # calls, since fragments of one call may repeat the same ID.
+            tool_id = tc.get("id")
+            if not isinstance(tool_id, str) or not tool_id or tool_id in seen_tool_ids:
                 import uuid
                 tool_id = f"call_{uuid.uuid4().hex[:24]}"
+            seen_tool_ids.add(tool_id)
 
             args_str = tc.get("arguments") or ""
-            arguments, parse_err = _parse_tool_args(args_str, stop_reason, tc["name"])
+            arguments, parse_err = _parse_tool_args(args_str, stop_reason, name)
             if parse_err:
                 logger.error(
-                    f"Tool args parse failed for {tc['name']} ({len(args_str)} chars): {parse_err}"
+                    f"Tool args parse failed for {name} ({len(args_str)} chars): {parse_err}"
                 )
                 tool_calls.append({
                     "id": tool_id,
-                    "name": tc["name"],
+                    "name": name,
                     "arguments": {},
                     "_parse_error": parse_err,
                 })
@@ -2652,7 +2895,7 @@ class AgentStreamExecutor:
 
             tool_calls.append({
                 "id": tool_id,
-                "name": tc["name"],
+                "name": name,
                 "arguments": arguments
             })
 
@@ -2703,6 +2946,10 @@ class AgentStreamExecutor:
         # Filter full_content one more time (in case tags were split across chunks)
         full_content = self._filter_think_tags(full_content)
         
+        # Only an actual answer counts: an empty response is asked again with the images.
+        if sent_run_images and (full_content or tool_calls):
+            self._run_images_seen.add(image_model)
+
         # Add assistant message to history (Claude format uses content blocks)
         assistant_msg = {"role": "assistant", "content": []}
         tool_use_blocks = [
@@ -2738,6 +2985,11 @@ class AgentStreamExecutor:
 
             assistant_msg["content"].extend(tool_use_blocks)
         
+        # Images leave the history again after this reply, so thinking signed
+        # with them in place would be rejected from the next request on.
+        if sent_images and image_model in self._thinking_bound_models:
+            assistant_msg["content"] = _unsigned(assistant_msg["content"])
+
         if gemini_raw_parts:
             assistant_msg["_gemini_raw_parts"] = gemini_raw_parts
 
@@ -2875,6 +3127,9 @@ class AgentStreamExecutor:
             self._record_tool_result(tool_name, arguments, False)
             return result
 
+        # Before the gate, so permissions are checked on the file really written.
+        arguments = self._aim_at_shared_knowledge(tool_name, arguments)
+
         # Permission gate. Resolved per call so switching mode mid-conversation
         # applies to the very next tool call. A refusal is reported as a normal
         # tool error: the model reads why, and can either take an allowed route
@@ -2963,6 +3218,9 @@ class AgentStreamExecutor:
             return result
 
         tool = tool_override or self.tools.get(tool_name)
+        if tool_override is None and getattr(tool, "isolate_call_context", False) is True:
+            # Keep per-call signals separate, as for parallel calls.
+            tool = copy.copy(tool)
         start_event = {
             "tool_call_id": tool_id,
             "tool_name": tool_name,
@@ -3006,7 +3264,9 @@ class AgentStreamExecutor:
             # Execute tool
             start_time = time.time()
             try:
-                result: ToolResult = self._screenshot_again(tool_name, arguments) or tool.execute_tool(arguments)
+                result: ToolResult = (self._image_again(tool_name, arguments)
+                                      or (self._run_media and self._run_media.read(tool_name, arguments, tool_id))
+                                      or tool.execute_tool(arguments))
             finally:
                 tool.progress_callback = None
                 tool.cancel_event = None
@@ -3071,6 +3331,22 @@ class AgentStreamExecutor:
                 **error_result
             })
             return error_result
+
+    def _aim_at_shared_knowledge(self, tool_name: str, arguments: Dict) -> Dict:
+        """Point a write or edit of ``knowledge/...`` at the shared base when that
+        is the one this Agent uses. In a project the path stays the project's."""
+        if tool_name not in ("write", "edit") or not isinstance(arguments, dict):
+            return arguments
+        if self.agent is None or getattr(self.agent, "project_dir", None):
+            return arguments
+        path = arguments.get("path")
+        workspace = getattr(self.agent, "workspace_dir", None)
+        if not isinstance(path, str) or not isinstance(workspace, str):
+            return arguments
+        from agent.tools.utils.memory_path import shared_knowledge_target
+
+        target = shared_knowledge_target(path.strip(), workspace)
+        return {**arguments, "path": target} if target else arguments
 
     def _permission_denial(self, tool_name: str, arguments: Dict) -> Optional[str]:
         """Reason this call is not allowed, or None when it may run.
@@ -3222,6 +3498,42 @@ class AgentStreamExecutor:
         """
         return identify_complete_turns(self.messages)
     
+    def _tool_schema_tokens(self, tools_schema=None) -> int:
+        """Count the failed request's definitions, or estimate them before retrieval."""
+        def estimate(schema):
+            if not schema:
+                return 0
+            return self.agent._estimate_text_tokens(json.dumps(schema, ensure_ascii=False))
+
+        try:
+            if tools_schema is not None:
+                return estimate(tools_schema)
+            tools = [t for t in getattr(self, "tools", {}).values() if is_tool_available(t)]
+            if not tools:
+                return 0
+
+            from config import conf
+            if conf().get("mcp_tool_retrieval_enabled", False):
+                from agent.tools.mcp.mcp_tool import McpTool
+                mcp = [t for t in tools if isinstance(t, McpTool)]
+                threshold = int(conf().get("mcp_tool_retrieval_threshold", 20) or 20)
+                if len(mcp) > threshold:
+                    builtin = [t for t in tools if not isinstance(t, McpTool)]
+                    names = getattr(self, "_retrieved_mcp_names", set())
+                    top_k = int(conf().get("mcp_tool_retrieval_top_k", 10) or 10)
+                    if names:
+                        tools = builtin + [t for t in mcp if t.name in names]
+                    elif 0 < top_k < len(mcp):
+                        # Cold trim precedes retrieval. Reserve average-sized slots
+                        # without embedding the query twice or changing the selection.
+                        fixed = estimate(build_tools_schema(builtin, agent=self.agent))
+                        pool = estimate(build_tools_schema(mcp, agent=self.agent))
+                        return fixed + round(pool * top_k / len(mcp))
+            return estimate(build_tools_schema(tools, agent=self.agent))
+        except Exception as e:
+            logger.debug(f"[Agent] Tool schema token estimate skipped: {e}")
+            return 0
+
     def _estimate_turn_tokens(self, turn: Dict) -> int:
         """估算一个轮次的 tokens"""
         return sum(
@@ -3307,7 +3619,7 @@ class AgentStreamExecutor:
     _RE_OVERFLOW_LIMIT = re.compile(r"maximum context length is\s+(\d+)\s*tokens", re.I)
     _RE_OVERFLOW_COMPLETION = re.compile(r"(\d+)\s+in the completion", re.I)
 
-    def _overflow_input_budget(self, error_str: str) -> int:
+    def _overflow_input_budget(self, error_str: str, tools_schema=None) -> int:
         """
         Compute the input-token budget to compact toward after an overflow.
 
@@ -3331,10 +3643,11 @@ class AgentStreamExecutor:
         system_tokens = self.agent._estimate_message_tokens(
             {"role": "system", "content": self.system_prompt}
         )
-        budget = int((window - completion - system_tokens) * 0.9)
+        tools_tokens = self._tool_schema_tokens(tools_schema)
+        budget = int((window - completion - system_tokens - tools_tokens) * 0.9)
         return max(2000, budget)
 
-    def _smart_compact_to_budget(self, error_str: str) -> bool:
+    def _smart_compact_to_budget(self, error_str: str, tools_schema=None) -> bool:
         """
         Compact the working context toward the provider's reported limit using
         the SAME smart strategy as the proactive _trim_messages, just repeated
@@ -3351,7 +3664,7 @@ class AgentStreamExecutor:
         """
         COMPRESS_THRESHOLD = 5
 
-        input_budget = self._overflow_input_budget(error_str)
+        input_budget = self._overflow_input_budget(error_str, tools_schema)
         original_count = len(self.messages)
 
         turns = self._identify_complete_turns()
@@ -3439,6 +3752,11 @@ class AgentStreamExecutor:
 
         The callback is passed to flush_from_messages so that the same LLM
         call that writes daily memory also provides the in-context summary.
+
+        A summary that is ready during a run waits for its end: the history a
+        run has already sent must not change under it, or models that bind
+        their thinking to what precedes it reject the next request (and the
+        prompt cache is lost).
         """
         if not kept_turns:
             return None
@@ -3454,15 +3772,56 @@ class AgentStreamExecutor:
         def _on_summary_ready(summary: str):
             if not summary or not summary.strip():
                 return
-            target_block["text"] = build_compaction_summary_text(
-                summary, turn_count, original_text
-            )
-            logger.info(
-                f"📝 Context summary injected "
-                f"({len(summary)} chars, {turn_count} turns)"
-            )
+
+            def write():
+                target_block["text"] = build_compaction_summary_text(
+                    summary, turn_count, original_text
+                )
+                logger.info(
+                    f"📝 Context summary injected "
+                    f"({len(summary)} chars, {turn_count} turns)"
+                )
+
+            with self._summary_lock:
+                if self._running:
+                    self._late_summaries.append(write)
+                else:
+                    write()
 
         return _on_summary_ready
+
+    def _write_late_summaries(self) -> None:
+        """The run is over: write the summaries that were ready during it."""
+        with self._summary_lock:
+            self._running = False
+            summaries, self._late_summaries = self._late_summaries, []
+            for write in summaries:
+                write()
+
+    def _unsign_thinking(self) -> bool:
+        """Take the signatures off the history's thinking, which is then no longer sent.
+
+        False when there was none to take off."""
+        found = False
+        for msg in self.messages:
+            content = msg.get("content")
+            if msg.get("role") != "assistant" or not isinstance(content, list):
+                continue
+            unsigned = _unsigned(content)
+            if unsigned != content:
+                msg["content"] = unsigned
+                found = True
+        return found
+
+    def _unsign_amended_run(self) -> None:
+        """Unsign this run's thinking if its requests carried more on the query than
+        history keeps: the next run sends the query without it."""
+        if not self._run_query_amended or self._model_name() not in self._thinking_bound_models:
+            return
+        start = self.run_start_index()
+        for msg in self.messages[start or 0:]:
+            if msg.get("role") == "assistant" and isinstance(msg.get("content"), list):
+                msg["content"] = _unsigned(msg["content"])
 
     def _token_budget_trim(self, turns: List[Dict], budget: int) -> Tuple[List[Dict], List[Dict]]:
         """
@@ -3508,7 +3867,7 @@ class AgentStreamExecutor:
         if not turns:
             return
 
-        # Step 2: Calculate the token budget (context window - output reserve - system prompt)
+        # Step 2: Reserve space for output, the system prompt and tool definitions.
         # Get context window from agent (based on model)
         context_window = self.agent._get_model_context_window()
 
@@ -3529,7 +3888,9 @@ class AgentStreamExecutor:
             max_tokens = input_ceiling
 
         system_tokens = self.agent._estimate_message_tokens({"role": "system", "content": self.system_prompt})
-        budget = max_tokens - system_tokens
+        tools_tokens = self._tool_schema_tokens()
+        overhead = system_tokens + tools_tokens
+        budget = max_tokens - overhead
         current_tokens = sum(self._estimate_turn_tokens(turn) for turn in turns)
 
         # Step 3: Trim to satisfy BOTH constraints (AND):
@@ -3539,7 +3900,7 @@ class AgentStreamExecutor:
         # History is only kept when it fits within the token budget AND the
         # turn cap. If both are already satisfied, keep everything untouched
         # (no trimming, no summary LLM call).
-        if current_tokens + system_tokens <= max_tokens and len(turns) <= self.max_context_turns:
+        if current_tokens <= budget and len(turns) <= self.max_context_turns:
             new_messages = []
             for turn in turns:
                 new_messages.extend(turn['messages'])
@@ -3559,9 +3920,9 @@ class AgentStreamExecutor:
 
         if budget <= 0:
             logger.warning(
-                f"[Agent] System prompt (~{system_tokens} tok) alone exceeds the "
-                f"context budget ({max_tokens} tok); keeping only the previous turn. "
-                f"Shrink the injected workspace files or raise agent_max_context_tokens."
+                f"[Agent] System prompt (~{system_tokens} tok) and tool schemas "
+                f"(~{tools_tokens} tok) leave no history budget ({max_tokens} tok). "
+                f"Reduce the prompt or tools, or raise agent_max_context_tokens."
             )
 
         # However tight the budget, keep the previous turn beside the current
@@ -3596,7 +3957,7 @@ class AgentStreamExecutor:
         # already thin. This keeps the user query + final reply of each turn.
         COMPRESS_THRESHOLD = 5
         if (not kept_previous and len(kept_turns) < COMPRESS_THRESHOLD
-                and kept_tokens + system_tokens > max_tokens):
+                and kept_tokens > budget):
             compressed_turns = []
             for t in kept_turns:
                 compressed = compress_turn_to_text_only(t)
@@ -3608,15 +3969,15 @@ class AgentStreamExecutor:
             new_tokens = sum(self._estimate_turn_tokens(t) for t in compressed_turns)
             logger.info(
                 f"📦 Context tokens exceeded (turns<{COMPRESS_THRESHOLD}): "
-                f"~{kept_tokens + system_tokens} > {max_tokens}, "
+                f"~{kept_tokens + overhead} > {max_tokens}, "
                 f"compressed {len(kept_turns)} turns to plain text "
-                f"(~{kept_tokens + system_tokens} -> ~{new_tokens + system_tokens} tokens)"
+                f"(~{kept_tokens + overhead} -> ~{new_tokens + overhead} tokens)"
             )
             kept_turns = compressed_turns
 
         logger.info(
-            f"💾 Context trim: {len(turns)} turns (~{current_tokens + system_tokens} tok)"
-            f" -> {len(kept_turns)} turns (budget {budget + system_tokens} tok, turn cap {self.max_context_turns})"
+            f"💾 Context trim: {len(turns)} turns (~{current_tokens + overhead} tok)"
+            f" -> {len(kept_turns)} turns (budget {max_tokens} tok, turn cap {self.max_context_turns})"
         )
 
         # Flush discarded turns to daily memory + inject context summary
@@ -3664,10 +4025,19 @@ class AgentStreamExecutor:
         not as a message. The AgentLLMModel will handle this.
         """
         # Don't add system message here - it will be handled separately by the LLM adapter
+        messages = self._messages_with_images()
+        if self._run_media is None or not self._run_media.start_request():
+            return [msg for parts in messages for msg in parts]
+        return [msg for original, parts in zip(self.messages, messages)
+                for msg in self._run_media.add(original, parts)]
+
+    def _messages_with_images(self) -> List[List[Dict[str, Any]]]:
+        """What each history message is sent as, with the images that go along."""
         images = self._run_image_blocks()
         self._images_in_request = False
+        self._run_images_in_request = False
         if "vision" not in (self.tools or {}):
-            return self.messages
+            return [[msg] for msg in self.messages]
 
         # Only the request that answers the tool result carries its image (and its retries):
         # once the model has replied it has looked, and resending it every turn costs as much again.
@@ -3676,12 +4046,20 @@ class AgentStreamExecutor:
         self._tool_image_blocks = {path: block for path, block in self._tool_image_blocks.items() if path in kept}
         prepared = []
         for msg in self.messages:
+            original = msg
+            parts = []
             content = msg.get("content")
-            held = [path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)]
+            # Once each, however many of this message's calls asked for it.
+            held = list(dict.fromkeys(
+                path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)))
             if msg is self.run_user_message and images and isinstance(content, list):
-                note = {"type": "text", "text": _IMAGE_ATTACHED + json.dumps(list(images), ensure_ascii=False)}
-                msg = {**msg, "content": content + [note, *images.values()]}
-                self._images_in_request = True
+                paths = json.dumps(list(images), ensure_ascii=False)
+                if self._model_name() in self._run_images_seen:
+                    msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_SENT_EARLIER + paths}]}
+                else:
+                    note = {"type": "text", "text": _IMAGE_ATTACHED + paths}
+                    msg = {**msg, "content": content + [note, *images.values()]}
+                    self._images_in_request = self._run_images_in_request = True
             elif held:
                 shown = []
                 for path in held:
@@ -3693,7 +4071,7 @@ class AgentStreamExecutor:
                 if shown:
                     # A message of its own: most providers take images only in user content,
                     # not in a tool's result.
-                    prepared.append(msg)
+                    parts.append(msg)
                     msg = {"role": "user", "content": shown}
                     self._images_in_request = True
             elif msg.get("role") == "user" and _IMAGE_MARKER_RE.search(_user_text(content)):
@@ -3703,8 +4081,14 @@ class AgentStreamExecutor:
                     msg = {**msg, "content": content + [{"type": "text", "text": _IMAGE_NOT_ATTACHED}]}
                 else:
                     msg = {**msg, "content": f"{content}\n{_IMAGE_NOT_ATTACHED}"}
-            prepared.append(msg)
+            if original is self.run_user_message and msg is not original:
+                self._run_query_amended = True
+            parts.append(msg)
+            prepared.append(parts)
         return prepared
+
+    def _model_name(self) -> str:
+        return str(getattr(self.model, "model", "") or "")
 
     def _replied_since(self, tool_use_id: str) -> bool:
         for msg in reversed(self.messages):
@@ -3745,21 +4129,35 @@ class AgentStreamExecutor:
                 return None
         return self._tool_image_blocks[path]
 
-    def _screenshot_again(self, tool_name: str, arguments: Dict) -> Optional[ToolResult]:
-        """A screenshot a tool took in this run, asked about through vision: shown to the main
-        model again, which looked at it before, instead of described by a separate call."""
+    def _image_again(self, tool_name: str, arguments: Dict) -> Optional[ToolResult]:
+        """A vision call on an image the main model is given itself, answered without a
+        separate call: the user's own, or a screenshot a tool took, is shown to it again."""
         if tool_name != "vision" or self._run_images_disabled:
             return None
         path = str((arguments or {}).get("image") or "").strip()
-        if not path or os.path.normpath(path) not in self._tool_image_paths:
+        if not path:
+            return None
+        if not self._is_run_image(path) and os.path.normpath(path) not in self._tool_image_paths:
             return None
         if self._native_vision(any_vision_model=True) is None:
             return None
         return ToolResult.success(_TOOL_IMAGE_AGAIN, image=path)
 
+    def _is_run_image(self, path: str) -> bool:
+        """Whether ``path`` is one of the user's images the main model is given itself."""
+        if not self._run_images or self.run_start_index() is None or not self._run_image_blocks():
+            return False
+        cwd = getattr(self.tools["vision"], "cwd", None) or os.getcwd()
+
+        def located(ref):
+            return ref if ref.startswith(("http://", "https://", "data:")) \
+                else os.path.normpath(os.path.join(cwd, expand_path(ref)))
+        return located(path) in {located(ref) for ref in self._run_images}
+
     def _run_image_blocks(self) -> Dict[str, Dict[str, Any]]:
         """Image blocks for the query's attached images, when the main model
         would be the one analyzing them anyway (see Vision.runs_on_main_model).
+        A request carries them until that model has answered one that did.
 
         Checked per request because a fallback can switch the model mid-run.
         Later runs only see the "[图片: path]" text, so the image never piles

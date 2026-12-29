@@ -254,7 +254,13 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                     )
 
                     if total_tokens == 0:
+                        # The request failed: forget the question, or the next one is sent after it.
+                        session.drop_unanswered_query()
                         reply = Reply(ReplyType.ERROR, reply_content)
+                    elif not reply_content:
+                        # E.g. a refusal. The API rejects an empty assistant turn in later requests.
+                        session.drop_unanswered_query()
+                        reply = Reply(ReplyType.ERROR, "我现在有点累了，等会再来吧")
                     else:
                         self.sessions.session_reply(reply_content, session_id, total_tokens)
                         reply = Reply(ReplyType.TEXT, reply_content)
@@ -332,7 +338,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                     })
 
             res_content = res_content.strip().replace("<|endoftext|>", "")
-            usage = claude_response.get("usage", {})
+            usage = claude_response.get("usage", {}) or {}
             total_tokens = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
             completion_tokens = usage.get("output_tokens", 0)
 
@@ -514,7 +520,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
             body = resp.json()
             text_parts = [b.get("text", "") for b in body.get("content", [])
                           if b.get("type") == "text"]
-            usage = body.get("usage", {})
+            usage = body.get("usage", {}) or {}
             return {
                 "model": actual_model,
                 "content": "".join(text_parts),
@@ -852,7 +858,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
             message["tool_calls"] = tool_calls
 
         # Format response to match OpenAI structure
-        usage = claude_response.get("usage", {})
+        usage = claude_response.get("usage", {}) or {}
         formatted_response = {
             "id": claude_response.get("id", ""),
             "object": "chat.completion",

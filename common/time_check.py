@@ -1,7 +1,7 @@
 import re
-import time
 import config
 from common.log import logger
+from common.timezone import now_in_timezone
 
 
 def time_checker(f):
@@ -16,7 +16,9 @@ def time_checker(f):
             time_regex = re.compile(r"^([01]?[0-9]|2[0-3]):[0-5][0-9]$")
 
             if not (
-                time_regex.match(chat_start_time)
+                isinstance(chat_start_time, str)
+                and isinstance(chat_stop_time, str)
+                and time_regex.match(chat_start_time)
                 and (time_regex.match(chat_stop_time) or chat_stop_time == "24:00")
             ):
                 logger.warning("时间格式不正确，请在config.json中修改CHAT_START_TIME/CHAT_STOP_TIME。")
@@ -26,7 +28,8 @@ def time_checker(f):
                 hours, minutes = (int(part) for part in value.split(":"))
                 return hours * 60 + minutes
 
-            now_time = _to_minutes(time.strftime("%H:%M"))
+            now = now_in_timezone()
+            now_time = now.hour * 60 + now.minute
             chat_start_time = _to_minutes(chat_start_time)
             chat_stop_time = (
                 24 * 60 if chat_stop_time == "24:00" else _to_minutes(chat_stop_time)

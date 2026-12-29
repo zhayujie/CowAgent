@@ -24,6 +24,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 import requests
 
@@ -51,12 +52,13 @@ SUPPORTED_EXTENSIONS = {
 }
 
 _MAIN_MODEL_PROVIDER_NAME = "MainModel"
+_VERSION_SEGMENT_RE = re.compile(r"v\d")
 
 # (config_key_for_api_key, bot_type, default_vision_model, provider_display_name)
 # Auto-discovered as fallback vision providers when their API key is configured.
 # OpenAI and LinkAI are handled separately (raw HTTP providers), so not listed here.
 _DISCOVERABLE_MODELS = [
-    ("moonshot_api_key", const.MOONSHOT, const.KIMI_K2_6, "Moonshot"),
+    ("moonshot_api_key", const.MOONSHOT, const.KIMI_K3_2_FLASH, "Moonshot"),
     ("ark_api_key", const.DOUBAO, const.DOUBAO_SEED_2_PRO, "Doubao"),
     ("dashscope_api_key", const.QWEN_DASHSCOPE, const.QWEN38_FLASH, "DashScope"),
     ("claude_api_key", const.CLAUDEAPI, const.CLAUDE_SONNET_5, "Claude"),
@@ -813,11 +815,13 @@ class Vision(BaseTool):
 
     @staticmethod
     def _ensure_v1(api_base: str) -> str:
-        """Append /v1 if the base URL doesn't already end with a versioned path."""
+        """Append /v1 if the base URL has no version segment in its path."""
         if not api_base:
             return api_base
-        # Already has /v1 or similar version suffix
-        if api_base.rstrip("/").split("/")[-1].startswith("v"):
+        # Look at the path only, not the host, and at every segment: Gemini's
+        # OpenAI-compatible base is ".../v1beta/openai".
+        path = urlsplit(api_base).path
+        if any(_VERSION_SEGMENT_RE.match(segment) for segment in path.split("/")):
             return api_base
         return api_base.rstrip("/") + "/v1"
 
@@ -1053,8 +1057,10 @@ class Vision(BaseTool):
 
         data = resp.json()
 
-        if data.get("error"):
-            msg = data["error"].get("message", "Unknown API error")
+        error = data.get("error")
+        if error:
+            # Some OpenAI-compatible servers send the error as a plain string.
+            msg = error.get("message", "Unknown API error") if isinstance(error, dict) else str(error)
             raise VisionAPIError(f"API error - {msg}")
 
         if provider.use_responses:
@@ -1068,7 +1074,7 @@ class Vision(BaseTool):
         if not content or (isinstance(content, str) and not content.strip()):
             raise VisionAPIError("Vision API returned no text content")
 
-        usage = data.get("usage", {})
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         result = {
             "model": model,
             "provider": provider.name,

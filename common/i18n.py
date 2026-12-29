@@ -136,8 +136,10 @@ def _normalize(raw):
     value = str(raw).strip().lower().replace("_", "-")
     if value in ("auto", ""):
         return None
-    # Traditional Chinese variants: zh-tw, zh-hk, zh-hant, zh-hant-tw, zh-hant-hk...
-    if value.startswith("zh-tw") or value.startswith("zh-hk") or "hant" in value:
+    # Traditional Chinese variants: zh-tw, zh-hk, zh-mo, zh-hant, zh-hant-tw, zh-hant-hk...
+    # Windows names its locales in words: "Chinese (Traditional)_Taiwan".
+    if (value.startswith(("zh-tw", "zh-hk", "zh-mo", "chinese (traditional)"))
+            or "hant" in value):
         return ZH_HANT
     # General or Simplified Chinese variants: zh, zh-cn, zh-hans...
     if value.startswith("zh") or value.startswith("chinese"):

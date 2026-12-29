@@ -39,6 +39,8 @@ The default mode. Returns the file, line number and line text for each match:
 
 When you only need to know which files matched, `output_mode=files` cuts the output down substantially.
 
+Text files in other encodings than UTF-8, such as a GBK CSV from Excel, are searched as well.
+
 ## Finding files
 
 With `target=files`, `pattern` is matched against the **file name**, and results are ordered **most-recently-modified first** - when several files match, the one just worked on is usually the one wanted:

@@ -17,6 +17,7 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 
 
 def _open_package(file_path):
@@ -28,7 +29,7 @@ def _open_package(file_path):
 
 
 def docx_text_plain(file_path):
-    """Paragraphs and table rows of a .docx in body order, tracked deletions left out."""
+    """Paragraphs and table rows of a .docx in body order, without tracked deletions and moved-away text."""
     return "\n".join(_plain_docx_body(file_path))
 
 
@@ -42,22 +43,66 @@ def _plain_docx_blocks(container):
     for element in container:
         if element.tag == f"{_W}p":
             yield _plain_docx_paragraph(element)
+            for box in _docx_text_boxes(element):
+                yield from _plain_docx_blocks(box)
         elif element.tag == f"{_W}sdt":
             content = element.find(f"{_W}sdtContent")
             if content is not None:
                 yield from _plain_docx_blocks(content)
         elif element.tag == f"{_W}tbl":
-            for row in element.findall(f"{_W}tr"):
-                yield "\t".join("\n".join(_plain_docx_blocks(cell)) for cell in row.findall(f"{_W}tc"))
+            columns = len(element.findall(f"{_W}tblGrid/{_W}gridCol"))
+            for row in _plain_docx_children(element, f"{_W}tr"):
+                values = []
+                for cell in _plain_docx_children(row, f"{_W}tc"):
+                    values.append("\n".join(_plain_docx_blocks(cell)))
+                    span = cell.find(f"{_W}tcPr/{_W}gridSpan")
+                    if span is not None:
+                        try:
+                            width = int(span.get(f"{_W}val", "1"))
+                        except ValueError:
+                            continue
+                        # Keep covered slots empty without expanding beyond the table grid.
+                        if 1 < width <= columns - len(values) + 1:
+                            values.extend([""] * (width - 1))
+                yield "\t".join(values)
+
+
+def _plain_docx_children(container, tag):
+    """The rows of a table or cells of a row, including those wrapped in a content control."""
+    for child in container:
+        if child.tag == tag:
+            yield child
+        elif child.tag == f"{_W}sdt":
+            content = child.find(f"{_W}sdtContent")
+            if content is not None:
+                yield from _plain_docx_children(content, tag)
+
+
+def _docx_text_boxes(node):
+    """The w:txbxContent of each text box anchored in *node*, for both the ElementTree and lxml readers."""
+    for child in node:
+        if child.tag == f"{_W}txbxContent":
+            yield child
+        # Word saves a second copy of the box for older versions in mc:Fallback.
+        elif child.tag not in (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom"):
+            yield from _docx_text_boxes(child)
 
 
 def _plain_docx_paragraph(paragraph):
     parts = []
+    # A tracked move keeps the old copy as ordinary w:t text, unlike a deletion's w:delText.
+    # Text boxes are read on their own, after the paragraph that anchors them.
+    skipped = {run for tag in (f"{_W}moveFrom", f"{_W}txbxContent")
+               for source in paragraph.iter(tag) for run in source.iter(f"{_W}r")}
     # Only what runs hold: a paragraph's own properties list tab stops as w:tab too.
     for run in paragraph.iter(f"{_W}r"):
+        if run in skipped:
+            continue
         for node in run:
             if node.tag == f"{_W}t":
                 parts.append(node.text or "")
+            elif node.tag == f"{_W}noBreakHyphen":
+                parts.append("-")
             elif node.tag == f"{_W}tab":
                 parts.append("\t")
             elif node.tag in (f"{_W}br", f"{_W}cr"):
@@ -89,7 +134,7 @@ def _plain_pptx_shapes(node):
                 yield "\t".join(
                     "\n".join(_plain_pptx_text(p) for p in cell.iter(f"{_A}p")).strip()
                     for cell in row.findall(f"{_A}tc")
-                    if cell.get("hMerge") != "1" and cell.get("vMerge") != "1"
+                    if cell.get("hMerge") not in ("1", "true") and cell.get("vMerge") not in ("1", "true")
                 )
         elif child.tag == f"{_A}p":
             text = _plain_pptx_text(child).strip()
@@ -124,13 +169,15 @@ def _iter_docx_blocks(container, parent):
     for element in container.iterchildren():
         if element.tag == qn("w:p"):
             yield _docx_paragraph_text(element, parent)
+            for box in _docx_text_boxes(element):
+                yield from _iter_docx_blocks(box, parent)
         elif element.tag == qn("w:sdt"):
             content = element.find(qn("w:sdtContent"))
             if content is not None:
                 yield from _iter_docx_blocks(content, parent)
         elif element.tag == qn("w:tbl"):
             seen_cells = set()
-            for row in Table(element, parent).rows:
+            for row in Table(_unwrap_table_controls(element), parent).rows:
                 values = []
                 for cell in row.cells:
                     # python-docx repeats the same XML cell for every covered
@@ -144,12 +191,31 @@ def _iter_docx_blocks(container, parent):
                 yield "\t".join(values)
 
 
+def _unwrap_table_controls(table):
+    """Put rows and cells wrapped in a content control, which python-docx skips, directly in a copy of the table."""
+    from docx.oxml.ns import qn
+
+    wrapped = "./w:sdt | ./w:tr/w:sdt"
+    if table.xpath(wrapped):
+        table = deepcopy(table)
+    # Controls can be nested, so look again after each round.
+    while table.xpath(wrapped):
+        for control in table.xpath(wrapped):
+            content = control.find(qn("w:sdtContent"))
+            for child in list(content) if content is not None else ():
+                control.addprevious(child)
+            control.getparent().remove(control)
+    return table
+
+
 def _docx_paragraph_text(element, parent):
-    """Include inline controls, tracked insertions and cached fields without changing the source."""
+    """Include text that Word wraps inside a paragraph, such as controls and fields, without changing the source."""
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
 
-    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"))
+    tags = (qn("w:sdt"), qn("w:fldSimple"), qn("w:ins"), qn("w:moveTo"),
+            # Smart tags of older Word versions, and the text direction of bidirectional text.
+            qn("w:smartTag"), qn("w:customXml"), qn("w:dir"), qn("w:bdo"))
     if any(element.find(".//" + tag) is not None for tag in tags):
         element = deepcopy(element)
         for control in list(element.iter(*tags)):

@@ -42,7 +42,8 @@ function parseAttachmentMarkers(content) {
     };
 }
 
-function createUserMessageEl(content, timestamp, attachments) {
+// `voiceUrl`: `content` is the transcript of that recording, shown under its player.
+function createUserMessageEl(content, timestamp, attachments, voiceUrl) {
     const el = document.createElement('div');
     el.className = 'flex justify-end px-4 sm:px-6 py-3 user-message-group';
 
@@ -56,11 +57,16 @@ function createUserMessageEl(content, timestamp, attachments) {
     }
 
     const attachHtml = userAttachmentsHtml(attachments);
-    const textHtml = content ? renderMarkdown(content) : '';
+    const textHtml = !content ? '' : (voiceUrl
+        ? `<div class="text-xs mt-1.5 leading-snug text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-words">${escapeHtml(content)}</div>`
+        : renderMarkdown(content));
+    const bubbleClass = voiceUrl
+        ? 'bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 rounded-2xl px-3 py-2'
+        : 'bg-primary-400 text-white rounded-2xl px-4 py-2.5 text-sm leading-relaxed';
     el.innerHTML = `
         <div class="max-w-[75%] sm:max-w-[60%]">
-            <div class="bg-primary-400 text-white rounded-2xl px-4 py-2.5 text-sm leading-relaxed msg-content user-bubble">
-                ${attachHtml}${textHtml}
+            <div class="${bubbleClass} msg-content user-bubble">
+                ${voiceUrl ? '<div class="user-voice-slot"></div>' : ''}${attachHtml}${textHtml}
             </div>
             <div class="flex items-center justify-end gap-2 mt-1.5">
                 <button class="edit-msg-btn text-xs text-slate-300 dark:text-slate-600 hover:text-primary-400 dark:hover:text-primary-400 transition-colors cursor-pointer" data-tip-float data-tooltip="${t('edit_message')}">
@@ -73,20 +79,33 @@ function createUserMessageEl(content, timestamp, attachments) {
             </div>
         </div>
     `;
-    // Store raw content for editing
+    // Store raw content and files for editing and regenerating. A file sent
+    // before its upload finished has no path to send again.
     el.dataset.rawContent = content || '';
-    highlightMentions(el.querySelector('.msg-content'));
+    const files = (attachments || []).filter(a => a.file_path);
+    if (files.length) el.dataset.attachments = JSON.stringify(files);
+    highlightMentions(el.querySelector('.msg-content'), content);
+    if (voiceUrl) {
+        el.dataset.voiceUrl = voiceUrl;
+        const pill = renderVoicePill(voiceUrl);
+        // Recordings are only kept for a while; the transcript stays.
+        pill.querySelector('audio').addEventListener('error', () => pill.remove());
+        el.querySelector('.user-voice-slot').appendChild(pill);
+    }
     return el;
+}
+
+// History replay recovers attachments from prompt markers, which carry only
+// the local file_path — route it through /api/file.
+function attachmentImageSrc(a) {
+    return (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
 }
 
 function userAttachmentsHtml(attachments) {
     if (!attachments || !attachments.length) return '';
     const items = attachments.map(a => {
         if (a.file_type === 'image') {
-            // History replay recovers attachments from prompt markers, which
-            // carry only the local file_path — route it through /api/file.
-            const src = (a.preview_url || _toWebUrl(a.file_path || '')).replace(/"/g, '&quot;');
-            return `<img src="${src}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
+            return `<img src="${attachmentImageSrc(a)}" alt="${escapeHtml(a.file_name)}" class="user-msg-image" onclick="_openImageLightbox(this.src)">`;
         }
         const icon = a.file_type === 'video'
             ? 'fa-film'
@@ -560,6 +579,8 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
     el.className = 'flex gap-3 px-4 sm:px-6 py-3 bot-message-group';
     if (requestId) el.dataset.requestId = requestId;
     if (peer) el.dataset.peerBubble = '1';
+    const standalone = msg && (msg.standalone || msg.schedule_task_id);
+    if (standalone) el.dataset.standalone = '1';
 
     let stepsHtml = '';
     let displayContent = localizeCancelMarker(content);
@@ -654,7 +675,7 @@ function createBotMessageEl(content, timestamp, requestId, msg, peer) {
                     <i class="fas fa-volume-up"></i>
                 </button>
                 ${renderMessageUsageHtml(msg && msg.usage)}
-                ${peer ? '' : `<button class="regenerate-msg-btn text-xs text-slate-300 dark:text-slate-600 hover:text-primary-400 dark:hover:text-primary-400 transition-colors cursor-pointer" data-tip-float data-tooltip="${t('regenerate_response')}">
+                ${peer || standalone ? '' : `<button class="regenerate-msg-btn text-xs text-slate-300 dark:text-slate-600 hover:text-primary-400 dark:hover:text-primary-400 transition-colors cursor-pointer" data-tip-float data-tooltip="${t('regenerate_response')}">
                     <i class="fas fa-rotate-right"></i>
                 </button>`}
             </div>
@@ -795,6 +816,15 @@ function rememberPendingVoiceAttachment(sid, botSeq, audioUrl) {
     }, PENDING_VOICE_ATTACH_TTL_MS);
 }
 
+// A reply's speech plays by itself only while nothing has been asked since:
+// speech that finishes after a newer question would cut into its answer.
+function isLatestReply(botEl) {
+    for (let el = botEl.nextElementSibling; el; el = el.nextElementSibling) {
+        if (el.classList.contains('user-message-group')) return false;
+    }
+    return true;
+}
+
 function flushPendingVoiceAttachments(sid, autoplay) {
     if (!sid || sid !== sessionId) return 0;
     const now = Date.now();
@@ -809,7 +839,7 @@ function flushPendingVoiceAttachments(sid, autoplay) {
             messagesDiv.querySelectorAll('.bot-message-group[data-seq]')
         ).find(el => el.dataset.seq === pending.botSeq);
         if (!botEl) return;
-        attachAudioToBotBubble(botEl, pending.audioUrl, { autoplay: !!autoplay });
+        attachAudioToBotBubble(botEl, pending.audioUrl, { autoplay: !!autoplay && isLatestReply(botEl) });
         pendingVoiceAttachments.delete(key);
         attached++;
     });
@@ -849,20 +879,27 @@ function renderVoicePill(audioUrl) {
         btn.setAttribute('aria-label', state === 'stop' ? 'stop' : 'play');
     };
 
+    // Speech still being synthesized streams in with no duration yet
+    // (Infinity): until it is known, the pill counts up the time played.
+    const known = () => audio.duration > 0 && isFinite(audio.duration);
     audio.addEventListener('loadedmetadata', () => {
-        if (audio.duration && isFinite(audio.duration)) timeEl.textContent = fmt(audio.duration);
+        if (known()) timeEl.textContent = fmt(audio.duration);
+    });
+    audio.addEventListener('durationchange', () => {
+        if (known() && audio.paused) timeEl.textContent = fmt(audio.duration);
     });
     audio.addEventListener('timeupdate', () => {
-        const dur = audio.duration || 0;
-        if (dur > 0) {
-            fill.style.width = `${Math.min(100, (audio.currentTime / dur) * 100)}%`;
-            timeEl.textContent = fmt(dur - audio.currentTime);
+        if (known()) {
+            fill.style.width = `${Math.min(100, (audio.currentTime / audio.duration) * 100)}%`;
+            timeEl.textContent = fmt(audio.duration - audio.currentTime);
+        } else if (!audio.paused) {
+            timeEl.textContent = fmt(audio.currentTime);
         }
     });
     audio.addEventListener('ended', () => {
         setIcon('play');
         fill.style.width = '0%';
-        timeEl.textContent = fmt(audio.duration || 0);
+        timeEl.textContent = fmt(known() ? audio.duration : 0);
     });
     audio.addEventListener('play', () => {
         setIcon('stop');
@@ -875,6 +912,7 @@ function renderVoicePill(audioUrl) {
     audio.addEventListener('pause', () => {
         setIcon('play');
         if (!audio.ended) audio.currentTime = 0;
+        if (!known()) timeEl.textContent = fmt(0);
     });
 
     btn.addEventListener('click', (e) => {
@@ -1005,6 +1043,9 @@ function loadHistory(page, untilSeq) {
     if (historyLoading) return Promise.resolve();
     historyLoading = true;
     const historySessionId = sessionId;
+    const historyKey = runtimeSessionKey(historySessionId);
+    const requestAtLoad = page === 1 ? sessionActiveRequest[historyKey] : null;
+    const epoch = historyEpoch;
 
     // A shared conversation labels each bubble with its author and paints the
     // right face. That resolution needs this session's team roster (_sessCfg),
@@ -1019,7 +1060,7 @@ function loadHistory(page, untilSeq) {
         .then(data => {
             // A response from a session we have since left must never render
             // into the new session's message list.
-            if (historySessionId !== sessionId) return;
+            if (historySessionId !== sessionId || epoch !== historyEpoch) return;
             if (data.status !== 'success' || data.messages.length === 0) return;
 
             const prevScrollHeight = messagesDiv.scrollHeight;
@@ -1046,11 +1087,30 @@ function loadHistory(page, untilSeq) {
             // A reply this page already streams owns its unfinished turn, so the
             // stored copy stays out. Otherwise a reply still in flight on the
             // server (the page was reloaded mid-reply) is picked up once, and
-            // continues in the bubble of its stored steps.
-            const streamedHere = isFirstLoad && !!sessionActiveRequest[runtimeSessionKey(historySessionId)];
+            // continues in the bubble of its stored steps. So is one this page
+            // streams without having all of it (see _reattachStream).
+            const localRequest = isFirstLoad ? sessionActiveRequest[historyKey] : null;
+            const partialHere = !!localRequest && !!streamBuffers[localRequest]?.partial;
+            const streamedHere = !!localRequest && !partialHere;
             const active = isFirstLoad && !streamedHere ? data.active_request : null;
-            const resume = active && active.request_id && !resumedRequests.has(active.request_id) ? active : null;
+            const resume = active && active.request_id
+                && expiredResumes.get(active.request_id) !== (active.after_seq || 0) ? active : null;
             let resumeEl = null;
+
+            // The stored copy takes over: what the stream drew while this was
+            // loading would show the same reply twice.
+            if (requestAtLoad && !streamedHere) {
+                messagesDiv.querySelectorAll(`[data-request-id="${CSS.escape(requestAtLoad)}"]`)
+                    .forEach(el => el.remove());
+            }
+            // Nothing left to follow: the reply ended while this was loading.
+            if (partialHere && (!resume || resume.request_id !== localRequest)) {
+                detachLocalStream(localRequest);
+                delete sessionActiveRequest[historyKey];
+                refreshSessionStatus();
+                resetSendBtnSendMode();
+                onTurnSettled(historyKey, 'background');
+            }
 
             data.messages.forEach(msg => {
                 const hasContent = msg.content && msg.content.trim();
@@ -1086,7 +1146,7 @@ function loadHistory(page, untilSeq) {
 
                 const ts = new Date(msg.created_at * 1000);
                 if (msg.role === 'user') {
-                    const el = createUserMessageEl(msg.content, ts);
+                    const el = createUserMessageEl(msg.content, ts, undefined, msg.extras?.voice?.url);
                     if (msg._seq !== undefined) el.dataset.seq = msg._seq;
                     fragment.appendChild(el);
                     return;
@@ -1135,7 +1195,7 @@ function loadHistory(page, untilSeq) {
             // no bubble of its own to write on (nothing stored yet, or a
             // teammate spoke last) it continues in a fresh one.
             if (resume) {
-                resumedRequests.add(resume.request_id);
+                detachLocalStream(resume.request_id);
                 setSendBtnCancelMode(resume.request_id);
                 startSSE(
                     resume.request_id,
@@ -1188,7 +1248,8 @@ function loadHistory(page, untilSeq) {
         })
         .catch(() => {})
         .finally(() => {
-            historyLoading = false;
+            // A stale load must not unlock the one that replaced it.
+            if (epoch === historyEpoch) historyLoading = false;
             renderComposerIdentity();
         }));
 }

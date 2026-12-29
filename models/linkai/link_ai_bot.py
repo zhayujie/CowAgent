@@ -12,6 +12,7 @@ from models.chatgpt.chat_gpt_session import ChatGPTSession
 from models.session_manager import SessionManager
 from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
+from channel.chat_message import safe_filename
 from common.log import logger
 from config import conf, pconf
 import threading
@@ -19,7 +20,7 @@ from common import memory, state_dir, utils
 from common.media_download import MAX_FILE_BYTES, download_to_file
 import base64
 import os
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 # An overloaded endpoint can hold the stream open with only ": keep-alive"
 # comments. Each one resets the socket read timeout, so without this cap a
@@ -544,7 +545,11 @@ class LinkAIBot(Bot, OpenAICompatibleBot):
 
 def _download_file(url: str):
     try:
-        file_name = os.path.basename(urlparse(url).path) or "download"  # 获取文件名
+        # URL paths are percent-encoded: decode the name so a file called
+        # "产品手册.pdf" or "price list.xlsx" reaches the user as written, and
+        # keep the decoded name to one path component.
+        raw_name = os.path.basename(urlparse(url).path)
+        file_name = safe_filename(unquote(raw_name)) or "download" + os.path.splitext(raw_name)[1]
         # Save under the agent's managed tmp dir. A literal "tmp" resolves against
         # the process CWD, which the packaged desktop app does not control and may
         # not be able to write, and state_dir owns the layout anyway.
@@ -714,6 +719,12 @@ def _linkai_call_with_tools(self, messages, tools=None, stream=False, **kwargs):
             "sender_id": session_id,
         }
 
+        # The agent passes the model's catalogued output cap; without it the
+        # gateway falls back to the upstream default.
+        max_tokens = kwargs.get("max_tokens")
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+
         if stream:
             # LinkAI only appends the trailing usage chunk when this is set
             body["stream_options"] = {"include_usage": True}
@@ -808,6 +819,7 @@ def _handle_linkai_sync_response(self, base_url, headers, body):
 
 def _handle_linkai_stream_response(self, base_url, headers, body):
     """Handle streaming LinkAI API response"""
+    res = None
     try:
         last_data_at = time.monotonic()
         res = requests.post(
@@ -893,6 +905,9 @@ def _handle_linkai_stream_response(self, base_url, headers, body):
             "message": str(e),
             "status_code": 500
         }
+    finally:
+        if res is not None:
+            res.close()
 
 def _linkai_convert_messages_to_openai_format(self, messages):
     """

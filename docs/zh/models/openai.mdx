@@ -120,6 +120,8 @@ Codex 厂商仅用于文本对话和工具调用，图像理解、图像生成�
 
 凭证自动复用 `open_ai_api_key`。
 
+使用 `gpt-6.3-astra` 时，发送的音视频文件会直接交给模型理解；在 `config.json` 中将 `voice_native_audio` 设为 `true`，语音消息的原声也会随文字一起发送。
+
 ## 语音合成
 
 ```json

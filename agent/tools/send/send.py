@@ -137,10 +137,12 @@ class Send(BaseTool):
         channels render it inline without downloading it locally.
         """
         # Infer file type from the URL path extension (ignore query string).
-        from urllib.parse import urlparse
+        from urllib.parse import unquote, urlparse
         url_path = urlparse(url).path
         file_ext = Path(url_path).suffix.lower()
-        file_name = Path(url_path).name or "file"
+        # The path is percent-encoded; decode it so a name with spaces or
+        # non-ASCII characters reaches the user as written, not as "%20".
+        file_name = Path(unquote(url_path)).name or "file"
 
         if file_ext in self.image_extensions:
             file_type = "image"
@@ -264,7 +266,8 @@ class Send(BaseTool):
     def _format_size(self, size_bytes: int) -> str:
         """Format file size in human-readable format"""
         for unit in ['B', 'KB', 'MB', 'GB']:
-            if size_bytes < 1024.0:
+            # Compare the rounded value, so 1048575 bytes reads 1.0MB and not 1024.0KB
+            if round(size_bytes, 1) < 1024.0:
                 return f"{size_bytes:.1f}{unit}"
             size_bytes /= 1024.0
         return f"{size_bytes:.1f}TB"

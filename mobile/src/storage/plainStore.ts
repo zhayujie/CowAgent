@@ -14,6 +14,8 @@ export const plainStore: SecureStore = {
   remove: key => removeKey(`secure:${key}`),
 };
 
+const RETRY_MS = 300;
+
 /**
  * `vault`, picking up values `legacy` still holds and deleting them once moved.
  *
@@ -25,7 +27,10 @@ export function migratingStore(vault: SecureStore, legacy: SecureStore): SecureS
     async get(key) {
       let value: string | null;
       try {
-        value = await vault.get(key);
+        // A key store can fail for a moment, as while the phone wakes up; the value is still there.
+        value = await vault
+          .get(key)
+          .catch(() => new Promise(resolve => setTimeout(resolve, RETRY_MS)).then(() => vault.get(key)));
       } catch {
         return legacy.get(key);
       }

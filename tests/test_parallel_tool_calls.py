@@ -6,11 +6,14 @@ and for a tool whose whole point is that its calls are independent, running the
 second only after the first finishes doubles the wait for nothing.
 """
 
+import json
 import threading
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from agent.protocol.agent_stream import AgentStreamExecutor
 from agent.protocol.steer import SteerInbox
@@ -111,6 +114,39 @@ def test_a_mixed_turn_still_runs_its_parallel_calls_together():
     assert sorted(results) == ["call_0", "call_1"]
     assert len(parallel_tool.instances) == 2
     assert ordinary_tool.instances == []
+
+
+@pytest.mark.parametrize("call_ids", [("same", "same", "same"), ("left", 2, "right")])
+def test_streamed_calls_keep_distinct_ids_and_results(call_ids):
+    parallel, ordinary = _SlowParallelTool(), _SlowTool()
+    parallel.delay = ordinary.delay = 0
+    batch = [(parallel, "first"), (parallel, "second"), (ordinary, "last")]
+    calls = [
+        {
+            "index": i,
+            "id": call_ids[i],
+            "function": {"name": tool.name, "arguments": json.dumps({"tag": tag})},
+        }
+        for i, (tool, tag) in enumerate(batch)
+    ]
+    replies = iter([({"tool_calls": calls}, "tool_calls"), ({"content": "done"}, "stop")])
+
+    def stream(request):
+        delta, reason = next(replies)
+        yield {"choices": [{"delta": delta, "finish_reason": reason}]}
+
+    executor = AgentStreamExecutor(
+        agent=None, model=SimpleNamespace(model="test", call_stream=stream),
+        system_prompt="", tools=[parallel, ordinary],
+    )
+    assert executor.run_stream("start") == "done"
+    uses = executor.messages[-3]["content"]
+    results = executor.messages[-2]["content"]
+    assert [r["content"] for r in results] == ["first", "second", "last"]
+    ids = [call["id"] for call in uses]
+    assert ids[0] == call_ids[0] and len(set(ids)) == 3
+    assert all(isinstance(call_id, str) and call_id for call_id in ids)
+    assert [r["tool_use_id"] for r in results] == ids
 
 
 def test_a_lone_call_is_left_to_the_caller():

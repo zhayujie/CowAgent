@@ -192,7 +192,12 @@ def test_structured_modalities_and_budgets_win_over_the_name(monkeypatch):
 
 def test_linkai_dashscope_minimax_have_a_discoverable_default_base():
     assert PROVIDER_MODELS["linkai"]["api_base_default"].endswith("/v1")
-    assert "compatible-mode" in PROVIDER_MODELS["dashscope"]["api_base_default"]
+    assert models_api._models_endpoint("dashscope", PROVIDER_MODELS["dashscope"]["api_base_default"]) == (
+        "https://dashscope.aliyuncs.com/compatible-mode/v1/models"
+    )
+    assert models_api._models_endpoint(
+        "dashscope", "https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    ) == "https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models"
     assert PROVIDER_MODELS["minimax"]["api_base_default"].endswith("/v1")
     assert models_api._models_endpoint("linkai", "https://api.link-ai.tech") == (
         "https://api.link-ai.tech/v1/models"

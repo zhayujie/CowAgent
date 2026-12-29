@@ -20,6 +20,7 @@ import { useSessionStore, DEFAULT_SPACE_KEY } from '../store/sessionStore'
 import { useUIStore, SESSIONS_MIN_WIDTH } from '../store/uiStore'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { useChatStore } from '../store/chatStore'
+import { useRunningStore } from '../store/runningStore'
 import { useUnreadStore } from '../store/unreadStore'
 import { clearDraft, useDraftIds } from '../store/draftStore'
 import { useMessageQueueStore } from '../store/messageQueueStore'
@@ -209,11 +210,19 @@ const SessionList: React.FC = () => {
       })
       .join('\n')
   )
-  const running = useMemo(() => new Set(runningKey ? runningKey.split('\n') : []), [runningKey])
+  const runningElsewhere = useRunningStore((s) => s.running)
+  const running = useMemo(
+    () => new Set([...(runningKey ? runningKey.split('\n') : []), ...Object.keys(runningElsewhere)]),
+    [runningKey, runningElsewhere]
+  )
 
   useEffect(() => {
     loadSessions(1)
   }, [loadSessions])
+
+  useEffect(() => {
+    if (sessions.length) void useRunningStore.getState().sync()
+  }, [sessions])
 
   // getLang() is included so group labels (e.g. the default-space name) rebuild
   // when the user switches language, since buildGroups resolves them via t().

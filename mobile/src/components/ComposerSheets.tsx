@@ -164,7 +164,7 @@ export function ModelSheet({
   visible: boolean;
   onClose: () => void;
   settings?: Pick<SessionSettings, 'model'>;
-  onSelect: (pick: {provider: string; model: string} | null) => void;
+  onSelect: (pick: {provider: string; model: string}) => void;
 }) {
   const t = useTheme();
   const styles = useStyles();
@@ -186,14 +186,13 @@ export function ModelSheet({
       .filter(p => p.models.length || providerLabel(p).toLowerCase().includes(q));
   }, [providers, query]);
 
+  const close = () => {
+    setQuery('');
+    onClose();
+  };
+
   return (
-    <Sheet
-      visible={visible}
-      onClose={() => {
-        setQuery('');
-        onClose();
-      }}
-      title={tr('composer_model_title')}>
+    <Sheet visible={visible} onClose={close} title={tr('composer_model_title')}>
       {!state ? (
         <View style={styles.loading}>
           <ActivityIndicator color={t.t3} />
@@ -230,8 +229,8 @@ export function ModelSheet({
                       key={m}
                       accessibilityRole="button"
                       accessibilityState={{selected: active}}
-                      // Tapping the pinned model again drops the pin and follows the default.
-                      onPress={() => onSelect(active && pinned ? null : {provider: p.id, model: m})}
+                      // Tapping the pinned model again keeps it: a second tap means "use this one".
+                      onPress={() => (active && pinned ? close() : onSelect({provider: p.id, model: m}))}
                       style={({pressed}) => [styles.modelRow, pressed && styles.rowPressed]}>
                       <Text style={[styles.modelName, active && styles.modelActive]} numberOfLines={1}>
                         {p.labels?.[m] || m}

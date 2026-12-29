@@ -57,6 +57,7 @@ import type {ChatFile} from '../files/chatFile';
 import {openFile} from '../files/openFile';
 import {tr, trf} from '../i18n';
 import {LOCAL_SERVER_ID} from '../kernel/localKernel';
+import {LiveVoice} from '../media/liveVoice';
 import {canTakePhoto, pickDocuments, pickPhotos, takePhoto} from '../media/picker';
 import type {Recording} from '../media/types';
 import {linkAsPage} from '../navigation/menuViews';
@@ -625,7 +626,7 @@ export function ChatScreen({route, navigation}: Props) {
   }, [tailKey]);
 
   const send = useCallback(
-    (text: string, voice?: {replaceId: string}) => {
+    (text: string, voice?: {replaceId: string; url?: string}) => {
       const chat = useChatStore.getState();
       // The store would drop this one silently.
       const own = !!chat.active[sessionId];
@@ -641,6 +642,7 @@ export function ChatScreen({route, navigation}: Props) {
         .send(sessionId, text, useAgentStore.getState().currentId, {
           attachments: files,
           voice: !!voice,
+          voiceUrl: voice?.url,
           replaceId: voice?.replaceId,
         })
         .catch(() => undefined);
@@ -751,15 +753,17 @@ export function ChatScreen({route, navigation}: Props) {
   }, []);
 
   const sendVoice = useCallback(
-    async (rec: Recording) => {
+    async (rec: Recording | LiveVoice) => {
       const chat = useChatStore.getState();
       const placeholder = chat.addTranscribing(sessionId);
       toBottom();
       try {
-        const res = await transcribeVoice(rec, agentParam(useAgentStore.getState().currentId));
+        const res = await (rec instanceof LiveVoice
+          ? rec.result()
+          : transcribeVoice(rec, agentParam(useAgentStore.getState().currentId)));
         const text = res.text?.trim();
         if (text) {
-          send(text, {replaceId: placeholder});
+          send(text, {replaceId: placeholder, url: res.audio_url});
           return;
         }
         chat.removeMessage(sessionId, placeholder);

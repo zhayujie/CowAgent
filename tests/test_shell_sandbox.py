@@ -94,7 +94,7 @@ def test_linux_wraps_with_bwrap(tmp_path):
     root.mkdir()
     secret.write_text("{}")
     ok = SimpleNamespace(returncode=0, stderr=b"")
-    agent = _agent(roots=[str(root)], protected=[str(secret), str(tmp_path / "missing")])
+    agent = _agent(roots=[str(root)], protected=[str(secret), "/nonexistent/missing"])
     with patch.object(sandbox.shutil, "which", return_value="/usr/bin/bwrap"), \
             patch.object(sandbox.subprocess, "run", return_value=ok):
         argv = _wrap(_ON_NO_NET, command="echo hi", agent=agent, platform="linux")
@@ -105,7 +105,7 @@ def test_linux_wraps_with_bwrap(tmp_path):
     bind = argv.index("--bind", argv.index(real_root) - 2)
     ro = len(argv) - 1 - argv[::-1].index(real_secret)
     assert argv[bind + 1] == real_root and ro > bind, "protected files are bound read-only after the roots"
-    assert str(tmp_path / "missing") not in argv
+    assert "/nonexistent/missing" not in argv
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +386,8 @@ def _hidden_box(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "_temp_dirs", lambda: [])
     monkeypatch.setattr("agent.tools.utils.credentials.credential_paths",
                         lambda: [str(home / "creds.env"), str(home / "device")])
+    # Let the commands past the check on their text, to reach the sandbox itself.
+    monkeypatch.setattr("agent.tools.bash.bash.names_credential_path", lambda command, cwd: False)
     tool = Bash({"cwd": str(root)})
     tool.context = _agent(roots=[str(root)])
     raw = {"agent_security": {"sandbox": True, "sandbox_hidden_paths": [str(home / "ssh")]}}

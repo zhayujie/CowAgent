@@ -46,7 +46,7 @@ process.start.main(['--no-logs'], standalone_mode=False)
 '''
     result = subprocess.run([sys.executable, '-c', script, str(tmp_path)],
                             input='shell-input-must-stay-private', text=True,
-                            cwd=checkout, env={**os.environ, 'PYTHONPATH': str(checkout)},
+                            cwd=checkout, env={**os.environ, 'PYTHONPATH': str(checkout), 'COW_DATA_DIR': str(tmp_path)},
                             capture_output=True, timeout=10)
     assert result.returncode == 0, result.stderr
     assert (tmp_path / 'nohup.out').read_text().strip() == "''"
