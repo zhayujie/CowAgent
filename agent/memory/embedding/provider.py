@@ -57,8 +57,8 @@ RATE_LIMIT_MAX_WAIT = 10.0
 class EmbeddingRateLimitError(ValueError):
     """The inline retry budget ran out. A later sync can honor the remaining delay."""
 
-    def __init__(self, response):
-        super().__init__("Embedding API rate limit exceeded")
+    def __init__(self, response, message: str = "Embedding API rate limit exceeded"):
+        super().__init__(message)
         self.completed: List[List[float]] = []
         delay = _retry_after(response)
         if delay is None or not math.isfinite(delay):
@@ -498,6 +498,8 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
       * Auth: Bearer ARK API key.
     """
 
+    max_batch_size = EMBEDDING_VENDORS["doubao"]["max_batch_size"]
+
     def __init__(
         self,
         model: str,
@@ -554,7 +556,7 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
             if e.response.status_code == 401:
                 raise ValueError("Invalid Doubao (ark) embedding API key")
             elif e.response.status_code == 429:
-                raise ValueError("Doubao embedding API rate limit exceeded")
+                raise EmbeddingRateLimitError(e.response, "Doubao embedding API rate limit exceeded")
             else:
                 raise ValueError(
                     f"Doubao embedding API request failed: "
@@ -574,8 +576,15 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
         return self._call_api(text)
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
-        # Endpoint produces one embedding per call; loop. Order preserved.
-        return [self._call_api(t) for t in texts]
+        # Each completed request covers exactly one input.
+        out = []
+        for text in texts:
+            try:
+                out.append(self._call_api(text))
+            except EmbeddingRateLimitError as exc:
+                exc.completed = out
+                raise
+        return out
 
     @property
     def dimensions(self) -> int:
