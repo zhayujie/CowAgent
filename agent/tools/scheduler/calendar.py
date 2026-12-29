@@ -162,7 +162,7 @@ def build_calendar(schedules: List[dict], executions: List[dict],
         on_board = [ex for ex in mine if ex["board_task_id"] is not None]
         try:
             slots = _slots(schedule, start, end, now)
-        except ValueError as exc:
+        except Exception as exc:
             logger.warning(f"[Scheduler] Skipping calendar slots for task {sid}: {exc}")
             continue
         first = 0

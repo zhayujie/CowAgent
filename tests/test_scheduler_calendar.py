@@ -256,7 +256,9 @@ def test_a_dense_day_summary_survives_a_schedule_that_is_not_a_mapping():
 
 def test_invalid_schedule_keeps_its_history_and_other_tasks_slots():
     tasks = [_schedule("broken", expr="not a cron"), _schedule(),
-             _schedule("bad_date", schedule={"type": "once", "run_at": "not a date"})]
+             _schedule("bad_date", schedule={"type": "once", "run_at": "not a date"}),
+             _schedule("bad_zone", schedule={"type": "cron", "expression": "0 9 * * *", "timezone": "No/Zone"}),
+             _schedule("bad_expr", expr=5)]
     at = _ts(2026, 11, 23, 8)
     result = build_calendar(tasks, [_execution("broken", at)], BOUNDS[:2], _ts(2026, 11, 23, 12))
 
