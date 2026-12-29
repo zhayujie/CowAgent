@@ -344,7 +344,8 @@ _GIT_SAFE_CONFIG_KEYS = frozenset({
 
 # Long options of the read sub-commands that write a file (`diff --output`)
 # or run a program (`grep --open-files-in-pager`, `ls-remote --upload-pack`).
-_GIT_UNSAFE_LONG = ("output", "open-files-in-pager", "upload-pack")
+# (`ls-remote --exec` is another name for `--upload-pack`.)
+_GIT_UNSAFE_LONG = ("output", "open-files-in-pager", "upload-pack", "exec")
 # Their short forms, per sub-command.
 _GIT_UNSAFE_SHORT = {"grep": "O", "ls-remote": "u"}
 
@@ -357,14 +358,23 @@ _GIT_LIST_OR_CREATE = frozenset({"branch", "tag"})
 
 # Flags that make those sub-commands list. `-a` is branch-only: it annotates a tag.
 _GIT_LISTING_FLAGS = frozenset({
-    "-l", "--list", "-v", "--verbose", "-i", "--ignore-case",
-    "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
-    "--format", "--sort", "--color", "--column", "--no-column",
+    "-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
 })
 
 _GIT_EXTRA_LISTING_FLAGS = {
-    "branch": frozenset({"-a", "-r", "--all", "--remotes"}),
+    "branch": frozenset({"-a", "-r", "--all", "--remotes", "-av", "-avv", "-rv", "-rvv", "-va", "-vva"}),
+    # `git tag -v NAME` verifies a tag; under branch, `-v NAME` creates one.
+    "tag": frozenset({"-v", "--verify", "-n"}),
 }
+
+# Listing options whose value may be the next word.
+_GIT_LISTING_VALUE_FLAGS = frozenset({"--sort", "--format"})
+
+# `git reflog` verbs that remove or write entries.
+_GIT_REFLOG_WRITE_VERBS = frozenset({"expire", "delete", "drop", "write"})
+
+# `git config` options whose value is the next word.
+_GIT_CONFIG_VALUE_OPTIONS = frozenset({"-f", "--file", "--blob", "--type", "--default"})
 
 # `git remote` verbs that change remotes; bare `git remote` / `show` only read.
 _GIT_REMOTE_WRITE_VERBS = frozenset({
@@ -1485,8 +1495,43 @@ def _git_output_paths(args: Sequence[str]) -> List[str]:
     return _option_values(args, longs=("output",))
 
 
+def _git_redirected_program_source(options: Sequence[str]) -> Optional[str]:
+    """The global option that makes git take programs from a chosen directory:
+    its helpers (``--exec-path``), or a config that names them (``--git-dir``)."""
+    for i, arg in enumerate(options):
+        if arg.startswith("--exec-path="):
+            return arg
+        if arg == "--git-dir" or arg.startswith("--git-dir="):
+            value = arg.partition("=")[2] if "=" in arg else "".join(options[i + 1:i + 2])
+            # A repository's own `.git` is the one git would use anyway.
+            if value.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1] != ".git":
+                return f"--git-dir={value}"
+    return None
+
+
+def _git_config_reads(args: Sequence[str]) -> bool:
+    """Whether ``git config`` is told to read before its first operand; git
+    takes anything after that as more operands, a read flag included."""
+    words = iter(args[list(args).index("config") + 1:])
+    for word in words:
+        if word in _GIT_CONFIG_READ_FLAGS:
+            return True
+        if word == "--" or not word.startswith("-"):
+            return False
+        if word in _GIT_CONFIG_VALUE_OPTIONS:
+            next(words, None)
+    return False
+
+
 def _check_git_read_only(args: Sequence[str]) -> Decision:
     overrides = _git_config_overrides(args)
+    source = _git_redirected_program_source(args[:len(args) - len(_skip_git_global_options(args))])
+    if source:
+        return _deny(
+            f"'git {source}' can make git run programs from that directory, so this "
+            f"session cannot run it.",
+            READ_ONLY,
+        )
     args = _skip_git_global_options(args)
     positional = [a for a in args if not a.startswith("-") and not _is_operator(a)]
     sub = positional[0].lower() if positional else ""
@@ -1520,9 +1565,12 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
     # clear the write-flag check at the end (`git branch -v -D topic`).
     if sub in _GIT_LIST_OR_CREATE:
         listing = _GIT_LISTING_FLAGS | _GIT_EXTRA_LISTING_FLAGS.get(sub, frozenset())
-        if len(positional) > 1 and not any(a in listing for a in args):
+        values = {i + 1 for i, a in enumerate(args) if a in _GIT_LISTING_VALUE_FLAGS}
+        names = [a for i, a in enumerate(args)
+                 if i not in values and not a.startswith("-") and not _is_operator(a)]
+        if len(names) > 1 and not any(a.split("=", 1)[0] in listing for a in args):
             return _deny(
-                f"'git {sub} {positional[1]}' creates a {sub}, so it was refused. "
+                f"'git {sub} {names[1]}' creates a {sub}, so it was refused. "
                 f"Listing is read-only: 'git {sub}', or 'git {sub} -l <pattern>'.",
                 READ_ONLY,
             )
@@ -1533,6 +1581,8 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
                     f"'git remote {verb}' changes the repository's remotes.",
                     READ_ONLY,
                 )
+    if sub == "reflog" and len(positional) > 1 and positional[1].lower() in _GIT_REFLOG_WRITE_VERBS:
+        return _deny(f"'git reflog {positional[1]}' changes the reflog.", READ_ONLY)
     # A second operand makes symbolic-ref set the ref instead of reading it.
     if sub == "symbolic-ref" and len(positional) > 2:
         return _deny(
@@ -1541,7 +1591,7 @@ def _check_git_read_only(args: Sequence[str]) -> Decision:
             READ_ONLY,
         )
     if sub == "config":
-        if not any(a in _GIT_CONFIG_READ_FLAGS for a in args):
+        if not _git_config_reads(args):
             return _deny("'git config' without --get/--list can write config.", READ_ONLY)
         return ALLOW
     write_flags = _GIT_WRITE_FLAGS | _GIT_BRANCH_WRITE_FLAGS if sub == "branch" else _GIT_WRITE_FLAGS
