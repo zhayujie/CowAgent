@@ -394,6 +394,9 @@ class MoonshotBot(Bot):
                     logger.warning(f"[MOONSHOT] JSON decode error: {e}, data: {data_str[:200]}")
                     continue
 
+                if not isinstance(chunk, dict):
+                    continue
+
                 # Check for error in chunk
                 if chunk.get("error"):
                     error_data = chunk["error"]
@@ -407,14 +410,15 @@ class MoonshotBot(Bot):
                 if isinstance(chunk.get("usage"), dict):
                     stream_usage = chunk["usage"]
 
-                if not chunk.get("choices"):
-                    continue
-
-                choices = chunk["choices"]
-                if not choices:
+                choices = chunk.get("choices")
+                if not isinstance(choices, list) or not choices:
                     continue
                 choice = choices[0]
-                delta = choice.get("delta", {})
+                if not isinstance(choice, dict):
+                    continue
+                delta = choice.get("delta")
+                if not isinstance(delta, dict):
+                    delta = {}
 
                 # Capture finish_reason early (it may arrive on any chunk type)
                 if choice.get("finish_reason"):
@@ -431,7 +435,6 @@ class MoonshotBot(Bot):
                             "finish_reason": None
                         }]
                     }
-                    continue
 
                 # Handle text content
                 if "content" in delta and delta["content"]:
@@ -446,20 +449,27 @@ class MoonshotBot(Bot):
                     }
 
                 # Handle tool_calls (streamed incrementally)
-                if "tool_calls" in delta:
-                    for tool_call_chunk in delta["tool_calls"]:
+                tool_calls = delta.get("tool_calls")
+                if isinstance(tool_calls, list):
+                    for tool_call_chunk in tool_calls:
+                        if not isinstance(tool_call_chunk, dict):
+                            continue
                         index = tool_call_chunk.get("index", 0)
+                        func = tool_call_chunk.get("function")
+                        if not isinstance(func, dict):
+                            func = {}
                         if index not in current_tool_calls:
                             current_tool_calls[index] = {
                                 "id": tool_call_chunk.get("id", ""),
                                 "type": "tool_use",
-                                "name": tool_call_chunk.get("function", {}).get("name", ""),
+                                "name": func.get("name", ""),
                                 "input": ""
                             }
 
                         # Accumulate arguments
-                        if "function" in tool_call_chunk and "arguments" in tool_call_chunk["function"]:
-                            current_tool_calls[index]["input"] += tool_call_chunk["function"]["arguments"]
+                        arguments = func.get("arguments")
+                        if isinstance(arguments, str):
+                            current_tool_calls[index]["input"] += arguments
 
                         # Yield OpenAI-format tool call delta
                         yield {

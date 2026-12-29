@@ -2546,8 +2546,8 @@ class AgentStreamExecutor:
                             if tc_delta.get("id"):
                                 tool_calls_buffer[index]["id"] = tc_delta["id"]
 
-                            if "function" in tc_delta:
-                                func = tc_delta["function"]
+                            func = tc_delta.get("function")
+                            if isinstance(func, dict):
                                 if func.get("name"):
                                     tool_calls_buffer[index]["name"].append(func["name"])
                                 if func.get("arguments"):
