@@ -179,7 +179,8 @@ GLM_4_7 = "glm-4.7"  # GLM-4.7 - Agent recommended model
 
 # Kimi (Moonshot)
 MOONSHOT = "moonshot"
-KIMI_K3_1_PRO = "kimi-k3.1-pro"  # Kimi K3.1 Pro - Agent recommended model (default), 1M context
+KIMI_K3_2_FLASH = "kimi-k3.2-flash"  # Kimi K3.2 Flash - Agent recommended model (default), 1M context
+KIMI_K3_1_PRO = "kimi-k3.1-pro"  # Kimi K3.1 Pro - strongest for complex tasks, 1M context
 KIMI_K3_1_PRO_HIGHSPEED = "kimi-k3.1-pro-highspeed"  # Kimi K3.1 Pro highspeed
 KIMI_K3 = "kimi-k3"  # Kimi K3
 KIMI_K2_7_CODE = "kimi-k2.7-code"  # Kimi K2.7 Code
@@ -280,7 +281,7 @@ MODEL_LIST = [
 
               # Kimi (Moonshot)
               MOONSHOT, "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k",
-              KIMI_K3_1_PRO, KIMI_K3_1_PRO_HIGHSPEED, KIMI_K3, KIMI_K2_7_CODE, KIMI_K2_7_CODE_HIGHSPEED, KIMI_K2_6, KIMI_K2_5, KIMI_K2,
+              KIMI_K3_2_FLASH, KIMI_K3_1_PRO, KIMI_K3_1_PRO_HIGHSPEED, KIMI_K3, KIMI_K2_7_CODE, KIMI_K2_7_CODE_HIGHSPEED, KIMI_K2_6, KIMI_K2_5, KIMI_K2,
 
               # ModelScope
               MODELSCOPE,

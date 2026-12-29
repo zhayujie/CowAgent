@@ -626,7 +626,7 @@ select_vendor() {
         "MiniMax (MiniMax-M3.1-Flash, MiniMax-M3, etc.)" \
         "GLM (glm-5.3-flash, glm-5.3, etc.)" \
         "Qwen (qwen3.8-flash, qwen3.8-max, etc.)" \
-        "Kimi (kimi-k3.1-pro, kimi-k3, etc.)" \
+        "Kimi (kimi-k3.2-flash, kimi-k3.1-pro, etc.)" \
         "Doubao (doubao-seed-2.1, etc.)" \
         "MiMo (mimo-v2.6-pro, etc.)" \
         "CowAgent ($(t "填写 CowAgent API Key" "enter a CowAgent API key"))" \
@@ -706,7 +706,7 @@ configure_model() {
                 5) read_model_config "MiniMax" "MiniMax-M3.1-Flash" "MINIMAX_KEY" ;;
                 6) read_model_config "GLM" "glm-5.3-flash" "ZHIPU_KEY" ;;
                 7) read_model_config "Qwen (DashScope)" "qwen3.8-flash" "DASHSCOPE_KEY" ;;
-                8) read_model_config "Kimi (Moonshot)" "kimi-k3.1-pro" "MOONSHOT_KEY" ;;
+                8) read_model_config "Kimi (Moonshot)" "kimi-k3.2-flash" "MOONSHOT_KEY" ;;
                 9) read_model_config "Doubao (Volcengine Ark)" "doubao-seed-2-1-pro-260628" "ARK_KEY" ;;
                 10) read_model_config "MiMo" "mimo-v2.6-pro" "MIMO_KEY" ;;
                 11) cowagent_key || { model_retry_hint; return 1; } ;;

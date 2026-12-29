@@ -207,7 +207,7 @@ class MoonshotBot(Bot):
                     max_tokens: int = 1000) -> dict:
         """Analyze an image using Moonshot (Kimi) OpenAI-compatible API."""
         try:
-            vision_model = model or self.args.get("model", "kimi-k2.6")
+            vision_model = model or self.args.get("model", "kimi-k3.2-flash")
             payload = {
                 "model": vision_model,
                 "max_tokens": max_tokens,
@@ -219,6 +219,10 @@ class MoonshotBot(Bot):
                     ],
                 }],
             }
+            # K3 models always think and default to max effort, which can use
+            # up a small max_tokens before any answer text is produced.
+            if not self._is_kimi_coding_plan and self._is_kimi_k3_model(vision_model):
+                payload["reasoning_effort"] = "low"
             headers = self._build_headers()
             resp = requests.post(f"{self.base_url}/chat/completions",
                                  headers=headers, json=payload, timeout=180)

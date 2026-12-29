@@ -711,7 +711,7 @@ class ModelsHandler:
             const.GPT_4o,
         ],
         "doubao":    [const.DOUBAO_SEED_2_1_PRO, const.DOUBAO_SEED_2_1_TURBO, const.DOUBAO_SEED_2_PRO],
-        "moonshot":  [const.KIMI_K2_6],
+        "moonshot":  [const.KIMI_K3_2_FLASH, const.KIMI_K2_6],
         "dashscope": [const.QWEN38_FLASH, const.QWEN37_PLUS, const.QWEN36_PLUS],
         # claude-sonnet-5 stays first here (unlike the chat lists): the first
         # entry is the auto-picked vision model, and image understanding does
@@ -763,6 +763,7 @@ class ModelsHandler:
             const.QWEN38_FLASH,
             const.QWEN37_PLUS,
             const.DOUBAO_SEED_2_1_PRO,
+            const.KIMI_K3_2_FLASH,
             const.KIMI_K2_6,
             const.CLAUDE_SONNET_5,
             const.CLAUDE_FABLE_5_1,
@@ -1176,7 +1177,7 @@ class ModelsHandler:
     # OpenAI are handled separately below so use_linkai can promote LinkAI
     # to the front of the chain.
     _VISION_AUTO_ORDER = [
-        ("moonshot",  "moonshot_api_key",  const.KIMI_K2_6),
+        ("moonshot",  "moonshot_api_key",  const.KIMI_K3_2_FLASH),
         ("doubao",    "ark_api_key",       const.DOUBAO_SEED_2_PRO),
         ("dashscope", "dashscope_api_key", const.QWEN37_PLUS),
         ("claudeAPI", "claude_api_key",    const.CLAUDE_SONNET_5),
@@ -1716,6 +1717,7 @@ class ModelsHandler:
         "qwen3.7-plus": {"context_window": 1000000},
         "qwen3.7-max": {"context_window": 1000000},
         "qwen3.6-plus": {"context_window": 128000},
+        "kimi-k3.2-flash": {"capabilities": ["text", "vision"], "context_window": 1048576, "max_output_tokens": 131072},
         "kimi-k3.1-pro": {"capabilities": ["text", "vision"], "context_window": 1048576, "max_output_tokens": 131072},
         "kimi-k3.1-pro-highspeed": {"capabilities": ["text", "vision"], "context_window": 1048576, "max_output_tokens": 131072},
         "kimi-k3": {"capabilities": ["text", "vision"], "context_window": 1048576},

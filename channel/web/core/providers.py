@@ -28,7 +28,7 @@ _RECOMMENDED_MODELS = [
     const.GLM_5_3_FLASH, const.GLM_5_3, const.GLM_5_2, const.GLM_5_1, const.GLM_5_TURBO, const.GLM_5, const.GLM_4_7,
     const.QWEN38_FLASH, const.QWEN38_MAX, const.QWEN37_PLUS, const.QWEN37_MAX, const.QWEN36_PLUS,
     const.DOUBAO_SEED_2_1_PRO, const.DOUBAO_SEED_2_1_TURBO, const.DOUBAO_SEED_2_CODE,
-    const.KIMI_K3_1_PRO, const.KIMI_K3_1_PRO_HIGHSPEED, const.KIMI_K3, const.KIMI_K2_7_CODE, const.KIMI_K2_7_CODE_HIGHSPEED, const.KIMI_K2_6, const.KIMI_K2_5, const.KIMI_K2,
+    const.KIMI_K3_2_FLASH, const.KIMI_K3_1_PRO, const.KIMI_K3_1_PRO_HIGHSPEED, const.KIMI_K3, const.KIMI_K2_7_CODE, const.KIMI_K2_7_CODE_HIGHSPEED, const.KIMI_K2_6, const.KIMI_K2_5, const.KIMI_K2,
     const.ERNIE_5_1, const.ERNIE_5, const.ERNIE_X1_1, const.ERNIE_45_TURBO_128K, const.ERNIE_45_TURBO_32K,
     const.MIMO_V2_6_PRO, const.MIMO_V2_6_FLASH,
 ]
@@ -44,7 +44,7 @@ _COWAGENT_MODELS = [
     "glm-5.3-flash", "glm-5.3",
     "qwen3.8-flash", "qwen3.8-max", "qwen3.6-plus",
     "doubao-seed-2-1-turbo",
-    "kimi-k3.1-pro", "kimi-k3",
+    "kimi-k3.2-flash", "kimi-k3.1-pro", "kimi-k3",
 ]
 
 # Generic placeholder hints surfaced in the web console. We deliberately
@@ -122,7 +122,7 @@ PROVIDER_MODELS = OrderedDict([
         "api_base_key": "moonshot_base_url",
         "api_base_default": "https://api.moonshot.cn/v1",
         "api_base_placeholder": _PLACEHOLDER_V1,
-        "models": [const.KIMI_K3_1_PRO, const.KIMI_K3_1_PRO_HIGHSPEED, const.KIMI_K3, const.KIMI_K2_7_CODE, const.KIMI_K2_7_CODE_HIGHSPEED, const.KIMI_K2_6, const.KIMI_K2_5, const.KIMI_K2],
+        "models": [const.KIMI_K3_2_FLASH, const.KIMI_K3_1_PRO, const.KIMI_K3_1_PRO_HIGHSPEED, const.KIMI_K3, const.KIMI_K2_7_CODE, const.KIMI_K2_7_CODE_HIGHSPEED, const.KIMI_K2_6, const.KIMI_K2_5, const.KIMI_K2],
     }),
     ("doubao", {
         "label": {"zh": "豆包", "en": "Doubao"},
