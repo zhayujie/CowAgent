@@ -113,6 +113,7 @@ def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, fi
         return f"file-{len(uploads)}"
 
     monkeypatch.setattr(native_media.MediaUploads, "_upload", upload)
+
     def watch(self, video, request, endpoint):
         watched.append(video["file_id"])
         return f"watched {video['file_id']}"
