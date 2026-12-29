@@ -674,27 +674,42 @@ class McpClient:
         deadline = time.monotonic() + _SSE_DISCOVERY_TIMEOUT
         resp = urllib.request.urlopen(req, timeout=10)
         try:
+            from urllib.parse import urljoin
             lines = _iter_sse_lines(resp)
+            event_name = None
             for line in lines:
                 if time.monotonic() > deadline:
                     raise TimeoutError(
                         f"[MCP:{self.name}] No endpoint event within "
                         f"{_SSE_DISCOVERY_TIMEOUT}s of opening the SSE stream"
                     )
+                if line == "":
+                    event_name = None
+                    continue
+                if line.startswith(":"):
+                    continue
+                if line.startswith("event:"):
+                    event_name = line[len("event:"):].strip() or None
+                    continue
                 if line.startswith("data:"):
+                    if event_name is not None and event_name != "endpoint":
+                        continue
                     data = line[len("data:"):].strip()
+                    if not data:
+                        continue
                     # Some servers send JSON with a "uri" or plain path
                     if data.startswith("{"):
                         parsed = json.loads(data)
-                        endpoint = parsed.get("uri") or parsed.get("url") or parsed.get("endpoint")
-                    elif data.startswith("http"):
-                        # Plain absolute URL
-                        endpoint = data
+                        raw_endpoint = (
+                            parsed.get("uri") or parsed.get("url") or parsed.get("endpoint")
+                            if isinstance(parsed, dict)
+                            else None
+                        )
                     else:
-                        # Relative path: resolve against SSE base
-                        from urllib.parse import urljoin
-                        endpoint = urljoin(self._sse_url, data)
-                    break
+                        raw_endpoint = data
+                    if isinstance(raw_endpoint, str) and raw_endpoint.strip():
+                        endpoint = urljoin(self._sse_url, raw_endpoint.strip())
+                        break
             if not endpoint:
                 raise ValueError(f"[MCP:{self.name}] No endpoint event received from SSE stream")
             # Re-validate the server-supplied POST endpoint to block redirects
