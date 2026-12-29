@@ -168,6 +168,7 @@ class AgentLLMModel(LLMModel):
         The chain is unbounded: however many links the user configured is how
         many switches a turn gets. There is no separate cap.
         """
+        from models.model_catalog import provider_allowed
         raw = conf().get("chat_fallback")
         empty = {"chain": []}
         if not isinstance(raw, dict) or not raw.get("enabled"):
@@ -192,7 +193,7 @@ class AgentLLMModel(LLMModel):
                 continue
             provider = (item.get("provider") or "").strip()
             model = (item.get("model") or "").strip()
-            if not provider or not model:
+            if not provider or not model or not provider_allowed(provider):
                 continue
             key = (provider, model)
             if key in seen:
@@ -296,10 +297,20 @@ class AgentLLMModel(LLMModel):
         self._bot_model = None
         self._bot_type = None
 
-    def set_agent_default(self, provider: Optional[str], model: Optional[str]) -> None:
-        """Pin the Agent's own model, under any per-conversation choice."""
+    @staticmethod
+    def _usable_pin(provider: Optional[str], model: Optional[str]):
+        """A pin as (provider, model), or (None, None) when it names a
+        provider this build does not offer."""
+        from models.model_catalog import provider_allowed
         provider = (provider or "").strip() or None
         model = (model or "").strip() or None
+        if provider and not provider_allowed(provider):
+            return None, None
+        return provider, model
+
+    def set_agent_default(self, provider: Optional[str], model: Optional[str]) -> None:
+        """Pin the Agent's own model, under any per-conversation choice."""
+        provider, model = self._usable_pin(provider, model)
         if provider == self._agent_provider and model == self._agent_model:
             return
         self._agent_provider = provider
@@ -315,8 +326,7 @@ class AgentLLMModel(LLMModel):
         switches from DeepSeek to Claude would keep routing through the globally
         configured bot type and ask DeepSeek for a Claude model.
         """
-        provider = (provider or "").strip() or None
-        model = (model or "").strip() or None
+        provider, model = self._usable_pin(provider, model)
         if provider == self._session_provider and model == self._session_model:
             return
         self._session_provider = provider

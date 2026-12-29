@@ -167,6 +167,9 @@ export interface ProductAgents {
   // Name shown for the built-in default agent while it still has its stock
   // name; one the user gave it is kept. Return null to keep the stock name.
   defaultAgentName?: () => string | null
+  // Set false to stop offering external engines. An Agent already on one keeps
+  // the form, so it can be moved back. Defaults to offered.
+  externalEngines?: boolean
 }
 
 export interface ProductExtension {

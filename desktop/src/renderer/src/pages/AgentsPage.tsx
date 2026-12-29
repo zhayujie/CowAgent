@@ -23,6 +23,7 @@ import {
   engineName,
   useEngineDraft,
 } from './agents/EngineFields'
+import { product } from '@product'
 
 interface AgentsPageProps {
   baseUrl: string
@@ -1091,9 +1092,11 @@ const CreateAgentModal: React.FC<{
           className="w-full px-3 py-2 rounded-btn border border-strong bg-inset text-sm text-content placeholder:text-content-tertiary focus:outline-none focus:border-accent transition-colors resize-y"
         />
       </div>
-      <Field label={t('agents_engine')} labelTip={t('agents_engine_hint')}>
-        <EnginePicker value={engine.draft.choice} catalog={engine.catalog} withBuiltin onChange={pickEngine} />
-      </Field>
+      {product.agents?.externalEngines !== false && (
+        <Field label={t('agents_engine')} labelTip={t('agents_engine_hint')}>
+          <EnginePicker value={engine.draft.choice} catalog={engine.catalog} withBuiltin onChange={pickEngine} />
+        </Field>
+      )}
       {external ? (
         <EngineFields
           draft={engine.draft}
