@@ -367,7 +367,7 @@ class WecomBotChannel(ChatChannel):
         # treated as a (signature-failing) WeCom callback.
         urls = (re.escape(CALLBACK_PATH), "channel.wecom_bot.wecom_bot_channel.WecomBotCallbackController")
         app = web.application(urls, globals(), autoreload=False)
-        func = web.httpserver.StaticMiddleware(app.wsgifunc())
+        func = app.wsgifunc()
         func = web.httpserver.LogMiddleware(func)
         server = web.httpserver.WSGIServer(("0.0.0.0", port), func)
         self._http_server = server
