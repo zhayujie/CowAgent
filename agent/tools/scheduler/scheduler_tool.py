@@ -756,13 +756,14 @@ class SchedulerTool(BaseTool):
             zone_name = schedule.get("timezone")
             # Try to provide friendly description
             if expr == "0 9 * * *":
-                return "每天 9:00"
+                description = "每天 9:00"
             elif expr == "0 */1 * * *":
-                return "每小时"
+                description = "每小时"
             elif expr == "*/30 * * * *":
-                return "每30分钟"
+                description = "每30分钟"
             else:
-                return f"Cron: {expr} ({zone_name})" if zone_name else f"Cron: {expr}"
+                description = f"Cron: {expr}"
+            return f"{description} ({zone_name})" if zone_name else description
         
         elif schedule_type == "interval":
             seconds = schedule.get("seconds", 0)

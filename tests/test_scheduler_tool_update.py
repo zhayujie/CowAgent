@@ -74,6 +74,23 @@ def test_update_moves_the_schedule_and_its_next_run(tool):
     assert stored["next_run_at"] != task["next_run_at"]
 
 
+def test_update_and_list_show_the_zone_of_a_daily_schedule(tool):
+    task = _create(tool, timezone="Europe/Sofia", name="wake up", ai_task="Say good morning. He went to bed at 02:14.")
+    result = tool.execute(
+        {
+            "action": "update",
+            "task_id": task["id"],
+            "schedule_type": "cron",
+            "schedule_value": "0 9 * * *",
+            "timezone": "America/New_York",
+        }
+    )
+
+    assert result.status == "success", result.result
+    assert "每天 9:00 (America/New_York)" in result.result
+    assert "每天 9:00 (America/New_York)" in tool.execute({"action": "list"}).result
+
+
 def test_update_cannot_switch_what_kind_of_task_it_is(tool):
     task = _create(tool)
 
