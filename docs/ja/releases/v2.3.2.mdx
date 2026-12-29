@@ -62,7 +62,7 @@ Agent は Web の画像を検索でき、対応モデルを使う場合は音声
 - **新モデル**：`claude-opus-5-6`、`claude-sonnet-5-6`、`kimi-k3.2-flash` を追加し、`kimi-k3.2-flash` は Kimi の会話と画像認識のデフォルトモデルになりました。画像生成には `gemini-nano-banana-3`（LinkAI）を追加しました（Thanks @6vision #4618）。
 - **Chat API**：`external_api_tools_mode` を `delegate` にすると、呼び出し側が独自の `tools` を渡して自身で実行できます。デフォルトでは引き続き無視されます（Thanks @ykakade #4670, @592774447 #4160）。
 - **空の返信とエラー**：モデルが内容を返さない場合やリクエストを拒否した場合はエラーを表示し、空の返信やエラーメッセージを会話履歴に保存しないようにしました。リクエストが失敗した後、同じ質問が再送されることもなくなりました（Thanks @pgqihere #4605, #4612, #4619, #4620, #4623, #4624, #4707, #4708, @kstanghere #4616, #4617, #4621, #4622, #4709, #4710, @njagan04 #4555）。
-- **API の互換性**：DashScope（`qwen4-*` を含む）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、Doubao、iFlytek などのエンドポイント、パラメータ、ストリーミング解析の問題を修正しました。コンソールで `dashscope_api_base` を設定できます（Thanks @592774447 #4527, #4507, @pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567, @yakumo-hx #4459, @kstanghere #4586, #4637, #4640, #4642, @xqnode #4577, #4583, #4733, #4746, @pgqihere #4588, @fluffydans #4658, @foolcz #4686）。
+- **API の互換性**：DashScope（`qwen4-*` を含む）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、Doubao、iFlytek などのエンドポイント、パラメータ、ストリーミング解析の問題を修正しました。コンソールで DashScope の API ベース URL を設定できます（Thanks @592774447 #4527, #4507, @pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567, @yakumo-hx #4459, @kstanghere #4586, #4637, #4640, #4642, @xqnode #4577, #4583, #4733, #4746, @pgqihere #4588, @fluffydans #4658, @foolcz #4686）。
 - **管理コマンド**：一部のモデルで `/config model` による切り替えや `#reset` が反映されない問題を修正しました（Thanks @kstanghere #4595, #4597, @pgqihere #4593）。
 
 ## 🛡 セキュリティ強化

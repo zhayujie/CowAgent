@@ -62,7 +62,7 @@ Agent 可以搜索网络图片，使用支持的模型时还能直接理解音�
 - **新模型**：新增 `claude-opus-5-6`、`claude-sonnet-5-6` 和 `kimi-k3.2-flash`，其中 `kimi-k3.2-flash` 成为 Kimi 的默认对话与视觉模型；图像生成新增 `gemini-nano-banana-3`（LinkAI）（Thanks @6vision #4618）。
 - **对话 API**：将 `external_api_tools_mode` 设为 `delegate` 后，调用方可以传入自己的 `tools` 并自行执行；默认仍忽略（Thanks @ykakade #4670、@592774447 #4160）。
 - **空回复与错误**：模型没有返回内容或请求被拒绝时显示错误，不再把空回复或错误信息存入会话历史；请求失败后不再重复发送同一个问题（Thanks @pgqihere #4605, #4612, #4619, #4620, #4623, #4624, #4707, #4708、@kstanghere #4616, #4617, #4621, #4622, #4709, #4710、@njagan04 #4555）。
-- **接口兼容**：修复 DashScope（含 `qwen4-*`）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、豆包、讯飞等的接口地址、参数和流式解析问题；控制台可以设置 `dashscope_api_base`（Thanks @592774447 #4527, #4507、@pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567、@yakumo-hx #4459、@kstanghere #4586, #4637, #4640, #4642、@xqnode #4577, #4583, #4733, #4746、@pgqihere #4588、@fluffydans #4658、@foolcz #4686）。
+- **接口兼容**：修复 DashScope（含 `qwen4-*`）、MiniMax、Azure、LinkAI、Gemini、Claude、ModelScope、豆包、讯飞等的接口地址、参数和流式解析问题；控制台可以设置 DashScope 接口地址（Thanks @592774447 #4527, #4507、@pcbeingused33 #4422, #4457, #4493, #4515, #4516, #4534, #4566, #4567、@yakumo-hx #4459、@kstanghere #4586, #4637, #4640, #4642、@xqnode #4577, #4583, #4733, #4746、@pgqihere #4588、@fluffydans #4658、@foolcz #4686）。
 - **管理命令**：修复部分模型下 `/config model` 切换和 `#reset` 不生效（Thanks @kstanghere #4595, #4597、@pgqihere #4593）。
 
 ## 🛡 安全加固
