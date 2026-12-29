@@ -98,7 +98,20 @@ export interface ProductLinks {
   releaseNotesUrl?: (version: string, lang: string) => string | null
   // Hide the "what's new" entry of the update panel.
   hideReleaseNotes?: boolean
+  // In-page "learn more" links to the docs. `path` is relative to the docs
+  // root, e.g. '/channels/chat-api'. Return null to use the core docs site, or
+  // an empty string to leave the link out.
+  docsUrl?: (path: string, lang: string) => string | null
 }
+
+export interface ProductDevices {
+  // Set false to hide device management: the settings tab (pairing, connected
+  // devices, sync) and the device switcher. Defaults to shown.
+  enabled?: boolean
+}
+
+// Replacements for built-in UI strings, by language and key.
+export type ProductStrings = Partial<Record<'zh' | 'en', Record<string, string>>>
 
 export interface ProductSkillMarketProps {
   // What is installed now, so the catalogue can mark installed and outdated entries.
@@ -167,4 +180,6 @@ export interface ProductExtension {
   skills?: ProductSkills
   chat?: ProductChat
   agents?: ProductAgents
+  devices?: ProductDevices
+  strings?: ProductStrings
 }

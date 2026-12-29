@@ -192,6 +192,9 @@ export class PythonBackend extends EventEmitter {
       if (typeof cfg.clientSource === 'string' && cfg.clientSource.trim()) env.COW_CLIENT_SOURCE = cfg.clientSource.trim()
       if (typeof cfg.appName === 'string' && cfg.appName.trim()) env.COW_APP_NAME = cfg.appName.trim()
       if (typeof cfg.agentName === 'string' && cfg.agentName.trim()) env.DEFAULT_AGENT_NAME = cfg.agentName.trim()
+      // Defaults for the footer of new guest pages; an empty text leaves it out.
+      if (typeof cfg.shareFooterText === 'string') env.COW_SHARE_FOOTER_TEXT = cfg.shareFooterText.trim()
+      if (typeof cfg.shareFooterUrl === 'string') env.COW_SHARE_FOOTER_URL = cfg.shareFooterUrl.trim()
       return env
     } catch {
       return {}

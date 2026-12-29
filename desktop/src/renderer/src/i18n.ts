@@ -3123,6 +3123,12 @@ for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStri
 
 export type Lang = 'zh' | 'en'
 
+/** Replace built-in strings with a build's own wording. */
+export function overrideStrings(extra: Partial<Record<Lang, Record<string, string>>>): void {
+  Object.assign(translations.zh, extra.zh)
+  Object.assign(translations.en, extra.en)
+}
+
 // First-run default: follow the OS language so zh-* systems start in Chinese
 // and everyone else in English. Once the user picks a language it's persisted
 // in cow_lang and always wins. Falls back to 'en' when the locale is unknown.

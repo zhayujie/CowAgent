@@ -96,6 +96,9 @@ export interface AppConfig {
   docsUrl?: string
   // Name of the built-in default agent (the backend's default_agent_name).
   agentName?: string
+  // Default footer of new guest pages; an empty text leaves it out.
+  shareFooterText?: string
+  shareFooterUrl?: string
   // Windows AppUserModelID; must equal the build's appId.
   appUserModelId?: string
 }
