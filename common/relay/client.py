@@ -128,7 +128,9 @@ class RelayClient:
             connecting = remote.ws_connect(
                 self._relay_url + protocol.CONNECT_PATH, headers=headers,
                 heartbeat=protocol.HEARTBEAT_SECONDS, max_msg_size=protocol.MAX_MESSAGE)
-            async with await asyncio.wait_for(connecting, 30) as ws:
+            # Not ``async with``: aiohttp before 3.10 does not support it here.
+            ws = await asyncio.wait_for(connecting, 30)
+            try:
                 def on_open(stream, head):
                     task = asyncio.ensure_future(self._answer(local, mux, stream, head))
                     tasks.add(task)
@@ -147,6 +149,8 @@ class RelayClient:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
                 return ws.close_code
+            finally:
+                await ws.close()
 
     async def _answer(self, local, mux: Mux, stream, head: dict) -> None:
         """Pass one request to the console and its reply back."""
