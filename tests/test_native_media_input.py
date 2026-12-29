@@ -104,7 +104,7 @@ def test_attached_files_go_with_their_message_and_stay_out_of_history(workspace)
 
 @pytest.mark.parametrize("first_upload_fails", [False, True])
 def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, first_upload_fails):
-    uploads = []
+    uploads, watched = [], []
 
     def upload(self, path, mime, endpoint):
         uploads.append(endpoint)
@@ -113,18 +113,25 @@ def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, fi
         return f"file-{len(uploads)}"
 
     monkeypatch.setattr(native_media.MediaUploads, "_upload", upload)
+
+    def watch(self, video, request, endpoint):
+        watched.append(video["file_id"])
+        return f"watched {video['file_id']}"
+
+    monkeypatch.setattr(native_media.MediaUploads, "_watch", watch)
     ex = _executor(workspace, _Model())
     _start(ex, "look\n[video: v.mp4]")
-    first = _media(ex._prepare_messages())
-    assert [b["file_id"] for b in first] == ([] if first_upload_fails else ["file-1"])
+    assert ("watched file-1" in _texts(ex._prepare_messages())) is not first_upload_fails
 
     # A fallback can use another account at the same URL. Later requests on
     # that account should reuse its upload, even with a fresh endpoint dict.
     backup = {**ENDPOINT, "headers": {"Authorization": "Bearer backup"}}
     monkeypatch.setattr(run_media, "endpoint_for", lambda model: dict(backup))
     for _ in range(2):
-        assert [b["file_id"] for b in _media(ex._prepare_messages())] == ["file-2"]
+        assert "watched file-2" in _texts(ex._prepare_messages())
     assert uploads == [ENDPOINT, backup]
+    # Watching is a request of its own, so it runs once per account.
+    assert watched == (["file-2"] if first_upload_fails else ["file-1", "file-2"])
 
 
 def test_other_models_get_exactly_what_they_got_before(workspace, monkeypatch):
