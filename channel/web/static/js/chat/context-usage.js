@@ -167,10 +167,6 @@ function installContextUsagePopover() {
 
     let hoverTimer = null;
     let hideTimer = null;
-    // The card now opens above the whole composer, so crossing the gap from
-    // the button up to the card takes a little longer than before.
-    const HOVER_HIDE_DELAY = 300;
-
     // Open above the whole composer card, not hugging the pie button: centred
     // on the button the card landed right on top of the textarea and swallowed
     // clicks meant for the input (the placeholder text area).
@@ -242,17 +238,36 @@ function installContextUsagePopover() {
     // The pie is always the affordance now; no plain button tooltip.
     btn.removeAttribute('data-tooltip');
 
+    // The card sits above the composer, a textarea's height away from the
+    // button, so a hover preview stays while the pointer is over the composer
+    // (or the queue tray on top of it) on its way there.
+    const hoverZones = ['composer-card', 'message-queue']
+        .map((id) => document.getElementById(id))
+        .filter(Boolean);
+    const keepOpen = () => clearTimeout(hideTimer);
+    const hideSoon = () => {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(hideCard, 180);
+    };
+    hoverZones.forEach((zone) => {
+        zone.addEventListener('mouseenter', keepOpen);
+        zone.addEventListener('mouseleave', hideSoon);
+        // A click elsewhere in the zone means the preview is no longer wanted.
+        zone.addEventListener('pointerdown', (e) => {
+            if (btn.contains(e.target)) return;
+            clearTimeout(hoverTimer);
+            hideCard();
+        });
+    });
+
     // Hover: preview after a short delay. Does not pin.
     btn.addEventListener('mouseenter', () => {
         clearTimeout(hideTimer);
         clearTimeout(hoverTimer);
         hoverTimer = setTimeout(() => { _ctxRefresh({ openCard: true }); }, 120);
     });
-    btn.addEventListener('mouseleave', () => {
-        clearTimeout(hoverTimer);
-        // Delay so the pointer can travel into the card without it vanishing.
-        hideTimer = setTimeout(hideCard, HOVER_HIDE_DELAY);
-    });
+    // Leaving the button only cancels a preview that has not opened yet.
+    btn.addEventListener('mouseleave', () => clearTimeout(hoverTimer));
     // Click pins the card open (stays until an outside click / Esc).
     btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -270,10 +285,8 @@ function installContextUsagePopover() {
 
     // The card itself is interactive: keep it open while hovered, and wire the
     // action buttons via delegation (innerHTML is rebuilt on every refresh).
-    _ctxUsageEl.addEventListener('mouseenter', () => clearTimeout(hideTimer));
-    _ctxUsageEl.addEventListener('mouseleave', () => {
-        hideTimer = setTimeout(hideCard, HOVER_HIDE_DELAY);
-    });
+    _ctxUsageEl.addEventListener('mouseenter', keepOpen);
+    _ctxUsageEl.addEventListener('mouseleave', hideSoon);
     _ctxUsageEl.addEventListener('click', (e) => {
         e.stopPropagation();
         const actBtn = e.target.closest('[data-ctx-action]');
