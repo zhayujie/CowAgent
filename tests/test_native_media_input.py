@@ -113,17 +113,18 @@ def test_a_fallback_account_gets_its_own_video_upload(workspace, monkeypatch, fi
         return f"file-{len(uploads)}"
 
     monkeypatch.setattr(native_media.MediaUploads, "_upload", upload)
+    monkeypatch.setattr(native_media.MediaUploads, "_watch",
+                        lambda self, video, request, endpoint: f"watched {video['file_id']}")
     ex = _executor(workspace, _Model())
     _start(ex, "look\n[video: v.mp4]")
-    first = _media(ex._prepare_messages())
-    assert [b["file_id"] for b in first] == ([] if first_upload_fails else ["file-1"])
+    assert ("watched file-1" in _texts(ex._prepare_messages())) is not first_upload_fails
 
     # A fallback can use another account at the same URL. Later requests on
     # that account should reuse its upload, even with a fresh endpoint dict.
     backup = {**ENDPOINT, "headers": {"Authorization": "Bearer backup"}}
     monkeypatch.setattr(run_media, "endpoint_for", lambda model: dict(backup))
     for _ in range(2):
-        assert [b["file_id"] for b in _media(ex._prepare_messages())] == ["file-2"]
+        assert "watched file-2" in _texts(ex._prepare_messages())
     assert uploads == [ENDPOINT, backup]
 
 
