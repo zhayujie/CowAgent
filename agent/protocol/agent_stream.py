@@ -203,7 +203,9 @@ def model_error_text(message: str, detail: str = "") -> str:
 _RE_HTTP_STATUS = re.compile(r"(?:status(?: code)?|error code|http)[:\s]+(\d{3})\b", re.IGNORECASE)
 _RE_BAD_API_KEY = re.compile(r"api[ _-]?key\b.{0,40}\b(?:invalid|not valid|incorrect)|(?:invalid|incorrect)[ _]api[ _-]?key", re.IGNORECASE)
 _AUTH_ERROR_MARKERS = ('authentication_error', 'unauthorized')
-_BALANCE_ERROR_MARKERS = ('insufficient balance', 'insufficient_balance', 'insufficient_quota')
+_BALANCE_ERROR_MARKERS = (
+    'insufficient balance', 'insufficient_balance', 'insufficient_quota', 'credit balance is too low',
+)
 _NOT_FOUND_ERROR_MARKERS = ('model_not_found', 'model not found')
 _PROVIDER_NOTE_CHARS = 200
 
@@ -244,6 +246,15 @@ def _setup_error_reason(error_str: str, provider_message: str = "") -> Optional[
             "Check the API address and model name in the model settings.",
         )
     return None
+
+
+def _is_account_error(error_str: str) -> bool:
+    """True if the key, balance or model name is what failed, not the request.
+
+    403 is left out: some providers use it to reject the content.
+    """
+    match = _RE_HTTP_STATUS.search(error_str)
+    return not (match and match.group(1) == '403') and bool(_setup_error_reason(error_str))
 
 
 def format_tool_calls_for_log(tool_calls, tools) -> str:
@@ -772,10 +783,10 @@ class AgentStreamExecutor:
         self._tool_image_blocks: Dict[str, Dict[str, Any]] = {}
         # Every image a tool produced in this run, which vision then shows again.
         self._tool_image_paths: set = set()
-        # Set when the run fails because the model could not be reached or was
-        # overloaded rather than because of what was sent: the run stays in the
-        # history so a follow-up can carry it on.
-        self.failed_transiently = False
+        # Set when the run fails for a reason other than what was sent (outage,
+        # overload, empty balance, bad key): the run stays in the history so a
+        # follow-up can carry it on.
+        self.keep_failed_run = False
         
         # Tool failure tracking for retry protection
         self.tool_failure_history = []  # List of (tool_name, args_hash, success, result_hash) tuples
@@ -2762,7 +2773,8 @@ class AgentStreamExecutor:
                     _exhausted=spent,
                 )
 
-            self.failed_transiently = is_retryable or is_unreachable or is_rate_limit
+            self.keep_failed_run = (is_retryable or is_unreachable or is_rate_limit
+                                    or _is_account_error(error_str))
 
             # Every link is spent (or none was configured). Report the whole
             # chain rather than the last error: naming only the final link
