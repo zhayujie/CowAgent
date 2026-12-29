@@ -53,6 +53,16 @@ class JSI_EXPORT CowDeviceTurboModule : public ArkTSTurboModule {
   }
 };
 
+// ets/native/CowPcmModule.ets
+class JSI_EXPORT CowPcmTurboModule : public ArkTSTurboModule {
+ public:
+  CowPcmTurboModule(const ArkTSTurboModule::Context ctx, const std::string name)
+      : ArkTSTurboModule(ctx, name) {
+    COW_ARKTS_METHOD(callAsync, start, 0);
+    COW_ARKTS_METHOD(callAsync, stop, 0);
+  }
+};
+
 // ets/native/CowKernelModule.ets
 class JSI_EXPORT CowKernelTurboModule : public ArkTSTurboModule {
  public:
@@ -74,6 +84,9 @@ class CowNativeFactoryDelegate : public TurboModuleFactoryDelegate {
     }
     if (name == "CowDevice") {
       return std::make_shared<CowDeviceTurboModule>(ctx, name);
+    }
+    if (name == "CowPcm") {
+      return std::make_shared<CowPcmTurboModule>(ctx, name);
     }
     // The ArkTS side only offers the kernel when this build embeds Python;
     // claiming it without that would be a fatal error.
