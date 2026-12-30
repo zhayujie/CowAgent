@@ -353,7 +353,9 @@ class MemoryFlushManager:
         [DAILY] portion of the LLM summary once available. The caller can use
         this to inject the summary into the live message list for context
         continuity — one LLM call serves both disk persistence and in-context
-        injection.
+        injection. When daily memory already holds some of the messages, the
+        callback gets its own summary of all of them instead: they are leaving
+        the context either way.
         """
         claimed: list = []
         try:
@@ -368,6 +370,7 @@ class MemoryFlushManager:
 
             import hashlib
             deduped = []
+            already_flushed = False
             with self._flush_hashes_lock:
                 for m in messages:
                     text = self._extract_text_from_content(m.get("content", ""))
@@ -375,16 +378,26 @@ class MemoryFlushManager:
                         continue
                     h = hashlib.md5(text.encode("utf-8")).hexdigest()
                     if h in self._trim_flushed_hashes or h in self._trim_inflight_hashes:
+                        already_flushed = already_flushed or h not in claimed
                         continue
                     self._trim_inflight_hashes.add(h)
                     claimed.append(h)
                     deduped.append(m)
+            import copy
+            import contextvars
+            if context_summary_callback and already_flushed:
+                summary_ctx = contextvars.copy_context()
+                threading.Thread(
+                    target=summary_ctx.run,
+                    args=(self._context_summary_worker, copy.deepcopy(messages),
+                          max_messages, context_summary_callback),
+                    daemon=True,
+                ).start()
+                context_summary_callback = None
             if not deduped:
                 return False
 
-            import copy
             snapshot = copy.deepcopy(deduped)
-            import contextvars
             _ctx = contextvars.copy_context()
             thread = threading.Thread(
                 target=lambda: _ctx.run(
@@ -412,6 +425,17 @@ class MemoryFlushManager:
             self._trim_inflight_hashes.difference_update(hashes)
             if committed:
                 self._trim_flushed_hashes.update(hashes)
+
+    def _context_summary_worker(
+        self, messages: List[Dict], max_messages: int, callback: Callable[[str], None]
+    ):
+        """Background worker: summarize for the live context only, writing nothing to disk."""
+        try:
+            summary = self._clean_summary_output(self._summarize_messages(messages, max_messages) or "")
+            if summary:
+                callback(summary)
+        except Exception as e:
+            logger.warning(f"[MemoryFlush] Context summary failed: {e}")
 
     def _flush_worker(
         self,
