@@ -69,6 +69,13 @@ def read_jsonl(path: Path, key):
     return {json.loads(line)[key] for line in open(path)} if path.exists() else set()
 
 
+def answered(path: Path):
+    """Questions with an answer. One that failed is asked again on the next run."""
+    if not path.exists():
+        return set()
+    return {r["idx"] for r in map(json.loads, open(path)) if r.get("ok")}
+
+
 def ingest(workdir, conv, a):
     path = workdir / "ingest.jsonl"
     done = read_jsonl(path, "session")
@@ -102,7 +109,7 @@ def write_transcripts(workdir, conv, a):
 
 def answer(workdir, item, a):
     path = workdir / "qa.jsonl"
-    done = read_jsonl(path, "idx")
+    done = answered(path)
     questions = common.locomo_questions(item)
     questions = questions[:a.max_questions] if a.max_questions else questions
     todo = [(j, q) for j, q in questions if j not in done]

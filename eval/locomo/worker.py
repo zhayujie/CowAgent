@@ -104,11 +104,20 @@ def reply(bridge, session, message, allowed):
         content = m.get("content") if isinstance(m, dict) else None
         if isinstance(content, list):
             used += [c.get("name") for c in content if isinstance(c, dict) and c.get("type") == "tool_use"]
-    return agent, text, [u for u in used if u]
+    return agent, result, text, [u for u in used if u]
+
+
+def ask(bridge, req):
+    from bridge.reply import ReplyType
+    _, result, text, used = reply(bridge, req["session"], req["message"], ASK_TOOLS)
+    if getattr(result, "type", None) == ReplyType.ERROR:
+        # A model outage comes back as a reply; its text is not an answer.
+        raise RuntimeError(text)
+    return text, used
 
 
 def ingest(bridge, req):
-    agent, text, used = reply(bridge, req["session"], req["message"], INGEST_TOOLS)
+    agent, _, text, used = reply(bridge, req["session"], req["message"], INGEST_TOOLS)
     mm = agent.memory_manager
     if mm:
         with agent.messages_lock:
@@ -148,7 +157,7 @@ def main():
                 send({"ok": True, "text": text, "tools": used})
             elif req["cmd"] == "ask":
                 with clock(req):
-                    _, text, used = reply(bridge, req["session"], req["message"], ASK_TOOLS)
+                    text, used = ask(bridge, req)
                 send({"ok": True, "text": text, "tools": used})
         except Exception as e:
             send({"ok": False, "error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]})
