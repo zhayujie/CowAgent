@@ -372,7 +372,16 @@ class Godcmd(Plugin):
                     except Exception:
                         ok, result = False, "你没有设置私有GPT模型"
                 elif cmd == "reset":
-                    if _keeps_sessions(bottype):
+                    if conf().get("agent", True):
+                        # The Agent keeps the conversation itself, whichever model answers:
+                        # move its stored context boundary and drop the live runtime.
+                        agent_id = e_context["context"].get("agent_id")
+                        agent_bridge = Bridge().get_agent_bridge()
+                        agent_bridge.get_conversation_store(agent_id).clear_context(session_id)
+                        agent_bridge.clear_session(session_id, agent_id)
+                        channel.cancel_session(session_id, agent_id=agent_id)
+                        ok, result = True, "会话已重置"
+                    elif _keeps_sessions(bottype):
                         bot.sessions.clear_session(session_id)
                         if Bridge().chat_bots.get(bottype):
                             Bridge().chat_bots.get(bottype).sessions.clear_session(session_id)
