@@ -4027,9 +4027,14 @@ class AgentStreamExecutor:
         # Don't add system message here - it will be handled separately by the LLM adapter
         messages = self._messages_with_images()
         if self._run_media is None or not self._run_media.start_request():
-            return [msg for parts in messages for msg in parts]
-        return [msg for original, parts in zip(self.messages, messages)
-                for msg in self._run_media.add(original, parts)]
+            prepared = [msg for parts in messages for msg in parts]
+        else:
+            prepared = [msg for original, parts in zip(self.messages, messages)
+                        for msg in self._run_media.add(original, parts)]
+        # A reply that is only thinking stays in the history to be shown, but
+        # reaches the provider as an empty assistant message. A provider that
+        # rejects those (Kimi does) would then reject every later request too.
+        return [msg for msg in prepared if not _is_silent_reply(msg)]
 
     def _messages_with_images(self) -> List[List[Dict[str, Any]]]:
         """What each history message is sent as, with the images that go along."""
