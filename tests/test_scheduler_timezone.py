@@ -168,6 +168,22 @@ def test_tool_uses_the_same_timezone_contract_for_initial_next_run():
     assert next_run.astimezone(ZoneInfo("Australia/Melbourne")).hour == 11
 
 
+@pytest.mark.parametrize(
+    "expression, label",
+    [
+        ("0 9 * * *", "每天 9:00"),
+        ("0 */1 * * *", "每小时"),
+        ("*/30 * * * *", "每30分钟"),
+        ("14 2 * * *", "Cron: 14 2 * * *"),  # bedtime
+    ],
+)
+def test_cron_description_keeps_the_schedule_timezone(expression, label):
+    tool = SchedulerTool()
+    schedule = _cron_task(expression, "Europe/Sofia")["schedule"]
+    assert tool._format_schedule_description(schedule) == f"{label} (Europe/Sofia)"
+    assert tool._format_schedule_description(_cron_task(expression)["schedule"]) == label
+
+
 def test_tool_rejects_unknown_iana_timezone():
     tool = SchedulerTool()
 
