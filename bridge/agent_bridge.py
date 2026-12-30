@@ -25,7 +25,6 @@ from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from common import const
 from common.log import logger
-from common.utils import expand_path
 from config import conf
 from models.openai_compatible_bot import OpenAICompatibleBot
 
