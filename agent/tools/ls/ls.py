@@ -6,6 +6,7 @@ import os
 from typing import Dict, Any
 
 from agent.tools.base_tool import BaseTool, ToolResult
+from agent.tools.utils.credentials import is_credential_path
 from agent.tools.utils.truncate import truncate_head, format_size, DEFAULT_MAX_BYTES
 from common.utils import expand_path
 
@@ -22,6 +23,20 @@ def _coerce_limit(value) -> int:
     except (TypeError, ValueError):
         return DEFAULT_LIMIT
     return limit if limit > 0 else DEFAULT_LIMIT
+
+
+def _is_blocked_directory(absolute_path: str) -> bool:
+    """Return True if *absolute_path* targets ~/.cow (or any subdirectory/symlink) or a protected credential dir."""
+    if is_credential_path(absolute_path):
+        return True
+    cow_dir = os.path.realpath(expand_path("~/.cow")).replace(os.sep, "/")
+    candidates = set()
+    try:
+        candidates.add(os.path.normpath(os.path.abspath(absolute_path)).replace(os.sep, "/"))
+        candidates.add(os.path.realpath(absolute_path).replace(os.sep, "/"))
+    except OSError:
+        candidates.add(absolute_path.replace(os.sep, "/"))
+    return any(c == cow_dir or c.startswith(cow_dir + "/") for c in candidates)
 
 
 class Ls(BaseTool):
@@ -64,9 +79,9 @@ class Ls(BaseTool):
         # Resolve path
         absolute_path = self._resolve_path(path)
         
-        # Security check: Prevent accessing sensitive config directory
-        env_config_dir = expand_path("~/.cow")
-        if os.path.abspath(absolute_path) == os.path.abspath(env_config_dir):
+        # Security check: Prevent accessing sensitive config/device directories
+        # (including subdirectories and symlinks resolving into them).
+        if _is_blocked_directory(absolute_path):
             return ToolResult.fail(
                 "Error: Access denied. API keys and credentials must be accessed through the env_config tool only."
             )
