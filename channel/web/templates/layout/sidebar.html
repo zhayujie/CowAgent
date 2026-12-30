@@ -9,11 +9,11 @@
                 <!-- The mark itself goes home, as it does everywhere else on the
                      web. Only the image: the name beside it is a heading. -->
                 <img id="sidebar-home" role="button" tabindex="0"
-                     src="/assets/logo.jpg" alt="CowAgent"
+                     src="/assets/logo.jpg" alt="{{BRAND_NAME}}"
                      class="w-8 h-8 rounded-lg flex-shrink-0 cursor-pointer
                             hover:opacity-80 transition-opacity duration-150">
                 <div class="sidebar-brand-text flex flex-col min-w-0">
-                    <span class="text-white font-semibold text-sm truncate">CowAgent</span>
+                    <span class="text-white font-semibold text-sm truncate">{{BRAND_NAME}}</span>
                 </div>
             </div>
 
@@ -142,7 +142,7 @@
                         </span>
                         <span id="update-action-label" class="update-menu-label" data-i18n="update_check">检查更新</span>
                     </button>
-                    <button type="button" class="update-menu-item" role="menuitem" onclick="openReleaseNotes()">
+                    <button type="button" id="release-notes-item" class="update-menu-item" role="menuitem" onclick="openReleaseNotes()">
                         <span class="update-menu-icon"><i class="fas fa-file-lines"></i></span>
                         <span class="update-menu-label" data-i18n="update_changelog">版本说明</span>
                         <i class="fas fa-arrow-up-right-from-square update-menu-ext"></i>

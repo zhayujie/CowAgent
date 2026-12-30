@@ -162,6 +162,11 @@ datas = [
     (rp('channel', 'web', 'static'), 'channel/web/static'),
 ]
 
+# A branded build places its name, images and links here before packaging
+# (channel/web/core/brand.py); absent, the console is CowAgent.
+if os.path.isdir(rp('channel', 'web', 'brand')):
+    datas.append((rp('channel', 'web', 'brand'), 'channel/web/brand'))
+
 # Some libraries (tiktoken encodings, etc.) ship data files.
 datas += collect_data_files('tiktoken_ext', include_py_files=False)
 

@@ -14,7 +14,7 @@ import os
 
 import web
 
-from channel.web.core import template
+from channel.web.core import brand, template
 from channel.web.core._common import _is_within_directory
 from common import i18n
 from common.log import logger
@@ -69,7 +69,7 @@ class ChatHandler:
         # render() assembles them and stamps every first-party asset with its
         # own mtime, so an upgraded console never runs against cached old
         # scripts while unchanged ones stay cacheable.
-        html = template.render('chat.html')
+        html = brand.apply(template.render('chat.html'))
         # Inject the backend-resolved default language for first-load fallback.
         html = html.replace("{{COW_DEFAULT_LANG}}", i18n.get_language())
         return html
@@ -93,6 +93,9 @@ class AssetsHandler:
             if not _is_within_directory(os.path.realpath(static_dir), os.path.realpath(full_path)):
                 logger.error(f"Security check failed for path: {full_path}")
                 raise web.notfound()
+
+            # A branded build stands its own logo and favicon in for ours.
+            full_path = brand.image(file_path) or full_path
 
             if not os.path.exists(full_path) or not os.path.isfile(full_path):
                 # Browsers routinely probe optional asset variants (e.g. a

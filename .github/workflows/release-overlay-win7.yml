@@ -139,6 +139,18 @@ jobs:
           VER: ${{ inputs.version }}
         run: bash desktop/build/stamp-backend-version.sh "$VER"
 
+      # The web console's brand is data inside the backend bundle, so it has to
+      # be in the tree before PyInstaller runs. build-overlay.mjs later fails
+      # the build if the bundle does not carry it.
+      - name: Stage web console brand
+        shell: bash
+        run: |
+          if [ -f overlay/stage-web-brand.mjs ]; then
+            node overlay/stage-web-brand.mjs --core "$GITHUB_WORKSPACE"
+          else
+            echo "::warning::this overlay ref has no web console brand to stage"
+          fi
+
       - name: Build Python backend (PyInstaller, Python 3.8)
         shell: bash
         run: |
