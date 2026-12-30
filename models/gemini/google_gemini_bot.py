@@ -126,6 +126,28 @@ def _stream_error_chunk(error) -> dict:
     }
 
 
+def _function_response_data(tool_content) -> dict:
+    """Tool output as the JSON object functionResponse.response must be.
+
+    Text holding a JSON object is sent as that object; anything else (plain
+    text, or a list or scalar, e.g. an MCP tool returning a JSON array) is
+    wrapped in one.
+    """
+    data = tool_content
+    if isinstance(tool_content, str):
+        try:
+            data = json.loads(tool_content)
+            # json.loads takes NaN and Infinity, which Python tools print but
+            # JSON has no such values: requests refuses to send them.
+            json.dumps(data, allow_nan=False)
+        except Exception:
+            data = tool_content
+        # A bare decimal may be a version or an amount: 3.10 is not 3.1.
+        if isinstance(data, float):
+            data = tool_content
+    return data if isinstance(data, dict) else {"result": data}
+
+
 def _close_response(response) -> None:
     """Release an HTTP response's underlying connection if it supports close()."""
     close = getattr(response, "close", None)
@@ -584,20 +606,8 @@ class GoogleGeminiBot(Bot):
                             tool_use_id = block.get("tool_use_id")
                             tool_content = block.get("content", "")
                             
-                            # Try to parse tool content as JSON
-                            try:
-                                if isinstance(tool_content, str):
-                                    tool_result_data = json.loads(tool_content)
-                                else:
-                                    tool_result_data = tool_content
-                            except Exception:
-                                tool_result_data = {"result": tool_content}
-                            # functionResponse.response must be a JSON object;
-                            # tool text that parses to a list or scalar (e.g. an
-                            # MCP tool returning a JSON array) is wrapped.
-                            if not isinstance(tool_result_data, dict):
-                                tool_result_data = {"result": tool_result_data}
-                            
+                            tool_result_data = _function_response_data(tool_content)
+
                             # Find the tool name from previous messages
                             tool_name = None
                             for prev_msg in reversed(messages):
