@@ -281,7 +281,7 @@ def test_agents_sharing_one_mcp_json_boot_each_server_once(isolated_registry, mo
         def initialize(self):
             return True
 
-        def list_tools(self):
+        def list_tools(self, *, raise_on_error=False):
             return [{"name": f"{self.name}__ping"}]
 
         def shutdown(self):
@@ -306,6 +306,44 @@ def test_agents_sharing_one_mcp_json_boot_each_server_once(isolated_registry, mo
     finally:
         McpClientRegistry()._shared_pool.clear()
         ToolManager.reset_instances()
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_failed_discovery_only_closes_a_new_client(isolated_registry, monkeypatch, reuse):
+    from agent.tools.mcp import mcp_client
+    from agent.tools.mcp.mcp_client import McpClient, McpClientRegistry
+    from agent.tools.tool_manager import ToolManager
+
+    primary_ws = Path(isolated_registry.get("primary").workspace)
+    primary_ws.mkdir(parents=True, exist_ok=True)
+    (primary_ws / "mcp.json").write_text('{"mcpServers":{"demo":{"command":"demo"}}}')
+    monkeypatch.setattr(ToolManager, "_instances", {})
+    monkeypatch.setattr(McpClientRegistry, "_instance", None)
+    monkeypatch.setattr(mcp_client, "_reload_callback", None)
+    monkeypatch.setattr(McpClient, "initialize", lambda self: True)
+    closed = []
+    monkeypatch.setattr(McpClient, "shutdown", lambda self: closed.append(self))
+    registry = McpClientRegistry()
+
+    if reuse:
+        with identity_scope(agent_id="primary"):
+            first = ToolManager()
+            monkeypatch.setattr(McpClient, "_send_request", lambda *args: {"result": {"tools": []}})
+            first._load_mcp_tools_async(first._load_mcp_configs())
+            assert first.list_mcp_status() == {"demo": "ready"}
+
+    original = registry.get("demo")
+    error = {"error": {"code": -32603, "message": "catalog unavailable"}}
+    monkeypatch.setattr(McpClient, "_send_request", lambda *args: error)
+    with identity_scope(agent_id="research"):
+        manager = ToolManager()
+        configs = manager._load_mcp_configs()
+        manager._load_mcp_tools_async(configs)
+
+    assert manager.list_mcp_status() == {"demo": "failed"}
+    key = registry.shared_key(manager._mcp_json_path(), "demo", configs[0])
+    assert registry.get_shared_client(key) is registry.get("demo") is original
+    assert len(closed) == (0 if reuse else 1)
 
 
 def test_concurrent_loaders_boot_a_shared_server_once(isolated_registry, monkeypatch):
@@ -341,7 +379,7 @@ def test_concurrent_loaders_boot_a_shared_server_once(isolated_registry, monkeyp
             time.sleep(0.05)
             return True
 
-        def list_tools(self):
+        def list_tools(self, *, raise_on_error=False):
             return [{"name": f"{self.name}__ping"}]
 
         def shutdown(self):

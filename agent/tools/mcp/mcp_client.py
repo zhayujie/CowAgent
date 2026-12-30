@@ -251,10 +251,11 @@ class McpClient:
             logger.warning(f"[MCP:{self.name}] Initialization failed: {e}")
             return False
 
-    def list_tools(self) -> list:
+    def list_tools(self, *, raise_on_error: bool = False) -> list:
         """Return the tool list from this server.
 
         Each item is a dict: {"name": str, "description": str, "inputSchema": dict}
+        Set raise_on_error to distinguish failed discovery from an empty list.
         """
         try:
             tools = []
@@ -281,6 +282,8 @@ class McpClient:
                 for t in tools
             ]
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.warning(f"[MCP:{self.name}] list_tools failed: {e}")
             return []
 

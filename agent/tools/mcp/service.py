@@ -343,7 +343,7 @@ def probe_server(cfg: dict) -> dict:
                 "needs_auth": needs_auth,
             }
         tools = []
-        for tool in client.list_tools() or []:
+        for tool in client.list_tools(raise_on_error=True) or []:
             tools.append({
                 "name": tool.get("name", ""),
                 "description": tool.get("description", "") or "",
