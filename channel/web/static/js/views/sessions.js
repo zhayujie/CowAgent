@@ -817,10 +817,11 @@ function renameSession(sid) {
         restore(newTitle);
         const cached = _sessionItems.find(s => s.session_id === sid);
         if (cached) cached.title = newTitle;
-        fetch(`/api/sessions/${encodeURIComponent(sid)}`, {
+        const owner = item.dataset.agentId || activeAgentId;
+        fetch(`/api/sessions/${encodeURIComponent(sid)}?agent_id=${encodeURIComponent(owner || '')}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ title: newTitle })
+            body: JSON.stringify({ title: newTitle, agent_id: owner })
         })
             .then(r => r.json())
             .then(data => {
