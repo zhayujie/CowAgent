@@ -269,6 +269,8 @@ class ConfigHandler:
                 caller_device = current_device_id()
 
             # Publish only after the file is saved, so a failed save changes nothing.
+            from agent.tools.env_config.config_sync import update_mirrored_env
+            update_mirrored_env(local_config, applied)
             for key, value in applied.items():
                 local_config[key] = value
 

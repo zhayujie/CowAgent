@@ -1247,74 +1247,10 @@ class AgentInitializer:
             self._sync_config_keys_to_env()
 
     def _sync_config_keys_to_env(self):
+        from agent.tools.env_config.config_sync import sync_config_to_env
         from config import conf
-        from common.atomic_write import write_text_atomic
 
-        key_mapping = {
-            "open_ai_api_key": "OPENAI_API_KEY",
-            "open_ai_api_base": "OPENAI_API_BASE",
-            "gemini_api_key": "GEMINI_API_KEY",
-            "claude_api_key": "CLAUDE_API_KEY",
-            "linkai_api_key": "LINKAI_API_KEY",
-        }
-        
-        env_file = expand_path("~/.cow/.env")
-        
-        # Read existing env vars (key -> value)
-        existing_env_vars = {}
-        if os.path.exists(env_file):
-            try:
-                with open(env_file, 'r', encoding='utf-8') as f:
-                    for line in f:
-                        line = line.strip()
-                        if line and not line.startswith('#') and '=' in line:
-                            key, val = line.split('=', 1)
-                            existing_env_vars[key.strip()] = val.strip()
-            except Exception as e:
-                logger.warning(f"[AgentInitializer] Failed to read .env file: {e}")
-        
-        # Sync config.json values into .env (add/update/remove)
-        updated = False
-        for config_key, env_key in key_mapping.items():
-            raw = conf().get(config_key, "")
-            value = raw.strip() if raw else ""
-            old_value = existing_env_vars.get(env_key)
-
-            if value:
-                if old_value == value:
-                    continue
-                existing_env_vars[env_key] = value
-                os.environ[env_key] = value
-                updated = True
-            else:
-                if old_value is None:
-                    continue
-                existing_env_vars.pop(env_key, None)
-                os.environ.pop(env_key, None)
-                updated = True
-
-        if updated:
-            try:
-                env_dir = os.path.dirname(env_file)
-                os.makedirs(env_dir, exist_ok=True)
-
-                # Readers run concurrently (every bash call loads this file), so
-                # it must never be seen truncated or half-written.
-                lines = [
-                    '# Environment variables for agent',
-                    '# Auto-managed - synced from config.json on startup',
-                    '',
-                ]
-                lines.extend(f'{key}={value}' for key, value in sorted(existing_env_vars.items()))
-                write_text_atomic(env_file, '\n'.join(lines) + '\n')
-                try:
-                    os.chmod(env_file, 0o600)
-                except OSError:
-                    pass
-
-                logger.info("[AgentInitializer] Synced API keys from config.json to .env")
-            except Exception as e:
-                logger.warning(f"[AgentInitializer] Failed to sync API keys: {e}")
+        sync_config_to_env(conf())
 
     @staticmethod
     def _next_daily_flush_target(
