@@ -96,6 +96,36 @@ def test_same_conversation_keeps_observation_across_turns(tmp_path):
         )
 
 
+def test_sibling_subagents_do_not_refresh_each_others_file_view(tmp_path, monkeypatch):
+    """Two sub-agents share the parent's agent/user/session, so their file
+    views must be keyed by their own run id."""
+    monkeypatch.setattr("agent.subagent.current_depth", lambda: 1)
+    path = tmp_path / "report.txt"
+    path.write_text("first line\nold second line\n", encoding="utf-8")
+    os.utime(path, (1700000000, 1700000000))
+    with identity_scope(agent_id="writer", session_id="chat-A", run_id="sub-a"):
+        assert (
+            Read({"cwd": str(tmp_path)}).execute({"path": str(path)}).status
+            == "success"
+        )
+    with identity_scope(agent_id="writer", session_id="chat-A", run_id="sub-b"):
+        assert (
+            Read({"cwd": str(tmp_path)}).execute({"path": str(path)}).status
+            == "success"
+        )
+    with identity_scope(agent_id="writer", session_id="chat-A", run_id="sub-a"):
+        result = Write({"cwd": str(tmp_path)}).execute(
+            {"path": str(path), "content": "first line\nwritten by A\n"}
+        )
+        assert result.status == "success"
+    with identity_scope(agent_id="writer", session_id="chat-A", run_id="sub-b"):
+        result = Write({"cwd": str(tmp_path)}).execute(
+            {"path": str(path), "content": "first line\nwritten by B\n"}
+        )
+    assert result.status == "success"
+    assert "modified after you last read it" in result.result.get("warning", "")
+
+
 def test_same_conversation_reread_refreshes_its_own_view(tmp_path):
     path = observed_file(tmp_path)
     with identity_scope(agent_id="writer", session_id="chat-A"):

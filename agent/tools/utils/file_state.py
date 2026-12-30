@@ -4,7 +4,9 @@ Cross-tool record of when the agent last read each file.
 The tool manager builds a fresh tool instance per call, so this state has to
 live at module level to be shared between read, edit and write. Observations
 are scoped to the current conversation: another conversation reading the same
-file must not replace the snapshot this agent actually saw.
+file must not replace the snapshot this agent actually saw. Sub-agents also
+scope them to their own run, since siblings share their parent's conversation
+fields.
 
 It powers a staleness warning: if a file changed on disk after the agent read
 it, the agent is probably about to overwrite someone else's change (the user
@@ -24,7 +26,7 @@ from typing import Optional
 _MAX_TRACKED = 512
 
 _lock = threading.Lock()
-_read_mtimes = OrderedDict()  # conversation + realpath -> observed mtime
+_read_mtimes = OrderedDict()  # conversation/sub-agent run + realpath -> observed mtime
 
 
 def _key(path: str) -> Optional[str]:
@@ -35,11 +37,16 @@ def _key(path: str) -> Optional[str]:
 
 
 def _observation_key(path: str) -> tuple:
+    from agent.subagent import current_depth
     from common.runtime_identity import current_identity
 
     identity = current_identity()
-    # Keep observations across turns of the same conversation. A fresh run id
-    # must not discard a file view still present in that conversation's context.
+    # Keep main-conversation observations across turns: a fresh run id must not
+    # discard a file view still present in that conversation's context. Sub-agents
+    # share the conversation fields with their parent and each other, so they key
+    # on their own run id as well.
+    if current_depth():
+        return identity.agent_id, identity.user_id, identity.session_id, identity.run_id, path
     return identity.agent_id, identity.user_id, identity.session_id, path
 
 
