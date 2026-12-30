@@ -384,10 +384,10 @@ function _renderSentFileFromToolResult(step, carded) {
     const fileType = payload.file_type || 'file';
     const fileName = payload.file_name || payload.path.split('/').pop();
     if (fileType === 'image') {
-        return `<div class="agent-step">${_buildImageHtml(webUrl)}</div>`;
+        return `<div class="agent-step agent-sent-file">${_buildImageHtml(webUrl)}</div>`;
     }
     if (fileType === 'video') {
-        return `<div class="agent-step">${_buildVideoHtml(webUrl)}</div>`;
+        return `<div class="agent-step agent-sent-file">${_buildVideoHtml(webUrl)}</div>`;
     }
     // Without a card (file gone, hidden, or not indexed) the link stays the
     // only trace of the delivery.
@@ -398,11 +398,11 @@ function _renderSentFileFromToolResult(step, carded) {
     const isRemote = /^https?:\/\//i.test(payload.path);
     if (!isRemote && typeof renderFileCard === 'function') {
         const kind = payload.kind || wsKindOf(fileName);
-        return `<div class="agent-step"><div class="file-card-list" data-artifact-path="${escapeHtml(payload.path)}">` +
+        return `<div class="agent-step agent-sent-file"><div class="file-card-list" data-artifact-path="${escapeHtml(payload.path)}">` +
             renderFileCard({ file_name: fileName, rel_path: fileName, abs_path: payload.path, kind, raw_url: webUrl }) +
             `</div></div>`;
     }
-    return `<div class="agent-step"><a href="${webUrl}" download="${escapeHtml(fileName)}" target="_blank" ` +
+    return `<div class="agent-step agent-sent-file"><a href="${webUrl}" download="${escapeHtml(fileName)}" target="_blank" ` +
         `style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;margin:8px 0;border-radius:8px;` +
         `background:var(--bg-secondary,#f3f4f6);color:var(--text-primary,#374151);text-decoration:none;font-size:14px;` +
         `border:1px solid var(--border-color,#e5e7eb);">` +

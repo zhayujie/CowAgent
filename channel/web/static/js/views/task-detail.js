@@ -501,6 +501,7 @@ function boardAgentItem(msg, ts, peer, task, roundNo, traceKey) {
     const bubble = createBotMessageEl((msg && msg.content) || '', ts, null, msg, peer);
     const box = bubble.querySelector('.msg-content');
     box.classList.add('td-card');
+    liftSentFiles(box);
     const speaker = peer ? (findAgent(peer.id) || peer) : boardTaskAgent(task);
     const el = document.createElement('div');
     el.className = 'td-item is-agent bot-message-group';
@@ -531,6 +532,17 @@ function boardAgentItem(msg, ts, peer, task, roundNo, traceKey) {
     });
     syncBoardTrace(el);
     return el;
+}
+
+// Files the run sent are part of its answer, and the steps are folded here:
+// show them below the text, where the live stream puts them too.
+function liftSentFiles(box) {
+    const media = box.querySelector('.media-content');
+    if (!media) return;
+    box.querySelectorAll('.agent-steps > .agent-sent-file').forEach(el => {
+        el.classList.remove('agent-step');
+        media.appendChild(el);
+    });
 }
 
 function syncBoardTrace(el) {
