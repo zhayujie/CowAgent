@@ -228,7 +228,7 @@ def test_test_endpoint_does_not_persist(tmp_path, monkeypatch):
         def initialize(self):
             return True
 
-        def list_tools(self):
+        def list_tools(self, *, raise_on_error=False):
             return [{"name": "ping", "description": "pong"}]
 
         def shutdown(self):
@@ -239,6 +239,25 @@ def test_test_endpoint_does_not_persist(tmp_path, monkeypatch):
     assert result["ok"] is True
     assert result["tools"] == [{"name": "ping", "description": "pong"}]
     assert not (tmp_path / "mcp.json").exists()
+
+
+def test_probe_distinguishes_failed_discovery_from_an_empty_catalog():
+    from agent.tools.mcp.mcp_client import McpClient
+
+    cfg = {"name": "demo", "command": "demo"}
+    replies = [
+        {"result": {"tools": []}},
+        {"result": {"tools": [{"name": "partial"}], "nextCursor": "more"}},
+        {"error": {"code": -32603, "message": "catalog unavailable"}},
+    ]
+    with patch.object(McpClient, "initialize", return_value=True), \
+         patch.object(McpClient, "_send_request", side_effect=replies):
+        empty = probe_server(cfg)
+        failed = probe_server(cfg)
+
+    assert empty["ok"] is True and empty["tools"] == []
+    assert failed["ok"] is False and failed["tools"] == []
+    assert "catalog unavailable" in failed["error"]
 
 
 def _get(handler_cls, params):
