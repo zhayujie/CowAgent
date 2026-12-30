@@ -203,6 +203,43 @@ def test_commands_go_through_the_shell_policy(tmp_path):
     assert permission.decide(WORKSPACE_WRITE, local, cwd).allowed
 
 
+def test_command_cwd_cannot_widen_workspace_write(tmp_path, monkeypatch):
+    import tempfile
+    from agent.permission import policy as policy_module
+
+    fake_temp = tmp_path / "trusted_tmp"
+    fake_temp.mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(fake_temp))
+    monkeypatch.setattr(policy_module, "_temp_roots", lambda: [str(fake_temp)])
+
+    ws = tmp_path / "area" / "ws"
+    (ws / "sub").mkdir(parents=True)
+    outside = tmp_path / "area" / "outside"
+    outside.mkdir()
+    extra = tmp_path / "area" / "websites"
+    extra.mkdir()
+
+    # An untrusted rawInput.cwd outside the session root must not become a write root.
+    abs_escape = {"kind": "execute", "rawInput": {"command": "echo hi > pwn.txt", "cwd": str(outside)}}
+    rel_escape = {"kind": "execute", "rawInput": {"command": "echo hi > pwn.txt", "cwd": "../outside"}}
+    assert not permission.decide(WORKSPACE_WRITE, abs_escape, str(ws)).allowed
+    assert not permission.decide(WORKSPACE_WRITE, rel_escape, str(ws)).allowed
+
+    # Reading outside the workspace via rawInput.cwd remains allowed.
+    read_outside = {"kind": "execute", "rawInput": {"command": "ls -la", "cwd": str(outside)}}
+    assert permission.decide(WORKSPACE_WRITE, read_outside, str(ws)).allowed
+
+    # A relative rawInput.cwd resolves against the session workspace, not os.getcwd().
+    monkeypatch.chdir(outside)
+    inside_rel = {"kind": "execute", "rawInput": {"command": "echo hi > ok.txt", "cwd": "sub"}}
+    assert permission.decide(WORKSPACE_WRITE, inside_rel, str(ws)).allowed
+
+    # Explicitly configured extra_roots remain writable when targeted via rawInput.cwd.
+    in_extra = {"kind": "execute", "rawInput": {"command": "echo hi > index.html", "cwd": str(extra)}}
+    assert not permission.decide(WORKSPACE_WRITE, in_extra, str(ws)).allowed
+    assert permission.decide(WORKSPACE_WRITE, in_extra, str(ws), extra_roots=[str(extra)]).allowed
+
+
 def test_unjudgeable_requests_need_full_access(tmp_path):
     cwd = str(tmp_path)
     for call in ({"kind": "switch_mode"}, {"kind": "other"}, {"kind": "edit"}, {"kind": "execute"}):

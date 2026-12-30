@@ -771,10 +771,15 @@ def _temp_roots() -> List[str]:
     return [tempfile.gettempdir()] + (["/tmp"] if os.name != "nt" else [])
 
 
-def _normalize_roots(roots: Optional[Iterable[str]], cwd: Optional[str]) -> List[str]:
-    """Absolute, de-duplicated write roots, always including cwd and temp."""
+def _normalize_roots(
+    roots: Optional[Iterable[str]],
+    cwd: Optional[str],
+    include_cwd: bool = True,
+) -> List[str]:
+    """Absolute, de-duplicated write roots, including temp and (by default) cwd."""
     out: List[str] = []
-    for root in list(roots or []) + [cwd] + _temp_roots():
+    candidates = list(roots or []) + ([cwd] if include_cwd else []) + _temp_roots()
+    for root in candidates:
         if not root:
             continue
         try:
@@ -888,6 +893,7 @@ def check_tool_call(
     write_roots: Optional[Iterable[str]] = None,
     protected_paths: Optional[Iterable[str]] = None,
     shell: Optional[str] = None,
+    include_cwd_in_roots: bool = True,
 ) -> Decision:
     """Decide whether ``tool_name`` may run with ``arguments`` under ``mode``.
 
@@ -897,11 +903,15 @@ def check_tool_call(
         arguments: the call's arguments (paths, commands, actions).
         cwd: working directory that relative paths resolve against.
         write_roots: directories writes are confined to in workspace-write mode.
-            ``cwd`` and the system temp dir are always included.
+            The system temp dir is always included, and ``cwd`` is included
+            unless ``include_cwd_in_roots`` is False.
         protected_paths: files workspace-write refuses even inside the roots.
         shell: the Windows shell the bash tool runs (``"pwsh"`` or ``"cmd"``),
             or None for a POSIX shell. Windows shells keep backslashes literal,
             and pwsh binds aliases such as ``rm`` and ``cp`` as cmdlets.
+        include_cwd_in_roots: whether to also treat ``cwd`` as a writable root.
+            Pass False when ``cwd`` comes from an untrusted command argument
+            rather than the session's workspace directory.
 
     Returns:
         A :class:`Decision` whose ``reason`` is written for the model: what was
@@ -916,7 +926,10 @@ def check_tool_call(
 
     if mode == READ_ONLY:
         return _check_read_only(tool_name, args, shell)
-    return _check_workspace_write(tool_name, args, cwd, write_roots, protected_paths, shell)
+    return _check_workspace_write(
+        tool_name, args, cwd, write_roots, protected_paths, shell,
+        include_cwd_in_roots=include_cwd_in_roots,
+    )
 
 
 def check_write_path(
@@ -1003,8 +1016,9 @@ def _check_workspace_write(
     write_roots: Optional[Iterable[str]],
     protected_paths: Optional[Iterable[str]] = None,
     shell: Optional[str] = None,
+    include_cwd_in_roots: bool = True,
 ) -> Decision:
-    roots = _normalize_roots(write_roots, cwd)
+    roots = _normalize_roots(write_roots, cwd, include_cwd=include_cwd_in_roots)
     protected = _normalize_protected(protected_paths)
 
     if tool_name in _FILE_WRITE_TOOLS:
