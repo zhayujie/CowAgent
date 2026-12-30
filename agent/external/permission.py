@@ -75,6 +75,16 @@ def _command(tool_call: dict) -> Optional[str]:
     return None
 
 
+def _command_cwd(raw: dict, session_cwd: str) -> str:
+    raw_cwd = raw.get("cwd")
+    if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+        return session_cwd or ""
+    expanded = os.path.expanduser(raw_cwd.strip())
+    if os.path.isabs(expanded):
+        return expanded
+    return os.path.join(session_cwd or os.getcwd(), expanded)
+
+
 def _tool_names(tool_call: dict) -> List[str]:
     names = [tool_call.get("name"), tool_call.get("title")]
     meta = tool_call.get("_meta")
@@ -125,11 +135,12 @@ def decide(
         if not command:
             return Verdict(False, f"a command that cannot be read is not run in mode '{mode}'")
         raw = tool_call.get("rawInput") if isinstance(tool_call.get("rawInput"), dict) else {}
-        run_cwd = str(raw.get("cwd") or cwd or "")
+        run_cwd = _command_cwd(raw, cwd)
         decision = check_tool_call(
             mode, "bash", {"command": command},
             cwd=run_cwd or None, write_roots=roots, protected_paths=protected,
             shell="pwsh" if sys.platform == "win32" else None,
+            include_cwd_in_roots=False,
         )
         return Verdict(decision.allowed, "" if decision.allowed else decision.reason)
 
