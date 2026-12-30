@@ -226,12 +226,17 @@ const AgentDetail: React.FC<{
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  // By id: the panel is reused when another Agent is picked mid-upload.
+  const [uploadingId, setUploadingId] = useState('')
+  const uploading = uploadingId === agent.id
 
   const onPickAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
     setBusy(true)
+    setUploadingId(agent.id)
+    setAvatarStatus('')
     try {
       const res = await apiClient.uploadAgentAvatar(agent.id, file)
       if (res.status === 'success') {
@@ -245,6 +250,7 @@ const AgentDetail: React.FC<{
       setTimeout(() => setAvatarStatus(''), 2400)
     } finally {
       setBusy(false)
+      setUploadingId('')
     }
   }
 
@@ -278,12 +284,22 @@ const AgentDetail: React.FC<{
         <div className="flex items-start gap-4">
           <button
             onClick={() => fileRef.current?.click()}
-            className="relative group cursor-pointer flex-shrink-0"
+            disabled={uploading}
+            aria-busy={uploading}
+            className="relative group cursor-pointer disabled:cursor-wait flex-shrink-0"
             title={t('agents_avatar_upload')}
           >
             <AgentAvatar agent={agent} size={56} />
-            <span className="absolute inset-0 rounded-full bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-              <Upload size={16} className="text-white" />
+            <span
+              className={`absolute inset-0 rounded-full bg-black/40 flex items-center justify-center transition-opacity ${
+                uploading ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+              }`}
+            >
+              {uploading ? (
+                <Loader2 size={18} className="text-white animate-spin" />
+              ) : (
+                <Upload size={16} className="text-white" />
+              )}
             </span>
             <input
               ref={fileRef}
