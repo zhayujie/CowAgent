@@ -161,14 +161,17 @@ class DingTalkMessage(ChatMessage):
                     self.content = "[未找到图片]"
                     logger.debug(f"[DingTalk] messageType: {self.message_type}, imageList isEmpty")
 
-        elif self.message_type == "file":
+        elif self.message_type in ("file", "video"):
+            # A video carries its downloadCode in the content like a file does,
+            # but no file name, so it gets an .mp4 name.
             self.ctype = ContextType.FILE
             self.file_path = None
             download_code, file_name = _extract_file_payload(event)
             download_url = _dingtalk_download_url(event, image_download_handler, download_code)
             tmp_dir = str(state_dir.tmp_dir())
+            default_ext = ".mp4" if self.message_type == "video" else ".bin"
             file_path = download_image_file(
-                download_url, tmp_dir, file_name=file_name, default_ext=".bin"
+                download_url, tmp_dir, file_name=file_name, default_ext=default_ext
             )
             if file_path:
                 self.content = file_path
