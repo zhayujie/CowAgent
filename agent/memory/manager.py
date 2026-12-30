@@ -5,7 +5,6 @@ Provides high-level interface for memory operations
 """
 
 import json
-import math
 import os
 import time
 from typing import List, Optional, Dict, Any, Sequence, Tuple
@@ -38,6 +37,13 @@ _DIARY_DATE_RE = re.compile(
 # Candidates fetched per channel when a date range is set, so a narrow range
 # still finds its files after out-of-range diaries are dropped.
 _DATE_RANGE_CANDIDATES = 200
+# Both SQLite and Milvus store vectors as float32. A finite Python float
+# can still overflow to infinity when written to the index.
+_FLOAT32_MAX = 3.4028234663852886e38
+
+
+def _fits_float32(vector: Sequence[float]) -> bool:
+    return all(-_FLOAT32_MAX <= value <= _FLOAT32_MAX for value in vector)
 
 
 def _memory_markdown_files(memory_dir: Path):
@@ -324,8 +330,16 @@ class MemoryManager:
         if vectors is None:
             return None
         if len(vectors) != len(texts) or any(v is None or len(v) == 0 for v in vectors):
-            raise ValueError("Expected one nonempty embedding per chunk")
-        return vectors
+            error = "Expected one nonempty embedding per chunk"
+        elif any(len(v) != len(vectors[0]) or not _fits_float32(v) for v in vectors):
+            error = "Invalid or inconsistent embeddings"
+        else:
+            return vectors
+
+        # A bad checkpoint must not poison every subsequent retry.
+        if resume:
+            self.storage.clear_pending_embeddings()
+        raise ValueError(error)
 
     async def add_memory(
         self,
@@ -467,7 +481,7 @@ class MemoryManager:
             from common.log import logger
             completed = {k: saved[k] for k in keys if k in saved}
             for text, vector in zip(missing, exc.completed):
-                if vector and all(math.isfinite(value) for value in vector):
+                if vector and _fits_float32(vector):
                     completed[key(text)] = vector
             if len({len(vector) for vector in completed.values()}) > 1:
                 completed.clear()
@@ -481,11 +495,7 @@ class MemoryManager:
         if not saved:
             return vectors
         fresh = iter(vectors)
-        result = [saved[k] if k in saved else next(fresh) for k in keys]
-        if any(not v or len(v) != len(result[0]) or not all(map(math.isfinite, v)) for v in result):
-            self.storage.clear_pending_embeddings()
-            raise ValueError("Invalid or inconsistent embeddings while resuming sync")
-        return result
+        return [saved[k] if k in saved else next(fresh) for k in keys]
 
     async def sync(self, force: bool = False):
         self.sync_files(force=force)
