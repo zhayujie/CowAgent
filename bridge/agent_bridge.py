@@ -1052,7 +1052,10 @@ class AgentBridge:
         request = InvokeRequest(
             request_id=uuid.uuid4().hex,
             target_id=peer.id,
-            task=task_override if task_override is not None else self._strip_peer_address(query, peer),
+            task=(
+                task_override if task_override is not None
+                else self._strip_peer_address(query, peer, self._quoted_text(context))
+            ),
             source_id=owner.id,
             source_name=owner.name,
             root_session_id=session_id,
@@ -1243,7 +1246,7 @@ class AgentBridge:
         roster = [{"id": tid, "name": tname} for tid, tname, _ in targets]
         if not any(item["id"] == resolved_agent_id for item in roster):
             roster.insert(0, {"id": resolved_agent_id, "name": owner_name})
-        stripped_query = strip_addressed_prefix(query, roster)
+        stripped_query = strip_addressed_prefix(query, roster, self._quoted_text(context))
 
         user_persisted = False
         cancelled = False
@@ -1411,11 +1414,17 @@ class AgentBridge:
             return []
 
     @staticmethod
-    def _strip_peer_address(query: str, peer) -> str:
+    def _quoted_text(context) -> str:
+        """The text of the message an IM reply quotes, or "" when it quotes none."""
+        msg = context.get("msg") if context is not None else None
+        return str(getattr(msg, "quoted_content", "") or "")
+
+    @staticmethod
+    def _strip_peer_address(query: str, peer, quoted: str = "") -> str:
         """Drop the leading "@name" aimed at *peer*; see ``_strip_address``."""
         from agent.team_addressing import strip_address
 
-        return strip_address(query, [peer.name, peer.id])
+        return strip_address(query, [peer.name, peer.id], quoted)
 
     @staticmethod
     def _delegation_timeout() -> float:
@@ -1448,7 +1457,7 @@ class AgentBridge:
             history.append(entry)
         return history
 
-    def _strip_address(self, query: str, speaker_agent_id: str) -> str:
+    def _strip_address(self, query: str, speaker_agent_id: str, quoted: str = "") -> str:
         """Drop the leading "@name" now that it has been acted on.
 
         Routing already answered the question the mention was asking, so
@@ -1458,6 +1467,9 @@ class AgentBridge:
 
         The transcript keeps the original: the mention is what the user wrote,
         and it records who the turn was aimed at.
+
+        A reply that quotes a message (``quoted``) has the quote in front of the
+        user's text; the quote stays and the mention after it comes off.
         """
         if not query:
             return query
@@ -1467,7 +1479,7 @@ class AgentBridge:
             return query
         from agent.team_addressing import strip_address
 
-        return strip_address(query, [profile.name, profile.id])
+        return strip_address(query, [profile.name, profile.id], quoted)
 
     @staticmethod
     def _attribute_to_speaker(messages: list, speaker_agent_id: str) -> list:
@@ -2229,7 +2241,9 @@ class AgentBridge:
                 model_query = model_query_override
             else:
                 model_query = (
-                    self._strip_address(query, speaker_agent_id)
+                    self._strip_address(
+                        query, speaker_agent_id, self._quoted_text(context)
+                    )
                     if speaker_agent_id != resolved_agent_id
                     else query
                 )
