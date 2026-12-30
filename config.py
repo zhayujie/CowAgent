@@ -650,6 +650,19 @@ CONFIG_TO_ENV = {
 # service started from such a script does not take that directory as its workspace.
 SERVICE_WORKSPACE_ENV = "COW_SERVICE_AGENT_WORKSPACE"
 
+
+def workspace_from_env() -> str:
+    """The agent_workspace override in the environment, or "" when there is none.
+
+    For readers that take config.json from disk and so have to apply it
+    themselves to agree with load_config().
+    """
+    found = ""
+    for name, value in os.environ.items():
+        if name.lower() == "agent_workspace":
+            found = os.environ.get(SERVICE_WORKSPACE_ENV, value) or found
+    return found
+
 # The same table read backwards, for the import pass below. It is the authority
 # on which variable feeds which key, because the two spellings are not always
 # related: OPENAI_API_KEY feeds `open_ai_api_key`. Looking a variable up by its
