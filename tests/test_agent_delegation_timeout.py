@@ -2,6 +2,7 @@ import threading
 import time
 from pathlib import Path
 
+from agent.multiagent.inbound import serve_invoke
 from agent.protocol import Agent, LLMModel, get_cancel_registry
 from agent.registry import AgentProfile, AgentRegistry
 from agent.routing import AgentRouter
@@ -117,6 +118,32 @@ def test_fast_local_delegation_still_completes(tmp_path, monkeypatch):
     assert result.status == "success", result
     assert backend.closed.is_set()
     assert "done" in result.result["content"]
+
+
+def test_inbound_deadline_stops_the_stream_and_leaves_the_session_usable(tmp_path, monkeypatch):
+    tool, backend = make_tool(tmp_path, monkeypatch)
+    payload = {
+        "mode": "delegate",
+        "request_id": "peer-slow",
+        "source_agent_id": "primary",
+        "target_agent_id": "research",
+        "root_session_id": "owned-timeout",
+        "task": "Wait for the fixture",
+        "timeout": 1,
+    }
+    chunks = []
+    run_with_rescue(backend, 5, lambda: serve_invoke(payload, tool.agent_bridge, chunks.append))
+    result, = [chunk for chunk in chunks if chunk["chunk_type"] == "result"]
+    assert result["status"] == "failed"
+    assert "time budget" in result["error"]
+    assert backend.started.is_set() and backend.closed.is_set()
+    assert not backend.release.is_set()
+    assert get_cancel_registry().get_event("research::peer-slow") is None
+
+    backend.release.set()
+    serve_invoke({**payload, "request_id": "peer-fast", "timeout": 5}, tool.agent_bridge, chunks.append)
+    assert chunks[-1]["status"] == "done"
+    assert "done" in chunks[-1]["content"]
 
 
 def test_deadline_during_bridge_initialization_reaches_real_executor(tmp_path, monkeypatch):

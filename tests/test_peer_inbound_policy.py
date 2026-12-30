@@ -1,10 +1,14 @@
 """The receiving side of a peer hand-off enforces its own delegation policy."""
 
+import threading
+from types import SimpleNamespace
+
 import pytest
 
 import config as config_module
 from agent.multiagent.inbound import serve_invoke
 from agent.registry import AgentProfile, AgentRegistry
+from bridge.agent_bridge import AgentBridge
 from bridge.reply import Reply, ReplyType
 
 ALLOW_PEER = {"allowed_targets": {"peer": ["local"]}}
@@ -12,6 +16,7 @@ ALLOW_PEER = {"allowed_targets": {"peer": ["local"]}}
 
 class FakeBridge:
     agent_registry = AgentRegistry([AgentProfile("local", "Local", "/tmp/inbound-local")], "local")
+    _cancel_key = staticmethod(AgentBridge._cancel_key)
 
     def __init__(self):
         self.depths = []
@@ -130,3 +135,47 @@ def test_relay_wait_is_clamped_to_the_policy(monkeypatch, claimed, policy, expec
     _bridge, result = _serve(monkeypatch, policy, **extra)
     assert lock.timeouts == [expected]
     assert "timed out" in result.get("error", "")
+
+
+@pytest.mark.parametrize("waited", [4.95, 5.0])
+def test_inbound_relay_wait_uses_the_same_budget_as_the_run(monkeypatch, waited):
+    import agent.tools.agent_delegate.agent_delegate as delegate
+    from agent.protocol import get_cancel_registry
+
+    now = 100.0
+    held = threading.Lock()
+
+    def acquire(timeout):
+        nonlocal now
+        now += waited
+        return held.acquire(timeout=timeout)
+
+    def wait_for_stop(self, query, context, on_event):
+        self.depths.append(context["delegation_depth"])
+        event = get_cancel_registry().get_event(context["request_id"])
+        if event is not None:
+            event.wait(1)
+        return Reply(ReplyType.TEXT, "late answer")
+
+    lock = SimpleNamespace(acquire=acquire, release=held.release)
+    monkeypatch.setattr(delegate, "_relay_lock", lambda session_id: lock)
+    monkeypatch.setattr(delegate, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(FakeBridge, "agent_reply", wait_for_stop)
+    bridge, result = _serve(monkeypatch, {"timeout_seconds": 5}, timeout=60)
+    assert result["status"] == "failed"
+    assert ("time budget" if waited < 5 else "timed out waiting") in result["error"]
+    assert len(bridge.depths) == (1 if waited < 5 else 0)
+    assert not held.locked()
+
+
+def test_cancelled_peer_reply_does_not_deliver_partial_output(monkeypatch):
+    def cancelled(self, query, context, on_event):
+        reply = Reply(ReplyType.TEXT, "partial result")
+        reply.cancelled = True
+        return reply
+
+    monkeypatch.setattr(FakeBridge, "agent_reply", cancelled)
+    _, result = _serve(monkeypatch, ALLOW_PEER)
+    assert result["status"] == "failed"
+    assert "cancel" in result["error"]
+    assert "content" not in result
