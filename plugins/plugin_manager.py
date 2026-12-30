@@ -185,10 +185,11 @@ class PluginManager:
                 # Windows editor saved with a BOM, like the per-plugin configs
                 with open(all_config_path, "r", encoding="utf-8-sig") as f:
                     all_conf = json.load(f)
-                    logger.info(f"load all config from plugins/config.json: {all_conf}")
 
                 # write to global config
                 write_plugin_config(all_conf)
+                # names only: the values hold API keys and passwords
+                logger.info(f"load all config from plugins/config.json: {', '.join(all_conf)}")
         except Exception as e:
             logger.error(e)
 
