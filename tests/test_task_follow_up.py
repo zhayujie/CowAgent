@@ -3,6 +3,7 @@
 
 import json
 import sqlite3
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -292,6 +293,57 @@ def test_task_runs_with_the_conversations_permission_mode(store):
         assert "permission_mode" not in task["origin"]
         runner._run_agent(task, "", "prompt", "tok2")
     assert seen == ["read-only", None]
+
+
+def test_concurrent_tasks_use_distinct_browser_sessions(store):
+    """The browser tab key reads the ambient task identity; two tasks must not
+    both fall back to the shared "default" session."""
+    from agent.task import runner
+    from agent.tools.browser.browser_service import _session_key
+    from common.runtime_identity import current_identity
+
+    first = store.create_task("first", "p", agent_id="a1")
+    second = store.create_task("second", "p", agent_id="a1")
+    barrier = threading.Barrier(2)
+    seen = []
+    lock = threading.Lock()
+    errors = []
+
+    def reply(prompt, context=None, on_event=None):
+        identity = current_identity()
+        with lock:
+            seen.append((identity.agent_id, identity.session_id, _session_key()))
+        barrier.wait(timeout=5)
+        return None
+
+    def run(task, token):
+        try:
+            runner._run_agent(task, "a1", "p", token)
+        except BaseException as error:
+            with lock:
+                errors.append(error)
+
+    bridge = SimpleNamespace(agent_reply=reply)
+    with patch("agent.task.origin.serving_web_channel", return_value=None), \
+            patch.object(runner, "_bridge_ref", bridge), \
+            patch("agent.task.model.pin", lambda *args, **kwargs: None):
+        threads = [
+            threading.Thread(target=run, args=(first, "tok-1"), daemon=True),
+            threading.Thread(target=run, args=(second, "tok-2"), daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert errors == []
+    expected = {
+        first["session_id"]: f"a1:{first['session_id']}",
+        second["session_id"]: f"a1:{second['session_id']}",
+    }
+    assert {session: key for agent_id, session, key in seen if agent_id == "a1"} == expected
+    assert all(key != "default" for _, _, key in seen)
 
 
 def test_web_results_link_the_task_heading():

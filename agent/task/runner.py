@@ -424,7 +424,7 @@ def _run_agent(task: dict, agent_id: str, prompt: str, token: str, outcome: dict
             web = None
     reply = None
     try:
-        with identity_scope(agent_id=agent_id):
+        with identity_scope(agent_id=agent_id, session_id=session_id):
             reply = _get_bridge().agent_reply(prompt, context=context, on_event=on_event)
         if outcome is not None:
             outcome["step_limit"] = int(context.get("step_limit_reached") or 0)
