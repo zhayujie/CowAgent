@@ -151,6 +151,18 @@ jobs:
           VER: ${{ inputs.version }}
         run: bash desktop/build/stamp-backend-version.sh "$VER"
 
+      # The web console's appearance is data inside the backend bundle, so it has to
+      # be in the tree before PyInstaller runs. build-overlay.mjs later fails
+      # the build if the bundle does not carry it.
+      - name: Stage web console appearance
+        shell: bash
+        run: |
+          if [ -f overlay/stage-web-appearance.mjs ]; then
+            node overlay/stage-web-appearance.mjs --core "$GITHUB_WORKSPACE"
+          else
+            echo "::warning::this overlay ref has no web console appearance to stage"
+          fi
+
       - name: Build Python backend (PyInstaller)
         shell: bash
         run: |

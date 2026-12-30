@@ -84,3 +84,6 @@ docker/agent-mail-data/
 # Evaluation datasets and outputs
 eval/.data/
 eval/output/
+
+# A build's own name and images for the web console (channel/web/core/appearance.py).
+channel/web/appearance/

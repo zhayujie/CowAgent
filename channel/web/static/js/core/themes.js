@@ -491,7 +491,7 @@ document.addEventListener('click', (e) => {
 // ---- Custom theme dialog ----------------------------------------------------
 
 function _themeDocsUrl() {
-    return `${currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/extensions/custom-theme`;
+    return docsPage('/extensions/custom-theme');
 }
 
 function openThemeAddModal() {
@@ -501,7 +501,7 @@ function openThemeAddModal() {
     if (!overlay) return;
     _setThemeImportBusy(false);
     _setThemeImportError('');
-    document.getElementById('theme-add-docs').href = _themeDocsUrl();
+    setLinkHref(document.getElementById('theme-add-docs'), _themeDocsUrl());
     const dir = document.getElementById('theme-add-dir');
     dir.textContent = colorThemesDir || COLOR_THEMES_DIR_HINT;
     loadColorThemes(true).then(() => { dir.textContent = colorThemesDir || COLOR_THEMES_DIR_HINT; });

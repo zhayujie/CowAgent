@@ -5,6 +5,41 @@
 // =====================================================================
 // i18n
 // =====================================================================
+// Who the console presents itself as. The server injects it (core/appearance.py);
+// standalone loads fall back to the defaults.
+const APPEARANCE = (typeof window !== 'undefined' && window.__APPEARANCE__) || {
+    custom: false, name: 'CowAgent', skillHub: true,
+    website: { zh: 'https://cowagent.cn', en: 'https://cowagent.ai' },
+    docs: { zh: 'https://docs.cowagent.ai/zh', en: 'https://docs.cowagent.ai' },
+    repo: 'https://github.com/zhayujie/CowAgent',
+    releases: 'https://github.com/zhayujie/CowAgent/releases',
+    app: { zh: 'https://cowagent.cn/zh/download/#mobile', en: 'https://cowagent.ai/download/#mobile',
+        'zh-Hant': 'https://cowagent.ai/zh/download/#mobile' },
+};
+
+// The configured link for the current language, '' when it has none.
+function appearanceLink(key) {
+    const value = APPEARANCE[key];
+    if (value && typeof value === 'object') {
+        // Traditional Chinese reads the English site unless given its own.
+        return value[currentLang] || value.en || value.zh || '';
+    }
+    return value || '';
+}
+
+// A page of the CowAgent docs. A customized build's site has its own layout, so
+// these deep links are hidden there.
+function docsPage(path) {
+    return APPEARANCE.custom ? '' : appearanceLink('docs') + path;
+}
+
+// Point a link at url, hiding it when there is none.
+function setLinkHref(el, url) {
+    if (!el) return;
+    if (url) el.href = url;
+    el.classList.toggle('hidden', !url);
+}
+
 const I18N = {
     zh: {
         chat_scroll_to_bottom: '滚动到底部',
@@ -1180,7 +1215,6 @@ const I18N = {
         devices_local_only: '服务只监听本机，其他设备连不上',
         devices_no_password: '未设置访问密码，同一网络中任何人都能访问',
         devices_step_app: '手机：用 {app} 扫码', devices_app_name: 'CowAgent App',
-        devices_app_url: 'https://cowagent.cn/zh/download/#mobile',
         devices_step_other: '电脑：在「设置 › 设备管理」点「连接其他设备」，输入地址和配对码',
         devices_code: '配对码', devices_address: '连接地址', devices_no_qr: '无法生成二维码',
         devices_expires_in: '{t} 后失效', devices_expired: '配对码已失效', devices_regenerate: '重新生成', devices_cancel: '取消',
@@ -2460,7 +2494,6 @@ const I18N = {
         devices_local_only: '服務只監聽本機，其他裝置連不上',
         devices_no_password: '未設定存取密碼，同一網路中任何人都能存取',
         devices_step_app: '手機：用 {app} 掃碼', devices_app_name: 'CowAgent App',
-        devices_app_url: 'https://cowagent.ai/zh/download/#mobile',
         devices_step_other: '電腦：在「設定 › 裝置管理」點「連接其他裝置」，輸入位址和配對碼',
         devices_code: '配對碼', devices_address: '連接位址', devices_no_qr: '無法產生 QR 碼',
         devices_expires_in: '{t} 後失效', devices_expired: '配對碼已失效', devices_regenerate: '重新產生', devices_cancel: '取消',
@@ -3739,7 +3772,6 @@ const I18N = {
         devices_local_only: 'The service only listens locally, so other devices cannot reach it',
         devices_no_password: 'No access password. Anyone on the same network can get in',
         devices_step_app: 'Phone: scan with the {app}', devices_app_name: 'CowAgent app',
-        devices_app_url: 'https://cowagent.ai/download/#mobile',
         devices_step_other: 'Computer: go to Settings › Devices › Connect to a device and enter the address and code',
         devices_code: 'Pairing code', devices_address: 'Address', devices_no_qr: 'QR code unavailable',
         devices_expires_in: 'Expires in {t}', devices_expired: 'This code has expired', devices_regenerate: 'New code', devices_cancel: 'Cancel',
@@ -3872,8 +3904,10 @@ let currentLang = (typeof window.__cowResolveLang__ === 'function')
 // An empty string is a real translation (e.g. a unit English leaves out).
 function t(key) {
     const own = I18N[currentLang] && I18N[currentLang][key];
-    if (typeof own === 'string') return own;
-    return typeof I18N.en[key] === 'string' ? I18N.en[key] : key;
+    const text = typeof own === 'string' ? own
+        : typeof I18N.en[key] === 'string' ? I18N.en[key] : key;
+    // The translations name CowAgent; a customized console reads its own name there.
+    return APPEARANCE.custom ? text.split('CowAgent').join(APPEARANCE.name) : text;
 }
 
 // Resolve a localized label that may be either a plain string or
@@ -3915,11 +3949,10 @@ function applyI18n() {
         el.classList.add('opacity-0');
     });
     _syncLangControls();
-    // Point the docs link to the locale-specific documentation site.
-    const docsLink = document.getElementById('docs-link');
-    if (docsLink) docsLink.href = currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai';
-    const websiteLink = document.getElementById('website-link');
-    if (websiteLink) websiteLink.href = currentLang === 'zh' ? 'https://cowagent.cn' : 'https://cowagent.ai';
+    // Point the header links to the locale-specific sites.
+    setLinkHref(document.getElementById('docs-link'), appearanceLink('docs'));
+    setLinkHref(document.getElementById('website-link'), appearanceLink('website'));
+    setLinkHref(document.getElementById('repo-link'), appearanceLink('repo'));
     // Workspace panel content is rendered by JS, not data-i18n attributes.
     if (typeof relocalizeWorkspacePanel === 'function') relocalizeWorkspacePanel();
 }

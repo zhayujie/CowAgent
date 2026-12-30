@@ -14,7 +14,6 @@ let APP_VERSION = '';
 // =====================================================================
 // One-click update — driven from the sidebar version menu
 // =====================================================================
-const GITHUB_RELEASES_URL = 'https://github.com/zhayujie/CowAgent/releases';
 let UPDATE_META = { version: '', install_kind: 'unknown', update_supported: false, unsupported_reason: '', manage_url: '' };
 let UPDATE_CHECK = null;
 let _updateChecking = false;
@@ -29,12 +28,23 @@ function toggleUpdateMenu(event) {
     if (!menu) return;
     const willOpen = menu.classList.contains('hidden');
     if (willOpen) {
+        _applyReleasesToUpdateMenu();
         menu.classList.remove('hidden');
         if (btn) btn.setAttribute('aria-expanded', 'true');
         setTimeout(() => document.addEventListener('click', _closeUpdateMenuOnOutside), 0);
     } else {
         closeUpdateMenu();
     }
+}
+
+// A console without a releases page has neither release notes nor the check for
+// a new release, which is a check of CowAgent's.
+function _applyReleasesToUpdateMenu() {
+    if (appearanceLink('releases')) return;
+    ['update-action-item', 'release-notes-item'].forEach(id => {
+        const item = document.getElementById(id);
+        if (item) item.style.display = 'none';
+    });
 }
 
 function closeUpdateMenu() {
@@ -73,7 +83,7 @@ function openMenuEditorFromFooter() {
 
 // "版本说明": open the GitHub releases page (keeps the old click-through behaviour).
 function openReleaseNotes() {
-    window.open(GITHUB_RELEASES_URL, '_blank', 'noopener,noreferrer');
+    window.open(appearanceLink('releases'), '_blank', 'noopener,noreferrer');
     closeUpdateMenu();
 }
 

@@ -9,7 +9,7 @@
    ===================================================================== */
 
 const PERSONA_STYLE_KEYS = ['persona_style_pro', 'persona_style_fun', 'persona_style_warm', 'persona_style_brief'];
-const DEFAULT_AGENT_NAME = 'CowAgent';
+const DEFAULT_AGENT_NAME = APPEARANCE.name;
 const CODEX_PROVIDER_ID = 'codex';
 const CUSTOM_MODEL_VALUE = '__custom__';
 // Skipping hides the guide until the tab is closed, as on the desktop app.
