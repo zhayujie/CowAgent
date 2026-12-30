@@ -166,7 +166,7 @@ def start(foreground, no_logs):
         with open(log_file, "a") as log:
             proc = subprocess.Popen(
                 [python, app_py],
-                # A terminal channel exits the whole service on stdin EOF.
+                # A terminal channel reads the caller's stdin.
                 stdin=None if "terminal" in _configured_channels() else subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
