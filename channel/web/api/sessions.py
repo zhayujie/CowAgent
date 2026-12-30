@@ -708,7 +708,7 @@ def _session_model_catalog() -> List[dict]:
     except Exception as e:
         logger.debug(f"[WebChannel] custom providers unavailable: {e}")
 
-    return catalog
+    return [g for g in catalog if model_catalog.provider_allowed(g["id"])]
 
 
 def _session_settings_state(session_id: str, agent_id: Optional[str]) -> dict:

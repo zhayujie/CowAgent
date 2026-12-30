@@ -75,8 +75,9 @@ _DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9\-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9\-]*
 MAX_SUGGESTED = 6
 MAX_REFERENCES = 20
 
-DEFAULT_FOOTER_TEXT = "Powered by CowAgent"
-DEFAULT_FOOTER_URL = "https://cowagent.ai"
+# A build that ships under another name sets its own; an empty text means no footer.
+DEFAULT_FOOTER_TEXT = os.environ.get("COW_SHARE_FOOTER_TEXT", "Powered by CowAgent")
+DEFAULT_FOOTER_URL = os.environ.get("COW_SHARE_FOOTER_URL", "https://cowagent.ai")
 # The page's language; empty follows the visitor's browser.
 LANGUAGES = ("", "zh", "zh-Hant", "en")
 _FOOTER_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
