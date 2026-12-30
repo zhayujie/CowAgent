@@ -1052,9 +1052,10 @@ class FeiShuChanel(ChatChannel):
         if context:
             # Team bot: a leading "@teammate" hands this turn to that member,
             # exactly like the Web console. Resolved from the instance roster
-            # directly so it works on the very first message.
+            # directly so it works on the very first message. Read from the
+            # user's own text: a quoted reply puts the quote in front of it.
             from agent.team_addressing import stamp_speaker_from_channel
-            stamp_speaker_from_channel(self, context, feishu_msg.content_with_quote())
+            stamp_speaker_from_channel(self, context, feishu_msg.content)
             # Feishu recall events only include message_id/chat_id, and a recall
             # has to find the queue the message went into -- which produce() keys
             # by the Agent it routed to. Record both halves once the route is set.
