@@ -195,6 +195,17 @@ def _generate_temp_password(length: int = 6) -> str:
     return "".join(secrets.choice(_TEMP_PASSWORD_ALPHABET) for _ in range(length))
 
 
+def _configured_password(value):
+    """The configured password as #auth receives it: text.
+
+    ``"password": 123456`` in config.json loads as an int, and a typed
+    ``#auth 123456`` (a str) never equals it.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return value
+
+
 # Chat bots that keep per-session history, so #reset and #resetall can clear
 # it. #reset and #resetall used to carry their own copies of this list, which
 # had drifted apart and missed the bots added later (DeepSeek, the default
@@ -263,7 +274,7 @@ class Godcmd(Plugin):
                 if custom_command and custom_command not in COMMANDS["reset"]["alias"]:
                     COMMANDS["reset"]["alias"].append(custom_command)
 
-        self.password = gconf["password"]
+        self.password = _configured_password(gconf["password"])
         # A copy: #auth adds to it for this run only, not to the configuration.
         self._configured_admins = _configured_admins(gconf["admin_users"])
         self.admin_users = list(self._configured_admins)
@@ -570,7 +581,7 @@ class Godcmd(Plugin):
     def reload(self):
         gconf = pconf(self.name)
         if gconf:
-            password = gconf.get("password")
+            password = _configured_password(gconf.get("password"))
             changed = bool(password) and password != self.password
             # Who authenticated with #auth stays an admin until the password changes.
             authed = [] if changed else [u for u in self.admin_users if u not in self._configured_admins]
