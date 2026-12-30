@@ -106,3 +106,18 @@ def test_bare_preset_role_command_keeps_its_existing_help_reply():
 
     assert reply.type is ReplyType.INFO
     assert "使用方法" in reply.content
+
+
+def test_role_list_includes_a_custom_role_without_a_remark(tmp_path):
+    # One custom file without the field must not take the whole list down.
+    path = tmp_path / "pirate.json"
+    path.write_text('{"title": "Pirate", "descn": "Talk like a pirate", "tags": ["fun"]}')
+    init = Role.__init__
+
+    def init_with_custom_role(self):
+        init(self)
+        self._load_role_file(str(path))
+
+    with patch.object(Role, "__init__", init_with_custom_role):
+        assert "Pirate" in _run("$角色类型 所有").content
+        assert "Pirate" in _run("$角色类型 fun").content
