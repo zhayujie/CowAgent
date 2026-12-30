@@ -33,9 +33,10 @@ function formatTaskDateTimeLocal(value, timeZone) {
     if (!timeZone) {
         // Legacy tasks store a naive server-local wall clock. Preserve those
         // exact digits instead of applying the browser's timezone.
-        const parts = String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+        // datetime-local leaves the seconds out when they are zero.
+        const parts = String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
         if (!parts) return '';
-        return `${parts[1]}-${parts[2]}-${parts[3]}T${parts[4]}:${parts[5]}:${parts[6]}`;
+        return `${parts[1]}-${parts[2]}-${parts[3]}T${parts[4]}:${parts[5]}:${parts[6] || '00'}`;
     }
 
     const instant = new Date(value);
