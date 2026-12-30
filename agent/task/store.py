@@ -659,7 +659,7 @@ class TaskStore:
         self, *, input_stored: Optional[Callable[[dict, str], bool]] = None,
         recovery_note: Optional[Callable[[dict], Tuple[str, str]]] = None,
     ) -> int:
-        """Return interrupted rounds to the queue, preserving the order of inputs."""
+        """Recover interrupted rounds and return the number ready to run again."""
         with self._lock:
             conn = self._connect()
             try:
@@ -695,13 +695,22 @@ class TaskStore:
                     ).fetchone()
                     if pending is None:
                         continue
+                    # A card can be committed before complete_round moves the task
+                    # to WAITING. Recheck it together with the recovered input.
                     conn.execute(
                         "UPDATE tasks SET status = ?, updated_at = ?, claimed_input = '', "
                         "pending_input = ?, pending_display = ? WHERE id = ?",
-                        (QUEUED, now, "\n\n".join(filter(None, (text, pending[0], note))),
+                        (WAITING, now, "\n\n".join(filter(None, (text, pending[0], note))),
                          "\n\n".join(filter(None, (display, pending[1], shown))), task["id"]),
                     )
-                    count += 1
+                    if self._queue_if_ready(conn, task["id"]):
+                        count += 1
+                # A stopped worker can no longer close cards raised as it wound down.
+                conn.execute(
+                    "UPDATE approvals SET status = ?, decided_at = ? WHERE status = ? "
+                    "AND task_id IN (SELECT id FROM tasks WHERE status = ?)",
+                    (EXPIRED, now, PENDING, STOPPING),
+                )
                 conn.execute(
                     "UPDATE tasks SET status = ?, updated_at = ?, finished_at = ?, claimed_input = '' "
                     "WHERE status = ?", (CANCELLED, now, now, STOPPING),
