@@ -56,14 +56,27 @@ const AgentAvatar: React.FC<AgentAvatarProps> = ({ agent, size = 32, className =
   // replaced). Reading it here also re-renders faces after an upload.
   const revision = useAgentStore((s) => s.revision)
   const defaultAgentId = useAgentStore((s) => s.defaultAgentId)
-  const [failed, setFailed] = useState(false)
+  // The URL that failed to load, not a flag: a new upload has a new URL and
+  // must get its own try.
+  const [failedSrc, setFailedSrc] = useState('')
 
   // Pinned to a deleted Agent: degrade to the default Agent's face.
   if (!agent && defaultAgentId) {
     agent = findAgent(defaultAgentId) ?? null
   }
 
-  const hasImage = !!agent && agent.avatar === 'image' && !failed
+  // Callers may hold a snapshot taken before the last upload (a session's
+  // participants, a mention chip); the roster has the current picture.
+  const listed = useAgentStore((s) => (agent ? s.agents.find((a) => a.id === agent?.id) : undefined))
+
+  // Prefer the per-file token (avatar mtime) so a re-upload busts the cache
+  // even when the roster revision is unchanged; fall back to it otherwise.
+  const face = listed ?? agent
+  const src =
+    agent && face?.avatar === 'image'
+      ? apiClient.agentAvatarUrl(agent.id, face.avatar_rev || revision || agent.id)
+      : ''
+  const hasImage = !!src && src !== failedSrc
   const px = { width: size, height: size }
   const id = agent?.id || ''
 
@@ -98,14 +111,12 @@ const AgentAvatar: React.FC<AgentAvatarProps> = ({ agent, size = 32, className =
   }
 
   if (hasImage && agent) {
-    // Prefer the per-file token (avatar mtime) so a re-upload busts the cache
-    // even when the roster revision is unchanged; fall back to it otherwise.
     return (
       <img
-        src={apiClient.agentAvatarUrl(agent.id, agent.avatar_rev || revision || agent.id)}
+        src={src}
         alt={agent.name || agent.id}
         draggable={false}
-        onError={() => setFailed(true)}
+        onError={() => setFailedSrc(src)}
         style={px}
         className={`${radius} object-cover flex-shrink-0 ${className}`}
       />
