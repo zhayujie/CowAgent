@@ -2088,6 +2088,7 @@ class ModelsHandler:
 
         applied = {}
         local_config = conf()
+        previous = dict(local_config)
         file_cfg = self._read_file_config()
 
         key_field = meta.get("api_key_field")
@@ -2108,6 +2109,8 @@ class ModelsHandler:
             return json.dumps({"status": "success", "provider": provider_id, "noop": True})
 
         self._write_file_config(file_cfg)
+        from agent.tools.env_config.config_sync import update_mirrored_env
+        update_mirrored_env(previous, {field: file_cfg[field] for field in applied})
         logger.info(f"[ModelsHandler] provider {provider_id} updated: {sorted(applied.keys())}")
 
         # Vendor credentials affect bot routing for any capability that uses
@@ -2122,6 +2125,7 @@ class ModelsHandler:
             return json.dumps({"status": "error", "message": f"unknown provider: {provider_id}"})
 
         local_config = conf()
+        before = dict(local_config)
         file_cfg = self._read_file_config()
 
         cleared = []
@@ -2145,6 +2149,8 @@ class ModelsHandler:
                 os.environ.pop(env_key, None)
 
         self._write_file_config(file_cfg)
+        from agent.tools.env_config.config_sync import update_mirrored_env
+        update_mirrored_env(before, {field: file_cfg[field] for field in cleared})
         logger.info(f"[ModelsHandler] provider {provider_id} cleared: {cleared}")
         self._reset_bridge()
         return json.dumps({"status": "success", "provider": provider_id, "cleared": cleared})
