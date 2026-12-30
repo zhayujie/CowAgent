@@ -92,6 +92,24 @@ def test_structured_error_detail_reaches_tool_status(tmp_path, content):
     assert "quota" in result.result
 
 
+def test_resource_link_reaches_the_agent_in_content_order(tmp_path):
+    link = {"type": "resource_link", "name": "report", "uri": "reports://quarter/2026Q1"}
+    call = {"content": [{"type": "text", "text": "Ready"}, link, {"type": "text", "text": "End"}]}
+    with native_client(tmp_path, call_result=call) as client:
+        result = McpTool(client, {"name": "fixture"}, "fixture").execute({})
+    assert result.status == "success"
+    assert result.result == "Ready\nreports://quarter/2026Q1\nEnd"
+
+
+def test_resource_link_alone_does_not_hide_structured_data(tmp_path):
+    link = {"type": "resource_link", "name": "report", "uri": "reports://quarter/2026Q1"}
+    with native_client(tmp_path, call_result={"content": [link]}) as client:
+        assert client.call_tool("fixture", {}) == link["uri"]
+    call = {"content": [link], "structuredContent": {"total": 42}}
+    with native_client(tmp_path, call_result=call) as client:
+        assert json.loads(client.call_tool("fixture", {})) == {"total": 42}
+
+
 def test_success_stays_success(tmp_path):
     call = {"content": [{"type": "text", "text": "done"}], "isError": False}
     with native_client(tmp_path, call_result=call) as client:
