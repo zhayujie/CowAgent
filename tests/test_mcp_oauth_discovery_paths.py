@@ -78,6 +78,17 @@ def test_as_metadata_falls_back_to_oidc_appended_path(documents):
     ]
 
 
+def test_as_metadata_still_finds_the_appended_oauth_url(documents):
+    docs, requested = documents
+    docs[f"{MCP}/.well-known/oauth-protected-resource"] = {"authorization_servers": [ISSUER]}
+    docs[f"{ISSUER}/.well-known/oauth-authorization-server"] = _metadata(ISSUER)
+
+    meta = mcp_oauth.discover_metadata(f"{MCP}/mcp")
+    assert meta is not None
+    assert meta["issuer"] == ISSUER
+    assert requested[-1] == f"{ISSUER}/.well-known/oauth-authorization-server"
+
+
 def test_protected_resource_metadata_prefers_rfc9728_path_scoped_url(documents):
     docs, requested = documents
     docs[f"{MCP}/.well-known/oauth-protected-resource/v1/mcp"] = {

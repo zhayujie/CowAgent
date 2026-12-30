@@ -320,6 +320,8 @@ def _fetch_as_metadata(base: str) -> Optional[dict]:
             f"{origin}/.well-known/oauth-authorization-server{path}",
             f"{origin}/.well-known/openid-configuration{path}",
             f"{origin}{path}/.well-known/openid-configuration",
+            # Not in either spec, but some servers only publish it here.
+            f"{origin}{path}/.well-known/oauth-authorization-server",
         ]
     else:
         candidates = [
