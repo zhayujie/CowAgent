@@ -181,8 +181,9 @@ class PluginManager:
         all_config_path = os.path.join(_plugins_resource_dir(), "config.json")
         try:
             if os.path.exists(all_config_path):
-                # read from all plugins config
-                with open(all_config_path, "r", encoding="utf-8") as f:
+                # read from all plugins config; utf-8-sig accepts a file a
+                # Windows editor saved with a BOM, like the per-plugin configs
+                with open(all_config_path, "r", encoding="utf-8-sig") as f:
                     all_conf = json.load(f)
                     logger.info(f"load all config from plugins/config.json: {all_conf}")
 
