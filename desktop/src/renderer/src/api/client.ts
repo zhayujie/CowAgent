@@ -2085,6 +2085,19 @@ class ApiClient {
     })
   }
 
+  // Rewrites casual wording into a clear instruction, with the chat model.
+  async optimizePrompt(
+    input: string,
+    contextMessages: { role: string; content: string }[],
+    signal?: AbortSignal,
+  ): Promise<{ status: string; optimized?: string; message?: string }> {
+    return this.request('/api/prompt/optimize', {
+      method: 'POST',
+      body: JSON.stringify({ input, context_messages: contextMessages }),
+      signal,
+    })
+  }
+
   // ---------------------------------------------------------
   // Voice
   // ---------------------------------------------------------

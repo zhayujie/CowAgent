@@ -7,11 +7,12 @@ import {
   File as FileIcon,
   Loader2,
   AtSign,
-  Folder
+  Folder,
+  Wand2
 } from 'lucide-react'
 import { t, tf, getLang } from '../i18n'
 import { product } from '@product'
-import type { Attachment, WorkspaceEntry, AgentBadge } from '../types'
+import type { Attachment, WorkspaceEntry, AgentBadge, ChatMessage } from '../types'
 import AgentAvatar from './AgentAvatar'
 import { getDraft, setDraft, PREFILL_EVENT } from '../store/draftStore'
 import { sessionOwner } from '../store/sessionStore'
@@ -20,6 +21,7 @@ import { PaperPlaneIcon } from './icons'
 import { WORKSPACE_DRAG_TYPE } from './FileTree'
 import { iconFor, colorFor } from '../lib/fileKind'
 import { useDictation } from '../hooks/useDictation'
+import { usePromptOptimize } from '../hooks/usePromptOptimize'
 import MicButton, { ComposerTip } from './MicButton'
 import WorkspaceSelector from './WorkspaceSelector'
 import PermissionSelector from './PermissionSelector'
@@ -54,12 +56,14 @@ interface ChatInputProps {
   onAdjustContext: () => void
   // Transient toast surface owned by the page.
   onToast?: (msg: string) => void
+  // The conversation so far, as context for optimizing the prompt.
+  getMessages: () => ChatMessage[]
   // Optional line above the composer card (e.g. no chat model set up yet).
   notice?: React.ReactNode
 }
 
 const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput(
-  { onSend, onNewChat, onStop, onClearContext, isStreaming, sessionId, onAdjustContext, onToast, notice },
+  { onSend, onNewChat, onStop, onClearContext, isStreaming, sessionId, onAdjustContext, onToast, getMessages, notice },
   ref
 ) {
   // Restore this session's draft on mount (lazy init: the very first render
@@ -133,6 +137,16 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     },
   })
   const flashError = dictation.flashError
+
+  const { busy: optimizing, optimize } = usePromptOptimize({
+    textareaRef,
+    sessionId,
+    text,
+    setText,
+    roster: mentionRoster,
+    getMessages,
+    flash: flashError,
+  })
 
   // Per-session model / permission chips follow the active conversation.
   useEffect(() => {
@@ -951,6 +965,21 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
             {/* Agent picker sits on the far right, avatar-only, as the identity
                 the reply comes from. Only in multi-Agent mode. */}
             {multiAgent && <AgentSelector sessionId={sessionId} />}
+            <Tooltip label={optimizing ? t('optimize_busy_title') : t('optimize_idle_title')}>
+              <button
+                type="button"
+                onClick={() => void optimize()}
+                disabled={optimizing || compacting || dictation.state !== 'idle'}
+                aria-label={optimizing ? t('optimize_busy_title') : t('optimize_idle_title')}
+                className={`shrink-0 w-8 h-8 flex items-center justify-center rounded-btn cursor-pointer transition-colors disabled:cursor-not-allowed ${
+                  optimizing
+                    ? 'text-accent'
+                    : 'text-content-tertiary hover:text-accent hover:bg-accent-soft disabled:opacity-50'
+                }`}
+              >
+                {optimizing ? <Loader2 size={16} className="animate-spin" /> : <Wand2 size={16} />}
+              </button>
+            </Tooltip>
             <MicButton dictation={dictation} />
             {showStop ? (
               <Tooltip label={t('msg_stop')}>
