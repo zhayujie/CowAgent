@@ -78,8 +78,11 @@ def test_rebuild_preserves_index_if_replacement_is_unusable(manager, failure):
     assert not manager.storage.search_keyword("meadow")
 
 
-@pytest.mark.parametrize("batch", [[], [[]], [None], [[0.0, 1.0], [1.0, 0.0]]])
-def test_incremental_sync_retries_incomplete_embeddings(manager, batch):
+@pytest.mark.parametrize("batch", [
+    [], [[]], [None], [[0.0, 1.0], [1.0, 0.0]],
+    [[float("nan"), 1.0]], [[0.0, float("inf")]], [[0.0, 1e40]],
+])
+def test_incremental_sync_retries_unusable_embeddings(manager, batch):
     note = manager.config.get_workspace() / "MEMORY.md"
     note.write_text("orchard", encoding="utf-8")
     asyncio.run(manager.sync())
@@ -99,6 +102,20 @@ def test_incremental_sync_retries_incomplete_embeddings(manager, batch):
     assert not manager.storage.search_keyword("orchard")
     assert manager.storage.search_keyword("meadow")
     assert manager.storage.search_vector([0.0, 1.0])[0].score == pytest.approx(1.0)
+
+
+def test_rebuild_rejects_mixed_vector_dimensions(manager):
+    note = manager.config.get_workspace() / "MEMORY.md"
+    note.write_text("orchard", encoding="utf-8")
+    asyncio.run(manager.sync())
+    note.write_text("meadow", encoding="utf-8")
+    (manager.config.get_memory_dir() / "second.md").write_text("hill", encoding="utf-8")
+    manager.embedding_provider.embed_batch.side_effect = lambda texts: [[1.0, 0.0], [1.0]]
+
+    assert not rebuild_in_process(manager).ok
+    assert manager.storage.search_keyword("orchard")
+    assert not manager.storage.search_keyword("meadow")
+    assert not manager.storage.search_keyword("hill")
 
 
 def test_add_memory_rejects_empty_embedding_before_writing(manager):
