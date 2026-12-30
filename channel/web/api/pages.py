@@ -14,6 +14,7 @@ import os
 
 import web
 
+from channel.web.api.files import _not_modified
 from channel.web.core import appearance, template
 from channel.web.core._common import _is_within_directory
 from common import i18n
@@ -135,7 +136,9 @@ class AssetsHandler:
                 # an unstamped URL, so it has to be revalidated. no-cache means
                 # "keep it, but ask" -- not "do not keep it".
                 web.header('Cache-Control', 'no-cache')
-            if web.ctx.get('env', {}).get('HTTP_IF_NONE_MATCH') == etag:
+            # A proxy that compresses the response (nginx with gzip on) turns
+            # the tag into W/"...", and that is what the browser sends back.
+            if _not_modified(web.ctx.get('env') or {}, etag, info.st_mtime):
                 raise web.notmodified()
 
             # 读取并返回文件内容
