@@ -53,6 +53,11 @@ def test_unreadable_appearance_file_falls_back(appearance_dir):
     assert appearance.name() == 'CowAgent'
 
 
+def test_appearance_file_with_a_bom_is_read(appearance_dir):
+    (appearance_dir / 'appearance.json').write_text(json.dumps({'name': 'Acme'}), encoding='utf-8-sig')
+    assert appearance.name() == 'Acme'
+
+
 def test_default_agent_name_and_share_footer_follow_the_appearance(appearance_dir, monkeypatch, tmp_path):
     from agent.registry import AgentRegistry
 
