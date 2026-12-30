@@ -1,5 +1,6 @@
 """Shared utilities for cow CLI."""
 
+import ast
 import hashlib
 import os
 import re
@@ -26,6 +27,25 @@ def with_env_workspace(config: dict) -> dict:
 
     value = workspace_from_env()
     return {**config, "agent_workspace": value} if value else config
+
+
+# What ``cow start`` and ``cow status`` read, and the service lets a variable override.
+_ENV_SETTINGS = ("channel_type", "model", "agent", "cow_lang")
+
+
+def with_env_settings(config: dict) -> dict:
+    """Overlay the environment overrides, as config.load_config() does."""
+    config = dict(config)
+    for name, value in os.environ.items():
+        name = name.lower()
+        # A blank value is a placeholder, not an override.
+        if name not in _ENV_SETTINGS or value == "":
+            continue
+        try:
+            config[name] = ast.literal_eval(value)
+        except Exception:
+            config[name] = {"true": True, "false": False}.get(value.lower(), value)
+    return config
 
 
 def get_workspace_dir(agent_id: str = None) -> str:
@@ -106,14 +126,14 @@ def load_config_json() -> dict:
 def get_cli_language() -> str:
     """Resolve the CLI UI language using the shared i18n detector.
 
-    Reads the `cow_lang` field from config.json (defaults to "auto") and runs
+    Reads `cow_lang` from COW_LANG or config.json (defaults to "auto") and runs
     the same detection used by the running app, so CLI output matches.
     """
     ensure_sys_path()
     try:
         from common import i18n
 
-        configured = load_config_json().get("cow_lang", "auto")
+        configured = with_env_settings(load_config_json()).get("cow_lang", "auto")
         return i18n.resolve_language(configured)
     except Exception:
         return "en"
