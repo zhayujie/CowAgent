@@ -22,12 +22,9 @@ def _ensure_project_on_path() -> None:
 def with_env_workspace(config: dict) -> dict:
     """Overlay the AGENT_WORKSPACE override, as config.load_config() does."""
     _ensure_project_on_path()
-    from config import SERVICE_WORKSPACE_ENV
+    from config import workspace_from_env
 
-    value = os.environ.get("AGENT_WORKSPACE")
-    if value is not None:
-        # Under an agent's shell the variable holds the script's directory.
-        value = os.environ.get(SERVICE_WORKSPACE_ENV, value)
+    value = workspace_from_env()
     return {**config, "agent_workspace": value} if value else config
 
 
