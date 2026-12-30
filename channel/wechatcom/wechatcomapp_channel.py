@@ -185,6 +185,7 @@ class WechatComAppChannel(ChatChannel):
                 try:
                     image_storage = io.BytesIO(download_bytes(
                         img_url, MAX_IMAGE_BYTES, timeout=60, max_seconds=_MAX_REMOTE_IMAGE_SECONDS,
+                        guarded=True,
                     ))
                 except Exception as e:
                     # The exception text can carry the full (possibly signed) URL.
@@ -256,7 +257,10 @@ class WechatComAppChannel(ChatChannel):
             try:
                 ext = os.path.splitext(urlparse(path).path)[1] or ".bin"
                 local = state_dir.tmp_file("wechatcom_file", ext)
-                download_to_file(path, local, MAX_FILE_BYTES, timeout=60, max_seconds=_MAX_REMOTE_FILE_SECONDS)
+                download_to_file(
+                    path, local, MAX_FILE_BYTES, timeout=60, max_seconds=_MAX_REMOTE_FILE_SECONDS,
+                    guarded=True,
+                )
                 path = local
                 downloaded = local
             except Exception as e:
