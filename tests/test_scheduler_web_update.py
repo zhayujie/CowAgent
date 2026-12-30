@@ -3,10 +3,13 @@
 import json
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pytest
+
+from agent.tools.scheduler.scheduler_service import SchedulerService
 from agent.tools.scheduler.task_store import TaskStore
 
 # Keep this unit test independent from the optional web.py dependency.
@@ -55,6 +58,49 @@ def _post_update(store, payload):
          patch("channel.web.api.scheduler.web.data", return_value=json.dumps(payload).encode()), \
          patch("channel.web.api.scheduler._global_task_store", return_value=store):
         return json.loads(SchedulerUpdateHandler().POST())
+
+
+def test_web_edit_keeps_the_remaining_interval(tmp_path):
+    action = {"type": "send_message", "channel_type": "web", "receiver": "session-1", "content": "check"}
+    store = _store_task(tmp_path, action)
+    due = (datetime.now() + timedelta(minutes=1)).isoformat()
+    store.update_task("task-1", {"next_run_at": due})
+
+    schedule = store.get_task("task-1")["schedule"]
+    payload = {"task_id": "task-1", "name": "renamed", "enabled": True, "schedule": schedule, "action": action}
+    result = _post_update(store, payload)
+    assert result["status"] == "success"
+    saved = store.get_task("task-1")
+    assert saved["name"] == "renamed"
+    assert saved["next_run_at"] == due
+
+
+def test_web_edit_keeps_a_due_cron_run(tmp_path):
+    store = _store_task(tmp_path, {"type": "send_message", "content": "check"})
+    due = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    schedule = {"type": "cron", "expression": f"{due.minute} {due.hour} * * *", "timezone": "UTC"}
+    store.update_task("task-1", {"schedule": schedule, "next_run_at": due.isoformat()})
+
+    result = _post_update(store, {"task_id": "task-1", "name": "renamed", "schedule": schedule})
+    assert result["status"] == "success"
+    calls = []
+    service = SchedulerService(store, lambda task: calls.append(task["name"]))
+    service._check_and_execute_tasks()
+    service._check_and_execute_tasks()
+    assert calls == ["renamed"]
+
+
+@pytest.mark.parametrize("seconds, previous", [(7200, "2099-01-01T09:00:00"), (3600, None), (3600, "bad")])
+def test_web_edit_recalculates_changed_or_unscheduled_intervals(tmp_path, seconds, previous):
+    store = _store_task(tmp_path, {"type": "send_message", "content": "check"})
+    store.update_task("task-1", {"next_run_at": previous})
+    schedule = {"type": "interval", "seconds": seconds}
+    start = datetime.now()
+    result = _post_update(store, {"task_id": "task-1", "schedule": schedule})
+    assert result["status"] == "success"
+    saved = store.get_task("task-1")
+    assert saved["schedule"] == schedule
+    assert start <= datetime.fromisoformat(saved["next_run_at"]) - timedelta(seconds=seconds) <= datetime.now()
 
 
 def test_web_manual_run_is_authenticated_and_delegates_to_scheduler():
