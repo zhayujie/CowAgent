@@ -81,7 +81,7 @@ def _retry_after(response) -> Optional[float]:
             if deadline.tzinfo is None:  # The legacy asctime form is also UTC.
                 deadline = deadline.replace(tzinfo=timezone.utc)
             return max(0.0, deadline.timestamp() - time.time())
-        except (ValueError, OverflowError, OSError):
+        except (TypeError, ValueError, OverflowError, OSError):  # TypeError before 3.10
             pass
     try:
         body = response.json()

@@ -130,6 +130,18 @@ def test_invalid_retry_after_preserves_google_delay(server, header):
     assert exc.value.retry_after == 37
 
 
+def test_unparsable_retry_after_date_on_old_python(server, monkeypatch):
+    def parse(value):
+        raise TypeError(value)  # What Python < 3.10 raises.
+
+    monkeypatch.setattr(mod, "parsedate_to_datetime", parse)
+    response = _retry_info("1.5s")
+    response.headers = {"Retry-After": "-1"}
+    server["script"] = [response, "ok"]
+    _provider().embed_batch(["a"])
+    assert server["sleeps"] == [1.5]
+
+
 def test_retry_after_header_wins_over_the_body(server):
     response = _retry_info("37s")
     response.headers = {"Retry-After": "1"}
