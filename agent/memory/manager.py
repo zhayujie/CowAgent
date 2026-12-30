@@ -40,6 +40,15 @@ _DIARY_DATE_RE = re.compile(
 _DATE_RANGE_CANDIDATES = 200
 
 
+def _memory_markdown_files(memory_dir: Path):
+    """Prune hidden directories and dream diaries before scanning their contents."""
+    for root, directories, filenames in os.walk(memory_dir):
+        directories[:] = [name for name in directories if not name.startswith(".") and name != "dreams"]
+        for name in filenames:
+            if not name.startswith(".") and Path(name).match("*.md"):
+                yield Path(root) / name
+
+
 def _diary_date(path: str) -> Optional[date]:
     """Date of a daily diary file, or None for undated files."""
     match = _DIARY_DATE_RE.match(path.replace("\\", "/"))
@@ -517,16 +526,8 @@ class MemoryManager:
             files_to_scan.append((memory_file, "memory", "shared", None))
 
         if memory_dir.exists():
-            for file_path in memory_dir.rglob("*.md"):
+            for file_path in _memory_markdown_files(memory_dir):
                 rel_parts = file_path.relative_to(workspace_dir).parts
-                if any(part.startswith('.') for part in rel_parts):
-                    continue
-                # Dream diaries are narrative reflections produced by Deep
-                # Dream; their factual content has already been distilled
-                # into MEMORY.md. Indexing them adds noisy near-duplicates
-                # that crowd out the authoritative entry in retrieval.
-                if "dreams" in rel_parts:
-                    continue
                 if "daily" in rel_parts:
                     if "users" in rel_parts or len(rel_parts) > 3:
                         user_idx = rel_parts.index("daily") + 1
