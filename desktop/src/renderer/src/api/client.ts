@@ -101,6 +101,8 @@ export interface IntegrationsState {
   public_url: string
   /** This machine's addresses on the local network, empty while the server only listens locally. */
   lan_urls: string[]
+  /** This machine's address on the relay it is connected to, else empty. */
+  relay_url?: string
   listen: { host: string; port: number }
   /** The desktop app owns its backend's port. */
   port_fixed?: boolean

@@ -1,5 +1,5 @@
 import {ApiError, http} from '../src/api/http';
-import {addressCandidates, parsePairLink} from '../src/api/pairing';
+import {addressCandidates, discover, parsePairLink} from '../src/api/pairing';
 import {secureStore} from '../src/storage/secureStore';
 import {describePairError, useServerStore, type ServerProfile} from '../src/store/serverStore';
 
@@ -241,4 +241,15 @@ it('keeps a device token when the password changes', async () => {
   http.setToken('cowd.d_1.secret');
   await useServerStore.getState().relogin('new-password', 'session-token');
   expect(http.getToken()).toBe('cowd.d_1.secret');
+});
+
+describe('discover', () => {
+  // As anything else it would pass for another machine and sign the app out.
+  it.each([502, 503, 504])('takes %s from a relay or gateway for an unreachable device', async status => {
+    mockFetch({'https://relay.example/i/abc/.well-known/cowagent': () => ({status})});
+    await expect(discover('https://relay.example/i/abc')).rejects.toMatchObject({
+      kind: 'network',
+      body: {reason: 'unreachable'},
+    });
+  });
 });

@@ -9,6 +9,7 @@ from cli.commands.install import install_browser
 from cli.commands.knowledge import knowledge
 from cli.commands.backup import backup_command, restore_command
 from cli.commands.pair import pair
+from cli.commands.relay import relay
 from cli.commands.codex import codex
 from cli.commands.login import login
 
@@ -27,6 +28,7 @@ Commands:
   status   Show CowAgent running status.
   logs     View CowAgent logs.
   pair     Connect another device (app, desktop, browser).
+  relay    Run a relay that connects devices across networks.
   login    Sign in to the CowAgent model service.
   codex    Manage Codex subscription sign-in.
   skill    Manage CowAgent skills.
@@ -82,6 +84,7 @@ main.add_command(update)
 main.add_command(status)
 main.add_command(logs)
 main.add_command(pair)
+main.add_command(relay)
 main.add_command(login)
 main.add_command(codex)
 main.add_command(context)

@@ -1871,6 +1871,8 @@ class WebChannel(ChatChannel):
         local_control.publish(host, port, scheme)
         self._serve_loopback(build, host, port)
         SERVING.set()
+        from channel.web.core import relay
+        relay.start()
         _log_startup_banner(scheme)
         while True:
             try:
@@ -1986,7 +1988,8 @@ class WebChannel(ChatChannel):
             server.stop()
 
     def stop(self):
-        from channel.web.core import local_control
+        from channel.web.core import local_control, relay
+        relay.stop()
         local_control.withdraw()
         self._stop_loopback()
         if self._http_server:

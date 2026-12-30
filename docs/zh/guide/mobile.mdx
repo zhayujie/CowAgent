@@ -116,6 +116,35 @@ App 在后台时，回复完成和定时任务的结果会通过系统通知送�
 
 详细说明见 [设备管理](/zh/guide/devices)。
 
+### 通过中继从任意网络连接
+
+CowAgent 在家庭或公司内网、没有公网地址时，可以通过中继从任意网络访问。CowAgent 和手机都主动连接中继，内网无需开放端口。中继需要一台有公网地址和域名的机器，App 无需额外设置。
+
+1. 在公网机器上设置密钥（至少 16 个字符，不设置直接执行 `cow relay` 会生成一个新的）并启动中继：
+
+   ```bash
+   export COW_RELAY_KEY=your-relay-key
+   cow relay --certfile fullchain.pem --keyfile privkey.pem
+   ```
+
+   默认监听 `9890` 端口。如果使用 Nginx 等反向代理提供 HTTPS，执行 `cow relay --host 127.0.0.1 --behind-proxy`，并在代理中支持 WebSocket、关闭缓冲、设置 `X-Real-IP`。
+
+2. 在 CowAgent 的 `config.json` 中设置以下内容，然后执行 `cow restart`：
+
+   ```json
+   {
+     "web_password": "访问密码",
+     "relay_url": "https://relay.example.com:9890",
+     "relay_key": "your-relay-key"
+   }
+   ```
+
+3. 照常生成配对码，其中会包含在任何网络都可用的中继地址。之前配对的设备仍使用原地址，需要重新配对。
+
+<Note>
+  中继不保存请求，但请求会以明文经过中继，请只使用自己或可信的人运行的中继。未设置访问密码时，CowAgent 不会连接中继。中继地址供 App 和其他 CowAgent 客户端使用，不能直接打开 Web 控制台页面。
+</Note>
+
 ### 连接云端实例
 
 没有电脑或服务器时，可以连接 [云端托管](/zh/guide/cloud) 的实例：在云端控制台的实例卡片右上角「···」菜单中点击「设备」，用 App 扫描弹出的配对二维码即可。云端实例有公网地址，手机不受网络环境限制，随时随地都能使用。

@@ -639,6 +639,8 @@ export type CapabilityKey = 'vision' | 'image' | 'asr' | 'tts' | 'embedding';
 export interface IntegrationsState {
   public_url: string;
   lan_urls: string[];
+  /** This server's address on the relay it is connected to, else empty. */
+  relay_url?: string;
   listen: {host: string; port: number};
   /** The desktop client owns the port. */
   port_fixed?: boolean;

@@ -133,6 +133,21 @@ cow pair
 
 配对码 5 分钟内有效，只能使用一次。服务只监听 `127.0.0.1` 时其他设备无法连接，需先设置 `web_password` 并重启。详见 [设备管理](/zh/guide/devices)。
 
+## relay
+
+在有公网地址的机器上运行中继，让设备从任意网络访问内网中的 CowAgent，参见 [通过中继从任意网络连接](/zh/guide/mobile#通过中继从任意网络连接)。
+
+```bash
+COW_RELAY_KEY=your-relay-key cow relay --certfile fullchain.pem --keyfile privkey.pem
+```
+
+| 选项 | 说明 |
+| --- | --- |
+| `--host` / `--port` | 监听的地址和端口，默认 `0.0.0.0` 和 `9890` |
+| `--key` | 实例连接中继的密钥，至少 16 个字符，建议通过 `COW_RELAY_KEY` 设置 |
+| `--certfile` / `--keyfile` | PEM 证书和私钥，用于提供 HTTPS |
+| `--behind-proxy` | 前面有提供 HTTPS 的反向代理，从代理的请求头获取设备地址 |
+
 ## codex
 
 管理 [Codex 厂商](/zh/models/openai) 使用的 ChatGPT 登录。

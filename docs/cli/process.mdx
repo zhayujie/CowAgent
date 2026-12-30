@@ -122,6 +122,21 @@ cow pair
 
 A pairing code is valid for 5 minutes and can be used once. If the service listens on `127.0.0.1` only, other devices cannot connect; set `web_password` and restart first. See [Device Management](/guide/devices).
 
+## relay
+
+Run a relay on a machine with a public address, so that devices can reach a CowAgent behind NAT from any network. See [Connect from Any Network with a Relay](/guide/mobile#connect-from-any-network-with-a-relay).
+
+```bash
+COW_RELAY_KEY=your-relay-key cow relay --certfile fullchain.pem --keyfile privkey.pem
+```
+
+| Option | Description |
+| --- | --- |
+| `--host` / `--port` | Address and port to listen on, `0.0.0.0` and `9890` by default |
+| `--key` | Key instances connect with, at least 16 characters; better set as `COW_RELAY_KEY` |
+| `--certfile` / `--keyfile` | PEM certificate and private key, to serve HTTPS |
+| `--behind-proxy` | A reverse proxy with HTTPS is in front; take device addresses from its headers |
+
 ## codex
 
 Manage the ChatGPT sign-in used by the [Codex provider](/models/openai).

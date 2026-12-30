@@ -67,6 +67,7 @@ hiddenimports += collect_submodules('agent.tools')
 hiddenimports += collect_submodules('models')
 hiddenimports += collect_submodules('voice')
 hiddenimports += collect_submodules('bridge')
+hiddenimports += collect_submodules('common.relay')
 
 # Plugin framework + plugins. WebChannel -> ChatChannel imports
 # `from plugins import *`, and desktop mode loads plugins (in a background

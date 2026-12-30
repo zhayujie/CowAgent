@@ -1,5 +1,5 @@
 import {Platform} from 'react-native';
-import {ApiError, HttpClient, isPublicCleartext, normalizeBaseUrl} from './http';
+import {ApiError, HttpClient, isGatewayError, isPublicCleartext, normalizeBaseUrl} from './http';
 
 /**
  * A pairing offer: the one-time code and the addresses the instance said it
@@ -140,7 +140,7 @@ export async function discover(baseUrl: string, timeoutMs = DISCOVER_TIMEOUT_MS)
     if (!(e instanceof ApiError)) {
       throw failure('unreachable', baseUrl);
     }
-    if (e.kind === 'network') {
+    if (e.kind === 'network' || isGatewayError(e.status)) {
       throw failure('unreachable', baseUrl);
     }
     if (e.kind === 'timeout') {
