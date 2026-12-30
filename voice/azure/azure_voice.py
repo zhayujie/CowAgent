@@ -49,7 +49,8 @@ class AzureVoice(Voice):
                 with open(config_path, "w") as fw:
                     json.dump(config, fw, indent=4)
             else:
-                with open(config_path, "r") as fr:
+                # utf-8-sig: a file saved by Notepad starts with a BOM.
+                with open(config_path, "r", encoding="utf-8-sig") as fr:
                     config = json.load(fr)
             self.config = config
             self.api_key = conf().get("azure_voice_api_key")
