@@ -689,6 +689,12 @@ function _reattachStream(sid) {
 }
 
 function switchSession(newSessionId, agentId) {
+    // The preview panel is scoped to a session's workspace, so switching tears
+    // down an open editor. Settle unsaved edits before changing the active Agent
+    // too: a refused switch has to leave this conversation with its own.
+    if (newSessionId !== sessionId && typeof wsGuardUnsaved === 'function'
+        && !wsGuardUnsaved(() => switchSession(newSessionId, agentId))) return;
+
     if (agentId && agentId !== activeAgentId) {
         activeAgentId = agentId;
         localStorage.setItem('cow_active_agent', activeAgentId);
@@ -701,11 +707,6 @@ function switchSession(newSessionId, agentId) {
         clearViewingUnread();
         return;
     }
-
-    // The preview panel is scoped to a session's workspace, so switching tears
-    // down an open editor. Settle unsaved edits before committing to the switch.
-    if (typeof wsGuardUnsaved === 'function'
-        && !wsGuardUnsaved(() => switchSession(newSessionId))) return;
 
     // Do NOT close active streams here: sessions run in parallel, so any
     // in-flight reply for another session must keep streaming in the

@@ -29,6 +29,9 @@ function onNewChatButton(event) {
 function startSoloChat(agentId) {
     document.getElementById('new-chat-menu')?.classList.add('hidden');
     if (!agentId) { newChat(true); return; }
+    // Settled here, not in newChat: a refused switch must not change the Agent.
+    if (typeof wsGuardUnsaved === 'function'
+        && !wsGuardUnsaved(() => startSoloChat(agentId))) return;
     activeAgentId = agentId;
     localStorage.setItem('cow_active_agent', activeAgentId);
     newChat(true);
@@ -90,6 +93,8 @@ function startTeamChat() {
         return;
     }
     closeTeamChatModal();
+    // Before the Agent changes, and before the guests join the open conversation.
+    if (typeof wsGuardUnsaved === 'function' && !wsGuardUnsaved(startTeamChat)) return;
     const [owner, ...guests] = picks;
     activeAgentId = owner;
     localStorage.setItem('cow_active_agent', activeAgentId);
