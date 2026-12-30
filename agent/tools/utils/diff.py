@@ -73,6 +73,16 @@ def normalize_for_fuzzy_match(text: str) -> str:
     return '\n'.join(normalized_lines)
 
 
+# Characters that make up a word or a number in code. Only ASCII: Chinese and
+# Japanese put no blanks between words, so a match may well start or end inside a run.
+_WORD_CHAR = '[A-Za-z0-9_]'
+# A word may start right after an escape: the "n" of a literal "\n" is not part of it.
+_WORD_START = rf'(?:(?<!{_WORD_CHAR})|(?<=\\[nrt]))'
+# "11" is only part of the number in "11.5".
+_WORD_END = rf'(?!{_WORD_CHAR})'
+_NUMBER_END = rf'(?!{_WORD_CHAR}|\.[0-9])'
+
+
 class FuzzyMatchResult:
     """Fuzzy match result"""
 
@@ -95,6 +105,10 @@ def _build_fuzzy_pattern(old_text: str) -> Optional[str]:
     This is the single source of truth for fuzzy matching, so that *finding* a
     match (:func:`fuzzy_find_text`) and *counting* occurrences
     (:func:`count_matches`) always use the exact same rules.
+
+    A match never starts or ends partway through a word or a number. The text is
+    known to differ from the file already, so ``count = 1`` found inside
+    ``discount = 10`` is some other line and not the one that was meant.
     """
     stripped = old_text.strip('\n')
     if not stripped.strip():
@@ -109,6 +123,10 @@ def _build_fuzzy_pattern(old_text: str) -> Optional[str]:
             continue
         # Tolerate any run of blanks between tokens.
         core = r'[ \t]+'.join(re.escape(tok) for tok in tokens)
+        if i == 0 and re.match(_WORD_CHAR, tokens[0]):
+            core = _WORD_START + core
+        if i == len(source_lines) - 1 and re.match(_WORD_CHAR, tokens[-1][-1]):
+            core += _NUMBER_END if tokens[-1][-1] in '0123456789' else _WORD_END
         # First-line leading whitespace is folded into the match only when
         # old_text itself was indented here; otherwise it stays OUTSIDE the
         # match so a no-indent old_text preserves (does not swallow and drop)
