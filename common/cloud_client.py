@@ -406,6 +406,7 @@ class CloudClient(LinkAIClient):
             return
 
         local_config = conf()
+        previous = dict(local_config)
         need_restart_channel = False
 
         for key in config.keys():
@@ -468,6 +469,8 @@ class CloudClient(LinkAIClient):
             if pconf("linkai")["midjourney"]:
                 pconf("linkai")["midjourney"]["use_image_create_prefix"] = False
 
+        from agent.tools.env_config.config_sync import update_mirrored_env
+        update_mirrored_env(previous, local_config)
         self._save_config_to_file(local_config)
 
         if need_restart_channel:
