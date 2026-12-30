@@ -978,6 +978,36 @@ def test_usage_is_counted_per_day_and_visitor(guest_env, monkeypatch):
     assert store.tokens_today("demo") == 42
 
 
+def test_daily_usage_resets_at_midnight_in_the_configured_timezone(guest_env, monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from common import timezone as tz_utils
+
+    def at(utc):
+        instant = datetime.fromisoformat(utc + "+00:00")
+        monkeypatch.setattr(tz_utils, "datetime", SimpleNamespace(now=lambda tz=None: instant.astimezone(tz)))
+
+    def used():
+        return store.questions_today("demo", alice), store.tokens_today("demo")
+
+    alice = store.new_visitor_id()
+    monkeypatch.setitem(config.conf(), "timezone", "America/Los_Angeles")
+    at("2026-12-08T07:59:00")  # 23:59 on Dec 7 in Los Angeles, 15:59 on Dec 8 in Shanghai
+    store.add_question("demo", alice)
+    store.add_tokens("demo", alice, 30)
+    assert used() == (1, 30)
+
+    # Another zone counts for its own date, and the earlier count is still there on the way back.
+    monkeypatch.setitem(config.conf(), "timezone", "Asia/Shanghai")
+    assert used() == (0, 0)
+    monkeypatch.setitem(config.conf(), "timezone", "America/Los_Angeles")
+    assert used() == (1, 30)
+
+    at("2026-12-08T08:00:00")
+    assert used() == (0, 0)
+
+
 # --- paths -------------------------------------------------------------------
 
 
