@@ -16,6 +16,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import config
+from agent.memory.conversation_store import ConversationStore
+from agent.registry import AgentProfile, AgentRegistry
 from bridge.agent_bridge import AgentBridge
 from bridge.context import Context, ContextType
 from channel.chat_channel import ChatChannel
@@ -141,8 +143,11 @@ class _ChatBridge:
     def get_bot(self, bot_role):
         return SimpleNamespace(sessions=MagicMock())
 
+    def get_agent_bridge(self):
+        return MagicMock()
 
-def _run_godcmd(content, tmp_path, monkeypatch, agent_id):
+
+def _run_godcmd(content, tmp_path, monkeypatch, agent_id, agent=True):
     """Hand ``content`` to the command parser and return the channel it used.
 
     The plugin is built against a config under ``tmp_path`` (``__file__`` is what
@@ -167,7 +172,7 @@ def _run_godcmd(content, tmp_path, monkeypatch, agent_id):
     config.plugin_config.pop("godcmd", None)
     channel = MagicMock()
     try:
-        with patch.object(godcmd_module, "conf", lambda: {"model": "gpt-4o", "clear_memory_commands": []}), \
+        with patch.object(godcmd_module, "conf", lambda: {"model": "gpt-4o", "clear_memory_commands": [], "agent": agent}), \
                 patch.object(godcmd_module, "Bridge", _ChatBridge):
             context = Context(ContextType.TEXT, content)
             context["session_id"] = SESSION_ID
@@ -185,8 +190,9 @@ def _run_godcmd(content, tmp_path, monkeypatch, agent_id):
         config.plugin_config.pop("godcmd", None)
 
 
-def test_reset_cancels_the_queue_of_the_agent_it_ran_on(tmp_path, monkeypatch):
-    channel = _run_godcmd("#reset", tmp_path, monkeypatch, "team-a")
+@pytest.mark.parametrize("agent", [True, False])
+def test_reset_cancels_the_queue_of_the_agent_it_ran_on(tmp_path, monkeypatch, agent):
+    channel = _run_godcmd("#reset", tmp_path, monkeypatch, "team-a", agent=agent)
 
     channel.cancel_session.assert_called_once_with(SESSION_ID, agent_id="team-a")
 
@@ -195,3 +201,30 @@ def test_reset_keeps_working_for_the_default_agent(tmp_path, monkeypatch):
     channel = _run_godcmd("#reset", tmp_path, monkeypatch, None)
 
     channel.cancel_session.assert_called_once_with(SESSION_ID, agent_id=None)
+
+
+@pytest.mark.parametrize("bot_type", [const.OPENAI, const.DEEPSEEK])
+@pytest.mark.parametrize("agent_id, target", [(None, "main"), ("team-a", "team-a")])
+def test_reset_makes_the_agent_forget_the_conversation(tmp_path, monkeypatch, bot_type, agent_id, target):
+    """The Agent keeps the conversation, not ``bot.sessions``, whichever model answers."""
+    other = "team-a" if target == "main" else "main"
+    bridge = AgentBridge.__new__(AgentBridge)
+    bridge.agent_registry = AgentRegistry([
+        AgentProfile(key, key, str(tmp_path / key)) for key in (target, other)
+    ], "main")
+    bridge._agents_lock = threading.RLock()
+    bridge._agent_instances = {(key, SESSION_ID): object() for key in (target, other)}
+    bridge.agents = {}
+    stores = {key: ConversationStore(tmp_path / "history.db", agent_id=key) for key in (target, other)}
+    for store in stores.values():
+        store.append_messages(SESSION_ID, [{"role": "user", "content": "remember this"}])
+    bridge.get_conversation_store = lambda key=None: stores[key or "main"]
+    monkeypatch.setattr(_ChatBridge, "get_agent_bridge", lambda self: bridge)
+    monkeypatch.setattr(_ChatBridge, "get_bot_type", lambda self, bot_role: bot_type)
+
+    _run_godcmd("#reset", tmp_path, monkeypatch, agent_id)
+
+    # Neither the live runtime nor what a new one restores has it any more.
+    assert set(bridge._agent_instances) == {(other, SESSION_ID)}
+    assert stores[target].load_messages(SESSION_ID) == []
+    assert len(stores[other].load_messages(SESSION_ID)) == 1
