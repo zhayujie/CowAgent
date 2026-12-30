@@ -110,6 +110,31 @@ TinyFish に 1 ページあたり 45 秒で打ち切るよう指定し、読み�
 （例：`page_not_found`）付きのエラーになります。SSRF ガードは引き続き適用され、PDF などの文書 URL は
 従来どおりローカルで取得・解析します。
 
+## Moli バックエンド（オプトイン）
+
+`tools.web_fetch.provider` を `"moli"` に設定すると、オープンソースのヘッドレス
+ブラウザ [Moli](https://github.com/lexmount/moli) でページをローカルに描画し、
+Markdown を返します。`moli` 実行ファイルをインストールして `PATH` に追加する必要が
+あります（[インストール手順](https://github.com/lexmount/moli#quick-start)）。
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "moli"
+    }
+  }
+}
+```
+
+CowAgent は `moli fetch --dump markdown` をローカル子プロセスとして実行し、
+ホストのファイルアクセスをブロックするため、URL は第三者サービスに送信されません。
+provider の設定だけでは Moli はインストールされません。HTTP エラーはエラーとして返されます。
+SSRF 保護（`web_security_ssrf_protection`）が有効な場合やゲストリクエストでは、
+`web_fetch` は Moli ではなく直接バックエンドを使用するため、そこで JavaScript は
+レンダリングされません。Moli はリダイレクトを自ら追跡し、サブリソースを読み込むためです。
+ドキュメント URL（PDF、Word など）は引き続きローカルでダウンロード・解析されます。
+
 <Note>
-  デフォルトの `direct` バックエンドは静的 HTML のみ取得できます。JavaScript レンダリングが必要なページ（SPA など）は、上記の DeepSeek、Olostep または TinyFish バックエンドに切り替えるか、`browser` ツールを使用してください。
+  デフォルトの `direct` バックエンドは静的 HTML のみ取得できます。JavaScript レンダリングが必要なページ（SPA など）は、上記の DeepSeek、Olostep、TinyFish または Moli バックエンドに切り替えるか、`browser` ツールを使用してください。
 </Note>

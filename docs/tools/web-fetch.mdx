@@ -113,6 +113,31 @@ seconds; a page it cannot read comes back as an error with TinyFish's reason
 (for example `page_not_found`). The SSRF guard still applies, and document
 URLs (PDF, Word, etc.) are still downloaded and parsed locally.
 
+## Moli backend (opt-in)
+
+Set `tools.web_fetch.provider` to `"moli"` to render pages locally with
+[Moli](https://github.com/lexmount/moli), an open-source headless browser, and
+return Markdown. The `moli` executable must be installed and on `PATH`
+([installation](https://github.com/lexmount/moli#quick-start)).
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "moli"
+    }
+  }
+}
+```
+
+CowAgent runs `moli fetch --dump markdown` as a local subprocess with host file
+access blocked, so the URL is not sent to a third-party service. Setting the
+provider does not install Moli. HTTP errors are reported as errors. When SSRF
+protection (`web_security_ssrf_protection`) is on, or for guest requests,
+`web_fetch` uses the direct backend instead of Moli, so JavaScript is not
+rendered there: Moli follows redirects and loads subresources on its own.
+Document URLs (PDF, Word, etc.) are still downloaded and parsed locally.
+
 <Note>
-  The default `direct` backend only retrieves static HTML. For pages that require JavaScript rendering (such as SPAs), switch to the DeepSeek, Olostep or TinyFish backend above, or use the `browser` tool.
+  The default `direct` backend only retrieves static HTML. For pages that require JavaScript rendering (such as SPAs), switch to the DeepSeek, Olostep, TinyFish or Moli backend above, or use the `browser` tool.
 </Note>

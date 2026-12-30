@@ -16,10 +16,15 @@ Supports:
 - TinyFish backend (opt-in via tools.web_fetch.provider="tinyfish"):
   returns the rendered page as Markdown through TinyFish Fetch
   (https://docs.tinyfish.ai/tinyfetch)
+- Moli backend (opt-in via tools.web_fetch.provider="moli"):
+  renders the page locally as Markdown with the Moli CLI
+  (https://github.com/lexmount/moli)
 """
 
 import os
 import re
+import subprocess
+import tempfile
 import uuid
 from html import unescape
 from html.parser import HTMLParser
@@ -31,7 +36,11 @@ import requests
 from agent.tools.base_tool import BaseTool, ToolResult
 from agent.tools.utils import serpapi, tinyfish
 from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncate_head, format_size
-from agent.tools.utils.url_safety import validate_url_safe, safe_get
+from agent.tools.utils.url_safety import (
+    validate_url_safe,
+    safe_get,
+    ssrf_protection_enabled,
+)
 from common.log import logger
 from common.media_download import MediaTooLargeError, read_response, save_response
 from common.pdf_text import pdf_page_text
@@ -51,6 +60,9 @@ SERPAPI_EXTRACT_READ_TIMEOUT = 35
 TINYFISH_PAGE_TIMEOUT_MS = 45000
 TINYFISH_READ_TIMEOUT = 55
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+# Moli waits up to DEFAULT_TIMEOUT for the page, so the outer process limit is
+# longer to let it finish and report its own error.
+MOLI_TIMEOUT = 60
 
 DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
@@ -157,13 +169,14 @@ def _conf_str(value, default: str = "") -> str:
 
 def _fetch_provider() -> str:
     """The fetch backend: "direct" (default, fetch and parse locally),
-    or an explicitly selected Markdown provider: DeepSeek, Olostep, SerpApi or TinyFish.
-    Unknown values fail loudly so a typo never silently changes backends."""
+    or an explicitly selected Markdown provider: DeepSeek, Olostep, SerpApi,
+    TinyFish or Moli. Unknown values fail loudly so a typo never silently
+    changes backends."""
     provider = _conf_str(_tools_web_fetch_conf().get("provider"), "direct").lower()
-    if provider not in ("direct", "deepseek", "olostep", "serpapi", "tinyfish"):
+    if provider not in ("direct", "deepseek", "olostep", "serpapi", "tinyfish", "moli"):
         raise ValueError(
             f"Unknown tools.web_fetch.provider {provider!r}; "
-            "expected 'direct', 'deepseek', 'olostep', 'serpapi' or 'tinyfish'"
+            "expected 'direct', 'deepseek', 'olostep', 'serpapi', 'tinyfish' or 'moli'"
         )
     return provider
 
@@ -420,6 +433,9 @@ class WebFetch(BaseTool):
         if provider == "tinyfish":
             return self._fetch_tinyfish(url)
 
+        if provider == "moli":
+            return self._fetch_moli(url)
+
         return self._fetch_webpage(url)
 
     # ---- DeepSeek Fetch backend ----
@@ -608,6 +624,75 @@ class WebFetch(BaseTool):
             encoded = output.encode("utf-8")
         except UnicodeEncodeError:
             return ToolResult.fail("Error: Invalid Unicode in TinyFish Fetch response.")
+        if len(encoded) > DEFAULT_MAX_BYTES or output.count("\n") >= DEFAULT_MAX_LINES:
+            marker = "\n[Content truncated]"
+            prefix = encoded[:DEFAULT_MAX_BYTES - len(marker)].decode("utf-8", errors="ignore")
+            output = "\n".join(prefix.split("\n", DEFAULT_MAX_LINES - 1)[:DEFAULT_MAX_LINES - 1]) + marker
+        return ToolResult.success(output)
+
+    def _fetch_moli(self, url: str) -> ToolResult:
+        """Render a page locally as Markdown with the Moli CLI.
+
+        When SSRF protection is enabled (including a strict URL guard or guest
+        request), use the direct guarded HTTP path: Moli makes its own requests,
+        follows redirects and loads subresources, so the Python-side safety
+        checks cannot validate every hop. Otherwise run the local CLI with host
+        file access blocked and bounded time/output.
+        """
+        if ssrf_protection_enabled():
+            logger.debug(f"[WebFetch] moli: using direct guarded path for url='{url}'")
+            return self._fetch_webpage(url)
+
+        cmd = [
+            "moli", "fetch", "--dump", "markdown",
+            "--block-host-file-access",
+            "--wait", "networkidle",
+            "--timeout-ms", str(DEFAULT_TIMEOUT * 1000),
+            "--fail",
+            url,
+        ]
+        logger.debug(f"[WebFetch] moli: url='{url}'")
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            try:
+                completed = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    timeout=MOLI_TIMEOUT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except FileNotFoundError:
+                return ToolResult.fail(
+                    "Error: Moli CLI ('moli') was not found on PATH. "
+                    "Install it from https://github.com/lexmount/moli and try again."
+                )
+            except subprocess.TimeoutExpired:
+                return ToolResult.fail(f"Error: Moli fetch timed out after {MOLI_TIMEOUT}s")
+            except OSError as e:
+                return ToolResult.fail(f"Error: Failed to run Moli CLI: {e}")
+
+            if completed.returncode != 0:
+                stderr_file.seek(0)
+                stderr = stderr_file.read(4096).decode("utf-8", errors="replace")
+                reason = next(
+                    (line[len("Reason:"):].strip()[:200]
+                     for line in stderr.splitlines() if line.startswith("Reason:")),
+                    "",
+                )
+                if reason:
+                    return ToolResult.fail(f"Error: Moli fetch failed: {reason}")
+                return ToolResult.fail(f"Error: Moli fetch failed with exit code {completed.returncode}")
+
+            stdout_file.seek(0)
+            stdout = stdout_file.read(DEFAULT_MAX_BYTES + 1).decode("utf-8", errors="replace")
+
+        if not stdout.strip():
+            return ToolResult.fail(f"Error: Moli returned no content for URL: {url}")
+
+        content = stdout.rstrip("\r\n")
+        output = f"Content:\n{content}"
+        encoded = output.encode("utf-8")
         if len(encoded) > DEFAULT_MAX_BYTES or output.count("\n") >= DEFAULT_MAX_LINES:
             marker = "\n[Content truncated]"
             prefix = encoded[:DEFAULT_MAX_BYTES - len(marker)].decode("utf-8", errors="ignore")
