@@ -469,6 +469,21 @@ class SchedulerToggleHandler:
             return json.dumps({"status": "error", "message": str(e)})
 
 
+def _keep_pending_run(task: dict, schedule: dict) -> bool:
+    """Keep the pending occurrence when Web and Desktop resend an unchanged schedule."""
+    if schedule["type"] not in ("interval", "cron") or schedule != task.get("schedule"):
+        return False
+
+    from agent.tools.scheduler.time_utils import parse_scheduled_time, task_timezone
+
+    try:
+        parse_scheduled_time(task.get("next_run_at"), task_timezone(task))
+    except (TypeError, ValueError, OverflowError):
+        # A missing or unreadable timestamp still needs a new next run.
+        return False
+    return True
+
+
 class SchedulerUpdateHandler:
     def POST(self):
         _require_auth()
@@ -505,23 +520,18 @@ class SchedulerUpdateHandler:
                         "status": "error",
                         "message": "schedule must be an object with a type"
                     }, ensure_ascii=False)
-                updates["schedule"] = schedule_patch
-                # If schedule config changed, recalculate next_run_at
-                # Build merged temp task data for calculation (without modifying the original object)
-                merged = dict(original_task)
-                merged.update(updates)
-                if "action" in body:
-                    merged["action"] = body["action"]
+                # Validate every submission, including an unchanged one-time schedule.
+                merged = dict(original_task, schedule=schedule_patch)
                 temp_service = SchedulerService(store, lambda t: None)
                 next_run = temp_service._calculate_next_run(merged, datetime.now())
-                if next_run:
-                    updates["next_run_at"] = next_run.isoformat()
-                else:
-                    # Cannot calculate next run time, schedule config may be invalid
+                if not next_run:
                     return json.dumps({
                         "status": "error", 
                         "message": "Cannot calculate next run time. Please check the schedule config (e.g., cron expression format, or whether the one-time task time has already passed)."
                     }, ensure_ascii=False)
+                if not _keep_pending_run(original_task, schedule_patch):
+                    updates["schedule"] = schedule_patch
+                    updates["next_run_at"] = next_run.isoformat()
             
             # Update action
             if "action" in body:
