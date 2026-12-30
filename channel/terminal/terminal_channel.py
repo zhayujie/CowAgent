@@ -203,6 +203,7 @@ class TerminalChannel(ChatChannel):
         self._renderers = {}
         # Callback that restores TTY attributes on exit (set in startup).
         self._restore_terminal = None
+        self._muted_handlers = []
 
     def send(self, reply: Reply, context: Context):
         request_id = context.get("request_id") if context else None
@@ -290,11 +291,18 @@ class TerminalChannel(ChatChannel):
         level_name = str(conf().get("terminal_log_level", "ERROR")).upper()
         level = getattr(logging, level_name, logging.ERROR)
         root_logger = logging.getLogger("log")
+        self._muted_handlers = []
         for handler in root_logger.handlers:
             # Only raise the level of the stdout/stderr stream handler;
             # keep FileHandler at the logger's level so run.log stays complete.
             if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                self._muted_handlers.append((handler, handler.level))
                 handler.setLevel(level)
+
+    def _restore_console_logging(self):
+        for handler, level in self._muted_handlers:
+            handler.setLevel(level)
+        self._muted_handlers = []
 
     def _install_terminal_guard(self):
         """Save TTY attributes and register restore hooks so the terminal is
@@ -328,7 +336,16 @@ class TerminalChannel(ChatChannel):
             logger.debug(f"[Terminal] terminal guard not installed: {e}")
             self._restore_terminal = None
 
+    def _leave_without_terminal(self):
+        """End only this channel's thread; the rest of the service keeps running."""
+        self._restore_console_logging()
+        logger.warning("[Terminal] no interactive terminal on stdin, terminal channel stopped")
+        self.report_startup_error("no interactive terminal")
+
     def startup(self):
+        if sys.stdin is None or sys.stdin.closed:
+            self._leave_without_terminal()
+            return
         context = Context()
         self._silence_console_logging()
         self._install_terminal_guard()
@@ -338,7 +355,14 @@ class TerminalChannel(ChatChannel):
         while True:
             try:
                 prompt = self.get_input()
-            except (KeyboardInterrupt, EOFError):
+            except EOFError:
+                # Ctrl+D on a terminal quits; a detached stdin (daemon,
+                # container) must not take the service down.
+                if not sys.stdin.isatty():
+                    self._leave_without_terminal()
+                    return
+                self._shutdown()
+            except KeyboardInterrupt:
                 self._shutdown()
             msg_id += 1
             # An empty or null list means no prefix is required.

@@ -5,6 +5,8 @@ startup() added trigger_prefixs[0] to every message without a prefix, so an
 empty list raised IndexError (and null a TypeError) on the first message and
 the input loop died.
 """
+from types import SimpleNamespace
+
 import pytest
 
 import config
@@ -36,6 +38,8 @@ def channel(monkeypatch):
         composed.append(content)
         return mod.Context(ctype, content)
 
+    # EOF only quits when it comes from a terminal (Ctrl+D).
+    monkeypatch.setattr(mod.sys, "stdin", SimpleNamespace(isatty=lambda: True, closed=False))
     monkeypatch.setattr(ch, "get_input", get_input)
     monkeypatch.setattr(ch, "_shutdown", shutdown)
     monkeypatch.setattr(ch, "_silence_console_logging", lambda: None)
