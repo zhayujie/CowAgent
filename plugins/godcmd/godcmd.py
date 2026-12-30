@@ -175,6 +175,16 @@ def get_help_text(isadmin, isgroup):
 # fallback for a config that is empty or only half-filled in.
 DEFAULT_CONFIG = {"password": "", "admin_users": []}
 
+
+def _configured_admins(users) -> list:
+    """The configured admin ids as text, the form every channel reports them in.
+
+    A numeric id such as a Telegram user id written as ``"admin_users":
+    [123456789]`` loads as an int and never matches the sender's "123456789".
+    """
+    return [str(u) if isinstance(u, int) and not isinstance(u, bool) else u for u in users or []]
+
+
 # Unambiguous symbols only (no 0/O, 1/I): the password is read from a log
 # line and typed back in a chat window.
 _TEMP_PASSWORD_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -255,7 +265,7 @@ class Godcmd(Plugin):
 
         self.password = gconf["password"]
         # A copy: #auth adds to it for this run only, not to the configuration.
-        self._configured_admins = list(gconf["admin_users"] or [])
+        self._configured_admins = _configured_admins(gconf["admin_users"])
         self.admin_users = list(self._configured_admins)
         global_config["admin_users"] = self.admin_users
         # Per-sender lockout only: a plugin-wide cap would let anyone lock
@@ -559,6 +569,6 @@ class Godcmd(Plugin):
                 self.password = password
                 self.temp_password = None
             if "admin_users" in gconf:
-                self._configured_admins = list(gconf["admin_users"] or [])
+                self._configured_admins = _configured_admins(gconf["admin_users"])
             self.admin_users = list(dict.fromkeys(self._configured_admins + authed))
             global_config["admin_users"] = self.admin_users
