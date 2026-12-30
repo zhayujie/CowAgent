@@ -425,7 +425,9 @@ class FeishuMessage(ChatMessage):
             # Markdown replies go out as cards (see feishu_static_card).
             return {"text": FeishuMessage._card_text(content), "attachments": []}
         elif msg_type == "text":
-            return {"text": str(content.get("text") or "").strip(), "attachments": []}
+            # The quoted text writes its own @-mentions as @_user_n keys too.
+            text = _name_mentions(str(content.get("text") or ""), _mention_labels(item.get("mentions"), ()))
+            return {"text": text.strip(), "attachments": []}
         elif msg_type == "file":
             return {"text": "[File: {}]".format(content.get("file_name") or "file"), "attachments": []}
         elif msg_type == "audio":
