@@ -50,24 +50,42 @@ def _plain_docx_blocks(container):
             if content is not None:
                 yield from _plain_docx_blocks(content)
         elif element.tag == f"{_W}tbl":
-            columns = len(element.findall(f"{_W}tblGrid/{_W}gridCol"))
-            for row in _plain_docx_children(element, f"{_W}tr"):
-                values = []
-                for cell in _plain_docx_children(row, f"{_W}tc"):
-                    values.append("\n".join(_plain_docx_blocks(cell)))
-                    span = cell.find(f"{_W}tcPr/{_W}gridSpan")
-                    if span is not None:
-                        try:
-                            width = int(span.get(f"{_W}val", "1"))
-                        except ValueError:
-                            continue
-                        # Keep covered slots empty without expanding beyond the table grid.
-                        if 1 < width <= columns - len(values) + 1:
-                            values.extend([""] * (width - 1))
-                yield "\t".join(values)
+            yield from _docx_table_rows(element, _plain_docx_blocks)
 
 
-def _plain_docx_children(container, tag):
+def _grid_count(node):
+    try:
+        return int(node.get(f"{_W}val", "0")) if node is not None else 0
+    except ValueError:
+        return 0
+
+
+def _docx_table_rows(table, cell_blocks):
+    """Read physical cells row by row. Word can omit cells at either edge."""
+    columns = len(table.findall(f"{_W}tblGrid/{_W}gridCol"))
+    for row in _docx_children(table, f"{_W}tr"):
+        values = []
+        for cell in _docx_children(row, f"{_W}tc"):
+            merge = cell.find(f"{_W}tcPr/{_W}vMerge")
+            if merge is not None and merge.get(f"{_W}val", "continue") == "continue":
+                values.append("")
+            else:
+                values.append("\n".join(cell_blocks(cell)))
+            span = _grid_count(cell.find(f"{_W}tcPr/{_W}gridSpan"))
+            if 1 < span <= columns - len(values) + 1:
+                values.extend([""] * (span - 1))
+
+        # Omitted slots have no w:tc. Never expand a count beyond the declared grid.
+        before = _grid_count(row.find(f"{_W}trPr/{_W}gridBefore"))
+        after = _grid_count(row.find(f"{_W}trPr/{_W}gridAfter"))
+        if 0 < before <= columns - len(values):
+            values[:0] = [""] * before
+        if 0 < after <= columns - len(values):
+            values.extend([""] * after)
+        yield "\t".join(values)
+
+
+def _docx_children(container, tag):
     """The rows of a table or cells of a row, including those wrapped in a content control."""
     for child in container:
         if child.tag == tag:
@@ -75,7 +93,7 @@ def _plain_docx_children(container, tag):
         elif child.tag == f"{_W}sdt":
             content = child.find(f"{_W}sdtContent")
             if content is not None:
-                yield from _plain_docx_children(content, tag)
+                yield from _docx_children(content, tag)
 
 
 def _docx_text_boxes(node):
@@ -196,7 +214,7 @@ def iter_docx_body_text(document):
 def _iter_docx_blocks(container, parent):
     """Traverse paragraphs and tables in either a document body or a cell."""
     from docx.oxml.ns import qn
-    from docx.table import Table
+    from docx.table import Table, _Cell
 
     for element in container.iterchildren():
         if element.tag == qn("w:p"):
@@ -208,36 +226,10 @@ def _iter_docx_blocks(container, parent):
             if content is not None:
                 yield from _iter_docx_blocks(content, parent)
         elif element.tag == qn("w:tbl"):
-            seen_cells = set()
-            for row in Table(_unwrap_table_controls(element), parent).rows:
-                values = []
-                for cell in row.cells:
-                    # python-docx repeats the same XML cell for every covered
-                    # grid slot, including vertical continuations. Keep those
-                    # slots empty without dropping equal text in other cells.
-                    if cell._tc in seen_cells:
-                        values.append("")
-                    else:
-                        seen_cells.add(cell._tc)
-                        values.append("\n".join(_iter_docx_blocks(cell._tc, cell)))
-                yield "\t".join(values)
-
-
-def _unwrap_table_controls(table):
-    """Put rows and cells wrapped in a content control, which python-docx skips, directly in a copy of the table."""
-    from docx.oxml.ns import qn
-
-    wrapped = "./w:sdt | ./w:tr/w:sdt"
-    if table.xpath(wrapped):
-        table = deepcopy(table)
-    # Controls can be nested, so look again after each round.
-    while table.xpath(wrapped):
-        for control in table.xpath(wrapped):
-            content = control.find(qn("w:sdtContent"))
-            for child in list(content) if content is not None else ():
-                control.addprevious(child)
-            control.getparent().remove(control)
-    return table
+            # Older python-docx versions slice a flat list into fixed-width rows,
+            # so an omitted cell can pull text from the following row.
+            table = Table(element, parent)
+            yield from _docx_table_rows(element, lambda tc: _iter_docx_blocks(tc, _Cell(tc, table)))
 
 
 def _docx_paragraph_text(element, parent):
