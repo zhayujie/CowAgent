@@ -1026,7 +1026,7 @@ class AgentBridge:
         for. The teammate is given the conversation so far so it answers in
         context rather than cold.
         """
-        from agent import external
+        from agent import external, sender
         from agent.multiagent import MODE_SPEAK, InvokeRequest, PeerAgent, get_transport, resolve_teammate
 
         owner = self.agent_registry.get(host_agent_id, require_enabled=False)
@@ -1050,12 +1050,14 @@ class AgentBridge:
         cancel_key = self._cancel_key(owner.id, request_id, default_id) if request_id else scoped_key
         cancel_event = cancels.register(cancel_key, session_id=scoped_key) if cancel_key else None
 
+        sender_line = (context.get("sender_line") if context else "") or ""
         request = InvokeRequest(
             request_id=uuid.uuid4().hex,
             target_id=peer.id,
-            task=(
+            task=sender.mark(
                 task_override if task_override is not None
-                else self._strip_peer_address(query, peer, self._quoted_text(context))
+                else self._strip_peer_address(query, peer, self._quoted_text(context)),
+                sender_line,
             ),
             source_id=owner.id,
             source_name=owner.name,
@@ -1114,7 +1116,8 @@ class AgentBridge:
             result.messages or [{"role": "assistant", "content": [{"type": "text", "text": content}]}]
         )
         if not asked:
-            turn.insert(0, {"role": "user", "content": [{"type": "text", "text": query}]})
+            turn.insert(0, {"role": "user", "content": [{"type": "text", "text": query}],
+                            **({"extras": {"sender": sender_line}} if sender_line else {})})
         elif turn[0].get("role") == "user":
             turn = turn[1:]
         if result.files:
@@ -2160,6 +2163,7 @@ class AgentBridge:
         run_status = "done"
         run_error = ""
         try:
+            from agent import sender
             from agent.members import profile_of
 
             # Extract session_id from context for user isolation
@@ -2173,6 +2177,10 @@ class AgentBridge:
                 channel_type and channel_type not in ("web", "agent", "openai_api")
                 and not background and not context.get("is_delegated_task")
             )
+            sender_line = sender.line_of(context)
+            if sender_line:
+                context["sender_line"] = sender_line
+
             resolved_agent_id = (
                 self.route_context(context)
                 if context is not None
@@ -2299,6 +2307,7 @@ class AgentBridge:
                     if speaker_agent_id != resolved_agent_id
                     else query
                 )
+            model_query = sender.mark(model_query, sender_line)
 
             # Register a cancel token. Prefer per-turn request_id (web),
             # fall back to session_id (IM channels). The Event is polled by
@@ -2444,6 +2453,9 @@ class AgentBridge:
                 # this stamp; if the owner's turns went unstamped they would read
                 # as unattributed, and a guest would mistake the owner's persona
                 # ("I am Gray…") for its own and answer in that voice.
+                if sender_line and not pre_persisted and messages and messages[0].get("role") == "user":
+                    messages = [{"role": "user", "content": [{"type": "text", "text": query}],
+                                 "extras": {"sender": sender_line}}, *messages[1:]]
                 messages = self._attribute_to_speaker(messages, speaker_agent_id)
                 if self._shows_speaker_labels(session_id, resolved_agent_id, speaker_agent_id):
                     messages = self._strip_speaker_prefix_from_messages(messages)
@@ -2773,6 +2785,8 @@ class AgentBridge:
             voice_url = context.get("voice_url") if context else None
             if voice_url:
                 extras["voice"] = {"url": voice_url}
+            if context and context.get("sender_line"):
+                extras["sender"] = context["sender_line"]
             if extras:
                 user_msg["extras"] = extras
             return store.append_messages(session_id, [user_msg], channel_type=channel_type)

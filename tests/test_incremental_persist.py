@@ -424,11 +424,11 @@ def bridge_run(tmp_path, monkeypatch):
     monkeypatch.setattr("agent.evolution.trigger.note_user_turn", lambda *a, **k: None)
     monkeypatch.setattr("agent.evolution.trigger.mark_run_active", lambda *a, **k: None)
 
-    def run(script, on_event=None):
+    def run(script, on_event=None, context=None):
         agent = _ScriptedAgent(script)
         bridge.get_agent = lambda **kwargs: agent
-        context = Context(ContextType.TEXT, "new q", {"session_id": "s1", "channel_type": "web"})
-        reply = bridge.agent_reply("new q", context=context, on_event=on_event)
+        context = context or Context(ContextType.TEXT, "new q", {"session_id": "s1", "channel_type": "web"})
+        reply = bridge.agent_reply(context.content, context=context, on_event=on_event)
         rows = store.load_messages("s1", max_turns=100, with_authors=True)
         return reply, rows
 
