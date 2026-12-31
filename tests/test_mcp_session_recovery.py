@@ -73,6 +73,28 @@ def test_initialize_requires_a_result_before_notifying(response):
     assert _request_payload(post.call_args[0][0])["method"] == "initialize"
 
 
+@pytest.mark.parametrize("result,headers,expected", [
+    ({"protocolVersion": "2025-11-25"}, {}, "2025-11-25"),
+    ({}, {}, None),
+    ({"protocolVersion": "latest"}, {}, None),
+    ({"protocolVersion": "2025-06-18"}, {"mcp-protocol-version": "2025-03-26"}, "2025-03-26"),
+])
+def test_stateless_requests_use_the_negotiated_version(result, headers, expected):
+    client = McpClient({
+        "name": "test", "type": "streamable-http", "url": "http://mcp.test", "headers": headers,
+    })
+    with patch("urllib.request.urlopen", side_effect=[
+        _Response({"jsonrpc": "2.0", "id": 1, "result": result}),
+        _Response(status=202),
+        _Response({"jsonrpc": "2.0", "id": 2, "result": {"tools": []}}),
+    ]) as post:
+        assert client.initialize()
+        assert client.list_tools(raise_on_error=True) == []
+
+    versions = [call.args[0].get_header("Mcp-protocol-version") for call in post.call_args_list]
+    assert versions == [headers.get("mcp-protocol-version"), expected, expected]
+
+
 def test_failed_reinitialization_does_not_replay_the_tool_call():
     client = _client()
     methods = []
@@ -93,6 +115,7 @@ def test_failed_reinitialization_does_not_replay_the_tool_call():
 
 def test_reinitializes_and_retries_after_expired_session():
     client = _client()
+    client._http_protocol_version = "2025-06-18"
     requests = []
 
     def urlopen(request, timeout):
@@ -104,7 +127,7 @@ def test_reinitializes_and_retries_after_expired_session():
             raise _http_error(request)
         if payload["method"] == "initialize":
             return _Response(
-                {"jsonrpc": "2.0", "id": payload["id"], "result": {}},
+                {"jsonrpc": "2.0", "id": payload["id"], "result": {"protocolVersion": "2025-11-25"}},
                 session_id="replacement",
             )
         if payload["method"] == "notifications/initialized":
@@ -129,6 +152,12 @@ def test_reinitializes_and_retries_after_expired_session():
     ]
     assert client._http_session_id == "replacement"
     assert requests[-1][0].headers["Mcp-session-id"] == "replacement"
+    assert [req.get_header("Mcp-protocol-version") for req, _ in requests] == [
+        "2025-06-18", None, "2025-11-25", "2025-11-25",
+    ]
+    with patch("urllib.request.urlopen", return_value=_Response(status=204)) as delete:
+        client.shutdown()
+    assert delete.call_args.args[0].get_header("Mcp-protocol-version") == "2025-11-25"
 
 
 def test_does_not_reinitialize_404_without_a_session():
