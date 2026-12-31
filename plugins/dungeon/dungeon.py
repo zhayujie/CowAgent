@@ -41,6 +41,24 @@ class StoryTeller:
         return prompt
 
 
+# Chat bots that keep per-session history, which is all the game needs. The
+# old inline list held only the OpenAI-style bots, so with DeepSeek (the
+# default model's bot) or any other provider the start command went to the
+# model as an ordinary question.
+_DUNGEON_BOT_TYPES = (
+    const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.CUSTOM,
+    const.COWAGENT, const.LINKAI, const.BAIDU, const.QIANFAN, const.XUNFEI,
+    const.QWEN_DASHSCOPE, const.GEMINI, const.ZHIPU_AI, const.CLAUDEAPI,
+    const.MOONSHOT, const.MODELSCOPE, const.DEEPSEEK, const.DOUBAO, const.MiniMax,
+    const.MIMO,
+)
+
+
+def _supports_dungeon(bottype) -> bool:
+    # "custom:<id>" is a user-defined OpenAI-compatible provider (ChatGPTBot).
+    return bottype in _DUNGEON_BOT_TYPES or str(bottype).startswith("custom:")
+
+
 @plugins.register(
     name="Dungeon",
     desire_priority=0,
@@ -65,7 +83,7 @@ class Dungeon(Plugin):
         if e_context["context"].type != ContextType.TEXT:
             return
         bottype = Bridge().get_bot_type("chat")
-        if bottype not in [const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.LINKAI]:
+        if not _supports_dungeon(bottype):
             return
         bot = Bridge().get_bot("chat")
         content = e_context["context"].content[:]
