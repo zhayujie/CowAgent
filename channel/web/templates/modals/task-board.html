@@ -24,6 +24,12 @@
                                          bg-slate-50 dark:bg-white/5 text-sm text-slate-800 dark:text-slate-100
                                          focus:outline-none focus:border-primary-500 transition-colors resize-y"
                                   data-i18n-placeholder="board_prompt_placeholder"></textarea>
+                        <div id="board-task-files" class="attachment-preview hidden"></div>
+                        <button id="board-task-attach" type="button"
+                                class="mt-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-primary-500 cursor-pointer transition-colors">
+                            <i class="fas fa-paperclip"></i><span data-i18n="board_attach">添加附件</span>
+                        </button>
+                        <input type="file" id="board-task-file-input" class="hidden" multiple>
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1.5" data-i18n="board_field_title">标题</label>

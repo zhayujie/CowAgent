@@ -441,12 +441,66 @@ function closeBoardModal(id) {
     if (overlay) overlay.classList.add('hidden');
 }
 
+// Files added to the task being written; uploaded as they are picked.
+let boardCreateFiles = [];
+
+function renderBoardCreateFiles() {
+    const box = document.getElementById('board-task-files');
+    box.classList.toggle('hidden', !boardCreateFiles.length);
+    box.innerHTML = boardFileChipsHtml(boardCreateFiles);
+}
+
+function uploadBoardCreateFiles(files) {
+    for (const file of files) {
+        const entry = { file_name: file.name || 'image.png', file_type: 'file', _uploading: true };
+        boardCreateFiles.push(entry);
+        const form = new FormData();
+        form.append('file', file, entry.file_name);
+        fetch('/upload', { method: 'POST', body: form }).then(r => r.json()).then(data => {
+            if (!data || data.status !== 'success') throw new Error(data && data.message);
+            Object.assign(entry, {
+                file_path: data.file_path, file_name: data.file_name, file_type: data.file_type, preview_url: data.preview_url,
+            });
+            delete entry._uploading;
+        }).catch(err => {
+            console.warn('[TaskBoard] upload failed:', err);
+            boardCreateFiles = boardCreateFiles.filter(f => f !== entry);
+            document.getElementById('board-task-status').textContent = t('board_action_failed');
+        }).finally(renderBoardCreateFiles);
+    }
+    renderBoardCreateFiles();
+}
+
+(function wireBoardCreateFiles() {
+    const input = document.getElementById('board-task-file-input');
+    if (!input) return;
+    document.getElementById('board-task-attach').addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+        uploadBoardCreateFiles(Array.from(input.files || []));
+        input.value = '';
+    });
+    document.getElementById('board-task-prompt').addEventListener('paste', (e) => {
+        const files = Array.from(e.clipboardData?.items || []).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+        if (!files.length) return;
+        e.preventDefault();
+        uploadBoardCreateFiles(files);
+    });
+    document.getElementById('board-task-files').addEventListener('click', (e) => {
+        const btn = e.target.closest('.att-remove');
+        if (!btn) return;
+        boardCreateFiles.splice(Number(btn.dataset.idx), 1);
+        renderBoardCreateFiles();
+    });
+})();
+
 function openBoardTaskModal(prefill) {
     if (!taskFeatureEnabled) return;
     const overlay = boardModal('board-task-modal-overlay');
     document.getElementById('board-task-prompt').value = (prefill && prefill.prompt) || '';
     document.getElementById('board-task-title').value = (prefill && prefill.title) || '';
     document.getElementById('board-task-status').textContent = '';
+    boardCreateFiles = [];
+    renderBoardCreateFiles();
     initBoardCreateFields();
     const agentWrap = document.getElementById('board-task-agent-wrap');
     const picker = document.getElementById('board-task-agent');
@@ -766,6 +820,7 @@ function submitBoardTask() {
         document.getElementById('board-task-prompt').focus();
         return;
     }
+    if (boardCreateFiles.some(f => f._uploading)) return;
     const btn = document.getElementById('board-task-submit');
     btn.disabled = true;
     const agentId = getDropdownValue(document.getElementById('board-task-agent')) || activeAgentId || defaultAgentId || '';
@@ -775,6 +830,7 @@ function submitBoardTask() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             prompt,
+            attachments: boardCreateFiles.map(f => ({ file_path: f.file_path, file_name: f.file_name, file_type: f.file_type })),
             title: document.getElementById('board-task-title').value.trim(),
             target: boardCreateTarget ? boardCreateTarget.target() : null,
             checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value() : [],

@@ -770,3 +770,13 @@ def test_variables_go_in_through_the_console_and_never_come_back(app):
     for name in ("PATH", "LD_PRELOAD", "GIT_SSH_COMMAND", "1A", "A-B", ""):
         assert me("POST", "/api/members/me/env", name=name, value="x")["status"] == "error"
     assert me("DELETE", "/api/members/me/env/TEAM_TEST_TOKEN")["member"]["env"][0]["name"] == "GIT_AUTHOR_NAME"
+
+
+def test_a_new_task_takes_attachments_like_a_follow_up(app, monkeypatch):
+    monkeypatch.setattr("agent.task.runner.wake_runner", lambda: None)
+    made = Client(app, "owner-password")(
+        "POST", "/api/tasks", prompt="Summarise this",
+        attachments=[{"file_path": "/x/a.pdf", "file_type": "file"}, {"file_path": "/x/b.png", "file_type": "image"}])
+    task = st.get_task_store().get_task(made["task"]["id"])
+    assert task["title"] == "Summarise this"
+    assert task["prompt"].startswith("Summarise this\n") and "/x/a.pdf]" in task["prompt"] and "/x/b.png]" in task["prompt"]
