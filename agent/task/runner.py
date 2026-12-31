@@ -538,22 +538,30 @@ def _web_result_text(task: dict, result: str) -> str:
 
 
 def _remember_in_origin(task: dict, result: str) -> None:
-    """Put the result into the conversation that asked for it, so a follow-up
-    question there can build on it."""
+    """Put the result into the conversation that asked for it, and any other
+    that followed up, so a question there can build on it."""
     origin = task.get("origin") or {}
-    session_id = origin.get("session_id")
-    if not session_id or not result:
+    followers = origin.get("followers") or []
+    chats = [origin] + followers
+    if not result:
         return
-    try:
-        remember = getattr(_get_bridge(), "remember_task_output", None)
-        if remember:
-            remember(
-                session_id, task["id"], task.get("title") or "", result,
-                channel_type=origin.get("channel_type") or "",
-                agent_id=task.get("agent_id") or None,
-            )
-    except Exception as e:
-        logger.warning(f"[Task] Could not write result of #{task['id']} back: {e}")
+    remember = None
+    for chat in chats:
+        session_id = chat.get("session_id")
+        if not session_id:
+            continue
+        try:
+            remember = remember or getattr(_get_bridge(), "remember_task_output", None)
+            if remember:
+                remember(
+                    session_id, task["id"], task.get("title") or "", result,
+                    channel_type=chat.get("channel_type") or "",
+                    agent_id=task.get("agent_id") or None,
+                )
+        except Exception as e:
+            logger.warning(f"[Task] Could not write result of #{task['id']} back: {e}")
+    if followers:
+        st.get_task_store().clear_followers(task["id"])
 
 
 def _schedule_of(task: dict) -> dict:
@@ -795,13 +803,15 @@ def cancel_task(task_id: int) -> bool:
     return True
 
 
-def reply_to_task(task_id: int, message: str, member=None) -> Optional[str]:
+def reply_to_task(task_id: int, message: str, member=None,
+                  conversation: Optional[dict] = None) -> Optional[str]:
     """Hand a task more instructions (from its detail view, a quoted notice or
     the conversation's task tool). Returns how it was
     taken: ``steer`` (read by the running round), ``queued`` (read when the
     next round starts) or ``reopened`` (a finished task carries on with its
     full context). ``member`` is who sent it, where the instance knows its
-    people."""
+    people. ``conversation`` is the chat they asked from, which gets the
+    result too."""
     message = (message or "").strip()
     store = st.get_task_store()
     task = store.get_task(task_id)
@@ -817,6 +827,10 @@ def reply_to_task(task_id: int, message: str, member=None) -> Optional[str]:
             told = f"{member.name}: {message}"
     else:
         member = None
+    follower = (conversation or {}).get("session_id")
+    if follower:
+        # Before the hand-over: the round may finish as soon as it has the input.
+        store.add_follower(task_id, follower, conversation.get("channel_type") or "")
     mode = _hand_over(store, task, told, message)
     if mode and member is not None:
         store.add_reply(task_id, member.id, message)

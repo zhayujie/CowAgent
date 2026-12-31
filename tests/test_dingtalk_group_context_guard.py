@@ -48,6 +48,7 @@ def _group_message(msg_id="msg-1", content="hello"):
         is_group=True,
         other_user_id=f"conv-{msg_id}",
         from_user_id="staff-1",
+        actual_user_id="staff-1",
     )
 
 

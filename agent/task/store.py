@@ -562,6 +562,45 @@ class TaskStore:
             finally:
                 conn.close()
 
+    def add_follower(self, task_id: int, session_id: str, channel_type: str) -> None:
+        """Note another conversation that asked this task for more, so the next
+        result is written there too."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (int(task_id),)).fetchone()
+                if row is None:
+                    return
+                origin = self._task_row(row)["origin"]
+                followers = origin.get("followers") or []
+                entry = {"session_id": session_id, "channel_type": channel_type}
+                if session_id == origin.get("session_id") or entry in followers:
+                    return
+                origin["followers"] = followers + [entry]
+                conn.execute("UPDATE tasks SET origin = ? WHERE id = ?",
+                             (json.dumps(origin, ensure_ascii=False), int(task_id)))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def clear_followers(self, task_id: int) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT * FROM tasks WHERE id = ?", (int(task_id),)).fetchone()
+                if row is None:
+                    return
+                origin = self._task_row(row)["origin"]
+                if origin.pop("followers", None) is None:
+                    return
+                conn.execute("UPDATE tasks SET origin = ? WHERE id = ?",
+                             (json.dumps(origin, ensure_ascii=False), int(task_id)))
+                conn.commit()
+            finally:
+                conn.close()
+
     def add_reply(self, task_id: int, member_id: str, text: str) -> None:
         with self._lock:
             conn = self._connect()

@@ -671,7 +671,7 @@ class WecomBotChannel(ChatChannel):
         file_cache = get_file_cache()
 
         if is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 session_id = body.get("chatid", "")
             else:
                 session_id = wecom_msg.from_user_id + "_" + body.get("chatid", "")
@@ -844,7 +844,7 @@ class WecomBotChannel(ChatChannel):
         cmsg = context["msg"]
 
         if cmsg.is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 context["session_id"] = cmsg.other_user_id
             else:
                 context["session_id"] = f"{cmsg.from_user_id}:{cmsg.other_user_id}"

@@ -401,7 +401,7 @@ class DiscordChannel(ChatChannel):
         channel_id = message.channel.id
         user_id = message.author.id
         if is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 return f"discord_channel_{channel_id}"
             return f"discord_channel_{channel_id}_{user_id}"
         return f"discord_user_{user_id}"
@@ -422,7 +422,7 @@ class DiscordChannel(ChatChannel):
 
         cmsg = context["msg"]
         if cmsg.is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 context["session_id"] = cmsg.other_user_id
             else:
                 context["session_id"] = f"{cmsg.from_user_id}:{cmsg.other_user_id}"

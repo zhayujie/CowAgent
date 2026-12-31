@@ -944,7 +944,7 @@ class FeiShuChanel(ChatChannel):
         # Scope pending attachments to this bot and the same group/session split
         # used for messages. Shared groups intentionally omit the sender.
         sender_id = (event["sender"].get("sender_id") or {}).get("open_id")
-        shared_group = is_group and conf().get("group_shared_session", True)
+        shared_group = is_group and conf().get("group_shared_session", False)
         cache_key = "feishu:" + json.dumps([
             self.instance_id,
             self.cfg("feishu_app_id") or event.get("app_id"),
@@ -2517,7 +2517,7 @@ class FeiShuChanel(ChatChannel):
         # Set session_id based on chat type
         if cmsg.is_group:
             # Group chat: check if group_shared_session is enabled
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 # All users in the group share the same session context
                 context["session_id"] = cmsg.other_user_id  # group_id
             else:

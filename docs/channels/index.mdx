@@ -28,6 +28,14 @@ CowAgent can be used through chat apps, web pages and an API, all added and mana
 - **Image / File / Voice**: the channel can send and receive that type of message; see each channel's docs for details
 - **Group Chat**: recognizes and responds to group messages
 
+## Group chat context
+
+Each person in a group has their own context by default, and nobody waits for anybody else; one person's messages are still handled in order. To have the whole group share one conversation, set `"group_shared_session": true` in `config.json`.
+
+<Note>
+  Earlier versions shared the group when this was not configured. The default is now per person; set it to `true` to keep the previous behavior.
+</Note>
+
 <Tip>
   Voice and image support also depends on the model provider's configuration. See [Models Overview](/models/index).
 </Tip>

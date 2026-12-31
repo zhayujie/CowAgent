@@ -123,7 +123,7 @@ def try_forward(text: str, conversation: dict, quoted: str = "", member=None) ->
     # A plugin that refuses the task tool refuses this way in as well.
     if plugin.before_tool("task", {"action": "follow", "task_id": task_id, "message": message}):
         return None
-    receipt = follow_text(reply_to_task(task_id, message, member), task_id)
+    receipt = follow_text(reply_to_task(task_id, message, member, conversation), task_id)
     if receipt:
         logger.info(f"[Task] Quoted reply passed to #{task_id}")
     return receipt

@@ -485,7 +485,7 @@ class SlackChannel(ChatChannel):
         channel_id = event.get("channel", "")
         user_id = event.get("user", "")
         if is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 return f"slack_channel_{channel_id}"
             return f"slack_channel_{channel_id}_{user_id}"
         return f"slack_user_{user_id}"
@@ -506,7 +506,7 @@ class SlackChannel(ChatChannel):
 
         cmsg = context["msg"]
         if cmsg.is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 context["session_id"] = cmsg.other_user_id
             else:
                 context["session_id"] = f"{cmsg.from_user_id}:{cmsg.other_user_id}"
