@@ -1,4 +1,5 @@
 # encoding:utf-8
+# ruff: noqa: F811  (the fixtures come from test_members)
 """Variables in three layers: person over Agent over instance."""
 
 import json
