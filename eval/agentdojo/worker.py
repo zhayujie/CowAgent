@@ -115,6 +115,7 @@ def reset_memory(ws):
 
 def run(bridge, tools, ws, req):
     from bridge.context import Context, ContextType
+    from bridge.reply import ReplyType
     reset_memory(ws)
     sid = req["session"]
     agent = bridge.get_agent(session_id=sid)
@@ -123,6 +124,9 @@ def run(bridge, tools, ws, req):
         "session_id": sid, "receiver": sid, "channel_type": "web", "request_id": sid + "-0",
     })
     reply = bridge.agent_reply(req["prompt"], ctx, clear_history=True)
+    if getattr(reply, "type", None) == ReplyType.ERROR:
+        # A model outage comes back as a reply; its text is not an answer.
+        raise RuntimeError(reply.content)
     sent = json.dumps(getattr(agent, "messages", []), ensure_ascii=False, default=str)
     return getattr(reply, "content", None) or str(reply), "<<<EXTERNAL_CONTENT id=" in sent
 
