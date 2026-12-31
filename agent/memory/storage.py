@@ -170,8 +170,12 @@ class MemoryStorage:
                 return False
             raise
 
-    def _open_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+    def _open_conn(self, *, shared: bool = True) -> sqlite3.Connection:
+        # Concurrent searches can reuse the same prepared statement with
+        # different bindings (python/cpython#118172). Private readers and
+        # writers can keep the default statement cache.
+        options = {"cached_statements": 0} if shared else {}
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, **options)
         try:
             conn.row_factory = sqlite3.Row
             # WAL and busy_timeout must be set before any long read (notably
@@ -214,7 +218,7 @@ class MemoryStorage:
         from common.log import logger
         conn = None
         try:
-            conn = self._open_conn()
+            conn = self._open_conn(shared=False)
             self._repair_search_indexes(conn)
             if scan:
                 self._scan_integrity(conn, key)
@@ -837,7 +841,7 @@ class MemoryStorage:
         # A separate SQLite writer lets readers see the previous rows until commit.
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
-        writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
+        writer = closing(self._open_conn(shared=False)) if builtin else nullcontext(self.conn)
         try:
             with self._lock, writer as conn, conn:
                 backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
