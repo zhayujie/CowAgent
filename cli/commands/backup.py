@@ -177,7 +177,10 @@ def create_backup_archive(
         if settings is not None:
             # A roster can be the only configuration on disk. Use the
             # effective root even when it came entirely from the environment.
-            resolved = _team().resolve({**settings, "agent_workspace": str(workspace)})
+            # Fail rather than archive a partial roster after a read error.
+            resolved = _team().resolve(
+                {**settings, "agent_workspace": str(workspace)}, strict=True
+            )
             if settings or resolved.get("agents"):
                 config = resolved
         legacy_path = _legacy_user_data_path(data_root, config)
@@ -503,7 +506,9 @@ def restore_backup_archive(
     archive_path = Path(archive_path).expanduser().resolve()
     data_root = Path(data_root).expanduser().resolve()
     # Even the default ~/cow root can have a team.json without a config.json.
-    current_config = _team().resolve(with_env_workspace(_read_config(data_root) or {}))
+    current_config = _team().resolve(
+        with_env_workspace(_read_config(data_root) or {}), strict=True
+    )
 
     temp_dir = Path(tempfile.mkdtemp(prefix="cowagent-restore-"))
     try:

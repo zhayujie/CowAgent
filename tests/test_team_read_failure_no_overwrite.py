@@ -11,6 +11,7 @@ from agent import team
 from agent.admin import AgentAdminService
 from agent.registry import set_agent_registry
 from channel.channel_instances import remove_instance, upsert_instance
+from cli.commands.backup import create_backup_archive, restore_backup_archive
 
 
 @pytest.fixture
@@ -144,3 +145,21 @@ def test_healthy_reads_still_persist_normally(migrated_install):
     stored = json.loads(team.team_file(settings).read_text(encoding="utf-8"))
     assert [item["id"] for item in stored["agents"]] == ["primary", "research", "writer"]
     assert [item["instance_id"] for item in stored["channel_instances"]] == ["feishu", "tg1"]
+
+
+def test_backup_and_restore_stop_when_roster_cannot_be_read(migrated_install, monkeypatch, tmp_path):
+    _, root, config = migrated_install
+    settings = {"agent_workspace": str(root)}
+    data_root = config.parent
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    archive = tmp_path / "ok.zip"
+    create_backup_archive(archive, data_root, root)
+
+    _fail_team_read_on_call(monkeypatch, team.team_file(settings), fail_on=1)
+    with pytest.raises(OSError, match="transient read failure"):
+        create_backup_archive(tmp_path / "partial.zip", data_root, root)
+    assert not (tmp_path / "partial.zip").exists()
+
+    _fail_team_read_on_call(monkeypatch, team.team_file(settings), fail_on=1)
+    with pytest.raises(OSError, match="transient read failure"):
+        restore_backup_archive(archive, data_root)
