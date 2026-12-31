@@ -21,7 +21,7 @@ Security fixes land on `master` and ship in the next release. Only the latest re
 
 ## Scope
 
-CowAgent runs an AI agent that can execute shell commands, write files and call external services on the host it runs on. The permission modes (`read-only`, `workspace-write`, `full-access`) are argument-level checks, not an OS sandbox: file tools are checked against the exact path they write, while shell commands are checked by reading the command line. For a hard boundary on shell commands, turn on the OS sandbox (`agent_security.sandbox`, on macOS and Linux).
+CowAgent runs an AI agent that can execute shell commands, write files and call external services on the host it runs on. The permission modes (`read-only`, `workspace-write`, `full-access`) are argument-level checks, not an OS sandbox: file tools are checked against the exact path they write, while shell commands are checked by reading the command line. For a hard boundary on shell commands, turn on the OS sandbox (`agent_security.sandbox`; on Windows also `agent_security.sandbox_mxc`).
 
 Reports are in scope when they show a way around a protection CowAgent claims to provide, for example:
 

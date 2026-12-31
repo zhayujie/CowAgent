@@ -381,12 +381,16 @@ available_setting = {
     # an OS sandbox (macOS Seatbelt, Linux bubblewrap) that enforces the same
     # write boundary. Where no sandbox is available commands run as before and
     # the reason is logged. sandbox_network: false also blocks outbound network.
+    # sandbox_mxc: on Windows, sandbox also needs this. It runs the commands in
+    # Microsoft MXC, installed separately, which sends telemetry that cannot be
+    # turned off. Commands that MXC cannot confine are refused, not run without it.
     # The sandbox also hides the credential files the file tools refuse (the
     # API key file, the device directory); sandbox_hidden_paths adds more, such
     # as "~/.ssh" or "~/.aws", which sandboxed commands can neither read nor write.
     "agent_security": {
         "mark_external_content": False,
         "sandbox": False,
+        "sandbox_mxc": False,
         "sandbox_network": True,
         "sandbox_hidden_paths": [],
     },

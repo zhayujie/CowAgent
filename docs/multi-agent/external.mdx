@@ -83,6 +83,6 @@ An external agent asks before it edits files or runs commands, and CowAgent appr
 
 Refused actions are reported in the result. On start, the external agent is switched to a session mode that asks first (for Claude Code, `default`), and it does not start if it cannot be switched.
 
-With `agent_security.sandbox` on, the external process runs in the OS sandbox and can write only to its working directory and its own state directory (such as `~/.claude`). Its network access is not limited by `sandbox_network`.
+With `agent_security.sandbox` on, the external process runs in the OS sandbox and can write only to its working directory and its own state directory (such as `~/.claude`). Its network access is not limited by `sandbox_network`. On Windows external agents always run without the sandbox, even with `sandbox_mxc` on; the approvals above still apply.
 
 CowAgent's own credentials (variables in `~/.cow/.env`, API keys in the config) are not passed to the external process unless referenced explicitly as `${NAME}` in `env`. Environment variable values are masked in the console.

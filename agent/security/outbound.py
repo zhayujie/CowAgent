@@ -102,12 +102,15 @@ def sends_out(tool: Any, tool_name: str, arguments: Dict[str, Any],
 
 def _shell_offline(agent: Any) -> bool:
     """The sandbox already cuts this agent's shell off from the network."""
-    from agent.security import sandbox
+    from agent.security import mxc, sandbox
     from agent.security.settings import security_settings
 
     if security_settings().get("sandbox_network") is not False:
         return False
-    return sandbox.wrap("true", agent) is not None
+    try:
+        return sandbox.wrap("true", agent) is not None
+    except mxc.SandboxRefused:
+        return True  # nor will the command run
 
 
 def _shell_sends(command: str, shell: Optional[str], depth: int = 0) -> bool:
