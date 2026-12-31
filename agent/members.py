@@ -98,6 +98,14 @@ CREATE TABLE IF NOT EXISTS member_env (
 );
 CREATE INDEX IF NOT EXISTS idx_member_env_member ON member_env(member_id);
 
+-- A picture a member uploaded, as a small data URL.
+CREATE TABLE IF NOT EXISTS member_avatars (
+    id        INTEGER PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    avatar    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_member_avatars_member ON member_avatars(member_id);
+
 -- An Agent's variables; see agent.env_layers.
 CREATE TABLE IF NOT EXISTS agent_env (
     id         INTEGER PRIMARY KEY,
@@ -225,12 +233,14 @@ def _load() -> Dict[str, Any]:
         identities: List[dict] = []
         env: Dict[str, Dict[str, str]] = {}
         agent_env: Dict[str, Dict[str, str]] = {}
+        avatars: Dict[str, str] = {}
         if os.path.exists(path):
             with _db() as conn:
                 rows = [dict(r) for r in conn.execute("SELECT * FROM members ORDER BY id")]
                 identities = [dict(r) for r in conn.execute("SELECT * FROM member_identities ORDER BY id")]
                 for r in conn.execute("SELECT * FROM member_env ORDER BY name"):
                     env.setdefault(r["member_id"], {})[r["name"]] = r["value"]
+                avatars = {r["member_id"]: r["avatar"] for r in conn.execute("SELECT * FROM member_avatars")}
                 for r in conn.execute("SELECT * FROM agent_env ORDER BY name"):
                     agent_env.setdefault(r["agent_id"], {})[r["name"]] = r["value"]
         _cache = {
@@ -239,6 +249,7 @@ def _load() -> Dict[str, Any]:
             "identities": identities,
             "env": env,
             "agent_env": agent_env,
+            "avatars": avatars,
         }
         return _cache
 
@@ -286,6 +297,20 @@ def has_members() -> bool:
 def name_of(member_id: str) -> str:
     member = get(member_id) if member_id else None
     return member.name if member is not None else ""
+
+
+def avatar_of(member_id: str) -> str:
+    """The picture they uploaded, or ""."""
+    return _load()["avatars"].get(member_id or "", "")
+
+
+def _clean_avatar(avatar: Any) -> str:
+    from agent.guest.contacts import clean_avatar
+
+    try:
+        return clean_avatar(avatar)
+    except ValueError as e:
+        raise MemberError("avatar_invalid", str(e))
 
 
 def _clean_name(name: Any) -> str:
@@ -342,11 +367,11 @@ def create(name: Any, username: Any, password: Any, role: Any = MEMBER) -> Membe
 
 
 def update(member_id: str, **changes) -> Member:
-    """Change ``name``, ``username``, ``password``, ``role`` or ``disabled``.
-    The owner's password is the access password and is not kept here."""
+    """Change ``name``, ``username``, ``password``, ``avatar``, ``role`` or
+    ``disabled``; an empty ``avatar`` removes the uploaded one. The owner's password is the access password and is not kept here."""
     if get(member_id) is None:
         raise MemberError("not_found", i18n.t("成员不存在", "Member not found"))
-    if member_id == OWNER_ID and set(changes) - {"name", "username"}:
+    if member_id == OWNER_ID and set(changes) - {"name", "username", "avatar"}:
         raise MemberError("owner_fixed", i18n.t("不能修改所有者的角色和状态",
                                                 "The owner's role and status cannot be changed"))
     values: Dict[str, Any] = {}
@@ -358,6 +383,7 @@ def update(member_id: str, **changes) -> Member:
         values["disabled"] = 1 if changes["disabled"] else 0
     if "password" in changes:
         values["password_hash"] = _hash_password(changes["password"])
+    avatar = _clean_avatar(changes["avatar"]) if "avatar" in changes else None
     now = time.time()
     with _db(write=True) as conn:
         row = conn.execute("SELECT id FROM members WHERE member_id = ?", (member_id,)).fetchone()
@@ -374,6 +400,10 @@ def update(member_id: str, **changes) -> Member:
             sets = ", ".join(f"{column} = ?" for column in values)
             conn.execute(f"UPDATE members SET {sets}, updated_at = ? WHERE member_id = ?",
                          (*values.values(), now, member_id))
+        if avatar is not None:
+            conn.execute("DELETE FROM member_avatars WHERE member_id = ?", (member_id,))
+            if avatar:
+                conn.execute("INSERT INTO member_avatars (member_id, avatar) VALUES (?, ?)", (member_id, avatar))
     return get(member_id)
 
 
@@ -388,6 +418,7 @@ def delete(member_id: str) -> None:
         conn.execute("DELETE FROM member_identities WHERE member_id = ?", (member_id,))
         conn.execute("DELETE FROM member_sessions WHERE member_id = ?", (member_id,))
         conn.execute("DELETE FROM member_env WHERE member_id = ?", (member_id,))
+        conn.execute("DELETE FROM member_avatars WHERE member_id = ?", (member_id,))
         conn.execute("DELETE FROM team_places WHERE kind = 'member' AND ref_id = ?", (member_id,))
     logger.info(f"[Members] Removed {member_id}")
 

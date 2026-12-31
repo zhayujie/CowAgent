@@ -21,7 +21,7 @@
 .dark .agents-list-pane { border-color: rgba(255,255,255,.08); }
 .agents-list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding: 0 4px; }
 /* A tidier, less shouty header for the roster column. */
-.agents-list-head h2 { font-size: 15px; font-weight: 600; }
+.agents-list-head h2 { margin-right: auto; font-size: 15px; font-weight: 600; }
 .agents-list-head p { display: none; }
 .agents-list-head > button {
     padding: 6px 12px; font-size: 12.5px; border-radius: 8px;
@@ -118,7 +118,8 @@
     border: 1px solid rgb(var(--cw-slate-200)); border-radius: 10px;
     font-size: 13px; color: rgb(var(--cw-slate-700));
 }
-.member-im-row > span { flex: 1; min-width: 0; }
+/* The text only: an avatar's initial is a span too, and must stay round. */
+.member-im-row > .truncate { flex: 1; min-width: 0; }
 .dark .member-im-row { border-color: rgba(255,255,255,.1); color: rgb(var(--cw-slate-200)); }
 .member-env-value { flex-shrink: 0; font-size: 12px; color: rgb(var(--cw-slate-400)); }
 .member-env-form { display: flex; flex-direction: column; gap: 8px; }

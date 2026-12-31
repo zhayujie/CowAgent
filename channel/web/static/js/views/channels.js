@@ -1084,29 +1084,38 @@ function _renderContactEditAvatar() {
 }
 
 // Crop to a square and shrink to 128px, small enough to keep in the database.
+function squareAvatar(file) {
+    return new Promise((resolve, reject) => {
+        const fail = () => reject(new Error(t('contacts_avatar_type')));
+        if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return fail();
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            const size = 128;
+            const side = Math.min(img.naturalWidth, img.naturalHeight);
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, size, size);
+            ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+            resolve(canvas.toDataURL('image/jpeg', 0.86));
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            fail();
+        };
+        img.src = url;
+    });
+}
+
 function _pickContactAvatar(file) {
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return _wsToast(t('contacts_avatar_type'));
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-        URL.revokeObjectURL(url);
-        const size = 128;
-        const side = Math.min(img.naturalWidth, img.naturalHeight);
-        const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, size, size);
-        ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+    squareAvatar(file).then(avatar => {
         if (!_contactEdit) return;
-        _contactEdit.avatar = canvas.toDataURL('image/jpeg', 0.86);
+        _contactEdit.avatar = avatar;
         _renderContactEditAvatar();
-    };
-    img.onerror = () => {
-        URL.revokeObjectURL(url);
-        _wsToast(t('contacts_avatar_type'));
-    };
-    img.src = url;
+    }).catch(err => _wsToast(err.message));
 }
 
 async function saveContactEditor() {
