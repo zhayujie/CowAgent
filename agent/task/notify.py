@@ -266,13 +266,65 @@ def _send_approval_card(origin: dict, approval: dict, task: Optional[dict]) -> b
         return False
 
 
+# Channels where this text, inside a message, mentions someone.
+_TEXT_MENTIONS = ("slack", "discord")
+
+
+def _mention_tags(place: dict, mentions: list) -> str:
+    if not place.get("is_group") or place.get("channel_type") not in _TEXT_MENTIONS:
+        return ""
+    return " ".join(f"<@{m['id']}>" for m in mentions if m.get("id"))
+
+
+def _send_reminder(place: dict, approval: dict, task: Optional[dict], mentions: list) -> None:
+    """One line for approvers added where the approval already is."""
+    from agent.task.origin import send_text_to_origin
+
+    aid = approval["id"]
+    line = i18n.t(f"{_task_ref(task)}的审批 #{aid} 等你处理",
+                  f"{_task_ref(task)}: approval #{aid} is waiting for you")
+    try:
+        from agent.tools.scheduler.integration import _resolve_delivery_channel
+
+        channel = _resolve_delivery_channel(
+            place.get("channel_type"), place.get("instance_id") or "", place.get("receiver") or "")
+        sender = getattr(channel, "send_mention", None)
+        if sender and sender(place, line, mentions):
+            return
+    except Exception as e:
+        logger.warning(f"[Task] Reminder for approval #{aid} failed, sending text: {e}")
+    who = _mention_tags(place, mentions) or i18n.t("、", ", ").join(m["name"] for m in mentions)
+    send_text_to_origin(place, f"{who} {line}")
+
+
 def notify_approval_pending(approval: dict, task: Optional[dict] = None) -> None:
-    origin = approval.get("origin") or (task or {}).get("origin") or {}
+    """Send an approval to every place its route names and has not reached."""
+    from agent.task import approval_route
+    from agent.task.origin import send_text_to_origin
+
     if not _allowed(EVENT_APPROVAL_PENDING, task):
         return
-    carded = _send_approval_card(origin, approval, task)
-    _emit(EVENT_APPROVAL_PENDING, approval_card(approval, task), task, approval, origin,
-          push_origin=not carded)
+    origin = approval.get("origin") or (task or {}).get("origin") or {}
+    text = approval_card(approval, task)
+    fresh, reminders, waiting = approval_route.pending_sends(origin)
+    for place in fresh:
+        if _send_approval_card(place, approval, task):
+            continue
+        parts = split_notice(text, place.get("channel_type"))
+        tags = _mention_tags(place, place.get("mentions") or [])
+        if tags:
+            parts[-1] += "\n" + tags
+        for part in parts:
+            send_text_to_origin(place, part)
+    for place, mentions in reminders:
+        _send_reminder(place, approval, task, mentions)
+    if waiting:
+        from agent.task.approval import approver_names
+
+        who = approver_names((task or {}).get("origin"))
+        ref = i18n.t(f"任务 #{task['id']}：", f"Task #{task['id']}: ") if task else ""
+        send_text_to_origin(waiting, ref + i18n.t(f"等 {who} 审批", f"waiting for {who} to approve"))
+    _emit(EVENT_APPROVAL_PENDING, text, task, approval, origin, push_origin=False)
 
 
 def notify_task_failed(task: dict, error: str) -> None:

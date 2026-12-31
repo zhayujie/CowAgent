@@ -302,19 +302,6 @@ def reroute(origin: Optional[dict]) -> Dict[str, Any]:
     return apply_target(origin, {"member_id": origin["notify_member"]})
 
 
-def approval_origin(origin: Optional[dict]) -> Dict[str, Any]:
-    """Where an approval goes: to the approver when the task names exactly one,
-    else where the task reports."""
-    from agent.members import named_approvers
-
-    origin = origin or {}
-    named = named_approvers(origin)
-    approver = member_target(named[0]) if len(named) == 1 else None
-    if approver is None or approver["member_id"] == origin.get("notify_member"):
-        return origin
-    return apply_target(origin, approver)
-
-
 def find_target(text: str) -> Optional[Dict[str, Any]]:
     """The target a person means by ``text`` ("飞书", "产品群", "张三"), or None
     when nothing or more than one thing fits. A member's name wins over a chat's."""
@@ -350,10 +337,15 @@ def apply_target(origin: Optional[dict], target: Optional[dict]) -> Dict[str, An
 
     A task that came from a console chat keeps reporting there when switched
     to the console: that chat is the console. ``{"member_id": ...}`` is a
-    member, reached in their own chat when they have one.
+    member, reached in their own chat when they have one. ``console_only``
+    records that a chat was switched off for the console on purpose.
     """
     origin = dict(origin or {})
+    had_chat = bool(origin.get("notify_member")) or (
+        origin.get("channel_type") != "web" and bool(origin.get("receiver")))
     origin.pop("notify_member", None)
+    if target is not None:
+        origin.pop("console_only", None)
     if target is not None and target.get("member_id"):
         for key in _DELIVERY_FIELDS:
             origin.pop(key, None)
@@ -362,6 +354,8 @@ def apply_target(origin: Optional[dict], target: Optional[dict]) -> Dict[str, An
         if target is None:
             return origin
     if target is None:
+        if had_chat:
+            origin["console_only"] = True
         if origin.get("channel_type") == "web":
             return origin
         for key in _DELIVERY_FIELDS:

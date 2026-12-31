@@ -49,12 +49,28 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
-def _facts(approval: dict, task: Optional[dict]) -> list:
+def at_tags(mentions: list, attr: str = "id") -> list:
+    """Each approver as a Feishu mention, or by name without an id of this app's."""
+    out = []
+    for person in mentions:
+        name = re.sub(r"[<>]", "", str(person.get("name") or ""))
+        uid = str(person.get("id") or "")
+        if re.fullmatch(r"ou_[\w-]+", uid):
+            out.append(f"<at {attr}={uid}></at>" if attr == "id" else f'<at {attr}="{uid}">{name}</at>')
+        else:
+            out.append(name)
+    return out
+
+
+def _facts(approval: dict, task: Optional[dict], mentions: Optional[list] = None) -> list:
     elements = []
     if task:
         elements.append(_text(i18n.t(f"任务 #{task['id']}  {task.get('title') or ''}",
                                      f"Task #{task['id']}  {task.get('title') or ''}"), size="notation"))
-    if task:
+    if mentions:
+        who = i18n.t("、", ", ").join(at_tags(mentions))
+        elements.append({"tag": "markdown", "content": i18n.t(f"审批人：{who}", f"Approver: {who}")})
+    elif task:
         from agent.task.approval import approver_names
 
         who = approver_names(task.get("origin"))
@@ -77,7 +93,8 @@ def _ref(task: Optional[dict]) -> str:
     return f"#{task['id']} {_clip(task.get('title') or '', 40)} · " if task else ""
 
 
-def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> Dict[str, Any]:
+def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
+                       mentions: Optional[list] = None) -> Dict[str, Any]:
     aid = int(approval["id"])
     label = approval.get("label") or ""
     options = approval.get("options") or []
@@ -117,7 +134,7 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> D
             "template": "orange",
             "title": {"tag": "plain_text", "content": _ref(task) + i18n.t(f"待审批 #{aid} · {label}", f"Approval #{aid} · {label}")},
         },
-        "body": {"elements": _facts(approval, task) + [form, _reply_hint(aid)]},
+        "body": {"elements": _facts(approval, task, mentions) + [form, _reply_hint(aid)]},
     }
 
 
@@ -169,7 +186,9 @@ def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str, Option
 def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
                   operator_id: str = "", member=None) -> Dict[str, Any]:
     """Settle the approval a click names and answer with the card's new look."""
+    from agent import members
     from agent.guest import contacts
+    from agent.task import approval_route
     from agent.task import store as st
     from agent.task.approval import DecisionError, decide, refusal
 
@@ -177,18 +196,22 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
     choice = parsed[3] if len(parsed) > 3 else None
     store = st.get_task_store()
     approval = store.get_approval(aid)
-    origin = (approval or {}).get("origin") or {}
-    if (approval is None or origin.get("channel_type") != "feishu"
-            or origin.get("receiver") not in callers
-            or (origin.get("instance_id") and instance_id and origin["instance_id"] != instance_id)):
+    # Whichever of the places it was sent to the click comes from.
+    origin = next((
+        p for p in approval_route.places((approval or {}).get("origin"))
+        if p.get("channel_type") == "feishu" and p.get("receiver") in callers
+        and not (p.get("instance_id") and instance_id and p["instance_id"] != instance_id)), None)
+    if origin is None:
         return _toast("error", i18n.t("这条审批不属于当前会话", "This approval does not belong to this chat"))
+    task = store.get_task(approval["task_id"]) if approval.get("task_id") else None
     access = contacts.access_of("feishu", instance_id, operator_id, bool(origin.get("is_group")))
     scope = contacts.control_scope(access)
-    if scope == contacts.CONTROL_NONE or (
-            scope == contacts.CONTROL_OWN and not contacts.started_by(origin, access)):
+    # A task's approver settles it wherever it was sent to them.
+    approver = task is not None and member is not None and members.may_approve(member, task)
+    if not approver and (scope == contacts.CONTROL_NONE or (
+            scope == contacts.CONTROL_OWN and not contacts.started_by(approval.get("origin"), access))):
         return _toast("error", i18n.t("只有管理员或任务发起人可以处理这条审批",
                                       "Only an admin or whoever started the task can settle this approval"))
-    task = store.get_task(approval["task_id"]) if approval.get("task_id") else None
     if approval["status"] != st.PENDING:
         return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
                         build_settled_card(approval, task))

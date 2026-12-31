@@ -1151,15 +1151,22 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def retarget_pending(self, task_id: int, origin: dict) -> List[Dict[str, Any]]:
-        """Point a task's open approvals at a new origin; returns them."""
+    def retarget_pending(self, task_id: int, origin: dict, merge=None) -> List[Dict[str, Any]]:
+        """Point a task's open approvals at a new origin; returns them.
+        ``merge(old, new)`` can carry something over from each one's old origin."""
         with self._lock:
             conn = self._connect()
             try:
-                conn.execute(
-                    "UPDATE approvals SET origin = ? WHERE task_id = ? AND status = ?",
-                    (json.dumps(origin or {}, ensure_ascii=False), int(task_id), PENDING),
-                )
+                rows = conn.execute(
+                    "SELECT id, origin FROM approvals WHERE task_id = ? AND status = ?",
+                    (int(task_id), PENDING),
+                ).fetchall()
+                for row in rows:
+                    new = origin or {}
+                    if merge is not None:
+                        new = merge(json.loads(row["origin"] or "{}"), new)
+                    conn.execute("UPDATE approvals SET origin = ? WHERE id = ?",
+                                 (json.dumps(new, ensure_ascii=False), row["id"]))
                 conn.commit()
             finally:
                 conn.close()

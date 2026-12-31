@@ -67,7 +67,7 @@ class RequestApprovalTool(BaseTool):
     def execute(self, args: Dict[str, Any]) -> ToolResult:
         from agent.task import store as st
         from agent.task.approval import _task_id_of, checkpoint_message
-        from agent.task.targets import approval_origin
+        from agent.task.approval_route import approval_origin
 
         agent = self.context
         session_id = str(getattr(agent, "_current_session_id", "") or "")
@@ -131,7 +131,10 @@ class RequestApprovalTool(BaseTool):
 
             bridge = runner._get_bridge()
             replies = [bridge._create_file_reply(f, "") for f in files]
-            if runner.send_round_files(approval.get("origin"), task, replies):
+            from agent.task.approval_route import all_places
+
+            sent = [runner.send_round_files(p, task, replies) for p in all_places(approval.get("origin"))]
+            if sent[0]:
                 files.clear()  # sent: not again with the round's reply
         except Exception as e:
             logger.warning(f"[Task] Sending files before approval #{approval.get('id')} failed: {e}")

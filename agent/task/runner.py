@@ -909,7 +909,8 @@ def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET
     that (``approvers``: member ids, or [] for whoever set it up). Open approvals follow and are announced there, off the caller's thread unless
     ``background`` is False. Returns the task, or None."""
     from agent.task.checkpoints import normalize_checkpoints
-    from agent.task.targets import apply_target, approval_origin
+    from agent.task.approval_route import approval_origin, moved as moved_route
+    from agent.task.targets import apply_target
 
     store = st.get_task_store()
     task = store.get_task(task_id)
@@ -929,8 +930,8 @@ def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET
         return task
     store.update_task(task_id, **changes)
     task = store.get_task(task_id)
-    if "origin" in changes:
-        moved = store.retarget_pending(task_id, approval_origin(task.get("origin")))
+    if "origin" in changes and store.pending_for_task(task_id):
+        moved = store.retarget_pending(task_id, approval_origin(task.get("origin")), merge=moved_route)
         if moved and background:
             threading.Thread(target=_announce_moved, args=(moved, task), daemon=True,
                              name=f"task-retarget-{task_id}").start()
