@@ -284,6 +284,61 @@ def test_guest_speaker_delegates_under_its_own_identity_and_can_reach_the_host(
     assert delegated_context.get("delegated_project_origin") == ("user-session", "primary")
 
 
+@pytest.mark.parametrize("route", ["owner", "guest", "nested"])
+def test_external_delegation_uses_the_conversation_project(
+    _team_members, tmp_path, monkeypatch, route
+):
+    import sys
+    from pathlib import Path
+
+    from agent.external.spec import load_specs
+    from agent.external.transport import ExternalAgentTransport
+    from agent.multiagent import add_transport, remove_transport
+    from agent.workspace import project_store
+
+    monkeypatch.setattr(project_store, "_store_file", lambda: str(tmp_path / "projects.json"))
+    monkeypatch.setattr("agent.security.sandbox.wrap", lambda *a, **k: None)
+    project = tmp_path / "project"
+    project.mkdir()
+    project_store.set_project_dir("user-session", str(project), "primary")
+    workspace = tmp_path / "workspace"
+    engine = {
+        "id": "editor",
+        "command": [sys.executable, str(Path(__file__).with_name("acp_fake_agent.py"))],
+        "workspace": str(workspace),
+        "share_assets": False,
+    }
+    transport = ExternalAgentTransport(loader=lambda: load_specs([engine]))
+    _team_members["members"] = ["research", "editor"]
+    add_transport("test-editor", transport)
+    try:
+        bridge = FakeBridge()
+        if route == "nested":
+            first = _tool(bridge=bridge).execute({"agent_id": "research", "task": "Plan the work"})
+            assert first.status == "success"
+            context = bridge.calls[0][1]
+        elif route == "guest":
+            context = _context(speaker_agent_id="research")
+        else:
+            context = _context()
+        tool = _tool(bridge=bridge, context=context)
+        result = tool.execute({"agent_id": "editor", "task": "EDIT page.html"})
+        assert result.status == "success"
+        assert result.result["delegated_by"] == ("primary" if route == "owner" else "research")
+        assert (project / "page.html").read_text() == "edited"
+        assert not (workspace / "page.html").exists()
+
+        # Clearing the owner's selection must also retire the old engine cwd.
+        project_store.set_project_dir("user-session", None, "primary")
+        result = tool.execute({"agent_id": "editor", "task": "EDIT next.html"})
+        assert result.status == "success"
+        assert (workspace / "next.html").read_text() == "edited"
+        assert not (project / "next.html").exists()
+    finally:
+        remove_transport("test-editor")
+        transport.pool.close_all()
+
+
 def test_guest_speaker_cannot_delegate_to_itself(_team_members):
     """The guest may reach the host and other members, but never itself."""
     _team_members["members"] = ["research"]

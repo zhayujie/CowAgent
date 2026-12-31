@@ -611,10 +611,11 @@ class AgentDelegateTool(BaseTool):
             getattr(speaker, "name", "") or "",
         )
 
+        project_origin = self._project_origin(context_values, source)
         if target is None:
             return self._delegate_peer(
                 source, peer_target, task, policy, trace, depth,
-                root_session_id, onward_members, view, run_id,
+                root_session_id, onward_members, view, run_id, project_origin,
             )
 
         session_id = self._session_id(source.id, target.id, root_session_id)
@@ -632,7 +633,6 @@ class AgentDelegateTool(BaseTool):
         delegated_context["delegation_depth"] = depth
         delegated_context["delegation_trace"] = [*trace, target.id]
         delegated_context["delegation_root_session"] = root_session_id
-        project_origin = self._project_origin(context_values, source)
         if project_origin:
             delegated_context["delegated_project_origin"] = project_origin
         # Carry the original team's roster down the chain so the teammate can
@@ -720,7 +720,7 @@ class AgentDelegateTool(BaseTool):
     def _delegate_peer(
         self, source, target, task: str, policy: DelegationPolicy, trace: tuple,
         depth: int, root_session_id: str, onward_members: list,
-        view: "_DelegateView", run_id: str,
+        view: "_DelegateView", run_id: str, project_origin: Optional[Tuple[str, str]],
     ) -> ToolResult:
         """Hand the task to a teammate hosted in another process.
 
@@ -753,6 +753,7 @@ class AgentDelegateTool(BaseTool):
             timeout_seconds=policy.timeout_seconds,
             permission_mode=self._inherited_permission_mode(source.id) or "",
             cancel=self.cancel_event,
+            project_origin=project_origin,
         )
         started_at = time.monotonic()
         status = "failed"
