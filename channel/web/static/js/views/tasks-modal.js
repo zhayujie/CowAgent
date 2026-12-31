@@ -194,7 +194,8 @@ function applyTaskModel(action) {
 // the Agent in view, else the default.
 function taskConsoleAgentId() {
     const el = document.getElementById('task-edit-agent');
-    const picked = el && !document.getElementById('task-edit-agent-wrap').classList.contains('hidden')
+    // A picker not yet filled for this modal still holds the previous task's Agent.
+    const picked = el && el.dataset.ready === '1' && !document.getElementById('task-edit-agent-wrap').classList.contains('hidden')
         ? getDropdownValue(el) : '';
     if (picked) return picked;
     const agents = (agentCatalog || []).filter(a => a.enabled !== false);
