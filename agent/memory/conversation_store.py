@@ -23,6 +23,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from agent import sender
 from common.log import logger
 
 
@@ -340,6 +341,18 @@ def _steering_display(text: str) -> Optional[str]:
         return None
     _, _, body = t.partition("\n\n")
     return f"↪ {body.strip()}" if body.strip() else None
+
+
+def _as_sent(content: Any, raw_extras: str) -> Any:
+    """A stored group message with its sender line, as the model first read it."""
+    try:
+        line = json.loads(raw_extras).get("sender")
+    except (ValueError, AttributeError):
+        return content
+    if not line or not isinstance(content, list):
+        return content
+    return [{**b, "text": sender.mark(b.get("text", ""), line)} if i == 0 and b.get("type") == "text" else b
+            for i, b in enumerate(content)]
 
 
 def _is_internal_user_marker(text: str) -> bool:
@@ -844,7 +857,7 @@ class ConversationStore:
                 ).fetchone()
                 ctx_start = ctx_row[0] if ctx_row else 0
 
-                columns = "seq, role, content" + (", extras" if with_authors else "")
+                columns = "seq, role, content, extras"
                 cursor = conn.execute(
                     f"""
                     SELECT {columns}
@@ -864,7 +877,7 @@ class ConversationStore:
         authors = {row[0]: self._author_of(row[3]) for row in rows} if with_authors else {}
 
         result = []
-        for seq, role, raw_content, *_ in reversed(rows):
+        for seq, role, raw_content, extras in reversed(rows):
             try:
                 content = json.loads(raw_content)
             except Exception:
@@ -872,6 +885,8 @@ class ConversationStore:
             # Strip thinking blocks — they are stored for UI display only
             if role == "assistant" and isinstance(content, list):
                 content = [b for b in content if b.get("type") != "thinking"]
+            if role == "user" and extras:
+                content = _as_sent(content, extras)
             message = {"role": role, "content": content}
             if authors.get(seq):
                 message["agent_id"] = authors[seq]
