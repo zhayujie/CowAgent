@@ -445,9 +445,18 @@ class SessionService:
         """
         if not session_id:
             raise ValueError("session_id required")
-        session_id = self._normalize_sid(session_id)
+        return self.clear_conversation(
+            self._normalize_sid(session_id), agent_id=agent_id, fanout=fanout
+        )
 
-        store = self._get_store(agent_id)
+    def clear_conversation(
+        self, session_id: str, agent_id: str = None, fanout: bool = True, store=None
+    ) -> int:
+        """
+        clear_context() for an exact session id. Chat channels key their
+        sessions without the web console's ``session_`` prefix.
+        """
+        store = store or self._get_store(agent_id)
         new_seq = store.clear_context(session_id)
         self._remove_agent(session_id, agent_id)
         self.clear_delegate_sessions(session_id, agent_id, store)
@@ -518,7 +527,7 @@ class SessionService:
             self._clear_peer(session_id, member_id)
             return
         try:
-            self.clear_context(session_id, agent_id=member_id, fanout=False)
+            self.clear_conversation(session_id, agent_id=member_id, fanout=False)
         except Exception as e:
             logger.warning(f"[SessionService] Clear failed for agent '{member_id}': {e}")
 

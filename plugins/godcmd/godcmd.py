@@ -398,7 +398,11 @@ class Godcmd(Plugin):
                         # move its stored context boundary and drop the live runtime.
                         agent_id = e_context["context"].get("agent_id")
                         agent_bridge = Bridge().get_agent_bridge()
-                        agent_bridge.get_conversation_store(agent_id).clear_context(session_id)
+                        from agent.chat.session_service import SessionService
+                        SessionService().clear_conversation(
+                            session_id, agent_id=agent_id,
+                            store=agent_bridge.get_conversation_store(agent_id),
+                        )
                         agent_bridge.clear_session(session_id, agent_id)
                         channel.cancel_session(session_id, agent_id=agent_id)
                         ok, result = True, "会话已重置"

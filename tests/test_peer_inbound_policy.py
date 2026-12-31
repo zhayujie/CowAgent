@@ -78,7 +78,9 @@ def test_clear_is_gated_by_the_allowlist(monkeypatch, source, cleared):
     delegate_calls = []
 
     class SessionService:
-        def clear_context(self, session_id, agent_id=None, fanout=False):
+        def clear_conversation(self, session_id, agent_id=None, fanout=False):
+            # The id the speaking turn stored under, not a web-console one.
+            assert session_id.startswith("team_")
             calls.append(agent_id)
 
         def clear_delegate_sessions(self, root_session_id, agent_id=None):

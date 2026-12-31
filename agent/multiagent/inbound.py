@@ -340,7 +340,7 @@ def _serve_clear(payload: dict, send_chunk: Callable[[dict], None], *, target, r
         return
     try:
         service = SessionService()
-        service.clear_context(
+        service.clear_conversation(
             _speak_session_id(root_session_id), agent_id=target.id, fanout=False
         )
         service.clear_delegate_sessions(root_session_id, agent_id=target.id)
