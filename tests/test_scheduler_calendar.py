@@ -4,11 +4,14 @@ from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import pytest
+from croniter import croniter
+
 from agent.task import store as st
 from agent.tools.scheduler.calendar import (
     build_calendar, executions_from_board, executions_from_runs,
 )
-from agent.tools.scheduler.time_utils import occurrences_between
+from agent.tools.scheduler.time_utils import occurrences_between, upcoming_occurrences
 
 _TZ = ZoneInfo("Asia/Shanghai")
 
@@ -42,6 +45,27 @@ def _by_day(result):
 def test_occurrences_between_lists_cron_slots_in_range():
     found = occurrences_between(_schedule(), BOUNDS[0], BOUNDS[-1])
     assert found == [_ts(2026, 11, 23 + i, 9) for i in range(7)]
+
+
+@pytest.fixture
+def finite_cron():
+    expr = "0 9 25,26 11 * 0 2026"
+    if not croniter.is_valid(expr):
+        pytest.skip("This croniter version does not support a year field")
+    return _schedule(expr=expr, next_run_at="2026-11-25T09:00:00+08:00")
+
+
+def test_calendar_keeps_slots_through_the_last_cron_date(finite_cron):
+    result = build_calendar([finite_cron], [], BOUNDS, _ts(2026, 11, 23, 12))
+    assert _by_day(result) == {2: ["scheduled"], 3: ["scheduled"]}
+
+
+def test_reminders_keep_the_last_cron_date_even_at_the_limit(finite_cron):
+    until = datetime(2026, 11, 30, tzinfo=_TZ)
+    final = _ts(2026, 11, 26, 9)
+    assert upcoming_occurrences(finite_cron, until, 2) == [_ts(2026, 11, 25, 9), final]
+    assert upcoming_occurrences(finite_cron, until, 50, now=datetime(2026, 11, 25, 12, tzinfo=_TZ)) == [final]
+    assert upcoming_occurrences(finite_cron, until, 50, now=datetime(2026, 11, 27, tzinfo=_TZ)) == []
 
 
 def test_occurrences_between_lists_a_one_time_run_in_range():

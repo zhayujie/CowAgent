@@ -6,8 +6,10 @@ full DST rules. A configured ``timezone`` also applies to stored tasks that
 declare none, so their naive timestamps are read in that zone. When neither is
 set, tasks keep the scheduler's legacy naive local-time behaviour.
 """
-from croniter import croniter
 from datetime import datetime, timedelta
+from typing import Optional
+
+from croniter import CroniterBadDateError, croniter
 
 from common.timezone import (
     UTC,
@@ -174,6 +176,15 @@ def next_cron_occurrence(expression: str, after: datetime, zone=None) -> datetim
         # minute, leaving the task immediately due again.
 
 
+def _next_cron_slot(expression: str, after: datetime, zone) -> Optional[datetime]:
+    """A year-limited cron can end inside the requested calendar or reminder window."""
+    try:
+        return next_cron_occurrence(expression, after, zone)
+    except CroniterBadDateError:
+        # The slots already found are still valid when there is no later date.
+        return None
+
+
 def upcoming_occurrences(task: dict, until: datetime, limit: int, now: datetime = None) -> list:
     """The instants an enabled task fires at, from its next run up to ``until``, as epoch seconds.
 
@@ -192,15 +203,15 @@ def upcoming_occurrences(task: dict, until: datetime, limit: int, now: datetime 
     if now is not None:
         now = scheduled_reference_time(task, now)
         if at < now and kind == "cron" and schedule.get("expression"):
-            at = next_cron_occurrence(schedule["expression"], now, zone)
+            at = _next_cron_slot(schedule["expression"], now, zone)
         elif at < now and kind == "interval" and (schedule.get("seconds") or 0) > 0:
             steps = -(-(now - at).total_seconds() // schedule["seconds"])
             at = at + timedelta(seconds=steps * schedule["seconds"])
     found = []
-    while at <= until and len(found) < limit:
+    while at is not None and at <= until and len(found) < limit:
         found.append(at)
         if kind == "cron" and schedule.get("expression"):
-            at = next_cron_occurrence(schedule["expression"], at, zone)
+            at = _next_cron_slot(schedule["expression"], at, zone)
         elif kind == "interval" and (schedule.get("seconds") or 0) > 0:
             at = at + timedelta(seconds=schedule["seconds"])
         else:
@@ -221,7 +232,9 @@ def occurrences_between(task: dict, start: float, end: float, limit: int = 2000)
     if kind == "cron" and schedule.get("expression"):
         at = datetime.fromtimestamp(start - 1) if zone is None else datetime.fromtimestamp(start - 1, UTC)
         while len(found) < limit:
-            at = next_cron_occurrence(schedule["expression"], at, zone)
+            at = _next_cron_slot(schedule["expression"], at, zone)
+            if at is None:
+                break
             instant = at.timestamp()
             if instant >= end:
                 break
