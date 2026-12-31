@@ -248,9 +248,9 @@ function _memberImHTML(member) {
         </div>`;
     }
     if (!memberLink) {
-        // Picking someone gives them the member's rights, so it is an admin's
-        // to do; members prove an account is theirs with a code.
-        const start = accountIsAdmin() ? 'openMemberPick()' : 'startMemberLink()';
+        // Picking someone hands over their chat account, so it is the owner's
+        // to do; everyone else proves an account is theirs with a code.
+        const start = !account || account.role === 'owner' ? 'openMemberPick()' : 'startMemberLink()';
         return `${rows}<button type="button" class="agent-btn agent-btn-ghost" onclick="${start}"${member.disabled ? ' disabled' : ''}>${escapeHtml(t('members_im_link'))}</button>`;
     }
     return `${rows}<div class="member-link">

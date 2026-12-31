@@ -781,20 +781,21 @@ def update_contact_profile(contact_id: int, *, name: str = "", avatar: str = "")
 def fill_contact_names(source: str, instance_id: str, names: Dict[str, str]) -> int:
     """Name the contacts of one channel instance that have no name yet, from a
     {external_id: name} map (a chat's member list). Returns how many rows were
-    named; a name already stored is never overwritten."""
+    named; a real name already stored is never overwritten."""
+    from agent.task.targets import has_real_name
+
     filled = 0
     with _db(write=True) as conn:
         for external_id, name in names.items():
             external_id = str(external_id or "").strip()
             name = str(name or "").strip()
-            if not external_id or not name:
+            if not external_id or not has_real_name(name):
                 continue
-            cur = conn.execute(
-                "UPDATE guest_contacts SET name = ? WHERE source = ? AND instance_id = ?"
-                " AND kind = 'user' AND external_id = ? AND name = ''",
-                (name, source, instance_id, external_id),
-            )
-            filled += cur.rowcount or 0
+            row = _contact_row(conn, instance_id, "user", "external_id", external_id)
+            if row is None or row["source"] != source or has_real_name(row["name"]):
+                continue
+            conn.execute("UPDATE guest_contacts SET name = ? WHERE id = ?", (name, row["id"]))
+            filled += 1
     return filled
 
 

@@ -6,10 +6,12 @@ download.
 
 import json
 import os
+import re
 import time
 
 import web
 
+from agent import members
 from channel.web.api.files import _reveal_path
 from channel.web.core._common import _can_reveal_in_file_manager, _require_auth
 from common.log import logger
@@ -17,6 +19,16 @@ from common.utils import tail_lines
 from config import get_data_root
 
 _TAIL_LINE_LIMIT = 200
+
+# A credential written out as a quoted key and value, as older logs have them.
+_CREDENTIAL = re.compile(
+    r"""(['"]\w*(?:secret|token|password|api_key|aes_key)['"]:\s*['"])[^'"]+(['"])""", re.IGNORECASE)
+
+
+def _masked(text: str) -> str:
+    """``text`` as the console hands it out. With members, several people
+    read the log and none of them may see a key."""
+    return _CREDENTIAL.sub(r"\1********\2", text) if members.has_members() else text
 
 
 class LogsHandler:
@@ -41,7 +53,7 @@ class LogsHandler:
                     f.seek(0, 2)
                     try:
                         chunk = ''.join(tail_lines(log_path, _TAIL_LINE_LIMIT, end_offset=f.tell()))
-                        payload = json.dumps({"type": "init", "content": chunk}, ensure_ascii=False)
+                        payload = json.dumps({"type": "init", "content": _masked(chunk)}, ensure_ascii=False)
                         initialized = True
                         yield f"data: {payload}\n\n".encode('utf-8')
                     except Exception as e:
@@ -55,7 +67,7 @@ class LogsHandler:
                             f.seek(0)
                         line = f.readline()
                         if line:
-                            payload = json.dumps({"type": "line", "content": line}, ensure_ascii=False)
+                            payload = json.dumps({"type": "line", "content": _masked(line)}, ensure_ascii=False)
                             yield f"data: {payload}\n\n".encode('utf-8')
                         else:
                             yield b": keepalive\n\n"
@@ -86,6 +98,15 @@ def _stream_file(handle, chunk_size=_DOWNLOAD_CHUNK_BYTES):
         handle.close()
 
 
+def _stream_masked(handle):
+    """The log a line at a time, so a key is never split between two chunks."""
+    try:
+        for line in handle:
+            yield _masked(line.decode('utf-8', errors='replace')).encode('utf-8')
+    finally:
+        handle.close()
+
+
 class LogsDownloadHandler:
     """Serve the full run.log as a file download for offline troubleshooting.
 
@@ -112,7 +133,7 @@ class LogsDownloadHandler:
         web.header('Content-Disposition', f'attachment; filename="{fname}"')
         web.header('Cache-Control', 'no-store')
         # No Content-Length: the app keeps appending to run.log while it streams.
-        return _stream_file(handle)
+        return _stream_masked(handle) if members.has_members() else _stream_file(handle)
 
 
 class LogsRevealHandler:

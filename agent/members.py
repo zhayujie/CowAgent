@@ -513,19 +513,21 @@ def new_link_code(member_id: str) -> Dict[str, Any]:
 def try_link(text: Any, source: str, instance_id: str, external_id: str, person_id: str = "",
              name: str = "") -> Optional[str]:
     """The answer to a ``/bind`` message, or None when the text is not one or
-    no code is open."""
+    there are no members to link to."""
     match = _LINK_RE.match(str(text or "").strip())
     if not match or not external_id:
         return None
+    expired = i18n.t("绑定码已失效，请在成员页重新生成。",
+                     "This code has expired. Get a new one on the member's page.")
     with _lock:
         now = time.time()
         if not any(now < v["expires"] for v in _links.values()):
-            return None
+            return expired if has_members() else None
         _link_failures[:] = [t for t in _link_failures if now - t < LINK_TTL]
         entry = _links.get(match.group(1))
         if len(_link_failures) >= _LINK_ATTEMPTS or not entry or now >= entry["expires"]:
             _link_failures.append(now)
-            return i18n.t("绑定码无效或已过期。", "This code is invalid or has expired.")
+            return expired
         _links.pop(match.group(1))
     try:
         link(entry["member_id"], source, instance_id, external_id, person_id, name)

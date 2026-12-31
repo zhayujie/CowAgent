@@ -296,7 +296,7 @@ def test_a_code_links_an_im_account_for_every_bot(env):
     assert contacts.resolve(_ctx("hi"), CHANNEL).member_id == lin.id
     assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2"), CHANNEL).member_id == lin.id
     assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2")).member_id == ""
-    assert contacts.resolve(_ctx(command, sender="ou_9")).reply is None  # used up
+    assert "expired" in contacts.resolve(_ctx(command, sender="ou_9"), CHANNEL).reply  # used up
 
 
 def test_a_linked_role_applies_to_the_turn(env):
@@ -402,13 +402,23 @@ def test_an_unknown_contact_creates_no_member(app):
     assert made["reason"] == "not_found" and not members.has_members()
 
 
-def test_a_member_links_only_their_own_account_without_a_code(app):
+def test_only_the_owner_hands_out_an_account_without_a_code(app):
     lin, wu = _add(), _add("Wu", "wu")
     _contact()
+    members.link(wu.id, "feishu", "feishu", "ou_1")
     client = Client(app, "secret-1", "lin")
-    assert client.status("GET", "/api/members/contacts") == "200"
-    assert client.status("POST", f"/api/members/{wu.id}/identities", instance_id="feishu", id="ou_1") == "403"
-    assert client("POST", f"/api/members/{lin.id}/identities", instance_id="feishu", id="ou_1")["status"] == "success"
+    pick = {"instance_id": "feishu", "id": "ou_1"}
+    assert client.status("GET", "/api/members/contacts") == "403"
+    assert client.status("POST", f"/api/members/{lin.id}/identities", **pick) == "403"
+    assert client.status("POST", "/api/members", name="Alt", username="alt", password="secret-1", contact=pick) == "403"
+    assert members.find_by_identity("feishu", "feishu", "ou_1").id == wu.id
+    assert len(members.list_members()) == 3  # the owner, Lin and Wu: no new account
+
+
+def test_a_code_that_is_no_longer_open_says_so(env):
+    assert contacts.resolve(_ctx("/bind 123456"), CHANNEL).reply is None  # no members: left to the Agent
+    _add()
+    assert "expired" in contacts.resolve(_ctx("/bind 123456"), CHANNEL).reply
 
 
 # -- folders ------------------------------------------------------------------------------
@@ -780,3 +790,36 @@ def test_a_new_task_takes_attachments_like_a_follow_up(app, monkeypatch):
     task = st.get_task_store().get_task(made["task"]["id"])
     assert task["title"] == "Summarise this"
     assert task["prompt"].startswith("Summarise this\n") and "/x/a.pdf]" in task["prompt"] and "/x/b.png]" in task["prompt"]
+
+
+def test_a_placeholder_name_gives_way_to_a_real_one_or_the_members(app):
+    lin = _add()
+    _contact("ou_1", "用户", instance="feishu", person_id="on_1")
+    _contact("ou_2", "", instance="feishu-2", person_id="on_1")
+    members.link(lin.id, "feishu", "feishu", "ou_1", "on_1")
+    owner = Client(app, "owner-password")
+
+    def shown():
+        listed, = owner("GET", "/api/members/contacts")["contacts"]
+        member = next(m for m in owner("GET", "/api/members")["members"] if m["id"] == lin.id)
+        identity, = member["identities"]
+        return listed["name"], identity["name"], identity["avatar"]
+
+    assert shown() == ("Lin", "Lin", "")  # never "用户" or the raw id
+    assert store.fill_contact_names("feishu", "feishu", {"ou_1": "用户"}) == 0
+    # What another bot learns shows on the account that was linked.
+    _contact("ou_2", "Lin W", instance="feishu-2", avatar="https://example.com/a.png", person_id="on_1")
+    assert shown() == ("Lin W", "Lin W", "https://example.com/a.png")
+    assert store.fill_contact_names("feishu", "feishu", {"ou_1": "Lin Wang"}) == 1
+
+
+def test_the_log_shows_no_credentials_to_members(env):
+    from channel.channel_instances import ChannelInstance
+    from channel.web.api.logs import _masked
+
+    instance = ChannelInstance("feishu-1", "feishu", credentials={"feishu_app_secret": "s3cretvalue"})
+    assert "s3cretvalue" not in f"{[instance]}"
+    old = "credentials={'feishu_app_id': 'cli_1', 'feishu_app_secret': 's3cretvalue'}"
+    assert _masked(old) == old  # nobody to keep it from
+    _add()
+    assert _masked(old) == "credentials={'feishu_app_id': 'cli_1', 'feishu_app_secret': '********'}"
