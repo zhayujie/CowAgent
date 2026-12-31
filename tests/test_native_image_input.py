@@ -492,6 +492,18 @@ def test_vision_shows_the_image_again_for_one_request(workspace):
     assert _says(model.requests[2], _TOOL_IMAGE_ATTACHED)
 
 
+def test_reused_call_id_attaches_the_image_only_after_the_matching_result(workspace):
+    calls = [_PROBE(), _call("vision", image="tmp/photo.png", question="q"), _PROBE()]
+    for call in calls:
+        call["choices"][0]["delta"]["tool_calls"][0]["id"] = "call_0"
+    model = _Scripted(*calls, _say("done"))
+
+    _run(workspace, model)
+
+    assert _sent(model) == [1, 0, 1, 0]
+    assert _has_note(model.requests[2][-1], _TOOL_IMAGE_ATTACHED)
+
+
 def test_vision_in_the_first_reply_shows_the_image_again(workspace):
     model = _Scripted(_call("vision", image="tmp/photo.png", question="q"), _say("done"))
 

@@ -37,6 +37,38 @@ _READ_AGAIN = "This file is already attached above; listen to or watch it direct
 _READ_SHOWN = "The file from the tool result above is attached: "
 
 
+def _tool_results(message: Dict) -> List[Dict]:
+    content = message.get("content")
+    if message.get("role") != "user" or not isinstance(content, list):
+        return []
+    return [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"]
+
+
+def tool_media_results(messages: List[Dict], files: List[tuple]) -> Dict[str, Dict]:
+    """Match each (call ID, path) to its result block, keyed by path.
+
+    IDs can repeat across replies. Only results since the last assistant
+    message can belong to tools that just ran.
+    """
+    if not files:
+        return {}
+    results = {}
+    for msg in reversed(messages):
+        if msg.get("role") == "assistant":
+            break
+        for block in _tool_results(msg):
+            results[block.get("tool_use_id")] = block
+    return {path: results[call_id] for call_id, path in files if call_id in results}
+
+
+def media_paths(message: Dict, files: Dict[str, Dict]) -> List[str]:
+    """Only the original result owns a file, even if a later result is identical."""
+    if not files:
+        return []
+    results = {id(block) for block in _tool_results(message)}
+    return [path for path, owner in files.items() if id(owner) in results]
+
+
 class RunMedia:
     def __init__(self, executor):
         self._ex = executor
@@ -49,8 +81,10 @@ class RunMedia:
         self._endpoint = None
         # What each file became: its block, or the MediaError it failed with.
         self._built: Dict[str, Any] = {}
-        # Files opened with ``read``, as (tool_use_id, path).
-        self._read: List[tuple] = []
+        # A read runs before its result block exists. Once it does, the
+        # file goes with that block for as long as it stays in context.
+        self._pending: List[tuple] = []
+        self._read: Dict[str, Dict] = {}
 
     def close(self) -> None:
         self._uploads.close()
@@ -76,6 +110,13 @@ class RunMedia:
         request because a fallback can switch the model mid-run."""
         self.in_request = False
         self._set_endpoint(endpoint_for(self._ex.model) if self._reader() is not None else None)
+        if self._read:
+            # Compaction can remove a result. Allow another read to show its file again.
+            present = {id(block) for msg in self._ex.messages for block in _tool_results(msg)}
+            self._read = {path: block for path, block in self._read.items() if id(block) in present}
+        if self._pending:
+            self._read.update(tool_media_results(self._ex.messages, self._pending))
+            self._pending.clear()
         # A file ``read`` promised still needs a word when it can't be sent.
         return self._endpoint is not None or bool(self._read)
 
@@ -86,7 +127,7 @@ class RunMedia:
             return parts
         if message is self._ex.run_user_message:
             return [self._with_content(parts[0], self._query_blocks(message))] + parts[1:]
-        held = self._held_by(message)
+        held = media_paths(message, self._read)
         if held:
             shown = []
             for path in held:
@@ -136,13 +177,6 @@ class RunMedia:
             content = [_text(str(content or ""))]
         return {**message, "content": content + extra}
 
-    def _held_by(self, message: Dict) -> List[str]:
-        content = message.get("content")
-        if not self._read or not isinstance(content, list):
-            return []
-        ids = {b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"}
-        return [path for tool_id, path in self._read if tool_id in ids]
-
     # ------------------------------------------------------------------ #
     # The read tool
     # ------------------------------------------------------------------ #
@@ -159,11 +193,11 @@ class RunMedia:
         self._set_endpoint(endpoint_for(self._ex.model))
         if self._endpoint is None:
             return None
-        if any(held == path for _, held in self._read) or self._sent_with_query(path):
+        if path in self._read or any(held == path for _, held in self._pending) or self._sent_with_query(path):
             return ToolResult.success(_READ_AGAIN)
         block = self._block(path)
         if isinstance(block, dict):
-            self._read.append((tool_use_id, path))
+            self._pending.append((tool_use_id, path))
             return ToolResult.success(_READ_ATTACHED)
         result = self._ex.tools["read"].execute_tool(arguments)
         if isinstance(result.result, dict):
