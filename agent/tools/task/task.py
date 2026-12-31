@@ -432,7 +432,11 @@ class TaskTool(BaseTool):
                 f"Task #{task['id']} is one run of a schedule; what it does next is not sent "
                 "back here. To change future runs, edit the schedule instead.",
             ))
-        text = follow_text(reply_to_task(task["id"], message, member_of(self._run_context())), task["id"])
+        from agent.task.overview import conversation_of
+
+        context = self._run_context()
+        mode = reply_to_task(task["id"], message, member_of(context), conversation_of(context))
+        text = follow_text(mode, task["id"])
         if not text:
             return ToolResult.fail(i18n.t(
                 f"任务 #{task['id']} 现在没能接收这条补充，请稍后再试。",

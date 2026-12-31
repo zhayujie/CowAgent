@@ -542,7 +542,7 @@ class TelegramChannel(ChatChannel):
         user = update.effective_user
         is_group = chat.type in ("group", "supergroup")
         if is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 return f"tg_group_{chat.id}"
             return f"tg_group_{chat.id}_{user.id}"
         return f"tg_user_{user.id}"
@@ -564,7 +564,7 @@ class TelegramChannel(ChatChannel):
 
         cmsg = context["msg"]
         if cmsg.is_group:
-            if conf().get("group_shared_session", True):
+            if conf().get("group_shared_session", False):
                 context["session_id"] = cmsg.other_user_id
             else:
                 context["session_id"] = f"{cmsg.from_user_id}:{cmsg.other_user_id}"

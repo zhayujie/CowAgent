@@ -792,7 +792,7 @@ class DingTalkChanel(ChatChannel, dingtalk_stream.ChatbotHandler):
         file_cache = get_file_cache()
         
         # 群聊的 session_id
-        if conf().get("group_shared_session", True):
+        if conf().get("group_shared_session", False):
             session_id = cmsg.other_user_id  # conversation_id
         else:
             # from_user_id is the conversation id for DingTalk groups; the sender is actual_user_id

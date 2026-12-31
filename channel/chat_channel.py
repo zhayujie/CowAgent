@@ -156,14 +156,16 @@ class ChatChannel(Channel):
                     ]
                 ):
                     # Check global group_shared_session config first
-                    group_shared_session = conf().get("group_shared_session", True)
+                    group_shared_session = conf().get("group_shared_session", False)
                     if group_shared_session:
                         # All users in the group share the same session
                         session_id = group_id
                     else:
                         # Check group-specific whitelist (legacy behavior)
                         group_chat_in_one_session = conf().get("group_chat_in_one_session", [])
-                        session_id = cmsg.actual_user_id
+                        # Person and group: the bare person id is also their
+                        # private chat (DingTalk), which must stay out of the group.
+                        session_id = f"{cmsg.actual_user_id}:{group_id}"
                         if any(
                             [
                                 group_name in group_chat_in_one_session,

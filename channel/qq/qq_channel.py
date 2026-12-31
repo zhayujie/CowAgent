@@ -600,7 +600,7 @@ class QQChannel(ChatChannel):
         """
         if not is_group:
             return qq_msg.from_user_id
-        if conf().get("group_shared_session", True):
+        if conf().get("group_shared_session", False):
             return qq_msg.other_user_id
         return f"{qq_msg.from_user_id}:{qq_msg.other_user_id}"
 
