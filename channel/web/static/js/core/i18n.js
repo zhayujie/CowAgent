@@ -1143,7 +1143,7 @@ const I18N = {
 
         assets_history: '改动记录', assets_unavailable: '这台设备暂不支持（缺少 dulwich 组件）',
         assets_join_addr: '地址或配对链接',
-        assets_git_url: '仓库地址', assets_git_token: '访问令牌',
+        assets_git_url: '仓库地址', assets_git_username: '用户名', assets_git_token: '访问令牌',
         assets_joined: '已开始同步',
         assets_syncing: '正在同步…', assets_synced_at: '{t}同步过', assets_waiting: '等待第一次同步',
         assets_just_now: '刚刚', assets_minutes_ago: '{n} 分钟前', assets_hours_ago: '{n} 小时前',
@@ -2422,7 +2422,7 @@ const I18N = {
 
         assets_history: '改動紀錄', assets_unavailable: '這台裝置暫不支援（缺少 dulwich 元件）',
         assets_join_addr: '位址或配對連結',
-        assets_git_url: '倉庫位址', assets_git_token: '存取權杖',
+        assets_git_url: '倉庫位址', assets_git_username: '使用者名稱', assets_git_token: '存取權杖',
         assets_joined: '已開始同步',
         assets_syncing: '正在同步…', assets_synced_at: '{t}同步過', assets_waiting: '等待第一次同步',
         assets_just_now: '剛剛', assets_minutes_ago: '{n} 分鐘前', assets_hours_ago: '{n} 小時前',
@@ -3700,7 +3700,7 @@ const I18N = {
 
         assets_history: 'Change history', assets_unavailable: 'Not available on this device (dulwich is missing)',
         assets_join_addr: 'Address or pairing link',
-        assets_git_url: 'Repository URL', assets_git_token: 'Access token',
+        assets_git_url: 'Repository URL', assets_git_username: 'Username', assets_git_token: 'Access token',
         assets_joined: 'Syncing started',
         assets_syncing: 'Syncing…', assets_synced_at: 'Synced {t}', assets_waiting: 'Waiting for the first sync',
         assets_just_now: 'just now', assets_minutes_ago: '{n} min ago', assets_hours_ago: '{n} h ago',
