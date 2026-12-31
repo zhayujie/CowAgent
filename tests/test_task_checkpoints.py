@@ -55,6 +55,15 @@ def test_scheduled_runs_ask_through_request_approval(store):
     assert "定时任务" in prompt and "request_approval" in prompt
 
 
+def test_first_round_asks_once_to_keep_lessons_from_feedback():
+    from agent.task.runner import _build_prompt, _learning_note
+
+    for source in ("chat", st.SOURCE_SCHEDULE):
+        task = {"id": 1, "source": source, "prompt": "do it"}
+        assert _build_prompt(task).count(_learning_note()) == 1
+        assert _build_prompt({**task, "run_count": 2, "pending_input": "and this"}) == "and this"
+
+
 # --- request_approval -------------------------------------------------------------
 
 def test_request_approval_parks_once_and_replays_the_decision(store):
