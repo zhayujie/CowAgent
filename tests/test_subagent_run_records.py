@@ -174,6 +174,7 @@ class SubagentRunRecordTest(unittest.TestCase):
                 self.assertFalse(supervisor.is_alive())
                 self.assertEqual(failures, [])
                 self.assertEqual(results[0]["status"], "cancelled" if cancel else "timeout")
+                self.assertEqual([state["status"] for _, state in states], ["running", results[0]["status"]])
                 self.assertEqual(states[-1], (0, results[0]))
                 reported = list(states)
                 if not slow_open:
