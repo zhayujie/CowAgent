@@ -34,23 +34,44 @@ _SYSTEM_ASSET_PREFIXES = ("memory/", "memory\\", "knowledge/", "knowledge\\")
 _SYSTEM_ASSET_FILES = ("MEMORY.md", "AGENT.md", "USER.md", "RULE.md")
 
 
+def _strip_leading_dot_slash(rel_path: str) -> str:
+    p = rel_path or ""
+    while p.startswith("./") or p.startswith(".\\"):
+        p = p[2:]
+    return p
+
+
 def _is_system_asset_rel(rel_path: str) -> bool:
     """True if a relative path points at a state_root-anchored system asset."""
-    p = (rel_path or "").lstrip("./")
+    p = _strip_leading_dot_slash(rel_path)
     return p in _SYSTEM_ASSET_FILES or p.startswith(_SYSTEM_ASSET_PREFIXES)
+
+
+def _trusted_knowledge_dir(identity):
+    """Return the Agent's knowledge dir, following only the shared knowledge symlink."""
+    from common.state_dir import knowledge_dir, shared_root
+
+    knowledge = knowledge_dir(identity)
+    if knowledge.is_symlink():
+        shared_knowledge = (shared_root() / "knowledge").resolve()
+        resolved = knowledge.resolve(strict=False)
+        if resolved != shared_knowledge:
+            raise ValueError("Knowledge directory symlink escapes the shared knowledge root")
+        return resolved
+    return knowledge
 
 
 def _system_workspace_service(agent_id: str = None, rel_path: str = None):
     from agent.workspace.service import WorkspaceService
     from common.runtime_identity import RuntimeIdentity
-    from common.state_dir import knowledge_dir, state_root_str
+    from common.state_dir import state_root_str
     # HTTP handlers resolve their requested Agent explicitly; they do not
     # install its runtime identity. A project's system-file fallback must
     # follow that same Agent instead of the ambient/default workspace.
     identity = RuntimeIdentity(agent_id=agent_id) if agent_id else None
     root = state_root_str(identity)
-    if rel_path and rel_path.lstrip("./").startswith(("knowledge/", "knowledge\\")):
-        knowledge = knowledge_dir(identity)
+    if rel_path and _strip_leading_dot_slash(rel_path).startswith(("knowledge/", "knowledge\\")):
+        knowledge = _trusted_knowledge_dir(identity)
         # Keep the public knowledge/... path while validating its narrower root.
         WorkspaceService(str(knowledge)).to_workspace_rel(os.path.join(str(knowledge.parent), rel_path))
         root = str(knowledge.parent)
@@ -144,9 +165,11 @@ class WorkspaceResolveHandler:
             else:
                 try:
                     entry = svc.stat_file(raw_path)
-                except FileNotFoundError:
-                    # Memory/knowledge live in state_root, not the project. Retry
-                    # there so their cards still preview when a project is open.
+                except (FileNotFoundError, ValueError):
+                    # Memory/knowledge live in state_root (or the shared knowledge
+                    # root when linked via symlink), not the project. Retry there
+                    # so their cards still preview when a project is open or when
+                    # knowledge/ is a shared link.
                     if _is_system_asset_rel(raw_path):
                         entry = _system_workspace_service(params.agent or params.agent_id or None, raw_path).stat_file(raw_path)
                     else:
@@ -192,20 +215,28 @@ def _editable_target(raw_path: str, session_id: str = None, agent_id: str = None
     try:
         rel = svc.to_workspace_rel(raw_path)
     except ValueError:
+        # Relative knowledge/... paths escape the Agent's own workspace when
+        # knowledge/ is a symlink to the shared knowledge base.
+        if not os.path.isabs(os.path.expanduser(raw_path)) and _is_system_asset_rel(raw_path):
+            return _system_workspace_service(agent_id, raw_path), raw_path
         # Absolute paths may also name this Agent's state or its selected
         # knowledge directory, never arbitrary files in the shared root.
         try:
             return system, system.to_workspace_rel(raw_path)
         except ValueError:
             from common.runtime_identity import RuntimeIdentity
-            from common.state_dir import knowledge_dir
             from agent.workspace.service import WorkspaceService
             identity = RuntimeIdentity(agent_id=agent_id) if agent_id else None
-            knowledge = knowledge_dir(identity)
+            knowledge = _trusted_knowledge_dir(identity)
             knowledge_rel = WorkspaceService(str(knowledge)).to_workspace_rel(raw_path)
             return WorkspaceService(str(knowledge.parent)), os.path.join(knowledge.name, knowledge_rel)
-    if _is_system_asset_rel(rel) and not os.path.isfile(svc.resolve(rel)):
-        return _system_workspace_service(agent_id, rel), rel
+    if _is_system_asset_rel(rel):
+        try:
+            in_svc = os.path.isfile(svc.resolve(rel))
+        except ValueError:
+            in_svc = False
+        if not in_svc:
+            return _system_workspace_service(agent_id, rel), rel
     return svc, rel
 
 
