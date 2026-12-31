@@ -33,7 +33,7 @@ def _clean(value) -> str:
 def _read(env_file: str) -> dict:
     env_vars = {}
     if os.path.exists(env_file):
-        with open(env_file, "r", encoding="utf-8") as f:
+        with open(env_file, "r", encoding="utf-8-sig") as f:
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:

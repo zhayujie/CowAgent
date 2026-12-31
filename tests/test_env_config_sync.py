@@ -9,6 +9,7 @@ import os
 from unittest.mock import patch
 
 import pytest
+from dotenv import dotenv_values
 
 from agent.tools.env_config.env_config import EnvConfig
 from bridge.agent_initializer import AgentInitializer
@@ -143,3 +144,17 @@ def test_clearing_keeps_a_different_value_set_with_env_config(console):
 
     assert stored()["LINKAI_API_KEY"] == "fake-from-tool"
     assert os.environ["LINKAI_API_KEY"] == "fake-from-tool"
+
+
+def test_a_byte_order_mark_does_not_lose_the_first_key():
+    path = os.path.expanduser("~/.cow/.env")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(b"\xef\xbb\xbfBOCHA_API_KEY=test-first\r\nSECOND=2\r\n")
+
+    conf()["open_ai_api_key"] = "test-configured"
+    sync()
+    env_set("OTHER_KEY", "3")
+
+    assert stored()["BOCHA_API_KEY"] == "test-first"
+    assert dotenv_values(path)["BOCHA_API_KEY"] == "test-first"
