@@ -116,6 +116,6 @@
   },
   "overrides": {
     "js-yaml": "4.3.1",
-    "linkify-it": "5.0.2"
+    "linkify-it": "5.0.5"
   }
 }
