@@ -139,6 +139,9 @@ def test_decision_settles_once(store):
     ("驳回 5 改成明天发", ("reject", "5", "改成明天发", None)),
     ("reject 3", ("reject", "3", "", None)),
     ("驳回", ("reject", None, "", None)),
+    ("继续修改 5 改成明天发", ("reject", "5", "改成明天发", None)),
+    ("繼續修改#5", ("reject", "5", "", None)),
+    ("Request changes 3 run tests", ("reject", "3", "run tests", None)),
     ("通过 5 选 2", ("approve", "5", "", 1)),
     ("通过 选1", ("approve", None, "", 0)),
     ("approve 3 option 2", ("approve", "3", "", 1)),
@@ -147,7 +150,8 @@ def test_parse_decisions(text, expected):
     assert parse(text) == expected
 
 
-@pytest.mark.parametrize("text", ["通过了吗", "通过率是多少", "驳回原因是什么", "ok", "hello", "同意", "拒绝"])
+@pytest.mark.parametrize("text", ["通过了吗", "通过率是多少", "驳回原因是什么", "ok", "hello", "同意", "拒绝",
+                                  "继续修改，把标题改短", "request changes"])
 def test_parse_ignores_chat(text):
     assert parse(text) is None
 

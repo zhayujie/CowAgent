@@ -33,7 +33,7 @@ description: "作業を Agent にバックグラウンドで任せ、会話を�
 
 - **承認（Approve）**: 計画どおり続行します。
 - **選択肢を選ぶ**: Agent が複数の案を示した場合はボタンで表示され、選んだ案で続行します。
-- **却下（Reject）**: Agent がコメントに沿ってやり方を変えます。
+- **修正を依頼（Request changes）**: Agent がコメントに沿ってやり方を変えます。
 
 <Frame>
   <img src="https://cdn.jsdelivr.net/gh/zhayujie/cowagent-assets@main/screenshots/en/task-inbox.png" alt="受信箱と承認" width="800" />
@@ -44,7 +44,7 @@ description: "作業を Agent にバックグラウンドで任せ、会話を�
 IM のチャットに届く承認依頼:
 
 - **Feishu**: 承認カードが届き、コメントを入力してボタンで処理できます。Feishu アプリの「Events & Callbacks → Callbacks」に `card.action.trigger` を追加してください。詳しくは [Feishu チャネル設定](/ja/channels/feishu) を参照してください。未設定の場合は、カード下部の案内に従ってテキストで返信します。
-- **その他のチャネル**: テキストの通知が届きます。`approve 3` または `reject 3 理由` と返信し、選択肢がある場合は `approve 3 option 2` と返信します（`3` はタスク番号）。同じタスクに承認待ちが複数ある場合は、メッセージに示された `3.2` のような番号を使います。保留中の項目が 1 件だけなら番号は省略でき、承認メッセージを引用して返信することもできます。
+- **その他のチャネル**: テキストの通知が届きます。`approve 3` または `request changes 3 理由` と返信し、選択肢がある場合は `approve 3 option 2` と返信します（`3` はタスク番号）。同じタスクに承認待ちが複数ある場合は、メッセージに示された `3.2` のような番号を使います。保留中の項目が 1 件だけなら番号は省略でき、承認メッセージを引用して返信することもできます。
 
 承認依頼を送ったチャットでそのタスクについて続けて尋ねると（番号を挙げる、関連メッセージを引用する、進捗を聞くなど）、返信の下に承認ボタンがもう一度表示されます。詳細は繰り返しません。ボタンに対応しないチャネルでは返信方法が 1 行で添えられます。コンソールの会話でも返信の下に表示されます。
 
@@ -117,7 +117,7 @@ Webhook のイベントは `approval_pending`、`task_done`、`task_failed` で�
   "task_id": 12,
   "approval_id": 3,
   "title": "Weekly issue report",
-  "text": "[Task #12 approval] \"Weekly issue report\" asks you: Push code\nAction: bash  git push origin main\nReply \"approve 12\" or \"reject 12 <reason>\""
+  "text": "[Task #12 approval] \"Weekly issue report\" asks you: Push code\nAction: bash  git push origin main\nReply \"approve 12\" or \"request changes 12 <reason>\""
 }
 ```
 

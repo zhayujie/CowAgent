@@ -57,8 +57,8 @@ def reply_line(approval: dict, task: dict) -> str:
     if options:
         listed = " / ".join(f"{i} {o}" for i, o in enumerate(options, 1))
         return i18n.t(
-            f"待审批 #{number} {title}：回复「通过 {number} 选 N」（{listed}）或「驳回 {number} 原因」",
+            f"待审批 #{number} {title}：回复「通过 {number} 选 N」（{listed}）或「继续修改 {number} 原因」",
             f"Approval #{number} {title}: reply \"approve {number} option N\" ({listed}) "
-            f"or \"reject {number} <reason>\"")
-    return i18n.t(f"待审批 #{number} {title}：回复「通过 {number}」或「驳回 {number} 原因」",
-                  f"Approval #{number} {title}: reply \"approve {number}\" or \"reject {number} <reason>\"")
+            f"or \"request changes {number} <reason>\"")
+    return i18n.t(f"待审批 #{number} {title}：回复「通过 {number}」或「继续修改 {number} 原因」",
+                  f"Approval #{number} {title}: reply \"approve {number}\" or \"request changes {number} <reason>\"")

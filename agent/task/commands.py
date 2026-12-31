@@ -1,6 +1,6 @@
 """Chat replies the program settles itself, without the conversation's model.
 
-``try_handle``: approve or reject by task number ("通过 5" / "驳回 5 原因";
+``try_handle``: approve or reject by task number ("通过 5" / "继续修改 5 原因";
 "通过 5 选 2" picks an approval's second option), typed out or sent quoting
 the approval's card. It runs before the message is queued.
 
@@ -29,9 +29,9 @@ _REF = r"(\d+(?:\.\d+)?|A\d+)"
 _APPROVE_RE = re.compile(
     rf"^(通过|批准|同意|approve)\s*#?{_REF}?(?:\s*(?:选项?|option)\s*(\d+))?\s*$", re.IGNORECASE)
 _REJECT_RE = re.compile(
-    rf"^(驳回|拒绝|reject)(?:\s*#?{_REF})?(?:[\s,，:：]+(.*))?$", re.IGNORECASE | re.DOTALL)
+    rf"^(驳回|拒绝|继续修改|繼續修改|reject|request\s+changes)(?:\s*#?{_REF})?(?:[\s,，:：]+(.*))?$", re.IGNORECASE | re.DOTALL)
 # Everyday words that count as a decision only with a number or a quoted card.
-_NEEDS_REF = frozenset({"同意", "拒绝"})
+_NEEDS_REF = frozenset({"同意", "拒绝", "继续修改", "繼續修改", "request changes"})
 
 # The heading an approval card starts with (see notify). Only the start of
 # the quote is searched, so a card quoted by a channel that puts a title
@@ -70,7 +70,7 @@ def parse(text: str, quoted: bool = False) -> Optional[Tuple[str, Optional[str],
         if not m:
             return None
         decision, number, note = "reject", m.group(2), (m.group(3) or "").strip()
-    if not number and not quoted and m.group(1) in _NEEDS_REF:
+    if not number and not quoted and " ".join(m.group(1).lower().split()) in _NEEDS_REF:
         return None
     return decision, number.upper() if number else None, note, choice
 
@@ -307,5 +307,5 @@ def _decide(decision: str, number: Optional[str], note: str,
                       f"Approved {named} with \"{picked}\"; carrying on.")
     if decision == "approve":
         return i18n.t(f"已通过 {named}，继续执行。", f"Approved {named}; carrying on.")
-    return i18n.t(f"已驳回 {named}，会按你的意见调整。",
-                  f"Rejected {named}; adjusting per your note.")
+    return i18n.t(f"已要求修改 {named}，会按你的意见调整。",
+                  f"Requested changes on {named}; adjusting per your note.")

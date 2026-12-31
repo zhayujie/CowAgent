@@ -49,9 +49,9 @@ def checkpoint_message(approval: dict) -> str:
             + ". Go on as planned; do not ask about this again.",
         )
     return i18n.t(
-        f"[审批结果] 用户驳回了 #{aid}「{title}」，意见：{note or '（未填写）'}。"
+        f"[审批结果] 用户要求修改 #{aid}「{title}」，意见：{note or '（未填写）'}。"
         "不要按原计划执行，按用户意见调整；调整后的方案仍需确认时可以再次请求。",
-        f"[Approval result] The user rejected #{aid} \"{title}\". Note: {note or '(none given)'}. "
+        f"[Approval result] The user requested changes to #{aid} \"{title}\". Note: {note or '(none given)'}. "
         "Do not go ahead as planned; adjust to the note, and ask again if the new plan needs approval.",
     )
 

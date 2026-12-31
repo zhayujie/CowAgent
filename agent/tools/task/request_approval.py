@@ -47,7 +47,7 @@ class RequestApprovalTool(BaseTool):
                     "Optional. When there is more than one way to go on, 2-4 of them as short "
                     "button labels (under 15 characters), recommended first, e.g. "
                     "[\"Merge now\", \"Fix it, then merge\", \"Ask the author\"]. They replace the "
-                    "plain Approve button; the user can still reject with a note. Omit for a yes/no."
+                    "plain Approve button; the user can still request changes with a note. Omit for a yes/no."
                 ),
             },
             "note_hint": {
