@@ -127,3 +127,11 @@ def test_an_unreadable_file_falls_back_to_the_built_in_menu(menu_path):
     menu_path.parent.mkdir(parents=True)
     menu_path.write_text("{not json", encoding="utf-8")
     assert _get()["menu"] is None
+
+
+def test_a_hand_edited_file_with_a_bom_is_still_read(menu_path):
+    # Notepad and other Windows editors save UTF-8 with a BOM.
+    menu_path.parent.mkdir(parents=True)
+    menu = clean_menu(_menu(_builtin("chat"), _builtin("logs", hidden=True)))
+    menu_path.write_text(json.dumps(menu), encoding="utf-8-sig")
+    assert _get()["menu"] == menu
