@@ -262,6 +262,9 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
     if cancel_event.is_set():
         return run_record.finish(_unfinished(index, template, "cancelled", _PARENT_CANCELLED))
     started = time.monotonic()
+    # Opening the run record can outlast the budget. Announce the worker
+    # first so a timeout during that write has a matching start event.
+    _notify(on_state, index, {"status": "running", "subagent_type": template.name})
     run_id = uuid.uuid4().hex[:12]
     # Before identity_scope below, so the parent's run id is still ambient.
     run_store = _open_run(parent, run_id, template)
@@ -269,7 +272,6 @@ def _run_one(parent, template, task: SubagentTask, index: int, cancel_event,
     if cancel_event.is_set():
         return run_record.finish(_unfinished(index, template, "cancelled", _PARENT_CANCELLED))
     result: Dict[str, Any] = {"task_index": index, "subagent_type": template.name}
-    _notify(on_state, index, {"status": "running", "subagent_type": template.name})
 
     child_events = None
     if on_event:

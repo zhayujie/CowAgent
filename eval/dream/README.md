@@ -16,7 +16,9 @@ python conflict.py --tag smoke --limit 3
 value and the newer one that replaces it) plus 3 random distractor sessions,
 seeded by question id. It replays them on their own dates and asks the judge to
 label the final MEMORY.md: new value only, both values side by side, old value
-only, or missing. Abstention questions are excluded.
+only, or missing. Abstention questions are excluded. A question whose model calls
+fail, or whose judge reply has no label, is left out of both rows and counted as
+`failed`.
 
 `growth.py` records the core memory's size after each day. The summary averages
 the 10 conversations over the first 19 days, the length of the shortest one.

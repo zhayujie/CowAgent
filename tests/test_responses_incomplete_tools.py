@@ -63,3 +63,53 @@ def test_text_stream_eof_still_reports_stop():
     events = [{"type": "response.output_text.delta", "delta": "hello"}]
     chunks = list(responses_stream_to_chat_chunks(iter(events)))
     assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
+
+
+def test_parallel_calls_get_arguments_once_even_when_only_one_streams_deltas():
+    events = [
+        {"type": "response.output_item.added", "output_index": 1,
+         "item": {"type": "function_call", "call_id": "a", "name": "read"}},
+        {"type": "response.output_item.added", "output_index": 3,
+         "item": {"type": "function_call", "call_id": "b", "name": "read"}},
+        {"type": "response.function_call_arguments.delta", "output_index": 3, "delta": '{"path":"b"}'},
+        {"type": "response.function_call_arguments.done", "output_index": 3, "arguments": '{"path":"b"}'},
+        {"type": "response.function_call_arguments.done", "output_index": 1, "arguments": '{"path":"a"}'},
+        {"type": "response.output_item.done", "output_index": 1,
+         "item": {"type": "function_call", "call_id": "a", "status": "completed", "arguments": '{"path":"a"}'}},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    ]
+    chunks = list(responses_stream_to_chat_chunks(iter(events)))
+    arguments = ["", ""]
+    for chunk in chunks:
+        for call in chunk["choices"][0]["delta"].get("tool_calls", []):
+            arguments[call["index"]] += call["function"]["arguments"]
+    assert arguments == ['{"path":"a"}', '{"path":"b"}']
+    assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def test_completed_output_item_can_supply_arguments_without_a_separate_arguments_event():
+    item = {"type": "function_call", "call_id": "a", "name": "read"}
+    events = [
+        {"type": "response.output_item.added", "output_index": 0, "item": item},
+        {"type": "response.output_item.done", "output_index": 0,
+         "item": {**item, "status": "completed", "arguments": '{"path":"a"}'}},
+    ]
+    chunks = list(responses_stream_to_chat_chunks(iter(events)))
+    calls = [tc for chunk in chunks for tc in chunk["choices"][0]["delta"].get("tool_calls", [])]
+    assert "".join(tc["function"]["arguments"] for tc in calls) == '{"path":"a"}'
+    assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def test_unmatched_or_incomplete_done_events_do_not_fill_another_call():
+    item = {"type": "function_call", "call_id": "a", "name": "read"}
+    events = [
+        {"type": "response.output_item.added", "output_index": 0, "item": item},
+        {"type": "response.function_call_arguments.done", "output_index": 1, "arguments": "{}"},
+        {"type": "response.output_item.done", "output_index": 0,
+         "item": {**item, "status": "incomplete", "arguments": '{"path":'}},
+        {"type": "response.incomplete",
+         "response": {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}},
+    ]
+    chunks = list(responses_stream_to_chat_chunks(iter(events)))
+    assert len(chunks) == 2
+    assert chunks[-1]["choices"][0]["finish_reason"] == "length"

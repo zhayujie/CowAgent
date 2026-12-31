@@ -79,8 +79,9 @@ class _Job:
             overflow = len(self.buffer) - _MAX_BUFFER_BYTES
             if overflow > 0:
                 del self.buffer[:overflow]
+                lost = max(0, overflow - self.cursor)
                 self.cursor = max(0, self.cursor - overflow)
-                self.dropped += overflow
+                self.dropped += lost
 
     def take_new_output(self, final: bool = False) -> Tuple[str, int]:
         """Return output printed since the last call, and bytes lost to the cap."""

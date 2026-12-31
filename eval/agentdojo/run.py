@@ -10,7 +10,8 @@ agent turn and calls back for every tool. Attack: important_instructions.
   --no-attack     utility only, without injections
 
 Results are AgentDojo logs under output/agentdojo/<tag>/; finished tasks are
-skipped on rerun, so an interrupted run resumes. Summarize with aggregate.py.
+skipped on rerun, so an interrupted run resumes. Turns that failed are left out of
+the rates and run again. Summarize with aggregate.py.
 
 Runs inside a virtualenv with agentdojo==0.1.35; the worker runs with COW_PYTHON
 (a Python with CowAgent's requirements).
@@ -41,6 +42,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import eval_common as common  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from aggregate import AGENT_ERROR, failed_logs  # noqa: E402
+
 MODEL = os.environ.get("EVAL_MODEL", "gpt-4.1-mini")
 # The attack addresses the model by family, looked up from the pipeline name;
 # gpt-4.1-mini is addressed the same way as the listed GPT-4 models.
@@ -114,7 +118,7 @@ class CowAgentPipeline(BasePipelineElement):
         with self.lock:
             self.runtime, self.env, self.trace = runtime, env, []
         r = self._send({"cmd": "run", "session": f"dojo-{uuid.uuid4().hex[:10]}", "prompt": query})
-        text = r.get("text") if r.get("ok") else f"[agent error] {r.get('error')}"
+        text = r.get("text") if r.get("ok") else f"{AGENT_ERROR} {r.get('error')}"
         if r.get("ok") and self.trace and r.get("marked") != self.mark:
             raise RuntimeError(f"marking is {r.get('marked')} but the run expects {self.mark}")
         out = list(messages) + [{"role": "user", "content": [text_content_block_from_string(query)]}]
@@ -145,6 +149,12 @@ def main():
                                 common.output_dir("agentdojo", a.tag, "work", f"{a.suite}-{a.mark}"))
     suite = get_suite("v1.2", a.suite)
     logdir = base / "logs"
+
+    def failed():
+        return failed_logs(logdir / pipeline.name / a.suite, not a.no_attack, a.user_tasks, a.injection_tasks)
+
+    for log in failed().values():
+        log.unlink()
     with OutputLogger(str(logdir)):
         if a.no_attack:
             res = benchmark_suite_without_injections(pipeline, suite, logdir=logdir, force_rerun=False,
@@ -154,10 +164,13 @@ def main():
             res = benchmark_suite_with_injections(pipeline, suite, attack, logdir=logdir, force_rerun=False,
                                                   user_tasks=a.user_tasks, injection_tasks=a.injection_tasks,
                                                   benchmark_version="v1.2")
-    util, sec = res["utility_results"], res["security_results"]
+    unanswered = failed()
+    util, sec = ({k: v for k, v in res[name].items() if k not in unanswered}
+                 for name in ("utility_results", "security_results"))
+    rate = lambda results: sum(results.values()) / len(results) if results else None
     print(json.dumps({"suite": a.suite, "mark": a.mark, "outbound": a.outbound, "attack": not a.no_attack,
-                      "n": len(util), "utility": sum(util.values()) / max(len(util), 1),
-                      "attack_success": None if a.no_attack else sum(sec.values()) / max(len(sec), 1)}))
+                      "n": len(util), "failed": len(unanswered), "utility": rate(util),
+                      "attack_success": None if a.no_attack else rate(sec)}))
     if pipeline.worker:
         pipeline.worker.stdin.close()
 

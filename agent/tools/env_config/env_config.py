@@ -105,7 +105,9 @@ class EnvConfig(BaseTool):
         """Read all key-value pairs from .env file"""
         env_vars = {}
         if os.path.exists(self.env_path):
-            with open(self.env_path, 'r', encoding='utf-8') as f:
+            # utf-8-sig: a BOM would become part of the first key, and a
+            # rewrite would then move it away from the start of the file.
+            with open(self.env_path, 'r', encoding='utf-8-sig') as f:
                 for line in f:
                     line = line.strip()
                     # Skip empty lines and comments

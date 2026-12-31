@@ -126,6 +126,16 @@ class McpHttpStatusError(IOError):
         self.code = code
 
 
+def _matches_post_id(reply: dict, expected_id) -> bool:
+    """Check a JSON-RPC reply returned directly in the HTTP POST body."""
+    rid = reply.get("id")
+    if rid is None:
+        # A server that could not parse the request can report an error with a null ID.
+        return "result" not in reply and bool(reply.get("error"))
+    # In Python, True compares equal to the first request ID (1).
+    return type(rid) is type(expected_id) and rid == expected_id
+
+
 def _iter_sse_lines(stream):
     """Ignore one leading UTF-8 BOM per stream and tolerate stray bytes."""
     for index, raw_line in enumerate(stream):
@@ -829,7 +839,8 @@ class McpClient:
             self._sse_pending[rid] = waiter
         try:
             direct = self._sse_post(message, deadline)
-            if direct is not None:
+            # A stale POST body must not displace the matching event on the stream.
+            if direct is not None and _matches_post_id(direct, rid):
                 return direct
             remaining = deadline - time.monotonic()
             try:
@@ -1178,7 +1189,10 @@ class McpClient:
             raw = resp.read().decode("utf-8")
             if not raw:
                 return {}
-            return json.loads(raw)
+            reply = json.loads(raw)
+            if isinstance(reply, dict) and reply and not _matches_post_id(reply, expected_id):
+                raise IOError(f"[MCP:{self.name}] HTTP response ID does not match request {expected_id}")
+            return reply
 
     def _replace_expired_http_session(self, expired_session_id: str) -> None:
         """Replace an expired Streamable HTTP session once across callers."""

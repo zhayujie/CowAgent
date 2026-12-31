@@ -247,6 +247,7 @@ export const SyncSetupDialog: React.FC<{
   const { items, activeId, status, refreshStatus } = useInstanceStore()
   const [hub, setHub] = useState('self')
   const [url, setUrl] = useState('')
+  const [username, setUsername] = useState('')
   const [token, setToken] = useState('')
   const [link, setLink] = useState('')
   const [code, setCode] = useState('')
@@ -298,7 +299,7 @@ export const SyncSetupDialog: React.FC<{
       } else if (hub === 'code') {
         await syncCall(null, { action: 'join', link: linkText, code: code.trim() }, selfName)
       } else if (hub === 'git') {
-        await syncCall(null, { action: 'git', url: url.trim(), token: token.trim() }, selfName)
+        await syncCall(null, { action: 'git', url: url.trim(), username: username.trim(), token: token.trim() }, selfName)
       } else if (hubItem) {
         await track(hubItem.id, () => syncCall(hubItem, { action: 'host' }, selfName), true)
         await track(
@@ -392,6 +393,15 @@ export const SyncSetupDialog: React.FC<{
                 autoComplete="off"
                 placeholder="https://github.com/you/cow-memory.git"
                 onChange={(e) => setUrl(e.target.value)}
+              />
+            </Field>
+            <Field label={t('assets_git_username')}>
+              <TextInput
+                value={username}
+                disabled={busy}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setUsername(e.target.value)}
               />
             </Field>
             <Field label={t('assets_git_token')} hint={t('sync_git_token_hint')}>

@@ -13,6 +13,8 @@ is exactly the case where nothing changed and there is nothing to embed.
 """
 
 import asyncio
+import errno
+import os
 from pathlib import Path
 
 import pytest
@@ -191,3 +193,51 @@ def test_a_present_but_unreadable_page_keeps_its_rows(tmp_path, shared):
     asyncio.run(manager.sync())
 
     assert _indexed(manager, "knowledge") == {"knowledge/page.md"}
+
+
+@pytest.mark.parametrize("source", ["memory", "knowledge"])
+@pytest.mark.parametrize("force", [False, True])
+def test_directory_scan_failure_preserves_indexed_notes(tmp_path, shared, monkeypatch, source, force):
+    manager = _manager(tmp_path / "workspace")
+    root = manager.config.get_memory_dir() if source == "memory" else shared / "knowledge"
+    folder = root / "notes"
+    folder.mkdir()
+    note = folder / "page.md"
+    note.write_text("QUARTZ7731", encoding="utf-8")
+    sibling = root / "notes-old.md"
+    sibling.write_text("LANTERN4419", encoding="utf-8")
+    manager.sync_files()
+    assert manager.storage.search_keyword("QUARTZ7731")
+
+    sibling.unlink()
+    scandir = os.scandir
+
+    def deny_listing(path):
+        if not isinstance(path, int) and Path(path) == folder:
+            raise PermissionError(errno.EACCES, "Access denied", str(folder))
+        return scandir(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "scandir", deny_listing)
+        if force:
+            with pytest.raises(PermissionError):
+                manager.sync_files(force=True)
+            # A rebuild must publish all files together or leave the old index intact.
+            assert manager.storage.search_keyword("LANTERN4419")
+        else:
+            manager.sync_files()
+            assert not manager.storage.search_keyword("LANTERN4419")
+        assert manager.storage.search_keyword("QUARTZ7731")
+        if not force:
+            assert manager._dirty
+            (root / "new.md").write_text("SAPPHIRE337", encoding="utf-8")
+            manager.sync_files()
+            assert manager.storage.search_keyword("SAPPHIRE337")
+            assert manager.storage.search_keyword("QUARTZ7731")
+            assert manager._dirty
+
+    # Once the directory is readable again, actual deletions must take effect.
+    note.unlink()
+    manager.sync_files()
+    assert not manager.storage.search_keyword("QUARTZ7731")
+    assert not manager._dirty

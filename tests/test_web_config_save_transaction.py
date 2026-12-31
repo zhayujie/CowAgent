@@ -11,7 +11,7 @@ import web
 
 import config
 from channel.web.api.auth import AuthCheckHandler, AuthLoginHandler
-from channel.web.api.config import ConfigHandler
+from channel.web.api.config import ConfigHandler, ExternalApiHandler
 
 
 @pytest.fixture
@@ -29,10 +29,10 @@ def console(tmp_path, monkeypatch):
     path.write_text(json.dumps(seed), encoding="utf-8")
     config.load_config()
     app = web.application(
-        ("/api/config", "ConfigHandler", "/auth/login", "AuthLoginHandler",
-         "/auth/check", "AuthCheckHandler"),
-        {"ConfigHandler": ConfigHandler, "AuthLoginHandler": AuthLoginHandler,
-         "AuthCheckHandler": AuthCheckHandler},
+        ("/api/config", "ConfigHandler", "/api/external_api", "ExternalApiHandler",
+         "/auth/login", "AuthLoginHandler", "/auth/check", "AuthCheckHandler"),
+        {"ConfigHandler": ConfigHandler, "ExternalApiHandler": ExternalApiHandler,
+         "AuthLoginHandler": AuthLoginHandler, "AuthCheckHandler": AuthCheckHandler},
         autoreload=False,
     )
 
@@ -218,3 +218,76 @@ def test_concurrent_successes_keep_the_committed_and_live_values_in_order(consol
     assert config.conf()["enable_thinking"] is expected_thinking
     assert saved["subagent"]["enabled"] is (not same_key)
     assert config.conf()["subagent"] == saved["subagent"]
+
+
+def test_external_api_post_serializes_with_config_save(console, monkeypatch):
+    app, post, path, _ = console
+    import os
+    replace = os.replace
+    first_persisted = threading.Event()
+    second_started = threading.Event()
+    second_done = threading.Event()
+    release_first = threading.Event()
+    first_thread = None
+
+    def requests_started(handler):
+        if threading.current_thread().name != first_thread:
+            second_started.set()
+        return handler()
+
+    app.add_processor(requests_started)
+
+    def pause_first_replace(source, target):
+        replace(source, target)
+        if threading.current_thread().name == first_thread:
+            first_persisted.set()
+            assert release_first.wait(5), "first request was not released"
+
+    monkeypatch.setattr(os, "replace", pause_first_replace)
+
+    def first():
+        nonlocal first_thread
+        first_thread = threading.current_thread().name
+        return post({"enable_thinking": True})
+
+    def second():
+        try:
+            return app.request(
+                "/api/external_api", method="POST",
+                headers={"Content-Type": "application/json"},
+                data=json.dumps({"action": "enable"}),
+            )
+        finally:
+            second_done.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        earlier = pool.submit(first)
+        try:
+            assert first_persisted.wait(5)
+            later = pool.submit(second)
+            assert second_started.wait(5)
+            second_done.wait(1)
+        finally:
+            release_first.set()
+        results = [earlier.result(timeout=5), later.result(timeout=5)]
+
+    assert all(json.loads(result.data)["status"] == "success" for result in results)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["enable_thinking"] is True
+    assert config.conf()["enable_thinking"] is True
+    assert saved["external_api_enabled"] is True
+    assert saved["external_api_token"].startswith("sk-cow-")
+    assert config.conf()["external_api_enabled"] is True
+    assert config.conf()["external_api_token"] == saved["external_api_token"]
+
+
+def test_external_api_post_rejects_non_object_json(console):
+    app, _, _, _ = console
+    response = app.request(
+        "/api/external_api", method="POST",
+        headers={"Content-Type": "application/json"},
+        data="[]",
+    )
+    body = json.loads(response.data)
+    assert body["status"] == "error"
+    assert "JSON object" in body["message"]

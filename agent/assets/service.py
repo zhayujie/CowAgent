@@ -526,9 +526,13 @@ class AssetService:
         if not url.startswith(("https://", "http://")):
             raise SyncError("Use the repository's https address", "invalid")
         parts = urlsplit(url)
+        if parts.username and not username:
+            username = parts.username
         if not token and parts.password:
-            username, token = parts.username or "", parts.password
+            token = parts.password
         url = _strip_auth(url)
+        if not username and token:
+            username = _git_username_fallback(url)
         remote = Remote(url, username or ("git" if token else ""), token or "")
         try:
             head = remote.head()
@@ -626,6 +630,23 @@ def _parse_join(link: str, url: str, code: str):
     if url and not url.startswith(("http://", "https://")):
         url = "http://" + url
     return ([url] if url else []), (code or "").strip()
+
+
+
+def _git_username_fallback(url: str) -> str:
+    """Gitee rejects Basic Auth unless the username is the account name.
+
+    GitHub accepts any username with a token, so the historical default "git"
+    stays for every other host. For gitee.com, the repository owner in the path
+    is the usual account name when the client did not send one.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host == "gitee.com" or host.endswith(".gitee.com"):
+        owner = parts.path.strip("/").split("/", 1)[0]
+        if owner:
+            return owner
+    return "git"
 
 
 def _git_name(url: str) -> str:

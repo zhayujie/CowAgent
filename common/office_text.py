@@ -122,8 +122,40 @@ def pptx_slides_plain(file_path):
             target = targets.get(slide_id.get(f"{_R}id"), "")
             path = posixpath.normpath(posixpath.join("ppt", target)) if not target.startswith("/") else target[1:]
             if path in names:
-                slides.append(list(_plain_pptx_shapes(ElementTree.fromstring(archive.read(path)))))
+                slide = ElementTree.fromstring(archive.read(path))
+                _unwrap_alternate_content(slide)
+                slides.append(list(_plain_pptx_shapes(slide)))
     return slides
+
+
+def _unwrap_alternate_content(node):
+    """Put one version of content saved in several, such as a shape with an equation, directly in *node*.
+
+    python-pptx skips such shapes. Works on ElementTree and lxml elements.
+    """
+    children = []
+    changed = False
+    for child in node:
+        _unwrap_alternate_content(child)
+        if child.tag == f"{_MC}AlternateContent":
+            children.extend(_version_to_read(child))
+            changed = True
+        else:
+            children.append(child)
+    if changed:
+        node[:] = children
+
+
+def _version_to_read(alternate):
+    """The newest version with text. The versions for older programs, which come last, mostly repeat it."""
+    versions = [v for v in alternate if v.tag in (f"{_MC}Choice", f"{_MC}Fallback")]
+    for version in versions:
+        # The older version of a new kind of chart is only a notice that it cannot be shown.
+        if version.find(f"{_P}graphicFrame") is not None:
+            return version
+        if any((text.text or "").strip() for text in version.iter(f"{_A}t")):
+            return version
+    return versions[0] if versions else ()
 
 
 def _plain_pptx_shapes(node):
@@ -261,7 +293,16 @@ def pptx_slides(file_path):
         from pptx import Presentation
     except ImportError:
         return pptx_slides_plain(file_path)
-    return [list(iter_pptx_shape_text(slide.shapes)) for slide in Presentation(file_path).slides]
+    slides = []
+    for slide in Presentation(file_path).slides:
+        _unwrap_alternate_content(slide.element)
+        try:
+            lines = list(iter_pptx_shape_text(slide.shapes))
+        except Exception:
+            # python-pptx fails on some shapes that were wrapped until now, such as ink.
+            lines = list(_plain_pptx_shapes(slide.element))
+        slides.append(lines)
+    return slides
 
 def _sheet_rows(cached_sheet, formula_sheet):
     for cached_row, formula_row in zip(cached_sheet.iter_rows(), formula_sheet.iter_rows()):
