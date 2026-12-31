@@ -137,6 +137,8 @@ class MembersHandler:
                 "请先设置访问密码", "Set an access password first")))
         data = _body()
         try:
+            if data.get("contact"):
+                access.require_owner()
             contact = _contact(data["contact"]) if data.get("contact") else None
             member = members.create(data.get("name"), data.get("username"), data.get("password"),
                                     data.get("role") or members.MEMBER)
@@ -193,7 +195,7 @@ class MemberContactsHandler:
 
     def GET(self):
         _require_auth()
-        access.require_admin()
+        access.require_owner()
         from agent.guest import store
         from agent.guest.contacts import merge_contacts
         from agent.task.targets import channel_label
@@ -206,15 +208,12 @@ class MemberContactsHandler:
 
 class MemberIdentitiesHandler:
     def POST(self, member_id):
-        """Link someone who has talked to a bot, without a code. An admin's to
-        do: whoever is linked acts with the member's rights."""
+        """Link someone who has talked to a bot, without a code. The owner's
+        alone: everyone else proves an account is theirs with a code."""
         _require_auth()
-        person = access.require_admin()
+        person = access.require_owner()
         try:
             _, member = _editable(member_id)
-            if member.is_owner and not person.is_owner:
-                raise access.forbidden()
-            access.require_self_or_owner(member.id)
             _link_contact(member.id, _contact(_body()))
         except MemberError as e:
             return _error(e)

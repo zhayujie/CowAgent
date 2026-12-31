@@ -186,6 +186,15 @@ def claim_session(person: Member, session_id: str) -> None:
     members.claim_session(session_id, person.id)
 
 
+def require_owner() -> Member:
+    """For handing someone's chat account to a member without their code:
+    whoever holds it sees what that person says from then on."""
+    person = current()
+    if members.has_members() and not person.is_owner:
+        raise forbidden("Only the owner can do this")
+    return person
+
+
 def require_self_or_owner(member_id: str) -> None:
     """For what would let the caller act as someone else: their password and
     the chat accounts linked to them."""

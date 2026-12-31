@@ -1047,7 +1047,8 @@ function openContactEditor(index) {
 // after saving.
 async function _initContactEditMember(c) {
     const field = document.getElementById('contact-edit-member-field');
-    const linkable = c.kind === 'user' && c.channel_type !== 'web';
+    // Linking someone's account without their code is the owner's to do.
+    const linkable = c.kind === 'user' && c.channel_type !== 'web' && (!account || account.role === 'owner');
     field.classList.toggle('hidden', !linkable);
     if (!linkable) return;
     const edit = _contactEdit;

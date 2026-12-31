@@ -296,7 +296,7 @@ def test_a_code_links_an_im_account_for_every_bot(env):
     assert contacts.resolve(_ctx("hi"), CHANNEL).member_id == lin.id
     assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2"), CHANNEL).member_id == lin.id
     assert contacts.resolve(_ctx("hi", sender="ou_other", instance="feishu-2")).member_id == ""
-    assert contacts.resolve(_ctx(command, sender="ou_9")).reply is None  # used up
+    assert "expired" in contacts.resolve(_ctx(command, sender="ou_9"), CHANNEL).reply  # used up
 
 
 def test_a_linked_role_applies_to_the_turn(env):
@@ -402,13 +402,23 @@ def test_an_unknown_contact_creates_no_member(app):
     assert made["reason"] == "not_found" and not members.has_members()
 
 
-def test_a_member_links_only_their_own_account_without_a_code(app):
+def test_only_the_owner_hands_out_an_account_without_a_code(app):
     lin, wu = _add(), _add("Wu", "wu")
     _contact()
+    members.link(wu.id, "feishu", "feishu", "ou_1")
     client = Client(app, "secret-1", "lin")
-    assert client.status("GET", "/api/members/contacts") == "200"
-    assert client.status("POST", f"/api/members/{wu.id}/identities", instance_id="feishu", id="ou_1") == "403"
-    assert client("POST", f"/api/members/{lin.id}/identities", instance_id="feishu", id="ou_1")["status"] == "success"
+    pick = {"instance_id": "feishu", "id": "ou_1"}
+    assert client.status("GET", "/api/members/contacts") == "403"
+    assert client.status("POST", f"/api/members/{lin.id}/identities", **pick) == "403"
+    assert client.status("POST", "/api/members", name="Alt", username="alt", password="secret-1", contact=pick) == "403"
+    assert members.find_by_identity("feishu", "feishu", "ou_1").id == wu.id
+    assert len(members.list_members()) == 3  # the owner, Lin and Wu: no new account
+
+
+def test_a_code_that_is_no_longer_open_says_so(env):
+    assert contacts.resolve(_ctx("/bind 123456"), CHANNEL).reply is None  # no members: left to the Agent
+    _add()
+    assert "expired" in contacts.resolve(_ctx("/bind 123456"), CHANNEL).reply
 
 
 # -- folders ------------------------------------------------------------------------------
