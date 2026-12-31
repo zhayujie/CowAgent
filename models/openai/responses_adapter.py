@@ -390,6 +390,7 @@ def responses_stream_to_chat_chunks(
     ``response.function_call_arguments.delta`` events keyed by ``output_index``;
     we map each output index to a stable ``tool_calls`` index and forward the
     id/name once (on the ``output_item.added`` event) then argument deltas.
+    Some calls carry their arguments only in a final ``done`` event.
     """
     # output_index -> tool_calls stream index
     tool_index_map: Dict[int, int] = {}
@@ -437,13 +438,30 @@ def responses_stream_to_chat_chunks(
                 }]})
             continue
 
-        if etype == "response.function_call_arguments.delta":
+        if etype in ("response.function_call_arguments.delta", "response.function_call_arguments.done",
+                     "response.output_item.done"):
             out_idx = event.get("output_index", 0)
+            if etype == "response.function_call_arguments.delta":
+                delta = event.get("delta")
+            else:
+                # A parallel call can skip deltas even when its siblings stream.
+                # Only fill a known call that has received no arguments yet.
+                if "output_index" not in event or out_idx not in tool_index_map or out_idx in argument_parts:
+                    continue
+                source = event
+                if etype == "response.output_item.done":
+                    source = event.get("item")
+                    if not isinstance(source, dict) or source.get("type") != "function_call":
+                        continue
+                    if source.get("status") != "completed":
+                        continue
+                delta = source.get("arguments")
+                if not isinstance(delta, str):
+                    continue
             if out_idx not in tool_index_map:
                 tool_index_map[out_idx] = next_tool_index
                 next_tool_index += 1
                 saw_tool_call = True
-            delta = event.get("delta")
             if delta:
                 argument_parts.setdefault(out_idx, []).append(str(delta))
                 yield _text_chunk(model, {"tool_calls": [{
