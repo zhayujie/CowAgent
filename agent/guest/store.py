@@ -47,10 +47,10 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date
 from typing import Any, Dict, Iterator, List, Optional
 
 from common.log import logger
+from common.timezone import now_in_timezone
 from common.utils import constant_time_equals
 
 _lock = threading.RLock()
@@ -513,7 +513,7 @@ def verify_file(slug: str, session_id: str, vpath: str, expires: int, sig: str) 
 
 
 def _today() -> str:
-    return date.today().isoformat()
+    return now_in_timezone().date().isoformat()
 
 
 def _bump_usage(slug: str, visitor_id: str, questions: int = 0, tokens: int = 0) -> None:
