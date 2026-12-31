@@ -137,6 +137,38 @@ function setApprovalBlockError(el, message) {
     err.textContent = message;
 }
 
+// ---- Under a reply -------------------------------------------------------------
+
+const APPROVAL_REF_TASK = /(?:(?:任务|审批)\s*\[?#|\b(?:task|approval)\s*\[?#|\/task\/|#task-)(\d+)/gi;
+
+// The buttons of a pending approval, under a reply about its task. The same
+// block as in the inbox, without the details, so settling one settles all.
+function attachPendingApprovals(botEl) {
+    if (!botEl) return;
+    let prev = botEl.previousElementSibling;
+    while (prev && !prev.classList.contains('user-message-group')) prev = prev.previousElementSibling;
+    const answer = botEl.querySelector('.answer-content');
+    const text = `${(answer && answer.dataset.rawMd) || ''}\n${prev ? prev.textContent : ''}`;
+    const tasks = new Set(Array.from(text.matchAll(APPROVAL_REF_TASK), m => +m[1]));
+    if (!tasks.size) return;
+    refreshApprovals().then(() => {
+        const host = botEl.querySelector('.media-content');
+        if (!host) return;
+        approvalPending
+            .filter(a => tasks.has(a.task_id))
+            .slice(0, 3)
+            .forEach(a => {
+                if (host.querySelector(`.approval-block[data-approval-id="${a.id}"]`)) return;
+                const label = `#${a.task_id} ${a.task_title || ''}`;
+                const block = renderApprovalBlock({ ...a, summary: '', label }, { compact: true });
+                // The task's number is the only one shown here.
+                block.querySelector('.aid').remove();
+                host.appendChild(block);
+            });
+        scrollChatToBottom();
+    });
+}
+
 // ---- Deciding ----------------------------------------------------------------
 
 function postApprovalDecision(appr, payload) {

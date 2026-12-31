@@ -46,6 +46,8 @@ Approvals sent to an IM chat:
 - **Feishu**: an approval card arrives where you can add a note and tap a button. Add `card.action.trigger` under **Events & Callbacks → Callbacks** in the Feishu app, see [Feishu channel setup](/channels/feishu). Without it, reply in text as the bottom of the card explains.
 - **Other channels**: a text notice arrives. Reply `approve 3` or `reject 3 <reason>`, or `approve 3 option 2` when there are options; `3` is the task number. When a task has several pending approvals, use the number given in the message, such as `3.2`. The number can be left out when only one item is pending, and you can also quote the approval message and reply.
 
+When you follow up on a task in the chat its approval was sent to (naming its number, quoting a message about it or asking how it is going), the approval's buttons come again under the reply, without repeating the details. Channels without buttons get a one-line reply instruction. Console conversations show them under the reply too.
+
 ## Task details
 
 Click a card on the board to open the task's detail page (`/task/<id>`):
