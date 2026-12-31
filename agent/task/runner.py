@@ -15,6 +15,7 @@ on. Waiting tasks stay as they are.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import uuid
@@ -27,6 +28,7 @@ from agent.task import store as st
 from agent.task.settings import task_settings
 
 ORIGIN_CONTEXT_LIMIT = 1500
+FOLLOW_CONTEXT_LIMIT = 800
 RESULT_MEMORY_LIMIT = 4000
 TASK_CHANNEL_TYPE = "task"
 _POLL_SECONDS = 3.0
@@ -363,6 +365,11 @@ def _build_prompt(task: dict) -> str:
     if context:
         parts.append(i18n.t("发起任务时的对话摘录：\n", "Excerpt of the conversation it came from:\n") + context)
     parts.append(i18n.t("任务内容：\n", "Task:\n") + (task.get("prompt") or ""))
+    parts.append(i18n.t(
+        "之后用户追问时给出的要求、偏好或纠正，如果以后做同类任务还用得上，写进记忆或知识库。",
+        "When a follow-up brings a requirement, preference or correction that later work of this kind "
+        "will need, record it in memory or the knowledge base.",
+    ))
     if task_url_note(task):
         parts.append(task_url_note(task))
     from agent.task.checkpoints import brief_note
@@ -848,6 +855,10 @@ def reply_to_task(task_id: int, message: str, member=None,
             told = f"{member.name}: {message}"
     else:
         member = None
+    excerpt = _chat_excerpt(conversation)
+    if excerpt:
+        # For the task only: its transcript shows the message as it was sent.
+        told += i18n.t("\n\n[补充这条时的对话摘录]\n", "\n\n[Excerpt of the chat this came from]\n") + excerpt
     if conversation and conversation.get("session_id"):
         # Before the hand-over: the round may finish as soon as it has the input.
         store.note_follow_up(task_id, conversation)
@@ -1017,7 +1028,8 @@ def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "sche
 
 
 def origin_context_summary(messages, limit: int = ORIGIN_CONTEXT_LIMIT) -> str:
-    """The last few text turns of a conversation, newest kept, within ``limit``."""
+    """The last few text turns of a conversation, newest kept, within ``limit``,
+    then the files that came up in them."""
     lines = []
     for msg in reversed(list(messages or [])[-12:]):
         role = msg.get("role")
@@ -1036,5 +1048,51 @@ def origin_context_summary(messages, limit: int = ORIGIN_CONTEXT_LIMIT) -> str:
         lines.append(f"{who}: {text[:400]}")
         if sum(len(x) for x in lines) > limit:
             break
-    summary = "\n".join(reversed(lines))
-    return summary[-limit:]
+    summary = "\n".join(reversed(lines))[-limit:]
+    files = _attachments_in(list(messages or [])[-12:])
+    if files:
+        summary += "\n" + i18n.t("对话中的附件：", "Attachments in the conversation: ") + " ".join(files)
+    return summary
+
+
+# How channels and the console write an attached file into a message.
+_ATTACHED_RE = re.compile(r"\[(?:图片|文件|视频|文件夹): [^\]\n]+\]")
+
+
+def _attachments_in(messages, limit: int = 10) -> list:
+    """Files the user attached or the Agent sent, newest last. Read from the
+    whole text, which the excerpt's clipping would cut paths from."""
+    found = []
+    for msg in messages:
+        content = msg.get("content")
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": str(content or "")}]
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text":
+                found += _ATTACHED_RE.findall(block.get("text") or "")
+            elif block.get("type") == "tool_use" and block.get("name") == "send":
+                path = (block.get("input") or {}).get("path")
+                if path:
+                    found.append(f"[{i18n.t('文件', 'file')}: {path}]")
+    return list(dict.fromkeys(found))[-limit:]
+
+
+def _chat_excerpt(conversation: Optional[dict]) -> str:
+    """What was just said in the chat a follow-up came from, so "as we said"
+    means something to the task. "" when it cannot be read."""
+    session_id = (conversation or {}).get("session_id")
+    if not session_id:
+        return ""
+    try:
+        bridge, agent_id = _get_bridge(), conversation.get("agent_id") or None
+        agent = bridge.get_cached_agent(session_id, agent_id=agent_id)
+        if agent is not None:
+            with agent.messages_lock:
+                messages = list(agent.messages)
+        else:
+            messages = bridge.get_conversation_store(agent_id).load_messages(session_id, max_turns=4)
+        return origin_context_summary(messages, FOLLOW_CONTEXT_LIMIT)
+    except Exception as e:
+        logger.debug(f"[Task] No excerpt for the follow-up: {e}")
+        return ""

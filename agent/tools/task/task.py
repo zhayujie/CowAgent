@@ -67,7 +67,8 @@ _CREATE_PARAMS = {
     },
     "prompt": {
         "type": "string",
-        "description": "For create: the complete brief, written for someone who has not seen this conversation.",
+        "description": "For create: the complete brief, written for someone who has not seen this conversation: "
+                       "what is wanted, what has already been decided or ruled out here, and the paths of files it needs.",
     },
     "checkpoints": {
         "type": "array",
@@ -209,7 +210,8 @@ class TaskTool(BaseTool):
                 **(_CREATE_PARAMS if can_create else {}),
                 "message": {
                     "type": "string",
-                    "description": "For follow: the user's instruction for the task, in full.",
+                    "description": "For follow: the user's instruction for the task, in full, with any conclusion "
+                                   "reached here and the paths of files it refers to.",
                 },
             },
             "required": ["action"],

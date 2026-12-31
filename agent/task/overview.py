@@ -31,6 +31,7 @@ def conversation_of(context) -> Dict[str, str]:
         "channel_type": str(context.get("channel_type") or ""),
         "receiver": str(context.get("receiver") or ""),
         "session_id": str(context.get("session_id") or ""),
+        "agent_id": str(context.get("agent_id") or ""),
     }
 
 
