@@ -1645,6 +1645,9 @@ function saveAgentCoreFile() {
 
 function startChatWithAgent(agentId) {
     if (!agentId) return;
+    // Settled here, not in newChat: a refused switch must not change the Agent.
+    if (typeof wsGuardUnsaved === 'function'
+        && !wsGuardUnsaved(() => startChatWithAgent(agentId))) return;
     activeAgentId = agentId;
     localStorage.setItem('cow_active_agent', activeAgentId);
     newChat(true);
