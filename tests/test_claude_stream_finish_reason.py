@@ -82,6 +82,32 @@ def test_tool_use_stream_keeps_finish_reason_on_tool_call_chunk(monkeypatch):
     assert finish_chunks[0]["choices"][0]["delta"].get("tool_calls")
 
 
+@pytest.mark.parametrize("stop_reason", ["tool_use", "max_tokens"])
+def test_stream_uses_initial_tool_input_only_for_a_completed_call_without_deltas(monkeypatch, stop_reason):
+    initial = {"path": "one.md", "limit": 2}
+    chunks = _stream(monkeypatch, [
+        {"type": "message_start", "message": {}},
+        {"type": "content_block_start", "index": 0,
+         "content_block": {"type": "tool_use", "id": "toolu_1", "name": "read", "input": initial}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1,
+         "content_block": {"type": "tool_use", "id": "toolu_2", "name": "read", "input": initial}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": '{"path":"two.md"}'}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": stop_reason}},
+        {"type": "message_stop"},
+    ])
+
+    args = {call["id"]: call["function"]["arguments"] for chunk in chunks
+            for choice in chunk["choices"] for call in choice["delta"].get("tool_calls", [])}
+    assert json.loads(args["toolu_2"]) == {"path": "two.md"}
+    if stop_reason == "tool_use":
+        assert json.loads(args["toolu_1"]) == initial
+    else:
+        assert args["toolu_1"] == ""
+
+
 def test_message_delta_without_stop_reason_emits_no_finish_reason_chunk(monkeypatch):
     chunks = _stream(monkeypatch, [
         {"type": "message_start", "message": {"usage": {"input_tokens": 10}}},
