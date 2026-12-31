@@ -20,6 +20,7 @@ from models.session_manager import SessionManager
 from bridge.context import ContextType, Context
 from bridge.reply import Reply, ReplyType
 from common.log import logger
+from common.utils import image_mime
 from config import conf
 from models.chatgpt.chat_gpt_session import ChatGPTSession
 
@@ -314,6 +315,7 @@ class GoogleGeminiBot(Bot):
             mime_type = mimetypes.guess_type(image_path)[0] or "image/png"
             if not mime_type.startswith("image/"):
                 mime_type = "image/png"
+            mime_type = image_mime(image_bytes, mime_type)
 
             return {
                 "inlineData": {

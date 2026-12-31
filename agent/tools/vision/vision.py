@@ -34,7 +34,7 @@ from agent.tools.utils.url_safety import validate_url_safe, safe_get
 from common import const
 from common.log import logger
 from common.media_download import MAX_IMAGE_BYTES, MediaTooLargeError, read_response
-from common.utils import expand_path
+from common.utils import expand_path, image_mime
 from config import conf
 from agent import env_layers
 
@@ -877,7 +877,9 @@ class Vision(BaseTool):
             mime_type = "image/jpeg"
         try:
             with open(file_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("ascii")
+                data = f.read()
+                mime_type = image_mime(data, mime_type)
+                b64 = base64.b64encode(data).decode("ascii")
         finally:
             if file_path != image and os.path.exists(file_path):
                 os.remove(file_path)
@@ -907,6 +909,7 @@ class Vision(BaseTool):
                 raise VisionAPIError(
                     f"Image too large: over {MAX_IMAGE_BYTES} bytes, url={url}"
                 ) from error
+            content_type = image_mime(image, content_type)
             b64 = base64.b64encode(image).decode("ascii")
         finally:
             resp.close()
