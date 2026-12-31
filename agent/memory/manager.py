@@ -46,9 +46,9 @@ def _fits_float32(vector: Sequence[float]) -> bool:
     return all(-_FLOAT32_MAX <= value <= _FLOAT32_MAX for value in vector)
 
 
-def _memory_markdown_files(memory_dir: Path):
+def _memory_markdown_files(memory_dir: Path, onerror=None):
     """Prune hidden directories and dream diaries before scanning their contents."""
-    for root, directories, filenames in os.walk(memory_dir):
+    for root, directories, filenames in os.walk(memory_dir, onerror=onerror):
         directories[:] = [name for name in directories if not name.startswith(".") and name != "dreams"]
         for name in filenames:
             if not name.startswith(".") and Path(name).match("*.md"):
@@ -530,13 +530,14 @@ class MemoryManager:
             files_before = -1  # unknown -> do not stamp
 
         files_to_scan: List[tuple] = []  # (file_path, source, scope, user_id)
+        scan_errors: List[OSError] = []
 
         memory_file = Path(workspace_dir) / "MEMORY.md"
         if memory_file.exists():
             files_to_scan.append((memory_file, "memory", "shared", None))
 
         if memory_dir.exists():
-            for file_path in _memory_markdown_files(memory_dir):
+            for file_path in _memory_markdown_files(memory_dir, onerror=scan_errors.append):
                 rel_parts = file_path.relative_to(workspace_dir).parts
                 if "daily" in rel_parts:
                     if "users" in rel_parts or len(rel_parts) > 3:
@@ -563,13 +564,19 @@ class MemoryManager:
             # scans the shared base rather than an empty (or missing) local one.
             knowledge_dir = Path(state_dir.knowledge_dir(base=workspace_dir))
             if knowledge_dir.exists():
-                for file_path in knowledge_dir.rglob("*.[mM][dD]"):
-                    # The root index.md / log.md only restate pages indexed on
-                    # their own, and change on every page write, which re-embeds
-                    # the whole file each time.
-                    if file_path.parent == knowledge_dir and file_path.name in ("index.md", "log.md"):
-                        continue
-                    files_to_scan.append((file_path, "knowledge", "shared", None))
+                for root, _, names in os.walk(knowledge_dir, onerror=scan_errors.append):
+                    directory = Path(root)
+                    for name in names:
+                        if not name.lower().endswith(".md"):
+                            continue
+                        # The root index and log only restate pages indexed on their own.
+                        if directory == knowledge_dir and name in ("index.md", "log.md"):
+                            continue
+                        files_to_scan.append((directory / name, "knowledge", "shared", None))
+
+        if force and scan_errors:
+            # A rebuild replaces the entire index, including any unvisited subtrees.
+            raise scan_errors[0]
 
         # Pass 1: inline chunking + change detection. Inlined (instead of
         # calling self._prepare_file_for_sync) so this method does not depend
@@ -594,6 +601,16 @@ class MemoryManager:
             # No resolvable shared root (registry not ready). The workspace
             # still covers every file that is not a shared fallback.
             pass
+
+        # A failed directory listing tells us nothing about deletions under it.
+        # Use the same keys as the scanned files, including shared knowledge.
+        protected = []
+        for error in scan_errors:
+            logger.warning(f"[MemoryManager] Cannot scan directory: {error}")
+            key = _index_rel_path(Path(error.filename), index_roots) if error.filename else None
+            # If the failing directory is unknown, defer all removals for this scan.
+            protected.append(key + "/" if key else "")
+        protected_prefixes = tuple(protected)
 
         scanned: Dict[str, set] = {}
 
@@ -666,6 +683,8 @@ class MemoryManager:
                 continue
             dropped = 0
             for stale_path in stale:
+                if stale_path.startswith(protected_prefixes):
+                    continue
                 try:
                     self.storage.delete_by_path(stale_path)
                     dropped += 1
@@ -677,9 +696,14 @@ class MemoryManager:
                     f"entries that are no longer on disk"
                 )
 
+        def finish_sync():
+            # Unvisited files may still need their staged vectors on the next sync.
+            if not scan_errors:
+                self.storage.clear_pending_embeddings()
+            self._dirty = bool(scan_errors)
+
         if not pending and not force:
-            self.storage.clear_pending_embeddings()
-            self._dirty = False
+            finish_sync()
             return
 
         # Pass 2: single batched embed across all pending chunks.
@@ -759,8 +783,7 @@ class MemoryManager:
             removed = self.storage.replace_index(
                 replacement_chunks, replacement_files, TextChunker.CHUNKER_VERSION
             )
-            self.storage.clear_pending_embeddings()
-            self._dirty = False
+            finish_sync()
             return removed
 
         self.storage.replace_files(replacement_chunks, replacement_files)
@@ -778,8 +801,7 @@ class MemoryManager:
             except Exception:
                 pass
 
-        self.storage.clear_pending_embeddings()
-        self._dirty = False
+        finish_sync()
 
     def flush_memory(
         self,
