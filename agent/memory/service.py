@@ -15,6 +15,7 @@ from typing import List, Optional
 
 from agent.memory.conversation_store import page_window
 from common.log import logger
+from common.timezone import configured_timezone
 
 
 class MemoryService:
@@ -241,7 +242,7 @@ class MemoryService:
     def _file_info(path: str, filename: str, file_type: str) -> dict:
         """Build a file metadata dict."""
         stat = os.stat(path)
-        updated_at = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        updated_at = datetime.fromtimestamp(stat.st_mtime, configured_timezone()).strftime("%Y-%m-%d %H:%M:%S")
         return {
             "filename": filename,
             "type": file_type,

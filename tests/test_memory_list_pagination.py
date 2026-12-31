@@ -31,6 +31,18 @@ def test_list_files_clamps_page_and_page_size(service, page, page_size, expected
     assert _names(result) == names
 
 
+def test_updated_at_uses_configured_timezone(service, tmp_path, monkeypatch):
+    import os
+
+    from config import conf
+
+    path = tmp_path / "memory" / "2026-10-05.md"
+    os.utime(path, (1767225600, 1767225600))  # 2026-01-01 00:00 UTC
+    for zone, expected in (("UTC", "2026-01-01 00:00:00"), ("Asia/Shanghai", "2026-01-01 08:00:00")):
+        monkeypatch.setitem(conf(), "timezone", zone)
+        assert service.list_files()["list"][0]["updated_at"] == expected
+
+
 def test_oversized_page_size_is_capped(service):
     assert service.list_files(page=1, page_size=10 ** 6)["page_size"] == 200
 
