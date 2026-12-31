@@ -6,6 +6,7 @@ Provides high-level interface for memory operations
 
 import json
 import os
+import threading
 import time
 from typing import List, Optional, Dict, Any, Sequence, Tuple
 from pathlib import Path
@@ -174,6 +175,8 @@ class MemoryManager:
         # Ensure workspace directories exist
         self._init_workspace()
         
+        self._dirty_lock = threading.Lock()
+        self._change_version = 0
         self._dirty = False
     
     def _init_workspace(self):
@@ -516,6 +519,11 @@ class MemoryManager:
         Args:
             force: Rebuild every file and return the number of replaced chunks.
         """
+        # A tool may save another note while the background sync waits for embeddings.
+        # Only acknowledge changes we could have seen when this scan started.
+        with self._dirty_lock:
+            version = self._change_version
+
         memory_dir = self.config.get_memory_dir()
         workspace_dir = self.config.get_workspace()
 
@@ -700,7 +708,8 @@ class MemoryManager:
             # Unvisited files may still need their staged vectors on the next sync.
             if not scan_errors:
                 self.storage.clear_pending_embeddings()
-            self._dirty = bool(scan_errors)
+            with self._dirty_lock:
+                self._dirty = bool(scan_errors) or version != self._change_version
 
         if not pending and not force:
             finish_sync()
@@ -729,10 +738,10 @@ class MemoryManager:
                 f"Index left untouched; will retry on next sync."
             )
             # Keep the changed files pending, even for a manually triggered sync.
-            self._dirty = True
+            self.mark_dirty()
             return
         if all_embeddings is None:
-            self._dirty = True
+            self.mark_dirty()
             return
 
         # Pass 3: inline persist — same self-contained reasoning as Pass 1.
@@ -768,10 +777,10 @@ class MemoryManager:
                 try:
                     current = entry["file_path"].read_text(encoding="utf-8")
                 except OSError:
-                    self._dirty = True
+                    self.mark_dirty()
                     return
                 if MemoryStorage.compute_hash(current) != entry["file_hash"]:
-                    self._dirty = True
+                    self.mark_dirty()
                     return
             stat = entry["file_path"].stat()
             replacement_chunks.extend(memory_chunks)
@@ -833,7 +842,7 @@ class MemoryManager:
             context_summary_callback=context_summary_callback,
         )
         if success:
-            self._dirty = True
+            self.mark_dirty()
         return success
     
     def get_status(self) -> Dict[str, Any]:
@@ -853,7 +862,9 @@ class MemoryManager:
     
     def mark_dirty(self):
         """Mark memory as dirty (needs sync)"""
-        self._dirty = True
+        with self._dirty_lock:
+            self._change_version += 1
+            self._dirty = True
     
     def close(self):
         """Close memory manager and release resources"""
