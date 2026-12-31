@@ -997,9 +997,11 @@ class ClaudeAPIBot(Bot, OpenAIImage):
             for line in response.iter_lines():
                 if line:
                     line = line.decode('utf-8')
-                    if line.startswith('data: '):
+                    if line.startswith('data:'):
+                        line = line[5:].lstrip(' ')  # The space after the SSE colon is optional.
+                        if not line:
+                            continue
                         watchdog.beat()
-                        line = line[6:]  # Remove 'data: ' prefix
                         if line == '[DONE]':
                             break
                         try:

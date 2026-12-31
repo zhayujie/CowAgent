@@ -39,7 +39,7 @@ def _read_body(conn):
     return json.loads(body)
 
 
-def _scripted_server(responses):
+def _scripted_server(responses, data_prefix="data: "):
     """Serve each (events, hang) in turn: send the events, then stay silent if hang, else close."""
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
@@ -55,7 +55,7 @@ def _scripted_server(responses):
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                          b"Transfer-Encoding: chunked\r\n\r\n")
             for event in events:
-                payload = f"data: {json.dumps(event)}\n\n".encode()
+                payload = f"{data_prefix}{json.dumps(event)}\n\n".encode()
                 conn.sendall(f"{len(payload):x}\r\n".encode() + payload + b"\r\n")
             if hang:
                 silent.append(conn)
@@ -91,6 +91,16 @@ def _run(bot, params, release):
     finally:
         release.set()
     return chunks, time.monotonic() - started
+
+
+def test_compact_sse_data_preserves_text_and_usage(monkeypatch):
+    port, release, _ = _scripted_server([(COMPLETE, False)], data_prefix="data:")
+    chunks, _ = _run(_bot(monkeypatch, port), {"model": "m", "messages": []}, release)
+
+    text = "".join(c["choices"][0]["delta"].get("content", "") for c in chunks if c.get("choices"))
+    assert text == "done"
+    assert chunks[-1]["usage"]["prompt_tokens"] == 1
+    assert chunks[-1]["usage"]["completion_tokens"] == 2
 
 
 def test_silent_stream_is_cut_and_reported_as_retryable(monkeypatch):
