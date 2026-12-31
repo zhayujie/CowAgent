@@ -131,9 +131,11 @@ def try_forward(text: str, conversation: dict, quoted: str = "", member=None) ->
 
 
 def _belongs_to(item: dict, channel_type: str, receiver: str) -> bool:
+    from agent.task.approval_route import all_places
     from agent.task.overview import belongs_to
 
-    return belongs_to(item, {"channel_type": channel_type or "", "receiver": receiver or ""})
+    conversation = {"channel_type": channel_type or "", "receiver": receiver or ""}
+    return any(belongs_to({"origin": p}, conversation) for p in all_places(item.get("origin")))
 
 
 def _pending_for(channel_type: str, receiver: str) -> List[dict]:
@@ -141,6 +143,15 @@ def _pending_for(channel_type: str, receiver: str) -> List[dict]:
         a for a in st.get_task_store().list_approvals(status=st.PENDING, limit=500)
         if _belongs_to(a, channel_type, receiver)
     ]
+
+
+def _already_settled(approval_id: int, channel_type: str, receiver: str) -> Optional[str]:
+    """What to answer someone late to an approval that went to several places."""
+    approval = st.get_task_store().get_approval(approval_id)
+    if (not approval or approval["status"] == st.PENDING or not (approval.get("origin") or {}).get("copies")
+            or not _belongs_to(approval, channel_type, receiver)):
+        return None
+    return i18n.t(f"审批 #{approval_id} 已经处理过了。", f"Approval #{approval_id} was already settled.")
 
 
 def is_decision(text: str, quoted: str = "") -> bool:
@@ -196,7 +207,7 @@ def _decide(decision: str, approval_id: Optional[int], note: str,
     else:
         target = next((a for a in mine if a["id"] == approval_id), None)
         if target is None:
-            return None
+            return _already_settled(approval_id, channel_type, receiver)
         if may_decide is not None and not may_decide(target):
             return refused
 

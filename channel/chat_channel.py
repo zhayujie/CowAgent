@@ -54,6 +54,17 @@ def _running_for(context):
                 _run_starters.pop(key, None)
 
 
+def _is_approver(member, approval: dict) -> bool:
+    """Whether this person is an approver of the approval's task."""
+    from agent import members
+    from agent.task import store as st
+
+    if member is None or not approval.get("task_id"):
+        return False
+    task = st.get_task_store().get_task(approval["task_id"])
+    return task is not None and members.may_approve(member, task)
+
+
 def _started_every_run(agent_id, session_id, sender_id) -> bool:
     with _run_starters_lock:
         entries = _run_starters.get((agent_id or "", session_id), [])
@@ -764,7 +775,8 @@ class ChatChannel(Channel):
             may_decide = None
             if scope == contacts.CONTROL_OWN:
                 def may_decide(approval):
-                    return contacts.started_by(approval.get("origin"), access)
+                    return (contacts.started_by(approval.get("origin"), access)
+                            or _is_approver(contacts.member_behind(context, self), approval))
             return self._handle_approval_reply(context, may_decide)
         if scope == contacts.CONTROL_OWN and not _started_every_run(
                 context.get("agent_id"), session_id, access.sender_id):

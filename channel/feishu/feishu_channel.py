@@ -727,9 +727,41 @@ class FeiShuChanel(ChatChannel):
         token = self.fetch_access_token() if receiver else ""
         if not token:
             return False
-        card = feishu_approval_card.build_pending_card(approval, task, receiver)
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-        message = {"msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)}
+
+        def send(mentions):
+            card = feishu_approval_card.build_pending_card(approval, task, receiver, mentions)
+            message = {"msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)}
+            return self._send_to(origin, headers, message)
+
+        mentions = origin.get("mentions") if origin.get("is_group") else None
+        result = send(mentions)
+        if result.get("code") != 0 and any(m.get("id") for m in mentions or []):
+            # A mention Feishu will not take must not keep the approval from going out.
+            logger.info(f"[FeiShu] approval card refused with mentions, code={result.get('code')}")
+            result = send([{"name": m["name"]} for m in mentions])
+        if result.get("code") == 0:
+            logger.info(f"[FeiShu] approval card #{approval.get('id')} sent")
+            return True
+        logger.warning(
+            f"[FeiShu] approval card #{approval.get('id')} failed, "
+            f"code={result.get('code')}, msg={result.get('msg')}"
+        )
+        return False
+
+    def send_mention(self, origin: dict, text: str, mentions: list) -> bool:
+        """A line of text that mentions people in a group."""
+        token = self.fetch_access_token() if origin.get("is_group") and origin.get("receiver") else ""
+        if not token:
+            return False
+        who = " ".join(feishu_approval_card.at_tags(mentions, "user_id"))
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        message = {"msg_type": "text", "content": json.dumps({"text": f"{who} {text}"}, ensure_ascii=False)}
+        return self._send_to(origin, headers, message).get("code") == 0
+
+    def _send_to(self, origin: dict, headers: dict, message: dict) -> dict:
+        """Send to the origin's chat, quoting what asked where that is the chat."""
+        receiver = origin.get("receiver") or ""
         quote = origin.get("quote") or {}
         quoted = quote.get("msg_id") if quote.get("receiver") == receiver else ""
         result = self._reply_to(quoted, headers, message) if quoted else None
@@ -741,14 +773,7 @@ class FeiShuChanel(ChatChannel):
                 json={"receive_id": receiver, **message},
                 timeout=(5, 10),
             ).json()
-        if result.get("code") == 0:
-            logger.info(f"[FeiShu] approval card #{approval.get('id')} sent")
-            return True
-        logger.warning(
-            f"[FeiShu] approval card #{approval.get('id')} failed, "
-            f"code={result.get('code')}, msg={result.get('msg')}"
-        )
-        return False
+        return result
 
     def _reply_to(self, msg_id: str, headers: dict, message: dict):
         """Send quoting ``msg_id``. None when Feishu refuses (recalled, or the
@@ -2156,6 +2181,22 @@ class FeiShuChanel(ChatChannel):
         if not names:
             logger.info(f"[FeiShu] Chat member names unavailable for {chat_id}; unnamed members keep their ids")
         return names
+
+    def chat_has_member(self, chat_id: str, open_id: str) -> Optional[bool]:
+        """Whether someone is in a group now; None when the app cannot tell.
+        Unlike chat_member_names, a list that is cut short never reads as absent."""
+        params = {"member_id_type": "open_id", "page_size": 100}
+        while True:
+            data = self._open_api_get(f"/open-apis/im/v1/chats/{chat_id}/members", params)
+            if not data:
+                return None
+            if any(item.get("member_id") == open_id for item in data.get("items") or []):
+                return True
+            if not data.get("has_more"):
+                return False
+            if not data.get("page_token"):
+                return None
+            params = {**params, "page_token": data["page_token"]}
 
     def suggest_admin(self) -> Optional[dict]:
         """The app's owner, when it is a member of the organization."""
