@@ -172,6 +172,7 @@ class TaskStore:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._lock = threading.RLock()
+        self._resetting: set = set()
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         with self._lock:
             conn = self._connect()
@@ -587,6 +588,28 @@ class TaskStore:
             finally:
                 conn.close()
 
+    def retry_task(self, task_id: int, *, clear_session: Callable[[dict], None]) -> bool:
+        """Requeue a finished task, holding its next claim until the old session is gone."""
+        task_id = int(task_id)
+        with self._lock:
+            task = self.get_task(task_id)
+            if not task or task["status"] not in FINISHED_STATUSES or task_id in self._resetting:
+                return False
+            origin = dict(task.get("origin") or {})
+            origin.pop("follow_up", None)
+            if not self.update_task(task_id, expect_status=FINISHED_STATUSES, status=QUEUED,
+                                    error="", error_kind="", result="", pending_input="", pending_display="",
+                                    run_count=0, finished_at=0, origin=origin):
+                return False
+            self._resetting.add(task_id)
+        # Other tasks can still run while we clear the conversation store.
+        try:
+            clear_session(task)
+        finally:
+            with self._lock:
+                self._resetting.discard(task_id)
+        return True
+
     def claim_next(self, limit: int, scheduled: Optional[bool] = None, *,
                    exclude_ids: Optional[set] = None) -> List[Dict[str, Any]]:
         """Move up to ``limit`` queued tasks to running; only scheduled ones or
@@ -602,10 +625,11 @@ class TaskStore:
             sql += " AND source = ?" if scheduled else " AND source != ?"
             params.append(SOURCE_SCHEDULE)
         sql += " ORDER BY CASE WHEN run_count > 0 THEN 0 ELSE 1 END, updated_at ASC, id ASC LIMIT ?"
-        # Look past excluded rows without binding one SQLite parameter per worker.
-        params.append(int(limit) + len(exclude_ids or ()))
         claimed = []
         with self._lock:
+            # Look past excluded rows without binding one SQLite parameter per worker.
+            exclude_ids = self._resetting.union(exclude_ids or ())
+            params.append(int(limit) + len(exclude_ids))
             conn = self._connect()
             try:
                 rows = conn.execute(sql, params).fetchall()

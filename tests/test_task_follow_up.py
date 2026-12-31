@@ -37,6 +37,27 @@ def test_follow_ups_claim_before_new_tasks(store):
     assert [t["id"] for t in store.claim_next(1)] == [fresh["id"]]
 
 
+def test_retry_waits_for_session_cleanup_without_holding_up_other_tasks(store):
+    from agent.task import runner
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    store.complete_round(task_id, "old report")
+
+    def clear_session(task):
+        # Submitting another task can wake the dispatcher during cleanup.
+        other = store.create_task("other", "check the inbox")
+        assert [t["id"] for t in store.claim_next(1)] == [other["id"]]
+        assert store.claim_next(1) == []
+
+    with patch.object(runner, "_clear_task_session", clear_session), patch.object(runner, "wake_runner"):
+        assert runner.retry_task(task_id)
+
+    retried, = store.claim_next(1)
+    assert retried["id"] == task_id
+    assert retried["run_count"] == 1 and retried["result"] == ""
+
+
 def test_excluded_follow_up_does_not_use_a_slot(store):
     running = store.create_task("running", "p")
     store.claim_next(1)

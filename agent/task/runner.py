@@ -858,17 +858,8 @@ def _announce_moved(approvals: List[dict], task: dict) -> None:
 
 def retry_task(task_id: int) -> bool:
     """Run a finished task again from its original brief."""
-    store = st.get_task_store()
-    task = store.get_task(task_id)
-    if task is None or task["status"] not in st.FINISHED_STATUSES:
+    if not st.get_task_store().retry_task(task_id, clear_session=_clear_task_session):
         return False
-    origin = dict(task.get("origin") or {})
-    origin.pop("follow_up", None)
-    if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", error_kind="", result="", pending_input="", pending_display="",
-                             run_count=0, finished_at=0, origin=origin):
-        return False
-    _clear_task_session(task)
     wake_runner()
     return True
 
