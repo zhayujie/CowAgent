@@ -740,7 +740,7 @@ def _record_hub_fields(names: List[str], data: dict, agent_id: str = None) -> No
     skills_dir = _target_skills_dir(agent_id)
     config_path = os.path.join(skills_dir, "skills_config.json")
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
+        with open(config_path, "r", encoding="utf-8-sig") as f:
             config = json.load(f)
     except Exception:
         return
@@ -1179,7 +1179,7 @@ def stage_skill_upload(files, staging_dir: str) -> InstallResult:
 
 def _read_staged_config(staging_dir: str) -> dict:
     try:
-        with open(os.path.join(staging_dir, "skills_config.json"), "r", encoding="utf-8") as f:
+        with open(os.path.join(staging_dir, "skills_config.json"), "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
