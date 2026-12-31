@@ -33,21 +33,26 @@ class RolePlay:
 
 
 # Chat bots whose session carries the role's system prompt to the model.
-# DeepSeek (the default model's bot), Gemini, Claude, Doubao, MiMo and the
-# OpenAI-compatible custom/CowAgent providers were missing from the old inline
-# list, so a role command went to the model as an ordinary question.
 _ROLE_BOT_TYPES = (
-    const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.CUSTOM,
-    const.COWAGENT, const.LINKAI, const.BAIDU, const.QIANFAN, const.XUNFEI,
-    const.QWEN_DASHSCOPE, const.GEMINI, const.ZHIPU_AI, const.CLAUDEAPI,
-    const.MOONSHOT, const.MODELSCOPE, const.DEEPSEEK, const.DOUBAO, const.MiniMax,
-    const.MIMO,
+    const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.QWEN_DASHSCOPE,
+    const.XUNFEI, const.BAIDU, const.QIANFAN, const.ZHIPU_AI, const.MOONSHOT, const.MiniMax,
+    const.LINKAI, const.MODELSCOPE,
+)
+# Accepted only with Agent mode off: the Agent never reads bot.sessions, so there
+# a role command is better left to the model than confirmed and ignored.
+_CHAT_MODE_BOT_TYPES = (
+    const.CUSTOM, const.COWAGENT, const.GEMINI, const.CLAUDEAPI, const.DEEPSEEK,
+    const.DOUBAO, const.MIMO,
 )
 
 
 def _supports_roles(btype) -> bool:
+    if btype in _ROLE_BOT_TYPES:
+        return True
+    if conf().get("agent", True):
+        return False
     # "custom:<id>" is a user-defined OpenAI-compatible provider (ChatGPTBot).
-    return btype in _ROLE_BOT_TYPES or str(btype).startswith("custom:")
+    return btype in _CHAT_MODE_BOT_TYPES or str(btype).startswith("custom:")
 
 
 @plugins.register(

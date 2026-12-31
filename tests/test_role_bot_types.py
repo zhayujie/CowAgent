@@ -39,7 +39,7 @@ class FakeBot:
         self.sessions = FakeSessions()
 
 
-def _run(content, bottype):
+def _run(content, bottype, agent=False):
     bot = FakeBot()
 
     class FakeBridge:
@@ -56,7 +56,7 @@ def _run(content, bottype):
     context = Context(ContextType.TEXT, content)
     context["session_id"] = "s1"
     event = EventContext(Event.ON_HANDLE_CONTEXT, {"context": context, "reply": None})
-    with patch.object(role_module, "conf", lambda: {"plugin_trigger_prefix": "$"}), \
+    with patch.object(role_module, "conf", lambda: {"plugin_trigger_prefix": "$", "agent": agent}), \
             patch.object(role_module, "Bridge", FakeBridge):
         plugin.on_handle_context(event)
     return event, bot
@@ -72,6 +72,13 @@ def test_custom_role_is_set_on_bots_with_sessions(bottype):
     assert event.action == EventAction.BREAK_PASS
     assert event["reply"].type is ReplyType.INFO
     assert bot.sessions.system_prompts["s1"] == "You are a pirate."
+
+
+def test_agent_mode_leaves_the_command_to_the_model():
+    event, bot = _run("$设定扮演 You are a pirate.", const.DEEPSEEK, agent=True)
+
+    assert event["reply"] is None
+    assert bot.sessions.system_prompts == {}
 
 
 def test_listed_bots_still_work():
