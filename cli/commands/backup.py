@@ -79,16 +79,17 @@ def _data_root() -> Path:
     return Path(data_root(get_project_root())).resolve()
 
 
-def _read_config(data_root: Path) -> dict:
+def _read_config(data_root: Path) -> Optional[dict]:
+    """A missing config is valid. None means we must preserve the original bytes."""
     path = data_root / "config.json"
     if not path.is_file():
         return {}
     try:
         with path.open("r", encoding="utf-8-sig") as handle:
             value = json.load(handle, object_pairs_hook=merge_duplicate_keys)
-        return value if isinstance(value, dict) else {}
+        return value if isinstance(value, dict) else None
     except (OSError, ValueError):
-        return {}
+        return None
 
 
 def _workspace_from_config(config: dict) -> Path:
@@ -172,10 +173,13 @@ def create_backup_archive(
     if workspace_files is None:
         data_root = Path(data_root).expanduser().resolve()
         config_path = data_root / "config.json"
-        config = _read_config(data_root)
-        if config:
-            # Read the roster beside the workspaces being archived.
-            config = _team().resolve({**config, "agent_workspace": str(workspace)})
+        settings = _read_config(data_root)
+        if settings is not None:
+            # A roster can be the only configuration on disk. Use the
+            # effective root even when it came entirely from the environment.
+            resolved = _team().resolve({**settings, "agent_workspace": str(workspace)})
+            if settings or resolved.get("agents"):
+                config = resolved
         legacy_path = _legacy_user_data_path(data_root, config)
     profiles, explicit_registry, default_agent_id = _configured_workspaces(config, workspace)
     sources = {
@@ -223,7 +227,7 @@ def create_backup_archive(
         # change to the v2 manifest instead of a v3 format break.
         "users": [],
         "contents": {
-            "config": config_path is not None and config_path.is_file(),
+            "config": explicit_registry or (config_path is not None and config_path.is_file()),
             "legacy_user_data": legacy_path is not None and legacy_path.is_file(),
             "agent_workspaces": len(workspace_entries),
             "workspace_files": 0,
@@ -249,8 +253,7 @@ def create_backup_archive(
                         json.dumps(config, ensure_ascii=False, indent=2) + "\n",
                     )
                 else:
-                    # Unparseable, so there is nothing to fold in and no way to
-                    # rewrite it without losing whatever it does hold.
+                    # Keep an empty or unparseable file verbatim.
                     archive.write(str(config_path), "data/config.json")
             if manifest["contents"]["legacy_user_data"]:
                 archive.write(str(legacy_path), "data/user_datas.pkl")
@@ -499,13 +502,8 @@ def restore_backup_archive(
     """Merge a validated backup, optionally protecting its destinations before the first copy."""
     archive_path = Path(archive_path).expanduser().resolve()
     data_root = Path(data_root).expanduser().resolve()
-    current_config = with_env_workspace(_read_config(data_root))
-    if current_config:
-        # A live install keeps its roster beside the workspaces rather than in
-        # config.json, so the layout this machine runs on only shows up once
-        # team.json is overlaid. Without it every Agent lands on the layout the
-        # archive implies and its real workspace is left behind.
-        current_config = _team().resolve(current_config)
+    # Even the default ~/cow root can have a team.json without a config.json.
+    current_config = _team().resolve(with_env_workspace(_read_config(data_root) or {}))
 
     temp_dir = Path(tempfile.mkdtemp(prefix="cowagent-restore-"))
     try:
@@ -656,7 +654,7 @@ def restore_backup_archive(
 def backup_command(output: Optional[Path]):
     """Back up config, persona, memory, skills, knowledge, and schedules."""
     data_root = _data_root()
-    config = with_env_workspace(_read_config(data_root))
+    config = with_env_workspace(_read_config(data_root) or {})
     workspace = _workspace_from_config(config)
     if output is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -693,7 +691,7 @@ def restore_command(archive: Path, workspace: Optional[Path], yes: bool):
         )
 
     data_root = _data_root()
-    current_config = with_env_workspace(_read_config(data_root))
+    current_config = with_env_workspace(_read_config(data_root) or {})
     current_workspace = _workspace_from_config(current_config)
     archive = archive.resolve()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
