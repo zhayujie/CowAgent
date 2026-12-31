@@ -36,6 +36,7 @@ from common.log import logger
 from common.media_download import MAX_IMAGE_BYTES, MediaTooLargeError, read_response
 from common.utils import expand_path
 from config import conf
+from agent import env_layers
 
 DEFAULT_MODEL = const.GPT_54_MINI
 DEFAULT_TIMEOUT = 180
@@ -673,10 +674,12 @@ class Vision(BaseTool):
         )
 
     def _build_openai_provider(self, preferred_model: Optional[str] = None) -> Optional[VisionProvider]:
-        api_key = conf().get("open_ai_api_key") or os.environ.get("OPENAI_API_KEY")
+        api_key = (env_layers.override("OPENAI_API_KEY") or conf().get("open_ai_api_key")
+                   or os.environ.get("OPENAI_API_KEY"))
         if not api_key:
             return None
-        api_base = (conf().get("open_ai_api_base") or os.environ.get("OPENAI_API_BASE", "")).rstrip("/") \
+        api_base = (env_layers.override_base("OPENAI_API_KEY", "OPENAI_API_BASE")
+                    or conf().get("open_ai_api_base") or os.environ.get("OPENAI_API_BASE", "")).rstrip("/") \
             or "https://api.openai.com/v1"
         # Only honor preferred_model when it looks like an OpenAI-family name;
         # otherwise the OpenAI endpoint would 400 on a vendor-specific name.
@@ -697,10 +700,12 @@ class Vision(BaseTool):
         )
 
     def _build_linkai_provider(self, preferred_model: Optional[str] = None) -> Optional[VisionProvider]:
-        api_key = conf().get("linkai_api_key") or os.environ.get("LINKAI_API_KEY")
+        api_key = (env_layers.override("LINKAI_API_KEY") or conf().get("linkai_api_key")
+                   or os.environ.get("LINKAI_API_KEY"))
         if not api_key:
             return None
-        api_base = (conf().get("linkai_api_base") or os.environ.get("LINKAI_API_BASE", "")).rstrip("/") \
+        api_base = (env_layers.override_base("LINKAI_API_KEY", "LINKAI_API_BASE")
+                    or conf().get("linkai_api_base") or os.environ.get("LINKAI_API_BASE", "")).rstrip("/") \
             or "https://api.link-ai.tech"
         from common.utils import get_cloud_headers
         extra = get_cloud_headers(api_key)

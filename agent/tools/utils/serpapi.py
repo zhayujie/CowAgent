@@ -8,6 +8,7 @@ import requests
 from urllib3.exceptions import ReadTimeoutError
 
 from common.media_download import MediaTooLargeError, read_response
+from agent import env_layers
 
 
 class SerpApiError(Exception):
@@ -19,7 +20,7 @@ def api_key(config: dict) -> str:
     search = tools.get("web_search") if isinstance(tools, dict) else None
     value = search.get("serpapi_api_key") if isinstance(search, dict) else None
     key = value.strip() if isinstance(value, str) else ""
-    return key or os.environ.get("SERPAPI_API_KEY", "").strip()
+    return env_layers.override("SERPAPI_API_KEY") or key or os.environ.get("SERPAPI_API_KEY", "").strip()
 
 
 def text(value, key: str) -> str:

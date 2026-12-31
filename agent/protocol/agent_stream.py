@@ -33,6 +33,7 @@ from common.log import logger
 from common.stream_cancel import cancellable_chunks
 from common.i18n import t as _t
 from common.utils import expand_path
+from agent import env_layers
 
 # Optional: repair malformed JSON args from non-strict providers (e.g. unescaped quotes in long content).
 try:
@@ -3264,9 +3265,10 @@ class AgentStreamExecutor:
             # Execute tool
             start_time = time.time()
             try:
-                result: ToolResult = (self._image_again(tool_name, arguments)
-                                      or (self._run_media and self._run_media.read(tool_name, arguments, tool_id))
-                                      or tool.execute_tool(arguments))
+                with env_layers.scoped(self.agent):
+                    result: ToolResult = (self._image_again(tool_name, arguments)
+                                          or (self._run_media and self._run_media.read(tool_name, arguments, tool_id))
+                                          or tool.execute_tool(arguments))
             finally:
                 tool.progress_callback = None
                 tool.cancel_event = None

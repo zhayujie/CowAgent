@@ -13,6 +13,7 @@ import requests
 from urllib3.exceptions import ReadTimeoutError
 
 from common.media_download import MediaTooLargeError, read_response
+from agent import env_layers
 
 SEARCH_URL = "https://api.search.tinyfish.ai"
 FETCH_URL = "https://api.fetch.tinyfish.ai"
@@ -28,7 +29,7 @@ def api_key(config: dict) -> str:
     search = tools.get("web_search") if isinstance(tools, dict) else None
     value = search.get("tinyfish_api_key") if isinstance(search, dict) else None
     key = value.strip() if isinstance(value, str) else ""
-    return key or os.environ.get("TINYFISH_API_KEY", "").strip()
+    return env_layers.override("TINYFISH_API_KEY") or key or os.environ.get("TINYFISH_API_KEY", "").strip()
 
 
 def text(value, key: str) -> str:

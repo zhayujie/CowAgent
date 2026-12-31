@@ -2139,6 +2139,12 @@ class AgentBridge:
         Returns:
             Reply object
         """
+        try:
+            from agent.env_layers import sync_env_file
+
+            sync_env_file()
+        except Exception as e:
+            logger.debug(f"[AgentBridge] Could not re-read the env file: {e}")
         session_id = None
         agent = None
         request_id = None

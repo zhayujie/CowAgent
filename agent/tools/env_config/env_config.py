@@ -182,7 +182,8 @@ class EnvConfig(BaseTool):
                 return ToolResult.fail("Error: only an admin can change the variables everyone here shares.")
             return None
         if person.is_owner or not person.id:
-            return None
+            own = members.env_of(person.id) if person.id else {}
+            return self._layered(agent, action, key, own)
         own = members.env_of(person.id)
         if action == "set":
             try:
@@ -197,15 +198,27 @@ class EnvConfig(BaseTool):
                 return ToolResult.success({"message": f"{person.name} has no variable '{key}' of their own", "key": key})
             self._refresh_skills()
             return ToolResult.success({"message": f"Successfully deleted {key}", "key": key, "scope": self._PERSONAL})
-        if action == "get" and key in own:
-            return ToolResult.success({"key": key, "value": self._mask_value(own[key]), "exists": True,
-                                       "scope": self._PERSONAL})
+        return self._layered(agent, action, key, own)
+
+    def _layered(self, agent, action, key: str, own: dict) -> Optional[ToolResult]:
+        """``get`` and ``list`` as this turn sees the three layers; None for
+        anything else."""
+        from agent import env_layers, members
+
+        of_agent = members.agent_env_of(env_layers.agent_id_of(agent))
+        layered = {k: (v, self._AGENT) for k, v in of_agent.items()}
+        layered.update({k: (v, self._PERSONAL) for k, v in own.items()})
+        if action == "get" and key in layered:
+            value, scope = layered[key]
+            return ToolResult.success({"key": key, "value": self._mask_value(value), "exists": True, "scope": scope})
         if action == "list":
-            shared = {k: {"value": self._mask_value(v), "scope": self._SHARED} for k, v in self._read_env_file().items()}
-            mine = {k: {"value": self._mask_value(v), "scope": self._PERSONAL} for k, v in own.items()}
-            return ToolResult.success({"variables": {**shared, **mine}})
+            merged = {k: (v, self._SHARED) for k, v in self._read_env_file().items()}
+            merged.update(layered)
+            return ToolResult.success({"variables": {
+                k: {"value": self._mask_value(v), "scope": scope} for k, (v, scope) in merged.items()}})
         return None
 
+    _AGENT = "agent: only for this Agent"
     _PERSONAL = "personal: only for this member"
     _SHARED = "shared: for everyone on this instance"
 

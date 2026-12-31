@@ -821,6 +821,9 @@ def run():
         web.config.debug = False
         # load config
         load_config()
+        # Noted now, so edits made to the env file from here on are taken up.
+        from agent.env_layers import sync_env_file
+        sync_env_file()
         _register_pid_file()
         _migrate_team_roster()
         _migrate_conversations()

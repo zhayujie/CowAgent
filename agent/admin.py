@@ -750,6 +750,11 @@ class AgentAdminService:
                 revision,
             )
 
+            # An Agent made later under this id must not inherit them.
+            from agent import members
+
+            members.delete_agent_env(agent_id)
+
             sanctioned = self._instance_root(settings) / "agents" / agent_id
             workspace = profile.workspace_path
             if workspace == sanctioned and workspace.is_dir():

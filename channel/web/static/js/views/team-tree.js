@@ -30,6 +30,8 @@ function renderTeam() {
     const box = document.getElementById('team-tree');
     if (!box) return;
     _bindTeamTree(box);
+    // Kept once the instance has members.
+    document.getElementById('team-env-button')?.classList.toggle('hidden', !accountShared);
     const at = {};
     teamOrg.places.forEach(p => { at[`${p.kind}:${p.id}`] = p.folder_id; });
     const members = folder => membersList.filter(m => (at[`member:${m.id}`] || '') === folder);

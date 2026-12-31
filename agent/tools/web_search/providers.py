@@ -13,6 +13,7 @@ never see them.
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
+from agent import env_layers
 
 
 def _text(value) -> str:
@@ -71,12 +72,13 @@ class SearchProvider:
             key = _text(config.get(self.config_key)) if config else ""
         else:
             return ""
-        return key or os.environ.get(self.env, "").strip()
+        return env_layers.override(self.env) or key or os.environ.get(self.env, "").strip()
 
     def url(self, config) -> str:
         if not self.url_field:
             return ""
-        return _text(web_search_block(config).get(self.url_field)) or os.environ.get(self.url_env, "").strip()
+        return (env_layers.override_base(self.env, self.url_env)
+                or _text(web_search_block(config).get(self.url_field)) or os.environ.get(self.url_env, "").strip())
 
     def anonymous_enabled(self, config) -> bool:
         return bool(self.anonymous_field) and anonymous_opt_in(web_search_block(config).get(self.anonymous_field))
