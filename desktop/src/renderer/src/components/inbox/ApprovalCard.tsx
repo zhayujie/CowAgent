@@ -121,7 +121,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compac
         <div className="flex items-center gap-1.5 text-xs font-semibold text-warning">
           <Hand size={12} className="flex-shrink-0" />
           <span className="truncate">{view.label}</span>
-          <span className="ml-auto flex-shrink-0 font-medium opacity-70">#{view.id}</span>
+          <span className="ml-auto flex-shrink-0 font-medium opacity-70">#{view.task_id || `A${view.id}`}</span>
         </div>
 
         {view.summary && (
@@ -243,7 +243,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compac
           </>
         }
       >
-        <p className="-mt-1 text-xs text-content-tertiary truncate">{`#${view.id} · ${view.label || ''}`}</p>
+        <p className="-mt-1 text-xs text-content-tertiary truncate">{`#${view.task_id || `A${view.id}`} · ${view.label || ''}`}</p>
         <div>
           <label className="block text-sm font-medium text-content-secondary mb-1.5">{t('approval_reject_note')}</label>
           <textarea

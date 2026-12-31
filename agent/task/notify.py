@@ -19,6 +19,7 @@ from common import i18n
 from common.log import logger
 
 from agent.task import store as st
+from agent.task.refs import number_of, ref_of
 
 EVENT_APPROVAL_PENDING = "approval_pending"
 EVENT_TASK_DONE = "task_done"
@@ -76,9 +77,9 @@ def chat_details(details: str) -> str:
 
 
 def approval_card(approval: dict, task: Optional[dict] = None) -> str:
-    aid = approval["id"]
+    aid = ref_of(approval)
     label = approval.get("label") or ""
-    ref = _task_ref(task)
+    title = (task or {}).get("title") or ""
     options = approval.get("options") or []
     if options:
         listed = "\n".join(f"{i}. {o}" for i, o in enumerate(options, 1))
@@ -89,8 +90,11 @@ def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     else:
         reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
                        f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
-    head = i18n.t(f"【待审批 #{aid}】{ref}请你确认：{label}",
-                  f"[Approval #{aid}] {ref} asks you: {label}")
+    if task:
+        head = i18n.t(f"【任务 #{aid} 待审批】「{title}」请你确认：{label}",
+                      f"[Task #{aid} approval] \"{title}\" asks you: {label}")
+    else:
+        head = i18n.t(f"【待审批 #{aid}】请你确认：{label}", f"[Approval #{aid}] asks you: {label}")
     details = chat_details(str(approval.get("summary") or "")).strip()
     if len(details) > DETAILS_LIMIT:
         details = details[:DETAILS_LIMIT].rstrip() + "…"
@@ -281,8 +285,8 @@ def _send_reminder(place: dict, approval: dict, task: Optional[dict], mentions: 
     from agent.task.origin import send_text_to_origin
 
     aid = approval["id"]
-    line = i18n.t(f"{_task_ref(task)}的审批 #{aid} 等你处理",
-                  f"{_task_ref(task)}: approval #{aid} is waiting for you")
+    ref = _task_ref(task) or f"#{number_of(approval)}"
+    line = i18n.t(f"{ref}有审批等你处理", f"{ref}: an approval is waiting for you")
     try:
         from agent.tools.scheduler.integration import _resolve_delivery_channel
 

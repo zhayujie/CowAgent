@@ -16,6 +16,7 @@ from common.log import logger
 
 from agent.members import Member
 from agent.task import store as st
+from agent.task.refs import number_of
 
 
 def _task_id_of(context, session_id: str) -> Optional[int]:
@@ -30,7 +31,7 @@ def _task_id_of(context, session_id: str) -> Optional[int]:
 
 def checkpoint_message(approval: dict) -> str:
     """What the model is told about a decided approval."""
-    aid, title = approval["id"], approval.get("label") or ""
+    aid, title = number_of(approval), approval.get("label") or ""
     note = approval.get("decision_note") or ""
     choice = approval.get("choice") or ""
     if approval.get("status") == st.APPROVED and choice:
@@ -172,7 +173,7 @@ def _carry_out(approval: dict, approve: bool, queued: bool) -> None:
 def _decision_display(approval: dict, approve: bool, note: str) -> str:
     """How a decision reads in the task's transcript. The console recognises
     these lines by their opening words and number, so keep that shape."""
-    aid, label = approval["id"], approval.get("label") or ""
+    aid, label = number_of(approval), approval.get("label") or ""
     choice = approval.get("choice") or ""
     if approve and choice:
         text = i18n.t(f"已通过 #{aid}：{label} · 选择「{choice}」", f"Approved #{aid}: {label} · chose \"{choice}\"")

@@ -76,11 +76,10 @@ def test_request_approval_parks_once_and_replays_the_decision(store):
         again = tool.execute(args)
     assert first.status == "success" and notify.call_count == 1
     pending = store.list_approvals(task_id=task["id"])
-    assert len(pending) == 1
+    assert again.status == "success" and len(pending) == 1
     appr = pending[0]
     assert appr["label"] == "Merge these 3 PRs?"
     assert appr["summary"].startswith("- #1") and appr["origin"]["receiver"] == "u1"
-    assert ("#%d" % appr["id"]) in again.result
 
     store.decide_approval(appr["id"], st.REJECTED, note="only #1")
     replay = tool.execute(args)

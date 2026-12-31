@@ -131,17 +131,17 @@ def test_decision_settles_once(store):
 # --- chat replies --------------------------------------------------------------
 
 @pytest.mark.parametrize("text,expected", [
-    ("通过 5", ("approve", 5, "", None)),
-    ("通过#5", ("approve", 5, "", None)),
-    ("approve 12", ("approve", 12, "", None)),
+    ("通过 5", ("approve", "5", "", None)),
+    ("通过#5", ("approve", "5", "", None)),
+    ("approve 12", ("approve", "12", "", None)),
     ("通过", ("approve", None, "", None)),
-    ("同意 5", ("approve", 5, "", None)),
-    ("驳回 5 改成明天发", ("reject", 5, "改成明天发", None)),
-    ("reject 3", ("reject", 3, "", None)),
+    ("同意 5", ("approve", "5", "", None)),
+    ("驳回 5 改成明天发", ("reject", "5", "改成明天发", None)),
+    ("reject 3", ("reject", "3", "", None)),
     ("驳回", ("reject", None, "", None)),
-    ("通过 5 选 2", ("approve", 5, "", 1)),
+    ("通过 5 选 2", ("approve", "5", "", 1)),
     ("通过 选1", ("approve", None, "", 0)),
-    ("approve 3 option 2", ("approve", 3, "", 1)),
+    ("approve 3 option 2", ("approve", "3", "", 1)),
 ])
 def test_parse_decisions(text, expected):
     assert parse(text) == expected
@@ -159,10 +159,52 @@ def test_reply_only_reaches_own_approvals(store):
                                  origin={"channel_type": "feishu", "receiver": "u1"})
     with patch("config.conf", return_value=_conf()), \
             patch("agent.task.approval.decide") as decide:
-        assert try_handle("通过 %d" % mine["id"], "feishu", "u2") is None
-        assert try_handle("通过 %d" % mine["id"], "feishu", "u1")
+        assert try_handle("通过 A%d" % mine["id"], "feishu", "u2") is None
+        assert try_handle("通过 A%d" % mine["id"], "feishu", "u1")
         decide.assert_called_once()
-        assert try_handle("通过 %d" % mine["id"], "feishu", "u1") is not None
+        assert try_handle("通过 A%d" % mine["id"], "feishu", "u1") is not None
+
+
+def test_replies_go_by_task_number_and_never_guess(store):
+    from agent.task.commands import try_handle
+    from agent.task.refs import ref_of
+
+    chat = {"channel_type": "feishu", "receiver": "u1"}
+    tasks = [store.create_task("t%d" % i, "p", origin=chat) for i in range(3)]
+
+    def ask(task, label):
+        return store.create_approval(task["id"], label, session_id=task["session_id"], origin=chat)
+
+    def reply(text, quoted=""):
+        if quoted:
+            text = f"[Quoted message]\n{quoted}\n[/Quoted message]\n\n{text}"
+        with patch("agent.task.approval.decide") as decide:
+            answer = try_handle(text, "feishu", "u1", quoted=quoted)
+        return (decide.call_args.args[0] if decide.called else None), answer
+
+    # Approval 1 is of task 3, from before the upgrade: its card says "通过 1".
+    old = ask(tasks[2], "Old?")
+    conn = store._connect()
+    conn.execute("UPDATE approvals SET payload = '{}'")
+    conn.commit()
+    conn.close()
+    with patch("config.conf", return_value=_conf()):
+        assert reply("通过 1")[0] == old["id"]
+        first = ask(tasks[0], "Push?")
+        settled, answer = reply("通过 1")
+        assert settled is None and "1.1" in answer and "3.1" in answer
+        assert reply("通过 1.1")[0] == first["id"]
+        assert reply("通过", quoted="【待审批 #1】请你确认：Old?")[0] == old["id"]
+
+        second, merge = ask(tasks[1], "Push?"), ask(tasks[1], "Merge?")
+        settled, answer = reply("通过 2")
+        assert settled is None and "2.1" in answer and "2.2" in answer
+        assert ref_of(merge) == "2.2" and reply("通过 2.2")[0] == merge["id"]
+        assert reply("通过", quoted="【任务 #2 待审批】「t1」请你确认：Merge?")[0] == merge["id"]
+        # The quoted approval is settled: the one asked after it stays put.
+        store.decide_approval(second["id"], st.APPROVED)
+        assert reply("通过", quoted="【任务 #2 待审批】「t1」请你确认：Push?")[0] is None
+        assert reply("通过 2")[0] == merge["id"]
 
 
 # --- decisions -------------------------------------------------------------------
@@ -294,7 +336,7 @@ def test_chat_reply_picks_an_option_and_the_card_lists_them(store):
     text = approval_card(appr)
     assert "1. Merge" in text and "2. Comment" in text
     with patch("config.conf", return_value=_conf()), patch("agent.task.approval._resume"):
-        reply = try_handle("通过 %d 选 2" % appr["id"], "feishu", "u1")
+        reply = try_handle("通过 A%d 选 2" % appr["id"], "feishu", "u1")
     assert "Comment" in reply
     assert store.get_approval(appr["id"])["choice"] == "Comment"
 
@@ -322,7 +364,7 @@ def test_changing_the_target_moves_open_approvals(store):
     assert changed["checkpoints"] == ["a"]
     assert store.get_approval(appr["id"])["origin"]["receiver"] == "oc_1"
     notify.assert_called_once()
-    back = runner.configure_task(task["id"], target=None)
+    back = runner.configure_task(task["id"], target=None, background=False)
     assert "receiver" not in back["origin"] and back["origin"]["agent_id"] == "a1"
 
 

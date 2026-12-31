@@ -16,6 +16,11 @@ let approvalDecideCtx = null;
 
 // ---- Approval block: shared by the inbox and the task page -----------------------
 
+// People know an approval by its task; A5 is one without a task.
+function approvalNumber(appr) {
+    return appr.task_id || `A${appr.id}`;
+}
+
 function renderApprovalBlock(appr, opts) {
     opts = opts || {};
     const el = document.createElement('div');
@@ -44,7 +49,7 @@ function renderApprovalBlock(appr, opts) {
     const who = (appr.approvers || []).map(p => p.name).join(', ');
     const whoLine = who ? `<div class="approval-approvers">${escapeHtml(t('board_field_approver'))}: ${escapeHtml(who)}</div>` : '';
     el.innerHTML = `
-        <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
+        <div class="approval-block-head">${head}<span class="aid">#${approvalNumber(appr)}</span></div>
         ${summary}
         ${whoLine}
         <textarea class="approval-note" rows="1" placeholder="${escapeHtml(hint)}"></textarea>
@@ -170,7 +175,7 @@ function openApprovalDecide(appr, el) {
     approvalDecideCtx = { appr, el };
     document.getElementById('approval-decide-error').classList.add('hidden');
     document.getElementById('approval-decide-note').value = '';
-    document.getElementById('approval-decide-sub').textContent = `#${appr.id} · ${appr.label || ''}`;
+    document.getElementById('approval-decide-sub').textContent = `#${approvalNumber(appr)} · ${appr.label || ''}`;
     document.getElementById('approval-decide-modal-overlay').classList.remove('hidden');
     setTimeout(() => {
         const focus = document.getElementById('approval-decide-note');

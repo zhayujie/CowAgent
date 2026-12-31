@@ -167,9 +167,11 @@ def test_finished_round_does_not_restore_old_input_on_a_later_restart(store, fin
 # --- quote replies ------------------------------------------------------------------
 
 def test_quoted_approval_cards_are_recognized():
-    assert quoted_approval("【待审批 #3】任务 #12「周报」要执行：推送代码") == 3
-    assert quoted_approval("[Approval #4] Task #12 \"report\" wants to: Push code") == 4
-    assert quoted_approval("bot | 【待审批 #5】任务 #12「周报」要执行：删除文件") == 5
+    assert quoted_approval("【待审批 #3】任务 #12「周报」要执行：推送代码") == ("3", True)
+    assert quoted_approval("[Approval #4] Task #12 \"report\" wants to: Push code") == ("4", True)
+    assert quoted_approval("bot | 【待审批 #5】任务 #12「周报」要执行：删除文件") == ("5", True)
+    assert quoted_approval("【任务 #12 待审批】「周报」请你确认：推送代码") == ("12", False)
+    assert quoted_approval("任务 #12.2 待审批 · 推送代码") == ("12.2", False)
     assert quoted_approval("【任务 #12 已完成】周报") is None
     assert quoted_approval("今天天气不错，待审批 #12 呢") is None
 

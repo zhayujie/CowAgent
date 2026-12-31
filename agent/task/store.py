@@ -220,6 +220,10 @@ def _string_list(value: Any) -> List[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
+# Set in the payload of approvals whose notices go by task number.
+BY_TASK_NUMBER = "by_task_number"
+
+
 class TaskStore:
     def __init__(self, db_path: str):
         self.db_path = db_path
@@ -990,7 +994,7 @@ class TaskStore:
                         json.dumps(origin or {}, ensure_ascii=False),
                         label or "", summary or "",
                         json.dumps(list(options or []), ensure_ascii=False), note_hint or "",
-                        kind or "", json.dumps(payload or {}, ensure_ascii=False),
+                        kind or "", json.dumps(dict(payload or {}, **{BY_TASK_NUMBER: True}), ensure_ascii=False),
                         PENDING, now,
                     ),
                 )
