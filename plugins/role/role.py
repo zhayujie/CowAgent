@@ -32,6 +32,24 @@ class RolePlay:
         return prompt
 
 
+# Chat bots whose session carries the role's system prompt to the model.
+# DeepSeek (the default model's bot), Gemini, Claude, Doubao, MiMo and the
+# OpenAI-compatible custom/CowAgent providers were missing from the old inline
+# list, so a role command went to the model as an ordinary question.
+_ROLE_BOT_TYPES = (
+    const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.CUSTOM,
+    const.COWAGENT, const.LINKAI, const.BAIDU, const.QIANFAN, const.XUNFEI,
+    const.QWEN_DASHSCOPE, const.GEMINI, const.ZHIPU_AI, const.CLAUDEAPI,
+    const.MOONSHOT, const.MODELSCOPE, const.DEEPSEEK, const.DOUBAO, const.MiniMax,
+    const.MIMO,
+)
+
+
+def _supports_roles(btype) -> bool:
+    # "custom:<id>" is a user-defined OpenAI-compatible provider (ChatGPTBot).
+    return btype in _ROLE_BOT_TYPES or str(btype).startswith("custom:")
+
+
 @plugins.register(
     name="Role",
     desire_priority=0,
@@ -133,7 +151,7 @@ class Role(Plugin):
         if e_context["context"].type != ContextType.TEXT:
             return
         btype = Bridge().get_bot_type("chat")
-        if btype not in [const.OPEN_AI, const.OPENAI, const.CHATGPT, const.CHATGPTONAZURE, const.QWEN_DASHSCOPE, const.XUNFEI, const.BAIDU, const.QIANFAN, const.ZHIPU_AI, const.MOONSHOT, const.MiniMax, const.LINKAI, const.MODELSCOPE]:
+        if not _supports_roles(btype):
             logger.debug(f'不支持的bot: {btype}')
             return
         bot = Bridge().get_bot("chat")
