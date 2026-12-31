@@ -473,7 +473,10 @@ class Read(BaseTool):
                 '.jpeg': 'image/jpeg',
                 '.png': 'image/png',
                 '.gif': 'image/gif',
-                '.webp': 'image/webp'
+                '.webp': 'image/webp',
+                '.bmp': 'image/bmp',
+                '.svg': 'image/svg+xml',
+                '.ico': 'image/x-icon'
             }
             mime_type = mime_type_map.get(file_ext, 'image/jpeg')
             

@@ -87,6 +87,15 @@ class TestReadLineNumbers(_Case):
         self.assertIn("beyond end of file", str(result.result))
 
 
+class TestReadImageMetadata(_Case):
+    def test_image_mime_types(self):
+        for ext, mime in (("svg", "image/svg+xml"), ("bmp", "image/bmp"), ("ico", "image/x-icon")):
+            with self.subTest(ext=ext):
+                path = self._write("logo." + ext, "")
+                result = self.read.execute({"path": path})
+                self.assertEqual(result.result["mime_type"], mime)
+
+
 class TestReadEmptyFile(_Case):
     def test_empty_file_is_reported_explicitly(self):
         path = self._write("empty.txt", "")
