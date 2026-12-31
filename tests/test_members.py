@@ -790,3 +790,24 @@ def test_a_new_task_takes_attachments_like_a_follow_up(app, monkeypatch):
     task = st.get_task_store().get_task(made["task"]["id"])
     assert task["title"] == "Summarise this"
     assert task["prompt"].startswith("Summarise this\n") and "/x/a.pdf]" in task["prompt"] and "/x/b.png]" in task["prompt"]
+
+
+def test_a_placeholder_name_gives_way_to_a_real_one_or_the_members(app):
+    lin = _add()
+    _contact("ou_1", "用户", instance="feishu", person_id="on_1")
+    _contact("ou_2", "", instance="feishu-2", person_id="on_1")
+    members.link(lin.id, "feishu", "feishu", "ou_1", "on_1")
+    owner = Client(app, "owner-password")
+
+    def shown():
+        listed, = owner("GET", "/api/members/contacts")["contacts"]
+        member = next(m for m in owner("GET", "/api/members")["members"] if m["id"] == lin.id)
+        identity, = member["identities"]
+        return listed["name"], identity["name"], identity["avatar"]
+
+    assert shown() == ("Lin", "Lin", "")  # never "用户" or the raw id
+    assert store.fill_contact_names("feishu", "feishu", {"ou_1": "用户"}) == 0
+    # What another bot learns shows on the account that was linked.
+    _contact("ou_2", "Lin W", instance="feishu-2", avatar="https://example.com/a.png", person_id="on_1")
+    assert shown() == ("Lin W", "Lin W", "https://example.com/a.png")
+    assert store.fill_contact_names("feishu", "feishu", {"ou_1": "Lin Wang"}) == 1

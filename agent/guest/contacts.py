@@ -109,6 +109,14 @@ def use_access(access: Optional[Access]) -> Iterator[Optional[Access]]:
         _current.reset(token)
 
 
+def _real_name(name: Any) -> str:
+    """``name``, or "" for the placeholder a channel gives a person it won't name."""
+    from agent.task.targets import has_real_name
+
+    name = str(name or "").strip()
+    return name if has_real_name(name) else ""
+
+
 # --- senders -----------------------------------------------------------------
 
 def sender_of(msg: Any, is_group: bool) -> tuple:
@@ -136,12 +144,12 @@ def _record(context, channel, channel_type: str, instance_id: str, sender: str, 
     try:
         if sender or not is_group:
             row = store.touch_contact(
-                channel_type, instance_id, external_id=sender, name=name, avatar=avatar,
+                channel_type, instance_id, external_id=sender, name=_real_name(name), avatar=avatar,
                 receiver="" if is_group else receiver, session_id="" if is_group else session_id,
                 count=True, user_id="" if is_group else _user_id(channel, msg), person_id=person_id,
             )
             _complete_profile(channel, row)
-            if not name and row and not row.get("name"):
+            if row and not _real_name(name) and not _real_name(row.get("name")):
                 chat_id = receiver if is_group else str(getattr(msg, "chat_id", "") or "").strip()
                 _complete_chat_names(channel, channel_type, instance_id, chat_id)
         if is_group and receiver:
@@ -218,6 +226,8 @@ def _fetch_profile(lookup, row: Dict[str, Any], key: tuple) -> None:
     try:
         profile = lookup(row["external_id"], row["kind"]) or {}
         name = str(profile.get("name") or "").strip()
+        if row["kind"] == "user":
+            name = _real_name(name)
         avatar = str(profile.get("avatar") or "").strip()
         if name or avatar:
             store.update_contact_profile(row["id"], name=name, avatar=avatar)
@@ -783,23 +793,26 @@ def _member_view(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def contact_view(row: Dict[str, Any]) -> Dict[str, Any]:
     personal = is_personal(row["source"]) and row["kind"] == "user"
+    reported = _real_name(row["name"]) if row["kind"] == "user" else row["name"]
+    member = _member_view(row)
     return {
         "id": row["external_id"],
         "kind": row["kind"],
         "channel_type": row["source"],
         "instance_id": row["instance_id"],
-        # What the owner set wins over what the channel reported.
-        "name": row.get("alias") or row["name"],
+        # What the owner set wins over what the channel reported; a member the
+        # channel does not name goes by their name here.
+        "name": row.get("alias") or reported or (member["name"] if member else ""),
         "avatar": row.get("alias_avatar") or row["avatar"],
         "alias": row.get("alias") or "",
         "alias_avatar": row.get("alias_avatar") or "",
-        "channel_name": row["name"],
+        "channel_name": reported,
         "channel_avatar": row["avatar"],
         "role": ADMIN if personal else row["role"],
         "personal": personal,
         "messages": row["messages"],
         "last_seen": row["last_seen"],
-        "member": _member_view(row),
+        "member": member,
     }
 
 
@@ -853,6 +866,8 @@ def _merged_view(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     pick["messages"] = sum(r["messages"] for r in rows)
     view = contact_view(pick)
     view["member"] = next((m for m in map(_member_view, rows) if m), None)
+    if view["member"] and not view["name"]:
+        view["name"] = view["member"]["name"]
     view["accounts"] = [{"instance_id": r["instance_id"], "id": r["external_id"], "messages": r["messages"],
                          "last_seen": r["last_seen"]} for r in rows]
     return view
@@ -865,9 +880,20 @@ def merge_contacts(rows: List[Dict[str, Any]], query: str = "") -> List[Dict[str
     met: Dict[tuple, List[Dict[str, Any]]] = {}
     for row in rows:
         met.setdefault(_same_contact(row), []).append(row)
-    return [_merged_view(same) for same in met.values()
-            if not query or any(query in str(r.get(k) or "").lower()
-                                for r in same for k in ("alias", "name", "external_id"))]
+    found = []
+    for same in met.values():
+        view = _merged_view(same)
+        if not query or query in view["name"].lower() or any(
+                query in str(r.get(k) or "").lower() for r in same for k in ("alias", "name", "external_id")):
+            found.append(view)
+    return found
+
+
+def across_bots(row: Dict[str, Any]) -> Dict[str, Any]:
+    """The view of this contact's person, from every bot that has met them."""
+    same = [r for r in store.list_contacts(source=row["source"]) if _same_contact(r) == _same_contact(row)]
+    same.sort(key=lambda r: r["last_seen"], reverse=True)
+    return _merged_view(same or [row])
 
 
 def directory(source: str = "", query: str = "", limit: int = 500) -> List[Dict[str, Any]]:

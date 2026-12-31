@@ -44,6 +44,7 @@ from channel.feishu.feishu_scheduler_card import (
 from common import i18n, state_dir, utils
 from common.expired_dict import ExpiredDict
 from common.log import logger
+from agent.task.targets import has_real_name
 from common.media_download import MAX_FILE_BYTES, MAX_IMAGE_BYTES, download_bytes, download_to_file
 from common.media_duration import get_video_duration_ms
 from common.singleton import singleton
@@ -2120,10 +2121,10 @@ class FeiShuChanel(ChatChannel):
         data = self._open_api_get(f"/open-apis/contact/v3/users/{external_id}", {"user_id_type": "open_id"})
         user = data.get("user") or {}
         avatar = user.get("avatar") or {}
-        if user and not (user.get("name") and avatar.get("avatar_72")):
+        if user and not (has_real_name(user.get("name")) and avatar.get("avatar_72")):
             logger.warning(
-                f"[FeiShu] No name or avatar for {external_id}: the app needs contact:user.base:readonly, "
-                "published, with this person inside its contact range")
+                f"[FeiShu] No name or avatar for {external_id} (app {self.feishu_app_id}, fields returned: "
+                f"{', '.join(sorted(user))}): grant contact:user.base:readonly and publish a new version")
         return {"name": user.get("name") or "", "avatar": avatar.get("avatar_72") or ""} if user else None
 
     def chat_member_names(self, chat_id: str) -> dict:
