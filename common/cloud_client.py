@@ -452,14 +452,14 @@ class CloudClient(LinkAIClient):
                 write_plugin_config({"Godcmd": {"password": config.get("admin_password"), "admin_users": []}})
             else:
                 pconf("Godcmd")["password"] = config.get("admin_password")
-            PluginManager().instances["GODCMD"].reload()
+            self._reload_plugin("GODCMD")
 
         if config.get("group_app_map") and pconf("linkai"):
             local_group_map = {}
             for mapping in config.get("group_app_map"):
                 local_group_map[mapping.get("group_name")] = mapping.get("app_code")
             pconf("linkai")["group_app_map"] = local_group_map
-            PluginManager().instances["LINKAI"].reload()
+            self._reload_plugin("LINKAI")
 
         if config.get("text_to_image") and config.get("text_to_image") == "midjourney" and pconf("linkai"):
             if pconf("linkai")["midjourney"]:
@@ -475,6 +475,19 @@ class CloudClient(LinkAIClient):
 
         if need_restart_channel:
             self._restart_channel(local_config.get("channel_type", ""))
+
+    @staticmethod
+    def _reload_plugin(name: str):
+        """Reload a plugin's config if it is loaded.
+
+        Its section in plugins/config.json can exist without an instance (the
+        plugin is disabled, failed to start, or Godcmd in the desktop client),
+        and a KeyError here used to drop the rest of the push, config.json
+        save included.
+        """
+        instance = PluginManager().instances.get(name)
+        if instance is not None:
+            instance.reload()
 
     # ------------------------------------------------------------------
     # channel CRUD operations

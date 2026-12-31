@@ -133,15 +133,22 @@ class AgentAdminService:
         """
         if self._settings is not None:
             return team.resolve(self._settings)
-        if not self.config_path.exists():
-            return {}
-        with self.config_path.open("r", encoding="utf-8-sig") as handle:
-            data = json.load(handle)
+        data = {}
+        # No config.json yet is not an empty install: the workspace may already
+        # hold a roster, and an edit made without reading it would replace it.
+        if self.config_path.exists():
+            with self.config_path.open("r", encoding="utf-8-sig") as handle:
+                data = json.load(handle)
         if not isinstance(data, dict):
             raise AgentAdminError("config root must be an object")
         # Values injected via environment at startup never reach config.json.
-        from config import conf
+        from config import conf, workspace_from_env
 
+        # The running registry honours this override, so the roster has to be
+        # read from, and written to, the same workspace.
+        workspace = workspace_from_env()
+        if workspace:
+            data["agent_workspace"] = workspace
         live = conf()
         for key in ("default_agent_name", "default_agent_description"):
             if not data.get(key) and live.get(key):

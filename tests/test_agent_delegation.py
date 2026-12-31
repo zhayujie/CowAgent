@@ -429,6 +429,36 @@ def test_delegate_closes_the_teammates_turn_when_the_hand_off_fails():
     assert types[-1] == "peer_message_end"
 
 
+@pytest.mark.parametrize("outcome", ["failed", "exception", "done"])
+def test_peer_turn_ends_with_the_delegation_outcome(_team_members, outcome):
+    from agent.multiagent import InvokeResult, PeerTransport, add_transport, remove_transport
+
+    class Remote(PeerTransport):
+        def invoke(self, request, on_event=None):
+            on_event({"type": "message_update", "data": {"delta": "working"}})
+            if outcome == "exception":
+                raise RuntimeError("disconnected")
+            if outcome == "failed":
+                return InvokeResult.failed("exceeded the time budget")
+            return InvokeResult(status="done", content="finished")
+
+    remote = Remote()
+    remote.register_peers([{"id": "remote"}])
+    _team_members["members"] = ["remote"]
+    emitted = []
+    tool = _tool()
+    tool.event_callback = lambda kind, data: emitted.append((kind, data))
+    add_transport("test-peer-outcome", remote)
+    try:
+        result = tool.execute({"agent_id": "remote", "task": "Look it up"})
+    finally:
+        remove_transport("test-peer-outcome")
+
+    assert result.status == ("success" if outcome == "done" else "error")
+    ends = [data["status"] for kind, data in emitted if kind == "peer_message_end"]
+    assert ends == ["done" if outcome == "done" else "failed"]
+
+
 def test_delegate_passes_a_nested_hand_off_straight_through():
     """A teammate delegating onward reads as another turn, not a nested one."""
 

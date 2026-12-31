@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent.tools.image_search import ImageSearch  # noqa: E402
 from agent.tools.image_search import image_search as module  # noqa: E402
+from agent.tools.web_search import web_search  # noqa: E402
 
 
 def _response(body):
@@ -25,7 +26,8 @@ def _response(body):
     ({"code": "oops", "message": "search service is temporarily unavailable"}, "oops"),
 ])
 def test_error_text_reaches_the_result(monkeypatch, error, expected):
-    monkeypatch.setattr(module, "conf", lambda: {"deepseek_api_key": "test-key"})
+    for target in (module, web_search):
+        monkeypatch.setattr(target, "conf", lambda: {"deepseek_api_key": "test-key"})
     monkeypatch.setenv("DEEPSEEK_API_KEY", "")
     with patch.object(module.requests, "post", return_value=_response({"error": error})):
         result = ImageSearch({"cwd": os.getcwd()}).execute_tool({"query": "cat"})

@@ -25,6 +25,19 @@ def rp(*parts):
     """Absolute path under the repo root."""
     return os.path.join(ROOT, *parts)
 
+
+# The `pyinstaller` command does not put the repo root on sys.path, and
+# collect_submodules returns an empty list for a package it can't import.
+sys.path.insert(0, ROOT)
+
+
+def collect_own(package):
+    """Submodules of a package of this repo; finding none fails the build."""
+    found = collect_submodules(package)
+    if not found:
+        raise SystemExit(f'no submodules found for {package!r}')
+    return found
+
 # --- Hidden imports -------------------------------------------------------
 # Channels are imported dynamically by channel_factory via string names, so
 # PyInstaller's static analysis can't see them. List every channel we ship.
@@ -63,10 +76,10 @@ for _sub in ('api', 'core'):
 
 # Agent tools and model providers are imported lazily in places; collect their
 # submodules so nothing is missed at runtime.
-hiddenimports += collect_submodules('agent.tools')
-hiddenimports += collect_submodules('models')
-hiddenimports += collect_submodules('voice')
-hiddenimports += collect_submodules('bridge')
+hiddenimports += collect_own('agent.tools')
+hiddenimports += collect_own('models')
+hiddenimports += collect_own('voice')
+hiddenimports += collect_own('bridge')
 
 # Plugin framework + plugins. WebChannel -> ChatChannel imports
 # `from plugins import *`, and desktop mode loads plugins (in a background
@@ -79,14 +92,14 @@ hiddenimports += [
     'plugins.plugin',
     'plugins.plugin_manager',
 ]
-hiddenimports += collect_submodules('plugins')
+hiddenimports += collect_own('plugins')
 
 # `cli` powers cow_cli's slash commands (`cow skill install`, `cow status`, …).
 # Its command modules are imported lazily inside functions, so static analysis
 # misses them. collect_submodules('cli') alone proved unreliable (a build can
 # end up with `cli` but not `cli.commands`), so list the command modules
 # explicitly AND ship the package as data (see datas) as a belt-and-suspenders.
-hiddenimports += collect_submodules('cli')
+hiddenimports += collect_own('cli')
 hiddenimports += [
     'cli',
     'cli.cli',
@@ -161,6 +174,11 @@ datas = [
     (rp('channel', 'web', 'templates'), 'channel/web/templates'),
     (rp('channel', 'web', 'static'), 'channel/web/static'),
 ]
+
+# A customized build places its name, images and links here before packaging
+# (channel/web/core/appearance.py); absent, the console is CowAgent.
+if os.path.isdir(rp('channel', 'web', 'appearance')):
+    datas.append((rp('channel', 'web', 'appearance'), 'channel/web/appearance'))
 
 # Some libraries (tiktoken encodings, etc.) ship data files.
 datas += collect_data_files('tiktoken_ext', include_py_files=False)

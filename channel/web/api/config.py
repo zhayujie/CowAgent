@@ -23,7 +23,7 @@ from channel.web.core._common import (
     _require_auth,
     _write_config_file_for_write,
 )
-from channel.web.core import access, identity
+from channel.web.core import access, appearance, identity
 from channel.web.core.providers import (
     PROVIDER_MODELS,
     chat_provider_ids,
@@ -75,7 +75,7 @@ class ConfigHandler:
 
             local_config = conf()
             use_agent = local_config.get("agent", True)
-            title = "CowAgent" if use_agent else "AI Assistant"
+            title = appearance.name() if use_agent else "AI Assistant"
 
             api_bases = {}
             api_keys_masked = {}

@@ -60,6 +60,12 @@ def _load() -> Dict:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f) or {}
+    except OSError as e:
+        # See project_store._load: a transient read failure must not be
+        # followed by a rewrite that erases every other session's overrides
+        # (including permission pins).
+        logger.warning(f"[SessionPrefs] Could not read {path}, refusing to overwrite: {e}")
+        return {"sessions": {}, "_unread": True}
     except Exception as e:
         logger.warning(f"[SessionPrefs] Could not read {path}: {e}")
         return {"sessions": {}}
@@ -71,6 +77,8 @@ def _load() -> Dict:
 
 
 def _save(data: Dict) -> None:
+    if data.get("_unread"):
+        raise OSError("Refusing to overwrite session_prefs.json after a read failure")
     path = _store_file()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)

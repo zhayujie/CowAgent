@@ -904,7 +904,7 @@ const SKILL_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
 const skillAdd = {
     tab: 'market',
-    source: 'hub',
+    source: APPEARANCE.skillHub ? 'hub' : 'github',
     step: 'input',
     token: null,
     skills: [],
@@ -994,7 +994,9 @@ function openSkillAdd() {
     resetSkillCreateForm();
     initSkillAttachMenu();
     switchSkillTab('market');
-    setSkillSource('hub');
+    // Cow Skill Hub is CowAgent's own market; a customized console offers it only if it says so.
+    document.querySelector('.skill-source-opt[data-source="hub"]')?.classList.toggle('hidden', !APPEARANCE.skillHub);
+    setSkillSource(APPEARANCE.skillHub ? 'hub' : 'github');
     showSkillStep('input');
     document.getElementById('skill-add-overlay').classList.remove('hidden');
     setTimeout(() => document.getElementById(skillAdd.source === 'hub' ? 'skill-hub-search' : 'skill-value-input')?.focus(), 30);

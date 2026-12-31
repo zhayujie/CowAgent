@@ -1573,6 +1573,18 @@ def _install_from_repo_root(repo_root, spec, subpath, skill_name, skills_dir, so
     """Install skill(s) from an already-extracted repo root directory."""
     if subpath:
         source_dir = os.path.join(repo_root, subpath.strip("/"))
+        # A subpath such as `owner/repo#../outside` (or an absolute path) must
+        # not escape the extracted repository and copy an arbitrary local
+        # directory into the Agent's skills directory.
+        root_real = os.path.normcase(os.path.realpath(repo_root))
+        source_real = os.path.normcase(os.path.realpath(source_dir))
+        try:
+            inside = os.path.commonpath((root_real, source_real)) == root_real
+        except ValueError:
+            # Different Windows drives cannot be inside the repository.
+            inside = False
+        if not inside:
+            raise SkillInstallError(f"Path '{subpath}' escapes the repository.")
         if not os.path.isdir(source_dir):
             raise SkillInstallError(f"Path '{subpath}' not found in repository.")
 

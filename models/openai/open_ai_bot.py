@@ -92,6 +92,8 @@ class OpenAIBot(Bot, OpenAIImage, OpenAICompatibleBot):
                     )
 
                     if total_tokens == 0:
+                        # The request failed: forget the question, or the next one is sent after it.
+                        session.drop_unanswered_query()
                         reply = Reply(ReplyType.ERROR, reply_content)
                     else:
                         self.sessions.session_reply(reply_content, session_id, total_tokens)

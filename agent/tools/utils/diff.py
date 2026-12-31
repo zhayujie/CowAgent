@@ -73,6 +73,16 @@ def normalize_for_fuzzy_match(text: str) -> str:
     return '\n'.join(normalized_lines)
 
 
+# Characters that make up a word or a number in code. Only ASCII: Chinese and
+# Japanese put no blanks between words, so a match may well start or end inside a run.
+_WORD_CHAR = '[A-Za-z0-9_]'
+# A word may start right after an escape: the "n" of a literal "\n" is not part of it.
+_WORD_START = rf'(?:(?<!{_WORD_CHAR})|(?<=\\[nrt]))'
+# "11" is only part of the number in "11.5".
+_WORD_END = rf'(?!{_WORD_CHAR})'
+_NUMBER_END = rf'(?!{_WORD_CHAR}|\.[0-9])'
+
+
 class FuzzyMatchResult:
     """Fuzzy match result"""
 
@@ -95,6 +105,10 @@ def _build_fuzzy_pattern(old_text: str) -> Optional[str]:
     This is the single source of truth for fuzzy matching, so that *finding* a
     match (:func:`fuzzy_find_text`) and *counting* occurrences
     (:func:`count_matches`) always use the exact same rules.
+
+    A match never starts or ends partway through a word or a number. The text is
+    known to differ from the file already, so ``count = 1`` found inside
+    ``discount = 10`` is some other line and not the one that was meant.
     """
     stripped = old_text.strip('\n')
     if not stripped.strip():
@@ -109,6 +123,10 @@ def _build_fuzzy_pattern(old_text: str) -> Optional[str]:
             continue
         # Tolerate any run of blanks between tokens.
         core = r'[ \t]+'.join(re.escape(tok) for tok in tokens)
+        if i == 0 and re.match(_WORD_CHAR, tokens[0]):
+            core = _WORD_START + core
+        if i == len(source_lines) - 1 and re.match(_WORD_CHAR, tokens[-1][-1]):
+            core += _NUMBER_END if tokens[-1][-1] in '0123456789' else _WORD_END
         # First-line leading whitespace is folded into the match only when
         # old_text itself was indented here; otherwise it stays OUTSIDE the
         # match so a no-indent old_text preserves (does not swallow and drop)
@@ -205,6 +223,10 @@ def trim_outer_newlines(old_text: str, new_text: str, content: str, start: int, 
     return new_text[lead:max(lead, len(new_text) - trail)]
 
 
+def _leading_ws(line: str) -> str:
+    return line[:len(line) - len(line.lstrip())]
+
+
 def _is_dedented_copy(matched_text: str, old_text: str, indent: str) -> bool:
     """
     Whether ``old_text`` is the matched block with ``indent`` taken off every line.
@@ -220,8 +242,7 @@ def _is_dedented_copy(matched_text: str, old_text: str, indent: str) -> bool:
         if old_line.strip()
     ]
     return bool(pairs) and all(
-        file_line[:len(file_line) - len(file_line.lstrip())]
-        == indent + old_line[:len(old_line) - len(old_line.lstrip())]
+        _leading_ws(file_line) == indent + _leading_ws(old_line)
         for file_line, old_line in pairs
     )
 
@@ -237,16 +258,19 @@ def reindent_replacement(matched_text: str, old_text: str, new_text: str,
     whatever the model happened to send - in Python or YAML that changes the
     meaning of the code, or breaks it outright, while the tool reports success.
 
-    Only the first line's indentation is compared; the delta is applied to every
-    line so the block's internal structure is preserved.
+    When every matched line differs from ``old_text`` by the same outer prefix,
+    that delta is applied to every non-blank line so lines shallower than the
+    first line keep their block level too. Otherwise, each unambiguous
+    indentation level observed in ``old_text`` is mapped to its counterpart in
+    ``matched_text``.
 
     An unindented ``old_text`` leaves the first line's indentation in the file,
     in front of the match. The caller passes it as ``outer_indent``, and the
     lines after the first get it too when the whole block was sent without it.
     """
     # Match the outer-newline trimming performed by _build_fuzzy_pattern.
-    old_first = old_text.strip('\n').split('\n', 1)[0]
-    old_indent = old_first[:len(old_first) - len(old_first.lstrip())]
+    old_lines = old_text.strip('\n').split('\n')
+    old_indent = _leading_ws(old_lines[0])
     if not old_indent:
         # The file still has the first line's indentation, so only the lines
         # after it can need restoring.
@@ -255,17 +279,62 @@ def reindent_replacement(matched_text: str, old_text: str, new_text: str,
         first, *rest = new_text.split('\n')
         return '\n'.join([first] + [outer_indent + line if line.strip() else line for line in rest])
 
-    file_first = matched_text.split('\n', 1)[0]
-    file_indent = file_first[:len(file_first) - len(file_first.lstrip())]
+    file_lines = matched_text.split('\n')
+    file_indent = _leading_ws(file_lines[0])
     if file_indent == old_indent:
         return new_text
 
+    pairs = [
+        (_leading_ws(file_line), _leading_ws(old_line))
+        for file_line, old_line in zip(file_lines, old_lines)
+        if old_line.strip()
+    ]
+
+    if pairs and file_indent.endswith(old_indent):
+        added = file_indent[:len(file_indent) - len(old_indent)]
+        if all(f_ws == added + o_ws for f_ws, o_ws in pairs):
+            return '\n'.join(
+                added + line if line.strip() else line
+                for line in new_text.split('\n')
+            )
+
+    if pairs and old_indent.endswith(file_indent):
+        removed = old_indent[:len(old_indent) - len(file_indent)]
+        if all(o_ws == removed + f_ws for f_ws, o_ws in pairs):
+            return '\n'.join(
+                line[len(removed):] if line.strip() and line.startswith(removed) else line
+                for line in new_text.split('\n')
+            )
+
+    indent_map = {}
+    ambiguous = set()
+    for f_ws, o_ws in pairs:
+        if o_ws in ambiguous:
+            continue
+        if o_ws in indent_map and indent_map[o_ws] != f_ws:
+            del indent_map[o_ws]
+            ambiguous.add(o_ws)
+        else:
+            indent_map[o_ws] = f_ws
+
+    prefix_keys = sorted((k for k in indent_map if k), key=len, reverse=True)
+
     out = []
     for line in new_text.split('\n'):
-        if line.strip() and line.startswith(old_indent):
-            out.append(file_indent + line[len(old_indent):])
-        else:
+        if not line.strip():
             out.append(line)
+            continue
+        ws = _leading_ws(line)
+        if ws in indent_map:
+            out.append(indent_map[ws] + line[len(ws):])
+        else:
+            matched_prefix = next((k for k in prefix_keys if ws.startswith(k)), None)
+            if matched_prefix is not None:
+                out.append(indent_map[matched_prefix] + line[len(matched_prefix):])
+            elif line.startswith(old_indent):
+                out.append(file_indent + line[len(old_indent):])
+            else:
+                out.append(line)
     return '\n'.join(out)
 
 

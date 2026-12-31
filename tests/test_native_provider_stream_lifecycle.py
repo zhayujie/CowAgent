@@ -469,3 +469,46 @@ def test_linkai_stream_response_lifecycle(monkeypatch, mode):
             assert chunks[-1]["status_code"] == 500
 
     response.close.assert_called_once()
+
+
+def test_deepseek_stream_guards_null_and_non_dict_fields(monkeypatch):
+    wire_lines = [
+        b"data: null",
+        b'data: {"choices": [null]}',
+        b'data: {"choices": [{"delta": {"reasoning_content": "plan"}}]}',
+        b'data: {"choices": [{"delta": {"content": "hi"}}]}',
+        b'data: {"choices": [{"delta": {"tool_calls": [null, {"index": 0, "id": "call_1", "function": null}]}}]}',
+        b'data: {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"name": "read", "arguments": null}}]}}]}',
+        b'data: {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}}]}',
+        b'data: {"choices": [{"delta": null, "finish_reason": "tool_calls"}]}',
+        b'data: {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 5}}',
+        b"data: [DONE]",
+    ]
+    response = Mock(status_code=200, text="")
+    response.iter_lines.return_value = iter(wire_lines)
+    bot = prepare(monkeypatch, "deepseek", "deepseek_bot", "DeepSeekBot", response)
+
+    chunks = list(bot._handle_stream_response({"model": "deepseek-chat", "messages": []}))
+
+    assert not any(c.get("error") for c in chunks)
+    reasoning = [
+        c["choices"][0]["delta"]["reasoning_content"]
+        for c in chunks
+        if c.get("choices") and c["choices"][0]["delta"].get("reasoning_content")
+    ]
+    content = [
+        c["choices"][0]["delta"]["content"]
+        for c in chunks
+        if c.get("choices") and c["choices"][0]["delta"].get("content")
+    ]
+    tool_deltas = [
+        c["choices"][0]["delta"]["tool_calls"][0]
+        for c in chunks
+        if c.get("choices") and c["choices"][0]["delta"].get("tool_calls")
+    ]
+    assert reasoning == ["plan"]
+    assert content == ["hi"]
+    assert len(tool_deltas) == 3
+    assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+    assert chunks[-1]["usage"] == {"prompt_tokens": 3, "completion_tokens": 5}
+    response.close.assert_called_once()

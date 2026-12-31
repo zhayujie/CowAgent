@@ -180,6 +180,22 @@ def test_file_message_downloads_and_keeps_filename(monkeypatch, tmp_path):
         assert fh.read() == b"%PDF-1.4 fake"
 
 
+def test_video_message_downloads_as_file(monkeypatch, tmp_path):
+    # A video carries its downloadCode in the content the same way a file does.
+    _stub_dingtalk_download(monkeypatch, tmp_path, body=b"\x00\x00\x00\x18ftypmp42")
+    event = FakeEvent(
+        message_type="video",
+        extensions={"content": {"downloadCode": "dl-code", "duration": "5", "videoType": "mp4"}},
+    )
+    msg = DingTalkMessage(event, FakeHandler())
+    assert msg.ctype == ContextType.FILE
+    assert msg.content == msg.file_path
+    assert os.path.dirname(msg.file_path) == str(tmp_path)
+    assert msg.file_path.endswith(".mp4")
+    with open(msg.file_path, "rb") as fh:
+        assert fh.read() == b"\x00\x00\x00\x18ftypmp42"
+
+
 def test_file_payload_accepts_file_key_and_traversal_name(monkeypatch, tmp_path):
     _stub_dingtalk_download(monkeypatch, tmp_path)
     event = FakeEvent(
@@ -229,10 +245,10 @@ def test_picture_still_maps_to_image_png(monkeypatch, tmp_path):
 
 def test_unknown_type_logs_instead_of_missing_image(caplog):
     with caplog.at_level("WARNING"):
-        msg = DingTalkMessage(FakeEvent(message_type="video"), FakeHandler())
+        msg = DingTalkMessage(FakeEvent(message_type="chatRecord"), FakeHandler())
     assert msg.ctype is None
     assert msg.content is None
-    assert any("unsupported message type: video" in rec.message for rec in caplog.records)
+    assert any("unsupported message type: chatRecord" in rec.message for rec in caplog.records)
     assert "[未找到图片]" not in (msg.content or "")
 
 

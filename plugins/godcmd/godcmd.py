@@ -175,6 +175,16 @@ def get_help_text(isadmin, isgroup):
 # fallback for a config that is empty or only half-filled in.
 DEFAULT_CONFIG = {"password": "", "admin_users": []}
 
+
+def _configured_admins(users) -> list:
+    """The configured admin ids as text, the form every channel reports them in.
+
+    A numeric id such as a Telegram user id written as ``"admin_users":
+    [123456789]`` loads as an int and never matches the sender's "123456789".
+    """
+    return [str(u) if isinstance(u, int) and not isinstance(u, bool) else u for u in users or []]
+
+
 # Unambiguous symbols only (no 0/O, 1/I): the password is read from a log
 # line and typed back in a chat window.
 _TEMP_PASSWORD_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -183,6 +193,17 @@ _TEMP_PASSWORD_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 def _generate_temp_password(length: int = 6) -> str:
     """A temp admin password for first runs with no password configured."""
     return "".join(secrets.choice(_TEMP_PASSWORD_ALPHABET) for _ in range(length))
+
+
+def _configured_password(value):
+    """The configured password as #auth receives it: text.
+
+    ``"password": 123456`` in config.json loads as an int, and a typed
+    ``#auth 123456`` (a str) never equals it.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return value
 
 
 # Chat bots that keep per-session history, so #reset and #resetall can clear
@@ -253,9 +274,9 @@ class Godcmd(Plugin):
                 if custom_command and custom_command not in COMMANDS["reset"]["alias"]:
                     COMMANDS["reset"]["alias"].append(custom_command)
 
-        self.password = gconf["password"]
+        self.password = _configured_password(gconf["password"])
         # A copy: #auth adds to it for this run only, not to the configuration.
-        self._configured_admins = list(gconf["admin_users"] or [])
+        self._configured_admins = _configured_admins(gconf["admin_users"])
         self.admin_users = list(self._configured_admins)
         global_config["admin_users"] = self.admin_users
         # Per-sender lockout only: a plugin-wide cap would let anyone lock
@@ -372,7 +393,16 @@ class Godcmd(Plugin):
                     except Exception:
                         ok, result = False, "你没有设置私有GPT模型"
                 elif cmd == "reset":
-                    if _keeps_sessions(bottype):
+                    if conf().get("agent", True):
+                        # The Agent keeps the conversation itself, whichever model answers:
+                        # move its stored context boundary and drop the live runtime.
+                        agent_id = e_context["context"].get("agent_id")
+                        agent_bridge = Bridge().get_agent_bridge()
+                        agent_bridge.get_conversation_store(agent_id).clear_context(session_id)
+                        agent_bridge.clear_session(session_id, agent_id)
+                        channel.cancel_session(session_id, agent_id=agent_id)
+                        ok, result = True, "会话已重置"
+                    elif _keeps_sessions(bottype):
                         bot.sessions.clear_session(session_id)
                         if Bridge().chat_bots.get(bottype):
                             Bridge().chat_bots.get(bottype).sessions.clear_session(session_id)
@@ -551,7 +581,7 @@ class Godcmd(Plugin):
     def reload(self):
         gconf = pconf(self.name)
         if gconf:
-            password = gconf.get("password")
+            password = _configured_password(gconf.get("password"))
             changed = bool(password) and password != self.password
             # Who authenticated with #auth stays an admin until the password changes.
             authed = [] if changed else [u for u in self.admin_users if u not in self._configured_admins]
@@ -559,6 +589,6 @@ class Godcmd(Plugin):
                 self.password = password
                 self.temp_password = None
             if "admin_users" in gconf:
-                self._configured_admins = list(gconf["admin_users"] or [])
+                self._configured_admins = _configured_admins(gconf["admin_users"])
             self.admin_users = list(dict.fromkeys(self._configured_admins + authed))
             global_config["admin_users"] = self.admin_users

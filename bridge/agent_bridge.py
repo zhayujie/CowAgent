@@ -167,6 +167,7 @@ class AgentLLMModel(LLMModel):
         The chain is unbounded: however many links the user configured is how
         many switches a turn gets. There is no separate cap.
         """
+        from models.model_catalog import provider_allowed
         raw = conf().get("chat_fallback")
         empty = {"chain": []}
         if not isinstance(raw, dict) or not raw.get("enabled"):
@@ -191,7 +192,7 @@ class AgentLLMModel(LLMModel):
                 continue
             provider = (item.get("provider") or "").strip()
             model = (item.get("model") or "").strip()
-            if not provider or not model:
+            if not provider or not model or not provider_allowed(provider):
                 continue
             key = (provider, model)
             if key in seen:
@@ -295,10 +296,20 @@ class AgentLLMModel(LLMModel):
         self._bot_model = None
         self._bot_type = None
 
-    def set_agent_default(self, provider: Optional[str], model: Optional[str]) -> None:
-        """Pin the Agent's own model, under any per-conversation choice."""
+    @staticmethod
+    def _usable_pin(provider: Optional[str], model: Optional[str]):
+        """A pin as (provider, model), or (None, None) when it names a
+        provider this build does not offer."""
+        from models.model_catalog import provider_allowed
         provider = (provider or "").strip() or None
         model = (model or "").strip() or None
+        if provider and not provider_allowed(provider):
+            return None, None
+        return provider, model
+
+    def set_agent_default(self, provider: Optional[str], model: Optional[str]) -> None:
+        """Pin the Agent's own model, under any per-conversation choice."""
+        provider, model = self._usable_pin(provider, model)
         if provider == self._agent_provider and model == self._agent_model:
             return
         self._agent_provider = provider
@@ -314,8 +325,7 @@ class AgentLLMModel(LLMModel):
         switches from DeepSeek to Claude would keep routing through the globally
         configured bot type and ask DeepSeek for a Claude model.
         """
-        provider = (provider or "").strip() or None
-        model = (model or "").strip() or None
+        provider, model = self._usable_pin(provider, model)
         if provider == self._session_provider and model == self._session_model:
             return
         self._session_provider = provider
@@ -1043,7 +1053,10 @@ class AgentBridge:
         request = InvokeRequest(
             request_id=uuid.uuid4().hex,
             target_id=peer.id,
-            task=task_override if task_override is not None else self._strip_peer_address(query, peer),
+            task=(
+                task_override if task_override is not None
+                else self._strip_peer_address(query, peer, self._quoted_text(context))
+            ),
             source_id=owner.id,
             source_name=owner.name,
             root_session_id=session_id,
@@ -1237,7 +1250,7 @@ class AgentBridge:
         roster = [{"id": tid, "name": tname} for tid, tname, _ in targets]
         if not any(item["id"] == resolved_agent_id for item in roster):
             roster.insert(0, {"id": resolved_agent_id, "name": owner_name})
-        stripped_query = strip_addressed_prefix(query, roster)
+        stripped_query = strip_addressed_prefix(query, roster, self._quoted_text(context))
 
         user_persisted = False
         cancelled = False
@@ -1405,11 +1418,17 @@ class AgentBridge:
             return []
 
     @staticmethod
-    def _strip_peer_address(query: str, peer) -> str:
+    def _quoted_text(context) -> str:
+        """The text of the message an IM reply quotes, or "" when it quotes none."""
+        msg = context.get("msg") if context is not None else None
+        return str(getattr(msg, "quoted_content", "") or "")
+
+    @staticmethod
+    def _strip_peer_address(query: str, peer, quoted: str = "") -> str:
         """Drop the leading "@name" aimed at *peer*; see ``_strip_address``."""
         from agent.team_addressing import strip_address
 
-        return strip_address(query, [peer.name, peer.id])
+        return strip_address(query, [peer.name, peer.id], quoted)
 
     @staticmethod
     def _delegation_timeout() -> float:
@@ -1442,7 +1461,7 @@ class AgentBridge:
             history.append(entry)
         return history
 
-    def _strip_address(self, query: str, speaker_agent_id: str) -> str:
+    def _strip_address(self, query: str, speaker_agent_id: str, quoted: str = "") -> str:
         """Drop the leading "@name" now that it has been acted on.
 
         Routing already answered the question the mention was asking, so
@@ -1452,6 +1471,9 @@ class AgentBridge:
 
         The transcript keeps the original: the mention is what the user wrote,
         and it records who the turn was aimed at.
+
+        A reply that quotes a message (``quoted``) has the quote in front of the
+        user's text; the quote stays and the mention after it comes off.
         """
         if not query:
             return query
@@ -1461,7 +1483,7 @@ class AgentBridge:
             return query
         from agent.team_addressing import strip_address
 
-        return strip_address(query, [profile.name, profile.id])
+        return strip_address(query, [profile.name, profile.id], quoted)
 
     @staticmethod
     def _attribute_to_speaker(messages: list, speaker_agent_id: str) -> list:
@@ -2265,7 +2287,9 @@ class AgentBridge:
                 model_query = model_query_override
             else:
                 model_query = (
-                    self._strip_address(query, speaker_agent_id)
+                    self._strip_address(
+                        query, speaker_agent_id, self._quoted_text(context)
+                    )
                     if speaker_agent_id != resolved_agent_id
                     else query
                 )

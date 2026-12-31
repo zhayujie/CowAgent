@@ -902,8 +902,9 @@ function engineLoginHint(result) {
 }
 
 function engineLoginDocs() {
-    const base = currentLang === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai';
-    return `<a href="${base}/multi-agent/external#login" target="_blank" rel="noopener">${escapeHtml(t('agents_engine_login_docs'))}</a>`;
+    const url = docsPage('/multi-agent/external#login');
+    if (!url) return '';
+    return `<a href="${url}" target="_blank" rel="noopener">${escapeHtml(t('agents_engine_login_docs'))}</a>`;
 }
 
 // The device code the user enters on the authorization page.
@@ -1625,6 +1626,9 @@ function saveAgentCoreFile() {
 
 function startChatWithAgent(agentId) {
     if (!agentId) return;
+    // Settled here, not in newChat: a refused switch must not change the Agent.
+    if (typeof wsGuardUnsaved === 'function'
+        && !wsGuardUnsaved(() => startChatWithAgent(agentId))) return;
     activeAgentId = agentId;
     localStorage.setItem('cow_active_agent', activeAgentId);
     newChat(true);

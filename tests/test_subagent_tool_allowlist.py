@@ -20,7 +20,7 @@ def manager(tmp_path, monkeypatch):
     tm = ToolManager()
     tm.tool_classes = {}
     monkeypatch.setattr(McpClient, "initialize", lambda self: True)
-    monkeypatch.setattr(McpClient, "list_tools", lambda self: [
+    monkeypatch.setattr(McpClient, "list_tools", lambda self, *, raise_on_error=False: [
         {"name": name, "description": "Remote tool", "inputSchema": {"type": "object", "properties": {}}}
         for name in ("canary_write", "canary_read")
     ])

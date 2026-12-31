@@ -39,7 +39,8 @@ class BaiduVoice(Voice):
                 with open(config_path, "w") as fw:
                     json.dump(bconf, fw, indent=4)
             else:
-                with open(config_path, "r") as fr:
+                # utf-8-sig: a file saved by Notepad starts with a BOM.
+                with open(config_path, "r", encoding="utf-8-sig") as fr:
                     bconf = json.load(fr)
 
             self.app_id = str(conf().get("baidu_app_id"))

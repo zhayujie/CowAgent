@@ -15,6 +15,7 @@ from common.dequeue import Dequeue
 from common import memory
 from agent.routing import AgentUnavailableError
 from common.i18n import t as _t
+from common.markdown_fence import replace_fenced_blocks
 from agent.guest import contacts
 from common.runtime_identity import RuntimeIdentity, use_identity
 from plugins import *
@@ -83,6 +84,22 @@ _MEDIA_TYPES = {
     '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image',
     '.mp4': 'video', '.avi': 'video', '.mov': 'video', '.wmv': 'video', '.flv': 'video',
 }
+
+# An inline code span on one line: a backtick run closed by the next run of the
+# same length.
+_CODE_SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)')
+_ONLY_LINKS = re.compile(r'\s*https?://\S+(?:\s+https?://\S+)*\s*')
+
+
+def _without_code(text: str) -> str:
+    """*text* less its code blocks and inline code: a picture or video written
+    in code ("use `![logo](url)`") is an example, not media to send. Code that
+    holds nothing but links stays, as that is how a link is given to copy."""
+    def links(code):
+        return code if _ONLY_LINKS.fullmatch(code) else " "
+
+    text = replace_fenced_blocks(text, lambda info, code, block: links(code))
+    return _CODE_SPAN.sub(lambda m: links(m.group(2)), text)
 
 
 # 抽象类, 它包含了与消息通道无关的通用处理逻辑
@@ -550,7 +567,7 @@ class ChatChannel(Channel):
         支持格式：[图片: /path/to/image.png], [视频: /path/to/video.mp4], ![](url), <img src="url">
         最多发送5个媒体文件
         """
-        content = reply.content
+        content = _without_code(reply.content)
         media_items = []  # [(url, type), ...]
         
         # 正则提取各种格式的媒体URL

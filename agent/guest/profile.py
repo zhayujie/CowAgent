@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.guest.branding import COLOR_RE
+from channel.web.core import appearance
 from common.atomic_write import write_json_atomic, write_text_atomic
 from common.log import logger
 
@@ -75,8 +76,8 @@ _DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9\-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9\-]*
 MAX_SUGGESTED = 6
 MAX_REFERENCES = 20
 
-DEFAULT_FOOTER_TEXT = "Powered by CowAgent"
-DEFAULT_FOOTER_URL = "https://cowagent.ai"
+# A build that ships under another name sets its own; an empty text means no footer.
+DEFAULT_FOOTER_TEXT, DEFAULT_FOOTER_URL = appearance.share_footer()
 # The page's language; empty follows the visitor's browser.
 LANGUAGES = ("", "zh", "zh-Hant", "en")
 _FOOTER_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)

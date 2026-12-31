@@ -1871,15 +1871,32 @@ class ModelsHandler:
                 merged[name] = entry
         return list(merged.values())
 
+    @staticmethod
+    def _offered(providers: list, capabilities: dict) -> tuple:
+        """Drop what a build limited by COW_MODEL_PROVIDERS does not offer:
+        chat vendors outside the list, and the CowAgent model service
+        everywhere unless it is listed."""
+        chat = capabilities.get("chat") or {}
+        if "providers" in chat:
+            chat["providers"] = [p for p in chat["providers"] if model_catalog.provider_allowed(p)]
+        if not model_catalog.provider_allowed("cowagent"):
+            providers = [p for p in providers if p.get("id") != "cowagent"]
+            for capability in capabilities.values():
+                if "cowagent" in (capability.get("providers") or []):
+                    capability["providers"] = [p for p in capability["providers"] if p != "cowagent"]
+        return providers, capabilities
+
     def GET(self):
         _require_auth()
         web.header("Content-Type", "application/json; charset=utf-8")
         try:
             local_config = conf()
+            providers, capabilities = self._offered(
+                self._provider_overview(), self._capabilities(local_config))
             return json.dumps({
                 "status": "success",
-                "providers": self._provider_overview(),
-                "capabilities": self._capabilities(local_config),
+                "providers": providers,
+                "capabilities": capabilities,
             }, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[ModelsHandler] GET failed: {e}")

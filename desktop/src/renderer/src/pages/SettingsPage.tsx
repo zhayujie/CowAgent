@@ -20,13 +20,14 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
   // Of the settings a member gets the devices only.
   const isMember = useIsMember()
   const modelsTabHidden = product.models?.hideModelsTab === true
+  const devicesHidden = product.devices?.enabled === false
   // Deep links: /settings?tab=models, /settings?focus=password. The tab also
   // lives in the URL so a remount (e.g. after a backend restart) keeps it.
   const params = new URLSearchParams(location.search)
   const requested = params.get('tab')
   const focus = params.get('focus')
   const initial: Tab =
-    requested === 'devices' ? requested : !modelsTabHidden && requested === 'models' ? 'models' : 'basic'
+    requested === 'devices' && !devicesHidden ? requested : !modelsTabHidden && requested === 'models' ? 'models' : 'basic'
   const [tab, setTab] = useState<Tab>(initial)
   const [focusPassword, setFocusPassword] = useState(focus === 'password')
   const [addVendor, setAddVendor] = useState(false)
@@ -60,7 +61,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ baseUrl, onLangChange }) =>
   const tabs: { key: Tab; label: string }[] = [
     ...(isMember ? [] : [{ key: 'basic' as Tab, label: t('settings_tab_basic') }]),
     ...(modelsTabHidden || isMember ? [] : [{ key: 'models' as Tab, label: t('settings_tab_models') }]),
-    { key: 'devices', label: t('settings_tab_devices') },
+    ...(devicesHidden ? [] : [{ key: 'devices' as Tab, label: t('settings_tab_devices') }]),
   ]
 
   return (

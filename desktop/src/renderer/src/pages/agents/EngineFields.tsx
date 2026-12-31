@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Download, Link2, Loader2, LogIn, Plus, Stethoscope, X } from 'lucide-react'
-import { getLang, t } from '../../i18n'
+import { t } from '../../i18n'
 import apiClient from '../../api/client'
 import type { AgentEngine } from '../../types'
 import { Btn, Dropdown, Field, TextInput, type DropdownOption } from '../settings/primitives'
+import { docsPageUrl } from '../../lib/docs'
 
 /**
  * An Agent may run on an external engine: a program on this machine speaking
@@ -256,8 +257,7 @@ type CheckState =
   | { state: 'done'; result: EngineCheckResult }
   | { state: 'signing_in'; result: EngineCheckResult; code?: string; url?: string }
 
-const engineDocsUrl = () =>
-  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/multi-agent/external#login`
+const engineDocsUrl = () => docsPageUrl('/multi-agent/external#login')
 
 function loginHint(r: EngineCheckResult): string {
   const keys = (r.env_keys || []).join(' / ')
@@ -662,7 +662,7 @@ const EngineStatus: React.FC<{
       {extra && (
         <p className="mt-1.5 text-xs text-content-tertiary whitespace-pre-line break-words">
           {extra}
-          {loginDocs && (
+          {loginDocs && engineDocsUrl() && (
             <a href={engineDocsUrl()} target="_blank" rel="noopener noreferrer" className="ml-1 text-accent hover:underline">
               {t('agents_engine_login_docs')}
             </a>

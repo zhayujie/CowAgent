@@ -580,6 +580,12 @@ const translations: Record<string, Record<string, string>> = {
     drop_to_attach: '松开以添加文件',
     upload_failed: '文件上传失败',
     upload_network_error: '上传中断，请稍后重试',
+    optimize_idle_title: '智能优化输入',
+    optimize_busy_title: '优化中…',
+    optimize_error: '指令优化失败',
+    optimize_empty: '输入为空，无法优化',
+    optimize_command: '斜杠指令无需优化',
+    optimize_unchanged: '没有可优化的地方',
     mic_idle_title: '点击录音 / 再按一次结束',
     mic_starting_title: '正在打开麦克风，变红后再说话',
     mic_recording_title: '录音中，再次点击结束',
@@ -2136,6 +2142,12 @@ const translations: Record<string, Record<string, string>> = {
     drop_to_attach: 'Drop to attach',
     upload_failed: 'File upload failed',
     upload_network_error: 'Upload was interrupted, please try again',
+    optimize_idle_title: 'Optimize prompt',
+    optimize_busy_title: 'Optimizing…',
+    optimize_error: 'Prompt optimization failed',
+    optimize_empty: 'Input is empty, nothing to optimize',
+    optimize_command: 'Slash commands are sent as they are',
+    optimize_unchanged: 'Nothing to optimize',
     mic_idle_title: 'Click to record, click again to stop',
     mic_starting_title: 'Opening the microphone, speak once it turns red',
     mic_recording_title: 'Recording, click to stop',
@@ -3128,6 +3140,12 @@ for (const extra of [boardStrings, taskDetailStrings, scheduleStrings, inboxStri
 }
 
 export type Lang = 'zh' | 'en'
+
+/** Replace built-in strings with a build's own wording. */
+export function overrideStrings(extra: Partial<Record<Lang, Record<string, string>>>): void {
+  Object.assign(translations.zh, extra.zh)
+  Object.assign(translations.en, extra.en)
+}
 
 // First-run default: follow the OS language so zh-* systems start in Chinese
 // and everyone else in English. Once the user picks a language it's persisted

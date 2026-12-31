@@ -63,6 +63,13 @@ DEFAULT_CAPABILITIES = ["text"]
 MAX_ALIAS_LENGTH = 64
 
 
+def provider_allowed(provider_id) -> bool:
+    """Whether this build offers a provider. A build whose models all come
+    from one service lists it in COW_MODEL_PROVIDERS; unset allows all."""
+    allowed = [p.strip() for p in os.environ.get("COW_MODEL_PROVIDERS", "").split(",") if p.strip()]
+    return not allowed or provider_id in allowed
+
+
 def _store_path() -> str:
     """Path to the catalog overlay under the instance's shared workspace
     (``<workspace>/system/models.json``, e.g. ``~/cow/system/models.json``)."""

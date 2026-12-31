@@ -71,7 +71,8 @@ def _retry_after(response) -> Optional[float]:
     value = response.headers.get("Retry-After", "")
     try:
         delay = float(value)
-        return delay if delay >= 0 else None
+        if math.isfinite(delay) and delay >= 0:
+            return delay
     except (TypeError, ValueError):
         pass
     if isinstance(value, str) and value:
@@ -80,7 +81,7 @@ def _retry_after(response) -> Optional[float]:
             if deadline.tzinfo is None:  # The legacy asctime form is also UTC.
                 deadline = deadline.replace(tzinfo=timezone.utc)
             return max(0.0, deadline.timestamp() - time.time())
-        except (ValueError, OverflowError, OSError):
+        except (TypeError, ValueError, OverflowError, OSError):  # TypeError before 3.10
             pass
     try:
         body = response.json()
