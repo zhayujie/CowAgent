@@ -819,7 +819,13 @@ def load_config():
                 # ast.literal_eval only parses Python literals (strings, numbers,
                 # tuples, lists, dicts, booleans, None) and CANNOT execute
                 # arbitrary code, preventing environment-variable injection.
-                config[target] = ast.literal_eval(value)
+                parsed = ast.literal_eval(value)
+                # A text setting keeps any other literal as typed: read as a
+                # number, the password 12e45678 would become inf.
+                if isinstance(available_setting[target], str) and not isinstance(
+                        parsed, (str, list, bool, type(None))):
+                    parsed = value
+                config[target] = parsed
             except Exception:
                 # literal_eval can raise ValueError/SyntaxError for non-literal
                 # strings, but also TypeError/RecursionError on malformed input
