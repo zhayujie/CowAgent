@@ -102,6 +102,17 @@ _CREATE_PARAMS = {
 def follow_text(mode, tid: int):
     """What the user is told after the instruction reached the task, by how
     ``reply_to_task`` took it; None when it did not."""
+    text = _follow_line(mode, tid)
+    if not text:
+        return None
+    from agent.task import store as st
+    from agent.task.notify import noted_heading
+
+    task = st.get_task_store().get_task(tid) or {}
+    return f"{noted_heading(tid, task.get('title') or '')}\n{text}"
+
+
+def _follow_line(mode, tid: int):
     if mode == "steer":
         return i18n.t(f"已补充给正在执行的任务 #{tid}。", f"Passed on to task #{tid}, which is running.")
     if mode == "queued":
@@ -331,8 +342,11 @@ class TaskTool(BaseTool):
             text += i18n.t(f"\n这些地方会先请用户确认：{labels}。可以顺带告诉用户。",
                            f"\nIt will check with the user at: {labels}. You may mention this.")
         text += _model_note(model)
-        from agent.task.notify import task_url_note
+        from agent.task.notify import created_heading, task_url_note
 
+        if origin.get("channel_type") not in ("", "web"):
+            heading = created_heading(task["id"], task["title"])
+            text += i18n.t(f"\n回复的第一行原样写：{heading}", f"\nStart the reply with this exact line: {heading}")
         if task_url_note(task):
             text += "\n" + task_url_note(task)
         if notify_to and target is None:

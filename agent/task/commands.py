@@ -32,11 +32,12 @@ _NEEDS_REF = frozenset({"同意", "拒绝"})
 # The heading an approval card starts with (see notify). Only the start of
 # the quote is searched, so a card quoted by a channel that puts a title
 # before it is still found.
-_APPROVAL_NOTICE_RE = re.compile(r"[【\[](?:待审批|Approval) #(\d+)")
+_APPROVAL_NOTICE_RE = re.compile(r"(?:[【\[]|· )(?:待审批|Approval) #(\d+)")
 _NOTICE_HEAD = 80
-# The heading of a result or failure notice (notify.done_heading, failed_text).
+# The heading of a task notice (notify's *_heading and failed_text).
 # Matched at the very start of the quote only.
-_TASK_NOTICE_RE = re.compile(r"(?:【任务 #(\d+) (?:已完成|执行失败)】|\[Task #(\d+) (?:done|failed)\])")
+_TASK_NOTICE_RE = re.compile(
+    r"\**(?:【任务 #(\d+) (?:已完成|执行失败|已创建|已收到补充)】|\[Task #(\d+) (?:done|failed|created|noted)\])")
 # Weixin may put the quote's own title before the quoted text.
 _WEIXIN_TITLE_RE = re.compile(r"[^\n|【\[]{1,40} \| ")
 # What the channels leave in a message for an image or file sent along with it.

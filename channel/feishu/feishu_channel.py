@@ -727,15 +727,19 @@ class FeiShuChanel(ChatChannel):
         if not token:
             return False
         card = feishu_approval_card.build_pending_card(approval, task, receiver)
-        response = requests.post(
-            self.feishu_domain + "/open-apis/im/v1/messages",
-            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-            params={"receive_id_type": "chat_id" if origin.get("is_group") else "open_id"},
-            json={"receive_id": receiver, "msg_type": "interactive",
-                  "content": json.dumps(card, ensure_ascii=False)},
-            timeout=(5, 10),
-        )
-        result = response.json()
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        message = {"msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)}
+        quote = origin.get("quote") or {}
+        quoted = quote.get("msg_id") if quote.get("receiver") == receiver else ""
+        result = self._reply_to(quoted, headers, message) if quoted else None
+        if result is None:
+            result = requests.post(
+                self.feishu_domain + "/open-apis/im/v1/messages",
+                headers=headers,
+                params={"receive_id_type": "chat_id" if origin.get("is_group") else "open_id"},
+                json={"receive_id": receiver, **message},
+                timeout=(5, 10),
+            ).json()
         if result.get("code") == 0:
             logger.info(f"[FeiShu] approval card #{approval.get('id')} sent")
             return True
@@ -744,6 +748,18 @@ class FeiShuChanel(ChatChannel):
             f"code={result.get('code')}, msg={result.get('msg')}"
         )
         return False
+
+    def _reply_to(self, msg_id: str, headers: dict, message: dict):
+        """Send quoting ``msg_id``. None when Feishu refuses (recalled, or the
+        bot left that chat), so the caller sends it as a new message."""
+        result = requests.post(
+            f"{self.feishu_domain}/open-apis/im/v1/messages/{msg_id}/reply",
+            headers=headers, json=message, timeout=(5, 10),
+        ).json()
+        if result.get("code") == 0:
+            return result
+        logger.info(f"[FeiShu] could not quote {msg_id}, code={result.get('code')}; sending without")
+        return None
 
     def chat_display_name(self, receiver: str, is_group: bool) -> str:
         """The group's or person's name, when the app may read it; else ""."""
@@ -1202,6 +1218,13 @@ class FeiShuChanel(ChatChannel):
             else json.dumps({content_key: reply_content}, ensure_ascii=False)
         )
         logger.debug(f"[FeiShu] Sending message: msg_type={msg_type}, content={content_json[:200]}")
+
+        # A task notice quotes the message that asked for it.
+        quoted = context.get("reply_to_msg_id")
+        sent = self._reply_to(quoted, headers, {"msg_type": msg_type, "content": content_json}) if quoted else None
+        if sent is not None:
+            logger.info("[FeiShu] send message success")
+            return
 
         if can_reply:
             # 群聊中回复已有消息

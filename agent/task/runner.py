@@ -231,6 +231,9 @@ class TaskRunner:
 
         task_id = task["id"]
         if reply is None or reply.type == ReplyType.ERROR:
+            current = st.get_task_store().get_task(task_id)
+            if current and current["status"] == st.RUNNING:
+                send_round_files(current.get("origin"), current, _split_files(reply)[1])
             self._fail(task_id, str(getattr(reply, "content", "") or "no reply"))
             return
         content = _reply_text(reply)
@@ -266,6 +269,8 @@ class TaskRunner:
         )
         if task is None:
             return  # cancelled or deleted while the round was running
+        if task["status"] != st.DONE and not cancelled:
+            send_round_files(task.get("origin"), task, _split_files(reply)[1])
         if task["status"] == st.DONE:
             logger.info(f"[Task] #{task_id} done")
             deliver_result(task, reply=reply)
@@ -478,7 +483,7 @@ def deliver_result(task: Optional[dict], reply=None) -> None:
     result = task.get("result") or ""
     origin = task.get("origin") or {}
     try:
-        from agent.task.notify import can_quote_reply, done_text, notify_task_done
+        from agent.task.notify import can_quote_reply, done_text, notify_task_done, split_notice
         from agent.task.origin import is_deliverable, send_text_to_origin
 
         if task.get("source") == st.SOURCE_SCHEDULE:
@@ -495,7 +500,9 @@ def deliver_result(task: Optional[dict], reply=None) -> None:
                     send_text_to_origin(origin, _web_result_text(task, result))
                 else:
                     text = _split_files(reply)[0] if reply is not None else result
-                    send_text_to_origin(origin, done_text(task, text, quote_hint=can_quote_reply(task)))
+                    notice = done_text(task, text, quote_hint=can_quote_reply(task))
+                    for part in split_notice(notice, origin.get("channel_type")):
+                        send_text_to_origin(origin, part)
                     _send_files(origin, _split_files(reply)[1])
         notify_task_done(task, result)
     except Exception as e:
@@ -529,6 +536,20 @@ def _send_files(origin: dict, files: list) -> None:
 
     for item in files:
         send_to_origin(origin, item)
+
+
+def send_round_files(origin: Optional[dict], task: dict, files: list) -> bool:
+    """Send what a round has made when it stops short of a result (approval,
+    failure, more input queued), ahead of the notice. False when nothing is
+    pushed to this origin."""
+    from agent.task.origin import is_deliverable
+
+    origin = origin or {}
+    if (not files or (task.get("notify_level") or "all") == "silent"
+            or origin.get("channel_type") == "web" or not is_deliverable(origin)):
+        return False
+    _send_files(origin, files)
+    return True
 
 
 def _web_result_text(task: dict, result: str) -> str:
@@ -827,10 +848,9 @@ def reply_to_task(task_id: int, message: str, member=None,
             told = f"{member.name}: {message}"
     else:
         member = None
-    follower = (conversation or {}).get("session_id")
-    if follower:
+    if conversation and conversation.get("session_id"):
         # Before the hand-over: the round may finish as soon as it has the input.
-        store.add_follower(task_id, follower, conversation.get("channel_type") or "")
+        store.note_follow_up(task_id, conversation)
     mode = _hand_over(store, task, told, message)
     if mode and member is not None:
         store.add_reply(task_id, member.id, message)

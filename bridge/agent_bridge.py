@@ -2622,8 +2622,15 @@ class AgentBridge:
                 except Exception:
                     pass
             if isinstance(e, ModelCallError):
-                return Reply(ReplyType.ERROR, model_error_text(str(e), e.detail))
-            return Reply(ReplyType.ERROR, f"Agent error: {str(e)}")
+                failed = Reply(ReplyType.ERROR, model_error_text(str(e), e.detail))
+            else:
+                failed = Reply(ReplyType.ERROR, f"Agent error: {str(e)}")
+            # A task still hands over the files its failed round made.
+            files = getattr(getattr(agent, "stream_executor", None), "files_to_send", None)
+            if files and context and context.get("is_task"):
+                failed.extra_replies = [self._create_file_reply(f, "") for f in files]
+                files.clear()
+            return failed
 
         finally:
             self._end_run(run_store, run_id, run_token, run_status, run_error)

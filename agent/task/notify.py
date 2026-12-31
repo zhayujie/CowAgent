@@ -150,6 +150,36 @@ def failed_text(task: dict, error: str, quote_hint: bool = False) -> str:
     return "\n".join(lines)
 
 
+def created_heading(task_id: int, title: str) -> str:
+    return i18n.t(f"【任务 #{task_id} 已创建】{title or ''}", f"[Task #{task_id} created] {title or ''}")
+
+
+def noted_heading(task_id: int, title: str) -> str:
+    return i18n.t(f"【任务 #{task_id} 已收到补充】{title or ''}", f"[Task #{task_id} noted] {title or ''}")
+
+
+# The most one message may hold, in UTF-8 bytes, on the channels that split a
+# long text themselves and would leave the later parts without the number.
+_MESSAGE_BYTES = {
+    "weixin": 4000, "wechatcom_app": 2000, "wechat_kf": 2000, "wechatmp": 2000,
+    "wechatmp_service": 2000, "discord": 1900, "telegram": 4000,
+}
+
+
+def split_notice(text: str, channel_type: str) -> list:
+    """``text`` as the messages to send: each part of a long notice starts with
+    its heading, so it shows the number and can be quoted."""
+    limit = _MESSAGE_BYTES.get(channel_type or "")
+    if not limit or len(text.encode("utf-8")) <= limit:
+        return [text]
+    from common.utils import split_string_by_utf8_length
+
+    heading, _, body = text.partition("\n")
+    room = limit - len(heading.encode("utf-8")) - 16
+    parts = split_string_by_utf8_length(body.strip(), room)
+    return [f"{heading} ({i}/{len(parts)})\n{part}" for i, part in enumerate(parts, 1)]
+
+
 def can_quote_reply(task: Optional[dict]) -> bool:
     """Whether quoting this task's notice in its conversation reaches the task:
     the channel hands the quoted text to the agent, which passes the reply on,
@@ -200,7 +230,8 @@ def _emit(event: str, text: str, task: Optional[dict] = None,
     # The Web console surfaces approvals in its own inbox; pushing the card
     # into the chat as well would put a reply-command into a page with buttons.
     if push_origin and target.get("channel_type") not in ("", "web", "task"):
-        send_text_to_origin(target, text)
+        for part in split_notice(text, target.get("channel_type")):
+            send_text_to_origin(target, part)
     payload = {
         "event": event,
         "task_id": (task or {}).get("id"),

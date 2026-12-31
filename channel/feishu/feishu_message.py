@@ -482,5 +482,8 @@ class FeishuMessage(ChatMessage):
                 for value in node:
                     walk(value)
 
+        # The title first, whatever order the keys come in: it names the task.
+        if isinstance(card, dict) and card.get("header"):
+            card = [card["header"], {k: v for k, v in card.items() if k != "header"}]
         walk(card)
         return "\n".join(parts)

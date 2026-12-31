@@ -25,7 +25,9 @@ _SCAN_LIMIT = 200
 def conversation_of(context) -> Dict[str, str]:
     if context is None:
         return {}
+    msg = context.get("msg")
     return {
+        "msg_id": str(getattr(msg, "msg_id", "") or ""),
         "channel_type": str(context.get("channel_type") or ""),
         "receiver": str(context.get("receiver") or ""),
         "session_id": str(context.get("session_id") or ""),
