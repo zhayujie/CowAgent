@@ -52,6 +52,27 @@ def test_manual_run_executes_disabled_task_without_moving_schedule(tmp_path):
     assert updated["last_run_at"] == updated["last_manual_run_at"]
 
 
+def test_failed_manual_start_does_not_block_the_scheduled_run(tmp_path, monkeypatch):
+    store = TaskStore(str(tmp_path / "tasks.json"))
+    task = _task(enabled=True)
+    task["next_run_at"] = (datetime.now() - timedelta(seconds=5)).isoformat()
+    store.add_task(task)
+    runs = []
+    service = SchedulerService(store, lambda task, trigger: runs.append((task["id"], trigger)))
+
+    def fail_start(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", fail_start)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            service.run_task_now(task["id"])
+
+    service._check_and_execute_tasks()
+    assert runs == [(task["id"], "scheduled")]
+    assert not store.get_task(task["id"]).get("last_manual_run_at")
+
+
 def test_manual_run_rejects_duplicate_execution(tmp_path):
     store = TaskStore(str(tmp_path / "tasks.json"))
     store.add_task(_task())
