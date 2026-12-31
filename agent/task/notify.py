@@ -84,12 +84,12 @@ def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     if options:
         listed = "\n".join(f"{i}. {o}" for i, o in enumerate(options, 1))
         reply = listed + "\n\n" + i18n.t(
-            f"回复「通过 {aid} 选 N」选第 N 项（只回「通过 {aid}」即选第 1 项），或「驳回 {aid} 原因」",
+            f"回复「通过 {aid} 选 N」选第 N 项（只回「通过 {aid}」即选第 1 项），或「继续修改 {aid} 原因」",
             f"Reply \"approve {aid} option N\" to pick one (\"approve {aid}\" picks the first), "
-            f"or \"reject {aid} <reason>\"")
+            f"or \"request changes {aid} <reason>\"")
     else:
-        reply = i18n.t(f"回复「通过 {aid}」或「驳回 {aid} 原因」",
-                       f"Reply \"approve {aid}\" or \"reject {aid} <reason>\"")
+        reply = i18n.t(f"回复「通过 {aid}」或「继续修改 {aid} 原因」",
+                       f"Reply \"approve {aid}\" or \"request changes {aid} <reason>\"")
     if task:
         head = i18n.t(f"【任务 #{aid} 待审批】「{title}」请你确认：{label}",
                       f"[Task #{aid} approval] \"{title}\" asks you: {label}")

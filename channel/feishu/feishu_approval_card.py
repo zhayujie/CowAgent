@@ -1,7 +1,7 @@
 """Feishu approval cards: an approval with buttons, and its button callbacks.
 
 The card carries what the task asks, an optional note box and its buttons:
-approve, or one per option when the approval offers some, and reject. A click is honoured only from the chat or person the
+approve, or one per option when the approval offers some, and request changes. A click is honoured only from the chat or person the
 approval was sent to; once settled, the card is replaced by a read-only one
 showing the outcome. The buttons need the app's card callback; the card says
 how to answer by text in case it is not set up.
@@ -90,8 +90,8 @@ def _facts(approval: dict, task: Optional[dict], mentions: Optional[list] = None
 
 
 def _reply_hint(aid: str) -> Dict[str, Any]:
-    return _text(i18n.t(f"按钮没反应时，直接回复「通过 {aid}」或「驳回 {aid} 原因」",
-                        f"If the buttons do nothing, reply \"approve {aid}\" or \"reject {aid} <reason>\""),
+    return _text(i18n.t(f"按钮没反应时，直接回复「通过 {aid}」或「继续修改 {aid} 原因」",
+                        f"If the buttons do nothing, reply \"approve {aid}\" or \"request changes {aid} <reason>\""),
                  size="notation")
 
 
@@ -121,9 +121,9 @@ def _form(approval: dict, receiver: str, brief: bool = False, card_id: str = "",
         buttons = [(o, "primary" if i == 0 else "default", "approve", i) for i, o in enumerate(options)]
     else:
         buttons = [(i18n.t("通过", "Approve"), "primary", "approve", None)]
-    buttons.append((i18n.t("驳回", "Reject"), "danger", "reject", None))
-    hint = approval.get("note_hint") or i18n.t("意见（可选，驳回时告诉它怎么改）",
-                                               "Note (optional; when rejecting, say what to do instead)")
+    buttons.append((i18n.t("继续修改", "Request changes"), "danger", "reject", None))
+    hint = approval.get("note_hint") or i18n.t("意见（可选，继续修改时告诉它怎么改）",
+                                               "Note (optional; when requesting changes, say what to do instead)")
     return {
         "tag": "form",
         "name": f"cow_approval_form_{aid}",
@@ -160,7 +160,7 @@ def build_attached_form(approval: dict, task: dict, receiver: str, card_id: str)
 
 def build_attached_result(approval: dict, task: dict) -> Dict[str, Any]:
     """What takes the buttons' place in a reply's card once settled."""
-    state = {"approved": ("已通过", "approved"), "rejected": ("已驳回", "rejected")}.get(
+    state = {"approved": ("已通过", "approved"), "rejected": ("已要求修改", "changes requested")}.get(
         approval.get("status"), ("已失效", "closed"))
     lines = [_brief_title(task, *state)]
     if approval.get("choice"):
@@ -193,7 +193,7 @@ def build_settled_card(approval: dict, task: Optional[dict], brief: bool = False
     if status == "approved":
         template, state, state_en = "green", "已通过", "approved"
     elif status == "rejected":
-        template, state, state_en = "red", "已驳回", "rejected"
+        template, state, state_en = "red", "已要求修改", "changes requested"
     else:
         template, state, state_en = "grey", "已失效", "closed"
     if brief and task:
@@ -286,7 +286,7 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
         return settled_as(fresh, "info", str(e))
     settled = outcome["approval"]
     if action == "reject":
-        message = i18n.t("已驳回，任务会按你的意见调整", "Rejected; the task will adjust")
+        message = i18n.t("已要求修改，任务会按你的意见调整", "Changes requested; the task will adjust")
     else:
         message = i18n.t("已通过，任务继续执行", "Approved; the task carries on")
     return settled_as(settled, "success", message)
