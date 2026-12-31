@@ -633,10 +633,73 @@ def _texts(messages):
 
 
 def test_chat_keeps_only_the_latest_task_results(bridge):
+    bridge.get_conversation_store().append_messages(
+        "chat",
+        [{"role": "user", "content": [{"type": "text", "text": "start tasks"}]}],
+        channel_type="web",
+    )
     for task_id in range(1, 8):
         bridge.remember_task_output("chat", task_id, f"t{task_id}", f"result {task_id}", channel_type="web")
     kept = [t for t in _texts(bridge.get_conversation_store().load_messages("chat")) if t.startswith("[TASK]")]
     assert kept == [f"[TASK] #{n} t{n}" for n in range(3, 8)]
+
+
+def test_finished_task_does_not_resurrect_deleted_session(bridge, store):
+    from agent.task import runner
+
+    conv_store = bridge.get_conversation_store()
+    conv_store.append_messages(
+        "chat_deleted",
+        [{"role": "user", "content": [{"type": "text", "text": "run report in background"}]}],
+        channel_type="web",
+    )
+    assert [s["session_id"] for s in conv_store.list_sessions()["sessions"]] == ["chat_deleted"]
+
+    task = store.create_task(
+        "Report",
+        "Generate report",
+        origin={"channel_type": "web", "session_id": "chat_deleted", "receiver": "chat_deleted"},
+    )
+    store.update_task(task["id"], status=st.DONE, result="Final report body")
+
+    # User deletes the conversation before the background task finishes.
+    conv_store.clear_session("chat_deleted")
+    assert conv_store.list_sessions()["sessions"] == []
+
+    with patch.object(runner, "_bridge_ref", bridge), patch("agent.task.origin.send_text_to_origin"):
+        runner.deliver_result(store.get_task(task["id"]))
+
+    # The deleted conversation stays deleted; the task board still keeps the result.
+    assert conv_store.list_sessions()["sessions"] == []
+    assert conv_store.load_messages("chat_deleted") == []
+    assert store.get_task(task["id"])["result"] == "Final report body"
+
+
+def test_finished_task_still_remembers_in_live_session(bridge, store):
+    from agent.task import runner
+
+    conv_store = bridge.get_conversation_store()
+    conv_store.append_messages(
+        "chat_live",
+        [{"role": "user", "content": [{"type": "text", "text": "run report in background"}]}],
+        channel_type="web",
+    )
+
+    task = store.create_task(
+        "Report",
+        "Generate report",
+        origin={"channel_type": "web", "session_id": "chat_live", "receiver": "chat_live"},
+    )
+    store.update_task(task["id"], status=st.DONE, result="Final report body")
+
+    with patch.object(runner, "_bridge_ref", bridge), patch("agent.task.origin.send_text_to_origin"):
+        runner.deliver_result(store.get_task(task["id"]))
+
+    sessions = {s["session_id"]: s["title"] for s in conv_store.list_sessions()["sessions"]}
+    assert sessions == {"chat_live": "run report in background"}
+    texts = _texts(conv_store.load_messages("chat_live"))
+    assert any(t.startswith("[TASK] #") for t in texts)
+    assert any("Final report body" in t for t in texts)
 
 
 def test_reply_depends_on_where_the_task_is(store):

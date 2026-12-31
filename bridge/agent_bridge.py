@@ -2915,7 +2915,11 @@ class AgentBridge:
     ) -> None:
         """Add a finished background task's result to the conversation it was
         started from, so a follow-up there can build on it. The user-side
-        marker is hidden in the chat UI like the scheduler's."""
+        marker is hidden in the chat UI like the scheduler's.
+
+        Passes ``create_if_missing=False`` so a conversation deleted while the
+        task was running is not recreated from the task result alone.
+        """
         if not session_id or not content:
             return
         max_len = 4000
@@ -2928,7 +2932,13 @@ class AgentBridge:
             {"role": "user", "content": [{"type": "text", "text": f"{self._TASK_MARKER} #{task_id} {title}"}]},
             {"role": "assistant", "content": [{"type": "text", "text": f"{heading}\n\n{content}"}]},
         ]
-        self._persist_messages(session_id, messages, channel_type, agent_id)
+        self._persist_messages(
+            session_id,
+            messages,
+            channel_type,
+            agent_id,
+            create_if_missing=False,
+        )
         keep = self._TASK_KEEP_PER_SESSION
         try:
             self.get_conversation_store(agent_id).prune_scheduled_messages(
