@@ -906,6 +906,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume, owner = 
                     if (item.output_truncated) showOutputTruncation(targetBotEl);
                     if (item.error_detail) showErrorDetail(targetBotEl, item.error_detail);
                     attachMessageUsage(targetBotEl, item.usage);
+                    attachPendingApprovals(targetBotEl);
                     if (item.bot_seq !== undefined && item.bot_seq !== null) {
                         targetBotEl.dataset.seq = item.bot_seq;
                     }

@@ -1185,6 +1185,11 @@ function loadHistory(page, untilSeq) {
             const insertBefore = sentinel ? sentinel.nextSibling : messagesDiv.firstChild;
             messagesDiv.insertBefore(fragment, insertBefore);
             updateEditButtonsState();
+            // Only under the latest reply, so a reload keeps its buttons.
+            if (isFirstLoad && !resume) {
+                const replies = messagesDiv.querySelectorAll('.bot-message-group');
+                attachPendingApprovals(replies[replies.length - 1]);
+            }
             // A background voice_attach can arrive before this history
             // fragment creates its target bubble. Retry now that seq metadata
             // is present in the DOM; do not autoplay delayed attachments.

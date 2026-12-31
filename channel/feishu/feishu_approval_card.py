@@ -30,9 +30,13 @@ def _text(content: str, size: str = "") -> Dict[str, Any]:
 
 
 def _button(label: str, kind: str, action: str, approval_id: int, receiver: str,
-            choice: Optional[int] = None) -> Dict[str, Any]:
+            choice: Optional[int] = None, brief: bool = False, card_id: str = "") -> Dict[str, Any]:
     value = {"cowagent": _TAG, "action": action, "approval_id": approval_id, "receiver": receiver}
     name = f"cow_approval_{action}_{approval_id}"
+    if brief:
+        value["brief"] = True
+    if card_id:
+        value["card_id"] = card_id
     if choice is not None:
         value["choice"] = choice
         name += f"_{choice}"
@@ -98,10 +102,20 @@ def _header(approval: dict, number: str, state: str, state_en: str) -> str:
     return i18n.t(f"{state} #{number} · {label}", f"{state_en.capitalize()} #{number} · {label}")
 
 
-def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
-                       mentions: Optional[list] = None) -> Dict[str, Any]:
+def _brief_title(task: dict, state: str, state_en: str) -> str:
+    """The task's number and title, the only number a reminder shows."""
+    number, title = task["id"], _clip(task.get("title") or "", 40)
+    return i18n.t(f"任务 #{number} {state} · {title}", f"Task #{number} {state_en} · {title}")
+
+
+def element_id(approval_id: int) -> str:
+    """Names one approval's buttons inside a reply's card."""
+    return f"approval_{approval_id}"
+
+
+def _form(approval: dict, receiver: str, brief: bool = False, card_id: str = "",
+          note_name: str = "note") -> Dict[str, Any]:
     aid = int(approval["id"])
-    ref = ref_of(approval)
     options = approval.get("options") or []
     if options:
         buttons = [(o, "primary" if i == 0 else "default", "approve", i) for i, o in enumerate(options)]
@@ -110,13 +124,13 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
     buttons.append((i18n.t("驳回", "Reject"), "danger", "reject", None))
     hint = approval.get("note_hint") or i18n.t("意见（可选，驳回时告诉它怎么改）",
                                                "Note (optional; when rejecting, say what to do instead)")
-    form = {
+    return {
         "tag": "form",
         "name": f"cow_approval_form_{aid}",
         "elements": [
             {
                 "tag": "input",
-                "name": "note",
+                "name": note_name,
                 "max_length": 200,
                 "placeholder": {"tag": "plain_text", "content": hint},
             },
@@ -126,24 +140,55 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
                 "horizontal_spacing": "small",
                 "columns": [
                     {"tag": "column", "width": "auto",
-                     "elements": [_button(text, kind, action, aid, receiver, choice)]}
+                     "elements": [_button(text, kind, action, aid, receiver, choice, brief, card_id)]}
                     for text, kind, action, choice in buttons
                 ],
             },
         ],
     }
+
+
+def build_attached_form(approval: dict, task: dict, receiver: str, card_id: str) -> Dict[str, Any]:
+    """The buttons to append to a reply's card."""
+    aid = int(approval["id"])
+    # Input names must be unique across the card.
+    form = _form(approval, receiver, True, card_id, note_name=f"note_{aid}")
+    form["element_id"] = element_id(aid)
+    form["elements"].insert(0, _text(_brief_title(task, "待审批", "approval"), size="notation"))
+    return form
+
+
+def build_attached_result(approval: dict, task: dict) -> Dict[str, Any]:
+    """What takes the buttons' place in a reply's card once settled."""
+    state = {"approved": ("已通过", "approved"), "rejected": ("已驳回", "rejected")}.get(
+        approval.get("status"), ("已失效", "closed"))
+    lines = [_brief_title(task, *state)]
+    if approval.get("choice"):
+        lines.append(i18n.t(f"选择：{approval['choice']}", f"Chose: {approval['choice']}"))
+    if approval.get("decision_note"):
+        lines.append(i18n.t(f"意见：{approval['decision_note']}", f"Note: {approval['decision_note']}"))
+    return dict(_text("\n".join(lines)), element_id=element_id(int(approval["id"])))
+
+
+def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
+                       mentions: Optional[list] = None, brief: bool = False) -> Dict[str, Any]:
+    """``brief`` leaves out what the task asks: the buttons alone, to go under
+    a reply about an approval already sent."""
+    ref = ref_of(approval)
+    form = _form(approval, receiver, brief)
     return {
         "schema": "2.0",
         "config": {"update_multi": True, "enable_forward_interaction": False},
         "header": {
             "template": "orange",
-            "title": {"tag": "plain_text", "content": _header(approval, ref, "待审批", "approval")},
+            "title": {"tag": "plain_text", "content": _brief_title(task, "待审批", "approval") if brief else
+                      _header(approval, ref, "待审批", "approval")},
         },
-        "body": {"elements": _facts(approval, task, mentions) + [form, _reply_hint(ref)]},
+        "body": {"elements": [form] if brief else _facts(approval, task, mentions) + [form, _reply_hint(ref)]},
     }
 
 
-def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
+def build_settled_card(approval: dict, task: Optional[dict], brief: bool = False) -> Dict[str, Any]:
     status = approval.get("status")
     if status == "approved":
         template, state, state_en = "green", "已通过", "approved"
@@ -151,8 +196,12 @@ def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
         template, state, state_en = "red", "已驳回", "rejected"
     else:
         template, state, state_en = "grey", "已失效", "closed"
-    head = _header(approval, number_of(approval), state, state_en)
-    elements = _facts(approval, task)
+    if brief and task:
+        head = _brief_title(task, state, state_en)
+        elements = [_text(head)]
+    else:
+        head = _header(approval, number_of(approval), state, state_en)
+        elements = _facts(approval, task)
     if approval.get("choice"):
         elements.append(_text(i18n.t(f"选择：{approval['choice']}", f"Chose: {approval['choice']}")))
     if approval.get("decision_note"):
@@ -183,13 +232,17 @@ def parse_action(action: Dict[str, Any]) -> Optional[Tuple[str, int, str, Option
         return None
     if name not in ("approve", "reject"):
         return None
-    note = str((action.get("form_value") or {}).get("note") or "").strip()
+    form = action.get("form_value") or {}
+    note = str(form.get("note") or form.get(f"note_{aid}") or "").strip()
     return name, aid, note, choice
 
 
 def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
-                  operator_id: str = "", member=None) -> Dict[str, Any]:
-    """Settle the approval a click names and answer with the card's new look."""
+                  operator_id: str = "", member=None, brief: bool = False,
+                  attached: bool = False) -> Dict[str, Any]:
+    """Settle the approval a click names and answer with the card's new look.
+    ``attached`` buttons sit in a reply's card, which the answer must not
+    replace: it carries the new ``element`` for the buttons instead."""
     from agent import members
     from agent.guest import contacts
     from agent.task import approval_route
@@ -216,9 +269,13 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
             scope == contacts.CONTROL_OWN and not contacts.started_by(approval.get("origin"), access))):
         return _toast("error", i18n.t("只有管理员或任务发起人可以处理这条审批",
                                       "Only an admin or whoever started the task can settle this approval"))
+    def settled_as(found: dict, kind: str, message: str) -> Dict[str, Any]:
+        if attached and task:
+            return dict(_toast(kind, message), element=build_attached_result(found, task))
+        return _respond(kind, message, build_settled_card(found, task, brief))
+
     if approval["status"] != st.PENDING:
-        return _respond("info", i18n.t("这条审批已经处理过了", "This approval was already settled"),
-                        build_settled_card(approval, task))
+        return settled_as(approval, "info", i18n.t("这条审批已经处理过了", "This approval was already settled"))
     refused = refusal(member, approval, bool(origin.get("is_group")))
     if refused:
         return _toast("error", refused)
@@ -226,13 +283,13 @@ def handle_action(parsed: Tuple, callers: Set[str], instance_id: str,
         outcome = decide(aid, action, note=note, via="feishu", choice=choice, member=member)
     except DecisionError as e:
         fresh = store.get_approval(aid) or approval
-        return _respond("info", str(e), build_settled_card(fresh, task))
+        return settled_as(fresh, "info", str(e))
     settled = outcome["approval"]
     if action == "reject":
         message = i18n.t("已驳回，任务会按你的意见调整", "Rejected; the task will adjust")
     else:
         message = i18n.t("已通过，任务继续执行", "Approved; the task carries on")
-    return _respond("success", message, build_settled_card(settled, task))
+    return settled_as(settled, "success", message)
 
 
 def _respond(kind: str, content: str, card: Dict[str, Any]) -> Dict[str, Any]:

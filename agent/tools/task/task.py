@@ -242,6 +242,8 @@ class TaskTool(BaseTool):
         task = self._own_task(args.get("task_id"), context)
         if isinstance(task, ToolResult):
             return task
+        if context is not None and context.get("task_refs") is not None:
+            context["task_refs"].add(task["id"])
         if action == "get":
             from agent.task.overview import task_detail
 

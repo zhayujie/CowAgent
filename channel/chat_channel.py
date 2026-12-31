@@ -295,6 +295,8 @@ class ChatChannel(Channel):
         else:
             access = contacts.resolve(context, self)
         context["access"] = access
+        # Task numbers the turn's tools touch.
+        context["task_refs"] = set()
         with use_identity(self._identity_for(context)), contacts.use_access(access):
             logger.debug("[chat_channel] handling context: {}".format(context))
             # reply的构建步骤
@@ -307,8 +309,62 @@ class ChatChannel(Channel):
             if reply and reply.content:
                 reply = self._decorate_reply(context, reply)
 
+                # Looked up first: a channel may send the reply differently
+                # when buttons are to go under it.
+                reminders = self._pending_reminders(context, reply)
+                if reminders:
+                    context["approval_reminders"] = reminders
+
                 # reply的发送步骤
                 self._send_reply(context, reply)
+                self._remind_approvals(context, reminders)
+
+    def _pending_reminders(self, context: Context, reply: Reply) -> list:
+        """The pending approvals this reply is about."""
+        access = context.get("access")
+        channel_type = context.get("channel_type") or ""
+        # The console adds its own blocks under its replies.
+        if (channel_type in ("", "web", "task", "terminal", "openai_api", "agent")
+                or context.get("is_task") or context.get("is_scheduled_task")
+                or (access is not None and (access.reply is not None or access.role == contacts.GUEST))):
+            return []
+        try:
+            from agent.task import reminder
+
+            texts = [
+                reply.content if reply.type == ReplyType.TEXT else context.get("voice_reply_text"),
+                context.content if context.type == ContextType.TEXT else "",
+                getattr(context.get("msg"), "quoted_content", ""),
+            ]
+            return reminder.pending_for_reply(
+                texts, context.get("task_refs") or (), channel_type,
+                str(context.get("receiver") or ""), str(context.get("instance_id") or ""))
+        except Exception as e:
+            logger.warning(f"[chat_channel] Approval reminder failed: {e}")
+            return []
+
+    def _remind_approvals(self, context: Context, reminders: list) -> None:
+        """Put the buttons of each pending approval under the reply."""
+        if not reminders:
+            return
+        try:
+            from agent.task import reminder
+            from agent.task.origin import origin_from_context
+
+            attach = getattr(self, "attach_approval", None)
+            sender = getattr(self, "send_approval_card", None)
+            for approval, task, place in reminders:
+                if attach and attach(context, approval, task):
+                    continue
+                # Quote what was just asked, and do not mention anyone again.
+                place = dict(place, quote=origin_from_context(context).get("quote"), mentions=[])
+                if sender and sender(approval, task, place, brief=True):
+                    continue
+                plain = Context(ContextType.TEXT, context.content, kwargs=dict(context.kwargs))
+                plain["feishu_streamed"] = False
+                self._send(Reply(ReplyType.TEXT, reminder.reply_line(approval, task)), plain)
+        except Exception as e:
+            logger.warning(f"[chat_channel] Approval reminder failed: {e}")
 
     def _identity_for(self, context: Context) -> RuntimeIdentity:
         """Resolve who this message is for.

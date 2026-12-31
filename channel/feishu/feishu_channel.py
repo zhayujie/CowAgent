@@ -30,6 +30,7 @@ from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, check_prefix
 from channel.feishu.feishu_message import FeishuMessage
 from channel.feishu.feishu_static_card import (
+    build_markdown_card,
     build_text_delivery,
     resolve_markdown_images,
     upload_public_image_to_feishu,
@@ -720,7 +721,7 @@ class FeiShuChanel(ChatChannel):
         )
         return False
 
-    def send_approval_card(self, approval: dict, task: dict, origin: dict) -> bool:
+    def send_approval_card(self, approval: dict, task: dict, origin: dict, brief: bool = False) -> bool:
         """Send an approval as a card with buttons. False lets the caller
         fall back to the text notice."""
         receiver = origin.get("receiver") or ""
@@ -730,7 +731,7 @@ class FeiShuChanel(ChatChannel):
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
 
         def send(mentions):
-            card = feishu_approval_card.build_pending_card(approval, task, receiver, mentions)
+            card = feishu_approval_card.build_pending_card(approval, task, receiver, mentions, brief)
             message = {"msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)}
             return self._send_to(origin, headers, message)
 
@@ -748,6 +749,65 @@ class FeiShuChanel(ChatChannel):
             f"code={result.get('code')}, msg={result.get('msg')}"
         )
         return False
+
+    def attach_approval(self, context: Context, approval: dict, task: dict) -> bool:
+        """Append an approval's buttons to the card the reply went out as.
+        False lets the caller send them on their own."""
+        card_id = context.get("feishu_reply_card")
+        if not card_id:
+            return False
+        try:
+            form = feishu_approval_card.build_attached_form(
+                approval, task, str(context.get("receiver") or ""), card_id)
+            return self._change_card("post", f"{card_id}/elements", {
+                "type": "append", "elements": json.dumps([form], ensure_ascii=False)})
+        except Exception as e:
+            logger.warning(f"[FeiShu] could not append approval #{approval.get('id')}: {e}")
+            return False
+
+    def _change_card(self, method: str, path: str, body: dict) -> bool:
+        token = self.fetch_access_token()
+        if not token:
+            return False
+        # Must grow with every change to a card; streaming counts from 1.
+        self._card_sequence = max(getattr(self, "_card_sequence", 0) + 1, int(time.time()))
+        result = getattr(requests, method)(
+            f"{self.feishu_domain}/open-apis/cardkit/v1/cards/{path}",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=utf-8"},
+            json=dict(body, sequence=self._card_sequence), timeout=(5, 10),
+        ).json()
+        if result.get("code") != 0:
+            logger.info(f"[FeiShu] card change refused, code={result.get('code')}, msg={result.get('msg')}")
+        return result.get("code") == 0
+
+    def _replace_later(self, card_id: str, element: dict) -> None:
+        """Feishu refuses changes while the click is still being answered."""
+        def run():
+            for delay in (1, 3):
+                time.sleep(delay)
+                try:
+                    if self._change_card("put", f"{card_id}/elements/{element['element_id']}",
+                                         {"element": json.dumps(element, ensure_ascii=False)}):
+                        return
+                except Exception as e:
+                    logger.warning(f"[FeiShu] could not update the approval buttons: {e}")
+
+        threading.Thread(target=run, daemon=True, name="feishu-approval-element").start()
+
+    def _as_card_entity(self, msg_type: str, content: str, headers: dict):
+        """The card entity for a reply, so buttons can be appended to it; None
+        keeps the reply as it was."""
+        try:
+            data = json.loads(content)
+            card = data if msg_type == "interactive" else build_markdown_card(data["text"])
+            result = requests.post(
+                self.feishu_domain + "/open-apis/cardkit/v1/cards", headers=headers,
+                json={"type": "card_json", "data": json.dumps(card, ensure_ascii=False)}, timeout=(5, 10),
+            ).json()
+            return result["data"]["card_id"] if result.get("code") == 0 else None
+        except Exception as e:
+            logger.warning(f"[FeiShu] could not create a card for the reply: {e}")
+            return None
 
     def send_mention(self, origin: dict, text: str, mentions: list) -> bool:
         """A line of text that mentions people in a group."""
@@ -838,7 +898,12 @@ class FeiShuChanel(ChatChannel):
                 str(operator.get("open_id") or ""),
                 member=person_behind("feishu", self.instance_id or "feishu",
                                      operator.get("open_id") or "", operator.get("union_id") or ""),
+                brief=bool(value.get("brief")),
+                attached=bool(value.get("card_id")),
             )
+            element = response.pop("element", None)
+            if element:
+                self._replace_later(str(value["card_id"]), element)
             logger.info(
                 f"[FeiShu] approval card action handled, "
                 f"action={approval_action[0]}, approval_id={approval_action[1]}"
@@ -1244,6 +1309,13 @@ class FeiShuChanel(ChatChannel):
             else json.dumps({content_key: reply_content}, ensure_ascii=False)
         )
         logger.debug(f"[FeiShu] Sending message: msg_type={msg_type}, content={content_json[:200]}")
+        if (reply.type == ReplyType.TEXT and context.get("approval_reminders")
+                and msg_type in ("text", "interactive")):
+            card_id = self._as_card_entity(msg_type, content_json, headers)
+            if card_id:
+                context["feishu_reply_card"] = card_id
+                msg_type = "interactive"
+                content_json = json.dumps({"type": "card", "data": {"card_id": card_id}})
 
         # A task notice quotes the message that asked for it.
         quoted = context.get("reply_to_msg_id")
@@ -1674,7 +1746,9 @@ class FeiShuChanel(ChatChannel):
                 with lock:
                     # final_response is stripped, streamed text is not: ignore whitespace.
                     context["feishu_streamed"] = (delivered_text[0] or "").split() == final_text.split()
-                if not context["feishu_streamed"]:
+                if context["feishu_streamed"]:
+                    context["feishu_reply_card"] = card_id[0]
+                else:
                     # Retry as plain text even if the answer contains Markdown.
                     context["feishu_plain_fallback"] = True
                 push_queue.put(None)
@@ -2116,6 +2190,7 @@ class FeiShuChanel(ChatChannel):
                 _drain_push_queue()
                 _stream_update_text(final_text)
                 _close_streaming_mode(final_text)
+                context["feishu_reply_card"] = card_id[0]
                 # 通知 push worker 退出（本次回复彻底结束）
                 push_queue.put(None)
 
