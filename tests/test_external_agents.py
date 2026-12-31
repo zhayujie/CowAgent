@@ -525,6 +525,27 @@ def test_cancel_stops_the_turn(fake):
     assert "(prompt 2)" in transport.invoke(_request("fake")).content
 
 
+@pytest.mark.parametrize("mode", [MODE_DELEGATE, MODE_SPEAK])
+@pytest.mark.parametrize("reason, message", [("cancelled", "was cancelled"), ("refusal", "declined the request")])
+def test_engine_stop_fails_only_unfinished_tools_and_skips_memory(fake, mode, reason, message):
+    transport, _, entries = fake
+    entries[0]["share_assets"] = False
+    events = []
+    result = transport.invoke(_request("fake", mode=mode, task=f"STOP {reason}"), on_event=events.append)
+
+    assert not result.ok and message in result.error
+    assert "partial answer" in result.error
+    if mode == MODE_SPEAK:
+        ends = [(e["data"]["tool_id"], e["data"]["status"])
+                for e in events if e["data"]["chunk_type"] == "tool_end"]
+    else:
+        ends = [(e["data"]["tool_call_id"], e["data"]["status"])
+                for e in events if e["type"] == "tool_execution_end"]
+    assert ends == [("t1", "success"), ("t2", "error")]
+    assert transport.pool.sessions()[0].exchanges() == []
+    assert "(prompt 2)" in transport.invoke(_request("fake", mode=mode)).content
+
+
 def test_timeout_reports_failure(fake):
     transport, _, entries = fake
     entries[0]["timeout_seconds"] = 1

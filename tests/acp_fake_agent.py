@@ -3,6 +3,7 @@
 The prompt text picks the behaviour:
   EDIT <path>   ask to edit <path>; write it when allowed
   RUN <cmd>     ask to run <cmd>
+  STOP <reason> end the prompt while a tool is still running
   SLOW          stream nothing and wait for session/cancel
   anything else reply "echo: <text> (prompt N)"
 FAKE_ACP_AUTH=1 makes session/new fail as "not signed in".
@@ -98,7 +99,7 @@ def prompt(request_id, params):
     text = "".join(b.get("text", "") for b in params.get("prompt") or [])
     task = text.strip().splitlines()[-1] if text.strip() else ""
     for line in text.splitlines():
-        if line.startswith(("EDIT ", "RUN ", "SLOW")):
+        if line.startswith(("EDIT ", "RUN ", "STOP ", "SLOW")):
             task = line
     if task.startswith("EDIT "):
         path = task[5:].strip()
@@ -132,6 +133,14 @@ def prompt(request_id, params):
             reply = mcp(_servers[0], "tools/call", {"name": name, "arguments": json.loads(args)})["result"]
             say(session_id, f"tools={','.join(t['name'] for t in listed)} "
                             f"result={reply['content'][0]['text']}")
+    elif task.startswith("STOP "):
+        update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read input",
+                            "kind": "read", "status": "completed"})
+        say(session_id, "partial answer")
+        update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "Edit output",
+                            "kind": "edit", "status": "in_progress"})
+        send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": task[5:].strip()}})
+        return
     elif task.startswith("SLOW"):
         update(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
         _cancelled.wait(60)
