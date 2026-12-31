@@ -326,6 +326,17 @@ def _reply_text(reply) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def _learning_note() -> str:
+    """Asks a task to keep what the user's feedback teaches for later work."""
+    return i18n.t(
+        "用户在追问或审批中给出的要求、偏好或纠正，如果对以后的同类任务也有帮助，"
+        "选择合适的方式记录下来（例如更新相关的技能、规则、记忆或知识）；一次性的、没有沉淀价值的不用记。",
+        "When a follow-up or an approval brings a requirement, preference or correction that would "
+        "also help later work of this kind, record it in whichever way fits (for example by updating "
+        "the relevant skill, rule, memory or knowledge). Skip one-off details that are not worth keeping.",
+    )
+
+
 def _build_prompt(task: dict) -> str:
     """The message for this round: the brief on the first one, after that
     whatever the user decided in between."""
@@ -341,7 +352,7 @@ def _build_prompt(task: dict) -> str:
             "若任务描述要求某一步先征得用户同意，到那一步时调用 request_approval 请用户确认，然后结束本轮；"
             "请用户确认只能用 request_approval，不要通过发消息、邮件、命令行工具或其他机器人联系用户、等待回复。"
         )
-        parts = [brief, f"任务描述：\n{task.get('prompt') or ''}"]
+        parts = [brief, f"任务描述：\n{task.get('prompt') or ''}", _learning_note()]
         if task_url_note(task):
             parts.append(task_url_note(task))
         if pending:
@@ -365,11 +376,7 @@ def _build_prompt(task: dict) -> str:
     if context:
         parts.append(i18n.t("发起任务时的对话摘录：\n", "Excerpt of the conversation it came from:\n") + context)
     parts.append(i18n.t("任务内容：\n", "Task:\n") + (task.get("prompt") or ""))
-    parts.append(i18n.t(
-        "之后用户追问时给出的要求、偏好或纠正，如果以后做同类任务还用得上，写进记忆或知识库。",
-        "When a follow-up brings a requirement, preference or correction that later work of this kind "
-        "will need, record it in memory or the knowledge base.",
-    ))
+    parts.append(_learning_note())
     if task_url_note(task):
         parts.append(task_url_note(task))
     from agent.task.checkpoints import brief_note
