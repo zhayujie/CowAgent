@@ -168,6 +168,55 @@ def test_the_models_call_is_returned_to_the_caller(api):
     assert len(model.requests) == 1
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_gemini_signature_round_trips_with_its_caller_tool(api, monkeypatch, stream):
+    from models.gemini import google_gemini_bot as gemini
+
+    calls = [
+        {
+            "functionCall": {"name": "get_weather", "args": {"city": "Paris"}, "id": "call_1"},
+            "thoughtSignature": "c2ln",
+        },
+        {"functionCall": {"name": "get_time", "args": {}, "id": "call_2"}},
+    ]
+    sent = []
+
+    def post(url, **kwargs):
+        sent.append(kwargs["json"])
+        thought = {"text": "Check both tools.", "thought": True, "thoughtSignature": "b3RoZXI="}
+        parts = [thought, *calls] if len(sent) == 1 else [{"text": "Sunny at noon."}]
+        data = {"candidates": [{"content": {"parts": parts}, "finishReason": "STOP"}]}
+        return SimpleNamespace(
+            status_code=200,
+            iter_lines=lambda: [b"data: " + json.dumps(data).encode()],
+            close=lambda: None,
+        )
+
+    monkeypatch.setattr(gemini.requests, "post", post)
+    monkeypatch.setitem(gemini.conf(), "gemini_api_key", "test")
+    bot = gemini.GoogleGeminiBot.__new__(gemini.GoogleGeminiBot)
+    model, _ = api[1]()
+    model.call_stream = lambda request: bot.call_with_tools(
+        request.messages, request.tools, stream=True, model="gemini-3-flash-preview"
+    )
+
+    reply = _ask([QUESTION], stream=stream)
+    if stream:
+        deltas = [chunk["choices"][0]["delta"] for chunk in _decode(reply)]
+        tools = next(delta["tool_calls"] for delta in deltas if "tool_calls" in delta)
+    else:
+        tools = reply["choices"][0]["message"]["tool_calls"]
+    assert tools[0].get("extra_content") == {"google": {"thought_signature": "c2ln"}}
+    assert "extra_content" not in tools[1]
+
+    _ask([
+        QUESTION, {"role": "assistant", "tool_calls": tools, "content": None},
+        {"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
+        {"role": "tool", "tool_call_id": "call_2", "content": "noon"},
+    ])
+    assert sent[1]["contents"][-2] == {"role": "model", "parts": calls}
+
+
 def test_the_model_is_offered_the_callers_tools_instead_of_the_agents_own(api):
     from agent.tools.ls.ls import Ls
 

@@ -310,14 +310,24 @@ def _tool_history(messages: list) -> list:
         history.append({"role": role, "content": content})
         if role == "assistant":
             unanswered = [block["id"] for block in calls]
+            signatures = {}
+            for call in message.get("tool_calls") or []:
+                extra = call.get("extra_content")
+                google = extra.get("google") if isinstance(extra, dict) else None
+                signature = google.get("thought_signature") if isinstance(google, dict) else None
+                if isinstance(signature, str) and signature:
+                    signatures[call["id"]] = signature
+            if signatures:
+                history[-1]["_gemini_tool_signatures"] = signatures
     require_answers()
     return history
 
 
 def _openai_tool_calls(calls: list) -> list:
     """The model's calls to the caller's tools, in OpenAI's shape."""
-    return [
-        {
+    results = []
+    for call in calls:
+        item = {
             "id": call["id"],
             "type": "function",
             "function": {
@@ -325,8 +335,10 @@ def _openai_tool_calls(calls: list) -> list:
                 "arguments": json.dumps(call["arguments"], ensure_ascii=False),
             },
         }
-        for call in calls
-    ]
+        if call.get("thought_signature"):
+            item["extra_content"] = {"google": {"thought_signature": call["thought_signature"]}}
+        results.append(item)
+    return results
 
 
 def _request_values(payload: dict, completion_id: str) -> dict:
