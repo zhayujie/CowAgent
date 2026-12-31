@@ -270,7 +270,7 @@ function refreshTaskRecipients() {
         .then(r => r.json())
         .then(data => {
             taskAllRecipients = (data && data.status === 'success') ? (data.recipients || []) : taskAllRecipients;
-            filterTaskRecipients(selectedTaskInstanceId);
+            filterTaskRecipients(selectedTaskInstanceId, document.getElementById('task-edit-receiver').value);
         })
         .catch(() => {})
         .finally(() => { if (icon) icon.classList.remove('fa-spin'); });
