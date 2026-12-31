@@ -53,6 +53,14 @@ def test_list_shows_only_this_conversations_tasks(store, enabled):
     assert "别人的" not in listed and "很久以前" not in listed and "每日简报" not in listed
 
 
+def test_get_reads_a_task_the_list_no_longer_shows(store, enabled):
+    old = _chat_task(store, "很久以前", status=st.DONE, result="42",
+                     finished_at=time.time() - 30 * 86400)
+    tool = _tool(dict(_FEISHU))
+    assert "get" in tool.execute({"action": "list"}).result
+    assert "42" in tool.execute({"action": "get", "task_id": old["id"]}).result
+
+
 def test_list_says_so_when_there_are_none(store, enabled):
     _chat_task(store, "别人的", origin=_OTHER, status=st.RUNNING, started_at=time.time())
     result = _tool(dict(_FEISHU)).execute({"action": "list"})

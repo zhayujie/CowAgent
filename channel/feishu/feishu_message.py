@@ -66,6 +66,20 @@ def _name_mentions(text, labels) -> str:
     return re.sub(f"({keys})( *)", replace, text)
 
 
+def _with_real_suffix(path: str) -> str:
+    """Feishu doesn't say what an image is; name the file after its bytes."""
+    try:
+        with open(path, "rb") as f:
+            mime = utils.image_mime(f.read(12))
+        if mime and mime != "image/png":
+            named = os.path.splitext(path)[0] + "." + mime.split("/")[1].replace("jpeg", "jpg")
+            os.replace(path, named)
+            return named
+    except OSError as e:
+        logger.warning(f"[FeiShu] Cannot name image by its content: {e}")
+    return path
+
+
 class FeishuMessage(ChatMessage):
     # Message types __init__ can parse; anything else raises NotImplementedError.
     SUPPORTED_TYPES = ("text", "image", "post", "file", "audio", "media")
@@ -323,7 +337,7 @@ class FeishuMessage(ChatMessage):
         path = str(state_dir.tmp_dir() / f"{uuid.uuid4().hex}.png")
         if _download_resource(message_id, image_key, "image", self.access_token, path,
                               MAX_IMAGE_BYTES, domain=self.domain):
-            return path
+            return _with_real_suffix(path)
         return None
 
     def _cached_quoted_image(self, parent_id, image_key):

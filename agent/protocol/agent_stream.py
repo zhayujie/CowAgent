@@ -2696,8 +2696,14 @@ class AgentStreamExecutor:
             # Check if error is retryable (timeout, connection, server busy, etc.)
             is_retryable = _is_retryable_error(error_str_lower)
             # Each attempt at an unreachable address already spent the whole
-            # connect budget; retrying it only multiplies the user's wait.
+            # connect budget; retrying it only multiplies the user's wait. A
+            # background run has nobody waiting and fails for good otherwise,
+            # so it sits out a short outage before giving up on the model.
             is_unreachable = _is_unreachable_error(error_str_lower)
+            run_context = getattr(getattr(self, "agent", None), "_current_context", None)
+            unattended = run_context is not None and bool(
+                run_context.get("is_task") or run_context.get("is_scheduled_task"))
+            wait_out = is_unreachable and unattended
             
             # A fallback link gets a single attempt. Giving every link the
             # primary's full retry budget would multiply the wait by the chain
@@ -2706,7 +2712,7 @@ class AgentStreamExecutor:
             # the user would see a dropped connection instead of a reply.
             # Links are tried in order precisely because the whole point is to
             # move on to a different provider, not to wait out this one.
-            link_retries = 0 if (_on_fallback or is_unreachable) else max_retries
+            link_retries = 0 if (_on_fallback or (is_unreachable and not unattended)) else max_retries
 
             # A rate limit is the one error where waiting is the wrong move
             # *when a backup exists*: the backup is a different provider with
@@ -2731,7 +2737,7 @@ class AgentStreamExecutor:
             # Retrying is only worth it when we are going to wait: either a
             # plain retryable error, or a rate limit with no backup to move to.
             # (A rate limit WITH a backup skips straight to the chain below.)
-            should_retry = (is_retryable and not switch_now
+            should_retry = ((is_retryable or wait_out) and not switch_now
                             and retry_count < link_retries)
 
             if should_retry:
@@ -2740,6 +2746,8 @@ class AgentStreamExecutor:
                 # RATE_LIMIT_MAX_WAIT note above).
                 if is_rate_limit:
                     wait_time = min(30 + (retry_count * 15), RATE_LIMIT_MAX_WAIT)  # 30s..60s
+                elif wait_out:
+                    wait_time = (retry_count + 1) * 10  # 10s, 20s, 30s
                 else:
                     wait_time = (retry_count + 1) * 2  # 2s, 4s, 6s for other errors
                 

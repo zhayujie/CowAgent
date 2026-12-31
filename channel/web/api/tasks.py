@@ -263,8 +263,14 @@ class TasksHandler:
             if _approvers_from(data):
                 origin["approvers"] = _approvers_from(data)
             notify_level = data.get("notify_level") or "all"
+            title = str(data.get("title") or "").strip()[:60]
+            attachments = data.get("attachments")
+            if isinstance(attachments, list) and attachments:
+                # The same reference lines a follow-up gets, for the Agent to open.
+                refs = _attachment_refs(attachments, _get_workspace_root(None, agent_id))
+                prompt = "\n".join([prompt, *refs])
             task = create_task(
-                title=str(data.get("title") or "").strip()[:60],
+                title=title,
                 prompt=prompt,
                 agent_id=agent_id,
                 source=st.SOURCE_MANUAL,

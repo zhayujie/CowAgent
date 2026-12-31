@@ -1,3 +1,4 @@
+import type { Attachment } from './types'
 // Background tasks, approvals and the scheduler calendar, as the
 // /api/tasks*, /api/approvals* and /api/scheduler/calendar endpoints return them
 // (channel/web/api/tasks.py, channel/web/api/scheduler.py).
@@ -159,6 +160,7 @@ export interface TaskListQuery {
 
 export interface TaskCreateInput {
   prompt: string
+  attachments?: Attachment[]
   title?: string
   agent_id?: string
   target?: TaskTargetRef | null

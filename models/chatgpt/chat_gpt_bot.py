@@ -29,6 +29,7 @@ from models.session_manager import SessionManager
 from bridge.context import ContextType
 from bridge.reply import Reply, ReplyType
 from common.log import logger
+from common.utils import image_mime
 from common.token_bucket import TokenBucket
 from config import conf, load_config
 from models.baidu.baidu_wenxin_session import BaiduWenxinSession
@@ -250,7 +251,7 @@ class ChatGPTBot(Bot, OpenAIImage, OpenAICompatibleBot):
                 ".gif": "image/gif",
                 ".webp": "image/webp"
             }
-            mime_type = mime_type_map.get(extension, "image/jpeg")
+            mime_type = image_mime(image_data, mime_type_map.get(extension, "image/jpeg"))
             
             # Get model and API config
             is_custom, _ = parse_custom_bot_type(self._bot_type)

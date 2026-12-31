@@ -330,7 +330,8 @@ class LinkAIBot(Bot, OpenAICompatibleBot):
         try:
             suffix = utils.get_path_suffix(path)
             with open(path, "rb") as file:
-                base64_str = base64.b64encode(file.read()).decode('utf-8')
+                data = file.read()
+                base64_str = base64.b64encode(data).decode('utf-8')
                 messages = [{
                     "role": "user",
                     "content": [
@@ -341,7 +342,7 @@ class LinkAIBot(Bot, OpenAICompatibleBot):
                         {
                             "type": "image_url",
                             "image_url": {
-                                "url": f"data:image/{suffix};base64,{base64_str}"
+                                "url": f"data:{utils.image_mime(data, 'image/' + suffix)};base64,{base64_str}"
                             }
                         }
                     ]

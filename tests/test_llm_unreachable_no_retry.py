@@ -6,6 +6,8 @@ traceback string appeared. A backup model is still worth switching to, and a
 read timeout, where the provider was reached, keeps its retries.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from agent.protocol.agent_stream import AgentStreamExecutor, _is_unreachable_error
@@ -90,6 +92,18 @@ def test_an_unreachable_provider_still_hands_over_to_a_backup(monkeypatch):
         executor._call_llm_stream(retry_on_empty=False)
 
     assert model.calls == ["primary-model", "backup-1"]
+
+
+@pytest.mark.parametrize("flag", ["is_task", "is_scheduled_task"])
+def test_a_background_run_waits_before_handing_over(monkeypatch, flag):
+    model = _Model(CONNECT_TIMEOUT, chain=[{"provider": "openai", "model": "backup-1"}])
+    executor = _executor(model, monkeypatch)
+    executor.agent = SimpleNamespace(_current_context={flag: True})
+
+    with pytest.raises(Exception):
+        executor._call_llm_stream(retry_on_empty=False)
+
+    assert model.calls == ["primary-model"] * PRIMARY_ATTEMPTS + ["backup-1"]
 
 
 def test_a_read_timeout_keeps_its_retries(monkeypatch):

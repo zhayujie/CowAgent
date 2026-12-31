@@ -343,6 +343,19 @@ def test_a_channel_can_suggest_an_admin_until_there_is_one(env):
 
 # -- names, avatars and the directory -----------------------------------------
 
+def test_an_incomplete_profile_is_asked_again_soon(env, monkeypatch):
+    answers = [None, {"name": "Alice", "avatar": "https://img/u1"}]
+    live = SimpleNamespace(contact_profile=lambda *a: answers.pop(0))
+    now = [1_000_000.0]
+    monkeypatch.setattr(contacts.time, "time", lambda: now[0])
+    contacts.resolve(_ctx("hi", sender="u1"), live)
+    contacts.resolve(_ctx("granted", sender="u1"), live)
+    assert len(answers) == 1
+    now[0] += contacts.PROFILE_RETRY_INCOMPLETE + 1
+    contacts.resolve(_ctx("later", sender="u1"), live)
+    assert store.get_contact("feishu", "u1")["avatar"] == "https://img/u1"
+
+
 def test_profiles_are_looked_up_at_most_once_a_day(env):
     asked = []
     names = {"user": "Alice"}

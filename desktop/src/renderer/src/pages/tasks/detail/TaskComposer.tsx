@@ -1,6 +1,6 @@
 // Adding to a task: what a message does depends on where the run is.
 import React, { useLayoutEffect, useRef, useState } from 'react'
-import { File as FileIcon, Loader2, Paperclip, Square, X } from 'lucide-react'
+import { Loader2, Paperclip, Square } from 'lucide-react'
 import { t } from '../../../i18n'
 import apiClient from '../../../api/client'
 import Tooltip from '../../../components/Tooltip'
@@ -10,6 +10,7 @@ import { PaperPlaneIcon } from '../../../components/icons'
 import type { Attachment } from '../../../types'
 import type { BoardTaskDetail } from '../../../taskTypes'
 import { taskStopped } from './status'
+import AttachmentChips, { useAttachments } from '../shared/attachments'
 
 function composerMode(task: BoardTaskDetail): { hint: string; placeholder: string } {
   const { status } = task
@@ -35,13 +36,11 @@ interface TaskComposerProps {
 
 const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSend, canStop, onStop }) => {
   const [text, setText] = useState('')
-  const [files, setFiles] = useState<Attachment[]>([])
-  const [uploading, setUploading] = useState(0)
-  const [uploadError, setUploadError] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
   const mode = composerMode(task)
+  const { files, setFiles, uploading, uploadError, upload, onPaste } = useAttachments(task.session_id)
   const dictation = useDictation({
     textareaRef: inputRef,
     key: () => String(task.id),
@@ -56,39 +55,6 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSen
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
   }, [text])
-
-  const upload = async (picked: File[]) => {
-    if (!picked.length) return
-    setUploadError('')
-    setUploading((n) => n + picked.length)
-    for (const file of picked) {
-      try {
-        const res = await apiClient.uploadFile(file, task.session_id)
-        if (res.status !== 'success') throw new Error(res.message || 'unknown error')
-        const att: Attachment = {
-          file_path: res.file_path,
-          file_name: res.file_name,
-          file_type: res.file_type as Attachment['file_type'],
-          preview_url: res.preview_url,
-        }
-        setFiles((prev) => [...prev, att])
-      } catch (err) {
-        setUploadError(`${t('upload_failed')} — ${file.name}: ${(err as Error).message}`)
-      } finally {
-        setUploading((n) => n - 1)
-      }
-    }
-  }
-
-  const onPaste = (e: React.ClipboardEvent) => {
-    const pasted = Array.from(e.clipboardData?.items || [])
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((f): f is File => !!f)
-    if (!pasted.length) return
-    e.preventDefault()
-    void upload(pasted)
-  }
 
   const hasContent = !!text.trim() || files.length > 0
   const showStop = canStop && !hasContent
@@ -109,33 +75,7 @@ const TaskComposer: React.FC<TaskComposerProps> = ({ task, sending, error, onSen
   return (
     <div className="flex-shrink-0 pl-11 pr-1.5 pt-2 pb-6">
       <div className="rounded-2xl border border-strong focus-within:border-accent bg-inset transition-colors">
-        {files.length > 0 && (
-          <div className="flex items-center gap-2 px-3 pt-2.5 overflow-x-auto">
-            {files.map((att, i) => (
-              <div key={`${att.file_path}-${i}`} className="relative shrink-0">
-                {att.file_type === 'image' && att.preview_url ? (
-                  <img
-                    src={apiClient.getFileUrl(att.preview_url)}
-                    alt={att.file_name}
-                    className="w-8 h-8 rounded-lg object-cover border border-default"
-                  />
-                ) : (
-                  <div className="flex items-center gap-1.5 pl-2 pr-5 py-1 bg-surface border border-default rounded-lg text-[11px] text-content-secondary max-w-[160px]">
-                    <FileIcon size={11} className="shrink-0" />
-                    <span className="truncate" title={att.file_path}>{att.file_name}</span>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
-                  className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-danger text-white flex items-center justify-center cursor-pointer ring-1 ring-surface leading-none"
-                >
-                  <X size={8} strokeWidth={2.5} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        <AttachmentChips files={files} onRemove={(i) => setFiles((prev) => prev.filter((_, j) => j !== i))} />
         <div className="relative">
           <textarea
             ref={inputRef}

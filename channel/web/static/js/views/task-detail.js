@@ -1182,7 +1182,12 @@ function updateBoardDetailSend() {
 function renderBoardDetailFiles() {
     const box = boardDetailEl('files');
     box.classList.toggle('hidden', !boardDetailFiles.length);
-    box.innerHTML = boardDetailFiles.map((f, idx) => {
+    box.innerHTML = boardFileChipsHtml(boardDetailFiles);
+    updateBoardDetailSend();
+}
+
+function boardFileChipsHtml(files) {
+    return files.map((f, idx) => {
         const name = escapeHtml(f.file_name);
         const remove = `<button class="att-remove" data-idx="${idx}"><i class="fas fa-xmark"></i></button>`;
         if (f._uploading) return `<div class="att-chip att-uploading"><i class="fas fa-spinner fa-spin"></i><span class="att-name">${name}</span></div>`;
@@ -1190,7 +1195,6 @@ function renderBoardDetailFiles() {
         const icon = f.file_type === 'video' ? 'fa-film' : 'fa-file-alt';
         return `<div class="att-chip"><i class="fas ${icon}"></i><span class="att-name">${name}</span>${remove}</div>`;
     }).join('');
-    updateBoardDetailSend();
 }
 
 function uploadBoardDetailFiles(files) {

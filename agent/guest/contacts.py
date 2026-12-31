@@ -179,9 +179,11 @@ def _user_id(channel, msg) -> str:
 
 # A channel may look up what its messages leave out: ``contact_profile(id,
 # kind)`` returns {"name", "avatar"} or None. Asked at most once a day per
-# contact, off the message path, so renames on the channel come through too;
-# a channel lacking the permission returns None.
+# contact, off the message path, so renames on the channel come through too.
+# An answer missing either, which a channel lacking the permission gives, is
+# asked again soon: the permission may have just been granted.
 PROFILE_RETRY = 24 * 3600
+PROFILE_RETRY_INCOMPLETE = 10 * 60
 _profile_tried: Dict[tuple, float] = {}
 _profile_lock = threading.Lock()
 _profile_pool = None
@@ -197,7 +199,7 @@ def _complete_profile(channel, row: Optional[Dict[str, Any]]) -> None:
         if now - _profile_tried.get(key, 0) < PROFILE_RETRY:
             return
         _profile_tried[key] = now
-    _submit(_fetch_profile, lookup, dict(row))
+    _submit(_fetch_profile, lookup, dict(row), key)
 
 
 def _submit(fn, *args) -> None:
@@ -211,7 +213,8 @@ def _submit(fn, *args) -> None:
     pool.submit(fn, *args)
 
 
-def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
+def _fetch_profile(lookup, row: Dict[str, Any], key: tuple) -> None:
+    name = avatar = ""
     try:
         profile = lookup(row["external_id"], row["kind"]) or {}
         name = str(profile.get("name") or "").strip()
@@ -220,6 +223,9 @@ def _fetch_profile(lookup, row: Dict[str, Any]) -> None:
             store.update_contact_profile(row["id"], name=name, avatar=avatar)
     except Exception as e:
         logger.debug(f"[Contacts] Profile lookup failed for {row['external_id']}: {e}")
+    if not (name and avatar):
+        with _profile_lock:
+            _profile_tried[key] = time.time() - PROFILE_RETRY + PROFILE_RETRY_INCOMPLETE
 
 
 def _complete_chat_names(channel, channel_type: str, instance_id: str, chat_id: str) -> None:

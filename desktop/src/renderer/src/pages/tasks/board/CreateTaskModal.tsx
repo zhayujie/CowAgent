@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Paperclip } from 'lucide-react'
 import apiClient from '../../../api/client'
 import { t } from '../../../i18n'
 import AgentAvatar from '../../../components/AgentAvatar'
@@ -10,6 +10,7 @@ import TargetPicker, { loadTaskTargets, targetKey } from '../shared/TargetPicker
 import CheckpointEditor from '../shared/CheckpointEditor'
 import ModelPicker, { type TaskModelChoice } from '../shared/ModelPicker'
 import RichSelect from '../shared/RichSelect'
+import AttachmentChips, { useAttachments } from '../shared/attachments'
 
 // A new task reports where the last one did, while that chat is still there.
 const TARGET_STORE = 'cow_task_target'
@@ -47,10 +48,14 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ open, onClose, onCrea
   const [submitting, setSubmitting] = useState(false)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const targetTouched = useRef(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const { files, setFiles, uploading, uploadError, setUploadError, upload, onPaste } = useAttachments()
 
   useEffect(() => {
     if (!open) return
     setPrompt(prefill?.prompt || '')
+    setFiles([])
+    setUploadError('')
     setTitle(prefill?.title || '')
     setAgentId(
       agents.some((a) => a.id === activeAgentId)
@@ -81,7 +86,7 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ open, onClose, onCrea
   const agentModel = findAgent(effectiveAgentId)?.model || ''
 
   const submit = async () => {
-    if (submitting) return
+    if (submitting || uploading) return
     const text = prompt.trim()
     if (!text) {
       setError(t('board_prompt_required'))
@@ -93,6 +98,7 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ open, onClose, onCrea
     try {
       const task = await apiClient.createBoardTask({
         prompt: text,
+        attachments: files,
         title: title.trim(),
         target,
         checkpoints,
@@ -122,15 +128,15 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ open, onClose, onCrea
       footer={
         <>
           <Btn onClick={onClose}>{t('cancel')}</Btn>
-          <Btn variant="primary" onClick={() => void submit()} disabled={submitting} className="inline-flex items-center gap-1.5">
+          <Btn variant="primary" onClick={() => void submit()} disabled={submitting || !!uploading} className="inline-flex items-center gap-1.5">
             {submitting && <Loader2 size={13} className="animate-spin" />}
             {t('board_submit')}
           </Btn>
         </>
       }
     >
-      {error && (
-        <div className="rounded-btn border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error}</div>
+      {(error || uploadError) && (
+        <div className="rounded-btn border border-danger-border bg-danger-soft px-3 py-2 text-sm text-danger">{error || uploadError}</div>
       )}
       <p className="text-xs text-content-tertiary -mt-1">{t('board_create_desc')}</p>
       <Field label={t('board_field_prompt')} labelTip={t('board_prompt_hint')} required>
@@ -149,8 +155,29 @@ const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ open, onClose, onCrea
             }
           }}
           placeholder={t('board_prompt_placeholder')}
+          onPaste={onPaste}
           className="w-full px-3 py-2 rounded-btn border border-strong bg-inset text-sm text-content placeholder:text-content-tertiary placeholder:opacity-60 focus:outline-none focus:border-accent transition-colors resize-y"
         />
+        <AttachmentChips files={files} onRemove={(i) => setFiles((prev) => prev.filter((_, j) => j !== i))} />
+        <input
+          ref={fileInputRef}
+          type="file"
+          className="hidden"
+          multiple
+          onChange={(e) => {
+            void upload(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!!uploading}
+          className="mt-1 flex items-center gap-1.5 text-xs text-content-secondary hover:text-accent cursor-pointer transition-colors disabled:opacity-50"
+        >
+          {uploading ? <Loader2 size={13} className="animate-spin" /> : <Paperclip size={13} />}
+          {t('board_attach')}
+        </button>
       </Field>
       <Field label={t('board_field_title')}>
         <TextInput

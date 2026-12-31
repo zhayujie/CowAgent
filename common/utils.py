@@ -462,3 +462,18 @@ _SECRET_QUERY_RE = re.compile(
 def scrub_secrets(text) -> str:
     """Mask credential query values in *text* before it is logged or shown."""
     return _SECRET_QUERY_RE.sub(r"\1***", str(text))
+
+
+def image_mime(data: bytes, default: str = "") -> str:
+    """The MIME type of the image ``data`` starts with, else ``default``.
+    A file's name can't be trusted: chat apps save JPEGs as ``.png``, and
+    model APIs refuse a type that doesn't match the bytes."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return default
