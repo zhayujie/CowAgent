@@ -154,7 +154,8 @@ class ChannelInstance:
     #: empty the UI falls back to a credential-derived name or the instance id, so
     #: an install that never sets one is unaffected.
     name: str = ""
-    credentials: Dict[str, Any] = field(default_factory=dict)
+    # Kept out of repr(): instances are logged, and every account may read the log.
+    credentials: Dict[str, Any] = field(default_factory=dict, repr=False)
     #: Other Agents sharing this channel's conversations. ``agent_id`` is the
     #: owner/leader that receives every inbound message; ``members`` are the
     #: teammates it may hand work to (via @mention or the agent_delegate tool),

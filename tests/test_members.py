@@ -811,3 +811,15 @@ def test_a_placeholder_name_gives_way_to_a_real_one_or_the_members(app):
     _contact("ou_2", "Lin W", instance="feishu-2", avatar="https://example.com/a.png", person_id="on_1")
     assert shown() == ("Lin W", "Lin W", "https://example.com/a.png")
     assert store.fill_contact_names("feishu", "feishu", {"ou_1": "Lin Wang"}) == 1
+
+
+def test_the_log_shows_no_credentials_to_members(env):
+    from channel.channel_instances import ChannelInstance
+    from channel.web.api.logs import _masked
+
+    instance = ChannelInstance("feishu-1", "feishu", credentials={"feishu_app_secret": "s3cretvalue"})
+    assert "s3cretvalue" not in f"{[instance]}"
+    old = "credentials={'feishu_app_id': 'cli_1', 'feishu_app_secret': 's3cretvalue'}"
+    assert _masked(old) == old  # nobody to keep it from
+    _add()
+    assert _masked(old) == "credentials={'feishu_app_id': 'cli_1', 'feishu_app_secret': '********'}"
