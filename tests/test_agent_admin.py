@@ -1,6 +1,8 @@
 import hashlib
-import os
 import json
+import os
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -543,6 +545,49 @@ def test_the_default_agent_follows_the_configured_model(admin):
     service, root, _ = admin
     with pytest.raises(AgentAdminError):
         service.update_agent("primary", model="claude-sonnet-4")
+
+
+def test_default_switch_checks_the_whole_conversation_store_before_saving(admin):
+    from agent.memory.conversation_store import ConversationStore
+    from common.state_dir import memory_index_db
+
+    service, root, _ = admin
+    service.create_agent("research", "Research", str(root / "research"))
+    # Only the secondary Agent has a conversation in the global file.
+    store = ConversationStore(memory_index_db(base=root / "primary"), agent_id="research")
+    try:
+        assert store.append_messages("shared", [{"role": "user", "content": "hello"}])
+        service.update_agent("primary", name="Renamed", make_default=True)
+        before = _saved(root)
+        with pytest.raises(AgentAdminError, match="conversation history"):
+            service.update_agent("research", make_default=True)
+        assert _saved(root) == before
+        assert store.load_messages("shared")[0]["content"] == "hello"
+    finally:
+        store.close_thread_connection()
+
+
+def test_default_switch_fails_if_history_cannot_be_checked(admin):
+    from common.state_dir import memory_index_db
+
+    service, root, _ = admin
+    service.create_agent("research", "Research", str(root / "research"))
+    memory_index_db(base=root / "primary").write_bytes(b"not a SQLite file")
+    with pytest.raises(AgentAdminError, match="conversation history"):
+        service.update_agent("research", make_default=True)
+    assert _saved(root)["default_agent_id"] == "primary"
+
+
+@pytest.mark.parametrize("table", ["chunks", "sessions", "messages"])
+def test_default_switch_allows_an_index_without_history(admin, table):
+    from common.state_dir import memory_index_db
+
+    service, root, _ = admin
+    service.create_agent("research", "Research", str(root / "research"))
+    with closing(sqlite3.connect(memory_index_db(base=root / "primary"))) as conn:
+        conn.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)")
+    service.update_agent("research", make_default=True)
+    assert _saved(root)["default_agent_id"] == "research"
 
 
 def test_promotion_drops_the_agents_own_model(admin):
