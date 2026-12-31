@@ -10,7 +10,6 @@ response with neither has to be reported as a failure.
 
 import os
 import sys
-import threading
 
 import pytest
 
@@ -60,17 +59,11 @@ class _FakeResponse:
 
 
 def _http_client(monkeypatch, response):
-    """An streamable-http client whose urlopen() yields ``response``."""
-    c = McpClient.__new__(McpClient)
-    c.name = "demo"
-    c.transport = "streamable-http"
+    """A streamable-http client whose urlopen() yields ``response``."""
+    url = "https://mcp.example.com/mcp"
+    c = McpClient({"name": "demo", "type": "streamable-http", "url": url})
     c._initialized = True
-    c._http_url = "https://mcp.example.com/mcp"
-    c._http_session_id = None
-    c._http_headers = {}
-    c._http_lock = threading.Lock()
-    c._http_reinit_lock = threading.Lock()
-    c._oauth = None
+    c._http_url = url
     monkeypatch.setattr(
         "urllib.request.urlopen",
         lambda req, timeout=None: response,
@@ -100,9 +93,6 @@ class TestAnEmptyResponseIsAFailedCall:
         client = _http_client(monkeypatch, _FakeResponse(202))
         assert client._streamable_http_post({"jsonrpc": "2.0", "id": 1}, True) == {}
 
-        client._send_request = lambda method, params: client._streamable_http_post(
-            {"jsonrpc": "2.0", "id": 1}, True
-        )
         with pytest.raises(McpToolCallError, match="no JSON-RPC response"):
             client.call_tool("search", {"q": "x"})
 

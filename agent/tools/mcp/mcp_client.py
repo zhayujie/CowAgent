@@ -8,6 +8,7 @@ without any external MCP SDK dependency.
 import json
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -208,6 +209,7 @@ class McpClient:
         self._http_url: Optional[str] = None
         self._http_headers: dict = {}  # extra headers from user config (e.g. Authorization)
         self._http_session_id: Optional[str] = None  # Mcp-Session-Id assigned by the server
+        self._http_protocol_version: Optional[str] = None
 
         # OAuth state (streamable-http only). Lazily created when the server
         # responds with 401 and the user has not supplied a static token.
@@ -394,7 +396,7 @@ class McpClient:
                 req = urllib.request.Request(
                     self._http_url,
                     method="DELETE",
-                    headers={"Mcp-Session-Id": self._http_session_id, **self._http_headers},
+                    headers=self._streamable_http_headers(self._http_session_id),
                 )
                 with urllib.request.urlopen(req, timeout=5):
                     pass
@@ -403,6 +405,7 @@ class McpClient:
             self._http_session_id = None
 
         self._sse_close_stream()
+        self._http_protocol_version = None
         self._initialized = False
 
     # ------------------------------------------------------------------
@@ -1073,6 +1076,16 @@ class McpClient:
             f"(complete the OAuth flow to enable this server)"
         )
 
+    def _streamable_http_headers(self, session_id: Optional[str]) -> dict:
+        headers = {}
+        if session_id:
+            headers["Mcp-Session-Id"] = session_id
+        # Stateless servers need the negotiated version even without a session ID.
+        if self._http_protocol_version:
+            headers["MCP-Protocol-Version"] = self._http_protocol_version
+        headers.update(self._http_headers)
+        return headers
+
     def _streamable_http_post(
         self,
         message: dict,
@@ -1097,9 +1110,7 @@ class McpClient:
         with self._http_reinit_lock:
             with self._http_lock:
                 sid = self._http_session_id
-        if sid:
-            headers["Mcp-Session-Id"] = sid
-        headers.update(self._http_headers)
+            headers.update(self._streamable_http_headers(sid))
         # Inject OAuth bearer token when we have one (unless the user set a
         # static Authorization header, which takes precedence).
         if not self._has_static_auth():
@@ -1328,6 +1339,8 @@ class McpClient:
             "clientInfo": {"name": "CowAgent", "version": "1.0"},
         }
         self._handshake_error = None
+        # A replacement session may negotiate a different version.
+        self._http_protocol_version = None
         try:
             resp = self._send_request("initialize", init_params)
             self._raise_for_rpc_error(resp)
@@ -1342,6 +1355,10 @@ class McpClient:
                 logger.warning(f"[MCP:{self.name}] Handshake initialize failed: {e}")
             return False
 
+        if self.transport == "streamable-http":
+            version = resp["result"].get("protocolVersion")
+            if isinstance(version, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", version):
+                self._http_protocol_version = version
         self._send_notification("notifications/initialized", {})
         self._initialized = True
         logger.debug(f"[MCP:{self.name}] Handshake complete")
