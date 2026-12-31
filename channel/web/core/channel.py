@@ -1587,23 +1587,18 @@ class WebChannel(ChatChannel):
                     if removed:
                         cancelled = removed
                         dequeued = True
-                    elif active:
+                    # A worker can register between the queue check and precancel.
+                    elif active or registry.precancel(scoped_request_id):
                         cancelled = 1
-                    else:
-                        # Not queued either: it was just taken off the queue
-                        # and has not registered yet, or it is already over.
-                        # Remember the id so a turn about to start is stopped,
-                        # and stop whatever else the session is running (the
-                        # id may be scoped differently, e.g. a task-board run).
-                        registry.precancel(scoped_request_id)
-                        if session_id:
-                            cancelled = registry.cancel_session(
-                                agent_bridge._cancel_key(
-                                    agent_id,
-                                    session_id,
-                                    agent_bridge.agent_registry.default_agent_id,
-                                )
+                    elif session_id:
+                        # A task-board run may use a different request token.
+                        cancelled = registry.cancel_session(
+                            agent_bridge._cancel_key(
+                                agent_id,
+                                session_id,
+                                agent_bridge.agent_registry.default_agent_id,
                             )
+                        )
             elif session_id:
                 scoped_session_id = agent_bridge._cancel_key(
                     agent_id,

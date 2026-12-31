@@ -67,7 +67,8 @@ class CancelTokenRegistry:
                 self._by_request[request_id] = entry
                 if session_id:
                     self._by_session.setdefault(session_id, set()).add(request_id)
-                if self._precancelled.pop(request_id, None) is not None:
+                marked = self._precancelled.pop(request_id, None)
+                if marked is not None and time.monotonic() - marked < _PRECANCEL_TTL_SECONDS:
                     entry.event.set()
             return entry.event
 
@@ -89,16 +90,20 @@ class CancelTokenRegistry:
         entry.event.set()
         return True
 
-    def precancel(self, request_id: str) -> None:
-        """Remember a cancel for a request that has not registered yet.
+    def precancel(self, request_id: str) -> bool:
+        """Cancel a request if it has registered, or remember the stop.
 
-        The request is cancelled as soon as ``register`` sees it. Entries expire,
-        so an id that never registers does not linger.
+        Return True only when a running request was reached. Check and mark
+        under the same lock as register() so neither can miss the other.
         """
         if not request_id:
-            return
-        now = time.monotonic()
+            return False
         with self._lock:
+            entry = self._by_request.get(request_id)
+            if entry is not None:
+                entry.event.set()
+                return True
+            now = time.monotonic()
             self._precancelled = {
                 rid: ts for rid, ts in self._precancelled.items()
                 if now - ts < _PRECANCEL_TTL_SECONDS
@@ -107,6 +112,7 @@ class CancelTokenRegistry:
                 oldest = min(self._precancelled, key=self._precancelled.get)
                 self._precancelled.pop(oldest, None)
             self._precancelled[request_id] = now
+            return False
 
     def cancel_session(self, session_id: str) -> int:
         """Trigger cancel for every in-flight request of a session.
