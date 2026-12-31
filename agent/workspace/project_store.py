@@ -72,6 +72,13 @@ def _load() -> Dict:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f) or {}
+    except OSError as e:
+        # A transient read failure (rename in flight, locked file, full disk)
+        # must not be followed by a full rewrite of the empty fallback, which
+        # would erase every other session's binding, recents, meta and order.
+        logger.warning(f"[ProjectStore] Could not read {path}, refusing to overwrite: {e}")
+        empty["_unread"] = True
+        return empty
     except Exception as e:
         logger.warning(f"[ProjectStore] Could not read {path}: {e}")
         return empty
@@ -85,6 +92,8 @@ def _load() -> Dict:
 
 
 def _save(data: Dict) -> None:
+    if data.get("_unread"):
+        raise OSError("Refusing to overwrite projects.json after a read failure")
     path = _store_file()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
