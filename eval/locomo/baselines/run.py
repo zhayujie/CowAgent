@@ -121,7 +121,8 @@ def run_conv(system, tag, i, item, a):
                 f.flush()
     qdate = common.locomo_question_date(item["conversation"]).strftime("%Y-%m-%d")
     qa = wd / "qa.jsonl"
-    seen = {json.loads(line)["idx"] for line in open(qa)} if qa.exists() else set()
+    # A question that failed is asked again.
+    seen = {r["idx"] for r in map(json.loads, open(qa)) if r.get("ok")} if qa.exists() else set()
     questions = common.locomo_questions(item)
     questions = questions[:a.max_questions] if a.max_questions else questions
     with open(qa, "a") as f:
