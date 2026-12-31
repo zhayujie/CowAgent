@@ -51,12 +51,17 @@ def _legacy(settings: Mapping[str, Any]) -> Dict[str, Any]:
     return {key: settings[key] for key in TEAM_KEYS if key in settings}
 
 
-def read(settings: Mapping[str, Any]) -> Dict[str, Any]:
+def read(settings: Mapping[str, Any], *, strict: bool = False) -> Dict[str, Any]:
     """The roster keys, from the file if there is one.
 
     Falls back to ``config.json`` so an install that predates the file keeps
     working untouched, and so does a hand-written config. The file wins once
     it exists, which is what makes the move a one-way door.
+
+    When *strict* is True, an ``OSError`` while reading an existing ``team.json``
+    is re-raised instead of falling back to ``config.json``. When *strict* is
+    False, the fallback dict is marked with ``_unread = True`` so ``write()``
+    refuses to overwrite the on-disk roster after a transient read failure.
     """
     path = team_file(settings)
     try:
@@ -64,8 +69,13 @@ def read(settings: Mapping[str, Any]) -> Dict[str, Any]:
     except FileNotFoundError:
         return _legacy(settings)
     except OSError as e:
+        if strict:
+            logger.warning(f"[Roster] Cannot read {path}, refusing to overwrite: {e}")
+            raise
         logger.warning(f"[Roster] Cannot read {path}, using config.json: {e}")
-        return _legacy(settings)
+        fallback = _legacy(settings)
+        fallback["_unread"] = True
+        return fallback
 
     try:
         data = json.loads(raw)
@@ -81,9 +91,9 @@ def read(settings: Mapping[str, Any]) -> Dict[str, Any]:
     return {key: data[key] for key in TEAM_KEYS if key in data}
 
 
-def resolve(settings: Mapping[str, Any]) -> Dict[str, Any]:
+def resolve(settings: Mapping[str, Any], *, strict: bool = False) -> Dict[str, Any]:
     """``settings`` with the roster overlaid, ready for ``from_config``."""
-    return {**dict(settings), **read(settings)}
+    return {**dict(settings), **read(settings, strict=strict)}
 
 
 def stamp(settings: Mapping[str, Any]) -> tuple:
@@ -137,6 +147,8 @@ def write(settings: Mapping[str, Any], roster: Mapping[str, Any]) -> Path:
     entirely off that list. ``bootstrap_legacy_instances`` does this once and is
     idempotent, so it is safe to run on every write.
     """
+    if roster.get("_unread") or settings.get("_unread"):
+        raise OSError("Refusing to overwrite team.json after a read failure")
     path = team_file(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {key: roster[key] for key in TEAM_KEYS if key in roster}

@@ -422,11 +422,13 @@ def _carry_weixin_credentials_file(instance_id: str) -> None:
         logger.warning(f"[ChannelInstances] Weixin credentials carry-over skipped: {e}")
 
 
-def read_raw_instances(settings: Mapping[str, Any]) -> List[Dict[str, Any]]:
+def read_raw_instances(
+    settings: Mapping[str, Any], *, strict: bool = False
+) -> List[Dict[str, Any]]:
     """The raw ``channel_instances`` records as stored, or an empty list."""
     from agent import team
 
-    roster = team.read(settings)
+    roster = team.read(settings, strict=strict)
     raw = roster.get("channel_instances")
     if isinstance(raw, list):
         return [dict(item) for item in raw if isinstance(item, Mapping)]
@@ -592,11 +594,11 @@ def upsert_instance(
     if project_dir is not None and ctype not in MULTI_INSTANCE_READY:
         raise ValueError(f"Default project directory is not supported for '{ctype}' channels")
     normalized_project = validate_project_dir(project_dir) if project_dir is not None else None
-    records = read_raw_instances(settings)
+    records = read_raw_instances(settings, strict=True)
     if not records and project_dir is not None:
         # Editing a legacy channel's directory must keep its flat credentials;
         # team.write's bootstrap skips any type that already has a record.
-        legacy_roster = team.read(settings)
+        legacy_roster = team.read(settings, strict=True)
         records = bootstrap_legacy_instances(
             settings, legacy_roster, legacy_roster.get("default_agent_id") or ""
         )
@@ -668,7 +670,7 @@ def upsert_instance(
         if normalized_project:
             result_record["session_namespace"] = True
 
-    roster = team.read(settings)
+    roster = team.read(settings, strict=True)
     roster["channel_instances"] = records
     team.write(settings, roster)
 
@@ -693,11 +695,11 @@ def remove_instance(settings: Mapping[str, Any], instance_id: str) -> bool:
     target_id = (instance_id or "").strip()
     if not target_id:
         return False
-    records = read_raw_instances(settings)
+    records = read_raw_instances(settings, strict=True)
     kept = [r for r in records if str(r.get("instance_id") or "").strip() != target_id]
     if len(kept) == len(records):
         return False
-    roster = team.read(settings)
+    roster = team.read(settings, strict=True)
     roster["channel_instances"] = kept
     team.write(settings, roster)
     return True
