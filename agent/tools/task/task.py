@@ -15,9 +15,11 @@ _INTRO = (
     "changes outside this chat, so when the user asks how one is going, check it with "
     "list or get instead of answering from earlier messages.\n\n"
     "Actions:\n"
-    "- list: this conversation's tasks with their status.\n"
+    "- list: this conversation's unfinished tasks and those finished in the last 6 hours.\n"
     "- get (task_id): one task in detail: times, what it is waiting on, its latest "
-    "steps while running, and its result or error once finished.\n"
+    "steps while running, and its result or error once finished. It reads any of this "
+    "conversation's tasks, however long ago it ended: when the user names a number, "
+    "get it even if list does not show it.\n"
 )
 _CREATE = (
     "- create (title, prompt): start a task for long-running work, or for waiting on "
@@ -256,8 +258,9 @@ class TaskTool(BaseTool):
         tasks = overview.conversation_tasks(overview.conversation_of(context))
         if not tasks:
             return ToolResult.success(i18n.t(
-                "这个对话目前没有后台任务（6 小时内也没有已结束的）。",
-                "This conversation has no background tasks (none finished in the last 6 hours either).",
+                "这个对话没有进行中的任务，6 小时内也没有结束的。更早的任务可以用 get 按编号查。",
+                "This conversation has no unfinished task and none finished in the last 6 hours. "
+                "An older one can still be read with get and its number.",
             ))
         return ToolResult.success("\n".join(overview.task_lines(tasks)))
 
