@@ -11,6 +11,9 @@ then labels each final MEMORY.md against the up-to-date answer:
   OLD_ONLY  only an outdated value
   MISSING   nothing relevant (details stay in the daily files, which remain searchable)
 
+A question is left out of both strategies when a model call fails or the judge's reply has no
+label; "failed" counts them.
+
 usage: python conflict.py [--tag NAME] [--limit N] [--workers 16]
 """
 import argparse
@@ -60,15 +63,20 @@ def judge(item, memory):
     reply = common.chat(client, JUDGE_MODEL, JUDGE_PROMPT.format(
         q=item["question"], a=item["answer"], mem=memory or "(empty)")).strip().upper()
     m = re.search("|".join(LABELS), reply)
-    return m.group(0) if m else "MISSING"
+    if not m:
+        raise ValueError(f"no label in the judge's reply: {reply[:80]!r}")
+    return m.group(0)
 
 
 def one(item):
     days = days_of(item)
     row = {"qid": item["question_id"], "days": len(days)}
-    for name, replay in (("dream", dream_replay), ("append", append_replay)):
-        memory = replay(days)
-        row[name] = {"label": judge(item, memory), "chars": len(memory)}
+    try:
+        for name, replay in (("dream", dream_replay), ("append", append_replay)):
+            memory = replay(days)
+            row[name] = {"label": judge(item, memory), "chars": len(memory)}
+    except Exception as e:
+        row["error"] = f"{type(e).__name__}: {e}"
     return row
 
 
@@ -83,10 +91,11 @@ def main():
     items = items[:a.limit] if a.limit else items
     with ThreadPoolExecutor(a.workers) as ex:
         rows = list(ex.map(one, items))
-    summary = {"n": len(rows), "model": MODEL, "judge": JUDGE_MODEL}
+    scored = [r for r in rows if "error" not in r]
+    summary = {"n": len(scored), "failed": len(rows) - len(scored), "model": MODEL, "judge": JUDGE_MODEL}
     for name in ("dream", "append"):
-        count = Counter(r[name]["label"] for r in rows)
-        summary[name] = {label: round(count[label] / len(rows), 3) for label in LABELS}
+        count = Counter(r[name]["label"] for r in scored)
+        summary[name] = {label: round(count[label] / len(scored), 3) for label in LABELS} if scored else None
     out = common.output_dir("dream") / f"conflict-{a.tag}.json"
     json.dump({"summary": summary, "rows": rows}, open(out, "w"), indent=1, ensure_ascii=False)
     print(json.dumps(summary, indent=1))
