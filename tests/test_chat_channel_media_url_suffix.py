@@ -99,3 +99,29 @@ def test_a_link_with_a_video_only_in_its_query_is_sent_as_both(extract):
     url = "https://o.com/play?file=clip.mp4&token=1"
     assert [(r.type, r.content) for r in extract(f"![clip]({url})")] == [
         (ReplyType.IMAGE_URL, url), (ReplyType.VIDEO_URL, url)]
+
+
+FENCE = "```"
+
+
+@pytest.mark.parametrize("text", [
+    f"这样插入图片：\n\n{FENCE}markdown\n![示例](https://example.com/a.jpg)\n{FENCE}\n",
+    f'{FENCE}html\n<img src="https://example.com/a.jpg">\n<video src="https://example.com/b.mp4"></video>\n{FENCE}',
+    f'{FENCE}json\n{{"cover": "https://example.com/a.jpg"}}\n{FENCE}',
+    "~~~sh\ncurl -O https://example.com/a.jpg\n~~~",
+    "用 `![示例](https://example.com/a.jpg)` 或 `<img src=\"https://example.com/a.jpg\">` 插入图片",
+])
+def test_media_in_a_code_example_is_not_sent(extract, text):
+    assert extract(text) == []
+
+
+@pytest.mark.parametrize("text, expected", [
+    (f"![a](https://o.com/1.png)\n{FENCE}md\n![b](https://o.com/2.png)\n{FENCE}\n![c](https://o.com/3.png)",
+     ["https://o.com/1.png", "https://o.com/3.png"]),
+    # A code block or span that is just links is how a link is given to copy.
+    (f"图片链接：\n{FENCE}\nhttps://o.com/1.png?w=8\nhttps://o.com/2.png\n{FENCE}",
+     ["https://o.com/1.png?w=8", "https://o.com/2.png"]),
+    ("图片链接：`https://o.com/1.png`", ["https://o.com/1.png"]),
+])
+def test_media_around_code_and_bare_links_in_code_are_still_sent(extract, text, expected):
+    assert [r.content for r in extract(text)] == expected

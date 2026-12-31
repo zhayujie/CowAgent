@@ -54,6 +54,39 @@ def test_requeue_interrupted_keeps_waiting(store):
     assert store.get_task(b["id"])["status"] == st.WAITING
 
 
+def test_restart_before_round_completion_waits_for_the_last_approval(store, monkeypatch):
+    from agent.task import approval, runner
+
+    task = store.create_task("report", "draft a report")
+    tid = task["id"]
+    store.claim_next(1)
+    first, last = [store.create_approval(tid, label, session_id=task["session_id"])
+                   for label in ("Review?", "Publish?")]
+    store.append_pending_input(tid, "include totals", "Totals")
+
+    # The cards reached disk, but complete_round never got to mark the task waiting.
+    reopened = st.TaskStore(store.db_path)
+    monkeypatch.setattr(st, "_store", reopened)
+    with patch.object(runner.threading, "Thread"):
+        runner.TaskRunner().start()
+    assert reopened.get_task(tid)["status"] == st.WAITING
+    assert reopened.claim_next(1) == []
+    with patch.object(runner, "wake_runner") as wake:
+        approval.decide(first["id"], "approve", background=False)
+        assert reopened.claim_next(1) == []
+        wake.assert_not_called()
+        approval.decide(last["id"], "reject", note="revise first", background=False)
+        wake.assert_called_once()
+    resumed, = reopened.claim_next(1)
+    assert resumed["id"] == tid and resumed["run_count"] == 2
+    text, display = reopened.take_pending_input(tid)
+    assert text.startswith("include totals\n\n" + runner._recovery_note(task))
+    assert display.startswith("Totals\n\n↻")
+    for part in ("Review?", "Publish?", "revise first"):
+        assert text.count(part) == display.count(part) == 1
+    assert reopened.take_pending_input(tid) == ("", "")
+
+
 def test_pending_input_is_taken_once(store):
     task = store.create_task("t", "p")
     store.append_pending_input(task["id"], "one")

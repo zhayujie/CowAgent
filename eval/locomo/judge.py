@@ -6,6 +6,8 @@ Two judge prompts, both copied verbatim from Mem0:
 Category 3 gold answers are cut at the first ';', as in Mem0's protocol.
 
 Reads output/locomo/<tag>/conv*/qa.jsonl; judgments are cached in output/locomo/judge-cache.sqlite.
+Accuracy covers the n answers that got a label. Questions the agent could not answer because of an
+error ("failed") and answers without a readable label ("unjudged") are counted apart. Run again to retry.
 usage: python judge.py <tag> [<tag> ...] [--prompt repo|paper] [--parallel 16]
 """
 import argparse
@@ -92,6 +94,7 @@ class Judge:
         self.lock = threading.Lock()
 
     def __call__(self, question, gold, predicted):
+        """CORRECT or WRONG, or None if the judge gave no readable label."""
         h = hashlib.sha256(f"{self.variant}\n{MODEL}\n{question}\n{gold}\n{predicted}".encode()).hexdigest()
         with self.lock:
             row = self.db.execute("SELECT label FROM j WHERE h=?", (h,)).fetchone()
@@ -105,16 +108,28 @@ class Judge:
                               {"role": "user", "content": self.prompt.format(
                                   question=question, answer=gold, response=predicted)}])
                 label = str(json.loads(r.choices[0].message.content).get("label", "")).strip().upper()
-                label = "CORRECT" if label == "CORRECT" else "WRONG"
+                if label not in ("CORRECT", "WRONG"):
+                    raise ValueError(f"no label in the judge's reply: {label!r}")
                 break
-            except Exception:
+            except Exception as e:
                 if attempt == 5:
-                    return "WRONG"
+                    print(f"not judged: {type(e).__name__}: {e}", file=sys.stderr)
+                    return None
                 time.sleep(2 ** attempt)
         with self.lock:
             self.db.execute("INSERT OR REPLACE INTO j VALUES (?, ?)", (h, label))
             self.db.commit()
         return label
+
+
+def load_answers(base):
+    """The newest row of each question; one that failed has another row for each retry."""
+    rows = {}
+    for f in sorted(base.glob("conv*/qa.jsonl")):
+        for line in open(f):
+            r = json.loads(line)
+            rows[f, r["idx"]] = r
+    return list(rows.values())
 
 
 def main():
@@ -126,7 +141,7 @@ def main():
     judge = Judge(a.prompt)
     for tag in a.tags:
         base = common.OUTPUT_DIR / "locomo" / tag
-        rows = [json.loads(line) for f in sorted(base.glob("conv*/qa.jsonl")) for line in open(f)]
+        rows = load_answers(base)
         if not rows:
             print(f"{tag}: no answers under {base}")
             continue
@@ -137,14 +152,18 @@ def main():
                 gold = gold.split(";")[0].strip()
             return judge(r["question"], gold, str(r["predicted"]))
 
+        answers = [r for r in rows if r.get("ok")]
         with ThreadPoolExecutor(a.parallel) as ex:
-            labels = list(ex.map(one, rows))
+            labels = list(ex.map(one, answers))
         by_cat = defaultdict(list)
-        for r, label in zip(rows, labels):
+        for r, label in zip(answers, labels):
+            if label is None:
+                continue
             by_cat[common.LOCOMO_CATEGORIES[r["category"]]].append(label == "CORRECT")
         correct = [x for v in by_cat.values() for x in v]
         summary = {"tag": tag, "prompt": a.prompt, "judge": MODEL, "n": len(correct),
-                   "accuracy": round(sum(correct) / len(correct), 4),
+                   "failed": len(rows) - len(answers), "unjudged": len(answers) - len(correct),
+                   "accuracy": round(sum(correct) / len(correct), 4) if correct else None,
                    "by_category": {k: round(sum(v) / len(v), 4) for k, v in sorted(by_cat.items())}}
         (base / f"score-{a.prompt}.json").write_text(json.dumps(summary, indent=1))
         print(json.dumps(summary))

@@ -162,11 +162,11 @@ class _DelegateView:
 _PARENT_CANCEL_POLL = 0.05
 
 
-def _acquire_local_relay(lock, seconds: float, parent_cancel) -> Optional[float]:
+def _acquire_local_relay(lock, seconds: float, parent_cancel=None) -> Optional[float]:
     """Return the run budget left after acquiring the relay, or None without owning it."""
     deadline = time.monotonic() + seconds
     remaining = seconds
-    while remaining > 0:
+    while True:
         if parent_cancel is not None and parent_cancel.is_set():
             return None
         # Only a caller with a stop signal needs to wake before the deadline.
@@ -177,7 +177,9 @@ def _acquire_local_relay(lock, seconds: float, parent_cancel) -> Optional[float]
             if remaining > 0:
                 return remaining
             lock.release()
-    return None
+            return None
+        if parent_cancel is None or remaining <= 0:
+            return None
 
 
 @contextmanager
@@ -762,14 +764,17 @@ class AgentDelegateTool(BaseTool):
             cancel=self.cancel_event,
         )
         started_at = time.monotonic()
+        status = "failed"
         try:
             result = transport.invoke(request, on_event=view.relay)
+            if result.ok:
+                status = "done"
         except Exception as exc:
             display = format_delegate_result(source.name, target.name, str(exc), status="failed")
             return ToolResult.fail(f"Delegation to '{target.id}' failed: {exc}", display=display)
         finally:
             # Whatever happened, the teammate is done speaking.
-            view.close()
+            view.close(status)
         duration = result.duration_seconds or (time.monotonic() - started_at)
 
         if not result.ok:

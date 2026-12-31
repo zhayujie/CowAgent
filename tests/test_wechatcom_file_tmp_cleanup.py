@@ -42,7 +42,7 @@ def channel(workspace, monkeypatch):
 
     handle.client = type("_Client", (), {"message": _Message, "media": _Media})()
 
-    def _download(url, local, max_bytes, timeout=None, max_seconds=None):
+    def _download(url, local, max_bytes, timeout=None, max_seconds=None, guarded=False):
         with open(local, "wb") as fh:
             fh.write(b"remote-body")
 

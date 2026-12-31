@@ -1,15 +1,23 @@
 ---
 title: image_search - 画像検索
-description: "image_search ツールは、テキストまたは参照画像（URL かローカルファイル）で Web 上の画像を検索します。DeepSeek の Search API を使い、モデル用の deepseek_api_key をそのまま利用します。"
+description: "image_search ツールは、テキストまたは参照画像（URL かローカルファイル）で Web 上の画像を検索します。DeepSeek、CowAgent、LinkAI のプロバイダーに対応し、モデル用の API キーをそのまま利用します。"
 ---
 
 Web 上の画像を、テキスト（`text_to_image`）または参照画像（`image_to_image`）で検索します。各結果には、画像のリンク、サムネイルのリンク、画像が載っているページ、スニペット、サイト名、日付が含まれます。
 
-[DeepSeek の Search API](https://api-docs.deepseek.com/guides/search) を呼び出します。エンドポイントと API キーは、[web_search](/ja/tools/web-search) の DeepSeek バックエンドと同じです。
+バックエンドは [DeepSeek の Search API](https://api-docs.deepseek.com/guides/search) 、CowAgent、LinkAI の 3 つです。API キーは [web_search](/ja/tools/web-search) の同じバックエンドと共通です。
 
 ## 設定
 
-個別の設定は不要です。`deepseek_api_key`（DeepSeek モデルのキー）を読み、空の場合は環境変数 `DEEPSEEK_API_KEY` を使います。`deepseek_api_base` にも従います。
+個別の設定は不要で、いずれかのプロバイダーのキーがあれば使えます。
+
+| バックエンド | 設定項目 | 環境変数 | API ベース |
+| --- | --- | --- | --- |
+| DeepSeek | `deepseek_api_key` | `DEEPSEEK_API_KEY` | `deepseek_api_base` |
+| CowAgent | `cowagent_api_key` | `COWAGENT_API_KEY` | `cowagent_api_base` |
+| LinkAI | `linkai_api_key` | `LINKAI_API_KEY` | `linkai_api_base` |
+
+複数ある場合は DeepSeek、CowAgent、LinkAI の順で使います。選択の規則は web_search と同じで、`tools.web_search` で固定した `provider` がこの 3 つのいずれかなら優先し、`disabled_providers` のプロバイダーは除外します。
 
 ```json
 {
@@ -18,7 +26,7 @@ Web 上の画像を、テキスト（`text_to_image`）または参照画像（`
 ```
 
 <Note>
-  DeepSeek のキーがない場合、このツールは Agent に登録されません。それでも呼ばれたときは、どの設定が足りないかを示すエラーを返します。
+  DeepSeek、CowAgent、LinkAI のいずれのキーもない場合、このツールは Agent に登録されません。それでも呼ばれたときは、どの設定が足りないかを示すエラーを返します。
 </Note>
 
 ## パラメータ
@@ -35,8 +43,8 @@ Web 上の画像を、テキスト（`text_to_image`）または参照画像（`
 ### 参照画像
 
 - 対応形式は JPEG、PNG、GIF（最初のフレーム）、WebP です。ローカルファイルは拡張子ではなく中身で判定します。
-- 各辺は 10〜8192 px、ファイルは 32 MiB 以下です。
-- URL はそのまま DeepSeek に渡します。ローカルファイルは読み込んで base64 で送ります。認証情報を含むファイルは、ファイル系ツールと同じ規則で拒否されます。
+- 各辺は 10〜8192 px、ファイルは 32 MiB 以下です（CowAgent と LinkAI バックエンドのローカルファイルは 10 MiB 以下）。
+- URL はそのまま検索サービスに渡します。ローカルファイルは読み込んで base64 で送ります。認証情報を含むファイルは、ファイル系ツールと同じ規則で拒否されます。
 
 ## 結果
 
@@ -63,7 +71,7 @@ Web 上の画像を、テキスト（`text_to_image`）または参照画像（`
 }
 ```
 
-`url` は画像のあるページ、`imageUrl` は画像そのものです。空のフィールドは空文字列で返ります。DeepSeek が `originUrl` と `alt` を返さないときは、この 2 つは含まれません。`originUrl` は元のページ上の画像アドレスで、アクセスできるとは限りません。
+`url` は画像のあるページ、`imageUrl` は画像そのものです。空のフィールドは空文字列で返ります。検索サービスが `originUrl` と `alt` を返さないときは、この 2 つは含まれません。`originUrl` は元のページ上の画像アドレスで、アクセスできるとは限りません。
 
 <Warning>
   `imageUrl` と `thumbnailUrl` は一時リンクで、約 7 日で期限切れになります（期限後は HTTP 410）。API キーは不要で、課金もされません。期限が切れたら再検索して新しいリンクを取得してください。リンクは書き換えないでください。
@@ -77,4 +85,5 @@ Agent は返信に `![タイトル](imageUrl)` と書くことで画像を表示
 
 - 408、429、5xx とネットワークエラーは、最大 2 回まで再試行します（API は読み取り専用です）。その他の 4xx はそのまま返します。
 - 400 は、引数の誤り、DeepSeek が取得・解析できない画像、コンテンツ審査（`Content Exists Risk`）を含みます。401 はキーが無効、402 は残高不足です。
+- CowAgent バックエンドは、検索 1 回ごとにモデルクレジットから課金します（Web 検索と同じ料金）。
 - 現時点では、DeepSeek は成功したリクエスト 1,000 回あたり 0.75 USD で課金し、テキスト検索と画像検索はアカウントあたり 100 QPS の上限を共有します。最新の数値は DeepSeek の [Search API ドキュメント](https://api-docs.deepseek.com/guides/search)を参照してください。

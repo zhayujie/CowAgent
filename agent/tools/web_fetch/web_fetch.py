@@ -4,7 +4,7 @@ Web Fetch tool - Fetch and extract readable content from web pages and remote fi
 Supports:
 - HTML web pages: extracts readable text content
 - Document files (PDF, Word, TXT, Markdown, etc.): downloads to workspace/tmp and parses content
-- Plain text downloads: prefers a declared HTTP charset, then existing decoding fallbacks
+- Plain text downloads: prefers a declared HTTP charset, then detects the encoding
 - DeepSeek Fetch backend (opt-in via tools.web_fetch.provider="deepseek"):
   returns the page as Markdown through DeepSeek's official Fetch API
   (https://api-docs.deepseek.com/guides/search)
@@ -18,6 +18,7 @@ Supports:
   (https://docs.tinyfish.ai/tinyfetch)
 """
 
+import codecs
 import os
 import re
 import uuid
@@ -35,6 +36,7 @@ from agent.tools.utils.url_safety import validate_url_safe, safe_get
 from common.log import logger
 from common.media_download import MediaTooLargeError, read_response, save_response
 from common.pdf_text import pdf_page_text
+from common.text_encoding import decode_text, is_certain
 from config import conf
 
 
@@ -202,6 +204,35 @@ def _extract_charset_from_html_meta(raw_bytes: bytes) -> Optional[str]:
 def _browser_charset(label: str) -> str:
     """The codec a browser decodes a charset label with, or the label itself."""
     return _BROWSER_CHARSETS.get(label.lower(), label)
+
+
+def _decode_text_download(data: bytes, charset: Optional[str]) -> str:
+    """Decode a text file with its declared charset, or as the read tool would."""
+    declared = []
+    # As in a browser, a byte order mark wins over the declared charset.
+    if charset and not data.startswith((codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        codec = _BROWSER_CHARSETS.get(charset.lower())
+        # Downloads with a legacy label are often UTF-8 anyway, and the browser
+        # codec would read much of that as garbage, so UTF-8 goes first. Real
+        # legacy text is rarely valid UTF-8.
+        declared = ["utf-8", codec] if codec else [charset]
+    for encoding in declared:
+        try:
+            return data.decode(encoding)
+        except (UnicodeError, LookupError):
+            continue
+
+    try:
+        text, encoding = decode_text(data)
+        if is_certain(data, encoding):
+            return text
+    except UnicodeDecodeError:
+        text = data.decode("latin-1")
+    # With this little to go on, GBK is the better guess.
+    try:
+        return data.decode("gbk")
+    except UnicodeDecodeError:
+        return text
 
 
 def _get_url_suffix(url: str) -> str:
@@ -828,22 +859,10 @@ class WebFetch(BaseTool):
         return "\n\n".join(text for text in docx_blocks(file_path) if text.strip())
 
     def _parse_text(self, file_path: str, charset: Optional[str] = None) -> str:
-        """Read plain text, trying a declared charset before existing fallbacks."""
-        encodings = ["utf-8", "utf-8-sig", "gbk", "gb2312", "latin-1"]
-        if charset and charset.lower() in _BROWSER_CHARSETS:
-            # Downloads with a legacy label are often UTF-8 anyway, and the browser
-            # codec would read much of that as garbage, so UTF-8 goes first. Real
-            # legacy text is rarely valid UTF-8.
-            encodings.insert(1, _BROWSER_CHARSETS[charset.lower()])
-        elif charset:
-            encodings.insert(0, charset)
-        for enc in encodings:
-            try:
-                with open(file_path, "r", encoding=enc) as f:
-                    return f.read()
-            except (UnicodeError, LookupError):
-                continue
-        raise ValueError(f"Unable to decode file with any supported encoding: {encodings}")
+        """Read plain text, trying a declared charset before detecting the encoding."""
+        with open(file_path, "rb") as f:
+            text = _decode_text_download(f.read(), charset)
+        return text.replace("\r\n", "\n").replace("\r", "\n")
 
     def _parse_spreadsheet(self, file_path: str) -> str:
         """Extract text from Excel files (.xls/.xlsx)."""

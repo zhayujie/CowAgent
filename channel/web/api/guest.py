@@ -38,6 +38,7 @@ from agent.guest.profile import (
     new_slug,
 )
 from agent.guest.runtime import GuestError, available_skills, get_service, reference_suggestions
+from channel.web.core import appearance
 from channel.web.core import template
 from channel.web.core.guest_pages import file_url, get_pages
 from channel.web.core._common import (
@@ -224,7 +225,8 @@ class GuestPageHandler:
         web.header("Content-Security-Policy", f"frame-ancestors {ancestors}")
         brand = _page_brand(state)
         language = ((state.effective or {}).get("language") or "") if state is not None else ""
-        html = template.render("templates/guest/page.html")
+        # Appearance first, so nothing a share holds is ever read as a placeholder.
+        html = appearance.apply(template.render("templates/guest/page.html"))
         return (html.replace("{{COW_DEFAULT_LANG}}", i18n.get_language())
                 .replace("{{GUEST_LANG}}", language)
                 .replace("{{GUEST_BRAND}}", json.dumps(brand).replace("<", "\\u003c"))

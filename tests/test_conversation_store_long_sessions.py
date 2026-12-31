@@ -7,6 +7,8 @@ import contextlib
 import tempfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent.memory.conversation_store import ConversationStore
@@ -148,6 +150,26 @@ def test_prune_scheduled_pairs_keeps_newest_and_count_in_sync():
 
 def _by(agent_id, message):
     return {**message, "extras": {"agent_id": agent_id}}
+
+
+@pytest.mark.parametrize("second_id", [0, 1], ids=["reused-id", "distinct-ids"])
+@pytest.mark.parametrize("pending", [True, False], ids=["pending", "finished"])
+def test_saved_tool_results_follow_their_calls(tmp_path, second_id, pending):
+    second_result = _tool_result(second_id)
+    second_result["content"][0].update(content="file missing", is_error=True)
+    with _closing(ConversationStore(tmp_path / "index.db")) as store:
+        store.append_messages(
+            "s", [_user("Check both files"), _tool_use(0), _tool_result(0), _tool_use(second_id)],
+        )
+        pending_seq = store.latest_seq("s")
+        store.append_messages("s", [second_result, _assistant("Checked both files")])
+
+        history = store.load_history_page("s", max_seq=pending_seq if pending else None)
+
+    tool_steps = [step for step in history["messages"][1]["steps"] if step["type"] == "tool"]
+    assert [(step["result"], step["is_error"]) for step in tool_steps] == [
+        ("ok", False), ("", False) if pending else ("file missing", True),
+    ]
 
 
 def test_teammates_answering_one_message_keep_their_own_replies(tmp_path):

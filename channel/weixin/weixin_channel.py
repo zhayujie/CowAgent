@@ -959,8 +959,13 @@ class WeixinChannel(ChatChannel):
             no_need_at=True,
         )
         if context:
+            from agent.task.commands import own_text
             from agent.team_addressing import stamp_speaker_from_channel
-            stamp_speaker_from_channel(self, context, wx_msg.content)
+            # A leading "@teammate" is in the user's own text, which a quoted
+            # reply has the "[引用: ...]" block in front of.
+            stamp_speaker_from_channel(
+                self, context, own_text(wx_msg.content, wx_msg.quoted_content)
+            )
             self.produce(context)
 
     # ── _compose_context ───────────────────────────────────────────────

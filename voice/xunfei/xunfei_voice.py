@@ -46,7 +46,8 @@ class XunfeiVoice(Voice):
             curdir = os.path.dirname(__file__)
             config_path = os.path.join(curdir, "config.json")
             conf = None
-            with open(config_path, "r") as fr:
+            # utf-8-sig: a file saved by Notepad starts with a BOM.
+            with open(config_path, "r", encoding="utf-8-sig") as fr:
                 conf = json.load(fr)
             self.APPID = str(conf.get("APPID"))
             self.APIKey = str(conf.get("APIKey"))

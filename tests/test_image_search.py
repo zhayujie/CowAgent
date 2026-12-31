@@ -1,6 +1,6 @@
 # encoding:utf-8
 """
-Unit tests for the image_search tool (DeepSeek text_to_image / image_to_image).
+Unit tests for the image_search tool (text_to_image / image_to_image on DeepSeek, CowAgent and LinkAI).
 
 Covers request bodies for both search types, region validation, local files
 (base64, format sniffing, size and dimension limits, credential guard), HTTP
@@ -26,6 +26,7 @@ from PIL import Image
 
 from agent.tools.image_search import ImageSearch
 from agent.tools.image_search import image_search as module
+from agent.tools.web_search import web_search
 
 
 def _fake_response(status_code=200, payload=None):
@@ -78,7 +79,10 @@ class ImageSearchTestCase(unittest.TestCase):
         self.tool = ImageSearch({"cwd": self.tmp.name})
         for target in (
             patch.object(module, "conf", lambda: self.cfg),
-            patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}),
+            patch.object(web_search, "conf", lambda: self.cfg),
+            patch("models.cowagent_provider.conf", lambda: self.cfg),
+            patch.dict(os.environ, {p.env: "" for p in web_search.PROVIDERS if p.env}
+                       | {"COWAGENT_API_BASE": "", "SEARXNG_URL": ""}),
             patch.object(module.time, "sleep"),
         ):
             target.start()
@@ -329,15 +333,84 @@ class TestResults(ImageSearchTestCase):
         self.assertEqual((result.status, result.result["count"]), ("success", 0))
 
 
+class TestCowAgent(ImageSearchTestCase):
+    def setUp(self):
+        super().setUp()
+        self.cfg = {"cowagent_api_key": "cow-key", "cowagent_api_base": "https://api.example.com/v1/"}
+
+    def test_request_and_results(self):
+        self.write("cat.png", _png_bytes())
+        item = {"title": "T", "url": "https://p", "snippet": "s", "site_name": "S", "published_at": "2026-06-01",
+                "image": {"url": "https://i", "thumbnail_url": "https://t", "origin_url": "https://o", "alt": "a"}}
+        ok = _fake_response(200, {"type": "image_to_image", "results": [item]})
+        result, post = self.run_tool({"image": "cat.png", "count": 2}, ok)
+        self.assertEqual(post.call_args[0][0], "https://api.example.com/v1/search")
+        self.assertEqual(post.call_args[1]["headers"]["Authorization"], "Bearer cow-key")
+        self.assertEqual(set(post.call_args[1]["json"]["image"]), {"base64"})
+        self.assertEqual(result.result["backend"], "cowagent")
+        self.assertEqual(result.result["results"][0], {
+            "title": "T", "url": "https://p", "imageUrl": "https://i", "thumbnailUrl": "https://t",
+            "snippet": "s", "siteName": "S", "datePublished": "2026-06-01", "originUrl": "https://o", "alt": "a"})
+
+    def test_errors(self):
+        cases = [
+            (_fake_response(401), "Invalid CowAgent API key"),
+            (_fake_response(402, _error_body("credit is used up")), "credit is used up"),
+            # an older server answers a web search: not to be shown as images
+            (_fake_response(200, {"object": "search.results", "results": []}), "does not support image search"),
+        ]
+        for response, fragment in cases:
+            with self.subTest(status=response.status_code):
+                result, _ = self.run_tool({"query": "q"}, response)
+                self.assertEqual(result.status, "error")
+                self.assertIn(fragment, result.result)
+        self.write("big.png", _png_bytes())
+        with patch.object(module, "RELAY_MAX_IMAGE_BYTES", 10):
+            result, post = self.run_tool({"image": "big.png"})
+        self.assertIn("limit", result.result)
+        post.assert_not_called()
+
+
+class TestLinkAI(ImageSearchTestCase):
+    def test_plugin_request_and_responses(self):
+        self.cfg = {"linkai_api_key": "link-key"}
+        data = json.dumps({"type": "text_to_image", "results": [_item()]})
+        result, post = self.run_tool({"query": "q"}, _fake_response(200, {"success": True, "data": data}))
+        self.assertEqual(post.call_args[0][0], "https://api.link-ai.tech/v1/plugin/execute")
+        self.assertEqual(post.call_args[1]["json"], {
+            "code": "image-search", "args": {"type": "text_to_image", "query": "q", "count": 10}})
+        self.assertEqual((result.result["backend"], result.result["count"]), ("linkai", 1))
+
+        for body, fragment in (({"success": False, "message": "no such plugin"}, "no such plugin"),
+                               ({"success": True, "data": {"webPages": {}}}, "does not support image search")):
+            with self.subTest(body=body):
+                result, _ = self.run_tool({"query": "q"}, _fake_response(200, body))
+                self.assertEqual(result.status, "error")
+                self.assertIn(fragment, result.result)
+
+
 class TestAvailability(ImageSearchTestCase):
-    def test_key_resolution_and_availability(self):
-        self.assertEqual(module._api_key(), "test-key-123")
-        self.assertTrue(ImageSearch.is_available())
-        self.cfg.clear()
-        self.assertEqual(module._api_key(), "")
-        self.assertFalse(ImageSearch.is_available())
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "env-key"}):
-            self.assertEqual(module._api_key(), "env-key")
+    def test_backend_follows_web_search_selection(self):
+        both = {"deepseek_api_key": "d", "cowagent_api_key": "c"}
+        pin = lambda **block: {**both, "tools": {"web_search": block}}
+        cases = [
+            ({}, ""),
+            ({"linkai_api_key": "l"}, "linkai"),
+            ({"cowagent_api_key": "c", "linkai_api_key": "l"}, "cowagent"),
+            ({"cowagent_api_key": "c"}, "cowagent"),
+            (both, "deepseek"),
+            (pin(strategy="fixed", provider="cowagent"), "cowagent"),
+            (pin(strategy="fixed", provider="bocha"), "deepseek"),
+            (pin(disabled_providers=["deepseek"]), "cowagent"),
+        ]
+        for cfg, expected in cases:
+            with self.subTest(cfg=cfg):
+                self.cfg = cfg
+                self.assertEqual(module._backend(), expected)
+                self.assertEqual(ImageSearch.is_available(), bool(expected))
+        self.cfg = {}
+        with patch.dict(os.environ, {"COWAGENT_API_KEY": "env-key"}):
+            self.assertEqual(module._backend(), "cowagent")
 
     def test_schema_and_registration(self):
         schema = self.tool.get_json_schema()

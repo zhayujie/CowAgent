@@ -141,7 +141,7 @@ def load_menu():
     if not path.is_file():
         return None
     try:
-        return clean_menu(json.loads(path.read_text(encoding="utf-8")))
+        return clean_menu(json.loads(path.read_text(encoding="utf-8-sig")))
     except (OSError, ValueError) as e:
         # A hand-edited file that no longer parses must not take the console's
         # navigation down with it: fall back to the built-in menu.

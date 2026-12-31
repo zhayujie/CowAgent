@@ -235,13 +235,15 @@ class AgentRegistry:
             builtin_id = str(builtin_id).strip() if builtin_id is not None else ""
             if not builtin_id or not _AGENT_ID_RE.match(builtin_id):
                 builtin_id = DEFAULT_AGENT_ALIAS
+            from channel.web.core import appearance
+
             builtin_name = settings.get("default_agent_name")
             builtin_name = str(builtin_name).strip() if builtin_name is not None else ""
             builtin_desc = settings.get("default_agent_description")
             builtin_desc = str(builtin_desc).strip() if builtin_desc is not None else ""
             profile = AgentProfile(
                 id=builtin_id,
-                name=builtin_name or "CowAgent",
+                name=builtin_name or appearance.name(),
                 description=builtin_desc,
                 workspace=instance_root,
             )

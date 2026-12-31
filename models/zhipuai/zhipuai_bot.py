@@ -102,6 +102,8 @@ class ZHIPUAIBot(Bot, ZhipuAIImage):
                 )
             )
             if reply_content["completion_tokens"] == 0 and len(reply_content["content"]) > 0:
+                # The request failed: forget the question, or the next one is sent after it.
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
             elif reply_content["completion_tokens"] > 0 and not reply_content["content"]:
                 # A thinking model can spend its whole output budget on reasoning and return no text.
@@ -111,6 +113,7 @@ class ZHIPUAIBot(Bot, ZhipuAIImage):
                 self.sessions.session_reply(reply_content["content"], session_id, reply_content["total_tokens"])
                 reply = Reply(ReplyType.TEXT, reply_content["content"])
             else:
+                session.drop_unanswered_query()
                 reply = Reply(ReplyType.ERROR, reply_content["content"])
                 logger.debug("[ZHIPU_AI] reply {} used 0 tokens.".format(reply_content))
             return reply

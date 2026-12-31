@@ -4,6 +4,7 @@ index answers the artifact view."""
 
 import json
 import os
+import unicodedata
 
 from agent.memory.conversation_store import ConversationStore
 from agent.protocol.artifact import collect_message_artifacts
@@ -125,6 +126,36 @@ def test_search_and_paging(tmp_path):
     assert [i["path"] for i in store.list_artifacts(query="f_3")["items"]] == ["/ws/f_3.md"]
     # LIKE wildcards in the query are literal.
     assert store.list_artifacts(query="f%")["items"] == []
+
+
+def test_search_ignores_case_beyond_ascii(tmp_path):
+    store = _store(tmp_path)
+    names = ["Отчёт за декабрь.md", "ÉTUDE.md", "Straße.md", "Monthly_100%.md"]
+    store.record_artifacts("s1", [{"path": f"/ws/{name}", "kind": "markdown"} for name in names])
+
+    def found(query):
+        return [i["path"][len("/ws/"):] for i in store.list_artifacts(query=query)["items"]]
+
+    assert found("отчёт") == found("ОТЧЁТ") == ["Отчёт за декабрь.md"]
+    assert found("étude") == ["ÉTUDE.md"]
+    assert found("STRASSE") == found("straße") == ["Straße.md"]
+    assert found("monthly_100%") == ["Monthly_100%.md"]
+    # Case only: ё is a letter of its own, and wildcards stay literal.
+    assert found("отчет") == found("отч_т") == found("отч%т") == []
+
+
+def test_search_finds_decomposed_names_and_titles_page_by_page(tmp_path):
+    store = _store(tmp_path)
+    decomposed = unicodedata.normalize("NFD", "/ws/Йога и Кафé.md")
+    store.record_artifacts("s1", [{"path": p, "kind": "markdown"} for p in (decomposed, "/ws/b.md", "/ws/c.md")])
+    assert [i["path"] for i in store.list_artifacts(query="йога и кафé")["items"]] == [decomposed]
+
+    for item in store.list_artifacts()["items"]:
+        store.set_artifact_title(item["id"], f"План {item['id']}")
+    first = store.list_artifacts(query="план", limit=2)
+    rest = store.list_artifacts(query="план", limit=2, offset=2)
+    assert (len(first["items"]), first["has_more"]) == (2, True)
+    assert (len(rest["items"]), rest["has_more"]) == (1, False)
 
 
 def test_deleting_an_entry_only_touches_its_own_agent(tmp_path):

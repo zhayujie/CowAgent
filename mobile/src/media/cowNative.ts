@@ -53,3 +53,8 @@ export const cowNative = harmonyModule<CowNativeModule>('CowNative');
 export function deviceModule<T>(): T | undefined {
   return ((Platform.OS as string) === 'harmony' ? harmonyModule('CowDevice') : NativeModules.CowDevice) ?? undefined;
 }
+
+/** CowPcm: live microphone audio, registered the same way as CowDevice. */
+export function pcmModule<T>(): T | undefined {
+  return ((Platform.OS as string) === 'harmony' ? harmonyModule('CowPcm') : NativeModules.CowPcm) ?? undefined;
+}

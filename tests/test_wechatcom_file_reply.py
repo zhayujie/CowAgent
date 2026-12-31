@@ -52,6 +52,9 @@ class _Recorder:
 
 class WeComAppFileReplyTest(unittest.TestCase):
     def setUp(self):
+        env_patch = patch.dict(os.environ, {"WEB_SECURITY_SSRF_PROTECTION": ""})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self.rec = _Recorder()
         # __wrapped__ is the undecorated class (@singleton hands out a factory
         # function); __new__ skips __init__, which needs live credentials.
@@ -176,4 +179,43 @@ class WeComAppFileReplyTest(unittest.TestCase):
         self.assertIn(("upload", "image", None, b"remote-png"), self.rec.calls)
         self.assertIn(("image", "media-1"), self.rec.calls)
         self.assertTrue(get.call_args.kwargs["stream"])
+
+    def test_remote_image_url_uses_ssrf_guard_when_enabled(self):
+        with patch.dict(os.environ, {"WEB_SECURITY_SSRF_PROTECTION": "1"}), \
+                patch("common.media_download.requests.get") as get, \
+                patch("agent.tools.utils.url_safety.safe_get") as safe_get:
+            with self.assertRaises(RuntimeError) as exc_ctx:
+                self.channel.send(
+                    Reply(ReplyType.IMAGE_URL, "http://127.0.0.1:8080/a.png"), self.context
+                )
+        self.assertIn("ValueError", str(exc_ctx.exception))
+        get.assert_not_called()
+        safe_get.assert_not_called()
+        self.assertEqual([], [c for c in self.rec.calls if c[0] == "upload"])
+
+    def test_remote_file_url_uses_ssrf_guard_when_enabled(self):
+        with patch.dict(os.environ, {"WEB_SECURITY_SSRF_PROTECTION": "1"}), \
+                patch("common.media_download.requests.get") as get, \
+                patch("agent.tools.utils.url_safety.safe_get") as safe_get:
+            self.channel.send(
+                Reply(ReplyType.FILE, "http://169.254.169.254/latest/meta-data/"), self.context
+            )
+        get.assert_not_called()
+        safe_get.assert_not_called()
+        self.assertEqual([], [c for c in self.rec.calls if c[0] == "upload"])
+        self.assertTrue(any(c[0] == "text" for c in self.rec.calls))
+
+    def test_remote_media_dispatches_via_safe_get_when_ssrf_guard_enabled(self):
+        with patch.dict(os.environ, {"WEB_SECURITY_SSRF_PROTECTION": "1"}), \
+                patch("agent.tools.utils.url_safety.validate_url_safe"), \
+                patch("common.media_download.requests.get") as get, \
+                patch("agent.tools.utils.url_safety.safe_get") as safe_get:
+            safe_get.return_value.headers = {}
+            safe_get.return_value.iter_content.return_value = [b"safe-png"]
+            self.channel.send(
+                Reply(ReplyType.IMAGE_URL, "https://img.example.com/safe.png"), self.context
+            )
+        get.assert_not_called()
+        safe_get.assert_called_once()
+        self.assertIn(("upload", "image", None, b"safe-png"), self.rec.calls)
 

@@ -208,12 +208,35 @@ def resolve_addressed_from_context(context, host_agent_id: str, query: str) -> O
         return ""
 
 
-def strip_address(query: str, labels: List[str]) -> str:
+def _split_quote(query: str, quoted: str):
+    """``(quote block, the user's own text)`` for a reply that quotes a message.
+
+    IM channels put the quoted message in front of what the user wrote, so a
+    leading "@name" sits after the quote, not at the start of the query. The
+    block is the one ``agent.task.commands.own_text`` takes off.
+    """
+    if quoted and query:
+        from agent.task.commands import _QUOTE_WRAPPERS
+
+        for wrapper in _QUOTE_WRAPPERS:
+            block = wrapper.format(quoted)
+            if query.startswith(block):
+                return block, query[len(block):]
+    return "", query
+
+
+def strip_address(query: str, labels: List[str], quoted: str = "") -> str:
     """Drop a leading "@label" and its separators; an address with nothing
-    after it is kept as typed rather than becoming an empty turn."""
+    after it is kept as typed rather than becoming an empty turn.
+
+    ``quoted`` is the text of the message the reply quotes, if any: the quote
+    block in front is kept and the address is taken off what follows it."""
     labels = [label for label in labels if label]
     if not query or not labels:
         return query
+    block, query = _split_quote(query, quoted)
+    if block:
+        return block + strip_address(query, labels)
     pattern = (
         r"^\s*@(?:"
         + "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
@@ -223,7 +246,7 @@ def strip_address(query: str, labels: List[str]) -> str:
     return stripped if stripped.strip() else query
 
 
-def strip_addressed_prefix(query: str, roster: List[dict]) -> str:
+def strip_addressed_prefix(query: str, roster: List[dict], quoted: str = "") -> str:
     """Drop the entire leading ``@name`` chain and trailing separators.
 
     Used when a single message addresses multiple teammates so each speaker
@@ -233,6 +256,9 @@ def strip_addressed_prefix(query: str, roster: List[dict]) -> str:
     """
     if not query or not roster:
         return query
+    block, own = _split_quote(query, quoted)
+    if block:
+        return block + strip_addressed_prefix(own, roster)
     mentions = addressed_mentions(query, roster)
     if not mentions:
         return query

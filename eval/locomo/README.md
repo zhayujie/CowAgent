@@ -34,6 +34,12 @@ python run.py --tag smoke --convs 0 --max-sessions 3 --max-questions 5 && python
 `judge.py` is Mem0's LLM judge (gpt-4o-mini, temperature 0, prompt copied verbatim).
 Rejudging the same answers moves scores by about ±1 point.
 
+The accuracy covers the `n` answers that got a label. `failed` counts questions the
+agent could not answer because of an error, such as a model outage. `unjudged`
+counts answers for which the judge gave no readable label. Both should be 0 before
+you compare scores: run `run.py` and `judge.py` again with the same options to
+retry only these.
+
 ## Baselines: OpenClaw and Hermes Agent
 
 `baselines/run.py` sends the same messages to stock agents through their

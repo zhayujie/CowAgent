@@ -625,6 +625,7 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
         isStreaming={isStreaming}
         sessionId={activeId}
         onAdjustContext={handleAdjustContext}
+        getMessages={() => messages}
         notice={<ModelSetupNotice />}
         ref={inputResetRef}
       />

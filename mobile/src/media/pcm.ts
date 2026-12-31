@@ -1,5 +1,6 @@
-import {NativeEventEmitter, NativeModules, Platform, type EmitterSubscription} from 'react-native';
+import {NativeEventEmitter, Platform, type EmitterSubscription} from 'react-native';
 import {tr} from '../i18n';
+import {pcmModule} from './cowNative';
 import {ensurePermission, MicPermissionError} from './recorder';
 
 /** Base64 of 16 kHz mono 16-bit PCM, and its loudness 0..1. Pieces can be joined as text. */
@@ -13,12 +14,12 @@ interface CowPcm {
   removeListeners(count: number): void;
 }
 
-const native = NativeModules.CowPcm as CowPcm | undefined;
-// Android's module takes no part in counting listeners.
+const native = pcmModule<CowPcm>();
+// The Android and HarmonyOS modules take no part in counting listeners.
 const events = native && new NativeEventEmitter(Platform.OS === 'ios' ? native : undefined);
 let subscription: EmitterSubscription | null = null;
 
-/** HarmonyOS has no such module yet and records to a file. */
+/** False on builds without the module, which record to a file instead. */
 export const pcmAvailable = !!native;
 
 export async function startPcm(onPiece: PcmListener): Promise<void> {

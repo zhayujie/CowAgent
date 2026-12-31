@@ -33,7 +33,8 @@ class AliVoice(Voice):
         try:
             curdir = os.path.dirname(__file__)
             config_path = os.path.join(curdir, "config.json")
-            with open(config_path, "r") as fr:
+            # utf-8-sig: a file saved by Notepad starts with a BOM.
+            with open(config_path, "r", encoding="utf-8-sig") as fr:
                 config = json.load(fr)
             self.token = None
             self.token_expire_time = 0

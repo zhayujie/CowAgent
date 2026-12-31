@@ -7,6 +7,7 @@ def _serve(payload, local_mode="full-access", monkeypatch=None):
     """Run one inbound hand-off and return the context agent_reply received,
     or for a speaking turn the keyword arguments ChatService.run received."""
     from agent.registry import AgentProfile, AgentRegistry
+    from bridge.agent_bridge import AgentBridge
     from bridge.reply import Reply, ReplyType
     from agent.multiagent.inbound import serve_invoke
     import config as config_module
@@ -22,6 +23,7 @@ def _serve(payload, local_mode="full-access", monkeypatch=None):
 
     class Bridge:
         agent_registry = registry
+        _cancel_key = staticmethod(AgentBridge._cancel_key)
 
         def agent_reply(self, query, context=None, on_event=None):
             seen["context"] = context

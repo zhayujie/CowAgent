@@ -25,7 +25,8 @@ class TencentVoice(Voice):
         """
         try:
             config_path = os.path.join(os.path.dirname(__file__), 'config.json')
-            with open(config_path, 'r') as f:
+            # utf-8-sig: a file saved by Notepad starts with a BOM.
+            with open(config_path, 'r', encoding='utf-8-sig') as f:
                 config = json.load(f)
             self.secret_id = config.get('secret_id')
             self.secret_key = config.get('secret_key')

@@ -53,15 +53,17 @@ def _parse_channel_type(raw) -> list:
 
 
 def _has_web_entry(channel_names: list) -> bool:
-    """True if the web console is already in the startup list (string or instance)."""
+    """True if the web console is already in the startup list.
+
+    A ``web`` instance record does not count: the manager never starts one.
+    """
+    return "web" in channel_names
+
+
+def _is_web_instance(entry) -> bool:
+    """The web console is one per process, so it cannot run as an instance."""
     from channel.channel_instances import ChannelInstance
-    for entry in channel_names:
-        if isinstance(entry, ChannelInstance):
-            if entry.channel_type == "web":
-                return True
-        elif entry == "web":
-            return True
-    return False
+    return isinstance(entry, ChannelInstance) and entry.channel_type == "web"
 
 
 def _resolve_startup_channels(raw_channel):
@@ -213,7 +215,10 @@ class ChannelManager:
 
         Each entry may be a legacy channel-type string or a ChannelInstance.
         """
-        entries = [self._normalize_entry(e) for e in channel_names]
+        for e in channel_names:
+            if _is_web_instance(e):
+                logger.info(f"[ChannelManager] Skipping web instance '{e.instance_id}'")
+        entries = [self._normalize_entry(e) for e in channel_names if not _is_web_instance(e)]
 
         # A concurrent path may have started this channel already (saving its
         # config restarts it, connecting it starts it). Overwriting the registry

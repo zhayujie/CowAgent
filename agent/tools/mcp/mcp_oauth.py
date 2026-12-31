@@ -211,10 +211,11 @@ def discover_metadata(resource_url: str, www_authenticate: str = "") -> Optional
     auth_server = None
     prm = None
     if as_metadata_url:
-        prm = _http_get_json(as_metadata_url)
+        data = _http_get_json(as_metadata_url)
+        if isinstance(data, dict):
+            prm = data
     if prm is None:
-        origin = _origin(resource_url)
-        prm = _http_get_json(f"{origin}/.well-known/oauth-protected-resource")
+        prm = _fetch_protected_resource_metadata(resource_url)
     if prm and isinstance(prm.get("authorization_servers"), list) and prm["authorization_servers"]:
         auth_server = prm["authorization_servers"][0]
 
@@ -292,16 +293,44 @@ def _issuer_metadata(base: str, asm: Optional[dict]) -> Optional[dict]:
     return own
 
 
-def _fetch_as_metadata(base: str) -> Optional[dict]:
-    """Try both RFC 8414 and OIDC well-known locations."""
-    base = base.rstrip("/")
-    candidates = [
-        f"{base}/.well-known/oauth-authorization-server",
-        f"{base}/.well-known/openid-configuration",
-    ]
+def _fetch_protected_resource_metadata(resource_url: str) -> Optional[dict]:
+    """Try RFC 9728 path-scoped well-known URI first, then the origin root."""
+    p = urllib.parse.urlparse(resource_url)
+    origin = f"{p.scheme}://{p.netloc}"
+    path = p.path.rstrip("/")
+    candidates = []
+    if path:
+        candidates.append(f"{origin}/.well-known/oauth-protected-resource{path}")
+    candidates.append(f"{origin}/.well-known/oauth-protected-resource")
     for url in candidates:
         data = _http_get_json(url)
-        if data and data.get("authorization_endpoint"):
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _fetch_as_metadata(base: str) -> Optional[dict]:
+    """Try RFC 8414 and OIDC well-known locations, inserting the well-known
+    prefix before any issuer path component per RFC 8414 §3 / MCP spec."""
+    p = urllib.parse.urlparse(base)
+    origin = f"{p.scheme}://{p.netloc}"
+    path = p.path.rstrip("/")
+    if path:
+        candidates = [
+            f"{origin}/.well-known/oauth-authorization-server{path}",
+            f"{origin}/.well-known/openid-configuration{path}",
+            f"{origin}{path}/.well-known/openid-configuration",
+            # Not in either spec, but some servers only publish it here.
+            f"{origin}{path}/.well-known/oauth-authorization-server",
+        ]
+    else:
+        candidates = [
+            f"{origin}/.well-known/oauth-authorization-server",
+            f"{origin}/.well-known/openid-configuration",
+        ]
+    for url in candidates:
+        data = _http_get_json(url)
+        if isinstance(data, dict) and data.get("authorization_endpoint"):
             return data
     return None
 

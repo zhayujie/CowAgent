@@ -18,6 +18,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -494,10 +495,10 @@ def _group_into_display_turns(
     Grouping rules:
     - A visible user message starts a new group, and so does a change of
       author: teammates answering one message in turn each keep their own reply.
-    - tool_result user messages are internal; their content is attached to the
-      matching tool_use entry via tool_use_id and they never become own turns.
+    - tool_result user messages are internal. Attach each result to the most
+      recent preceding tool_use with its ID, since later calls can reuse IDs.
     - All assistant messages within a group are merged:
-        * tool_use blocks → tool_calls list (result filled from tool_results)
+        * tool_use blocks → tool steps with their results
         * text blocks → last non-empty text becomes the display content
     """
     # ------------------------------------------------------------------ #
@@ -586,7 +587,7 @@ def _group_into_display_turns(
         # Build an ordered list of steps preserving the original sequence:
         #   thinking → content → tool_call → content → ...
         steps: List[Dict[str, Any]] = []
-        tool_results: Dict[str, str] = {}
+        tool_steps: Dict[str, Dict[str, Any]] = {}
         final_text = ""
         final_ts: Optional[int] = None
         final_seq: Optional[int] = None
@@ -596,7 +597,10 @@ def _group_into_display_turns(
             if role == "assistant" and isinstance(extras, dict):
                 merged_extras.update(extras)
             if role == "user":
-                tool_results.update(_extract_tool_results(content))
+                for tool_id, result in _extract_tool_results(content).items():
+                    step = tool_steps.get(tool_id)
+                    if step is not None:
+                        step.update(result)
             elif role == "assistant":
                 # Walk content blocks in order to preserve interleaving
                 if isinstance(content, list):
@@ -616,27 +620,22 @@ def _group_into_display_turns(
                                 steps.append({"type": "content", "content": txt})
                                 final_text = txt
                         elif btype == "tool_use":
-                            steps.append({
+                            step = {
                                 "type": "tool",
                                 "id": block.get("id", ""),
                                 "name": block.get("name", ""),
                                 "arguments": block.get("input", {}),
-                            })
+                                "result": "",
+                                "is_error": False,
+                            }
+                            steps.append(step)
+                            tool_steps[step["id"]] = step
                 elif isinstance(content, str) and content.strip():
                     steps.append({"type": "content", "content": content.strip()})
                     final_text = content.strip()
                 final_ts = created_at
                 if seq is not None:
                     final_seq = seq
-
-        # Attach tool results to tool steps
-        for step in steps:
-            if step["type"] == "tool":
-                tr = tool_results.get(step.get("id", ""), {})
-                if not isinstance(tr, dict):
-                    tr = {"result": tr}
-                step["result"] = tr.get("result", "")
-                step["is_error"] = tr.get("is_error", False)
 
         # Detect a self-evolution bubble BEFORE cleaning the marker away, so the
         # UI can flag it even though the visible text stays clean.
@@ -705,6 +704,15 @@ def page_window(page: Any, page_size: Any, default_page_size: int,
         page_size = default_page_size
     page_size = max(1, page_size)
     return max(1, page), min(page_size, cap) if cap else page_size
+
+
+def _search_key(text: Any) -> str:
+    """The form in which a search compares ``text``, in Python and as an SQL function.
+
+    SQLite's own LIKE and LOWER() know upper and lower case for ASCII only, and
+    a file named on macOS may spell é or й as two characters.
+    """
+    return unicodedata.normalize("NFC", str(text or "")).casefold()
 
 
 class _ReusableConnection:
@@ -2534,9 +2542,8 @@ class ConversationStore:
             where.append("a.path = ?")
             args.append(path)
         if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where.append("(a.path LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\')")
-            args.extend([f"%{escaped}%"] * 2)
+            where.append("(instr(search_key(a.path), ?) OR instr(search_key(a.title), ?))")
+            args.extend([_search_key(query)] * 2)
         clause = "WHERE " + " AND ".join(where)
         limit = max(1, min(int(limit), 200))
         offset = max(0, int(offset))
@@ -3049,6 +3056,7 @@ class ConversationStore:
         )
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.create_function("search_key", 1, _search_key)
         return conn
 
 

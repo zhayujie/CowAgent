@@ -54,7 +54,8 @@ def _run(content, bottype, bot, tmp_path, monkeypatch):
     config.plugin_config.pop("godcmd", None)
     channel = MagicMock()
     try:
-        with patch.object(godcmd_module, "conf", lambda: {"clear_memory_commands": []}), \
+        # The bot's own sessions hold the conversation only when Agent mode is off.
+        with patch.object(godcmd_module, "conf", lambda: {"clear_memory_commands": [], "agent": False}), \
                 patch.object(godcmd_module, "Bridge", _Bridge):
             context = Context(ContextType.TEXT, content)
             context["session_id"] = SESSION_ID

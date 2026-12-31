@@ -31,6 +31,8 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
         AgentDelegateTool,
         DelegationPolicy,
         _DelegateView,
+        _acquire_local_relay,
+        _local_run_deadline,
         _relay_lock,
         delegated_prompt,
         delegated_result_text,
@@ -190,23 +192,32 @@ def serve_invoke(payload: dict, agent_bridge, send_chunk: Callable[[dict], None]
             except Exception as exc:
                 logger.debug(f"[MultiAgent] step forward failed: {exc}")
 
+    # Waiting for the session and running the teammate share one budget.
     lock = _relay_lock(session_id)
-    if not lock.acquire(timeout=timeout):
+    remaining = _acquire_local_relay(lock, timeout)
+    if remaining is None:
         return fail("timed out waiting for the teammate to be free", target.id, target.name)
     started_at = time.monotonic()
     logger.info(
         f"[MultiAgent] serving hand-off {request_id or '?'}: {source_id} -> {target.id}, depth={depth}"
     )
     try:
-        reply = agent_bridge.agent_reply(
-            delegated_prompt(source_name, source_id, task), context=context, on_event=forward
-        )
+        with _local_run_deadline(
+            agent_bridge, target.id, context["request_id"], session_id, remaining
+        ) as timed_out:
+            reply = agent_bridge.agent_reply(
+                delegated_prompt(source_name, source_id, task), context=context, on_event=forward
+            )
     except Exception as exc:
         return fail(str(exc), target.id, target.name)
     finally:
         lock.release()
     duration = time.monotonic() - started_at
 
+    if timed_out.is_set():
+        return fail(f"exceeded the {timeout:g}s time budget", target.id, target.name)
+    if getattr(reply, "cancelled", False):
+        return fail("delegation was cancelled", target.id, target.name)
     if reply is not None and reply.type == ReplyType.ERROR:
         return fail(str(reply.content), target.id, target.name)
     send_chunk({

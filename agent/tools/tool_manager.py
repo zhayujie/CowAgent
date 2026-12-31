@@ -587,18 +587,25 @@ class ToolManager:
                     # Booting is serialized per key, so concurrent loader threads
                     # racing on the same server end up sharing one subprocess.
                     share_key = registry.shared_key(mcp_json_path, server_name, cfg)
-                    boot_failure = {}
+                    boot_result = {}
 
                     def _boot():
                         c = McpClient(cfg)
-                        if c.initialize():
-                            return c
-                        boot_failure["needs_auth"] = getattr(c, "needs_auth", False)
-                        return None
+                        if not c.initialize():
+                            boot_result["needs_auth"] = getattr(c, "needs_auth", False)
+                            return None
+                        # Finish discovery before the pool exposes this client
+                        # to another Agent. Only the creator can safely close it.
+                        try:
+                            boot_result["tools"] = c.list_tools(raise_on_error=True)
+                        except Exception:
+                            c.shutdown()
+                            raise
+                        return c
 
                     client, reused = registry.get_or_boot_shared(share_key, _boot)
                     if client is None:
-                        if boot_failure.get("needs_auth"):
+                        if boot_result.get("needs_auth"):
                             self._mcp_status[server_name] = "needs_auth"
                             logger.info(
                                 f"[MCP] Server '{server_name}' needs authorization — "
@@ -611,7 +618,7 @@ class ToolManager:
                             )
                         continue
 
-                    tool_schemas = client.list_tools()
+                    tool_schemas = client.list_tools(raise_on_error=True) if reused else boot_result["tools"]
                     added = []
                     for schema in tool_schemas:
                         tool_name = schema.get("name", "")

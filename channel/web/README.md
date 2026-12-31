@@ -78,6 +78,38 @@ The console used to be three very large files (`console.js` at 16k lines,
 is no bundler: every script is a classic script, executed in document order via
 `defer`, sharing one global scope.
 
+## Appearance (`appearance/`)
+
+A build can give the console its own name, images and links by placing
+`channel/web/appearance/appearance.json` before it runs or is packaged (the PyInstaller
+spec picks the directory up; it is gitignored). Without it the console is
+CowAgent.
+
+```json
+{
+  "name": "My Assistant",
+  "logo": "logo.png",
+  "favicon": "favicon.ico",
+  "website": "https://example.com",
+  "docs": {"zh": "https://example.com/docs/zh", "en": "https://example.com/docs"},
+  "repo": "",
+  "releases": "",
+  "app": "",
+  "skill_hub": false
+}
+```
+
+Only `name` is required. Images sit next to the file; `favicon` falls back to
+`logo`. A link is a URL or a per-language object. A link left out is hidden,
+never replaced by CowAgent's; deep links into the CowAgent docs are hidden too,
+as are the release check without `releases` and Cow Skill Hub unless
+`skill_hub` is `true`. The
+default Agent takes the configured name, and share pages have no footer unless
+`COW_SHARE_FOOTER_TEXT` / `COW_SHARE_FOOTER_URL` set one.
+
+`core/appearance.py` serves it: `{{APP_NAME}}` in the templates, `APPEARANCE` in
+the scripts, and `t()` swaps the name into translations.
+
 ## Page assembly
 
 `chat.html` is the page shell. It pulls fragments in with

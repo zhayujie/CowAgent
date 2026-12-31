@@ -251,10 +251,11 @@ class McpClient:
             logger.warning(f"[MCP:{self.name}] Initialization failed: {e}")
             return False
 
-    def list_tools(self) -> list:
+    def list_tools(self, *, raise_on_error: bool = False) -> list:
         """Return the tool list from this server.
 
         Each item is a dict: {"name": str, "description": str, "inputSchema": dict}
+        Set raise_on_error to distinguish failed discovery from an empty list.
         """
         try:
             tools = []
@@ -281,6 +282,8 @@ class McpClient:
                 for t in tools
             ]
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.warning(f"[MCP:{self.name}] list_tools failed: {e}")
             return []
 
@@ -292,17 +295,28 @@ class McpClient:
             result = resp.get("result") or {}
             content = result.get("content", [])
             parts = []
+            has_text = False
             for item in content:
+                if item.get("type") == "resource_link":
+                    # Keep the reference in order without fetching it or
+                    # displacing the structured fallback for non-text results.
+                    uri = item.get("uri")
+                    if isinstance(uri, str) and uri.strip():
+                        parts.append(uri)
+                    continue
                 if item.get("type") == "text":
-                    parts.append(item.get("text", ""))
+                    value = item.get("text", "")
                 elif item.get("type") == "resource":
                     # An embedded text resource carries the payload itself
                     # (e.g. a file's contents); binary blobs are skipped.
-                    resource = item.get("resource") or {}
-                    if isinstance(resource.get("text"), str):
-                        parts.append(resource["text"])
+                    value = (item.get("resource") or {}).get("text")
+                else:
+                    continue
+                if isinstance(value, str):
+                    parts.append(value)
+                    has_text = has_text or bool(value.strip())
             text = "\n".join(parts)
-            if "structuredContent" in result and not text.strip():
+            if "structuredContent" in result and not has_text:
                 text = json.dumps(result["structuredContent"], ensure_ascii=False)
             if result.get("isError"):
                 raise McpToolExecutionError(text or "MCP tool execution failed")

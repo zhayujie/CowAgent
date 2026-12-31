@@ -29,6 +29,9 @@ function onNewChatButton(event) {
 function startSoloChat(agentId) {
     document.getElementById('new-chat-menu')?.classList.add('hidden');
     if (!agentId) { newChat(true); return; }
+    // Settled here, not in newChat: a refused switch must not change the Agent.
+    if (typeof wsGuardUnsaved === 'function'
+        && !wsGuardUnsaved(() => startSoloChat(agentId))) return;
     activeAgentId = agentId;
     localStorage.setItem('cow_active_agent', activeAgentId);
     newChat(true);
@@ -90,6 +93,8 @@ function startTeamChat() {
         return;
     }
     closeTeamChatModal();
+    // Before the Agent changes, and before the guests join the open conversation.
+    if (typeof wsGuardUnsaved === 'function' && !wsGuardUnsaved(startTeamChat)) return;
     const [owner, ...guests] = picks;
     activeAgentId = owner;
     localStorage.setItem('cow_active_agent', activeAgentId);
@@ -130,8 +135,8 @@ function newChat(optimistic = true, inherit = true) {
     ws.className = 'flex flex-col items-center justify-center h-full px-6 pb-16';
     ws.style.paddingTop = '6vh';
     ws.innerHTML = `
-        <img src="/assets/logo.jpg" alt="CowAgent" class="w-16 h-16 rounded-2xl mb-6 shadow-lg shadow-primary-500/20">
-        <h1 class="text-2xl font-bold text-slate-800 dark:text-slate-100 mb-3">${appConfig.title || 'CowAgent'}</h1>
+        <img src="/assets/logo.jpg" alt="${escapeHtml(APPEARANCE.name)}" class="w-16 h-16 rounded-2xl mb-6 shadow-lg shadow-primary-500/20">
+        <h1 class="text-2xl font-bold text-slate-800 dark:text-slate-100 mb-3">${appConfig.title || escapeHtml(APPEARANCE.name)}</h1>
         <p class="text-slate-500 dark:text-slate-400 text-center max-w-lg mb-10 leading-relaxed" data-i18n="welcome_subtitle">${t('welcome_subtitle')}</p>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 w-full max-w-2xl">
             <div class="example-card group bg-panel border border-slate-200 dark:border-white/10 rounded-xl p-4 cursor-pointer hover:border-primary-300 dark:hover:border-primary-600 hover:shadow-md transition-all duration-200">

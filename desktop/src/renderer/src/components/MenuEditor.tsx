@@ -19,6 +19,7 @@ import { t } from '../i18n'
 import apiClient from '../api/client'
 import { Btn } from '../pages/settings/primitives'
 import { useMenuStore } from '../store/menuStore'
+import { product } from '@product'
 import { useInstanceStore } from '../store/instanceStore'
 import { askConfirm, useConfirmStore } from '../store/confirmStore'
 import { colorFor, iconFor } from '../lib/fileKind'
@@ -610,27 +611,29 @@ const EditorDialog: React.FC = () => {
           className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3"
           onScroll={() => pop && setPop(null)}
         >
-          <div
-            className={`flex items-center gap-1.5 pl-1 pr-1.5 py-1.5 rounded-lg border border-default bg-surface transition-opacity ${
-              switcherHidden ? 'opacity-55' : ''
-            }`}
-          >
-            <span className="w-5 flex-shrink-0" />
-            <span className="inline-flex items-center justify-center w-7 h-7 flex-shrink-0 rounded-md border border-default text-content-secondary">
-              <Laptop size={14} />
-            </span>
-            <div className="flex-1 min-w-0 px-1.5">
-              <div className="text-[13px] text-content truncate">{t('devices_switcher')}</div>
-              <div className="text-[11.5px] text-content-tertiary truncate">{t('devices_switcher_desc')}</div>
-            </div>
-            <button
-              onClick={() => setSwitcherHidden((v) => !v)}
-              title={t(switcherHidden ? 'menu_show' : 'menu_hide')}
-              className={iconBtn}
+          {product.devices?.enabled !== false && (
+            <div
+              className={`flex items-center gap-1.5 pl-1 pr-1.5 py-1.5 rounded-lg border border-default bg-surface transition-opacity ${
+                switcherHidden ? 'opacity-55' : ''
+              }`}
             >
-              {switcherHidden ? <EyeOff size={14} /> : <Eye size={14} />}
-            </button>
-          </div>
+              <span className="w-5 flex-shrink-0" />
+              <span className="inline-flex items-center justify-center w-7 h-7 flex-shrink-0 rounded-md border border-default text-content-secondary">
+                <Laptop size={14} />
+              </span>
+              <div className="flex-1 min-w-0 px-1.5">
+                <div className="text-[13px] text-content truncate">{t('devices_switcher')}</div>
+                <div className="text-[11.5px] text-content-tertiary truncate">{t('devices_switcher_desc')}</div>
+              </div>
+              <button
+                onClick={() => setSwitcherHidden((v) => !v)}
+                title={t(switcherHidden ? 'menu_show' : 'menu_hide')}
+                className={iconBtn}
+              >
+                {switcherHidden ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            </div>
+          )}
           {draft.groups.map((group) => {
             // Footer pages stay in the document for the web console but have no
             // row here, and a group holding nothing else has nothing to edit.

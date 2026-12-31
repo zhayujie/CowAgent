@@ -173,7 +173,9 @@ class Query:
                             max_split=1,
                         )
                         reply_text = splits[0] + continue_text
-                        channel.cache_dict[from_user].append(("text", splits[1]))
+                        # Put the rest back at the front: anything already
+                        # queued (e.g. an image) came after this text.
+                        channel.cache_dict.setdefault(from_user, []).insert(0, ("text", splits[1]))
 
                     logger.info(
                         "[wechatmp] Request {} do send to {} {}: {}\n{}".format(

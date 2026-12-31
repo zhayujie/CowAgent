@@ -407,12 +407,21 @@ def test_a_task_with_nothing_running_here_is_cancelled_at_once(store):
 
 def test_a_restart_ends_tasks_left_stopping(store):
     stopping = _running(store, status=st.STOPPING)
+    pending, answered = [store.create_approval(stopping["id"], label, session_id=stopping["session_id"])
+                         for label in ("Post?", "Edit?")]
+    assert store.decide_approval(answered["id"], st.APPROVED)
+    other = store.create_approval(0, "Review?", session_id="other")
     running = store.create_task("r", "p")
     store.claim_next(1)
     assert store.requeue_interrupted() == 1
     assert store.get_task(running["id"])["status"] == st.QUEUED
     after = store.get_task(stopping["id"])
     assert after["status"] == st.CANCELLED and after["finished_at"]
+    expired = store.get_approval(pending["id"])
+    assert expired["status"] == st.EXPIRED and expired["decided_at"]
+    assert not store.decide_approval(pending["id"], st.APPROVED)
+    assert store.get_approval(answered["id"])["status"] == st.APPROVED
+    assert store.get_approval(other["id"])["status"] == st.PENDING
 
 
 # --- schedules ------------------------------------------------------------------

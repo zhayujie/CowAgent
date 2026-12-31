@@ -1,11 +1,12 @@
 import React, { useState } from 'react'
 import { Check, Code2, Copy, Eye, EyeOff, RotateCw } from 'lucide-react'
-import { t, getLang } from '../../i18n'
+import { t } from '../../i18n'
 import apiClient, { type ExternalApiState } from '../../api/client'
 import { askConfirm } from '../../store/confirmStore'
 import Tooltip from '../../components/Tooltip'
 import { Btn, FieldTip, Modal } from '../settings/primitives'
 import { KindIcon } from './channelUi'
+import { docsPageUrl } from '../../lib/docs'
 
 type ExampleLang = 'curl' | 'python' | 'node'
 
@@ -13,8 +14,7 @@ const LANG_LABELS: Record<ExampleLang, string> = { curl: 'cURL', python: 'Python
 
 const maskKey = (key: string) => (key ? key.slice(0, 7) + '********' + key.slice(-4) : '')
 
-export const chatApiDocsUrl = () =>
-  `${getLang() === 'zh' ? 'https://docs.cowagent.ai/zh' : 'https://docs.cowagent.ai'}/channels/chat-api`
+export const chatApiDocsUrl = () => docsPageUrl('/channels/chat-api')
 
 function example(lang: ExampleLang, base: string, key: string): string {
   if (lang === 'python') {
@@ -118,9 +118,11 @@ const ChatApiDialog: React.FC<{
             <h3 className="font-semibold text-content">{t('config_api')}</h3>
             <p className="mt-0.5 text-xs text-content-tertiary truncate">
               {t('config_api_desc')}
-              <a href={chatApiDocsUrl()} target="_blank" rel="noopener noreferrer" className="ml-1 text-accent hover:underline">
-                {t('config_api_docs')}
-              </a>
+              {chatApiDocsUrl() && (
+                <a href={chatApiDocsUrl()} target="_blank" rel="noopener noreferrer" className="ml-1 text-accent hover:underline">
+                  {t('config_api_docs')}
+                </a>
+              )}
             </p>
           </div>
         </div>
