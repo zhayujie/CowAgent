@@ -14,6 +14,8 @@ from typing import Any, Dict, Optional, Set, Tuple
 
 from common import i18n
 
+from agent.task.refs import number_of, ref_of
+
 _TAG = "approval"
 # Button names carry the action as well, for callbacks that drop the value.
 _NAME_RE = re.compile(r"^cow_approval_(approve|reject)_(\d+)(?:_(\d+))?$")
@@ -83,20 +85,23 @@ def _facts(approval: dict, task: Optional[dict], mentions: Optional[list] = None
     return elements
 
 
-def _reply_hint(aid: int) -> Dict[str, Any]:
+def _reply_hint(aid: str) -> Dict[str, Any]:
     return _text(i18n.t(f"按钮没反应时，直接回复「通过 {aid}」或「驳回 {aid} 原因」",
                         f"If the buttons do nothing, reply \"approve {aid}\" or \"reject {aid} <reason>\""),
                  size="notation")
 
 
-def _ref(task: Optional[dict]) -> str:
-    return f"#{task['id']} {_clip(task.get('title') or '', 40)} · " if task else ""
+def _header(approval: dict, number: str, state: str, state_en: str) -> str:
+    label = approval.get("label") or ""
+    if approval.get("task_id"):
+        return i18n.t(f"任务 #{number} {state} · {label}", f"Task #{number} {state_en} · {label}")
+    return i18n.t(f"{state} #{number} · {label}", f"{state_en.capitalize()} #{number} · {label}")
 
 
 def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
                        mentions: Optional[list] = None) -> Dict[str, Any]:
     aid = int(approval["id"])
-    label = approval.get("label") or ""
+    ref = ref_of(approval)
     options = approval.get("options") or []
     if options:
         buttons = [(o, "primary" if i == 0 else "default", "approve", i) for i, o in enumerate(options)]
@@ -132,22 +137,21 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str,
         "config": {"update_multi": True, "enable_forward_interaction": False},
         "header": {
             "template": "orange",
-            "title": {"tag": "plain_text", "content": _ref(task) + i18n.t(f"待审批 #{aid} · {label}", f"Approval #{aid} · {label}")},
+            "title": {"tag": "plain_text", "content": _header(approval, ref, "待审批", "approval")},
         },
-        "body": {"elements": _facts(approval, task, mentions) + [form, _reply_hint(aid)]},
+        "body": {"elements": _facts(approval, task, mentions) + [form, _reply_hint(ref)]},
     }
 
 
 def build_settled_card(approval: dict, task: Optional[dict]) -> Dict[str, Any]:
-    aid = int(approval["id"])
-    label = approval.get("label") or ""
     status = approval.get("status")
     if status == "approved":
-        template, head = "green", i18n.t(f"已通过 #{aid} · {label}", f"Approved #{aid} · {label}")
+        template, state, state_en = "green", "已通过", "approved"
     elif status == "rejected":
-        template, head = "red", i18n.t(f"已驳回 #{aid} · {label}", f"Rejected #{aid} · {label}")
+        template, state, state_en = "red", "已驳回", "rejected"
     else:
-        template, head = "grey", i18n.t(f"已失效 #{aid} · {label}", f"Closed #{aid} · {label}")
+        template, state, state_en = "grey", "已失效", "closed"
+    head = _header(approval, number_of(approval), state, state_en)
     elements = _facts(approval, task)
     if approval.get("choice"):
         elements.append(_text(i18n.t(f"选择：{approval['choice']}", f"Chose: {approval['choice']}")))

@@ -53,9 +53,10 @@ def build_markdown_card(text: str) -> dict:
 
 
 _TASK_HEADING = re.compile(
-    r"\**(?:【(?:任务 #\d+ [^】\n]+|待审批 #\d+)】|\[(?:Task #\d+ [a-z]+|Approval #\d+)\])[^\n]*")
+    r"\**(?:【(?:任务 #[\d.]+ [^】\n]+|待审批 #A?\d+)】|\[(?:Task #[\d.]+ [a-z]+|Approval #A?\d+)\])[^\n]*")
 _HEADING_COLORS = (("已完成", "green"), (" done]", "green"), ("执行失败", "red"), (" failed]", "red"),
-                   ("待审批", "orange"), ("[Approval", "orange"))
+                   ("待审批", "orange"), (" approval]", "orange"),
+                   ("[Approval", "orange"))
 
 
 def build_task_card(text: str) -> Optional[dict]:

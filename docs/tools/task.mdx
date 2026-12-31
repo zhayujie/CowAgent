@@ -44,7 +44,7 @@ When a task finishes or fails, its result also lands under **Task results** in t
 Approvals sent to an IM chat:
 
 - **Feishu**: an approval card arrives where you can add a note and tap a button. Add `card.action.trigger` under **Events & Callbacks → Callbacks** in the Feishu app, see [Feishu channel setup](/channels/feishu). Without it, reply in text as the bottom of the card explains.
-- **Other channels**: a text notice arrives. Reply `approve 3` or `reject 3 <reason>`, or `approve 3 option 2` when there are options. The number can be left out when only one item is pending, and you can also quote the approval message and reply.
+- **Other channels**: a text notice arrives. Reply `approve 3` or `reject 3 <reason>`, or `approve 3 option 2` when there are options; `3` is the task number. When a task has several pending approvals, use the number given in the message, such as `3.2`. The number can be left out when only one item is pending, and you can also quote the approval message and reply.
 
 ## Task details
 
@@ -115,7 +115,7 @@ Webhook events are `approval_pending`, `task_done` and `task_failed`:
   "task_id": 12,
   "approval_id": 3,
   "title": "Weekly issue report",
-  "text": "[Approval #3] Task #12 \"Weekly issue report\" wants to: Push code\nAction: bash  git push origin main\nReply \"approve 3\" or \"reject 3 <reason>\""
+  "text": "[Task #12 approval] \"Weekly issue report\" asks you: Push code\nAction: bash  git push origin main\nReply \"approve 12\" or \"reject 12 <reason>\""
 }
 ```
 

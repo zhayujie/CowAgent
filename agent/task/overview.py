@@ -16,6 +16,7 @@ from common.log import logger
 from common.timezone import configured_timezone
 
 from agent.task import store as st
+from agent.task.refs import ref_of
 
 # Finished tasks stay in the list this long, so "did it work?" has an answer.
 RECENT_SECONDS = 6 * 3600
@@ -157,7 +158,7 @@ def task_detail(task: dict, result_chars: int = 1500) -> str:
     approvals = st.get_task_store().list_approvals(status=st.PENDING, task_id=task["id"], limit=5)
     for approval in approvals:
         lines.append(i18n.t("待用户确认：", "Waiting on the user: ")
-                     + f"#{approval['id']} {approval.get('label') or ''}"[:200])
+                     + f"#{ref_of(approval)} {approval.get('label') or ''}"[:200])
     if task["status"] in st.ACTIVE_STATUSES:
         steps = recent_steps(task)
         if steps:

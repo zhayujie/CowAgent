@@ -404,7 +404,6 @@ export const ApprovalItem: React.FC<{
     <>
       <b className="font-semibold text-content">{speakerName(agent)}</b>
       <span>{t('task_event_asked')}</span>
-      <span className="font-mono text-xs">#{approval.id}</span>
     </>
   )
   if (approval.status === 'pending') {

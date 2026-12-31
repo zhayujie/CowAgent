@@ -624,8 +624,7 @@ function boardEventHtml(icon, tone, line, body, when) {
 function boardApprovalItem(appr, task) {
     const agent = boardTaskAgent(task);
     const line = `<b>${escapeHtml(agent ? (agent.name || agent.id) : 'Agent')}</b>
-        <span>${escapeHtml(t('task_event_asked'))}</span>
-        <span class="td-event-ref">#${appr.id}</span>`;
+        <span>${escapeHtml(t('task_event_asked'))}</span>`;
     const wrap = document.createElement('div');
     if (appr.status === 'pending') {
         wrap.innerHTML = boardEventHtml('fa-hand', 'is-pending', line, '', appr.created_at);

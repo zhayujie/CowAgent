@@ -24,9 +24,9 @@ def test_headings_stay_quotable_as_cards_and_in_parts():
         # Keys out of order, as a fetched card may come.
         fetched = {"body": card["body"], "header": card["header"]}
         assert kind == "interactive" and quoted_task(FeishuMessage._card_text(fetched)) == 12
-    card = build_pending_card({"id": 3, "label": "merge?"}, task, "u")
+    card = build_pending_card({"id": 3, "task_id": 12, "label": "merge?"}, task, "u")
     text = FeishuMessage._card_text(card)
-    assert text.startswith("#12 report") and quoted_approval(text) == 3
+    assert "report" in text and quoted_approval(text) == ("12", False)
 
     parts = notify.split_notice(notify.done_text(task, "line\n" * 900), "discord")
     assert len(parts) > 1 and all(quoted_task(p) == 12 and len(p.encode()) <= 1900 for p in parts)

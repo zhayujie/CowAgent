@@ -68,6 +68,7 @@ class RequestApprovalTool(BaseTool):
         from agent.task import store as st
         from agent.task.approval import _task_id_of, checkpoint_message
         from agent.task.approval_route import approval_origin
+        from agent.task.refs import number_of
 
         agent = self.context
         session_id = str(getattr(agent, "_current_session_id", "") or "")
@@ -109,14 +110,15 @@ class RequestApprovalTool(BaseTool):
             except Exception as e:
                 logger.warning(f"[Task] Approval notice failed: {e}")
             logger.info(f"[Task] #{task_id} asked for approval #{approval['id']}: {title}")
+        number = number_of(approval)
         return ToolResult.success(
             i18n.t(
-                f"已请用户确认（审批 #{approval['id']}）。现在结束本轮，用一句话说明在等什么；"
+                "已请用户确认。现在结束本轮，用一句话说明在等什么；"
                 "用户决定后任务会带着结果接着执行。",
-                f"The user has been asked (approval #{approval['id']}). End this turn now with one "
+                "The user has been asked. End this turn now with one "
                 "line on what you are waiting for; the task resumes with their decision.",
             ),
-            display=i18n.t(f"等待确认 #{approval['id']}：{title}", f"Waiting for approval #{approval['id']}: {title}"),
+            display=i18n.t(f"等待确认 #{number}：{title}", f"Waiting for approval #{number}: {title}"),
         )
 
     @staticmethod

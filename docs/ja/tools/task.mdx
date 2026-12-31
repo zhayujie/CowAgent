@@ -44,7 +44,7 @@ description: "作業を Agent にバックグラウンドで任せ、会話を�
 IM のチャットに届く承認依頼:
 
 - **Feishu**: 承認カードが届き、コメントを入力してボタンで処理できます。Feishu アプリの「Events & Callbacks → Callbacks」に `card.action.trigger` を追加してください。詳しくは [Feishu チャネル設定](/ja/channels/feishu) を参照してください。未設定の場合は、カード下部の案内に従ってテキストで返信します。
-- **その他のチャネル**: テキストの通知が届きます。`approve 3` または `reject 3 理由` と返信し、選択肢がある場合は `approve 3 option 2` と返信します。保留中の項目が 1 件だけなら番号は省略でき、承認メッセージを引用して返信することもできます。
+- **その他のチャネル**: テキストの通知が届きます。`approve 3` または `reject 3 理由` と返信し、選択肢がある場合は `approve 3 option 2` と返信します（`3` はタスク番号）。同じタスクに承認待ちが複数ある場合は、メッセージに示された `3.2` のような番号を使います。保留中の項目が 1 件だけなら番号は省略でき、承認メッセージを引用して返信することもできます。
 
 ## タスク詳細
 
@@ -115,7 +115,7 @@ Webhook のイベントは `approval_pending`、`task_done`、`task_failed` で�
   "task_id": 12,
   "approval_id": 3,
   "title": "Weekly issue report",
-  "text": "[Approval #3] Task #12 \"Weekly issue report\" wants to: Push code\nAction: bash  git push origin main\nReply \"approve 3\" or \"reject 3 <reason>\""
+  "text": "[Task #12 approval] \"Weekly issue report\" asks you: Push code\nAction: bash  git push origin main\nReply \"approve 12\" or \"reject 12 <reason>\""
 }
 ```
 
