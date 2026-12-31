@@ -125,14 +125,14 @@ class AgentAdminService:
         self._settings = dict(settings) if settings is not None else None
         self._lock = threading.RLock()
 
-    def _load(self) -> Dict:
+    def _load(self, *, strict: bool = False) -> Dict:
         """Deployment settings with the roster overlaid on top.
 
         Callers want one mapping to hand to ``AgentRegistry.from_config``, and
         should not have to know that the two halves come from different files.
         """
         if self._settings is not None:
-            return team.resolve(self._settings)
+            return team.resolve(self._settings, strict=strict)
         data = {}
         # No config.json yet is not an empty install: the workspace may already
         # hold a roster, and an edit made without reading it would replace it.
@@ -153,7 +153,7 @@ class AgentAdminService:
         for key in ("default_agent_name", "default_agent_description"):
             if not data.get(key) and live.get(key):
                 data[key] = live[key]
-        return team.resolve(data)
+        return team.resolve(data, strict=strict)
 
     def _write(self, settings: Dict) -> None:
         """Persist the roster. ``config.json`` is not touched beyond retiring it.
@@ -182,7 +182,7 @@ class AgentAdminService:
         change another page made in between, so only the owned keys are written,
         and they are applied to a fresh read rather than to that snapshot.
         """
-        current = self._load()
+        current = self._load(strict=True)
         if revision is not None and _roster_revision(current) != revision:
             raise StaleRosterError(
                 "the Agent list changed since it was loaded; refresh before saving"
@@ -444,7 +444,7 @@ class AgentAdminService:
         else:
             engine = None
         with self._lock:
-            settings = self._load()
+            settings = self._load(strict=True)
             registry = self._registry(settings)
 
             try:
@@ -589,7 +589,7 @@ class AgentAdminService:
         revision: str = None,
     ) -> Dict:
         with self._lock:
-            settings = self._load()
+            settings = self._load(strict=True)
             registry = self._registry(settings)
             current = registry.get(agent_id, require_enabled=False)
             # An Agent on an external engine can move to another engine or to
@@ -715,7 +715,7 @@ class AgentAdminService:
         and we will not recursively erase a directory we did not make.
         """
         with self._lock:
-            settings = self._load()
+            settings = self._load(strict=True)
             registry = self._registry(settings)
             profile = registry.get(agent_id, require_enabled=False)
             if agent_id == registry.default_agent_id:
@@ -937,7 +937,7 @@ class AgentAdminService:
         if not skill_name:
             return False
         with self._lock:
-            settings = self._load()
+            settings = self._load(strict=True)
             raw_agents = settings.get("agents")
             if not raw_agents:
                 return False
