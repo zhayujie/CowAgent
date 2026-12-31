@@ -87,10 +87,19 @@ function _memberInput(id, label, value, attrs) {
 }
 
 function _renderMemberHead(member) {
+    // Their own picture: theirs or the owner's to change.
+    const mayPicture = member.is_self || !account || account.role === 'owner';
+    const actions = !mayPicture ? '' : `<div class="flex items-center gap-3 mt-1">
+        <label class="text-xs text-primary-500 hover:text-primary-600 font-medium cursor-pointer">${escapeHtml(t('contacts_avatar_upload'))}
+            <input type="file" id="member-avatar-file" accept="image/png,image/jpeg,image/webp" hidden onchange="pickMemberAvatar(this)">
+        </label>
+        ${member.own_avatar ? `<button type="button" class="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300" onclick="saveMemberAvatar('')">${escapeHtml(t('contacts_avatar_reset'))}</button>` : ''}
+    </div>`;
     document.getElementById('member-detail-identity').innerHTML = `${memberAvatarHTML(member, 56)}
         <div class="min-w-0">
             <div class="text-lg font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(member.name)}</div>
             <div class="text-xs text-slate-400 truncate">${member.role === 'owner' ? escapeHtml(accountRoleLabel(member.role)) : ''}</div>
+            ${actions}
         </div>`;
 }
 
@@ -195,6 +204,26 @@ function saveMember() {
         _memberTake(data.member);
         _memberStatus(t('members_saved'));
         if (data.member.is_self) accountRefresh();
+    }).catch(err => _memberStatus(err.message, true));
+}
+
+function pickMemberAvatar(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (file) squareAvatar(file).then(saveMemberAvatar).catch(err => _memberStatus(err.message, true));
+}
+
+/** Saved at once. Only the head is redrawn: what was typed below stays. */
+function saveMemberAvatar(avatar) {
+    const id = selectedMemberId;
+    _membersFetch(`/${id}`, 'PATCH', { avatar }).then(data => {
+        const member = Object.assign(findMember(id), { avatar: data.member.avatar, own_avatar: data.member.own_avatar });
+        renderTeam();
+        if (member.id === selectedMemberId) {
+            _renderMemberHead(member);
+            _memberStatus(t('members_saved'));
+        }
+        if (member.is_self) accountRefresh();
     }).catch(err => _memberStatus(err.message, true));
 }
 

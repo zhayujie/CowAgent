@@ -823,3 +823,22 @@ def test_the_log_shows_no_credentials_to_members(env):
     assert _masked(old) == old  # nobody to keep it from
     _add()
     assert _masked(old) == "credentials={'feishu_app_id': 'cli_1', 'feishu_app_secret': '********'}"
+
+
+def test_a_member_picture_is_theirs_or_the_owners_to_set(app):
+    owner = Client(app, "owner-password")
+    lin, bo = _add(), _add("Bo", "bo")
+    as_lin, as_bo = Client(app, "secret-1", "lin"), Client(app, "secret-1", "bo")
+    picture = "data:image/png;base64,iVBORw0KGgo="
+
+    saved = as_lin("PATCH", f"/api/members/{lin.id}", avatar=picture)["member"]
+    assert (saved["avatar"], saved["own_avatar"]) == (picture, True)
+    assert as_lin("GET", "/auth/check")["user"]["avatar"] == picture
+    assert as_bo.status("PATCH", f"/api/members/{lin.id}", avatar="") == "403"
+    assert as_lin("PATCH", f"/api/members/{lin.id}", avatar="https://x.test/a.png")["reason"] == "avatar_invalid"
+    assert owner("PATCH", f"/api/members/{lin.id}", avatar="")["member"]["own_avatar"] is False
+    assert owner("PATCH", "/api/members/owner", avatar=picture)["member"]["avatar"] == picture
+
+    members.update(bo.id, avatar=picture)
+    members.delete(bo.id)
+    assert members.avatar_of(bo.id) == ""

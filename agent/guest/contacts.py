@@ -906,16 +906,22 @@ ALIAS_AVATAR_MAX = 64 * 1024
 _AVATAR_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$")
 
 
+def clean_avatar(avatar: Any) -> str:
+    """``avatar`` as a small image data URL, or "" for none."""
+    avatar = str(avatar or "").strip()
+    if avatar and (len(avatar) > ALIAS_AVATAR_MAX or not _AVATAR_RE.match(avatar)):
+        raise ValueError(i18n.t("头像需要是 64 KB 以内的 PNG、JPEG 或 WebP 图片",
+                                "Avatar must be a PNG, JPEG or WebP image under 64 KB"))
+    return avatar
+
+
 def set_alias(instance_id: str, external_id: str, kind: str, name: str, avatar: str) -> Dict[str, Any]:
     """Name a contact and give it an avatar (a small image data URL) in the
     console; empty values go back to what the channel reported."""
     if kind not in ("user", "group"):
         raise ValueError(f"unknown contact kind: {kind}")
     name = str(name or "").strip()[:ALIAS_MAX]
-    avatar = str(avatar or "").strip()
-    if avatar and (len(avatar) > ALIAS_AVATAR_MAX or not _AVATAR_RE.match(avatar)):
-        raise ValueError(i18n.t("头像需要是 64 KB 以内的 PNG、JPEG 或 WebP 图片",
-                                "Avatar must be a PNG, JPEG or WebP image under 64 KB"))
+    avatar = clean_avatar(avatar)
     row = store.get_contact(str(instance_id or ""), str(external_id or ""), kind)
     if row is None:
         raise ValueError(i18n.t("找不到这个用户", "Contact not found"))

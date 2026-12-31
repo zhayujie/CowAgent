@@ -77,8 +77,9 @@ def _link_contact(member_id: str, row: dict) -> None:
 
 
 def avatar_of(member_id: str) -> str:
-    """The picture of an IM account they linked, or ""."""
-    return next((i["avatar"] for i in map(_identity_view, members.identities(member_id)) if i["avatar"]), "")
+    """The picture they uploaded, else one of an IM account they linked."""
+    return members.avatar_of(member_id) or next(
+        (i["avatar"] for i in map(_identity_view, members.identities(member_id)) if i["avatar"]), "")
 
 
 def _view(member: Member, viewer: Member) -> dict:
@@ -86,7 +87,8 @@ def _view(member: Member, viewer: Member) -> dict:
     view = {
         "id": member.id,
         "name": member.name,
-        "avatar": next((i["avatar"] for i in linked if i["avatar"]), ""),
+        "avatar": members.avatar_of(member.id) or next((i["avatar"] for i in linked if i["avatar"]), ""),
+        "own_avatar": bool(members.avatar_of(member.id)),
         "role": "owner" if member.is_owner else member.role,
         "disabled": member.disabled,
         "is_self": member.id == viewer.id,
@@ -160,9 +162,11 @@ class MemberHandler:
         try:
             person, member = _editable(member_id)
             own = member.id == person.id
-            if "password" in data:
+            # Like a password, how someone looks is theirs (or the owner's) to set.
+            if {"password", "avatar"} & set(data):
                 access.require_self_or_owner(member.id)
-            allowed = ("name", "username", "password", "role", "disabled") if person.is_admin else ("name", "password")
+            allowed = ("name", "username", "password", "avatar", "role", "disabled") if person.is_admin \
+                else ("name", "password", "avatar")
             changes = {k: data[k] for k in allowed if k in data}
             if own and {"role", "disabled"} & set(changes):
                 raise MemberError("self_locked", i18n.t("不能修改自己的角色和状态",
