@@ -172,7 +172,7 @@ def test_nobody_changes_their_own_role(app):
 
 @pytest.mark.parametrize("who", ["member", "admin"])
 def test_the_limits_on_what_everyone_may_do(app, env, monkeypatch, who):
-    lin, wu = _add(role=who), _add("Wu", "wu")
+    _, wu = _add(role=who), _add("Wu", "wu")
     monkeypatch.setattr("channel.web.api.config.is_desktop", lambda: True)
     client = Client(app, "secret-1", "lin")
     # Nobody else's password or chat accounts, and never the owner's.
@@ -252,7 +252,7 @@ def _approval(task):
 
 
 def test_anyone_manages_a_task_but_only_its_approvers_approve(app):
-    lin, wu = _add(), _add("Wu", "wu")
+    lin, _ = _add(), _add("Wu", "wu")
     task = _task(lin.id)
     mine, other = Client(app, "secret-1", "lin"), Client(app, "secret-1", "wu")
     card = other("GET", f"/api/tasks/{task['id']}")["task"]
@@ -262,7 +262,7 @@ def test_anyone_manages_a_task_but_only_its_approvers_approve(app):
 
 
 def test_an_approval_is_settled_by_its_creator_or_an_admin(app):
-    lin, wu = _add(), _add("Wu", "wu")
+    lin, _ = _add(), _add("Wu", "wu")
     aid = _approval(_task(lin.id))
     other = Client(app, "secret-1", "wu")
     assert other("GET", "/api/tasks/summary")["pending_approvals"] == 0
@@ -754,7 +754,7 @@ def test_variables_go_in_through_the_console_and_never_come_back(app):
     from agent.skills.config import has_env_var
     from agent.tools.utils.credentials import redact_secrets
 
-    lin, wu, boss = _add(), _add("Wu", "wu"), _add("Boss", "boss", "admin")
+    lin, _, _ = _add(), _add("Wu", "wu"), _add("Boss", "boss", "admin")
     me, admin, owner = Client(app, "secret-1", "lin"), Client(app, "secret-1", "boss"), Client(app, "owner-password")
     token = "ghp_0123456789"
     saved = me("POST", "/api/members/me/env", name="TEAM_TEST_TOKEN", value=token)["member"]
