@@ -10,7 +10,7 @@ URLS against this module's globals; see build_app at the bottom.
 
 import web
 
-from channel.web.api.env_vars import EnvVarsHandler
+from channel.web.api.env_vars import EnvVarsHandler  # noqa: F401
 from channel.web.api.agents import (  # noqa: F401
     AgentAvatarHandler, AgentCoreFileHandler, AgentsHandler,
 )
