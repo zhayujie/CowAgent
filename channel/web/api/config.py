@@ -375,23 +375,28 @@ class ExternalApiHandler:
         try:
             import secrets
 
-            action = (json.loads(web.data() or b"{}") or {}).get("action")
+            payload = json.loads(web.data() or b"{}")
+            if not isinstance(payload, dict):
+                return json.dumps({"status": "error", "message": "request body must be a JSON object"})
+            action = payload.get("action")
             if action not in self.ACTIONS:
                 return json.dumps({"status": "error", "message": f"unknown action: {action!r}"})
-            local_config = conf()
-            token = str(local_config.get("external_api_token", "") or "")
-            if action == "regenerate" or (action == "enable" and not token):
-                token = "sk-cow-" + secrets.token_hex(24)
-            updates = {"external_api_token": token}
-            if action != "regenerate":
-                updates["external_api_enabled"] = action == "enable"
-            file_cfg = _read_config_file_for_write()
-            file_cfg.update(updates)
-            _write_config_file_for_write(os.path.join(get_data_root(), "config.json"), file_cfg)
-            for key, value in updates.items():
-                local_config[key] = value
+            with _settings_save_lock:
+                local_config = conf()
+                token = str(local_config.get("external_api_token", "") or "")
+                if action == "regenerate" or (action == "enable" and not token):
+                    token = "sk-cow-" + secrets.token_hex(24)
+                updates = {"external_api_token": token}
+                if action != "regenerate":
+                    updates["external_api_enabled"] = action == "enable"
+                file_cfg = _read_config_file_for_write()
+                file_cfg.update(updates)
+                _write_config_file_for_write(os.path.join(get_data_root(), "config.json"), file_cfg)
+                for key, value in updates.items():
+                    local_config[key] = value
+                state = self._state()
             logger.info(f"[WebChannel] Chat API {action}d")
-            return json.dumps(self._state(), ensure_ascii=False)
+            return json.dumps(state, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] Chat API setting failed: {e}")
             return json.dumps({"status": "error", "message": str(e)})
