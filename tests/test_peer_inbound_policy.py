@@ -75,16 +75,23 @@ def test_speaking_turn_keeps_truncation_out_of_the_peer_transcript(monkeypatch):
 @pytest.mark.parametrize("source, cleared", [("peer", True), ("stranger", False)])
 def test_clear_is_gated_by_the_allowlist(monkeypatch, source, cleared):
     calls = []
+    delegate_calls = []
 
     class SessionService:
-        def clear_context(self, session_id, agent_id=None, fanout=False):
+        def clear_conversation(self, session_id, agent_id=None, fanout=False):
+            # The id the speaking turn stored under, not a web-console one.
+            assert session_id.startswith("team_")
             calls.append(agent_id)
+
+        def clear_delegate_sessions(self, root_session_id, agent_id=None):
+            delegate_calls.append((root_session_id, agent_id))
 
     import agent.chat.session_service as session_module
 
     monkeypatch.setattr(session_module, "SessionService", SessionService)
     _serve(monkeypatch, ALLOW_PEER, mode="clear", source_agent_id=source)
     assert calls == (["local"] if cleared else [])
+    assert delegate_calls == ([("root-1", "local")] if cleared else [])
 
 
 @pytest.mark.parametrize("trace, depth, expected", [

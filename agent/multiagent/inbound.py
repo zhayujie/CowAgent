@@ -339,9 +339,11 @@ def _serve_clear(payload: dict, send_chunk: Callable[[dict], None], *, target, r
         send_chunk({**result, "status": "failed", "error": "root_session_id is required"})
         return
     try:
-        SessionService().clear_context(
+        service = SessionService()
+        service.clear_conversation(
             _speak_session_id(root_session_id), agent_id=target.id, fanout=False
         )
+        service.clear_delegate_sessions(root_session_id, agent_id=target.id)
         logger.info(f"[MultiAgent] cleared {target.id}'s context for conversation {root_session_id}")
     except Exception as exc:
         send_chunk({**result, "status": "failed", "error": str(exc)})

@@ -780,7 +780,11 @@ class CowCliPlugin(Plugin):
             from bridge.bridge import Bridge
             agent_bridge = Bridge().get_agent_bridge()
             agent_id = agent_bridge.route_context(e_context["context"]) if e_context is not None else None
-            agent_bridge.get_conversation_store(agent_id).clear_context(session_id)
+            from agent.chat.session_service import SessionService
+            SessionService().clear_conversation(
+                session_id, agent_id=agent_id,
+                store=agent_bridge.get_conversation_store(agent_id),
+            )
         except Exception as e:
             logger.warning(f"[CowCli] stored context of session={session_id} not cleared: {e}")
 

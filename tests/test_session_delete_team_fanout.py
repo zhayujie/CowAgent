@@ -1,4 +1,4 @@
-"""Deleting a team conversation deletes every local participant's copy."""
+"""Deleting or clearing a team conversation reaches every local participant's copy."""
 
 import pytest
 
@@ -104,6 +104,47 @@ def test_delete_clears_every_participant(service, team):
     assert _messages(team["alpha"], session_id) == []
     assert _messages(team["beta"], session_id) == []
     assert not _listed(team["beta"], session_id)
+
+
+def test_clear_context_clears_private_delegate_sessions(service, team):
+    from agent.tools.agent_delegate.agent_delegate import AgentDelegateTool
+
+    delegate_id = AgentDelegateTool._session_id("alpha", "beta", team["session_id"])
+    team["beta"].append_messages(
+        session_id=delegate_id,
+        channel_type="agent",
+        messages=[
+            {"role": "user", "content": "old delegated task"},
+            {"role": "assistant", "content": "old delegated answer"},
+        ],
+    )
+    assert team["beta"].load_messages(delegate_id)
+
+    service.clear_context(team["session_id"], agent_id="alpha")
+
+    assert team["beta"].load_messages(delegate_id) == []
+    assert delegate_id in team["beta"].list_session_ids()
+    assert team["beta"].get_context_start_seq(delegate_id) > 0
+    assert _messages(team["alpha"], team["session_id"]) == []
+    assert _messages(team["beta"], team["session_id"]) == []
+
+
+def test_clear_conversation_keeps_a_channel_session_id(service, team):
+    """/clear and #reset pass IM session ids, which have no ``session_`` prefix."""
+    from agent.tools.agent_delegate.agent_delegate import AgentDelegateTool
+    from agent.workspace import session_prefs
+
+    delegate_id = AgentDelegateTool._session_id("alpha", "beta", "ou_user")
+    for store, session_id in ((team["alpha"], "ou_user"), (team["beta"], "ou_user"),
+                              (team["beta"], delegate_id)):
+        store.append_messages(session_id, [{"role": "user", "content": "old"}])
+    session_prefs.set_prefs("ou_user", agent_id="alpha", members=["beta"])
+
+    service.clear_conversation("ou_user", agent_id="alpha")
+
+    assert _messages(team["alpha"], "ou_user") == []
+    assert _messages(team["beta"], "ou_user") == []
+    assert _messages(team["beta"], delegate_id) == []
 
 
 def test_a_solo_session_is_unaffected(service, team):

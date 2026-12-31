@@ -6,6 +6,7 @@ and generating AI titles for conversation sessions. Backed by ConversationStore
 (SQLite) and AgentBridge (in-memory agent instances).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -437,17 +438,28 @@ class SessionService:
         """
         Set context boundary. Returns the new context_start_seq value.
 
-        A team conversation keeps one transcript per participant, so every
-        participant is cleared; otherwise the rest replay it on the next turn.
-        ``fanout=False`` clears this Agent alone.
+        A team conversation keeps one transcript per participant, plus private
+        delegate sessions keyed by the conversation id. Every participant and
+        those sessions are cleared; otherwise the rest replay it on the next
+        turn. ``fanout=False`` clears this Agent alone.
         """
         if not session_id:
             raise ValueError("session_id required")
-        session_id = self._normalize_sid(session_id)
+        return self.clear_conversation(
+            self._normalize_sid(session_id), agent_id=agent_id, fanout=fanout
+        )
 
-        store = self._get_store(agent_id)
+    def clear_conversation(
+        self, session_id: str, agent_id: str = None, fanout: bool = True, store=None
+    ) -> int:
+        """
+        clear_context() for an exact session id. Chat channels key their
+        sessions without the web console's ``session_`` prefix.
+        """
+        store = store or self._get_store(agent_id)
         new_seq = store.clear_context(session_id)
         self._remove_agent(session_id, agent_id)
+        self.clear_delegate_sessions(session_id, agent_id, store)
         try:
             from agent import external
 
@@ -458,6 +470,31 @@ class SessionService:
             for member_id in self._teammates(session_id, agent_id):
                 self._clear_teammate(session_id, member_id)
         return new_seq
+
+    def clear_delegate_sessions(self, session_id: str, agent_id: str = None, store=None) -> None:
+        """Clear private delegate transcripts belonging to this conversation.
+
+        A delegate-to-teammate session is keyed by the root conversation id, so
+        it has to be cleared alongside the participant's own transcript.
+        """
+        digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+        suffix = f"_{digest}"
+        try:
+            store = store or self._get_store(agent_id)
+            session_ids = store.list_session_ids()
+        except Exception as e:
+            logger.debug(f"[SessionService] Delegate session lookup skipped: {e}")
+            return
+        for delegate_id in session_ids:
+            if not delegate_id.startswith("delegate_") or not delegate_id.endswith(suffix):
+                continue
+            try:
+                store.clear_context(delegate_id)
+                self._remove_agent(delegate_id, agent_id)
+            except Exception as e:
+                logger.warning(
+                    f"[SessionService] Clear failed for delegate session '{delegate_id}': {e}"
+                )
 
     def _teammates(self, session_id: str, agent_id: str = None) -> list:
         """Everyone else holding a transcript of this session."""
@@ -490,7 +527,7 @@ class SessionService:
             self._clear_peer(session_id, member_id)
             return
         try:
-            self.clear_context(session_id, agent_id=member_id, fanout=False)
+            self.clear_conversation(session_id, agent_id=member_id, fanout=False)
         except Exception as e:
             logger.warning(f"[SessionService] Clear failed for agent '{member_id}': {e}")
 
