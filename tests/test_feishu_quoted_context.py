@@ -252,3 +252,30 @@ def test_quote_reuses_only_its_conversations_pending_images(tmp_path, monkeypatc
     assert downloads == [("om_image", "ordinary")] + [("om_parent", "quoted")] * quote_downloads
     channel._handle_message_event(event("om_next_query"))
     assert not _IMAGE_MARKER_RE.search(contexts[-1].content)
+
+
+def test_text_reply_names_mentions_in_the_quoted_message(monkeypatch):
+    response = _response(
+        {
+            "code": 0,
+            "data": {
+                "items": [
+                    {
+                        "msg_type": "text",
+                        "body": {"content": json.dumps({"text": "@_user_1 please review @_user_2's draft"})},
+                        "mentions": [
+                            {"key": "@_user_1", "id": "ou_alice", "id_type": "open_id", "name": "Alice"},
+                            {"key": "@_user_2", "id": "ou_bob", "id_type": "open_id", "name": "Bob"},
+                        ],
+                    }
+                ]
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "channel.feishu.feishu_message.requests.get", lambda **kwargs: response
+    )
+
+    message = FeishuMessage(_event(), access_token="tenant-token")
+
+    assert message.quoted_content == "@Alice please review @Bob's draft"
