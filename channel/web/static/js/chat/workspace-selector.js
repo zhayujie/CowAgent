@@ -18,7 +18,8 @@ function _wsToast(msg) {
         el.id = 'ws-sel-toast';
         el.style.cssText = 'position:fixed;bottom:80px;left:50%;transform:translateX(-50%);' +
             'background:#1e293b;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;' +
-            'z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,0.2);opacity:0;transition:opacity .2s;';
+            'z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,0.2);opacity:0;transition:opacity .2s;' +
+            'pointer-events:none;';  // stays in the page once faded, over the composer
         document.body.appendChild(el);
     }
     el.textContent = msg;
