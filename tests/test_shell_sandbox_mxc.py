@@ -194,14 +194,15 @@ def test_missing_mxc_is_refused(windows, monkeypatch):
         _wrap(_ON, agent=_agent())
 
 
-@pytest.mark.parametrize("stdout, expected", [
-    (b'{"tier": "base-container"}', None),
-    (b'{"tier": "appcontainer-dacl"}', "26100.9278"),
-    (b"{}", "failed"),
-    (b"not json", "failed"),
+@pytest.mark.parametrize("code, stdout, expected", [
+    (0, b'{"tier": "base-container"}', None),
+    (0, b'{"tier": "appcontainer-dacl"}', "26100.9278"),
+    (1, b'{"tier": "base-container"}', "exit code 1"),
+    (0, b"{}", "failed"),
+    (0, b"not json", "failed"),
 ])
-def test_only_the_tier_that_enforces_everything_is_accepted(stdout, expected):
-    with patch.object(mxc.subprocess, "run", return_value=SimpleNamespace(stdout=stdout)) as run:
+def test_only_the_tier_that_enforces_everything_is_accepted(code, stdout, expected):
+    with patch.object(mxc.subprocess, "run", return_value=SimpleNamespace(returncode=code, stdout=stdout)) as run:
         if expected is None:
             mxc._check("wxc-exec.exe")
             mxc._check("wxc-exec.exe")
@@ -231,6 +232,26 @@ def test_wxc_exec_is_not_taken_from_a_relative_or_writable_folder(tmp_path, monk
     assert mxc._find([work]) is None
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="makes Windows folder links")
+def test_wxc_exec_is_not_taken_through_a_link_in_a_writable_folder(tmp_path, monkeypatch):
+    import _winapi
+
+    work, mxc_dir = tmp_path / "work", tmp_path / "mxc" / "x64"
+    work.mkdir()
+    mxc_dir.mkdir(parents=True)
+    (mxc_dir / "wxc-exec.exe").write_text("")
+    _winapi.CreateJunction(str(tmp_path / "mxc"), str(work / "bin"))
+    _winapi.CreateJunction(str(work / "bin"), str(tmp_path / "indirect"))
+    _winapi.CreateJunction(str(tmp_path / "mxc"), str(tmp_path / "outside"))
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "AMD64")
+    monkeypatch.delenv("PROCESSOR_ARCHITEW6432", raising=False)
+    for folder, found in ((work / "bin", False), (tmp_path / "indirect", False), (tmp_path / "outside", True)):
+        for bin_dir, path in ((str(folder), ""), ("", str(folder / "x64"))):
+            monkeypatch.setenv("MXC_BIN_DIR", bin_dir)
+            monkeypatch.setenv("PATH", path)
+            assert bool(mxc._find([os.path.realpath(work)])) is found, (bin_dir, path)
+
+
 @pytest.mark.parametrize("extra", [{}, {"run_in_background": True}])
 def test_bash_does_not_run_a_refused_command(tmp_path, monkeypatch, extra):
     def refuse(command, env):
@@ -257,17 +278,24 @@ def test_a_shell_that_is_offline_or_refused_needs_no_outbound_card(windows, tmp_
 # On Windows with MXC: the boundary holds, normal work goes on
 # ---------------------------------------------------------------------------
 
-def _mxc_works() -> bool:
-    if sys.platform != "win32":
-        return False
+def _no_mxc() -> str:
+    """Why these tests cannot run here. A broken MXC fails them instead."""
+    if sys.platform != "win32" or not os.environ.get("MXC_BIN_DIR"):
+        return "needs Windows with MXC (set MXC_BIN_DIR)"
     try:
         mxc._check(mxc._find([]) or "")
-        return True
-    except mxc.SandboxRefused:
-        return False
+    except mxc.SandboxRefused as e:
+        if "this version of Windows" in str(e):
+            return str(e)
+    return ""
 
 
-needs_mxc = pytest.mark.skipif(not _mxc_works(), reason="needs Windows with MXC (set MXC_BIN_DIR)")
+needs_mxc = pytest.mark.skipif(bool(_no_mxc()), reason=_no_mxc())
+
+
+def _denied(result) -> bool:
+    """Whether Windows refused access, rather than the command not starting."""
+    return result.status == "error" and mxc.refused(result.result["output"])
 
 
 @pytest.fixture
@@ -307,20 +335,21 @@ def test_writes_outside_the_workspace_are_refused(box):
     result = box.run(f'echo x> "{box.outside}\\a.txt"')
     assert result.status == "error" and "wider permission mode" in result.result["output"]
     script = box.run(f'"{sys.executable}" -c "open(r\'{box.outside}\\b.txt\', \'w\')"')
-    assert script.status == "error"
+    assert _denied(script)
     assert list(box.outside.iterdir()) == []
 
 
 @needs_mxc
 def test_protected_files_stay_unchanged(box):
-    assert box.run("echo x> mcp.json").status == "error"
-    assert box.run("echo x> .env").status == "error"
+    assert _denied(box.run("echo x> mcp.json"))
+    assert _denied(box.run("echo x> .env"))
     assert (box.root / "mcp.json").read_text() == "{}" and not (box.root / ".env").exists()
 
 
 @needs_mxc
 def test_a_protected_file_cannot_be_changed_by_renaming_its_folder(box):
-    assert box.run("ren agents moved && echo x> moved\\other\\mcp.json").status == "error"
+    result = box.run("echo started && ren agents moved && echo x> moved\\other\\mcp.json")
+    assert result.status == "error" and "started" in result.result["output"]
     assert (box.root / "agents" / "other" / "mcp.json").read_text() == "{}"
     # Kept open only while a command runs.
     (box.root / "agents").rename(box.root / "renamed")
@@ -344,7 +373,7 @@ def test_a_program_left_by_a_command_is_not_started_by_name(box, monkeypatch):
 @needs_mxc
 def test_hidden_files_cannot_be_read(box):
     result = box.run(f'type "{box.home}\\creds.env"')
-    assert result.status == "error" and "dummy-secret" not in result.result["output"]
+    assert _denied(result) and "dummy-secret" not in result.result["output"]
 
 
 @needs_mxc
@@ -355,8 +384,8 @@ def test_powershell_runs_in_the_sandbox(box):
         pytest.skip("needs PowerShell 7")
     assert box.run("Set-Content a.txt ok; Get-Content a.txt", "pwsh").result["output"].strip() == "ok"
     refused = box.run(f"Get-Content '{box.home}\\creds.env'", "pwsh")
-    assert refused.status == "error" and "dummy-secret" not in refused.result["output"]
-    assert box.run(f"Set-Content '{box.outside}\\a.txt' x", "pwsh").status == "error"
+    assert _denied(refused) and "dummy-secret" not in refused.result["output"]
+    assert _denied(box.run(f"Set-Content '{box.outside}\\a.txt' x", "pwsh"))
     assert list(box.outside.iterdir()) == []
 
 
@@ -386,7 +415,7 @@ def test_the_network_can_be_turned_off(box):
         server.shutdown()
         server.server_close()
     assert online.status == "success" and "204" in online.result["output"]
-    assert offline.status == "error" and "204" not in offline.result["output"]
+    assert offline.result["exit_code"] in (7, 28), "curl ran and could not connect"
 
 
 @needs_mxc
@@ -412,10 +441,20 @@ def test_background_jobs_are_covered_and_can_be_stopped(box):
 
     job = box.run(f'echo x> "{box.outside}\\bg.txt"', run_in_background=True).result["bash_id"]
     background._jobs[job].process.wait(timeout=30)
-    assert background.read(job)["exit_code"] != 0 and list(box.outside.iterdir()) == []
+    job = background.read(job)
+    assert job["exit_code"] != 0 and mxc.refused(job["output"]) and list(box.outside.iterdir()) == []
+
+
+@needs_mxc
+def test_a_silent_exit_126_is_reported_as_it_is(box):
+    result = box.run("exit /b 126").result
+    assert result["exit_code"] == 126 and "backend_error" not in result["output"]
 
 
 @needs_mxc
 def test_a_command_that_times_out_is_stopped(box):
-    result = box.run(f'"{sys.executable}" -c "import time; time.sleep(60)"', timeout=3)
+    script = "import time; open('early', 'w'); time.sleep(6); open('late', 'w')"
+    result = box.run(f'"{sys.executable}" -c "{script}"', timeout=3)
     assert result.status == "error" and "timed out" in result.result
+    time.sleep(4)
+    assert (box.root / "early").exists() and not (box.root / "late").exists()

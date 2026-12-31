@@ -372,8 +372,9 @@ SAFETY:
             logger.debug(f"[Bash] Stdout length: {len(result.stdout)}")
             logger.debug(f"[Bash] Stderr length: {len(result.stderr)}")
             
-            # Workaround for exit code 126 with no output
-            if isinstance(command, str) and result.returncode == 126 and not result.stdout and not result.stderr:
+            # Workaround for exit code 126 with no output. Not in MXC, where the retry
+            # would replace the result with an error of the launcher.
+            if not (self._IS_WIN and sandboxed) and isinstance(command, str) and result.returncode == 126 and not result.stdout and not result.stderr:
                 logger.warning("[Bash] Exit 126 with no output - trying alternative execution method")
                 # Try using argument list instead of shell=True
                 import shlex

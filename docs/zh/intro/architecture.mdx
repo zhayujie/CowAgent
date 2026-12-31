@@ -109,7 +109,7 @@ Agent 的系统工作空间默认位于 `~/cow` 目录，用于存储系统提�
   - 之所以单独设置，是因为官方 MXC 构建会向微软发送无法关闭的[必需遥测数据](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md)。只开启 `sandbox` 不会启动 MXC。
   - 需要 Windows 11 内部版本 26100.9278 (24H2)、26200.9278 (25H2)、26300.9550、28000.2804 (26H1) 或更高版本，以及 Python 3.8 或更高版本。
   - MXC 需自行安装：解压其 [releases](https://github.com/microsoft/mxc/releases) 中的 `mxc-release-binaries.zip`，或使用 npm 包 [`@microsoft/mxc-sdk`](https://www.npmjs.com/package/@microsoft/mxc-sdk) 的 `bin` 目录。将环境变量 `MXC_BIN_DIR` 设为包含 `x64\wxc-exec.exe`（Arm 设备为 `arm64`）的目录，或把 `wxc-exec.exe` 所在目录加入 `PATH`，然后重启 CowAgent。
-  - 找不到 MXC、Windows 版本过低或无法强制执行边界时，命令不会执行，错误信息会说明原因，不会退回到无沙箱运行。
+  - 找不到 MXC、Windows 版本过低或无法强制执行边界时，命令不会执行，错误信息会说明原因，不会退回到无沙箱运行。命令与其环境变量合计超过约 24 KB 时，命令同样不会执行。
   - Windows 上不覆盖[外部 Agent](/zh/multi-agent/external)。
 - **`sandbox_network`**：设为 `false` 时，沙箱内的命令也不能访问外网。
 - **`sandbox_hidden_paths`**：额外的路径，沙箱内的命令既不能读也不能写，例如 `["~/.ssh", "~/.aws"]`。包含工作目录或可写目录的路径会被跳过。通过 `env_config` 添加的 key 仍以环境变量传给命令，因为技能要用。

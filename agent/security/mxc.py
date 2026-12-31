@@ -37,7 +37,8 @@ _MAX_CONFIG = 32767
 # The only tier that enforces read-only and hidden paths inside writable ones.
 _TIER = "base-container"
 _REFUSED_RE = re.compile(
-    r"Access is denied|Access to the path .* is denied|Permission denied|\bEPERM\b|\bEACCES\b")
+    # PowerShell 7 wraps its message over several lines, which start with "|".
+    r"Access is denied|Access[\s|]+to[\s|]+the[\s|]+path\b[\s\S]{1,600}?\bdenied\b|Permission denied|\bEPERM\b|\bEACCES\b")
 
 _probe_lock = threading.Lock()
 _probed: set = set()
@@ -80,9 +81,29 @@ def refused(text: str) -> bool:
     return bool(_REFUSED_RE.search(text)) or (bool(local) and local in text)
 
 
+def _through_link_in(path: str, folders: Sequence[str]) -> bool:
+    """Whether ``path`` goes through a link in one of ``folders``, which a command could replace."""
+    from agent.security.sandbox import _inside, _real
+
+    while os.path.dirname(path) != path:
+        parent = os.path.dirname(path)
+        try:
+            target = os.readlink(path)
+        except OSError:
+            target = None
+        if target is not None:
+            folder = _real(parent)
+            target = os.path.normpath(os.path.join(folder, target.replace("\\\\?\\", "", 1)))
+            if any(_inside(folder, f) for f in folders) or _through_link_in(target, folders):
+                return True
+        path = parent
+    return False
+
+
 def _find(writable: Sequence[str]) -> Optional[str]:
-    """``wxc-exec.exe`` in ``MXC_BIN_DIR`` or on PATH. Relative folders and
-    writable ones on PATH are skipped: a command could have put one there."""
+    """``wxc-exec.exe`` in ``MXC_BIN_DIR`` or on PATH. Relative folders, links in
+    writable folders and writable ones on PATH are skipped: a command could have
+    put one there."""
     from agent.security.sandbox import _inside, _real
 
     machine = os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or ""
@@ -97,7 +118,7 @@ def _find(writable: Sequence[str]) -> Optional[str]:
             folders.append(folder)
     for folder in folders:
         exe = os.path.join(folder, "wxc-exec.exe")
-        if os.path.isabs(folder) and os.path.isfile(exe):
+        if os.path.isabs(folder) and os.path.isfile(exe) and not _through_link_in(exe, writable):
             return _real(exe)
     return None
 
@@ -113,6 +134,8 @@ def _check(exe: str) -> None:
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            if probe.returncode != 0:
+                raise ValueError(f"exit code {probe.returncode}")
             tier = json.loads(probe.stdout.decode("utf-8", errors="replace"))["tier"]
         except Exception as e:
             raise SandboxRefused(f"'{exe} --probe' failed ({e}).") from e

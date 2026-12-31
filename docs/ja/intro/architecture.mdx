@@ -109,7 +109,7 @@ Agent のシステムワークスペースはデフォルトで `~/cow` にあ�
   - 独立した設定にしているのは、公式の MXC ビルドが無効にできない[必須テレメトリ](https://github.com/microsoft/mxc/blob/main/docs/telemetry.md)を Microsoft に送信するためです。`sandbox` だけを有効にしても MXC は起動しません。
   - Windows 11 ビルド 26100.9278 (24H2)、26200.9278 (25H2)、26300.9550、28000.2804 (26H1) 以降と、Python 3.8 以降が必要です。
   - MXC は自分でインストールします。[リリース](https://github.com/microsoft/mxc/releases)の `mxc-release-binaries.zip` を展開するか、npm パッケージ [`@microsoft/mxc-sdk`](https://www.npmjs.com/package/@microsoft/mxc-sdk) の `bin` フォルダーを使います。環境変数 `MXC_BIN_DIR` に `x64\wxc-exec.exe`（Arm では `arm64`）を含むフォルダーを設定するか、`wxc-exec.exe` のあるフォルダーを `PATH` に追加して、CowAgent を再起動してください。
-  - MXC が見つからない、Windows が古い、または境界を強制できない場合、コマンドは実行されず、エラーに理由が示されます。サンドボックスなしの実行に切り替わることはありません。
+  - MXC が見つからない、Windows が古い、または境界を強制できない場合、コマンドは実行されず、エラーに理由が示されます。サンドボックスなしの実行に切り替わることはありません。コマンドと環境変数の合計が約 24 KB を超える場合も実行されません。
   - Windows では[外部 Agent](/ja/multi-agent/external) は対象外です。
 - **`sandbox_network`**：`false` にすると、サンドボックス内のコマンドから外部ネットワークへのアクセスも遮断します。
 - **`sandbox_hidden_paths`**：サンドボックス内のコマンドが読み書きできない追加のパス。例：`["~/.ssh", "~/.aws"]`。作業ディレクトリや書き込み可能ディレクトリを含むパスはスキップされます。`env_config` で追加したキーは、スキルが使うため引き続き環境変数としてコマンドに渡されます。
