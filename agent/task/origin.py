@@ -35,6 +35,10 @@ def origin_from_context(context: Optional[Context]) -> Dict[str, Any]:
         person = member_of(context)
         if person is not None:
             origin["member_id"] = person.id
+        # The message that asked, for notices to quote.
+        msg_id = getattr(msg, "msg_id", None) if msg is not None else None
+        if msg_id:
+            origin["quote"] = {"msg_id": str(msg_id), "receiver": origin["receiver"]}
         staff_id = getattr(msg, "sender_staff_id", None) if msg is not None else None
         if staff_id:
             origin["dingtalk_sender_staff_id"] = staff_id
@@ -97,6 +101,10 @@ def delivery_context(origin: dict, content: str = "") -> Context:
     context["session_id"] = origin.get("session_id") or origin.get("receiver") or ""
     context["agent_id"] = origin.get("agent_id") or ""
     context["channel_type"] = channel_type
+    quote = origin.get("quote") or {}
+    # Not when the notice was redirected to another chat.
+    if quote.get("msg_id") and quote.get("receiver") == origin.get("receiver"):
+        context["reply_to_msg_id"] = quote["msg_id"]
     if origin.get("instance_id"):
         context["instance_id"] = origin["instance_id"]
     if channel_type == "web":

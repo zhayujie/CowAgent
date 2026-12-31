@@ -562,9 +562,9 @@ class TaskStore:
             finally:
                 conn.close()
 
-    def add_follower(self, task_id: int, session_id: str, channel_type: str) -> None:
-        """Note another conversation that asked this task for more, so the next
-        result is written there too."""
+    def note_follow_up(self, task_id: int, conversation: dict) -> None:
+        """Note the chat that asked this task for more: another conversation
+        gets the next result too, and notices quote the asking message."""
         with self._lock:
             conn = self._connect()
             try:
@@ -574,10 +574,13 @@ class TaskStore:
                     return
                 origin = self._task_row(row)["origin"]
                 followers = origin.get("followers") or []
-                entry = {"session_id": session_id, "channel_type": channel_type}
-                if session_id == origin.get("session_id") or entry in followers:
-                    return
-                origin["followers"] = followers + [entry]
+                entry = {"session_id": conversation["session_id"],
+                         "channel_type": conversation.get("channel_type") or ""}
+                if entry["session_id"] != origin.get("session_id") and entry not in followers:
+                    origin["followers"] = followers + [entry]
+                if conversation.get("msg_id"):
+                    origin["quote"] = {"msg_id": conversation["msg_id"],
+                                       "receiver": conversation.get("receiver") or ""}
                 conn.execute("UPDATE tasks SET origin = ? WHERE id = ?",
                              (json.dumps(origin, ensure_ascii=False), int(task_id)))
                 conn.commit()

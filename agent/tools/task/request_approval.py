@@ -103,6 +103,7 @@ class RequestApprovalTool(BaseTool):
         if approval.pop("is_new", False):
             from agent.task.notify import notify_approval_pending
 
+            self._send_files_first(agent, task, approval)
             try:
                 notify_approval_pending(approval, task)
             except Exception as e:
@@ -117,6 +118,23 @@ class RequestApprovalTool(BaseTool):
             ),
             display=i18n.t(f"等待确认 #{approval['id']}：{title}", f"Waiting for approval #{approval['id']}: {title}"),
         )
+
+    @staticmethod
+    def _send_files_first(agent, task: dict, approval: dict) -> None:
+        """What the round has made so far is what the approver is asked about,
+        so it goes out ahead of the request."""
+        files = getattr(getattr(agent, "stream_executor", None), "files_to_send", None)
+        if not files:
+            return
+        try:
+            from agent.task import runner
+
+            bridge = runner._get_bridge()
+            replies = [bridge._create_file_reply(f, "") for f in files]
+            if runner.send_round_files(approval.get("origin"), task, replies):
+                files.clear()  # sent: not again with the round's reply
+        except Exception as e:
+            logger.warning(f"[Task] Sending files before approval #{approval.get('id')} failed: {e}")
 
 
 def _options(raw) -> list:

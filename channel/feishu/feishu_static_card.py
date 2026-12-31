@@ -52,8 +52,30 @@ def build_markdown_card(text: str) -> dict:
     }
 
 
+_TASK_HEADING = re.compile(
+    r"\**(?:【(?:任务 #\d+ [^】\n]+|待审批 #\d+)】|\[(?:Task #\d+ [a-z]+|Approval #\d+)\])[^\n]*")
+_HEADING_COLORS = (("已完成", "green"), (" done]", "green"), ("执行失败", "red"), (" failed]", "red"),
+                   ("待审批", "orange"), ("[Approval", "orange"))
+
+
+def build_task_card(text: str) -> Optional[dict]:
+    """A task notice as a card whose coloured title is its first line; None
+    for any other text."""
+    heading, _, body = text.partition("\n")
+    if not _TASK_HEADING.match(heading):
+        return None
+    title = heading.strip().strip("*")
+    color = next((color for word, color in _HEADING_COLORS if word in title), "blue")
+    card = build_markdown_card(body.strip() or " ")
+    card["header"] = {"template": color, "title": {"tag": "plain_text", "content": title}}
+    return card
+
+
 def build_text_delivery(text: str) -> Tuple[str, str]:
     """Return the Feishu ``msg_type`` and serialized content for a text reply."""
+    card = build_task_card(text)
+    if card:
+        return "interactive", json.dumps(card, ensure_ascii=False)
     if contains_markdown(text):
         return "interactive", json.dumps(build_markdown_card(text), ensure_ascii=False)
     return "text", json.dumps({"text": text}, ensure_ascii=False)

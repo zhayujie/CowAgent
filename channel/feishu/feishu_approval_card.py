@@ -67,6 +67,10 @@ def _reply_hint(aid: int) -> Dict[str, Any]:
                  size="notation")
 
 
+def _ref(task: Optional[dict]) -> str:
+    return f"#{task['id']} {_clip(task.get('title') or '', 40)} · " if task else ""
+
+
 def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> Dict[str, Any]:
     aid = int(approval["id"])
     label = approval.get("label") or ""
@@ -105,7 +109,7 @@ def build_pending_card(approval: dict, task: Optional[dict], receiver: str) -> D
         "config": {"update_multi": True, "enable_forward_interaction": False},
         "header": {
             "template": "orange",
-            "title": {"tag": "plain_text", "content": i18n.t(f"待审批 #{aid} · {label}", f"Approval #{aid} · {label}")},
+            "title": {"tag": "plain_text", "content": _ref(task) + i18n.t(f"待审批 #{aid} · {label}", f"Approval #{aid} · {label}")},
         },
         "body": {"elements": _facts(approval, task) + [form, _reply_hint(aid)]},
     }
