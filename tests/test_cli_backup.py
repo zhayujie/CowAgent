@@ -493,7 +493,8 @@ def test_multi_agent_restore_reuses_matching_local_destinations(tmp_path):
     }
 
 
-def test_multi_agent_restore_reuses_the_local_roster_file(tmp_path):
+@pytest.mark.parametrize("has_config", [True, False])
+def test_multi_agent_restore_reuses_the_local_roster_file(tmp_path, monkeypatch, has_config):
     source_data = tmp_path / "source-data"
     source_primary = tmp_path / "source-primary"
     source_research = tmp_path / "source-research"
@@ -515,14 +516,19 @@ def test_multi_agent_restore_reuses_the_local_roster_file(tmp_path):
     create_backup_archive(archive, source_data, source_primary)
 
     target_data = tmp_path / "target-data"
-    local_primary = tmp_path / "local-primary"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for name in ("agent_workspace", "AGENT_WORKSPACE", "COW_SERVICE_AGENT_WORKSPACE"):
+        monkeypatch.delenv(name, raising=False)
+    local_primary = tmp_path / ("local-primary" if has_config else "cow")
     local_research = tmp_path / "local-research"
     local_primary.mkdir()
     local_research.mkdir()
     # What a current install leaves behind once the roster has moved out of
     # config.json: the file beside the workspaces holds it, config.json holds
     # none of it.
-    _write_json(target_data / "config.json", {"agent_workspace": str(local_primary)})
+    if has_config:
+        _write_json(target_data / "config.json", {"agent_workspace": str(local_primary)})
     _write_json(
         local_primary / "agents" / team.FILE_NAME,
         {
@@ -544,6 +550,20 @@ def test_multi_agent_restore_reuses_the_local_roster_file(tmp_path):
         "primary": None,
         "research": str(local_research.resolve()),
     }
+
+
+def test_selected_file_rollback_does_not_expand_the_roster(tmp_path):
+    workspace = tmp_path / "workspace"
+    _write_json(workspace / "agents" / team.FILE_NAME, {"agents": [{"id": "primary"}, {"id": "other"}]})
+    selected = workspace / "MEMORY.md"
+    selected.write_bytes(b"previous")
+    archive = tmp_path / "rollback.zip"
+
+    create_backup_archive(archive, tmp_path / "data", workspace, workspace_files=[selected])
+
+    with zipfile.ZipFile(archive) as bundle:
+        assert sorted(bundle.namelist()) == ["manifest.json", "workspace/MEMORY.md"]
+        assert json.loads(bundle.read("manifest.json"))["version"] == 1
 
 
 def test_multi_agent_restore_rejects_manifest_registry_mismatch(tmp_path):
