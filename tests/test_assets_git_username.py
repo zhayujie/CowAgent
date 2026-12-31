@@ -2,7 +2,6 @@
 
 from types import SimpleNamespace
 
-from agent.assets import service as service_mod
 from agent.assets.service import AssetService
 
 
