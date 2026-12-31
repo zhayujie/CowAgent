@@ -98,6 +98,16 @@ CREATE TABLE IF NOT EXISTS member_env (
 );
 CREATE INDEX IF NOT EXISTS idx_member_env_member ON member_env(member_id);
 
+-- An Agent's variables; see agent.env_layers.
+CREATE TABLE IF NOT EXISTS agent_env (
+    id         INTEGER PRIMARY KEY,
+    agent_id   TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    value      TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_agent_env_agent ON agent_env(agent_id);
+
 -- How the team page is arranged; see agent.org.
 CREATE TABLE IF NOT EXISTS team_folders (
     id         INTEGER PRIMARY KEY,
@@ -214,17 +224,21 @@ def _load() -> Dict[str, Any]:
         rows: List[dict] = []
         identities: List[dict] = []
         env: Dict[str, Dict[str, str]] = {}
+        agent_env: Dict[str, Dict[str, str]] = {}
         if os.path.exists(path):
             with _db() as conn:
                 rows = [dict(r) for r in conn.execute("SELECT * FROM members ORDER BY id")]
                 identities = [dict(r) for r in conn.execute("SELECT * FROM member_identities ORDER BY id")]
                 for r in conn.execute("SELECT * FROM member_env ORDER BY name"):
                     env.setdefault(r["member_id"], {})[r["name"]] = r["value"]
+                for r in conn.execute("SELECT * FROM agent_env ORDER BY name"):
+                    agent_env.setdefault(r["agent_id"], {})[r["name"]] = r["value"]
         _cache = {
             "path": path,
             "rows": {r["member_id"]: r for r in rows},
             "identities": identities,
             "env": env,
+            "agent_env": agent_env,
         }
         return _cache
 
@@ -602,45 +616,54 @@ def env_of(member_id: str) -> Dict[str, str]:
 
 
 def env_for(agent) -> Dict[str, str]:
-    """The variables a command of this Agent gets on top of the shared ones."""
-    try:
-        person = turn_member(agent)
-        return env_of(person.id) if person is not None else {}
-    except Exception as e:
-        logger.warning(f"[Members] Variables of their own unavailable: {e}")
-        return {}
+    """The variables a command of this Agent gets on top of the shared ones:
+    the Agent's, then those of whoever the turn is for."""
+    from agent.env_layers import overrides
+
+    return overrides(agent)
 
 
 def all_env() -> List[tuple]:
-    """Every member's variables as ``(name, value)``."""
-    return [pair for own in _load()["env"].values() for pair in own.items()]
+    """Every member's and Agent's variables as ``(name, value)``."""
+    data = _load()
+    return [pair for kind in ("env", "agent_env") for own in data[kind].values() for pair in own.items()]
 
 
-def set_env(member_id: str, name: Any, value: Any) -> None:
-    from agent.permission.policy import env_key_reaches_process
+def check_var(name: str, value: str) -> None:
+    """Whether a variable may be kept, whichever layer it is for."""
+    from agent.env_layers import name_blocked
 
-    name, value = str(name or "").strip(), str(value or "").strip()
-    if get(member_id) is None:
-        raise MemberError("not_found", i18n.t("成员不存在", "Member not found"))
     if not _ENV_NAME_RE.match(name):
         raise MemberError("env_name", i18n.t("变量名只能包含字母、数字和下划线，且不能以数字开头",
                                              "A variable name takes letters, digits and underscores, "
                                              "and cannot start with a digit"))
-    if env_key_reaches_process(name):
+    if name_blocked(name):
         raise MemberError("env_reserved", i18n.t(f"{name} 会影响程序的运行方式，不能设置",
                                                  f"{name} changes how programs run and cannot be set"))
-    if not value or len(value) > ENV_VALUE_MAX or "\0" in value:
-        raise MemberError("env_value", i18n.t("变量值不能为空，且不超过 16 KB",
-                                              "A value is required, up to 16 KB"))
+    if not value or len(value) > ENV_VALUE_MAX or any(c in value for c in "\0\r\n"):
+        raise MemberError("env_value", i18n.t("变量值不能为空、不能换行，且不超过 16 KB",
+                                              "A value is required, on one line, up to 16 KB"))
+
+
+def _store_var(table: str, key: str, owner_id: str, name: str, value: str) -> None:
+    """``table`` and ``key`` are this module's own names, never input."""
     with _db(write=True) as conn:
         now = time.time()
-        if conn.execute("UPDATE member_env SET value = ?, updated_at = ? WHERE member_id = ? AND name = ?",
-                        (value, now, member_id, name)).rowcount:
+        if conn.execute(f"UPDATE {table} SET value = ?, updated_at = ? WHERE {key} = ? AND name = ?",
+                        (value, now, owner_id, name)).rowcount:
             return
-        if conn.execute("SELECT COUNT(*) FROM member_env WHERE member_id = ?", (member_id,)).fetchone()[0] >= ENV_MAX:
+        if conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {key} = ?", (owner_id,)).fetchone()[0] >= ENV_MAX:
             raise MemberError("env_full", i18n.t(f"最多 {ENV_MAX} 个变量", f"At most {ENV_MAX} variables"))
-        conn.execute("INSERT INTO member_env (member_id, name, value, updated_at) VALUES (?, ?, ?, ?)",
-                     (member_id, name, value, now))
+        conn.execute(f"INSERT INTO {table} ({key}, name, value, updated_at) VALUES (?, ?, ?, ?)",
+                     (owner_id, name, value, now))
+
+
+def set_env(member_id: str, name: Any, value: Any) -> None:
+    name, value = str(name or "").strip(), str(value or "").strip()
+    if get(member_id) is None:
+        raise MemberError("not_found", i18n.t("成员不存在", "Member not found"))
+    check_var(name, value)
+    _store_var("member_env", "member_id", member_id, name, value)
 
 
 def delete_env(member_id: str, name: str) -> bool:
@@ -649,6 +672,27 @@ def delete_env(member_id: str, name: str) -> bool:
     with _db(write=True) as conn:
         return conn.execute("DELETE FROM member_env WHERE member_id = ? AND name = ?",
                             (member_id, name)).rowcount > 0
+
+
+def agent_env_of(agent_id: str) -> Dict[str, str]:
+    return dict(_load()["agent_env"].get(agent_id or "", {}))
+
+
+def set_agent_env(agent_id: str, name: Any, value: Any) -> None:
+    name, value = str(name or "").strip(), str(value or "").strip()
+    check_var(name, value)
+    _store_var("agent_env", "agent_id", agent_id, name, value)
+
+
+def delete_agent_env(agent_id: str, name: Optional[str] = None) -> bool:
+    """One variable of an Agent, or all of them when ``name`` is None."""
+    if not db_exists():
+        return False
+    where, params = "agent_id = ?", [agent_id]
+    if name is not None:
+        where, params = where + " AND name = ?", params + [name]
+    with _db(write=True) as conn:
+        return conn.execute(f"DELETE FROM agent_env WHERE {where}", params).rowcount > 0
 
 
 # --- tasks -----------------------------------------------------------------------

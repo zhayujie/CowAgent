@@ -702,3 +702,20 @@ button.composer-menu-item.joined:hover .joined-remove { display: inline; color: 
     .agent-detail.hidden { display: none; }
     .agent-detail.hidden::before { content: none; }
 }
+
+/* -- variables in three layers ------------------------------------------- */
+.env-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.45); }
+.env-overlay.hidden { display: none; }
+.env-modal { width: min(640px, 100%); max-height: 90vh; overflow-y: auto; padding: 20px; border-radius: 14px; background: #fff; color: rgb(var(--cw-slate-700)); }
+.dark .env-modal { background: #1c1c1f; color: rgb(var(--cw-slate-200)); }
+.env-head, .env-layer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.env-head h3 { font-size: 16px; font-weight: 600; }
+.env-layer { margin-top: 18px; }
+.env-layer-head { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.env-agent { width: auto; }
+.env-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
+.env-name { overflow: hidden; text-overflow: ellipsis; font-family: monospace; }
+.env-over, .env-empty { font-size: 12px; opacity: .6; }
+.env-add { display: grid; grid-template-columns: 1fr 1fr auto; align-items: stretch; gap: 8px; margin-top: 6px; }
+.env-warning { margin-top: 10px; font-size: 12px; color: #b45309; }
+.env-warning i { margin-right: 6px; }

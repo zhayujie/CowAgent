@@ -38,6 +38,7 @@ from common.media_download import MediaTooLargeError, read_response, save_respon
 from common.pdf_text import pdf_page_text
 from common.text_encoding import decode_text, is_certain
 from config import conf
+from agent import env_layers
 
 
 DEFAULT_TIMEOUT = 30
@@ -173,7 +174,7 @@ def _fetch_provider() -> str:
 def _deepseek_api_key() -> str:
     """The DeepSeek model key, which the Fetch API also accepts."""
     key = _conf_str(conf().get("deepseek_api_key"), "")
-    return key or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    return env_layers.override("DEEPSEEK_API_KEY") or key or os.environ.get("DEEPSEEK_API_KEY", "").strip()
 
 
 def _olostep_api_key() -> str:
@@ -181,7 +182,7 @@ def _olostep_api_key() -> str:
     tools_cfg = conf().get("tools") or {}
     block = tools_cfg.get("web_search") or {} if isinstance(tools_cfg, dict) else {}
     key = _conf_str(block.get("olostep_api_key") if isinstance(block, dict) else "", "")
-    return key or os.environ.get("OLOSTEP_API_KEY", "").strip()
+    return env_layers.override("OLOSTEP_API_KEY") or key or os.environ.get("OLOSTEP_API_KEY", "").strip()
 
 
 def _extract_charset_from_content_type(content_type: str) -> Optional[str]:

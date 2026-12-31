@@ -10,6 +10,7 @@ URLS against this module's globals; see build_app at the bottom.
 
 import web
 
+from channel.web.api.env_vars import EnvVarsHandler
 from channel.web.api.agents import (  # noqa: F401
     AgentAvatarHandler, AgentCoreFileHandler, AgentsHandler,
 )
@@ -142,6 +143,7 @@ URLS = (
     '/api/device', 'DeviceSelfHandler',
     '/api/devices/revoke_others', 'DevicesRevokeOthersHandler',
     '/api/devices/(d_[0-9a-f]+)', 'DeviceHandler',
+    '/api/env', 'EnvVarsHandler',
     '/api/members', 'MembersHandler',
     '/api/members/contacts', 'MemberContactsHandler',
     '/api/members/([a-z0-9_]+)', 'MemberHandler',
