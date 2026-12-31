@@ -46,6 +46,8 @@ export interface TaskTargetRef {
 }
 
 export interface BoardTask {
+  /** False when the caller is not one of the approvers. */
+  can_approve?: boolean
   id: number
   agent_id: string
   title: string
@@ -128,6 +130,9 @@ export interface BoardApproval {
   origin_channel: string
   origin_session_id: string
   task_title?: string
+  /** False when the caller is not one of the approvers; absent without members. */
+  can_decide?: boolean
+  approvers?: { id: string; name: string }[]
   /** What asked when not a task's run, e.g. 'asset_conflict'; empty for an Agent's request. */
   kind?: string
   /** What `kind` needs to settle the decision. */

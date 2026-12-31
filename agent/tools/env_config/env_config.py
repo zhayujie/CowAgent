@@ -165,9 +165,10 @@ class EnvConfig(BaseTool):
         return False
     
     def _own_env(self, args: Dict[str, Any]) -> Optional[ToolResult]:
-        """The call for a member who is not an admin: they change variables of
-        their own and see those over the shared ones. None for anyone who
-        works on the shared ones, which is everybody without members."""
+        """The call for anyone but the owner: they change variables of their own
+        and see those over the shared ones, so a token told in chat stays
+        theirs. None for those who work on the shared ones, which is everybody
+        without members."""
         from agent import members
         from agent.guest.contacts import is_admin_turn
 
@@ -180,7 +181,7 @@ class EnvConfig(BaseTool):
             if action in ("set", "delete") and not is_admin_turn(getattr(agent, "_current_context", None)):
                 return ToolResult.fail("Error: only an admin can change the variables everyone here shares.")
             return None
-        if person.is_admin:
+        if person.is_owner or not person.id:
             return None
         own = members.env_of(person.id)
         if action == "set":

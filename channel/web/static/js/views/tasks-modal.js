@@ -31,7 +31,7 @@ function taskStaysInConsole() {
 
 function applyTaskPeople(action) {
     action.notify_member = selectedTaskInstanceId.startsWith('@') ? selectedTaskInstanceId.slice(1) : '';
-    action.approver = getDropdownValue(document.getElementById('task-edit-approver')) || '';
+    action.approvers = document.getElementById('task-edit-approver')._approvers || [];
 }
 
 function isConsoleOnlyAction(action) {
@@ -371,7 +371,7 @@ function openTaskCreateModal(preset) {
     // instance (an instance binds to one Agent).
     delete document.getElementById('task-edit-agent').dataset.ready;
     mountBoardModelPicker(document.getElementById('task-edit-model'));
-    mountApproverPicker(document.getElementById('task-edit-approver'), '');
+    mountApproverPicker(document.getElementById('task-edit-approver'), []);
     loadTaskInstances();
 
     updateTaskScheduleFields();
@@ -513,7 +513,7 @@ function openTaskEditModal(task) {
     initTaskActionDropdown(action.type || 'send_message');
     receiverInput.value = action.receiver || '';
     contentInput.value = action.content || action.task_description || '';
-    mountApproverPicker(document.getElementById('task-edit-approver'), action.approver || '');
+    mountApproverPicker(document.getElementById('task-edit-approver'), action.approvers || [action.approver]);
     mountBoardModelPicker(document.getElementById('task-edit-model'),
         action.model ? `${action.provider || ''}\n${action.model}` : '');
 

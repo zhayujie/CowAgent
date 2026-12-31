@@ -189,13 +189,13 @@ _TASK_FIELDS = (
 
 # Whose inbox a result or an approval lands in.
 _RESULT_FOR = "COALESCE(NULLIF(notify_member_id, ''), member_id)"
-_APPROVAL_FOR = "COALESCE(NULLIF(approver_id, ''), NULLIF(notify_member_id, ''), member_id)"
 
 
 def _origin_people(origin: Optional[dict]) -> Dict[str, str]:
     origin = origin or {}
+    named = origin.get("approvers") or [origin.get("approver")]
     return {"notify_member_id": str(origin.get("notify_member") or ""),
-            "approver_id": str(origin.get("approver") or "")}
+            "approver_id": ",".join(str(i) for i in named if i)}
 
 
 def _inbox_where(inbox: Optional[dict], column: str) -> Tuple[str, List[Any]]:
@@ -206,17 +206,6 @@ def _inbox_where(inbox: Optional[dict], column: str) -> Tuple[str, List[Any]]:
     if not others:
         return "", []
     return f"{column} NOT IN ({','.join('?' * len(others))})", others
-
-
-def _approval_inbox_where(inbox: Optional[dict]) -> Tuple[str, List[Any]]:
-    if inbox and inbox.get("only"):
-        return f"task_id IN (SELECT id FROM tasks WHERE {_APPROVAL_FOR} = ?)", [inbox["only"]]
-    others = list((inbox or {}).get("but") or [])
-    if not others:
-        return "", []
-    # Those of no task at all stay in: nobody else would see them.
-    marks = ",".join("?" * len(others))
-    return f"task_id NOT IN (SELECT id FROM tasks WHERE {_APPROVAL_FOR} IN ({marks}))", others
 
 
 def in_inbox(task: Dict[str, Any], inbox: Optional[dict]) -> bool:
@@ -1045,7 +1034,7 @@ class TaskStore:
         if before_id is not None:
             clauses.append("id < ?")
             params.append(int(before_id))
-        mine, people = _approval_inbox_where(inbox)
+        mine, people = self._approval_inbox_where(inbox)
         if mine:
             clauses.append(mine)
             params.extend(people)
@@ -1061,9 +1050,34 @@ class TaskStore:
                 conn.close()
         return [self._approval_row(r) for r in rows]
 
+    def _approval_inbox_where(self, inbox: Optional[dict]) -> Tuple[str, List[Any]]:
+        """Approvals in one inbox: those of tasks its person is an approver
+        of. Who that is depends on which accounts are still around."""
+        only = (inbox or {}).get("only")
+        others = set((inbox or {}).get("but") or [])
+        if not only and not others:
+            return "", []
+        from agent.members import approvers_of
+
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT id, origin FROM tasks WHERE id IN (SELECT task_id FROM approvals)").fetchall()
+            finally:
+                conn.close()
+        found = []
+        for row in rows:
+            approvers = approvers_of(json.loads(row["origin"] or "{}"))
+            if (only in approvers) if only else others.intersection(approvers):
+                found.append(int(row["id"]))
+        ids = ",".join(map(str, found)) or "NULL"
+        # The owner keeps those of no task at all: nobody else would see them.
+        return f"task_id {'IN' if only else 'NOT IN'} ({ids})", []
+
     def count_pending(self, inbox: Optional[dict] = None) -> int:
         sql, params = "SELECT COUNT(*) FROM approvals WHERE status = ?", [PENDING]
-        mine, people = _approval_inbox_where(inbox)
+        mine, people = self._approval_inbox_where(inbox)
         if mine:
             sql += f" AND {mine}"
             params.extend(people)

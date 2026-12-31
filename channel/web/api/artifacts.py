@@ -174,6 +174,7 @@ class ArtifactAddHandler:
 
             path = os.path.realpath(os.path.expanduser(str(data.get("path") or "").strip()))
             if not data.get("path") or not os.path.isfile(path) \
+                    or not access.may_open(path) \
                     or not (access.current().is_admin or access.is_team_path(path)):
                 return json.dumps({"status": "error", "message": "file not found"})
             session_id = str(data.get("session_id") or "").strip()

@@ -53,6 +53,7 @@ const strings: { zh: Record<string, string>; en: Record<string, string> } = {
     task_desc_from_task: '由任务 #{id} 拆分',
     task_done_jump: '已完成，查看结果',
     task_wait_jump: '在等你审批',
+    task_wait_other: '在等审批人处理',
   },
   en: {
     task_page_back: 'Back to the task board',
@@ -107,6 +108,7 @@ const strings: { zh: Record<string, string>; en: Record<string, string> } = {
     task_desc_from_task: 'Split from task #{id}',
     task_done_jump: 'Done, see the result',
     task_wait_jump: 'Waiting for your approval',
+    task_wait_other: 'Waiting for an approver',
   },
 }
 

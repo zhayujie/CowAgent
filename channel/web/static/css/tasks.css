@@ -1543,3 +1543,7 @@
 .dark .cal-pop-opt { color: rgb(var(--cw-slate-200)); }
 .dark .cal-pop-opt:hover { background: rgba(255, 255, 255, 0.06); }
 
+
+.approver-list { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.approver-option { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.approval-approvers { margin-top: 6px; font-size: 12px; opacity: .65; }

@@ -86,24 +86,11 @@ function _memberInput(id, label, value, attrs) {
     </div>`;
 }
 
-function _memberRoleSeg(id, role, onclick) {
-    return `<div class="agent-field">
-        ${fieldLabelWithTip(t('members_role'), t('members_role_tip'))}
-        <div id="${id}" class="agent-seg" role="group">${['member', 'admin'].map(r =>
-            `<button type="button" class="agent-seg-btn${r === role ? ' active' : ''}" data-role="${r}" onclick="${onclick}(this)">${escapeHtml(accountRoleLabel(r))}</button>`).join('')}
-        </div>
-    </div>`;
-}
-
-function pickMemberRole(btn) {
-    btn.parentElement.querySelectorAll('.agent-seg-btn').forEach(b => b.classList.toggle('active', b === btn));
-}
-
 function _renderMemberHead(member) {
     document.getElementById('member-detail-identity').innerHTML = `${memberAvatarHTML(member, 56)}
         <div class="min-w-0">
             <div class="text-lg font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(member.name)}</div>
-            <div class="text-xs text-slate-400 truncate">${escapeHtml(accountRoleLabel(member.role))}</div>
+            <div class="text-xs text-slate-400 truncate">${member.role === 'owner' ? escapeHtml(accountRoleLabel(member.role)) : ''}</div>
         </div>`;
 }
 
@@ -128,15 +115,18 @@ function renderMemberDetail() {
         _memberInput('member-username', t('members_username'), member.username,
             `autocomplete="off" spellcheck="false"${runs ? '' : ' disabled'}`),
     ];
-    if (runs && !mine && !owner) fields.push(_memberRoleSeg('member-role', member.role, 'pickMemberRole'));
-    fields.push(`<div class="agent-field">
-        <label class="agent-field-label">${escapeHtml(t('members_password'))}</label>
-        ${_memberPasswordHTML(member)}
-    </div>`);
-    fields.push(`<div class="agent-field">
-        ${fieldLabelWithTip(t('members_im'), t('members_im_tip'))}
-        <div id="member-im">${_memberImHTML(member)}</div>
-    </div>`);
+    // A password or a linked chat account lets one act as that person, so
+    // they are the person's own (or the owner's) to set.
+    if (mine || viewerOwner) {
+        fields.push(`<div class="agent-field">
+            <label class="agent-field-label">${escapeHtml(t('members_password'))}</label>
+            ${_memberPasswordHTML(member)}
+        </div>`);
+        fields.push(`<div class="agent-field">
+            ${fieldLabelWithTip(t('members_im'), t('members_im_tip'))}
+            <div id="member-im">${_memberImHTML(member)}</div>
+        </div>`);
+    }
     // Alone on the instance there is nobody to keep an account from.
     if (member.env && (membersList.length > 1 || member.env.length)) {
         fields.push(`<div class="agent-field">
@@ -196,8 +186,6 @@ function saveMember() {
     const value = id => document.getElementById(id)?.value;
     const body = { name: value('member-name').trim() };
     if (accountIsAdmin()) body.username = value('member-username').trim();
-    const role = document.querySelector('#member-role .agent-seg-btn.active')?.dataset.role;
-    if (role) body.role = role;
     if (value('member-password')) {
         body.password = value('member-password');
         body.current_password = value('member-password-current') || '';
@@ -470,7 +458,6 @@ function openMemberCreateForm(contact) {
         _memberInput('member-new-name', t('members_name'), contact ? contact.name : '', 'maxlength="40" autocomplete="off"'),
         _memberInput('member-new-username', t('members_username'), '', 'autocomplete="off" spellcheck="false"'),
         _memberInput('member-new-password', t('members_password_initial'), '', 'type="password" autocomplete="new-password"'),
-        _memberRoleSeg('member-new-role', 'member', 'pickMemberRole'),
         membersPasswordSet ? '' : `<div class="agent-field">
             ${fieldLabelWithTip(t('members_own_password'), t('members_own_password_tip'))}
             <input id="member-own-password" type="password" class="agent-input" autocomplete="new-password">
@@ -493,7 +480,6 @@ async function createMember() {
         name: value('member-new-name').trim(),
         username: value('member-new-username').trim(),
         password: value('member-new-password'),
-        role: document.querySelector('#member-new-role .agent-seg-btn.active').dataset.role,
     };
     if (_memberCreateFrom) body.contact = { instance_id: _memberCreateFrom.instance_id, id: _memberCreateFrom.id };
     status.textContent = '';

@@ -131,6 +131,7 @@ class WorkspaceResolveHandler:
             if os.path.isabs(os.path.expanduser(raw_path)):
                 abs_path = os.path.realpath(rebase_moved_path(os.path.expanduser(raw_path)))
                 if not _is_path_allowed(abs_path) \
+                        or not access.may_open(abs_path) \
                         or not (access.current().is_admin or access.is_team_path(abs_path)):
                     return json.dumps({"status": "error", "message": "Path not allowed"})
                 is_dir = os.path.isdir(abs_path)

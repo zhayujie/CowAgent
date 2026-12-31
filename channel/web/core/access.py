@@ -111,16 +111,14 @@ def authorize() -> None:
     env = web.ctx.env
     method = env.get("REQUEST_METHOD", "GET").upper()
     path = env.get("PATH_INFO", "") or ""
-    if not (_READ_RE if method in ("GET", "HEAD") else _WRITE_RE).fullmatch(path):
-        # What is not listed does not open conversations.
-        if person.is_admin:
-            return
+    if not person.is_admin and not (_READ_RE if method in ("GET", "HEAD") else _WRITE_RE).fullmatch(path):
         raise forbidden()
     params = _params(env)
     for session_id in _sessions_named(path, params):
         if not may_use_session(person, session_id):
             raise forbidden("This conversation belongs to someone else")
-    if not person.is_admin and (path == "/api/file" or path.startswith("/api/workspace/")):
+    # Files holding keys are nobody's to open here: everyone has full rights.
+    if path == "/api/file" or path.startswith("/api/workspace/"):
         for value in params.get("path", ()):
             if is_private_path(value):
                 raise forbidden()
@@ -188,6 +186,14 @@ def claim_session(person: Member, session_id: str) -> None:
     members.claim_session(session_id, person.id)
 
 
+def require_self_or_owner(member_id: str) -> None:
+    """For what would let the caller act as someone else: their password and
+    the chat accounts linked to them."""
+    person = current()
+    if members.has_members() and not person.is_owner and member_id != person.id:
+        raise forbidden("Only that member or the owner can do this")
+
+
 def session_filter() -> Optional[Callable[[str], bool]]:
     """Which conversations to list for the caller: everyone sees their own.
     None when there is nothing to leave out."""
@@ -222,7 +228,7 @@ def may_open(real_path: str) -> bool:
     project they are in."""
     if not members.has_members():
         return True
-    return current().is_admin or not is_private_path(real_path)
+    return not is_private_path(real_path)
 
 
 def may_preview(real_path: str) -> bool:

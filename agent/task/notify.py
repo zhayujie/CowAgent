@@ -94,6 +94,11 @@ def approval_card(approval: dict, task: Optional[dict] = None) -> str:
     details = chat_details(str(approval.get("summary") or "")).strip()
     if len(details) > DETAILS_LIMIT:
         details = details[:DETAILS_LIMIT].rstrip() + "…"
+    from agent.task.approval import approver_names
+
+    who = approver_names((task or {}).get("origin")) if task else ""
+    if who:
+        reply = i18n.t(f"审批人：{who}", f"Approver: {who}") + "\n" + reply
     return "\n\n".join(p for p in (head, details, reply) if p)
 
 

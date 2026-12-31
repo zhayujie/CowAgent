@@ -40,9 +40,13 @@ function renderApprovalBlock(appr, opts) {
         ? `<button class="board-btn board-btn-ghost" data-view="diff"><i class="fas fa-code-compare"></i>${escapeHtml(t('assets_conflict_view'))}</button>`
         : '';
     const hint = appr.note_hint || t('approval_note_placeholder');
+    // Everyone may read it; only its approvers get the buttons.
+    const who = (appr.approvers || []).map(p => p.name).join(', ');
+    const whoLine = who ? `<div class="approval-approvers">${escapeHtml(t('board_field_approver'))}: ${escapeHtml(who)}</div>` : '';
     el.innerHTML = `
         <div class="approval-block-head">${head}<span class="aid">#${appr.id}</span></div>
         ${summary}
+        ${whoLine}
         <textarea class="approval-note" rows="1" placeholder="${escapeHtml(hint)}"></textarea>
         <div class="approval-block-foot">
             <div class="approval-actions">
@@ -52,6 +56,10 @@ function renderApprovalBlock(appr, opts) {
             ${toggle}
         </div>`;
     const noteBox = el.querySelector('.approval-note');
+    if (appr.can_decide === false) {
+        noteBox.classList.add('hidden');
+        el.querySelectorAll('.approval-actions [data-act]').forEach(btn => btn.remove());
+    }
     noteBox.addEventListener('click', (e) => e.stopPropagation());
     noteBox.addEventListener('input', () => {
         noteBox.style.height = 'auto';

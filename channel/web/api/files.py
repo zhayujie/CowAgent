@@ -380,7 +380,8 @@ class FileServeHandler:
             file_path = os.path.realpath(rebase_moved_path(file_path))
             if not _is_path_allowed(file_path):
                 raise web.notfound()
-            if not access.current().is_admin and not access.is_team_path(file_path):
+            if not access.may_open(file_path) \
+                    or not (access.current().is_admin or access.is_team_path(file_path)):
                 raise web.notfound()
             if not os.path.isfile(file_path):
                 raise web.notfound()

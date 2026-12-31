@@ -142,7 +142,14 @@ class Member:
 
     @property
     def is_admin(self) -> bool:
-        return self.is_owner or self.role == ADMIN
+        return has_full_rights(self)
+
+
+def has_full_rights(member: Member) -> bool:
+    """The one place that says who may do what an admin may. For now everyone
+    with an account; the stored role is kept for when that changes. A request
+    whose account is gone has no id and no role."""
+    return bool(member.id) or member.role == ADMIN
 
 
 # --- database ----------------------------------------------------------------
@@ -666,15 +673,43 @@ def may_settle(member: Optional[Member], task: Optional[dict]) -> bool:
     return bool(member.id) and member.id in (origin.get("member_id"), origin.get("notify_member"))
 
 
+def named_approvers(origin: Optional[dict]) -> List[str]:
+    """Those the task names to settle what it asks, as recorded."""
+    origin = origin or {}
+    # ``approver`` is how a single one was stored before.
+    named = origin.get("approvers") or [origin.get("approver")]
+    return [i for i in named if i]
+
+
+def starter_of(origin: Optional[dict]) -> str:
+    """Whoever set the task up; the owner once they have no account."""
+    starter = (origin or {}).get("member_id") or ""
+    return starter if starter and active(starter) else OWNER_ID
+
+
+def approvers_of(origin: Optional[dict]) -> List[str]:
+    """Who settles what a task asks: those named who are still around, else
+    whoever set it up, else the owner."""
+    named = [i for i in named_approvers(origin) if active(i)]
+    return named or [starter_of(origin)]
+
+
 def may_approve(member: Optional[Member], task: Optional[dict]) -> bool:
-    """Whether this person may settle what a task asks. Naming an approver
-    leaves it to them and the admins, not to whoever set the task up."""
+    """Whether this person may settle what a task asks. Full rights do not
+    count: only the approvers. What belongs to no task is anyone's with them."""
     if member is None:
         return False
-    if member.is_admin:
-        return True
-    approver = _named((task or {}).get("origin") or {}, "approver")
-    return member.id == approver if approver else may_settle(member, task)
+    if task is None:
+        return member.is_admin
+    return bool(member.id) and member.id in approvers_of(task.get("origin"))
+
+
+def may_change_approvers(member: Optional[Member], origin: Optional[dict]) -> bool:
+    """Whoever set the task up and its approvers, so nobody else can add
+    themselves and then approve."""
+    if member is None or not member.id:
+        return False
+    return member.id == starter_of(origin) or member.id in approvers_of(origin)
 
 
 def inbox_of(member: Member) -> Optional[Dict[str, Any]]:

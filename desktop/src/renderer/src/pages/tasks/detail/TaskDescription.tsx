@@ -81,7 +81,7 @@ const TaskDescription: React.FC<{ task: BoardTaskDetail; agent: Speaker }> = ({ 
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12.5px] text-warning cursor-pointer ${tint.warning}`}
             >
               <Hand size={12} />
-              <span>{t('task_wait_jump')}</span>
+              <span>{t(task.can_approve === false ? 'task_wait_other' : 'task_wait_jump')}</span>
               <ArrowDown size={12} />
             </button>
           </div>
