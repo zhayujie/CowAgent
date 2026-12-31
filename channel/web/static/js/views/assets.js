@@ -196,7 +196,7 @@ function _syncOffline(item) {
 }
 
 function openSyncSetup() {
-    syncSetup = { hub: 'self', url: '', token: '', link: '', code: '', busy: false, error: '' };
+    syncSetup = { hub: 'self', url: '', username: '', token: '', link: '', code: '', busy: false, error: '' };
     syncDialog = null;
     syncProgress = {};
     _renderSyncSetup();
@@ -289,6 +289,7 @@ function _syncSetupExtra() {
     if (s.hub === 'git') {
         return `<div class="sync-fields">
             ${_syncField('sync-git-url', t('assets_git_url'), s.url, 'https://github.com/you/cow-memory.git', 'syncSetup.url=this.value')}
+            ${_syncField('sync-git-username', t('assets_git_username'), s.username || '', '', 'syncSetup.username=this.value')}
             ${_syncField('sync-git-token', t('assets_git_token'), s.token, '', 'syncSetup.token=this.value', 'password', t('sync_git_token_hint'))}
         </div>`;
     }
@@ -380,7 +381,7 @@ async function startSync() {
         } else if (s.hub === 'code') {
             await _syncCall(null, { action: 'join', link, code: s.code.trim() });
         } else if (s.hub === 'git') {
-            await _syncCall(null, { action: 'git', url: s.url.trim(), token: s.token.trim() });
+            await _syncCall(null, { action: 'git', url: s.url.trim(), username: (s.username || '').trim(), token: s.token.trim() });
         } else {
             await _syncTrack(hub, () => _syncCall(hub, { action: 'host' }), true);
             await _syncTrack(self, async () => {

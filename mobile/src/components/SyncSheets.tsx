@@ -377,6 +377,7 @@ export function SyncSetupSheet({
   const [address, setAddress] = useState('');
   const [code, setCode] = useState('');
   const [url, setUrl] = useState('');
+  const [username, setUsername] = useState('');
   const [token, setToken] = useState('');
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -446,7 +447,7 @@ export function SyncSetupSheet({
       if (hub === 'self' && !target) {
         await syncCall(null, {action: 'host'}, selfName);
       } else if (hub === 'git' && !target) {
-        await syncCall(null, {action: 'git', url: url.trim(), token: token.trim()}, selfName);
+        await syncCall(null, {action: 'git', url: url.trim(), username: username.trim(), token: token.trim()}, selfName);
       } else if (hubServer) {
         const main = hubServer;
         await track(main.id, () => syncCall(main, {action: 'host'}, selfName), true);
@@ -529,6 +530,12 @@ export function SyncSetupSheet({
                 onChange={setUrl}
                 editable={!busy}
                 placeholder="https://github.com/you/cow-memory.git"
+              />
+              <Field
+                label={tr('assets_git_username')}
+                value={username}
+                onChange={setUsername}
+                editable={!busy}
               />
               <Field
                 label={tr('assets_git_token')}
