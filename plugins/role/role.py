@@ -169,10 +169,10 @@ class Role(Plugin):
                         break
                 if tag == "所有":
                     for role in self.roles.values():
-                        help_text += f"{role['title']}: {role['remark']}\n"
+                        help_text += f"{role['title']}: {role.get('remark', '')}\n"
                 elif tag in self.tags:
                     for role in self.tags[tag][1]:
-                        help_text += f"{role['title']}: {role['remark']}\n"
+                        help_text += f"{role['title']}: {role.get('remark', '')}\n"
                 else:
                     help_text = "未知角色类型。\n"
                     help_text += "目前的角色类型有: \n"
