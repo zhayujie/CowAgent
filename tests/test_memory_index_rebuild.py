@@ -104,6 +104,28 @@ def test_incremental_sync_retries_unusable_embeddings(manager, batch):
     assert manager.storage.search_vector([0.0, 1.0])[0].score == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_search_picks_up_edit_made_during_sync(manager, force):
+    note = manager.config.get_workspace() / "MEMORY.md"
+    note.write_text("orchard", encoding="utf-8")
+    manager.mark_dirty()
+
+    def embed(texts):
+        # The write tool finishes after the indexer has read the old note.
+        if any("orchard" in text for text in texts):
+            note.write_text("meadow", encoding="utf-8")
+            manager.mark_dirty()
+        return [[1.0, 0.0] for _ in texts]
+
+    manager.embedding_provider.embed_batch.side_effect = embed
+    asyncio.run(manager.sync(force=force))
+
+    hits = asyncio.run(manager.search("meadow", min_score=0))
+    assert any("meadow" in hit.snippet for hit in hits)
+    assert not manager.storage.search_keyword("orchard")
+    assert not manager._dirty
+
+
 def test_rebuild_rejects_mixed_vector_dimensions(manager):
     note = manager.config.get_workspace() / "MEMORY.md"
     note.write_text("orchard", encoding="utf-8")

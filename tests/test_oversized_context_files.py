@@ -7,8 +7,8 @@
 """
 
 import unittest
+from contextlib import closing
 from pathlib import Path
-from unittest.mock import MagicMock
 
 from agent.prompt.builder import (
     _INDEX_FULL_CHARS,
@@ -112,6 +112,7 @@ class TestBookkeepingFilesAreNotEmbedded(unittest.TestCase):
     def test_root_index_and_log_are_skipped_but_pages_are_scanned(self):
         import tempfile
         from unittest.mock import patch
+        from agent.memory.config import MemoryConfig
         from agent.memory.manager import MemoryManager
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -122,21 +123,7 @@ class TestBookkeepingFilesAreNotEmbedded(unittest.TestCase):
             (kb / "notes" / "index.md").write_text("a real page", encoding="utf-8")
             (kb / "notes" / "page.md").write_text("another page", encoding="utf-8")
 
-            mm = MemoryManager.__new__(MemoryManager)
             seen = []
-
-            def fake_chunk(content):
-                return []
-
-            mm.chunker = MagicMock()
-            mm.chunker.chunk_markdown.side_effect = fake_chunk
-            mm.chunker.chunk_text.side_effect = fake_chunk
-            mm.storage = MagicMock()
-            mm.storage.get_file_hash.return_value = None
-            mm.storage.list_paths.return_value = []
-            mm.config = MagicMock()
-            mm.config.get_workspace.return_value = tmp
-
             real_read = Path.read_text
 
             def spy_read(self, *a, **kw):
@@ -144,14 +131,11 @@ class TestBookkeepingFilesAreNotEmbedded(unittest.TestCase):
                 return real_read(self, *a, **kw)
 
             from common import state_dir
-            with patch.object(state_dir, "knowledge_dir", lambda base=None: kb), \
+            with closing(MemoryManager(MemoryConfig(workspace_root=tmp))) as mm, \
+                    patch.object(state_dir, "knowledge_dir", lambda base=None: kb), \
                     patch.object(state_dir, "shared_root", lambda: Path(tmp)), \
                     patch.object(Path, "read_text", spy_read):
-                import asyncio
-                try:
-                    asyncio.run(mm.sync())
-                except Exception:
-                    pass
+                mm.sync_files()
 
         knowledge_reads = sorted(p for p in seen if p.startswith("knowledge"))
         self.assertEqual(knowledge_reads, ["knowledge/notes/index.md", "knowledge/notes/page.md"])
