@@ -42,7 +42,8 @@ def _read():
     if not os.path.isfile(path):
         return None
     try:
-        with open(path, 'r', encoding='utf-8') as f:
+        # utf-8-sig: Windows editors such as Notepad may start the file with a BOM.
+        with open(path, 'r', encoding='utf-8-sig') as f:
             data = json.load(f)
         if isinstance(data, dict) and str(data.get('name') or '').strip():
             return data
