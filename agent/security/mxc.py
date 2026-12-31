@@ -30,6 +30,8 @@ DOCS = "https://docs.cowagent.ai/intro/architecture#security"
 
 _CONFIG_ENV = "MXC_CONFIG_BASE64"
 _COMMAND_ENV = "COW_SHELL_COMMAND"
+# Keeps Windows from finding programs in the current folder first.
+_LOOKUP_ENV = "NoDefaultCurrentDirectoryInExePath"
 # Windows' limit for one environment variable.
 _MAX_CONFIG = 32767
 # The only tier that enforces read-only and hidden paths inside writable ones.
@@ -126,7 +128,8 @@ def request(command: Union[str, List[str]], cwd: str, env: Dict[str, str], writa
     """What ``wxc-exec`` runs, and with which access. The rule nearest to a
     path decides, so drives are readable, ``writable`` opens parts of them, and
     ``protected`` and ``hidden`` close parts of those again."""
-    env = {name: value for name, value in env.items() if name != _CONFIG_ENV}
+    ours = (_CONFIG_ENV.upper(), _LOOKUP_ENV.upper())
+    env = {name: value for name, value in env.items() if name.upper() not in ours}
     if isinstance(command, str):
         # As shell=True does, but in a second cmd.exe: in MXC, chcp changes the
         # output of programs started after it, not of the cmd.exe that ran it.
@@ -188,6 +191,9 @@ def _wrap(command, agent, cwd, network, env):
     if sys.version_info < (3, 8):
         raise SandboxRefused("it needs Python 3.8 or later, which resolves links in paths.")
 
+    # A command could leave a taskkill.exe where CowAgent runs, which would then
+    # start outside the sandbox.
+    os.environ.setdefault(_LOOKUP_ENV, "1")
     roots = [w for w in bounds["writable"] if os.path.isdir(w)]
     exe = _find(roots)
     if exe is None:

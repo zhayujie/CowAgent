@@ -30,6 +30,8 @@ def _agent(mode="workspace-write", roots=(), protected=()):
 def fresh_state(monkeypatch):
     monkeypatch.setattr(sandbox, "_logged", set())
     monkeypatch.setattr(mxc, "_probed", set())
+    monkeypatch.setenv("NoDefaultCurrentDirectoryInExePath", "")
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath")
     # tmp_path lies in the temp directory, which the sandbox keeps writable.
     monkeypatch.setattr(sandbox, "_temp_dirs", lambda: [])
     background.reset()
@@ -95,7 +97,7 @@ def test_the_request_carries_the_boundary_and_the_environment(windows, tmp_path,
     key.write_text("dummy")
     monkeypatch.setattr(sandbox, "_configured_hidden", lambda: [str(key)])
     agent = _agent(roots=[str(root)], protected=[str(root / "mcp.json"), str(tmp_path / "config.json")])
-    env = {"DEMO_KEY": "dummy", "MXC_CONFIG_BASE64": "old"}
+    env = {"DEMO_KEY": "dummy", "MXC_CONFIG_BASE64": "old", "NODEFAULTCURRENTDIRECTORYINEXEPATH": "1"}
     argv = _wrap({"agent_security": {**_ON["agent_security"], "sandbox_network": False}},
                  "echo 中文", agent, str(root), env)
     asked = _request(env)
@@ -109,6 +111,7 @@ def test_the_request_carries_the_boundary_and_the_environment(windows, tmp_path,
     assert asked["network"] == {"egress": {"default": "deny"},
                                 "ingress": {"default": "deny", "hostLoopback": "deny"}}
     assert asked["process"]["cwd"] == str(root)
+    assert not [e for e in asked["process"]["env"] if e.startswith(("MXC_", "NODEFAULT"))]
     assert asked["process"]["env"] == ["DEMO_KEY=dummy", 'COW_SHELL_COMMAND="echo 中文"']
 
 
@@ -321,6 +324,21 @@ def test_a_protected_file_cannot_be_changed_by_renaming_its_folder(box):
     assert (box.root / "agents" / "other" / "mcp.json").read_text() == "{}"
     # Kept open only while a command runs.
     (box.root / "agents").rename(box.root / "renamed")
+
+
+@needs_mxc
+def test_a_program_left_by_a_command_is_not_started_by_name(box, monkeypatch):
+    # CowAgent ends a command after a timeout with taskkill.
+    monkeypatch.chdir(box.root)
+    assert box.run('copy "%ComSpec%" taskkill.exe').status == "success"
+
+    def planted():
+        run = subprocess.run(["taskkill", "/c", "echo planted"], capture_output=True)
+        return b"planted" in run.stdout
+
+    assert not planted()
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath")
+    assert planted()
 
 
 @needs_mxc
