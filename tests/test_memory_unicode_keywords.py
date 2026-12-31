@@ -44,3 +44,24 @@ def test_trigram_query_keeps_unicode_term_next_to_cjk(tmp_path):
         assert [result.path for result in results] == ["memory/match.md"]
     finally:
         manager.storage.close()
+
+
+def test_like_fallback_counts_unicode_matches_before_the_limit(tmp_path):
+    manager = MemoryManager(MemoryConfig(workspace_root=str(tmp_path), sync_on_search=False))
+    storage = manager.storage
+    try:
+        for name, text in [("other", "项目 Berlin"), ("match", "项目 ZÜRICH")]:
+            storage.save_chunk(MemoryChunk(
+                id=name, user_id=None, scope="shared", source="memory", path=f"memory/{name}.md",
+                start_line=1, end_line=1, text=text, embedding=None, hash=name,
+            ))
+        # The two-character term is too short for a trigram.
+        hits = storage.search_keyword("项目 zürich", limit=1)
+        assert [hit.path for hit in hits] == ["memory/match.md"]
+
+        storage.fts5_available = False
+        storage.trigram_fts5_available = False
+        hits = storage.search_keyword("zürich")
+        assert [hit.path for hit in hits] == ["memory/match.md"]
+    finally:
+        storage.close()

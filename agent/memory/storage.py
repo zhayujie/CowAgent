@@ -1150,7 +1150,6 @@ class MemoryStorage:
 
         scope_placeholders = ','.join('?' * len(scopes))
 
-        # Build LIKE conditions for each word (case-insensitive for ASCII).
         # Escape SQL LIKE wildcards (\, %, _) so identifiers such as "user_id"
         # match literally instead of letting wildcard hits displace real rows.
         escaped_patterns = [
@@ -1162,7 +1161,14 @@ class MemoryStorage:
             + "%"
             for word in words
         ]
-        like_conditions = ["LOWER(text) LIKE ? ESCAPE '\\'" for _ in words]
+        # SQLite only lowercases ASCII. Use Python's lower() for terms whose
+        # case can change outside ASCII, both when filtering and when ranking.
+        unicode_terms = {w for w in words if not w.isascii() and w.lower() != w.upper()}
+        like_conditions = [
+            "unicode_lower(text) LIKE ? ESCAPE '\\'" if word in unicode_terms
+            else "LOWER(text) LIKE ? ESCAPE '\\'"
+            for word in words
+        ]
         params = list(escaped_patterns)
         
         where_clause = ' OR '.join(like_conditions)
@@ -1173,8 +1179,7 @@ class MemoryStorage:
         # single word keeps the early-exit LIMIT: every row ranks the same.
         if len(words) > 1:
             score_expr = " + ".join(
-                "(CASE WHEN LOWER(text) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)"
-                for _ in words
+                f"(CASE WHEN {condition} THEN 1 ELSE 0 END)" for condition in like_conditions
             )
             select = f"SELECT {columns}, ({score_expr}) AS matched_words"
             order_by = "ORDER BY matched_words DESC"
@@ -1207,7 +1212,14 @@ class MemoryStorage:
             params = score_params + params + scopes + [limit]
         
         try:
-            rows = self.conn.execute(sql_query, params).fetchall()
+            if unicode_terms:
+                # A Python callback on the shared connection can deadlock
+                # with another thread using it.
+                with closing(self._open_conn()) as conn:
+                    conn.create_function("unicode_lower", 1, str.lower)
+                    rows = conn.execute(sql_query, params).fetchall()
+            else:
+                rows = self.conn.execute(sql_query, params).fetchall()
             results = []
             for row in rows:
                 # Dynamic score: reward chunks that contain more of the query words.
