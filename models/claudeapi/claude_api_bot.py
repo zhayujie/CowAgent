@@ -922,7 +922,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
         request_params["stream"] = True
 
         # Track tool use state
-        tool_uses_map = {}  # {index: {id, name, input}}
+        tool_uses_map = {}  # {index: {id, name, initial_input, input}}
         current_tool_use_index = -1
         # Every content block by index: thinking blocks in full, others by type.
         native_blocks = {}
@@ -1033,6 +1033,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                                     tool_uses_map[current_tool_use_index] = {
                                         "id": block.get("id", ""),
                                         "name": block.get("name", ""),
+                                        "initial_input": block.get("input"),
                                         "input": ""
                                     }
 
@@ -1101,6 +1102,12 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                                 if tool_uses_map:
                                     for idx in sorted(tool_uses_map.keys()):
                                         tool_data = tool_uses_map[idx]
+                                        arguments = tool_data["input"]
+                                        # Some providers send the whole input in content_block_start.
+                                        # Keep partial JSON and token-limit stops visible to the agent.
+                                        initial = tool_data["initial_input"]
+                                        if stop_reason == "tool_use" and not arguments and isinstance(initial, dict):
+                                            arguments = json.dumps(initial)
                                         yield {
                                             "id": event.get("id", ""),
                                             "object": "chat.completion.chunk",
@@ -1115,7 +1122,7 @@ class ClaudeAPIBot(Bot, OpenAIImage):
                                                         "type": "function",
                                                         "function": {
                                                             "name": tool_data["name"],
-                                                            "arguments": tool_data["input"]
+                                                            "arguments": arguments
                                                         }
                                                     }]
                                                 },
