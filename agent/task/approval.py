@@ -64,20 +64,39 @@ class DecisionError(Exception):
 
 
 def refusal(member: Optional[Member], approval: dict, is_group: bool) -> str:
-    """Why this person may not settle an approval sent to an IM chat, or "".
+    """Why this person may not settle an approval, or "". The console, the
+    Feishu card and text replies all ask here.
 
-    A private chat is its owner's own. In a group anyone can press the button,
-    so once the instance has members it takes one of those the task leaves it
-    to (``members.may_approve``); before that everyone in the group may, as there is nobody to tell apart.
+    Without members everyone who reaches it may, as there is nobody to tell
+    apart. With them only the task's approvers may, except in the private chat
+    of someone without an account who started the task themselves.
     """
     from agent import members
 
-    if not is_group or not members.has_members():
+    if not members.has_members():
         return ""
     task = st.get_task_store().get_task(approval["task_id"]) if approval.get("task_id") else None
+    if task is None and not is_group:
+        return ""
     if members.may_approve(member, task):
         return ""
-    return i18n.t("你不是这项任务的审批人", "This is for the task's approver to settle")
+    origin = (task or {}).get("origin") or {}
+    if (not is_group and (member is None or not member.id)
+            and not origin.get("member_id") and not members.named_approvers(origin)):
+        return ""
+    who = approver_names(origin)
+    return i18n.t(f"你不是这项任务的审批人，请由 {who} 审批",
+                  f"You are not an approver of this task; {who} can settle it")
+
+
+def approver_names(origin: Optional[dict]) -> str:
+    """The approvers as people read them; "" while there is a single user."""
+    from agent import members
+
+    if not members.has_members():
+        return ""
+    found = (members.get(i) for i in members.approvers_of(origin))
+    return i18n.t("、", ", ").join(p.name for p in found if p is not None)
 
 
 def decide(

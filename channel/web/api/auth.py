@@ -105,7 +105,8 @@ class McpOAuthCallbackHandler:
 def _user_view() -> dict:
     person = access.current()
     return {"id": person.id, "name": person.name, "username": person.username,
-            "role": "owner" if person.is_owner else person.role}
+            # What they may do, not the stored role: the clients hide by this.
+            "role": "owner" if person.is_owner else "admin" if person.is_admin else person.role}
 
 
 def _authenticate(username: str, password: str):

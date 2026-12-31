@@ -519,7 +519,7 @@ function initBoardCreateFields() {
     boardCreateTarget = null;
     boardCreateCheckpoints = mountCheckpointEditor(document.getElementById('board-task-checkpoints'), [], () => {});
     const approver = document.getElementById('board-task-approver');
-    approver._ddValue = '';
+    approver._approvers = [];
     document.getElementById('board-task-approver-wrap').classList.add('hidden');
     let remembered = '';
     try { remembered = localStorage.getItem(BOARD_TARGET_STORE) || ''; } catch (_) { /* private mode */ }
@@ -527,7 +527,7 @@ function initBoardCreateFields() {
     loadBoardTargets(true).then(cache => {
         const chats = [].concat(...cache.bots.map(b => b.chats), cache.people.map(p => ({ member_id: p.id })));
         document.getElementById('board-task-approver-wrap').classList.toggle('hidden', !cache.people.length);
-        mountApproverPicker(approver, '');
+        mountApproverPicker(approver, []);
         mount(chats.find(c => boardTargetKey(c) === remembered) || null);
     }).catch(() => mount(null));
     mountBoardModelPicker(document.getElementById('board-task-model'));
@@ -540,11 +540,19 @@ function boardPersonOptions(people) {
     }));
 }
 
-// Who settles what the task asks. Empty leaves it to whoever set it up.
-function mountApproverPicker(el, value, onChange) {
-    loadBoardTargets().then(cache => initDropdown(el,
-        [{ value: '', label: t('board_approver_default') }].concat(boardPersonOptions(cache.people)),
-        value, onChange || (() => {}))).catch(() => {});
+// Who settles what the task asks, any one of them. None ticked leaves it to
+// whoever set it up. ``el._approvers`` holds the ticked ids.
+function mountApproverPicker(el, values, onChange, readOnly) {
+    el._approvers = (values || []).filter(Boolean);
+    loadBoardTargets().then(cache => {
+        el.innerHTML = cache.people.map(p => `<label class="approver-option">
+            <input type="checkbox" value="${escapeHtml(p.id)}"${el._approvers.includes(p.id) ? ' checked' : ''}${readOnly ? ' disabled' : ''}>
+            <span>${escapeHtml(p.name)}</span></label>`).join('');
+        el.onchange = () => {
+            el._approvers = Array.from(el.querySelectorAll('input:checked'), box => box.value);
+            if (onChange) onChange(el._approvers);
+        };
+    }).catch(() => {});
 }
 
 // Empty runs the task on its Agent's own model; otherwise "<provider>\n<model>".
@@ -770,7 +778,7 @@ function submitBoardTask() {
             title: document.getElementById('board-task-title').value.trim(),
             target: boardCreateTarget ? boardCreateTarget.target() : null,
             checkpoints: boardCreateCheckpoints ? boardCreateCheckpoints.value() : [],
-            approver: getDropdownValue(document.getElementById('board-task-approver')) || '',
+            approvers: document.getElementById('board-task-approver')._approvers || [],
             agent_id: agentId,
             model: model || '',
             provider: model ? provider : '',

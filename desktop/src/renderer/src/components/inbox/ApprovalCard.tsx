@@ -135,7 +135,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compac
           </div>
         )}
 
-        {pending && (
+        {pending && view.can_decide !== false && (
           <textarea
             ref={noteRef}
             rows={1}
@@ -151,7 +151,11 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({ approval, onDecided, compac
         )}
 
         <div className="flex items-center gap-2 mt-2">
-          {pending ? (
+          {pending && view.can_decide === false ? (
+            <span className="text-xs text-content-tertiary">
+              {t('approval_approvers')}: {(view.approvers || []).map((p) => p.name).join(', ')}
+            </span>
+          ) : pending ? (
             <div className="flex items-center flex-wrap gap-1.5">
               {/* A sync conflict is decided from its diff, which the card has no room for. */}
               {view.kind === 'asset_conflict' && (

@@ -83,7 +83,7 @@ function _teamMemberHTML(m, depth) {
     return _teamItemHTML({
         kind: 'member', id: m.id, depth, selected: m.id === selectedMemberId, dim: m.disabled,
         avatar: memberAvatarHTML(m, 24), name: m.name, note: m.is_self ? t('members_you') : '',
-        badge: m.disabled ? t('members_disabled') : m.role === 'member' ? '' : accountRoleLabel(m.role),
+        badge: m.disabled ? t('members_disabled') : m.role === 'owner' ? accountRoleLabel(m.role) : '',
     });
 }
 

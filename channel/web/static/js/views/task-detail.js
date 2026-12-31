@@ -627,11 +627,6 @@ function boardApprovalItem(appr, task) {
         <span>${escapeHtml(t('task_event_asked'))}</span>
         <span class="td-event-ref">#${appr.id}</span>`;
     const wrap = document.createElement('div');
-    if (appr.status === 'pending' && task.can_approve === false) {
-        wrap.innerHTML = boardEventHtml('fa-hand', 'is-pending', line,
-            `<div class="td-event-card"><div class="td-event-title">${escapeHtml(appr.label || '')}</div></div>`, appr.created_at);
-        return wrap.firstElementChild;
-    }
     if (appr.status === 'pending') {
         wrap.innerHTML = boardEventHtml('fa-hand', 'is-pending', line, '', appr.created_at);
         wrap.querySelector('.td-event-main').appendChild(renderApprovalBlock(appr));
@@ -1011,7 +1006,7 @@ function renderBoardDetailPost(task) {
     if (task.status === 'done' && task.result) {
         foot = `<button type="button" class="td-desc-jump is-done" data-jump="result"><i class="fas fa-circle-check"></i><span>${escapeHtml(t('task_done_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
     } else if (task.status === 'waiting' && !boardTaskStopped(task)) {
-        foot = `<button type="button" class="td-desc-jump is-wait" data-jump="pending"><i class="fas fa-hand"></i><span>${escapeHtml(t('task_wait_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
+        foot = `<button type="button" class="td-desc-jump is-wait" data-jump="pending"><i class="fas fa-hand"></i><span>${escapeHtml(t(task.can_approve === false ? 'task_wait_other' : 'task_wait_jump'))}</span><i class="fas fa-arrow-down"></i></button>`;
     }
     const key = `${task.id}:${task.prompt || ''}:${foot}`;
     if (post.dataset.key === key) return;
@@ -1105,7 +1100,7 @@ function renderBoardDetailSettings(task) {
         </div>` : ''}
         <div class="bd-section hidden" id="bd-approver-section">
             <div class="bd-section-head">${escapeHtml(t('board_field_approver'))}${tip('board_approver_tip')}<span class="bd-saved" id="bd-approver-saved"></span></div>
-            ${boardDropdownHtml('bd-approver')}
+            <div class="bd-approver approver-list"></div>
         </div>
         <div class="bd-section">
             <div class="bd-section-head">${escapeHtml(t('board_field_checkpoints'))}${tip('board_checkpoints_tip')}<span class="bd-saved" id="bd-ckpt-saved"></span></div>
@@ -1138,8 +1133,8 @@ function renderBoardDetailSettings(task) {
         const section = document.getElementById('bd-approver-section');
         if (!section || !cache.people.length) return;
         section.classList.remove('hidden');
-        mountApproverPicker(section.querySelector('.bd-approver'), (task.approver && task.approver.id) || '',
-            (approver) => save({ approver }, 'bd-approver-saved'));
+        mountApproverPicker(section.querySelector('.bd-approver'), task.named_approvers,
+            (approvers) => save({ approvers }, 'bd-approver-saved'), task.can_change_approvers === false);
     }).catch(() => {});
     mountCheckpointEditor(document.getElementById('bd-checkpoints'),
         task.checkpoints || [],

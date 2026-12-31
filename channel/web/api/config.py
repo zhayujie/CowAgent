@@ -190,7 +190,7 @@ class ConfigHandler:
             # The desktop app runs on the local trusted machine, so it can edit
             # the real password in place (cursor at the end, delete to clear).
             # Browser access only ever sees the masked value.
-            if is_desktop():
+            if is_desktop() and access.current().is_owner:
                 result["web_password"] = raw_pwd
             return json.dumps(result, ensure_ascii=False)
         except Exception as e:
@@ -246,6 +246,10 @@ class ConfigHandler:
                     merged.update(value)
                     value = merged
                 applied[key] = value
+
+            # It signs the owner in, so only the owner changes it.
+            if "web_password" in applied and not access.current().is_owner:
+                raise access.forbidden()
 
             if "web_password" in applied and not applied["web_password"]:
                 from agent import members
@@ -360,6 +364,8 @@ class ConfigHandler:
                 else:
                     result["auth_token"] = issue_password_device(data.get("device"))
             return json.dumps(result, ensure_ascii=False)
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"Error updating config: {e}")
             return json.dumps({"status": "error", "message": str(e)})

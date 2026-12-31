@@ -74,7 +74,7 @@ def origin_from_scheduled_action(action: dict, agent_id: str = "") -> Dict[str, 
         origin["silent"] = True
     if "by_admin" in action:
         origin["by_admin"] = bool(action["by_admin"])
-    for key in ("member_id", "notify_member", "approver", "sender_id", "sender_instance"):
+    for key in ("member_id", "notify_member", "approvers", "approver", "sender_id", "sender_instance"):
         if action.get(key):
             origin[key] = action[key]
     return origin

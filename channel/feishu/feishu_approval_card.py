@@ -54,6 +54,12 @@ def _facts(approval: dict, task: Optional[dict]) -> list:
     if task:
         elements.append(_text(i18n.t(f"任务 #{task['id']}  {task.get('title') or ''}",
                                      f"Task #{task['id']}  {task.get('title') or ''}"), size="notation"))
+    if task:
+        from agent.task.approval import approver_names
+
+        who = approver_names(task.get("origin"))
+        if who:
+            elements.append(_text(i18n.t(f"审批人：{who}", f"Approver: {who}"), size="notation"))
     if approval.get("summary"):
         from agent.task.notify import chat_details
 

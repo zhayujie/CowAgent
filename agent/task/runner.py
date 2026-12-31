@@ -885,10 +885,10 @@ _UNSET: Any = object()
 
 
 def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET,
-                   approver: Any = _UNSET, background: bool = True) -> Optional[dict]:
+                   approvers: Any = _UNSET, background: bool = True) -> Optional[dict]:
     """Change where a task reports (``target``: a directory entry, a member, or
     None for the console), what it checks with the user about, or who settles
-    that (``approver``: a member's id, or ""). Open approvals follow and are announced there, off the caller's thread unless
+    that (``approvers``: member ids, or [] for whoever set it up). Open approvals follow and are announced there, off the caller's thread unless
     ``background`` is False. Returns the task, or None."""
     from agent.task.checkpoints import normalize_checkpoints
     from agent.task.targets import apply_target, approval_origin
@@ -900,10 +900,11 @@ def configure_task(task_id: int, target: Any = _UNSET, checkpoints: Any = _UNSET
     changes: Dict[str, Any] = {}
     if target is not _UNSET:
         changes["origin"] = apply_target(task.get("origin"), target)
-    if approver is not _UNSET:
+    if approvers is not _UNSET:
         origin = dict(changes.get("origin") or task.get("origin") or {})
         origin.pop("approver", None)
-        changes["origin"] = {**origin, "approver": approver} if approver else origin
+        origin.pop("approvers", None)
+        changes["origin"] = {**origin, "approvers": list(approvers)} if approvers else origin
     if checkpoints is not _UNSET:
         changes["checkpoints"] = normalize_checkpoints(checkpoints)
     if not changes:

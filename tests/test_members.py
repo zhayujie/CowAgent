@@ -2,12 +2,11 @@
 """Several people on one instance: accounts, what each may do, and IM links.
 
 - without members nothing changes and nothing is written;
-- a member signs in with a username, sees their own conversations and tasks,
-  and is refused everything that is not listed for them;
+- a member signs in with a username, has the rights of an admin, and still
+  cannot open others' conversations, change their password or read key files;
 - removing, disabling or changing a password signs the person out;
 - an IM account is linked with a code or picked from the people a bot has
-  talked to, and an approval in a group takes an admin or whoever set the task
-  up, unless it names an approver;
+  talked to, and only a task's approvers settle what it asks;
 - members and Agents are sorted into folders;
 - memory is shared; each member has a USER.md of their own;
 - a member's own variables reach the commands run for them, and nobody else's.
@@ -151,9 +150,9 @@ def test_the_owner_changing_the_password_leaves_members_signed_in(app, env):
     ("GET", "/api/logs"), ("POST", "/api/skills"), ("POST", "/api/agents"), ("POST", "/api/members"),
     ("POST", "/api/tasks/settings"), ("DELETE", "/api/members/m_000000000000"),
 ])
-def test_running_the_instance_is_for_admins(app, method, path):
+def test_everyone_with_an_account_runs_the_instance(app, method, path):
     _add()
-    assert Client(app, "secret-1", "lin").status(method, path) == "403"
+    assert Client(app, "secret-1", "lin").status(method, path) != "403"
 
 
 def test_an_admin_member_runs_the_instance_but_not_the_owner(app):
@@ -165,20 +164,47 @@ def test_an_admin_member_runs_the_instance_but_not_the_owner(app):
     assert lin("DELETE", "/api/members/owner")["status"] == "error"
 
 
-def test_a_member_cannot_promote_themselves(app):
+def test_nobody_changes_their_own_role(app):
     lin_id = _add().id
-    Client(app, "secret-1", "lin")("PATCH", "/api/members/me", role="admin", name="Lin B")
-    assert (members.get(lin_id).role, members.get(lin_id).name) == ("member", "Lin B")
+    Client(app, "secret-1", "lin")("PATCH", "/api/members/me", role="admin")
+    assert members.get(lin_id).role == "member"
 
 
-def test_a_member_is_not_shown_keys_or_other_usernames(app, monkeypatch):
+@pytest.mark.parametrize("who", ["member", "admin"])
+def test_the_limits_on_what_everyone_may_do(app, env, monkeypatch, who):
+    lin, wu = _add(role=who), _add("Wu", "wu")
+    monkeypatch.setattr("channel.web.api.config.is_desktop", lambda: True)
+    client = Client(app, "secret-1", "lin")
+    # Nobody else's password or chat accounts, and never the owner's.
+    for method, path, body in (
+            ("PATCH", f"/api/members/{wu.id}", {"password": "secret-9"}),
+            ("PATCH", "/api/members/owner", {"disabled": True}),
+            ("POST", f"/api/members/{wu.id}/link", {}),
+            ("POST", f"/api/members/{wu.id}/identities", {"instance_id": "feishu", "id": "ou_1"}),
+            ("POST", "/config", {"updates": {"web_password": "taken-over"}}),
+    ):
+        assert client.status(method, path, **body) == "403", path
+    assert client("DELETE", "/api/members/owner")["status"] == "error"
+    assert "web_password" not in client("GET", "/config")
+    # Files with keys open for nobody, the owner included.
+    ws = env / "ws"
+    ws.mkdir(exist_ok=True)
+    for name in ("config.json", "mcp.json", ".env"):
+        (ws / name).write_text("key", encoding="utf-8")
+        for person in (client, Client(app, "owner-password")):
+            assert person.status("GET", f"/api/workspace/read?path={name}") == "403", name
+            assert person.status("GET", f"/api/file?path={ws / name}") != "200", name
+    # Others' conversations stay theirs.
+    members.claim_session("session_wu", wu.id)
+    assert client.status("GET", "/api/history?session_id=session_wu") == "403"
+
+
+def test_a_member_sees_settings_with_keys_masked(app, monkeypatch):
     _add()
     monkeypatch.setitem(config.conf(), "open_ai_api_key", "sk-0123456789abcdef")
     lin = Client(app, "secret-1", "lin")
     seen = lin("GET", "/config")
-    assert seen["status"] == "success" and seen["api_keys"] == {} and not seen["web_password_masked"]
-    rows = {m["role"]: m for m in lin("GET", "/api/members")["members"]}
-    assert "username" in rows["member"] and "username" not in rows["owner"]
+    assert seen["status"] == "success" and "sk-0123456789abcdef" not in json.dumps(seen)
 
 
 def test_conversations_are_their_owners(app):
@@ -210,7 +236,7 @@ def test_a_paired_device_belongs_to_whoever_made_the_code(app):
     paired = phone("POST", "/auth/pair", code=made["code"], device={"platform": "ios"})
     phone.headers["Authorization"] = f"Bearer {paired['token']}"
     assert phone("GET", "/auth/check")["user"]["name"] == "Lin"
-    assert phone.status("GET", "/api/channels") == "403"
+    assert phone.status("GET", "/api/channels") == "200"
 
 
 # -- tasks ----------------------------------------------------------------------------
@@ -225,13 +251,13 @@ def _approval(task):
     return made["id"] if isinstance(made, dict) else made
 
 
-def test_the_board_is_shared_but_a_task_is_its_creators(app):
+def test_anyone_manages_a_task_but_only_its_approvers_approve(app):
     lin, wu = _add(), _add("Wu", "wu")
     task = _task(lin.id)
     mine, other = Client(app, "secret-1", "lin"), Client(app, "secret-1", "wu")
     card = other("GET", f"/api/tasks/{task['id']}")["task"]
-    assert card["creator"]["name"] == "Lin" and card["can_manage"] is False
-    assert other.status("POST", f"/api/tasks/{task['id']}/delete") == "403"
+    assert card["creator"]["name"] == "Lin" and card["can_manage"] is True
+    assert card["can_approve"] is False and card["can_change_approvers"] is False
     assert mine.status("POST", f"/api/tasks/{task['id']}/delete") == "200"
 
 
@@ -277,23 +303,69 @@ def test_a_linked_role_applies_to_the_turn(env):
     lin, boss = _add(), _add("Boss", "boss", "admin")
     members.link(lin.id, "feishu", "feishu", "ou_1")
     members.link(boss.id, "feishu", "feishu", "ou_2")
-    assert contacts.resolve(_ctx("hi")).role == contacts.MEMBER
+    assert contacts.resolve(_ctx("hi")).role == contacts.ADMIN
     assert contacts.resolve(_ctx("hi", sender="ou_2")).role == contacts.ADMIN
     web_turn = Context(ContextType.TEXT, "hi", kwargs={"channel_type": "web", "member_id": lin.id})
-    assert not contacts.is_admin_turn(web_turn)
+    assert contacts.is_admin_turn(web_turn)
     web_turn["member_id"] = members.OWNER_ID
     assert contacts.is_admin_turn(web_turn)
 
 
-def test_an_approval_in_a_group_takes_the_creator_or_an_admin(env):
+def test_only_approvers_settle(env):
+    lin, wu, boss = _add(), _add("Wu", "wu"), _add("Boss", "boss", "admin")
+    item = {"task_id": _task(lin.id)["id"]}
+    for is_group in (True, False):
+        for other in (wu, boss, members.owner()):
+            assert "Lin" in approval.refusal(other, item, is_group)
+        assert not approval.refusal(lin, item, is_group)
+    # Several may be named; whoever is named or set it up may change them.
+    named = _task(lin.id, approvers=[wu.id, boss.id])
+    item = {"task_id": named["id"]}
+    assert not approval.refusal(wu, item, True) and not approval.refusal(boss, item, True)
+    assert approval.refusal(lin, item, True)
+    origin = named["origin"]
+    assert members.may_change_approvers(lin, origin) and members.may_change_approvers(wu, origin)
+    assert not members.may_change_approvers(members.owner(), origin)
+    # Gone approvers hand it back to whoever set it up, and then to the owner.
+    members.delete(wu.id), members.delete(boss.id)
+    assert members.approvers_of(origin) == [lin.id]
+    members.delete(lin.id)
+    assert members.approvers_of(origin) == [members.OWNER_ID]
+    # Someone without an account settles their own private chat's.
+    own = {"task_id": _task("")["id"]}
+    _add("Zed", "zed")
+    assert not approval.refusal(None, own, False) and approval.refusal(None, own, True)
+
+
+def test_the_three_ways_to_settle_ask_the_same(app, env):
+    from channel.feishu.feishu_approval_card import handle_action
+
     lin, wu = _add(), _add("Wu", "wu")
-    task = _task(lin.id)
-    item = {"task_id": task["id"]}
-    assert approval.refusal(wu, item, True) and approval.refusal(None, item, True)
-    assert not approval.refusal(lin, item, True) and not approval.refusal(members.owner(), item, True)
-    assert not approval.refusal(None, item, False)
-    members.delete(lin.id), members.delete(wu.id)
-    assert not approval.refusal(None, item, True)
+    members.link(wu.id, "feishu", "feishu", "ou_2")
+    task = _task(lin.id, channel_type="feishu", receiver="oc_1", is_group=True)
+    item = st._store.create_approval(task_id=task["id"], label="merge?", summary="s", origin=task["origin"])
+    other, starter = Client(app, "secret-1", "wu"), Client(app, "secret-1", "lin")
+
+    seen = other("GET", "/api/approvals")
+    assert seen["status"] == "success"
+    detail = other("GET", f"/api/tasks/{task['id']}")["approvals"][0]
+    assert detail["can_decide"] is False and detail["approvers"][0]["name"] == "Lin"
+    # Console, card and text reply.
+    assert other.status("POST", f"/api/approvals/{item['id']}/decide", decision="approve") == "403"
+    assert "Lin" in handle_action(("approve", item["id"], ""), {"oc_1"}, "feishu", "ou_2", member=wu)[
+        "toast"]["content"]
+    assert "Lin" in commands.try_handle(f"通过 {item['id']}", "feishu", "oc_1", member=wu, is_group=True)
+    assert st._store.get_approval(item["id"])["status"] == st.PENDING
+    # Nobody adds themselves; once named by the starter they may.
+    update = f"/api/tasks/{task['id']}/update"
+    assert other.status("POST", update, approvers=[wu.id]) == "403"
+    assert starter("POST", update, approvers=[lin.id, wu.id])["status"] == "success"
+    assert other("POST", f"/api/approvals/{item['id']}/decide", decision="approve")["status"] == "success"
+
+
+def test_a_group_visitor_stays_a_visitor(env):
+    _add()
+    assert contacts.resolve(_ctx("hi", sender="ou_9", group=True)).role != contacts.ADMIN
 
 
 # -- picking the account of someone who has talked to a bot ----------------------------------
@@ -330,13 +402,13 @@ def test_an_unknown_contact_creates_no_member(app):
     assert made["reason"] == "not_found" and not members.has_members()
 
 
-def test_members_do_not_browse_contacts_or_link_without_a_code(app):
-    lin = _add()
+def test_a_member_links_only_their_own_account_without_a_code(app):
+    lin, wu = _add(), _add("Wu", "wu")
     _contact()
     client = Client(app, "secret-1", "lin")
-    assert client.status("GET", "/api/members/contacts") == "403"
-    assert client.status("POST", f"/api/members/{lin.id}/identities", instance_id="feishu", id="ou_1") == "403"
-    assert client.status("POST", "/api/team/folders", name="Mine") == "403"
+    assert client.status("GET", "/api/members/contacts") == "200"
+    assert client.status("POST", f"/api/members/{wu.id}/identities", instance_id="feishu", id="ou_1") == "403"
+    assert client("POST", f"/api/members/{lin.id}/identities", instance_id="feishu", id="ou_1")["status"] == "success"
 
 
 # -- folders ------------------------------------------------------------------------------
@@ -503,12 +575,10 @@ def test_a_member_opens_the_teams_files_but_not_the_machines(app, env, monkeypat
     link = lin("GET", "/api/workspace/resolve?path=report.md")["file"]["preview_url"]
     assert app.request(link).status[:3] == "200"
     assert app.request(link.replace("report.md", "mcp.json")).status[:3] == "404"
-    own = owner("GET", "/api/workspace/resolve?path=mcp.json")["file"]["preview_url"]
-    assert app.request(own).status[:3] == "200"
+    assert owner("GET", "/api/workspace/resolve?path=mcp.json")["status"] == "error"
 
-    # Nor is the rest of the machine.
-    assert lin("GET", f"/api/workspace/resolve?path={quote(str(home / 'private.txt'))}")["status"] == "error"
-    assert lin("POST", "/api/projects/select", session="s1", project_dir=str(home))["status"] == "error"
+    # The rest of the machine is, as to any admin.
+    assert lin("GET", f"/api/workspace/resolve?path={quote(str(home / 'private.txt'))}")["status"] == "success"
 
 
 def test_running_replies_are_listed_to_whose_conversation_it_is(app, monkeypatch):
@@ -692,12 +762,10 @@ def test_variables_go_in_through_the_console_and_never_come_back(app):
     assert has_env_var("TEAM_TEST_TOKEN") and token not in redact_secrets(f"token={token}")
 
     assert admin("POST", f"/api/members/{lin.id}/env", name="GIT_AUTHOR_NAME", value="Lin")["status"] == "success"
-    assert me.status("POST", f"/api/members/{wu.id}/env", name="A", value="b") == "403"
     assert admin.status("POST", "/api/members/owner/env", name="A", value="b") == "403"
     owner("POST", "/api/members/me/env", name="MAIL_KEY", value="mail-secret")
     seen = {m["id"]: m.get("env") for m in admin("GET", "/api/members")["members"]}
     assert seen["owner"] is None and len(seen[lin.id]) == 2
-    assert all("env" not in m for m in me("GET", "/api/members")["members"] if m["id"] != lin.id)
 
     for name in ("PATH", "LD_PRELOAD", "GIT_SSH_COMMAND", "1A", "A-B", ""):
         assert me("POST", "/api/members/me/env", name=name, value="x")["status"] == "error"

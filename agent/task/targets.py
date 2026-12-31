@@ -303,10 +303,13 @@ def reroute(origin: Optional[dict]) -> Dict[str, Any]:
 
 
 def approval_origin(origin: Optional[dict]) -> Dict[str, Any]:
-    """Where an approval goes: to the approver when the task names one, else
-    where the task reports."""
+    """Where an approval goes: to the approver when the task names exactly one,
+    else where the task reports."""
+    from agent.members import named_approvers
+
     origin = origin or {}
-    approver = member_target(origin.get("approver") or "")
+    named = named_approvers(origin)
+    approver = member_target(named[0]) if len(named) == 1 else None
     if approver is None or approver["member_id"] == origin.get("notify_member"):
         return origin
     return apply_target(origin, approver)

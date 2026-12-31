@@ -77,10 +77,18 @@ def _person(member_id: str) -> dict:
     return {"id": person.id, "name": person.name, "avatar": avatar_of(person.id)} if person else {}
 
 
-def _approver(origin: dict) -> dict:
-    """Who a task leaves its approvals to; empty when it names nobody."""
-    person = members.active(origin.get("approver") or "") if origin.get("approver") else None
-    return {"id": person.id, "name": person.name} if person else {}
+def _approvers(origin: dict) -> list:
+    """Who settles what a task asks; empty while there is a single user."""
+    if not members.has_members():
+        return []
+    found = (members.get(i) for i in members.approvers_of(origin))
+    return [{"id": p.id, "name": p.name} for p in found if p is not None]
+
+
+def _may_decide(approval: dict) -> bool:
+    from agent.task.approval import refusal
+
+    return not refusal(access.current(), approval, True)
 
 
 def _task_card(task: dict) -> dict:
@@ -93,8 +101,10 @@ def _task_card(task: dict) -> dict:
     card["target"] = describe(origin)
     card["creator"] = _creator(origin)
     card["can_manage"] = _may_settle(task)
-    card["can_approve"] = members.may_approve(access.current(), task)
-    card["approver"] = _approver(origin)
+    card["can_approve"] = not members.has_members() or members.may_approve(access.current(), task)
+    card["can_change_approvers"] = members.may_change_approvers(access.current(), origin)
+    card["approvers"] = _approvers(origin)
+    card["named_approvers"] = members.named_approvers(origin)
     card["agent_id"] = card.get("agent_id") or _default_agent_id()
     result = card.get("result") or ""
     card["result_preview"] = " ".join(result.split())[:_RESULT_PREVIEW]
@@ -125,6 +135,12 @@ def _approval_view(approval: dict, titles: dict = None) -> dict:
     origin = view.pop("origin", None) or {}
     view["origin_channel"] = origin.get("channel_type") or ""
     view["origin_session_id"] = origin.get("session_id") or approval.get("session_id") or ""
+    if members.has_members():
+        from agent.task.store import get_task_store
+
+        view["can_decide"] = _may_decide(approval)
+        task = get_task_store().get_task(approval["task_id"]) if approval.get("task_id") else None
+        view["approvers"] = _approvers(task.get("origin") or {}) if task else []
     if titles is not None and approval.get("task_id"):
         view["task_title"] = titles.get(approval["task_id"], "")
     return view
@@ -145,11 +161,15 @@ def _target_from(data: dict):
     return get_target(str(raw.get("instance_id") or ""), str(raw.get("receiver") or "")) or False
 
 
-def _approver_from(data: dict) -> str:
-    """The member a request names as ``approver``, or "" for none."""
+def _approvers_from(data: dict) -> list:
+    """The members a request names as ``approvers`` (or one ``approver``)."""
     from agent.task.targets import member_target
 
-    return (member_target(str(data.get("approver") or "")) or {}).get("member_id", "")
+    wanted = data.get("approvers")
+    if not isinstance(wanted, list):
+        wanted = [data.get("approver")]
+    found = ((member_target(str(i or "")) or {}).get("member_id") for i in wanted)
+    return list(dict.fromkeys(i for i in found if i))
 
 
 def _cursor(row: dict, field: str) -> str:
@@ -240,8 +260,8 @@ class TasksHandler:
             agent_id = _request_agent_id(data) or _default_agent_id()
             person = access.current()
             origin = {"agent_id": agent_id, "by_admin": person.is_admin, "member_id": person.id}
-            if _approver_from(data):
-                origin["approver"] = _approver_from(data)
+            if _approvers_from(data):
+                origin["approvers"] = _approvers_from(data)
             notify_level = data.get("notify_level") or "all"
             task = create_task(
                 title=str(data.get("title") or "").strip()[:60],
@@ -520,8 +540,12 @@ class TaskActionHandler:
                     changes["target"] = target
                 if "checkpoints" in data:
                     changes["checkpoints"] = data.get("checkpoints") or []
-                if "approver" in data:
-                    changes["approver"] = _approver_from(data)
+                if "approvers" in data or "approver" in data:
+                    current = get_task_store().get_task(task_id) or {}
+                    if members.has_members() and not members.may_change_approvers(
+                            access.current(), current.get("origin")):
+                        raise access.forbidden("Only whoever started the task or an approver can change this")
+                    changes["approvers"] = _approvers_from(data)
                 task = runner.configure_task(task_id, **changes)
                 if task is None:
                     return _error("task not found")
@@ -593,10 +617,13 @@ class ApprovalDecideHandler:
             from agent.task.store import get_task_store
 
             person = access.current()
-            if not person.is_admin:
-                approval = get_task_store().get_approval(int(approval_id)) or {}
-                if not members.may_approve(person, get_task_store().get_task(approval.get("task_id") or 0)):
-                    raise access.forbidden()
+            approval = get_task_store().get_approval(int(approval_id))
+            if approval is not None:
+                from agent.task.approval import refusal
+
+                refused = refusal(person, approval, True)
+                if refused:
+                    raise access.forbidden(refused)
             data = _body()
             decision = data.get("decision")
             if decision not in ("approve", "reject"):

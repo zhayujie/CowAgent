@@ -154,6 +154,8 @@ class MemberHandler:
         try:
             person, member = _editable(member_id)
             own = member.id == person.id
+            if "password" in data:
+                access.require_self_or_owner(member.id)
             allowed = ("name", "username", "password", "role", "disabled") if person.is_admin else ("name", "password")
             changes = {k: data[k] for k in allowed if k in data}
             if own and {"role", "disabled"} & set(changes):
@@ -212,6 +214,7 @@ class MemberIdentitiesHandler:
             _, member = _editable(member_id)
             if member.is_owner and not person.is_owner:
                 raise access.forbidden()
+            access.require_self_or_owner(member.id)
             _link_contact(member.id, _contact(_body()))
         except MemberError as e:
             return _error(e)
@@ -235,6 +238,7 @@ class MemberLinkHandler:
             _, member = _editable(member_id)
         except MemberError as e:
             return _error(e)
+        access.require_self_or_owner(member.id)
         return _json({"status": "success", **members.new_link_code(member.id)})
 
 
@@ -245,6 +249,7 @@ class MemberIdentityHandler:
             person, member = _editable(member_id)
         except MemberError as e:
             return _error(e)
+        access.require_self_or_owner(member.id)
         members.unlink(member.id, int(identity_id))
         return _json({"status": "success", "member": _view(member, person)})
 

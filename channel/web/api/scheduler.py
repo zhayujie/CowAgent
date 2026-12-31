@@ -36,15 +36,36 @@ def _set_people(action: dict, wanted: dict) -> None:
     from agent.task.targets import member_target
     from agent.tools.scheduler.integration import is_console_only
 
-    for key in ("notify_member", "approver"):
+    for key in ("notify_member", "approver", "approvers"):
         action.pop(key, None)
-        if key == "notify_member" and not is_console_only(action):
-            continue
-        if key == "approver" and action.get("type") != "agent_task":
-            continue
-        person = member_target(str(wanted.get(key) or ""))
+    if is_console_only(action):
+        person = member_target(str(wanted.get("notify_member") or ""))
         if person is not None:
-            action[key] = person["member_id"]
+            action["notify_member"] = person["member_id"]
+    if action.get("type") == "agent_task":
+        found = ((member_target(str(i or "")) or {}).get("member_id") for i in _wanted_approvers(wanted))
+        approvers = list(dict.fromkeys(i for i in found if i))
+        if approvers:
+            action["approvers"] = approvers
+
+
+def _wanted_approvers(source: dict) -> list:
+    named = source.get("approvers")
+    return named if isinstance(named, list) else [source.get("approver")]
+
+
+def _people_after_edit(original: dict, action: dict, patch: dict) -> dict:
+    """What ``_set_people`` should apply to an edited schedule. Its approvers
+    change only when the edit names them, and only by someone who may."""
+    wanted = dict(action)
+    before = [i for i in _wanted_approvers(original) if i]
+    named = "approvers" in patch or "approver" in patch
+    after = [i for i in _wanted_approvers(patch) if i] if named else before
+    if (set(after) != set(before) and members.has_members()
+            and not members.may_change_approvers(access.current(), original)):
+        raise access.forbidden("Only whoever set the schedule up or an approver can change this")
+    wanted["approvers"] = after
+    return wanted
 
 
 def _resolve_instance_agent_id(instance_id: str) -> str:
@@ -673,7 +694,7 @@ class SchedulerUpdateHandler:
                         or action["receiver"]
                     )
                     # agent_id follows instance_id's live binding, so it needs no update here.
-                _set_people(action, dict(action))
+                _set_people(action, _people_after_edit(original_action, action, action_patch))
                 updates["action"] = action
                 
                 # If schedule was not updated but action was, ensure next_run_at exists
@@ -688,6 +709,8 @@ class SchedulerUpdateHandler:
             store.update_task(task_id, updates)
             task = store.get_task(task_id)
             return json.dumps({"status": "success", "task": task}, ensure_ascii=False)
+        except web.HTTPError:
+            raise
         except Exception as e:
             logger.error(f"[WebChannel] Scheduler update error: {e}")
             return json.dumps({"status": "error", "message": str(e)})
