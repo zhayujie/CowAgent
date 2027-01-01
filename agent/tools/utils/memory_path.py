@@ -143,3 +143,12 @@ def feeds_memory_index(absolute_path: str, memory_manager, cwd: str = "") -> boo
 
     shared_knowledge = _shared_knowledge_dir(workspace_root)
     return bool(shared_knowledge and _relative(target, shared_knowledge))
+
+
+def publish_knowledge_write(absolute_path: str, memory_manager) -> None:
+    """Tell other Agents sharing the knowledge directory that a page was written."""
+    from agent.memory.manager import publish_knowledge_change
+
+    knowledge = _shared_knowledge_dir(_workspace_root(memory_manager))
+    if knowledge and _relative(_real(absolute_path), knowledge):
+        publish_knowledge_change(knowledge)

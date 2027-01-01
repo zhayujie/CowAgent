@@ -11,6 +11,8 @@ import asyncio
 from agent.knowledge.service import KnowledgeService
 from agent.memory.config import MemoryConfig
 from agent.memory.manager import MemoryManager
+from agent.tools.edit.edit import Edit
+from agent.tools.write.write import Write
 
 
 def test_shared_knowledge_edits_reach_another_agents_search(tmp_path, monkeypatch):
@@ -41,6 +43,24 @@ def test_shared_knowledge_edits_reach_another_agents_search(tmp_path, monkeypatc
 
     initial = asyncio.run(manager_b.search("atlasquartz734", min_score=0))
     assert any("RIVER101" in result.snippet for result in initial)
+
+    # The file tools write the shared page without going through KnowledgeService.
+    tool_config = {"cwd": str(workspace_a), "memory_manager": manager_a}
+    for tool, args, expected in (
+        (Write(tool_config), {"content": "atlasquartz734 release AMBER103\n"}, "AMBER103"),
+        (Edit(tool_config), {"oldText": "AMBER103", "newText": "COBALT104"}, "COBALT104"),
+    ):
+        assert tool.execute({"path": str(guide), **args}).status == "success"
+        found = asyncio.run(manager_b.search("atlasquartz734", min_score=0))
+        assert any(expected in result.snippet for result in found)
+
+    # So does a save from the console's file editor.
+    from channel.web.api.workspace import _publish_knowledge_save
+
+    guide.write_text("atlasquartz734 release SILVER105\n", encoding="utf-8")
+    _publish_knowledge_save("knowledge/guide.md")
+    found = asyncio.run(manager_b.search("atlasquartz734", min_score=0))
+    assert any("SILVER105" in result.snippet for result in found)
 
     service_a = KnowledgeService(str(workspace_a), manager_a)
     service_a.update_document(

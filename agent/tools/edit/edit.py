@@ -24,7 +24,7 @@ from agent.tools.utils.diff import (
     trim_outer_newlines,
 )
 from agent.tools.utils.file_state import note_write, staleness_warning
-from agent.tools.utils.memory_path import feeds_memory_index
+from agent.tools.utils.memory_path import feeds_memory_index, publish_knowledge_write
 from agent.tools.utils.syntax_check import review as syntax_review
 
 
@@ -276,6 +276,7 @@ class Edit(BaseTool):
             ):
                 try:
                     self.memory_manager.mark_dirty()
+                    publish_knowledge_write(absolute_path, self.memory_manager)
                 except Exception:
                     # Don't fail the edit if memory notification fails
                     pass
