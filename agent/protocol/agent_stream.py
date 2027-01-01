@@ -18,7 +18,7 @@ from typing import List, Dict, Any, Optional, Callable, Tuple
 from agent.protocol.caller_tools import can_hand_over
 from agent.protocol.cancel import AgentCancelledError
 from agent.protocol.models import LLMRequest, LLMModel
-from agent.protocol.run_media import RunMedia
+from agent.protocol.run_media import RunMedia, media_paths, tool_media_results
 from agent.protocol.message_utils import (
     sanitize_claude_messages,
     compress_turn_to_text_only,
@@ -293,15 +293,6 @@ _IMAGE_SENT_EARLIER = (
 _IMAGE_NOT_ATTACHED = "(The images referenced above are not attached to this request; use the vision tool if you need to view them.)"
 _TOOL_IMAGE_ATTACHED = "The image from the tool result above is attached: "
 _TOOL_IMAGE_AGAIN = "This image is attached again below; look at it yourself."
-
-
-def _holds_tool_result(msg: Dict[str, Any], tool_use_id: str) -> bool:
-    content = msg.get("content")
-    return msg.get("role") == "user" and isinstance(content, list) and any(
-        isinstance(block, dict) and block.get("type") == "tool_result"
-        and block.get("tool_use_id") == tool_use_id
-        for block in content
-    )
 
 
 def _ui_language() -> str:
@@ -3004,6 +2995,10 @@ class AgentStreamExecutor:
         # Only append if content is not empty
         if assistant_msg["content"]:
             self.messages.append(assistant_msg)
+            # This reply consumed the previous tool images. A new round can
+            # reuse the same call ID or save a new screenshot at the same path.
+            self._tool_images = []
+            self._tool_image_blocks = {}
 
         self._emit_event("message_end", {
             "content": full_content,
@@ -4052,19 +4047,14 @@ class AgentStreamExecutor:
         if "vision" not in (self.tools or {}):
             return [[msg] for msg in self.messages]
 
-        # Only the request that answers the tool result carries its image (and its retries):
-        # once the model has replied it has looked, and resending it every turn costs as much again.
-        self._tool_images = [image for image in self._tool_images if not self._replied_since(image[0])]
-        kept = {path for _, path in self._tool_images}
-        self._tool_image_blocks = {path: block for path, block in self._tool_image_blocks.items() if path in kept}
+        tool_images = tool_media_results(self.messages, self._tool_images)
         prepared = []
         for msg in self.messages:
             original = msg
             parts = []
             content = msg.get("content")
             # Once each, however many of this message's calls asked for it.
-            held = list(dict.fromkeys(
-                path for tool_id, path in self._tool_images if _holds_tool_result(msg, tool_id)))
+            held = media_paths(msg, tool_images)
             if msg is self.run_user_message and images and isinstance(content, list):
                 paths = json.dumps(list(images), ensure_ascii=False)
                 if self._model_name() in self._run_images_seen:
@@ -4102,14 +4092,6 @@ class AgentStreamExecutor:
 
     def _model_name(self) -> str:
         return str(getattr(self.model, "model", "") or "")
-
-    def _replied_since(self, tool_use_id: str) -> bool:
-        for msg in reversed(self.messages):
-            if _holds_tool_result(msg, tool_use_id):
-                return False
-            if msg.get("role") == "assistant":
-                return True
-        return True
 
     def _native_vision(self, any_vision_model: bool = False):
         """The vision tool when the main model would analyze images itself, else None.

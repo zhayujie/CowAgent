@@ -8,6 +8,7 @@ import pytest
 
 from agent.protocol import run_media
 from agent.protocol.agent_stream import _TOOL_IMAGE_AGAIN, AgentStreamExecutor
+from agent.protocol.message_utils import compress_turn_to_text_only
 from agent.tools.read.read import Read
 from agent.tools.vision.vision import Vision
 from config import conf
@@ -170,6 +171,42 @@ def test_reading_a_file_shows_it_once(workspace):
     # In a message of its own, after the tool result.
     assert sent[-2]["content"][0]["type"] == "tool_result" and "a crossing" in _texts(sent[-1:])
     assert ex._run_media.read("read", {"path": f"{workspace}/v.mp4"}, "t2").result == run_media._READ_AGAIN
+
+
+def test_reused_call_id_keeps_each_file_with_its_own_read(workspace):
+    ex = _executor(workspace, _Model())
+    _start(ex, "compare these files")
+    _answer_read(ex, "a.mp3", "call_0")
+    first = ex._prepare_messages()
+    assert len(_media(first)) == 1
+    _answer_read(ex, "v.mp4", "call_0")
+
+    sent = ex._prepare_messages()
+
+    assert sent[:len(first)] == first
+    assert len(_media(sent)) == 1
+    assert "a crossing" in _texts(sent[-1:])
+    assert ex._prepare_messages() == sent
+    assert not _media(ex.messages)
+
+
+@pytest.mark.parametrize("removal", ["compaction", "repair"])
+def test_a_read_can_attach_the_file_again_after_its_result_is_removed(workspace, removal):
+    ex = _executor(workspace, _Model())
+    _start(ex, "listen to this")
+    _answer_read(ex, "a.mp3")
+    assert len(_media(ex._prepare_messages())) == 1
+    if removal == "compaction":
+        ex.messages = compress_turn_to_text_only({"messages": ex.messages})["messages"]
+    else:
+        # Repair removes an orphan result but keeps the steering text beside it.
+        ex.messages = ex.messages[-1:]
+        ex.messages[0]["content"].append({"type": "text", "text": "listen again"})
+        ex._validate_and_fix_messages()
+    assert not _media(ex._prepare_messages())
+
+    assert _answer_read(ex, "a.mp3", "t2").result == run_media._READ_ATTACHED
+    assert len(_media(ex._prepare_messages())) == 1
 
 
 def test_reading_a_file_that_came_with_the_message_is_answered_without_it(workspace):
