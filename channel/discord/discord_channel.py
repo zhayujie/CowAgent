@@ -489,7 +489,9 @@ class DiscordChannel(ChatChannel):
                     and reply.content.startswith(("http://", "https://")):
                 reply, downloaded = self._download_file_reply(reply)
             future = asyncio.run_coroutine_threadsafe(
-                self._async_send(reply, channel_id, progress), self._loop
+                self._async_send(reply, channel_id, progress,
+                                 reply_to=context.get("discord_reply_to_msg_id")),
+                self._loop,
             )
             future.result(timeout=180)
         except concurrent.futures.TimeoutError:
@@ -519,7 +521,7 @@ class DiscordChannel(ChatChannel):
         local.file_name = getattr(reply, "file_name", "") or os.path.basename(url_path)
         return local, path
 
-    async def _async_send(self, reply: Reply, channel_id, progress: dict = None):
+    async def _async_send(self, reply: Reply, channel_id, progress: dict = None, reply_to=None):
         import discord
 
         progress = {} if progress is None else progress
@@ -528,6 +530,14 @@ class DiscordChannel(ChatChannel):
             # Not in cache (e.g. DM channel); fetch it explicitly
             channel = await self._client.fetch_channel(channel_id)
 
+        # In a server channel, answer as a reply to the message that asked, so
+        # it is clear whose question it is; a deleted message must not fail it.
+        ref = {}
+        if reply_to:
+            ref["reference"] = discord.MessageReference(
+                message_id=reply_to, channel_id=channel_id, fail_if_not_exists=False
+            )
+
         rtype = reply.type
         content = reply.content
 
@@ -535,21 +545,21 @@ class DiscordChannel(ChatChannel):
             text = str(content) if content is not None else ""
             if not text:
                 return
-            await self._send_text(channel, text, progress)
+            await self._send_text(channel, text, progress, **ref)
 
         elif rtype == ReplyType.IMAGE:
             # Already a local BytesIO; send it directly
             content.seek(0)
-            await channel.send(file=discord.File(content, filename="image.png"))
+            await channel.send(file=discord.File(content, filename="image.png"), **ref)
 
         elif rtype == ReplyType.IMAGE_URL:
             url = str(content)
             if url.startswith("file://"):
                 local = url[7:]
-                await channel.send(file=discord.File(local))
+                await channel.send(file=discord.File(local), **ref)
             else:
                 # Post the URL as text; Discord will unfurl it as an image preview
-                await channel.send(url)
+                await channel.send(url, **ref)
 
         elif rtype in (ReplyType.VOICE, ReplyType.FILE, ReplyType.VIDEO):
             local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
@@ -560,19 +570,19 @@ class DiscordChannel(ChatChannel):
             overflow = None
             if caption and len(caption) > DISCORD_MSG_LIMIT:
                 caption, overflow = None, caption
-            await channel.send(content=caption, file=discord.File(local, filename=file_name))
+            await channel.send(content=caption, file=discord.File(local, filename=file_name), **ref)
             progress["sent"] = True
             if overflow:
-                await self._send_text(channel, overflow, progress)
+                await self._send_text(channel, overflow, progress, **ref)
 
         else:
             # Fallback: send as plain text
-            await channel.send(str(content))
+            await channel.send(str(content), **ref)
 
         logger.info(f"[Discord] sent reply (type={rtype}, channel={channel_id})")
 
     @staticmethod
-    async def _send_text(channel, text: str, progress: dict):
+    async def _send_text(channel, text: str, progress: dict, **ref):
         for chunk in split_markdown(text, DISCORD_MSG_LIMIT):
-            await channel.send(chunk)
+            await channel.send(chunk, **ref)
             progress["sent"] = True
