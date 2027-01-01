@@ -76,6 +76,13 @@ def format_size(bytes_count: int) -> str:
         return f"{bytes_count / (1024 * 1024):.1f}MB"
 
 
+def _content_size(content: str) -> Tuple[int, int]:
+    # A trailing newline terminates the last line. Empty input still counts as one line.
+    total_lines = content.count('\n') + (0 if content.endswith('\n') else 1)
+    total_bytes = len(content) if content.isascii() else len(content.encode('utf-8'))
+    return total_lines, total_bytes
+
+
 def truncate_head(content: str, max_lines: Optional[int] = None, max_bytes: Optional[int] = None) -> TruncationResult:
     """
     Truncate content from the head (keep first N lines/bytes).
@@ -94,9 +101,7 @@ def truncate_head(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     if max_bytes is None:
         max_bytes = DEFAULT_MAX_BYTES
     
-    total_bytes = len(content.encode('utf-8'))
-    lines = content.split('\n')
-    total_lines = len(lines) - (1 if len(lines) > 1 and lines[-1] == "" else 0)
+    total_lines, total_bytes = _content_size(content)
     
     # Check if no truncation is needed
     if total_lines <= max_lines and total_bytes <= max_bytes:
@@ -114,6 +119,10 @@ def truncate_head(content: str, max_lines: Optional[int] = None, max_bytes: Opti
             max_bytes=max_bytes
         )
     
+    # Each character costs at least one byte. Keep one extra to detect overflow.
+    window = content[:max(0, max_bytes) + 1]
+    lines = window.split('\n', min(total_lines, max_lines + 1))
+
     # Check if first line alone exceeds byte limit
     first_line_bytes = len(lines[0].encode('utf-8'))
     if first_line_bytes > max_bytes:
@@ -189,9 +198,7 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     if max_bytes is None:
         max_bytes = DEFAULT_MAX_BYTES
     
-    total_bytes = len(content.encode('utf-8'))
-    lines = content.split('\n')
-    total_lines = len(lines) - (1 if len(lines) > 1 and lines[-1] == "" else 0)
+    total_lines, total_bytes = _content_size(content)
     
     # Check if no truncation is needed
     if total_lines <= max_lines and total_bytes <= max_bytes:
@@ -209,6 +216,10 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
             max_bytes=max_bytes
         )
     
+    # Keep one extra character to detect overflow, plus a possible trailing newline.
+    window = content[-(max(0, max_bytes) + 2):]
+    lines = window.rsplit('\n', min(total_lines, max_lines + 2))
+
     # Don't let a trailing newline hide the oversized-line fallback or push an
     # exact max_bytes final line over the budget with its 1-byte '\n' separator.
     popped_trailing_newline = False
@@ -238,12 +249,12 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
             # take the end portion of this line
             if len(output_lines_arr) == 0:
                 truncated_line = _truncate_string_to_bytes_from_end(line, max_bytes)
-                output_lines_arr.insert(0, truncated_line)
+                output_lines_arr.append(truncated_line)
                 output_bytes_count = len(truncated_line.encode('utf-8'))
                 last_line_partial = True
             break
         
-        output_lines_arr.insert(0, line)
+        output_lines_arr.append(line)
         output_bytes_count += line_bytes
     
     # If exited due to line limit. A partially kept line (or dropping a trailing
@@ -258,6 +269,7 @@ def truncate_tail(content: str, max_lines: Optional[int] = None, max_bytes: Opti
     ):
         truncated_by = "lines"
     
+    output_lines_arr.reverse()
     output_content = '\n'.join(output_lines_arr)
     final_output_bytes = len(output_content.encode('utf-8'))
     
