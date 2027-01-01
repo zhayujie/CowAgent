@@ -18,7 +18,7 @@ import urllib.request
 import urllib.error
 from typing import Optional
 
-from agent.tools.mcp.http_call import check_stopped, open_post, wait_for_event
+from agent.tools.mcp.http_call import check_stopped, open_post, post_reply, wait_for_event
 from common.log import logger
 from common.deployment import is_desktop, is_mobile
 
@@ -618,29 +618,25 @@ class McpClient:
                 continue
             return data
 
-    def _answer_stdio_server_request(self, request: dict) -> None:
-        """Reply to a server-to-client request seen while awaiting a response.
-
-        ``ping`` may be sent by either side at any time and must be answered.
-        The client advertises no capabilities, so anything else (sampling,
-        roots, elicitation) is answered as an unknown method rather than left
-        hanging. Runs under ``_call_lock``, the lock that guards stdin.
-        """
+    def _server_reply(self, request: dict) -> dict:
+        """Either side can ping. We advertise no other client capabilities."""
         method = request.get("method")
         if method == "ping":
-            reply = {"jsonrpc": "2.0", "id": request["id"], "result": {}}
-        else:
-            logger.debug(f"[MCP:{self.name}] unsupported server request: {method}")
-            reply = {
-                "jsonrpc": "2.0",
-                "id": request["id"],
-                "error": {"code": -32601, "message": f"Method not found: {method}"},
-            }
+            return {"jsonrpc": "2.0", "id": request["id"], "result": {}}
+        logger.debug(f"[MCP:{self.name}] unsupported server request: {method}")
+        return {
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+
+    def _answer_stdio_server_request(self, request: dict) -> None:
+        """Runs under the call lock that guards stdin."""
         try:
-            self._proc.stdin.write(json.dumps(reply) + "\n")
+            self._proc.stdin.write(json.dumps(self._server_reply(request)) + "\n")
             self._proc.stdin.flush()
         except Exception as e:
-            logger.debug(f"[MCP:{self.name}] could not answer server {method}: {e}")
+            logger.debug(f"[MCP:{self.name}] could not answer server {request.get('method')}: {e}")
 
     # ------------------------------------------------------------------
     # SSE transport
@@ -1195,7 +1191,11 @@ class McpClient:
             expected_id = message.get("id")
 
             if "text/event-stream" in content_type:
-                return self._read_sse_response(resp, expected_id)
+                # A concurrent call can replace the session while this stream
+                # is open. Replies belong to the session that sent the request.
+                if session_id:
+                    headers.setdefault("Mcp-Session-Id", session_id)
+                return self._read_sse_response(resp, expected_id, reply_headers=headers)
 
             raw = resp.read().decode("utf-8")
             if not raw:
@@ -1222,7 +1222,24 @@ class McpClient:
                     f"[MCP:{self.name}] failed to reinitialize expired HTTP session"
                 )
 
-    def _read_sse_response(self, resp, expected_id, timeout: Optional[float] = None) -> dict:
+    def _answer_http_server_request(self, message: dict, headers: dict, deadline: float) -> None:
+        if type(message["id"]) not in (int, str) or not isinstance(message["method"], str):
+            return
+        # Reply on the original session only: a 404 here must never replay
+        # the server's request ID against a replacement session.
+        req = urllib.request.Request(
+            self._http_url, data=json.dumps(self._server_reply(message)).encode("utf-8"),
+            headers=headers, method="POST",
+        )
+        try:
+            post_reply(req, deadline - time.monotonic())
+        except urllib.error.HTTPError as e:
+            # The original stream can still carry a valid tool result.
+            e.close()
+            logger.debug(f"[MCP:{self.name}] server rejected reply: HTTP {e.code}")
+
+    def _read_sse_response(self, resp, expected_id, timeout: Optional[float] = None,
+                           *, reply_headers: Optional[dict] = None) -> dict:
         """Read an SSE stream and return the first JSON-RPC response with matching id.
 
         urlopen()'s timeout is per read and keepalive comments reset it, so the
@@ -1247,10 +1264,12 @@ class McpClient:
                         msg = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
-                    # Skip non-object JSON, notifications, and requests from
-                    # the server: their ids are the server's own and may equal
-                    # ours.
-                    if not isinstance(msg, dict) or "id" not in msg or "method" in msg:
+                    if not isinstance(msg, dict) or "id" not in msg:
+                        continue
+                    # Server requests use their own IDs, which can equal ours.
+                    if "method" in msg:
+                        if reply_headers is not None:
+                            self._answer_http_server_request(msg, reply_headers, deadline)
                         continue
                     if expected_id is None or msg.get("id") == expected_id:
                         return msg

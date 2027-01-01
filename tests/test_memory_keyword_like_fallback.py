@@ -3,6 +3,7 @@
 import os
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -37,6 +38,31 @@ def test_ascii_query_uses_like_when_fts_index_is_broken(storage):
     results = storage.search_keyword("invoice")
 
     assert [r.path for r in results] == ["memory/shared/finance.md"]
+
+
+def test_concurrent_searches_keep_their_own_results(storage):
+    """External agents can call memory_search on the same workspace at once."""
+    storage.fts5_available = False
+    words = ("orchid", "primrose", "maple", "cedar")
+    for word in words:
+        storage.save_chunk(MemoryChunk(
+            id=word, user_id=None, scope="shared", source="memory",
+            path=f"memory/{word}.md", start_line=1, end_line=1,
+            text=word, embedding=None, hash=word,
+        ))
+
+    start = threading.Barrier(len(words))
+
+    def search(word):
+        found = []
+        for _ in range(16):
+            start.wait(timeout=10)
+            found.append([hit.chunk_id for hit in storage.search_keyword(word, limit=1)])
+        return found
+
+    with ThreadPoolExecutor(max_workers=len(words)) as pool:
+        for word, found in zip(words, pool.map(search, words)):
+            assert found == [[word]] * 16
 
 
 def test_the_best_matching_chunk_survives_a_small_limit(storage):

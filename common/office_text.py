@@ -19,6 +19,9 @@ _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _DGM = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
+# Word saves a second copy of a text box for older versions in mc:Fallback. The other two are
+# tracked deletions and the old place of moved text.
+_DOCX_SKIPPED = (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom")
 
 
 def _open_package(file_path):
@@ -30,14 +33,59 @@ def _open_package(file_path):
 
 
 def docx_text_plain(file_path):
-    """Paragraphs and table rows of a .docx in body order, without tracked deletions and moved-away text."""
+    """Paragraphs and table rows of a .docx in body order, then its footnotes and endnotes.
+
+    Tracked deletions and moved-away text are left out.
+    """
     return "\n".join(_plain_docx_body(file_path))
 
 
 def _plain_docx_body(file_path):
     with _open_package(file_path) as archive:
         body = ElementTree.fromstring(archive.read("word/document.xml")).find(f"{_W}body")
-    return list(_plain_docx_blocks(body)) if body is not None else []
+    if body is None:
+        return []
+    notes = _number_docx_notes(body, file_path)
+    return list(_plain_docx_blocks(body)) + notes
+
+
+def _number_docx_notes(body, file_path):
+    """Write a ``[^1]`` mark at each footnote and endnote reference in *body*, and return the notes as lines.
+
+    Works on ElementTree and lxml elements. Endnotes are ``[^e1]``, as both kinds start at 1.
+    """
+    texts = {}
+    with _open_package(file_path) as archive:
+        for kind in ("footnote", "endnote"):
+            if f"word/{kind}s.xml" in archive.namelist():
+                for note in ElementTree.fromstring(archive.read(f"word/{kind}s.xml")).iter(f"{_W}{kind}"):
+                    text = "\n".join(_plain_docx_blocks(note)).strip()
+                    if text:
+                        texts[f"{_W}{kind}Reference", note.get(f"{_W}id")] = text
+
+    lines = []
+    counts = {}
+    for run, reference in list(_docx_note_references(body)) if texts else ():
+        text = texts.get((reference.tag, reference.get(f"{_W}id")))
+        if text is None:
+            continue
+        counts[reference.tag] = counts.get(reference.tag, 0) + 1
+        prefix = "e" if reference.tag == f"{_W}endnoteReference" else ""
+        mark = reference.makeelement(f"{_W}t", {})
+        mark.text = f"[^{prefix}{counts[reference.tag]}]"
+        run.insert(list(run).index(reference), mark)
+        run.remove(reference)
+        lines.append(f"{mark.text}: {text}")
+    return lines
+
+
+def _docx_note_references(node):
+    """(run, reference) for each note that the current text of *node* refers to, in order."""
+    for child in node:
+        if child.tag in (f"{_W}footnoteReference", f"{_W}endnoteReference"):
+            yield node, child
+        elif child.tag not in _DOCX_SKIPPED:
+            yield from _docx_note_references(child)
 
 
 def _plain_docx_blocks(container):
@@ -51,24 +99,42 @@ def _plain_docx_blocks(container):
             if content is not None:
                 yield from _plain_docx_blocks(content)
         elif element.tag == f"{_W}tbl":
-            columns = len(element.findall(f"{_W}tblGrid/{_W}gridCol"))
-            for row in _plain_docx_children(element, f"{_W}tr"):
-                values = []
-                for cell in _plain_docx_children(row, f"{_W}tc"):
-                    values.append("\n".join(_plain_docx_blocks(cell)))
-                    span = cell.find(f"{_W}tcPr/{_W}gridSpan")
-                    if span is not None:
-                        try:
-                            width = int(span.get(f"{_W}val", "1"))
-                        except ValueError:
-                            continue
-                        # Keep covered slots empty without expanding beyond the table grid.
-                        if 1 < width <= columns - len(values) + 1:
-                            values.extend([""] * (width - 1))
-                yield "\t".join(values)
+            yield from _docx_table_rows(element, _plain_docx_blocks)
 
 
-def _plain_docx_children(container, tag):
+def _grid_count(node):
+    try:
+        return int(node.get(f"{_W}val", "0")) if node is not None else 0
+    except ValueError:
+        return 0
+
+
+def _docx_table_rows(table, cell_blocks):
+    """Read physical cells row by row. Word can omit cells at either edge."""
+    columns = len(table.findall(f"{_W}tblGrid/{_W}gridCol"))
+    for row in _docx_children(table, f"{_W}tr"):
+        values = []
+        for cell in _docx_children(row, f"{_W}tc"):
+            merge = cell.find(f"{_W}tcPr/{_W}vMerge")
+            if merge is not None and merge.get(f"{_W}val", "continue") == "continue":
+                values.append("")
+            else:
+                values.append("\n".join(cell_blocks(cell)))
+            span = _grid_count(cell.find(f"{_W}tcPr/{_W}gridSpan"))
+            if 1 < span <= columns - len(values) + 1:
+                values.extend([""] * (span - 1))
+
+        # Omitted slots have no w:tc. Never expand a count beyond the declared grid.
+        before = _grid_count(row.find(f"{_W}trPr/{_W}gridBefore"))
+        after = _grid_count(row.find(f"{_W}trPr/{_W}gridAfter"))
+        if 0 < before <= columns - len(values):
+            values[:0] = [""] * before
+        if 0 < after <= columns - len(values):
+            values.extend([""] * after)
+        yield "\t".join(values)
+
+
+def _docx_children(container, tag):
     """The rows of a table or cells of a row, including those wrapped in a content control."""
     for child in container:
         if child.tag == tag:
@@ -76,7 +142,7 @@ def _plain_docx_children(container, tag):
         elif child.tag == f"{_W}sdt":
             content = child.find(f"{_W}sdtContent")
             if content is not None:
-                yield from _plain_docx_children(content, tag)
+                yield from _docx_children(content, tag)
 
 
 def _docx_text_boxes(node):
@@ -84,8 +150,7 @@ def _docx_text_boxes(node):
     for child in node:
         if child.tag == f"{_W}txbxContent":
             yield child
-        # Word saves a second copy of the box for older versions in mc:Fallback.
-        elif child.tag not in (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom"):
+        elif child.tag not in _DOCX_SKIPPED:
             yield from _docx_text_boxes(child)
 
 
@@ -254,7 +319,7 @@ def iter_docx_body_text(document):
 def _iter_docx_blocks(container, parent):
     """Traverse paragraphs and tables in either a document body or a cell."""
     from docx.oxml.ns import qn
-    from docx.table import Table
+    from docx.table import Table, _Cell
 
     for element in container.iterchildren():
         if element.tag == qn("w:p"):
@@ -266,36 +331,10 @@ def _iter_docx_blocks(container, parent):
             if content is not None:
                 yield from _iter_docx_blocks(content, parent)
         elif element.tag == qn("w:tbl"):
-            seen_cells = set()
-            for row in Table(_unwrap_table_controls(element), parent).rows:
-                values = []
-                for cell in row.cells:
-                    # python-docx repeats the same XML cell for every covered
-                    # grid slot, including vertical continuations. Keep those
-                    # slots empty without dropping equal text in other cells.
-                    if cell._tc in seen_cells:
-                        values.append("")
-                    else:
-                        seen_cells.add(cell._tc)
-                        values.append("\n".join(_iter_docx_blocks(cell._tc, cell)))
-                yield "\t".join(values)
-
-
-def _unwrap_table_controls(table):
-    """Put rows and cells wrapped in a content control, which python-docx skips, directly in a copy of the table."""
-    from docx.oxml.ns import qn
-
-    wrapped = "./w:sdt | ./w:tr/w:sdt"
-    if table.xpath(wrapped):
-        table = deepcopy(table)
-    # Controls can be nested, so look again after each round.
-    while table.xpath(wrapped):
-        for control in table.xpath(wrapped):
-            content = control.find(qn("w:sdtContent"))
-            for child in list(content) if content is not None else ():
-                control.addprevious(child)
-            control.getparent().remove(control)
-    return table
+            # Older python-docx versions slice a flat list into fixed-width rows,
+            # so an omitted cell can pull text from the following row.
+            table = Table(element, parent)
+            yield from _docx_table_rows(element, lambda tc: _iter_docx_blocks(tc, _Cell(tc, table)))
 
 
 def _docx_paragraph_text(element, parent):
@@ -339,12 +378,14 @@ def iter_pptx_shape_text(shapes):
 
 
 def docx_blocks(file_path):
-    """Paragraphs and table rows of a .docx in body order, with python-docx when it is installed."""
+    """Paragraphs and table rows of a .docx in body order, then its notes, with python-docx when it is installed."""
     try:
         from docx import Document
     except ImportError:
         return _plain_docx_body(file_path)
-    return list(iter_docx_body_text(Document(file_path)))
+    document = Document(file_path)
+    notes = _number_docx_notes(document.element.body, file_path)
+    return list(iter_docx_body_text(document)) + notes
 
 
 def pptx_slides(file_path):

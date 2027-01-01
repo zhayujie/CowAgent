@@ -676,10 +676,13 @@ def create_task(
         title=title, prompt=prompt, agent_id=agent_id, source=source, origin=origin,
         checkpoints=checkpoints, notify_level=notify_level, schedule_id=schedule_id,
         session_id=session_id, dedupe_key=dedupe_key, parent_id=parent_id,
-        model=model, provider=provider,
+        model=model, provider=provider, dedupe_schedule=source == st.SOURCE_SCHEDULE,
     )
     if task.get("deduped"):
-        logger.info(f"[Task] #{task['id']} already exists for key {dedupe_key!r}")
+        if dedupe_key:
+            logger.info(f"[Task] #{task['id']} already exists for key {dedupe_key!r}")
+        else:
+            logger.info(f"[Task] Schedule {schedule_id}: previous run still in progress, skipping this firing")
         return task
     logger.info(f"[Task] #{task['id']} created ({source}): {title}")
     try:
@@ -858,17 +861,8 @@ def _announce_moved(approvals: List[dict], task: dict) -> None:
 
 def retry_task(task_id: int) -> bool:
     """Run a finished task again from its original brief."""
-    store = st.get_task_store()
-    task = store.get_task(task_id)
-    if task is None or task["status"] not in st.FINISHED_STATUSES:
+    if not st.get_task_store().retry_task(task_id, clear_session=_clear_task_session):
         return False
-    origin = dict(task.get("origin") or {})
-    origin.pop("follow_up", None)
-    if not store.update_task(task_id, expect_status=st.FINISHED_STATUSES, status=st.QUEUED,
-                             error="", error_kind="", result="", pending_input="", pending_display="",
-                             run_count=0, finished_at=0, origin=origin):
-        return False
-    _clear_task_session(task)
     wake_runner()
     return True
 
@@ -896,16 +890,6 @@ def _clear_task_session(task: dict) -> None:
         logger.debug(f"[Task] Could not clear session of #{task.get('id')}: {e}")
 
 
-def _schedule_busy(store, schedule_id: str) -> bool:
-    """Whether an earlier firing of the schedule is still going. One whose
-    reply the user stopped is not: it waits only on them, in a session of its
-    own, and can be carried on while later firings run."""
-    if store.count_tasks(statuses=[st.QUEUED, st.RUNNING, st.STOPPING], schedule_id=schedule_id):
-        return True
-    waiting = [t["id"] for t in store.list_tasks(statuses=[st.WAITING], schedule_id=schedule_id, limit=1000)]
-    return bool(waiting) and bool(store.tasks_awaiting_approval(waiting))
-
-
 def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "scheduled") -> bool:
     """Turn one firing of an ``agent_task`` schedule into a task. Returns
     False to leave the scheduler on its old path."""
@@ -916,12 +900,6 @@ def handoff_scheduled_task(sched_task: dict, agent_id: str, trigger: str = "sche
     if not description:
         return False
     schedule_id = str(sched_task.get("id") or "")
-    store = st.get_task_store()
-    if schedule_id and _schedule_busy(store, schedule_id):
-        # The scheduler never overlapped two runs of one schedule; a firing
-        # that lands while the last one is still going is skipped.
-        logger.info(f"[Task] Schedule {schedule_id}: previous run still in progress, skipping this firing")
-        return True
     origin = origin_from_scheduled_action(action, agent_id)
     origin["trigger"] = trigger
     # Every firing is a task of its own and starts clean: what a schedule

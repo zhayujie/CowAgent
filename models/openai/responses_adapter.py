@@ -306,6 +306,8 @@ def _status_to_finish_reason(response: Dict[str, Any], has_tool_calls: bool) -> 
         details = response.get("incomplete_details") or {}
         if details.get("reason") == "max_output_tokens":
             return "length"
+        if details.get("reason") == "content_filter":
+            return "content_filter"
     if has_tool_calls:
         return "tool_calls"
     return "stop"

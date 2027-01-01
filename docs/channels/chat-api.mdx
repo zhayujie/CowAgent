@@ -202,6 +202,7 @@ In this mode:
 - `conversation_id` cannot be combined with `tools`, and `tool_choice` only accepts `auto`; anything else returns 400
 - Every tool call in `messages` needs its result right after it, or the request returns 400
 - If an assistant message had `reasoning_content`, send it back with its `tool_calls`; some thinking models require it
+- If a Gemini tool call includes `extra_content.google.thought_signature`, return it unchanged on that same call. For parallel calls, only the first may carry it.
 - Agents on an external engine do not take `tools`
 
 ## Responses

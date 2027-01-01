@@ -96,3 +96,29 @@ def test_plain_reader_preserves_merged_grid_columns(tmp_path, layout):
     document.save(path)
 
     assert docx_text_plain(path) == "\n".join(iter_docx_body_text(document))
+
+
+def test_omitted_columns_keep_merged_cells_and_following_rows_aligned(tmp_path):
+    docx = pytest.importorskip("docx")
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    document = docx.Document()
+    table = document.add_table(rows=3, cols=5)
+    for cell, label in zip(table.rows[0].cells, ["Region", "Jan", "Feb", "Mar", "Apr"]):
+        cell.text = label
+    table.cell(1, 1).merge(table.cell(1, 2)).text = "Subtotal"
+    table.cell(1, 3).text = "30"
+    table.cell(2, 0).text = "East"
+    row = table.rows[1]._tr
+    for prop, index in [("w:gridBefore", 0), ("w:gridAfter", -1)]:
+        row.remove(row.tc_lst[index])
+        count = OxmlElement(prop)
+        count.set(qn("w:val"), "1")
+        row.get_or_add_trPr().append(count)
+    path = tmp_path / "omitted.docx"
+    document.save(path)
+
+    expected = ["Region\tJan\tFeb\tMar\tApr", "\tSubtotal\t\t30\t", "East\t\t\t\t"]
+    assert list(iter_docx_body_text(document)) == expected
+    assert docx_text_plain(path).splitlines() == expected

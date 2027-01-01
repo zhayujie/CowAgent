@@ -212,6 +212,17 @@ def _is_empty_sentinel(text: str) -> bool:
     return s == "" or s == "无" or s.lower() == "none"
 
 
+# Stop reasons of an answer that ended before the model was done.
+_INCOMPLETE_STOP_REASONS = (
+    # Token limits (model_length: Mistral)
+    "length", "max_tokens", "model_context_window_exceeded", "model_length",
+    # Content filters (refusal: Claude, sensitive: Zhipu)
+    "content_filter", "refusal", "sensitive",
+    # Provider failures (DeepSeek, Zhipu, OpenRouter)
+    "insufficient_system_resource", "aborted", "network_error", "error",
+)
+
+
 def _strip_leading_think(text: str) -> str:
     """Drop the ``<think>`` blocks a reasoning model puts before its answer.
 
@@ -676,6 +687,7 @@ class MemoryFlushManager:
             "timeout", "timed out", "connection", "network", "rate limit",
             "overloaded", "unavailable", "busy", "retry",
             "429", "500", "502", "503", "504", "512",
+            "insufficient_system_resource",
         )
         raw = ""
         for attempt in range(1, max_attempts + 1):
@@ -919,10 +931,10 @@ class MemoryFlushManager:
             return ""
 
         # A partial answer can look like a valid [MEMORY] section. Reject
-        # explicit output limits before losing the provider's stop reason.
+        # it before losing the provider's stop reason.
         def check_stop(reason):
-            if require_complete and reason in ("length", "max_tokens"):
-                raise ValueError("LLM output truncated by token limit")
+            if require_complete and reason in _INCOMPLETE_STOP_REASONS:
+                raise ValueError(f"LLM output is incomplete (stop reason: {reason})")
 
         if isinstance(response, dict):
             # Check for error

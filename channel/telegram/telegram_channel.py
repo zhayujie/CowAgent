@@ -340,6 +340,11 @@ class TelegramChannel(ChatChannel):
             # Parse message type + download media if needed.
             # Media messages with caption return both the local path and the caption text.
             ctype, content, caption = await self._parse_message(message)
+            download_failed = ctype is None and bool((message.caption or "").strip())
+            if download_failed:
+                # The question still gets an answer when its file could not be
+                # loaded: a bot can only download files of up to 20 MB.
+                ctype, content = ContextType.TEXT, message.caption.strip()
             if ctype is None:
                 logger.debug(f"[Telegram] unsupported message type, skip. msg={message}")
                 return
@@ -385,6 +390,11 @@ class TelegramChannel(ChatChannel):
                 return
 
             if ctype == ContextType.TEXT:
+                if download_failed:
+                    name = getattr(message.document, "file_name", None)
+                    marker = f"[file download failed: {name}]" if name else "[file download failed]"
+                    tg_msg.content = f"{tg_msg.content or ''}\n{marker}"
+
                 cached_files = file_cache.get(session_id)
                 if cached_files:
                     refs = []
@@ -693,8 +703,12 @@ class TelegramChannel(ChatChannel):
         from telegram.error import BadRequest
 
         progress = {} if progress is None else progress
-        for chunk in split_markdown(text, 4000):
-            rendered = to_telegram_html(chunk)
+        limit = 4000
+        # Keep hashes literal if a long line can be split inside "#42" or
+        # immediately before text that looks like a heading.
+        whole_lines = len(text) <= limit or all(len(line) <= limit for line in text.splitlines())
+        for chunk in split_markdown(text, limit):
+            rendered = to_telegram_html(chunk, whole_lines=whole_lines)
             if not rendered:
                 continue
             try:

@@ -37,6 +37,27 @@ def test_follow_ups_claim_before_new_tasks(store):
     assert [t["id"] for t in store.claim_next(1)] == [fresh["id"]]
 
 
+def test_retry_waits_for_session_cleanup_without_holding_up_other_tasks(store):
+    from agent.task import runner
+
+    task_id = store.create_task("report", "write it")["id"]
+    store.claim_next(1)
+    store.complete_round(task_id, "old report")
+
+    def clear_session(task):
+        # Submitting another task can wake the dispatcher during cleanup.
+        other = store.create_task("other", "check the inbox")
+        assert [t["id"] for t in store.claim_next(1)] == [other["id"]]
+        assert store.claim_next(1) == []
+
+    with patch.object(runner, "_clear_task_session", clear_session), patch.object(runner, "wake_runner"):
+        assert runner.retry_task(task_id)
+
+    retried, = store.claim_next(1)
+    assert retried["id"] == task_id
+    assert retried["run_count"] == 1 and retried["result"] == ""
+
+
 def test_excluded_follow_up_does_not_use_a_slot(store):
     running = store.create_task("running", "p")
     store.claim_next(1)
@@ -437,7 +458,10 @@ def test_a_reopened_task_drops_the_step_limit_mark(store):
     with patch.object(runner, "deliver_result"):
         runner.TaskRunner()._finish(task, Reply(ReplyType.TEXT, "half done"), step_limit=5)
     assert store.get_task(task_id)["error_kind"] == st.ERROR_STEP_LIMIT
-    assert runner.reply_to_task(task_id, "carry on") == "reopened"
+    # The real dispatcher can claim the task before we inspect its queued state.
+    with patch.object(runner, "wake_runner") as wake:
+        assert runner.reply_to_task(task_id, "carry on") == "reopened"
+    wake.assert_called_once_with()
     task = store.get_task(task_id)
     assert task["status"] == st.QUEUED
     assert task["error"] == "" and task["error_kind"] == ""

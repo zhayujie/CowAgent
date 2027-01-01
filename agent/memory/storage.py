@@ -170,8 +170,12 @@ class MemoryStorage:
                 return False
             raise
 
-    def _open_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+    def _open_conn(self, *, shared: bool = True) -> sqlite3.Connection:
+        # Concurrent searches can reuse the same prepared statement with
+        # different bindings (python/cpython#118172). Private readers and
+        # writers can keep the default statement cache.
+        options = {"cached_statements": 0} if shared else {}
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, **options)
         try:
             conn.row_factory = sqlite3.Row
             # WAL and busy_timeout must be set before any long read (notably
@@ -214,7 +218,7 @@ class MemoryStorage:
         from common.log import logger
         conn = None
         try:
-            conn = self._open_conn()
+            conn = self._open_conn(shared=False)
             self._repair_search_indexes(conn)
             if scan:
                 self._scan_integrity(conn, key)
@@ -837,7 +841,7 @@ class MemoryStorage:
         # A separate SQLite writer lets readers see the previous rows until commit.
         # An injected backend can be tied to the storage's original connection.
         builtin = type(self.vector_backend) is SQLiteVectorBackend
-        writer = closing(self._open_conn()) if builtin else nullcontext(self.conn)
+        writer = closing(self._open_conn(shared=False)) if builtin else nullcontext(self.conn)
         try:
             with self._lock, writer as conn, conn:
                 backend = SQLiteVectorBackend(conn) if builtin else self.vector_backend
@@ -1150,7 +1154,6 @@ class MemoryStorage:
 
         scope_placeholders = ','.join('?' * len(scopes))
 
-        # Build LIKE conditions for each word (case-insensitive for ASCII).
         # Escape SQL LIKE wildcards (\, %, _) so identifiers such as "user_id"
         # match literally instead of letting wildcard hits displace real rows.
         escaped_patterns = [
@@ -1162,7 +1165,14 @@ class MemoryStorage:
             + "%"
             for word in words
         ]
-        like_conditions = ["LOWER(text) LIKE ? ESCAPE '\\'" for _ in words]
+        # SQLite only lowercases ASCII. Use Python's lower() for terms whose
+        # case can change outside ASCII, both when filtering and when ranking.
+        unicode_terms = {w for w in words if not w.isascii() and w.lower() != w.upper()}
+        like_conditions = [
+            "unicode_lower(text) LIKE ? ESCAPE '\\'" if word in unicode_terms
+            else "LOWER(text) LIKE ? ESCAPE '\\'"
+            for word in words
+        ]
         params = list(escaped_patterns)
         
         where_clause = ' OR '.join(like_conditions)
@@ -1173,8 +1183,7 @@ class MemoryStorage:
         # single word keeps the early-exit LIMIT: every row ranks the same.
         if len(words) > 1:
             score_expr = " + ".join(
-                "(CASE WHEN LOWER(text) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)"
-                for _ in words
+                f"(CASE WHEN {condition} THEN 1 ELSE 0 END)" for condition in like_conditions
             )
             select = f"SELECT {columns}, ({score_expr}) AS matched_words"
             order_by = "ORDER BY matched_words DESC"
@@ -1207,7 +1216,14 @@ class MemoryStorage:
             params = score_params + params + scopes + [limit]
         
         try:
-            rows = self.conn.execute(sql_query, params).fetchall()
+            if unicode_terms:
+                # A Python callback on the shared connection can deadlock
+                # with another thread using it.
+                with closing(self._open_conn()) as conn:
+                    conn.create_function("unicode_lower", 1, str.lower)
+                    rows = conn.execute(sql_query, params).fetchall()
+            else:
+                rows = self.conn.execute(sql_query, params).fetchall()
             results = []
             for row in rows:
                 # Dynamic score: reward chunks that contain more of the query words.

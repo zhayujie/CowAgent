@@ -101,10 +101,17 @@ export function formatBytes(size: number | undefined): string {
   if (size < 1024) {
     return `${size} B`;
   }
-  if (size < 1024 * 1024) {
-    return `${Math.round(size / 1024)} KB`;
+  // Compare the rounded value, so sizes just under a boundary move to the next
+  // unit instead of reading "1024 KB" or "1024.0 MB".
+  const kb = Math.round(size / 1024);
+  if (kb < 1024) {
+    return `${kb} KB`;
   }
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+  const mb = (size / 1024 / 1024).toFixed(1);
+  if (Number(mb) < 1024) {
+    return `${mb} MB`;
+  }
+  return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 const EXT_KIND: Record<string, string> = {

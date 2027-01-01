@@ -144,7 +144,12 @@ def default_cwd(spec: ExternalAgentSpec, request: InvokeRequest) -> str:
     try:
         from agent.workspace import project_store
 
-        bound = project_store.get_project_dir(request.root_session_id, request.source_id or None)
+        # Only a directly addressed turn names the owner as its source. A
+        # delegation can come from a guest or a teammate in a private session.
+        origin = request.project_origin
+        if request.mode == MODE_SPEAK:
+            origin = (request.root_session_id, request.source_id or None)
+        bound = project_store.get_project_dir(*origin) if origin else None
         if bound and os.path.isdir(bound):
             return os.path.realpath(bound)
     except Exception:
@@ -404,10 +409,13 @@ class ExternalAgentTransport(PeerTransport):
             if not session.alive:
                 self.pool.discard(spec.id, request.root_session_id, forget=False)
             return self._failed(spec, turn, f"{spec.name} failed: {e}", started)
-        turn.finish()
+        # An engine can also report cancellation without a local Stop request.
+        if stop_reason in ("cancelled", "refusal"):
+            turn.finish(failed=True)
+            what = "was cancelled" if stop_reason == "cancelled" else "declined the request"
+            return self._failed(spec, turn, f"{spec.name} {what}", started)
 
-        if stop_reason == "refusal":
-            return self._failed(spec, turn, f"{spec.name} declined the request", started)
+        turn.finish()
         content = turn.content() or f"({spec.name} finished without a reply: {stop_reason})"
         if turn.denied:
             content += "\n\nNot allowed by the permission mode:\n" + "\n".join(

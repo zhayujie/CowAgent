@@ -202,6 +202,7 @@ curl http://localhost:9899/v1/chat/completions \
 - `tools` 不能与 `conversation_id` 同时使用，`tool_choice` 仅支持 `auto`，否则返回 400
 - `messages` 中的每个工具调用之后都必须紧跟它的结果，否则返回 400
 - 如果 assistant 消息带有 `reasoning_content`，请连同 `tool_calls` 一起传回，部分思考模型要求这样做
+- 如果 Gemini 工具调用带有 `extra_content.google.thought_signature`，请在对应的调用上原样传回。并行调用时，可能只有第一条带有该字段。
 - 使用外部引擎的 Agent 不支持 `tools`
 
 ## 响应格式

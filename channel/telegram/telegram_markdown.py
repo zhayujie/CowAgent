@@ -22,6 +22,9 @@ _DIVIDER_CELL_RE = re.compile(r"^:?-+:?$")
 _CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*)$")
+# Closing hashes require a space or tab at both ends of the title, unlike
+# the more permissive heading recognition above. Keep literal suffixes like C#.
+_CLOSED_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?=[ \t])(.*?)[ \t]#+[ \t]*\r?$")
 _RULE_RE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")
 _BULLET_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _QUOTE_RE = re.compile(r"^\s*&gt;\s?(.*)$")  # matched after escaping
@@ -45,7 +48,7 @@ _TAG_RE = re.compile(r"<(/?)(\w+)")
 _PLACEHOLDER_RE = re.compile("\x00(\\d+)\x00")
 
 
-def to_telegram_html(text: str) -> str:
+def to_telegram_html(text: str, *, whole_lines: bool = True) -> str:
     """Render markdown as the HTML subset Telegram accepts."""
     if not text:
         return ""
@@ -72,7 +75,7 @@ def to_telegram_html(text: str) -> str:
     )
 
     text = html.escape(text, quote=False)
-    text = "\n".join(_render_line(line) for line in text.split("\n"))
+    text = "\n".join(_render_line(line, whole_lines) for line in text.split("\n"))
     text = _render_inline(text)
 
     text = _PLACEHOLDER_RE.sub(lambda m: parked[int(m.group(1))], text)
@@ -99,8 +102,8 @@ def _render_table(block: str) -> str:
     return f"<pre>{html.escape(chr(10).join(lines), quote=False)}</pre>"
 
 
-def _render_line(line: str) -> str:
-    m = _HEADING_RE.match(line)
+def _render_line(line: str, whole_lines: bool = True) -> str:
+    m = (whole_lines and _CLOSED_HEADING_RE.match(line)) or _HEADING_RE.match(line)
     if m:
         return f"<b>{m.group(1).strip()}</b>" if m.group(1).strip() else ""
     if _RULE_RE.match(line):

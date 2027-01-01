@@ -962,10 +962,22 @@ class ChatChannel(Channel):
         Queued contexts are matched by their original channel message ID. An
         in-flight agent run is cancelled through the per-request token that the
         channel placed on the context before dispatch. ``agent_id`` is the Agent
-        produce() routed the turn to, which decides where the queue is filed.
+        produce() routed the turn to, which scopes both the queue and the token.
         """
         removed = 0
-        queue_key = self._queue_key(session_id, agent_id)
+        queue_key, request_key = session_id, message_id
+        if agent_id:
+            # Use the route saved at dispatch. Re-resolving a now-disabled
+            # Agent could fall back to the default Agent's queue and token.
+            try:
+                from bridge.bridge import Bridge
+                bridge = Bridge().get_agent_bridge()
+                default_id = bridge.agent_registry.default_agent_id
+                queue_key = bridge._cancel_key(agent_id, session_id, default_id)
+                request_key = bridge._cancel_key(agent_id, message_id, default_id)
+            except Exception as e:
+                logger.warning("[chat_channel] Cannot scope recall for Agent %s: %s", agent_id, e)
+                return 0, False
         with self.lock:
             session = self.sessions.get(queue_key)
             if session is not None:
@@ -990,7 +1002,7 @@ class ChatChannel(Channel):
 
         from agent.protocol import get_cancel_registry
 
-        active = get_cancel_registry().cancel_request(message_id)
+        active = get_cancel_registry().cancel_request(request_key)
         logger.info(
             "[chat_channel] message recall: session=%s, message=%s, queued=%s, active=%s",
             session_id,

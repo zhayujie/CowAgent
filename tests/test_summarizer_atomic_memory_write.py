@@ -122,6 +122,44 @@ def test_truncated_dream_preserves_memory_and_can_be_retried(workspace, provider
     assert main.read_text(encoding="utf-8").strip() == "- UTC"
 
 
+@pytest.mark.parametrize("reason, attempts", [
+    ("content_filter", 1),
+    ("refusal", 1),
+    ("sensitive", 1),
+    ("model_context_window_exceeded", 1),
+    ("model_length", 1),
+    ("aborted", 1),
+    ("error", 1),
+    # The provider's own hiccups are worth another try the same night.
+    ("insufficient_system_resource", 3),
+    ("network_error", 3),
+])
+def test_a_dream_cut_off_for_any_reason_preserves_memory(workspace, monkeypatch, reason, attempts):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    calls = []
+
+    class CutOffModel:
+        def call(self, request):
+            calls.append(request)
+            return {"stop_reason": reason,
+                    "content": [{"type": "text", "text": "[MEMORY]\n- the user prefers"}]}
+
+    manager = MemoryFlushManager(workspace, CutOffModel())
+    assert manager.deep_dream(force=True) is False
+    assert (workspace / "MEMORY.md").read_text(encoding="utf-8") == OLD_MEMORY
+    assert len(calls) == attempts
+
+
+@pytest.mark.parametrize("reason", ["stop", "end_turn", "stop_sequence", "eos", "", None])
+def test_a_finished_dream_is_written(workspace, reason):
+    class FinishedModel:
+        def call(self, request):
+            return {"choices": [{"finish_reason": reason, "message": {"content": LLM_REPLY}}]}
+
+    assert MemoryFlushManager(workspace, FinishedModel()).deep_dream(force=True) is True
+    assert "a freshly distilled fact" in (workspace / "MEMORY.md").read_text(encoding="utf-8")
+
+
 def test_an_interrupted_distillation_keeps_the_existing_memory(workspace, monkeypatch):
     manager = MemoryFlushManager(workspace, _StubModel())
 

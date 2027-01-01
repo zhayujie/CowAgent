@@ -17,6 +17,7 @@ import pytest
 
 import config
 from agent.memory.conversation_store import ConversationStore
+from agent.protocol.cancel import CancelTokenRegistry
 from agent.registry import AgentProfile, AgentRegistry
 from bridge.agent_bridge import AgentBridge
 from bridge.context import Context, ContextType
@@ -111,8 +112,8 @@ def test_default_agent_keeps_using_the_bare_session_key(monkeypatch, cancel_agen
 
 def test_cancel_message_removes_the_recalled_context_from_the_scoped_queue(monkeypatch):
     _patch_bridge(monkeypatch, _StubAgentBridge("team-a"))
-    registry = MagicMock()
-    registry.cancel_request.return_value = False
+    registry = CancelTokenRegistry()
+    other = registry.register("m2", SESSION_ID)
     monkeypatch.setattr("agent.protocol.get_cancel_registry", lambda: registry)
     channel = _bare_channel()
     queue = Dequeue()
@@ -125,8 +126,34 @@ def test_cancel_message_removes_the_recalled_context_from_the_scoped_queue(monke
     removed, active = channel.cancel_message(SESSION_ID, "m2", agent_id="team-a")
 
     assert (removed, active) == (1, False)
+    assert not other.is_set()
     remaining = channel.sessions["team-a::" + SESSION_ID][0]
     assert [remaining.get_nowait().get("msg").msg_id for _ in range(2)] == ["m1", "m3"]
+
+
+@pytest.mark.parametrize("agent_id, disabled", [
+    ("team-a", False), ("team-a", True), ("main", False), (None, False),
+])
+def test_recall_stops_only_the_running_request_of_the_routed_agent(monkeypatch, tmp_path, agent_id, disabled):
+    bridge = AgentBridge.__new__(AgentBridge)
+    bridge.agent_registry = AgentRegistry([
+        AgentProfile(key, key, str(tmp_path / key)) for key in ("main", "team-a")
+    ], "main")
+    _patch_bridge(monkeypatch, bridge)
+    registry = CancelTokenRegistry()
+    monkeypatch.setattr("agent.protocol.get_cancel_registry", lambda: registry)
+    main = registry.register("m2", SESSION_ID)
+    team = registry.register("team-a::m2", "team-a::" + SESSION_ID)
+    sibling = registry.register("team-a::m3", "team-a::" + SESSION_ID)
+
+    # A recall can arrive after the Agent that accepted the message was disabled.
+    if disabled:
+        bridge.agent_registry.set_enabled("team-a", False)
+    assert _bare_channel().cancel_message(SESSION_ID, "m2", agent_id=agent_id) == (0, True)
+
+    assert team.is_set() == (agent_id == "team-a")
+    assert main.is_set() == (agent_id != "team-a")
+    assert not sibling.is_set()
 
 
 class _ChatBridge:

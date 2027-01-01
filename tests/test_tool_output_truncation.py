@@ -13,6 +13,21 @@ import pytest
 from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, truncate_head, truncate_tail
 
 
+@pytest.mark.parametrize("trailing", ["", "\n"])
+def test_byte_limited_head_and_tail_keep_complete_lines_and_full_counts(trailing):
+    content = "猫\n" + "middle\n" * 10000 + "end" + trailing
+    head = truncate_head(content, max_bytes=5)
+    tail = truncate_tail(content, max_bytes=5)
+
+    assert head.content == "猫"
+    assert tail.content == "end" + trailing
+    for result in (head, tail):
+        assert result.truncated_by == "bytes"
+        assert result.total_lines == 10002
+        assert result.total_bytes == len(content.encode("utf-8"))
+        assert result.output_bytes == len(result.content.encode("utf-8"))
+
+
 def test_a_partial_line_filling_max_lines_is_reported_as_byte_truncation():
     result = truncate_tail("first\n" + "x" * 300, max_lines=1, max_bytes=100)
 
