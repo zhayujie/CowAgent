@@ -84,3 +84,5 @@ Agent 会在对话中根据需要自动触发记忆检索，将相关历史信�
 | `memory_milvus_token` | 选 `milvus` 时：服务端需要认证时的凭据（`user:password` 或 API key） | `""` |
 | `memory.hit_boost` | 常被检索到的记忆排序略微靠前（一周不用逐渐回落）；关闭时排序不变、检索不写库 | `false` |
 | `memory.snippet_max_chars` | 每条检索结果返回给 Agent 的字符数；调大后每条结果的上下文更完整，token 消耗也更多 | `500` |
+| `memory.index_interval_seconds` | 可选的后台索引限速：将 embedding 提供商键（如 `gemini`、`default`）映射到两次 embedding 请求之间的最短秒数。后台任务会按限流延迟恢复并逐批保存检查点；显式重建索引行为不变；编辑后的页面在新区块发布前保留原有索引行。未设置时关闭 | `{}` |
+| `memory.index_batch_size` | 配合 `memory.index_interval_seconds`：按提供商限制后台单次请求的文本数，只能调低提供商的默认批量上限 | `{}` |

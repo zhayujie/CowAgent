@@ -186,11 +186,17 @@ class KnowledgeService:
     def _manager(self):
         if self._memory_manager is None:
             # Reuse the shared embedding provider selection so knowledge index
-            # sync gets vectors too, instead of degrading to keyword-only.
+            # sync gets vectors too, instead of degrading to keyword-only. The
+            # pacing settings come from the same memory config as the Agent's
+            # manager, so knowledge edits sync on the same paced worker.
             from agent.memory.embedding import create_default_embedding_provider
+            from agent.memory.config import pacing_settings_from_conf
             embedding_provider = create_default_embedding_provider()
             self._memory_manager = MemoryManager(
-                MemoryConfig(workspace_root=self.workspace_root),
+                MemoryConfig(
+                    workspace_root=self.workspace_root,
+                    **pacing_settings_from_conf(),
+                ),
                 embedding_provider=embedding_provider,
             )
         return self._memory_manager
@@ -228,13 +234,28 @@ class KnowledgeService:
         # re-embed by comparing file hashes, not by what this call managed.
         try:
             manager = self._manager()
+            # When the sync is paced in the background, an edited page's new
+            # rows only appear once the worker has their embeddings; keeping
+            # the old rows until then leaves the page searchable (keyword
+            # search included) while it waits. The worker's replace_files
+            # swaps them in one step when published. A path that no longer
+            # exists (deleted or moved) is still dropped right away.
+            keep_old = not force and self._sync_is_paced(manager)
             for rel_path in old_paths:
+                if keep_old and (Path(self.knowledge_dir) / rel_path).is_file():
+                    continue
                 manager.storage.delete_by_path(f"knowledge/{rel_path}")
             manager.mark_dirty()
             self._run_sync(manager.sync())
         except Exception as exc:
             logger.warning(f"[KnowledgeService] Index sync failed, search will catch up "
                            f"on the next one: {exc}")
+
+    @staticmethod
+    def _sync_is_paced(manager) -> bool:
+        """Whether a non-forced sync runs on the paced background worker."""
+        enabled = getattr(manager, "pacing_enabled", None)
+        return bool(callable(enabled) and enabled())
 
     def _reindex(self, old_paths: Iterable[str], force: bool = False):
         """Reindex now, or queue it for the worker when built to answer first."""

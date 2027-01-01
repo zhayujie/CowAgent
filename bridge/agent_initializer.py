@@ -865,11 +865,13 @@ class AgentInitializer:
             if not isinstance(snippet_chars, int) or isinstance(snippet_chars, bool) or snippet_chars < 1:
                 logger.warning("[AgentInitializer] Invalid memory.snippet_max_chars, using 500")
                 snippet_chars = 500
+            from agent.memory.config import pacing_settings_from_conf
             memory_config = MemoryConfig(
                 workspace_root=workspace_root,
                 hit_boost_weight=weight,
                 hit_boost_max=cap,
                 snippet_max_chars=snippet_chars,
+                **pacing_settings_from_conf(),
             )
             # Publish per workspace, not process-wide: this runs once per Agent,
             # and a single global slot would leave the last one to initialize

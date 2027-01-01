@@ -5,6 +5,7 @@ Provides global memory configuration with simplified workspace structure
 """
 
 from __future__ import annotations
+import math
 import threading
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -63,8 +64,18 @@ class MemoryConfig:
     # Sync config
     enable_auto_sync: bool = True
     sync_on_search: bool = True
-    
-    
+
+    # Paced background indexing (opt-in). Maps an embedding provider key
+    # (e.g. "gemini", "custom:<id>", "default") to the minimum number of
+    # seconds between background embedding requests. When the active provider
+    # has an interval, syncs enqueue work to a background worker instead of
+    # embedding the whole backlog inline.
+    index_interval_seconds: Dict[str, float] = field(default_factory=dict)
+    # Optional per-provider cap on texts per background embedding request.
+    # It can only lower the provider's own max_batch_size, never raise it.
+    index_batch_size: Dict[str, int] = field(default_factory=dict)
+
+
     def get_workspace(self) -> Path:
         """Get workspace root directory"""
         return Path(self.workspace_root)
@@ -83,6 +94,85 @@ class MemoryConfig:
         """Get skills directory"""
         from common import state_dir
         return state_dir.skills_dir(base=self.workspace_root)
+
+
+def provider_setting(mapping, provider, config):
+    """Look up a per-provider setting (e.g. a pacing interval or batch cap).
+
+    Checked in order: the provider's configured key (e.g. "gemini",
+    "custom:<id>"), its base vendor key (e.g. "custom"), the config's
+    embedding_provider key, and finally "default". Returns None when absent.
+    """
+    if not isinstance(mapping, dict) or not mapping:
+        return None
+    keys = []
+    provider_key = str(getattr(provider, "provider_key", "") or "").strip().lower()
+    if provider_key:
+        keys.append(provider_key)
+        keys.append(provider_key.split(":", 1)[0])
+    config_key = str(getattr(config, "embedding_provider", "") or "").strip().lower()
+    if config_key:
+        keys.append(config_key)
+        keys.append(config_key.split(":", 1)[0])
+    keys.append("default")
+    for key in keys:
+        if key in mapping:
+            return mapping[key]
+    return None
+
+
+def parse_provider_settings(value, cast, label):
+    """Parse a per-provider {key: positive number} map from config.
+
+    Invalid entries are warned about and skipped; a non-object value is
+    ignored so the feature simply stays off. Keys are lowercased to match
+    the embedding provider keys ("gemini", "custom:<id>", "default").
+    """
+    from common.log import logger
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        logger.warning(f"[MemoryConfig] Invalid {label}: expected an object, ignoring")
+        return {}
+    parsed = {}
+    for key, raw in value.items():
+        name = str(key).strip().lower()
+        number = None
+        if name and not isinstance(raw, bool):
+            try:
+                number = cast(raw)
+            except (TypeError, ValueError):
+                number = None
+        if number is None or number <= 0 or (cast is float and not math.isfinite(number)):
+            logger.warning(f"[MemoryConfig] Invalid {label} value for {key!r}, ignoring")
+            continue
+        parsed[name] = number
+    return parsed
+
+
+def pacing_settings_from_conf() -> Dict[str, Dict]:
+    """Paced background indexing settings from config.json's ``memory`` section.
+
+    Returned as keyword arguments for MemoryConfig (``index_interval_seconds``
+    and ``index_batch_size``), shared by the Agent initializer and the
+    knowledge service so both sync under the same pacing configuration.
+    """
+    from config import conf
+
+    memory_settings = conf().get("memory")
+    if not isinstance(memory_settings, dict):
+        memory_settings = {}
+    return {
+        "index_interval_seconds": parse_provider_settings(
+            memory_settings.get("index_interval_seconds"), float,
+            "memory.index_interval_seconds",
+        ),
+        "index_batch_size": parse_provider_settings(
+            memory_settings.get("index_batch_size"), int,
+            "memory.index_batch_size",
+        ),
+    }
 
 
 # One config per workspace, not one per process: several Agents share this

@@ -143,6 +143,9 @@ def _init_custom_chat_provider():
             api_base=api_base.rstrip("/"),
             extra_headers=resolve_custom_headers(bot_type) or None,
         )
+        # Pacing config keys custom endpoints by their configured key
+        # ("custom" for the chat model's provider, "custom:<id>" when explicit).
+        provider.provider_key = "custom"
     except Exception as e:
         logger.warning(f"[EmbeddingFactory] Custom provider embedding failed: {e}")
         return None
@@ -230,6 +233,9 @@ def _init_explicit_provider(provider_key: str):
             extra_headers=extra_headers,
             source_tagged=True if resolved_provider_key == "linkai" else None,
         )
+        # Keep the configured key (e.g. "gemini", "custom:<id>") so per-provider
+        # pacing settings can address it.
+        provider.provider_key = provider_key
     except Exception as e:
         logger.error(
             f"[EmbeddingFactory] Failed to init embedding provider "
