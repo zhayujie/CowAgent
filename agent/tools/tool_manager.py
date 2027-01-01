@@ -701,8 +701,9 @@ class ToolManager:
         Reconcile a live agent's tool collection with the current MCP tool registry.
 
         Adds tools that finished loading after the agent was created,
-        and removes tools whose MCP server was torn down. Built-in tools
-        on the agent are left untouched.
+        replaces existing MCP tools whose registry instance changed (e.g.
+        after a server reload), and removes tools whose MCP server was torn
+        down. Built-in tools on the agent are left untouched.
 
         Handles both representations CowAgent uses:
           - Agent.tools: list[BaseTool]               (default Agent class)
@@ -724,7 +725,8 @@ class ToolManager:
             return ([], [])
 
         from agent.tools.mcp.mcp_tool import McpTool
-        current = self._mcp_tool_instances
+        # Snapshot to avoid concurrent-mutation races while an async loader runs.
+        current = dict(self._mcp_tool_instances)
         # A sub agent kept to a `tools` list only gets the MCP tools it names.
         allowlist = tool_allowlist(agent)
         if allowlist is not None:
@@ -740,9 +742,15 @@ class ToolManager:
             }
             added = registry_names - agent_mcp_names
             removed = agent_mcp_names - registry_names
-            if not (added or removed):
+            replaced = {
+                name for name in (registry_names & agent_mcp_names)
+                if agent_tools[name] is not current[name]
+            }
+            if not (added or removed or replaced):
                 return ([], [])
             for name in added:
+                agent_tools[name] = current[name]
+            for name in replaced:
                 agent_tools[name] = current[name]
             for name in removed:
                 agent_tools.pop(name, None)
@@ -753,14 +761,25 @@ class ToolManager:
             }
             added = registry_names - agent_mcp_names
             removed = agent_mcp_names - registry_names
-            if not (added or removed):
+            replaced = {
+                t.name for t in agent_tools
+                if isinstance(t, McpTool)
+                and t.name in current
+                and t is not current[t.name]
+            }
+            if not (added or removed or replaced):
                 return ([], [])
             if removed:
                 agent.tools = [
-                    t for t in agent_tools
+                    current[t.name] if isinstance(t, McpTool) and t.name in replaced else t
+                    for t in agent_tools
                     if not (isinstance(t, McpTool) and t.name in removed)
                 ]
-            for name in added:
+            elif replaced:
+                for i, t in enumerate(agent_tools):
+                    if isinstance(t, McpTool) and t.name in replaced:
+                        agent_tools[i] = current[t.name]
+            for name in sorted(added):
                 agent.tools.append(current[name])
 
         else:
