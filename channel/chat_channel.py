@@ -485,6 +485,8 @@ class ChatChannel(Channel):
                         if voice_reply is not None:
                             # Preserve original text for the "text-then-voice" pattern in _send_reply.
                             context["voice_reply_text"] = reply.content
+                            # Only the text is spoken: what follows it (other agents' answers) still goes out.
+                            voice_reply.extra_replies = getattr(reply, "extra_replies", None)
                             return self._decorate_reply(context, voice_reply)
                         # TTS unusable: fall through so the answer is still
                         # delivered as text instead of losing the turn.
@@ -541,12 +543,16 @@ class ChatChannel(Channel):
                     self._send(image_reply, context)
                 # Send text bubble before voice, unless channel already streamed
                 # the text (feishu) or natively renders STT under the voice (wechatcom).
-                elif reply.type == ReplyType.VOICE and context.get("voice_reply_text") \
-                        and not context.get("feishu_streamed") \
-                        and context.get("channel_type") not in ("wechatcom_app",):
+                # The images and videos in the text are sent either way.
+                elif reply.type == ReplyType.VOICE and context.get("voice_reply_text"):
                     text_reply = Reply(ReplyType.TEXT, context.get("voice_reply_text"))
-                    self._send(text_reply, context)
-                    time.sleep(0.3)
+                    show_text = not context.get("feishu_streamed") and context.get("channel_type") != "wechatcom_app"
+                    if not is_guest:
+                        self._extract_and_send_images(text_reply, context, send_text=show_text)
+                    elif show_text:
+                        self._send(text_reply, context)
+                    if show_text:
+                        time.sleep(0.3)
                     self._send(reply, context)
                 else:
                     self._send(reply, context)
@@ -559,11 +565,13 @@ class ChatChannel(Channel):
                     logger.debug("[chat_channel] sending extra reply: {}".format(extra))
                     self._send(extra, context)
 
-    def _extract_and_send_images(self, reply: Reply, context: Context):
+    def _extract_and_send_images(self, reply: Reply, context: Context, send_text: bool = True):
         """
         从文本回复中提取图片/视频URL并单独发送
         支持格式：[图片: /path/to/image.png], [视频: /path/to/video.mp4], ![](url), <img src="url">
         最多发送5个媒体文件
+
+        With ``send_text=False`` only the media are sent, for text the user already has.
         """
         content = _without_code(reply.content)
         media_items = []  # [(url, type), ...]
@@ -594,9 +602,10 @@ class ChatChannel(Channel):
             logger.info(f"[chat_channel] Extracted {len(media_items)} media item(s) from reply")
             
             # Send text first (the frontend will embed video players via renderMarkdown).
-            logger.info(f"[chat_channel] Sending text content before media: {reply.content[:100]}...")
-            self._send(reply, context)
-            logger.info(f"[chat_channel] Text sent, now sending {len(media_items)} media item(s)")
+            if send_text:
+                logger.info(f"[chat_channel] Sending text content before media: {reply.content[:100]}...")
+                self._send(reply, context)
+                logger.info(f"[chat_channel] Text sent, now sending {len(media_items)} media item(s)")
             
             for i, (url, media_type) in enumerate(media_items):
                 try:
@@ -624,9 +633,9 @@ class ChatChannel(Channel):
                     
                 except Exception as e:
                     logger.error(f"[chat_channel] Failed to send {media_type} {url}: {e}")
-        else:
+        elif send_text:
             # 没有媒体文件，正常发送文本
-                self._send(reply, context)
+            self._send(reply, context)
 
     def _send(self, reply: Reply, context: Context, retry_cnt=0):
         try:
