@@ -222,8 +222,8 @@ class SchedulerService:
             raise RuntimeError(f"Task '{task_id}' is already running")
 
         def _run():
-            now = scheduled_reference_time(task, datetime.now())
             try:
+                now = scheduled_reference_time(task, datetime.now())
                 logger.info(f"[Scheduler] Manually executing task: {task_id} - {task.get('name', '')}")
                 ok = self._execute_task(task, trigger="manual")
                 if ok:
@@ -237,11 +237,16 @@ class SchedulerService:
             finally:
                 self._release_task(task_id)
 
-        threading.Thread(
-            target=_run,
-            daemon=True,
-            name=f"scheduler-manual-{task_id}",
-        ).start()
+        try:
+            threading.Thread(
+                target=_run,
+                daemon=True,
+                name=f"scheduler-manual-{task_id}",
+            ).start()
+        except Exception:
+            # No worker will release the claim for the next scheduled run.
+            self._release_task(task_id)
+            raise
 
     def _claim_task(self, task_id: str) -> bool:
         """Prevent scheduled and manual runs of the same task from overlapping."""
