@@ -18,6 +18,7 @@ _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_DGM = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 # Word saves a second copy of a text box for older versions in mc:Fallback. The other two are
 # tracked deletions and the old place of moved text.
 _DOCX_SKIPPED = (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom")
@@ -189,8 +190,65 @@ def pptx_slides_plain(file_path):
             if path in names:
                 slide = ElementTree.fromstring(archive.read(path))
                 _unwrap_alternate_content(slide)
+                _add_diagram_text(slide, lambda rel_id, path=path: _read_related(archive, path, rel_id))
                 slides.append(list(_plain_pptx_shapes(slide)))
     return slides
+
+
+def _read_related(archive, path, rel_id):
+    """The bytes of the part that the part at *path* refers to as *rel_id*."""
+    folder, name = posixpath.split(path)
+    for rel in ElementTree.fromstring(archive.read(f"{folder}/_rels/{name}.rels")).iter(f"{_REL}Relationship"):
+        if rel.get("Id") == rel_id:
+            return archive.read(posixpath.normpath(posixpath.join("/", folder, rel.get("Target", "")))[1:])
+    raise KeyError(rel_id)
+
+
+def _add_diagram_text(slide, read_related):
+    """Put the text of each SmartArt graphic, which is saved in a part of its own, in its frame on the slide.
+
+    Works on ElementTree and lxml elements.
+    """
+    for graphic in list(slide.iter(f"{_A}graphicData")):
+        ids = graphic.find(f"{_DGM}relIds")
+        if ids is None:
+            continue
+        try:
+            lines = _diagram_lines(ElementTree.fromstring(read_related(ids.get(f"{_R}dm"))))
+        except (KeyError, ElementTree.ParseError):
+            continue  # a graphic without its data still leaves the rest of the slide
+        for line in lines:
+            paragraph = graphic.makeelement(f"{_A}p", {})
+            text = graphic.makeelement(f"{_A}t", {})
+            text.text = line
+            paragraph.append(text)
+            graphic.append(paragraph)
+
+
+def _diagram_lines(model):
+    """The text of a SmartArt data model, each item followed by the items below it.
+
+    The items are saved in the order they were added, their place is in the connections.
+    """
+    points = {point.get("modelId"): point for point in model.iter(f"{_DGM}pt")}
+    below = {}
+    for link in model.iter(f"{_DGM}cxn"):
+        if link.get("type", "parOf") == "parOf":
+            below.setdefault(link.get("srcId"), []).append((int(link.get("srcOrd", 0)), link.get("destId")))
+
+    lines = []
+    waiting = [key for key, point in points.items() if point.get("type") == "doc"]
+    while waiting:
+        key = waiting.pop()
+        point = points.pop(key, None)
+        if point is None:
+            continue
+        for paragraph in point.iter(f"{_A}p"):
+            text = _plain_pptx_text(paragraph).strip()
+            if text:
+                lines.append(text)
+        waiting.extend(child for _, child in sorted(below.get(key, ()), key=lambda link: link[0], reverse=True))
+    return lines
 
 
 def _unwrap_alternate_content(node):
@@ -315,6 +373,8 @@ def iter_pptx_shape_text(shapes):
                 text = paragraph.text.strip()
                 if text:
                     yield text
+        else:
+            yield from _plain_pptx_shapes(shape._element)  # SmartArt, see _add_diagram_text
 
 
 def docx_blocks(file_path):
@@ -337,6 +397,7 @@ def pptx_slides(file_path):
     slides = []
     for slide in Presentation(file_path).slides:
         _unwrap_alternate_content(slide.element)
+        _add_diagram_text(slide.element, lambda rel_id, part=slide.part: part.related_part(rel_id).blob)
         try:
             lines = list(iter_pptx_shape_text(slide.shapes))
         except Exception:
