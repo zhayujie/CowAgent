@@ -18,6 +18,9 @@ _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+# Word saves a second copy of a text box for older versions in mc:Fallback. The other two are
+# tracked deletions and the old place of moved text.
+_DOCX_SKIPPED = (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom")
 
 
 def _open_package(file_path):
@@ -29,14 +32,59 @@ def _open_package(file_path):
 
 
 def docx_text_plain(file_path):
-    """Paragraphs and table rows of a .docx in body order, without tracked deletions and moved-away text."""
+    """Paragraphs and table rows of a .docx in body order, then its footnotes and endnotes.
+
+    Tracked deletions and moved-away text are left out.
+    """
     return "\n".join(_plain_docx_body(file_path))
 
 
 def _plain_docx_body(file_path):
     with _open_package(file_path) as archive:
         body = ElementTree.fromstring(archive.read("word/document.xml")).find(f"{_W}body")
-    return list(_plain_docx_blocks(body)) if body is not None else []
+    if body is None:
+        return []
+    notes = _number_docx_notes(body, file_path)
+    return list(_plain_docx_blocks(body)) + notes
+
+
+def _number_docx_notes(body, file_path):
+    """Write a ``[^1]`` mark at each footnote and endnote reference in *body*, and return the notes as lines.
+
+    Works on ElementTree and lxml elements. Endnotes are ``[^e1]``, as both kinds start at 1.
+    """
+    texts = {}
+    with _open_package(file_path) as archive:
+        for kind in ("footnote", "endnote"):
+            if f"word/{kind}s.xml" in archive.namelist():
+                for note in ElementTree.fromstring(archive.read(f"word/{kind}s.xml")).iter(f"{_W}{kind}"):
+                    text = "\n".join(_plain_docx_blocks(note)).strip()
+                    if text:
+                        texts[f"{_W}{kind}Reference", note.get(f"{_W}id")] = text
+
+    lines = []
+    counts = {}
+    for run, reference in list(_docx_note_references(body)) if texts else ():
+        text = texts.get((reference.tag, reference.get(f"{_W}id")))
+        if text is None:
+            continue
+        counts[reference.tag] = counts.get(reference.tag, 0) + 1
+        prefix = "e" if reference.tag == f"{_W}endnoteReference" else ""
+        mark = reference.makeelement(f"{_W}t", {})
+        mark.text = f"[^{prefix}{counts[reference.tag]}]"
+        run.insert(list(run).index(reference), mark)
+        run.remove(reference)
+        lines.append(f"{mark.text}: {text}")
+    return lines
+
+
+def _docx_note_references(node):
+    """(run, reference) for each note that the current text of *node* refers to, in order."""
+    for child in node:
+        if child.tag in (f"{_W}footnoteReference", f"{_W}endnoteReference"):
+            yield node, child
+        elif child.tag not in _DOCX_SKIPPED:
+            yield from _docx_note_references(child)
 
 
 def _plain_docx_blocks(container):
@@ -83,8 +131,7 @@ def _docx_text_boxes(node):
     for child in node:
         if child.tag == f"{_W}txbxContent":
             yield child
-        # Word saves a second copy of the box for older versions in mc:Fallback.
-        elif child.tag not in (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom"):
+        elif child.tag not in _DOCX_SKIPPED:
             yield from _docx_text_boxes(child)
 
 
@@ -279,12 +326,14 @@ def iter_pptx_shape_text(shapes):
 
 
 def docx_blocks(file_path):
-    """Paragraphs and table rows of a .docx in body order, with python-docx when it is installed."""
+    """Paragraphs and table rows of a .docx in body order, then its notes, with python-docx when it is installed."""
     try:
         from docx import Document
     except ImportError:
         return _plain_docx_body(file_path)
-    return list(iter_docx_body_text(Document(file_path)))
+    document = Document(file_path)
+    notes = _number_docx_notes(document.element.body, file_path)
+    return list(iter_docx_body_text(document)) + notes
 
 
 def pptx_slides(file_path):
