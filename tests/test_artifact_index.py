@@ -322,6 +322,16 @@ def test_a_command_is_credited_with_the_files_it_named_and_changed(tmp_path):
     assert found == [os.path.realpath(page), os.path.realpath(tmp_path / "websites" / "fresh.html")]
 
 
+def test_a_command_can_name_quoted_files_with_spaces(tmp_path):
+    from agent.protocol.artifact import files_changed_by_command, snapshot_command_files
+
+    command = """touch 'Q3 Report.pdf' "Final Report.pdf" && echo done"""
+    before = snapshot_command_files(command, str(tmp_path))
+    first = _touch(tmp_path / "Q3 Report.pdf")
+    second = _touch(tmp_path / "Final Report.pdf")
+    assert files_changed_by_command(command, str(tmp_path), before) == [str(first.resolve()), str(second.resolve())]
+
+
 def test_a_command_that_only_reads_a_file_reports_nothing(tmp_path):
     from agent.protocol.artifact import files_changed_by_command, snapshot_command_files
 

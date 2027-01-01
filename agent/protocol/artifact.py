@@ -221,6 +221,7 @@ _COMMAND_PATH_RE = re.compile(
     % (_COMMAND_PATH_STOP, _COMMAND_PATH_STOP, "|".join(_COMMAND_EXTS)),
     re.IGNORECASE,
 )
+_QUOTED_PATH_RE = re.compile(r"""("[^"\r\n]+"|'[^'\r\n]+')""")
 _CD_RE = re.compile(r"""(?:^|[;&|(\n])\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)""")
 _COMMAND_FILES_KEY = "files_written"
 _COMMAND_FILES_RE = re.compile(r'"%s"\s*:\s*(\[[^\]]*\])' % _COMMAND_FILES_KEY)
@@ -238,7 +239,14 @@ def _command_candidates(command: str, cwd: str) -> List[str]:
         target = expand_path(match.group(1).strip("'\""))
         bases.append(target if os.path.isabs(target) else os.path.join(cwd, target))
     out: List[str] = []
-    for token in _COMMAND_PATH_RE.findall(command)[:_COMMAND_TOKENS_MAX]:
+    # Keep scanning inside quoted commands (e.g. bash -c), and also try
+    # whole quoted paths when whitespace splits them into several tokens.
+    tokens = _COMMAND_PATH_RE.findall(command)
+    for quoted in _QUOTED_PATH_RE.findall(command):
+        path = quoted[1:-1]
+        if " " in path and os.path.splitext(path)[1].lower() in _DELIVERABLE_EXTS:
+            tokens.append(path)
+    for token in tokens[:_COMMAND_TOKENS_MAX]:
         token = expand_path(token)
         for path in [token] if os.path.isabs(token) else [os.path.join(b, token) for b in bases]:
             path = os.path.normpath(path)
