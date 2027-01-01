@@ -202,6 +202,7 @@ API は 2 つの会話方式に対応しています：
 - `tools` は `conversation_id` と併用できず、`tool_choice` は `auto` のみ対応します。それ以外は 400 を返します
 - `messages` 内の各ツール呼び出しの直後には、その結果が必要です。ない場合は 400 を返します
 - assistant メッセージに `reasoning_content` があった場合は、`tool_calls` と一緒に送り返してください。一部の思考モデルで必要です
+- Gemini のツール呼び出しに `extra_content.google.thought_signature` が含まれる場合は、同じ呼び出しにそのまま付けて返してください。並列呼び出しでは最初の呼び出しにのみ付くことがあります。
 - 外部エンジンで動く Agent は `tools` に対応していません
 
 ## レスポンス形式

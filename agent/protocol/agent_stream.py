@@ -2992,6 +2992,14 @@ class AgentStreamExecutor:
 
         if gemini_raw_parts:
             assistant_msg["_gemini_raw_parts"] = gemini_raw_parts
+            if can_hand_over(tool_calls, self.tools):
+                # The caller replays this turn in a new session. Gemini puts
+                # the signature on just the first of several parallel calls.
+                parts = (p for p in gemini_raw_parts if isinstance(p, dict) and "functionCall" in p)
+                for call, part in zip(tool_calls, parts):
+                    signature = part.get("thoughtSignature")
+                    if isinstance(signature, str) and signature:
+                        call["thought_signature"] = signature
 
         # Only append if content is not empty
         if assistant_msg["content"]:

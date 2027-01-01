@@ -594,12 +594,15 @@ class GoogleGeminiBot(Bot):
                             # Convert Claude tool_use to Gemini functionCall
                             fc_name = block.get("name", "unknown")
                             fc_args = block.get("input") or {}
-                            parts.append({
-                                "functionCall": {
-                                    "name": fc_name,
-                                    "args": fc_args
-                                }
-                            })
+                            fc = {"name": fc_name, "args": fc_args}
+                            part = {"functionCall": fc}
+                            signatures = msg.get("_gemini_tool_signatures")
+                            if signatures:
+                                call_id = block["id"]
+                                fc["id"] = call_id
+                                if call_id in signatures:
+                                    part["thoughtSignature"] = signatures[call_id]
+                            parts.append(part)
 
                         elif block_type == "tool_result":
                             # Convert Claude tool_result to Gemini functionResponse
