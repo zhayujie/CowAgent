@@ -125,22 +125,21 @@ class DingTalkMessage(ChatMessage):
                         text_content = "".join(text_list).strip()
                 
                 # 下载所有图片
-                image_paths = []
+                image_refs = []
                 for download_code in image_list:
                     download_url = image_download_handler.get_image_download_url(download_code)
                     image_path = download_image_file(download_url, tmp_dir)
-                    if image_path:
-                        image_paths.append(image_path)
+                    # A failed one keeps a marker so the agent knows something was sent.
+                    image_refs.append(f"[图片: {image_path}]" if image_path else "[图片下载失败]")
                 
                 # 构建消息内容：文本 + 图片路径
                 content_parts = []
                 if text_content:
                     content_parts.append(text_content)
-                for img_path in image_paths:
-                    content_parts.append(f"[图片: {img_path}]")
+                content_parts.extend(image_refs)
                 
-                self.content = "\n".join(content_parts) if content_parts else "[富文本消息]"
-                logger.info(f"[DingTalk] Received richText with {len(image_paths)} image(s): {self.content}")
+                self.content = "\n".join(content_parts)
+                logger.info(f"[DingTalk] Received richText with {len(image_list)} image(s): {self.content}")
             else:
                 # A richText message may be pure formatted text: the image list is
                 # empty, but the text still has to reach the agent. An IMAGE context

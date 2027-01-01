@@ -175,6 +175,11 @@ class QQMessage(ChatMessage):
                 if not path:
                     if kind == "voice" and asr:
                         content_parts.append(f"[语音转文字: {asr}]")
+                    else:
+                        # Keep a marker so the agent knows something was sent.
+                        label = {"image": "图片", "video": "视频", "voice": "语音"}.get(kind, "文件")
+                        name = safe_filename(att.get("filename", ""))
+                        content_parts.append(f"[{label}下载失败: {name}]" if name else f"[{label}下载失败]")
                     continue
                 if kind == "image":
                     content_parts.append(f"[图片: {path}]")
@@ -187,7 +192,7 @@ class QQMessage(ChatMessage):
                         content_parts.append(f"[语音: {path}]")
                 else:
                     content_parts.append(f"[文件: {path}]")
-            self.content = "\n".join(content_parts) if content_parts else "[Attachment received]"
+            self.content = "\n".join(content_parts)
         else:
             self.ctype = ContextType.TEXT
             self.content = content
