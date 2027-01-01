@@ -40,6 +40,8 @@ def test_tracked_insertions_are_read(tmp_path, monkeypatch, tool_name, placement
     text = OxmlElement("w:delText")
     text.text = "Rejected value"
     run.append(text)
+    for tag in ("w:tab", "w:br", "w:cr", "w:noBreakHyphen"):
+        run.append(OxmlElement(tag))
     deleted.append(run)
     paragraph._p.append(deleted)
     paragraph.add_run(" end")
