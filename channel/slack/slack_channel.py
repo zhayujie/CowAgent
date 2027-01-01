@@ -227,8 +227,15 @@ class SlackChannel(ChatChannel):
                 self._bot_threads[(channel_id, event.get("thread_ts") or ts)] = True
 
             # Parse type + download media if needed, one entry per shared file.
-            parsed = [self._parse_event(event, i) for i in range(len(event.get("files") or [None]))]
+            files = event.get("files") or []
+            parsed = [self._parse_event(event, i) for i in range(len(files or [None]))]
+            failed = [f"[file download failed: {f.get('name') or f.get('id') or 'file'}]"
+                      for f, item in zip(files, parsed) if item[0] is None]
             parsed = [item for item in parsed if item[0] is not None]
+            text = (event.get("text") or "").strip()
+            if not parsed and failed and text:
+                # The question still gets an answer when no file could be loaded.
+                parsed = [(ContextType.TEXT, text, "")]
             ctype, content, caption = parsed[0] if parsed else (None, None, "")
             if ctype is None:
                 logger.debug(f"[Slack] unsupported message type, skip. event={event}")
@@ -282,6 +289,9 @@ class SlackChannel(ChatChannel):
                         and self._may_cancel_here(event.get("user") or "", is_group, session_id):
                     self._do_cancel(session_id, channel_id, event)
                     return
+
+                if failed:
+                    slack_msg.content = "\n".join([slack_msg.content or ""] + failed)
 
                 cached_files = file_cache.get(session_id)
                 if cached_files:

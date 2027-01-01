@@ -340,6 +340,11 @@ class TelegramChannel(ChatChannel):
             # Parse message type + download media if needed.
             # Media messages with caption return both the local path and the caption text.
             ctype, content, caption = await self._parse_message(message)
+            download_failed = ctype is None and bool((message.caption or "").strip())
+            if download_failed:
+                # The question still gets an answer when its file could not be
+                # loaded: a bot can only download files of up to 20 MB.
+                ctype, content = ContextType.TEXT, message.caption.strip()
             if ctype is None:
                 logger.debug(f"[Telegram] unsupported message type, skip. msg={message}")
                 return
@@ -385,6 +390,11 @@ class TelegramChannel(ChatChannel):
                 return
 
             if ctype == ContextType.TEXT:
+                if download_failed:
+                    name = getattr(message.document, "file_name", None)
+                    marker = f"[file download failed: {name}]" if name else "[file download failed]"
+                    tg_msg.content = f"{tg_msg.content or ''}\n{marker}"
+
                 cached_files = file_cache.get(session_id)
                 if cached_files:
                     refs = []

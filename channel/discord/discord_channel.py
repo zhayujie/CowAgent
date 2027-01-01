@@ -198,8 +198,14 @@ class DiscordChannel(ChatChannel):
                 return
 
             # Parse message type + download attachments if needed, one entry per attachment.
-            parsed = [await self._parse_message(message, i) for i in range(len(message.attachments or [None]))]
+            attachments = message.attachments or []
+            parsed = [await self._parse_message(message, i) for i in range(len(attachments or [None]))]
+            failed = [f"[file download failed: {att.filename or att.id}]"
+                      for att, item in zip(attachments, parsed) if item[0] is None]
             parsed = [item for item in parsed if item[0] is not None]
+            if not parsed and failed and (message.content or "").strip():
+                # The question still gets an answer when no file could be loaded.
+                parsed = [(ContextType.TEXT, message.content.strip(), "")]
             ctype, content, caption = parsed[0] if parsed else (None, None, "")
             if ctype is None:
                 logger.debug(f"[Discord] unsupported message type, skip. msg_id={message.id}")
@@ -247,6 +253,9 @@ class DiscordChannel(ChatChannel):
                         and self._may_cancel_here(message.author.id, is_group, session_id):
                     await self._do_cancel(session_id, message)
                     return
+
+                if failed:
+                    dc_msg.content = "\n".join([dc_msg.content or ""] + failed)
 
                 cached_files = file_cache.get(session_id)
                 if cached_files:
