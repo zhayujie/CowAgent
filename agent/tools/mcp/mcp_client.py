@@ -279,7 +279,9 @@ class McpClient:
                 page = resp.get("result") or {}
                 tools.extend(page.get("tools", []))
                 cursor = page.get("nextCursor")
-                if not cursor:
+                # An empty string is a valid opaque cursor. Only a missing or
+                # null nextCursor means there is no further page.
+                if cursor is None:
                     break
                 if cursor in seen_cursors:
                     raise ValueError("tools/list returned a repeated pagination cursor")
