@@ -197,8 +197,8 @@ def test_missing_mxc_is_refused(windows, monkeypatch):
 @pytest.mark.parametrize("code, stdout, expected", [
     (0, b'{"tier": "base-container"}', None),
     (0, b'{"tier": "appcontainer-dacl"}', "26100.9278"),
+    (0, b'{"error": "native PSEC is not available"}', "26100.9278"),
     (1, b'{"tier": "base-container"}', "exit code 1"),
-    (0, b"{}", "failed"),
     (0, b"not json", "failed"),
 ])
 def test_only_the_tier_that_enforces_everything_is_accepted(code, stdout, expected):

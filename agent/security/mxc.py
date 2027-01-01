@@ -136,7 +136,8 @@ def _check(exe: str) -> None:
             )
             if probe.returncode != 0:
                 raise ValueError(f"exit code {probe.returncode}")
-            tier = json.loads(probe.stdout.decode("utf-8", errors="replace"))["tier"]
+            # MXC names no tier on a Windows that is too old.
+            tier = json.loads(probe.stdout.decode("utf-8", errors="replace")).get("tier")
         except Exception as e:
             raise SandboxRefused(f"'{exe} --probe' failed ({e}).") from e
         if tier != _TIER:
