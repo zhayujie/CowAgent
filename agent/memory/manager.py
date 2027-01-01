@@ -76,6 +76,35 @@ def _real(path: Path) -> Path:
         return Path(path)
 
 
+# Shared knowledge is edited by one Agent's KnowledgeService but scanned into
+# each Agent's separate MemoryManager index. Track a per-directory version in
+# this process so readers can sync on their next search without rescanning when
+# nothing changed. Keys are canonical resolved paths, so a private knowledge/
+# directory at the same relative path is isolated from the shared one.
+_knowledge_change_lock = threading.Lock()
+_knowledge_change_versions: Dict[str, int] = {}
+
+
+def _knowledge_key(path) -> str:
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        resolved = Path(os.path.abspath(str(path)))
+    return os.path.normcase(str(resolved))
+
+
+def publish_knowledge_change(knowledge_dir) -> None:
+    key = _knowledge_key(knowledge_dir)
+    with _knowledge_change_lock:
+        _knowledge_change_versions[key] = _knowledge_change_versions.get(key, 0) + 1
+
+
+def knowledge_change_version(knowledge_dir) -> int:
+    key = _knowledge_key(knowledge_dir)
+    with _knowledge_change_lock:
+        return _knowledge_change_versions.get(key, 0)
+
+
 def _index_rel_path(file_path: Path, roots: Sequence[Tuple[Path, str]]) -> Optional[str]:
     """Index key for a scanned file, or None when no known root contains it.
 
@@ -178,6 +207,7 @@ class MemoryManager:
         self._dirty_lock = threading.Lock()
         self._change_version = 0
         self._dirty = False
+        self._seen_knowledge_versions: Dict[str, int] = {}
     
     def _init_workspace(self):
         """Initialize workspace directories"""
@@ -236,8 +266,10 @@ class MemoryManager:
         if not scopes:
             return []
         
-        # Sync if needed
-        if self.config.sync_on_search and self._dirty:
+        # Sync if needed, including shared knowledge edited by another Agent.
+        if self.config.sync_on_search and (
+            self._dirty or self._knowledge_needs_sync()
+        ):
             await self.sync()
         
         from common.log import logger
@@ -526,6 +558,7 @@ class MemoryManager:
 
         memory_dir = self.config.get_memory_dir()
         workspace_dir = self.config.get_workspace()
+        knowledge_change = self._snapshot_knowledge_change()
 
         # Was the index empty before this sync? Only then can we be sure every
         # chunk came from the CURRENT chunking algorithm (a fresh index, or one
@@ -710,6 +743,9 @@ class MemoryManager:
                 self.storage.clear_pending_embeddings()
             with self._dirty_lock:
                 self._dirty = bool(scan_errors) or version != self._change_version
+                if knowledge_change is not None and not scan_errors:
+                    key, knowledge_version = knowledge_change
+                    self._seen_knowledge_versions[key] = knowledge_version
 
         if not pending and not force:
             finish_sync()
@@ -860,6 +896,33 @@ class MemoryManager:
             'rerank_enabled': self.reranker is not None,
         }
     
+    def _resolved_knowledge_dir(self) -> Optional[Path]:
+        from config import conf
+
+        if not conf().get("knowledge", True):
+            return None
+        from common import state_dir
+
+        try:
+            return Path(state_dir.knowledge_dir(base=self.config.get_workspace()))
+        except Exception:
+            return None
+
+    def _snapshot_knowledge_change(self) -> Optional[Tuple[str, int]]:
+        knowledge_dir = self._resolved_knowledge_dir()
+        if knowledge_dir is None:
+            return None
+        return _knowledge_key(knowledge_dir), knowledge_change_version(knowledge_dir)
+
+    def _knowledge_needs_sync(self) -> bool:
+        snapshot = self._snapshot_knowledge_change()
+        if snapshot is None:
+            return False
+        key, current_version = snapshot
+        with self._dirty_lock:
+            seen = self._seen_knowledge_versions.get(key, 0)
+        return current_version != seen
+
     def mark_dirty(self):
         """Mark memory as dirty (needs sync)"""
         with self._dirty_lock:

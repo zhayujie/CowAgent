@@ -17,7 +17,7 @@ from agent.tools.utils.diff import (
     restore_line_endings,
 )
 from agent.tools.utils.file_state import note_write, staleness_warning
-from agent.tools.utils.memory_path import feeds_memory_index
+from agent.tools.utils.memory_path import feeds_memory_index, publish_knowledge_write
 from agent.tools.utils.syntax_check import review as syntax_review
 from common.utils import expand_path
 
@@ -138,6 +138,7 @@ class Write(BaseTool):
             ):
                 try:
                     self.memory_manager.mark_dirty()
+                    publish_knowledge_write(absolute_path, self.memory_manager)
                 except Exception as exc:
                     syntax_warning = " ".join(filter(None, (syntax_warning, f"File saved, but memory index notification failed: {exc}")))
             

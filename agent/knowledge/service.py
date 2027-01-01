@@ -26,7 +26,7 @@ from common.log import logger
 from common.text_encoding import decode_text
 from config import conf
 from agent.memory.config import MemoryConfig
-from agent.memory.manager import MemoryManager
+from agent.memory.manager import MemoryManager, publish_knowledge_change
 
 
 # Trailing "#anchor" is optional so section links still count as edges;
@@ -238,12 +238,16 @@ class KnowledgeService:
 
     def _reindex(self, old_paths: Iterable[str], force: bool = False):
         """Reindex now, or queue it for the worker when built to answer first."""
+        old_paths = sorted(set(old_paths))
+        if not old_paths and not force:
+            return
+        # Publish the change for this resolved knowledge directory so other
+        # Agents sharing it sync their separate indexes on their next search.
+        publish_knowledge_change(self.knowledge_dir)
         if not self.reindex_in_background:
             self._sync_index(old_paths, force)
             return
         old_paths = set(old_paths)
-        if not old_paths and not force:
-            return
         key = str(Path(self.knowledge_dir).resolve())
         with KnowledgeService._reindex_lock:
             queue = KnowledgeService._reindex_queues.setdefault(

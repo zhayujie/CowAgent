@@ -227,6 +227,21 @@ def _mark_memory_dirty(agent_id: str = None) -> None:
         logger.warning(f"[WebChannel] Failed to mark memory index dirty: {e}")
 
 
+def _publish_knowledge_save(rel: str, agent_id: str = None) -> None:
+    """A saved knowledge page also reaches the other Agents sharing it."""
+    if not os.path.normpath(rel).startswith("knowledge" + os.sep):
+        return
+    try:
+        from agent.memory.manager import publish_knowledge_change
+        from common.runtime_identity import RuntimeIdentity
+        from common.state_dir import knowledge_dir
+
+        identity = RuntimeIdentity(agent_id=agent_id) if agent_id else None
+        publish_knowledge_change(knowledge_dir(identity))
+    except Exception as e:
+        logger.warning(f"[WebChannel] Failed to publish knowledge change: {e}")
+
+
 class WorkspaceReadHandler:
     """
     Text content of one workspace file, for the preview panel's editor.
@@ -294,6 +309,7 @@ class WorkspaceWriteHandler:
             # files those are.
             if indexes_rel_path(rel):
                 _mark_memory_dirty(agent_id)
+                _publish_knowledge_save(rel, agent_id)
 
             logger.info(f"[WebChannel] Workspace file saved: {result['path']} ({result['size']} bytes)")
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
