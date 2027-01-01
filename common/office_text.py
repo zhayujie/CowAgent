@@ -155,9 +155,9 @@ def _docx_text_boxes(node):
 
 def _plain_docx_paragraph(paragraph):
     parts = []
-    # A tracked move keeps the old copy as ordinary w:t text, unlike a deletion's w:delText.
+    # Deleted runs can still contain ordinary tabs, breaks and nonbreaking hyphens.
     # Text boxes are read on their own, after the paragraph that anchors them.
-    skipped = {run for tag in (f"{_W}moveFrom", f"{_W}txbxContent")
+    skipped = {run for tag in (f"{_W}del", f"{_W}moveFrom", f"{_W}txbxContent")
                for source in paragraph.iter(tag) for run in source.iter(f"{_W}r")}
     # Only what runs hold: a paragraph's own properties list tab stops as w:tab too.
     for run in paragraph.iter(f"{_W}r"):
