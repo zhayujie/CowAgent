@@ -96,6 +96,23 @@ def open_post(client, req, message):
     return urllib.request.build_opener(handler).open(req, timeout=timeout)
 
 
+def post_reply(req, timeout):
+    """Answer a server request within the time left on its open event stream."""
+    if timeout <= 0:
+        raise TimeoutError("MCP stream timed out before replying to the server")
+    handler = _current.get()
+    # Stop must interrupt the reply POST, then the original stream again.
+    stream_socket = handler.sock if handler else None
+    try:
+        send = urllib.request.build_opener(handler).open if handler else urllib.request.urlopen
+        with send(req, timeout=min(timeout, _POST_TIMEOUT)):
+            pass  # 202 Accepted, no JSON-RPC message to read
+    finally:
+        if handler:
+            handler.sock = stream_socket
+            handler.check()
+
+
 def wait_for_event(waiter, timeout):
     handler = _current.get()
     if handler is None:

@@ -10,7 +10,7 @@ from agent.tools.mcp.mcp_client import McpClient
 from agent.tools.mcp.mcp_tool import McpTool
 
 
-@pytest.mark.parametrize("style", ["json", "events", "legacy", "accepted"])
+@pytest.mark.parametrize("style", ["json", "events", "legacy", "accepted", "ping-reply"])
 def test_stop_releases_only_the_waiting_call(style):
     received = threading.Event()
     finish = threading.Event()
@@ -19,13 +19,22 @@ def test_stop_releases_only_the_waiting_call(style):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if style == "ping-reply" and "method" not in message:
+                received.set()
+                finish.wait(5)
+                return
             name = message["params"]["name"]
             calls.append(name)
             if name == "slow":
-                if style in ("events", "accepted"):
+                if style in ("events", "accepted", "ping-reply"):
                     self.send_response(202 if style == "accepted" else 200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
+                if style == "ping-reply":
+                    self.wfile.write(b'data: {"jsonrpc":"2.0","id":1,"method":"ping"}\n\n')
+                    self.wfile.flush()
+                    finish.wait(5)
+                    return
                 received.set()
                 if style == "accepted":
                     return

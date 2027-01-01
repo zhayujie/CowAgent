@@ -92,3 +92,49 @@ def test_streamable_http_skips_a_server_request_with_the_same_id():
         b'data: {"jsonrpc": "2.0", "id": 7, "result": "ok"}\n', b"\n",
     ]
     assert http._read_sse_response(iter(stream), 7)["result"] == "ok"
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_streamable_http_answers_server_requests_on_the_original_session(monkeypatch, reject):
+    import io
+    import urllib.error
+    import urllib.request
+
+    url = "http://mcp.test/mcp"
+    http = McpClient({"name": "t", "type": "streamable-http", "url": url, "timeout": 5})
+    http._initialized = True
+    http._http_url = url
+    http._http_session_id = "first"
+    http._http_protocol_version = "2025-06-18"
+    posts = []
+
+    def post(req, timeout):
+        message = json.loads(req.data)
+        if message.get("method") == "tools/call":
+            # Another call on this shared client replaces the session mid-stream.
+            http._http_session_id = "second"
+            response = io.BytesIO(
+                b'data: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n'
+                b'data: {"jsonrpc":"2.0","id":1,"method":"ping"}\n\n'
+                b'data: {"jsonrpc":"2.0","id":"server","method":"roots/list"}\n\n'
+                b'data: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"done"}]}}\n\n'
+            )
+            response.status = 200
+            response.headers = {"Content-Type": "text/event-stream"}
+            return response
+        assert req.full_url == url and req.get_method() == "POST"
+        assert req.get_header("Mcp-session-id") == "first"
+        assert req.get_header("Mcp-protocol-version") == "2025-06-18"
+        assert 0 < timeout <= 5
+        posts.append(message)
+        if reject:
+            raise urllib.error.HTTPError(url, 405, "Method Not Allowed", {}, io.BytesIO())
+        accepted = io.BytesIO()
+        accepted.status = 202
+        return accepted
+
+    monkeypatch.setattr(urllib.request, "urlopen", post)
+    assert http.call_tool("report", {}) == "done"
+    assert len(posts) == 2
+    assert posts[0] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert posts[1]["id"] == "server" and posts[1]["error"]["code"] == -32601
