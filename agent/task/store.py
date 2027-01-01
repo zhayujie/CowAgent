@@ -227,10 +227,13 @@ class TaskStore:
         parent_id: int = 0,
         model: str = "",
         provider: str = "",
+        *,
+        dedupe_schedule: bool = False,
     ) -> Dict[str, Any]:
         """Create a task. With ``dedupe_key``, a task already on the board for
         that key is returned instead, marked ``deduped``; a deleted one no
-        longer counts, so deleting a task lets its key be handled again."""
+        longer counts, so deleting a task lets its key be handled again.
+        With ``dedupe_schedule``, reuse a firing still holding this schedule."""
         now = time.time()
         if notify_level not in NOTIFY_LEVELS:
             notify_level = "all"
@@ -239,15 +242,30 @@ class TaskStore:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                row = None
                 if dedupe_key:
                     row = conn.execute(
-                        "SELECT id FROM tasks WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (dedupe_key,)
+                        "SELECT * FROM tasks WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1", (dedupe_key,)
                     ).fetchone()
-                    if row is not None:
-                        conn.rollback()
-                        existing = self.get_task(row["id"])
-                        existing["deduped"] = True
-                        return existing
+                if row is None and dedupe_schedule and schedule_id:
+                    # Decide in the same write transaction as the insert. An approval
+                    # can move a firing from WAITING to QUEUED in one commit. A reply
+                    # stopped by the user waits without a card and does not block.
+                    row = conn.execute(
+                        """
+                        SELECT * FROM tasks WHERE schedule_id = ? AND (
+                            status IN (?, ?, ?) OR (status = ? AND EXISTS (
+                                SELECT 1 FROM approvals WHERE task_id = tasks.id AND status = ?
+                            ))
+                        ) LIMIT 1
+                        """,
+                        (schedule_id, QUEUED, RUNNING, STOPPING, WAITING, PENDING),
+                    ).fetchone()
+                if row is not None:
+                    conn.rollback()
+                    existing = self._task_row(row)
+                    existing["deduped"] = True
+                    return existing
                 cur = conn.execute(
                     """
                     INSERT INTO tasks (agent_id, title, prompt, status, source, schedule_id,

@@ -459,6 +459,41 @@ def test_a_firing_still_going_holds_the_schedule(scheduled, status):
     assert len(_fire(scheduled)) == 1
 
 
+def test_a_competing_handoff_cannot_queue_the_same_schedule_twice(scheduled, monkeypatch):
+    other = st.TaskStore(scheduled.db_path)
+    create = scheduled.create_task
+
+    def create_after_other_firing(**kwargs):
+        # A second dispatcher commits just before this one starts its insert.
+        with patch.object(st, "_store", other):
+            assert runner.handoff_scheduled_task(_SCHEDULE, "a1", "manual")
+        return create(**kwargs)
+
+    monkeypatch.setattr(scheduled, "create_task", create_after_other_firing)
+    with patch.object(runner, "wake_runner") as wake:
+        tasks = _fire(scheduled)
+    assert [task["origin"]["trigger"] for task in tasks] == ["manual"]
+    wake.assert_called_once_with()
+
+
+def test_a_pending_approval_holds_the_schedule_even_behind_stopped_replies(scheduled):
+    first = _fire(scheduled)[0]
+    scheduled.update_task(first["id"], status=st.WAITING)
+    scheduled.create_approval(first["id"], "Post it?", session_id=first["session_id"])
+    # Fill a page of more recent stopped replies in one transaction.
+    conn = scheduled._connect()
+    try:
+        conn.executemany(
+            "INSERT INTO tasks (schedule_id, source, status, updated_at) VALUES (?, ?, ?, ?)",
+            [("job1", st.SOURCE_SCHEDULE, st.WAITING, time.time())] * 1000,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert runner.handoff_scheduled_task(_SCHEDULE, "a1")
+    assert scheduled.count_tasks(schedule_id="job1", statuses=[st.QUEUED]) == 0
+
+
 def test_many_stopped_firings_do_not_hide_one_still_running(scheduled):
     first = _fire(scheduled)[0]
     scheduled.update_task(first["id"], status=st.RUNNING)
