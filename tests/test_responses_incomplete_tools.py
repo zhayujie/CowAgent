@@ -1,6 +1,22 @@
 from models.openai.responses_adapter import responses_to_chat_completion, responses_stream_to_chat_chunks
 
 
+def test_filtered_response_reports_content_filter():
+    response = {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}
+    assert responses_to_chat_completion(response)["choices"][0]["finish_reason"] == "content_filter"
+
+
+def test_filtered_stream_reports_content_filter_after_partial_text():
+    events = [
+        {"type": "response.output_text.delta", "delta": "Partial"},
+        {"type": "response.incomplete",
+         "response": {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}},
+    ]
+    chunks = list(responses_stream_to_chat_chunks(iter(events)))
+    assert chunks[0]["choices"][0]["delta"]["content"] == "Partial"
+    assert chunks[-1]["choices"][0]["finish_reason"] == "content_filter"
+
+
 def test_nonstream_truncated_tool_call_reports_length():
     result = responses_to_chat_completion(
         {
