@@ -703,8 +703,12 @@ class TelegramChannel(ChatChannel):
         from telegram.error import BadRequest
 
         progress = {} if progress is None else progress
-        for chunk in split_markdown(text, 4000):
-            rendered = to_telegram_html(chunk)
+        limit = 4000
+        # Keep hashes literal if a long line can be split inside "#42" or
+        # immediately before text that looks like a heading.
+        whole_lines = len(text) <= limit or all(len(line) <= limit for line in text.splitlines())
+        for chunk in split_markdown(text, limit):
+            rendered = to_telegram_html(chunk, whole_lines=whole_lines)
             if not rendered:
                 continue
             try:
