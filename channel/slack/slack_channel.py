@@ -25,6 +25,7 @@ from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel, check_prefix
 from channel.slack.slack_message import SlackMessage
+from channel.slack.slack_mrkdwn import to_slack_mrkdwn
 from common import state_dir
 from common.expired_dict import ExpiredDict
 from common.log import logger
@@ -41,14 +42,6 @@ _MAX_REMOTE_FILE_SECONDS = 300
 # (bot_message, message_changed/deleted, channel_join/leave/topic/purpose/name, pinned_item, ...)
 # is Slack bookkeeping and must not be answered as a prompt.
 _USER_MESSAGE_SUBTYPES = (None, "file_share", "thread_broadcast", "me_message")
-
-# Slack's own <...> syntax: user, channel and special mentions, dates and links.
-_SLACK_TOKEN_RE = re.compile(
-    r"(<(?:@[UW][A-Z0-9]+|#C[A-Z0-9]+|!(?:here|channel|everyone|subteam\^|date\^)"
-    r"|https?://|mailto:)[^<>\n]*>)"
-)
-# A quote marker, already escaped, at the start of a line.
-_ESCAPED_QUOTE_RE = re.compile(r"^[ \t]*(?:&gt;)+", re.M)
 
 
 @singleton
@@ -479,18 +472,6 @@ class SlackChannel(ChatChannel):
         return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
     @staticmethod
-    def _encode_slack_entities(text: str) -> str:
-        """Escape &, < and > so Slack shows them instead of reading them as its markup.
-
-        Mentions and links in Slack's own <...> syntax and quote markers at the
-        start of a line keep working.
-        """
-        parts = _SLACK_TOKEN_RE.split(text)
-        for i in range(0, len(parts), 2):  # odd items are the tokens
-            parts[i] = parts[i].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        return _ESCAPED_QUOTE_RE.sub(lambda m: m.group().replace("&gt;", ">"), "".join(parts))
-
-    @staticmethod
     def _compute_session_id(event: dict, is_group: bool) -> str:
         channel_id = event.get("channel", "")
         user_id = event.get("user", "")
@@ -584,7 +565,7 @@ class SlackChannel(ChatChannel):
             # Slack caps a message around 40k chars; split conservatively
             for chunk in split_markdown(text, 3500):
                 self._client.chat_postMessage(
-                    channel=channel_id, text=self._encode_slack_entities(chunk), thread_ts=thread_ts,
+                    channel=channel_id, text=to_slack_mrkdwn(chunk), thread_ts=thread_ts,
                 )
                 progress["sent"] = True
 
@@ -608,7 +589,7 @@ class SlackChannel(ChatChannel):
 
         elif rtype in (ReplyType.VOICE, ReplyType.FILE, ReplyType.VIDEO):
             local = content[7:] if isinstance(content, str) and content.startswith("file://") else content
-            caption = self._encode_slack_entities(getattr(reply, "text_content", None) or "") or None
+            caption = to_slack_mrkdwn(getattr(reply, "text_content", None) or "") or None
             file_name = getattr(reply, "file_name", None) or None
             downloaded = None
             try:
@@ -631,5 +612,5 @@ class SlackChannel(ChatChannel):
         else:
             # Fallback: send as plain text
             self._client.chat_postMessage(
-                channel=channel_id, text=self._encode_slack_entities(str(content)), thread_ts=thread_ts,
+                channel=channel_id, text=to_slack_mrkdwn(str(content)), thread_ts=thread_ts,
             )
