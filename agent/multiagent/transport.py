@@ -81,6 +81,9 @@ class InvokeRequest:
 
     ``cancel`` is set when the caller's own turn is cancelled; a transport
     that can stop the teammate early should watch it.
+
+    ``project_origin`` is the local conversation's (session, owner) pair for
+    a delegated external engine. It stays local to the transport.
     """
 
     request_id: str
@@ -98,6 +101,7 @@ class InvokeRequest:
     history: Tuple[dict, ...] = ()
     permission_mode: str = ""
     cancel: Any = field(default=None, compare=False, repr=False)
+    project_origin: Optional[Tuple[str, str]] = None
 
 
 @dataclass

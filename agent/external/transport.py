@@ -144,7 +144,12 @@ def default_cwd(spec: ExternalAgentSpec, request: InvokeRequest) -> str:
     try:
         from agent.workspace import project_store
 
-        bound = project_store.get_project_dir(request.root_session_id, request.source_id or None)
+        # Only a directly addressed turn names the owner as its source. A
+        # delegation can come from a guest or a teammate in a private session.
+        origin = request.project_origin
+        if request.mode == MODE_SPEAK:
+            origin = (request.root_session_id, request.source_id or None)
+        bound = project_store.get_project_dir(*origin) if origin else None
         if bound and os.path.isdir(bound):
             return os.path.realpath(bound)
     except Exception:
