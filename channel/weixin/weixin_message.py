@@ -105,13 +105,15 @@ class WeixinMessage(ChatMessage):
             # Text + media: download media, attach as file ref in text
             self.ctype = ContextType.TEXT
             media_path = self._download_media(media_item, media_type, cdn_base_url)
+            label = {ITEM_IMAGE: "图片", ITEM_VIDEO: "视频"}.get(media_type, "文件")
             if media_path:
-                if media_type == ITEM_IMAGE:
-                    text_body += f"\n[图片: {media_path}]"
-                elif media_type == ITEM_VIDEO:
-                    text_body += f"\n[视频: {media_path}]"
-                else:
-                    text_body += f"\n[文件: {media_path}]"
+                text_body += f"\n[{label}: {media_path}]"
+            else:
+                # Keep a marker so the agent knows something was sent.
+                name = ""
+                if media_type == ITEM_FILE:
+                    name = safe_filename(media_item.get("file_item", {}).get("file_name"))
+                text_body += f"\n[{label}下载失败: {name}]" if name else f"\n[{label}下载失败]"
             self.content = ref_text + text_body
         else:
             self.ctype = ContextType.TEXT

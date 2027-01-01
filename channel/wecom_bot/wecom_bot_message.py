@@ -161,7 +161,7 @@ class WecomBotMessage(ChatMessage):
         elif msg_type == "mixed":
             self.ctype = ContextType.TEXT
             text_parts = []
-            image_paths = []
+            image_refs = []
             mixed_items = msg_body.get("mixed", {}).get("msg_item", [])
             tmp_dir = _get_tmp_dir()
 
@@ -178,16 +178,16 @@ class WecomBotMessage(ChatMessage):
                         img_data = _decrypt_media(img_url, img_aeskey)
                         with open(img_path, "wb") as f:
                             f.write(img_data)
-                        image_paths.append(img_path)
+                        image_refs.append(f"[图片: {img_path}]")
                     except Exception as e:
                         logger.error(f"[WecomBot] Failed to download mixed image: {e}")
+                        # Keep a marker so the agent knows something was sent.
+                        image_refs.append("[图片下载失败]")
 
             if is_group:
                 # The mention can open the first text item or end the last one.
                 text_parts = _strip_bot_mention(text_parts)
-            content_parts = [txt for txt in text_parts if txt]
-            for p in image_paths:
-                content_parts.append(f"[图片: {p}]")
+            content_parts = [txt for txt in text_parts if txt] + image_refs
             self.content = "\n".join(content_parts) if content_parts else "[Mixed message]"
 
         elif msg_type == "file":
