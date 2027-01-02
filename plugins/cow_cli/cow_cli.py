@@ -1727,6 +1727,29 @@ class CowCliPlugin(Plugin):
         else:
             lines.append(_t("  Provider : (未初始化, keyword-only)", "  Provider : (not initialized, keyword-only)"))
 
+        # Opt-in paced background indexing progress (memory.index_interval_seconds).
+        background = getattr(memory_manager, "background_status", None)
+        bg = background() if callable(background) else None
+        if bg:
+            state = "running" if bg.get("running") else "idle"
+            lines.append("")
+            lines.append(_t(
+                f"  后台索引 : 每 {bg['interval_seconds']:g}s 一批 · {state} · "
+                f"待处理 {bg['pending_chunks']} chunks / {bg['pending_files']} 文件",
+                f"  Background indexing: one batch every {bg['interval_seconds']:g}s · {state} · "
+                f"{bg['pending_chunks']} chunks / {bg['pending_files']} files pending",
+            ))
+            if bg.get("next_request_in"):
+                lines.append(_t(
+                    f"  下次请求 : {bg['next_request_in']:.1f}s 后",
+                    f"  Next request in {bg['next_request_in']:.1f}s",
+                ))
+            if bg.get("last_error"):
+                lines.append(_t(
+                    f"  最近错误 : {bg['last_error']}",
+                    f"  Last error: {bg['last_error']}",
+                ))
+
         # Health hints — only shown when the user has explicitly opted into
         # vector search via `embedding_provider`. Legacy users (no explicit
         # provider) are running in a "best-effort vectors" mode by design;

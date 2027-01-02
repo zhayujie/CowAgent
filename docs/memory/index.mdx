@@ -84,3 +84,5 @@ The memory management page in the Web console allows browsing memory files and d
 | `memory_milvus_token` | With `milvus`: credentials for a server that requires them (`user:password` or an API key) | `""` |
 | `memory.hit_boost` | Nudge frequently retrieved memories up the ranking (fading after about a week idle); off keeps ranking unchanged and searches write nothing | `false` |
 | `memory.snippet_max_chars` | Characters of each search hit returned to the agent; larger values give more context per hit at a higher token cost | `500` |
+| `memory.index_interval_seconds` | Opt-in paced background indexing: map an embedding provider key (e.g. `gemini`, `default`) to the minimum seconds between embedding requests. A background worker resumes after rate limits and checkpoints every batch; explicit rebuilds stay unchanged; an edited page keeps its old index rows until the new ones are published. Off when unset | `{}` |
+| `memory.index_batch_size` | With `memory.index_interval_seconds`: optional per-provider cap on texts per background request. It can only lower the provider's own batch limit | `{}` |

@@ -1259,14 +1259,17 @@ class MemoryStorage:
             self.conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
             self.conn.execute("DELETE FROM files WHERE path = ?", (path,))
 
+    def _ensure_pending_table(self):
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS pending_embeddings (
+                input_hash TEXT PRIMARY KEY, embedding BLOB NOT NULL
+            )
+        """)
+
     def defer_embeddings(self, scope, retry_at, vectors):
         """Stage only an interrupted sync, outside the searchable index."""
         with self._lock, self.conn:
-            self.conn.execute("""
-                CREATE TABLE IF NOT EXISTS pending_embeddings (
-                    input_hash TEXT PRIMARY KEY, embedding BLOB NOT NULL
-                )
-            """)
+            self._ensure_pending_table()
             self.conn.execute("DELETE FROM pending_embeddings")
             self.conn.executemany(
                 "INSERT INTO pending_embeddings VALUES (?, ?)",
@@ -1277,27 +1280,105 @@ class MemoryStorage:
                 (json.dumps([scope, retry_at]),),
             )
 
-    def pending_embeddings(self, scope, now):
-        """Return None during cooldown, or the completed inputs for this provider."""
-        with self._lock:
+    def embedding_checkpoint(self, scope):
+        """Return (vectors, retry_at) for the saved sync scope.
+
+        ({}, 0.0) when no checkpoint exists or it belongs to another provider
+        scope. The cooldown is not applied here; the caller decides whether to
+        wait. pending_embeddings() keeps the cooldown-aware contract.
+        """
+        with self._lock, self.conn:
             saved = self.get_meta("embedding_retry")
             if not saved:
-                return {}
-            previous, retry_at = json.loads(saved)
+                return {}, 0.0
+            try:
+                previous, retry_at = json.loads(saved)
+            except (TypeError, ValueError):
+                return {}, 0.0
             if previous != scope:
-                return {}
-            if now < retry_at:
-                return None
-            return {
+                return {}, 0.0
+            self._ensure_pending_table()
+            vectors = {
                 key: self._decode_embedding(raw) for key, raw in
                 self.conn.execute("SELECT input_hash, embedding FROM pending_embeddings")
             }
+            return vectors, float(retry_at or 0.0)
 
-    def clear_pending_embeddings(self):
+    def save_pending_embeddings(self, scope, retry_at, vectors, replace: bool = False):
+        """Checkpoint a batch of validated vectors for a paced sync.
+
+        Earlier batches of the same scope are kept; switching provider scope
+        drops the previous scope's rows. ``replace`` drops the previous rows of
+        this scope too (used when a stale vector width must be discarded).
+        retry_at is the earliest time the next request may start.
+        """
+        with self._lock, self.conn:
+            self._ensure_pending_table()
+            saved = self.get_meta("embedding_retry")
+            if saved:
+                try:
+                    previous, _ = json.loads(saved)
+                except (TypeError, ValueError):
+                    previous = None
+                if previous != scope or replace:
+                    self.conn.execute("DELETE FROM pending_embeddings")
+            if vectors:
+                self.conn.executemany(
+                    "INSERT OR REPLACE INTO pending_embeddings VALUES (?, ?)",
+                    ((key, SQLiteVectorBackend._encode_embedding(vec)) for key, vec in vectors.items()),
+                )
+            self.conn.execute(
+                "INSERT OR REPLACE INTO _meta(key, value) VALUES('embedding_retry', ?)",
+                (json.dumps([scope, retry_at]),),
+            )
+
+    def set_embedding_deadline(self, scope, retry_at):
+        """Reserve the earliest next request time without staging vectors."""
+        with self._lock, self.conn:
+            saved = self.get_meta("embedding_retry")
+            if saved:
+                try:
+                    previous, _ = json.loads(saved)
+                except (TypeError, ValueError):
+                    previous = None
+                if previous != scope:
+                    self.conn.execute("DELETE FROM pending_embeddings")
+            self.conn.execute(
+                "INSERT OR REPLACE INTO _meta(key, value) VALUES('embedding_retry', ?)",
+                (json.dumps([scope, retry_at]),),
+            )
+
+    def pending_embeddings(self, scope, now):
+        """Return None during cooldown, or the completed inputs for this provider."""
+        vectors, retry_at = self.embedding_checkpoint(scope)
+        if not vectors and retry_at == 0.0:
+            return {}
+        if now < retry_at:
+            return None
+        return vectors
+
+    def pending_embedding_count(self) -> int:
+        """Number of staged vectors (used by status reporting)."""
+        with self._lock:
+            try:
+                return int(self.conn.execute(
+                    "SELECT COUNT(*) FROM pending_embeddings"
+                ).fetchone()[0])
+            except Exception:
+                return 0
+
+    def clear_pending_embeddings(self, keep_deadline: bool = False):
+        """Drop the staged vectors.
+
+        ``keep_deadline`` keeps the reserved next-request time in place, so a
+        completed paced sync still holds back the next request until its
+        interval has passed.
+        """
         with self._lock, self.conn:
             if self.get_meta("embedding_retry"):
                 self.conn.execute("DELETE FROM pending_embeddings")
-                self.conn.execute("DELETE FROM _meta WHERE key = 'embedding_retry'")
+                if not keep_deadline:
+                    self.conn.execute("DELETE FROM _meta WHERE key = 'embedding_retry'")
 
     # --- _meta: internal key-value flags (e.g. chunker_version) -----------
     def get_meta(self, key: str) -> Optional[str]:

@@ -61,7 +61,10 @@ class EmbeddingRateLimitError(ValueError):
         super().__init__(message)
         self.completed: List[List[float]] = []
         delay = _retry_after(response)
-        if delay is None or not math.isfinite(delay):
+        # A paced worker honors the provider's own delay when it gave one, and
+        # falls back to its own bounded backoff + jitter when it did not.
+        self.has_provider_delay = delay is not None and math.isfinite(delay)
+        if not self.has_provider_delay:
             delay = 2 ** RATE_LIMIT_RETRIES + random.uniform(0, 0.5)
         self.retry_after = delay
 
@@ -100,10 +103,13 @@ def _retry_after(response) -> Optional[float]:
     return None
 
 
-def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float):
-    """POST, retrying only an HTTP 429, within RATE_LIMIT_MAX_WAIT seconds in total.
+def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float,
+                     max_wait: float = RATE_LIMIT_MAX_WAIT):
+    """POST, retrying only an HTTP 429, within ``max_wait`` seconds in total.
 
-    Raises requests' HTTPError for the final non-2xx answer.
+    A paced background worker passes ``max_wait=0``: it reserves the next
+    request time itself, so it must not sleep/retry inline. Raises requests'
+    HTTPError for the final non-2xx answer.
     """
     import requests
 
@@ -115,7 +121,7 @@ def _post_with_retry(url: str, headers: dict, payload: dict, timeout: float):
         delay = _retry_after(response)
         if delay is None:
             delay = 2 ** attempt + random.uniform(0, 0.5)
-        if waited + delay > RATE_LIMIT_MAX_WAIT:
+        if waited + delay > max_wait:
             break
         from common.log import logger
         logger.warning(f"[Embedding] rate limited (429), retrying in {delay:.1f}s "
@@ -380,7 +386,8 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         cleaned = [BLANK_INPUT_PLACEHOLDER if _is_blank(t) else t for t in texts]
         return cleaned[0] if isinstance(input_data, str) else cleaned
 
-    def _call_api(self, input_data, timeout: float = EMBEDDING_HTTP_TIMEOUT):
+    def _call_api(self, input_data, timeout: float = EMBEDDING_HTTP_TIMEOUT,
+                  max_wait: float = RATE_LIMIT_MAX_WAIT):
         """Call OpenAI-compatible /embeddings endpoint"""
         import requests
 
@@ -399,7 +406,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             data["dimensions"] = self._dimensions
 
         try:
-            return _post_with_retry(url, headers, data, timeout).json()
+            return _post_with_retry(url, headers, data, timeout, max_wait=max_wait).json()
         except requests.exceptions.ConnectionError as e:
             raise ConnectionError(
                 f"Failed to connect to embedding API at {url}. "
@@ -444,11 +451,13 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if not result["data"][0]["embedding"]:
             raise ValueError("Embedding API returned an empty vector")
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+    def embed_batch(self, texts: List[str], allow_retry: bool = True) -> List[List[float]]:
         """Generate embeddings for multiple documents.
 
         Automatically paginates by self.max_batch_size so callers can pass any
         number of texts. Order of returned vectors matches the input order.
+        ``allow_retry=False`` makes each request single-shot: a paced worker
+        reserves its own next start time and handles 429 delays itself.
         """
         if not texts:
             return []
@@ -457,7 +466,10 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         for i in range(0, len(texts), step):
             chunk = texts[i:i + step]
             try:
-                result = self._call_api(chunk)
+                if allow_retry:
+                    result = self._call_api(chunk)
+                else:
+                    result = self._call_api(chunk, max_wait=0.0)
             except EmbeddingRateLimitError as exc:
                 exc.completed = out
                 raise
@@ -525,7 +537,7 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
                 f"Doubao embedding dimensions must be 1024 or 2048, got {dimensions}"
             )
 
-    def _call_api(self, text: str) -> List[float]:
+    def _call_api(self, text: str, max_wait: float = RATE_LIMIT_MAX_WAIT) -> List[float]:
         """One call → one embedding. multimodal endpoint takes a single
         document represented as a list of typed parts; we send a single
         text part."""
@@ -545,7 +557,9 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
         }
 
         try:
-            body = _post_with_retry(url, headers, payload, EMBEDDING_HTTP_TIMEOUT).json()
+            body = _post_with_retry(
+                url, headers, payload, EMBEDDING_HTTP_TIMEOUT, max_wait=max_wait
+            ).json()
         except requests.exceptions.ConnectionError as e:
             raise ConnectionError(
                 f"Failed to connect to Doubao embedding API at {url}. "
@@ -576,12 +590,15 @@ class DoubaoEmbeddingProvider(EmbeddingProvider):
     def embed(self, text: str) -> List[float]:
         return self._call_api(text)
 
-    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+    def embed_batch(self, texts: List[str], allow_retry: bool = True) -> List[List[float]]:
         # Each completed request covers exactly one input.
         out = []
         for text in texts:
             try:
-                out.append(self._call_api(text))
+                if allow_retry:
+                    out.append(self._call_api(text))
+                else:
+                    out.append(self._call_api(text, max_wait=0.0))
             except EmbeddingRateLimitError as exc:
                 exc.completed = out
                 raise
@@ -654,13 +671,15 @@ def create_embedding_provider(
     # Doubao uses a non-OpenAI-compatible multimodal endpoint.
     if meta.get("provider_class") == "doubao":
         final_dim = dimensions if (dimensions and dimensions > 0) else meta["default_dimensions"]
-        return DoubaoEmbeddingProvider(
+        instance = DoubaoEmbeddingProvider(
             model=model or meta["default_model"],
             api_key=api_key,
             api_base=api_base or meta["default_base_url"],
             extra_headers=extra_headers,
             dimensions=final_dim,
         )
+        instance.provider_key = provider
+        return instance
 
     # Legacy two-arg call for openai/linkai keeps 1536-dim default behavior
     # so existing data isn't invalidated.
@@ -669,13 +688,15 @@ def create_embedding_provider(
         and dimensions is None
     )
     if is_legacy_call:
-        return OpenAIEmbeddingProvider(
+        instance = OpenAIEmbeddingProvider(
             model=model or "text-embedding-3-small",
             api_key=api_key,
             api_base=api_base,
             extra_headers=extra_headers,
             source_tagged=source_tagged,
         )
+        instance.provider_key = provider
+        return instance
 
     final_dim = dimensions if (dimensions and dimensions > 0) else meta["default_dimensions"]
     resolved_model = model or meta["default_model"]
@@ -687,7 +708,7 @@ def create_embedding_provider(
             raise ValueError("Custom embedding provider requires an api_base URL")
         if not resolved_model:
             raise ValueError("Custom embedding provider requires a model name")
-    return OpenAIEmbeddingProvider(
+    instance = OpenAIEmbeddingProvider(
         model=resolved_model,
         api_key=api_key,
         api_base=resolved_base,
@@ -701,3 +722,5 @@ def create_embedding_provider(
         source_tagged=source_tagged,
         require_api_key=provider != "custom",
     )
+    instance.provider_key = provider
+    return instance

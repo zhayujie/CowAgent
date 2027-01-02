@@ -6,6 +6,7 @@ Provides high-level interface for memory operations
 
 import json
 import os
+import random
 import threading
 import time
 from typing import List, Optional, Dict, Any, Sequence, Tuple
@@ -16,7 +17,7 @@ from datetime import date
 
 from common.atomic_write import write_text_atomic
 from common.timezone import now_in_timezone
-from agent.memory.config import MemoryConfig, get_default_memory_config
+from agent.memory.config import MemoryConfig, get_default_memory_config, provider_setting
 from agent.memory.storage import MemoryStorage, MemoryChunk, SearchResult
 from agent.memory.chunker import TextChunker
 from agent.memory.embedding import (
@@ -486,16 +487,7 @@ class MemoryManager:
         if not isinstance(provider, (OpenAIEmbeddingProvider, DoubaoEmbeddingProvider)):
             return provider.embed_batch(texts)
 
-        scope_parts = [
-            self.config.embedding_provider, provider.api_base, provider.model, provider.dimensions,
-            provider.extra_headers,
-        ]
-        if isinstance(provider, OpenAIEmbeddingProvider):
-            # Preserve the scope of existing OpenAI-compatible checkpoints.
-            scope_parts.extend([
-                provider.supports_dim_param, provider.needs_client_truncate, provider.needs_client_normalize,
-            ])
-        scope = MemoryStorage.compute_hash(json.dumps(scope_parts, sort_keys=True))
+        scope = self._embedding_scope(provider)
         saved = self.storage.pending_embeddings(scope, time.time())
         if saved is None:
             return None
@@ -545,11 +537,150 @@ class MemoryManager:
           2. Embed the union of pending chunks in vendor-sized batches, then
              persist per-file. Incremental syncs can resume after a 429.
 
+        When `memory.index_interval_seconds` configures pacing for the active
+        embedding provider and this is not an explicit rebuild, the scan is
+        handed to the per-workspace background indexer instead: it embeds one
+        paced batch at a time and publishes each file as soon as its vectors
+        are ready, so foreground searches keep using the existing index.
+
         For workspaces with many small files (101 files / ~1 chunk each), this
         cuts ~100 HTTP calls down to ~ceil(total_chunks / vendor_cap).
 
         Args:
             force: Rebuild every file and return the number of replaced chunks.
+        """
+        if not force and self.pacing_enabled():
+            from agent.memory import indexing
+            indexing.trigger_background_indexing(self)
+            return None
+
+        pending, files_before, version, scan_errors, knowledge_change = self._prepare_sync(force)
+
+        if not pending and not force:
+            self._finish_sync(version, scan_errors, knowledge_change)
+            return
+
+        # Pass 2: single batched embed across all pending chunks.
+        # CRITICAL: never touch the index until we hold valid embeddings.
+        # If embed_batch fails, leave the existing index intact (chunks +
+        # file_hash) so the next sync will retry the same files. Writing
+        # NULL embeddings + updating file_hash here would mark the file as
+        # "successfully synced" and silently strand it without vectors.
+        all_texts: List[str] = []
+        for entry in pending:
+            all_texts.extend(entry["texts"])
+
+        try:
+            # A rate-limited incremental sync is staged and resumed later.
+            all_embeddings = self._embed_chunks(all_texts, resume=not force)
+        except Exception as e:
+            if force:
+                raise
+            from common.log import logger
+            logger.error(
+                f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
+                f"chunks across {len(pending)} files: {e}. "
+                f"Index left untouched; will retry on next sync."
+            )
+            # Keep the changed files pending, even for a manually triggered sync.
+            self.mark_dirty()
+            return
+        if all_embeddings is None:
+            self.mark_dirty()
+            return
+
+        # Pass 3: inline persist — same self-contained reasoning as Pass 1.
+        resuming = not force and self.storage.get_meta("embedding_retry") is not None
+        replacement_chunks = []
+        replacement_files = []
+        cursor = 0
+        for entry in pending:
+            n = len(entry["texts"])
+            entry_embeddings = all_embeddings[cursor:cursor + n]
+            cursor += n
+
+            rel_path = entry["rel_path"]
+            memory_chunks = []
+            for chunk, embedding in zip(entry["chunks"], entry_embeddings):
+                chunk_id = self._generate_chunk_id(rel_path, chunk.start_line, chunk.end_line, chunk.part)
+                chunk_hash = MemoryStorage.compute_hash(chunk.text)
+                memory_chunks.append(MemoryChunk(
+                    id=chunk_id,
+                    user_id=entry["user_id"],
+                    scope=entry["scope"],
+                    source=entry["source"],
+                    path=rel_path,
+                    start_line=chunk.start_line,
+                    end_line=chunk.end_line,
+                    text=chunk.text,
+                    embedding=embedding,
+                    hash=chunk_hash,
+                    metadata=None,
+                ))
+            if resuming:
+                # The last batch may have been in flight while the file changed.
+                try:
+                    current = entry["file_path"].read_text(encoding="utf-8")
+                except OSError:
+                    self.mark_dirty()
+                    return
+                if MemoryStorage.compute_hash(current) != entry["file_hash"]:
+                    self.mark_dirty()
+                    return
+            stat = entry["file_path"].stat()
+            replacement_chunks.extend(memory_chunks)
+            replacement_files.append(
+                (rel_path, entry["source"], entry["file_hash"], int(stat.st_mtime), stat.st_size)
+            )
+
+        if force:
+            removed = self.storage.replace_index(
+                replacement_chunks, replacement_files, TextChunker.CHUNKER_VERSION
+            )
+            self._finish_sync(version, scan_errors, knowledge_change)
+            return removed
+
+        self.storage.replace_files(replacement_chunks, replacement_files)
+
+        # Stamp the chunker version only when we rebuilt from an empty index,
+        # i.e. every chunk in it was produced by the current algorithm. An
+        # index that already had files may still contain chunks from an older
+        # chunker (file hashes do not change when only the chunker does), so it
+        # stays unstamped and /memory status will suggest a rebuild.
+        if files_before == 0:
+            try:
+                self.storage.set_meta(
+                    "chunker_version", str(TextChunker.CHUNKER_VERSION)
+                )
+            except Exception:
+                pass
+
+        self._finish_sync(version, scan_errors, knowledge_change)
+
+    def _finish_sync(self, version: int, scan_errors: List[OSError],
+                     knowledge_change: Optional[Tuple[str, int]] = None,
+                     paced: bool = False):
+        """Acknowledge the changes this scan could have seen and clear checkpoints.
+
+        A paced sync drops its staged vectors once the backlog drains but keeps
+        the reserved deadline for the next request, so a later edit still waits
+        out the configured interval before its first request.
+        """
+        # Unvisited files may still need their staged vectors on the next sync.
+        if not scan_errors:
+            self.storage.clear_pending_embeddings(keep_deadline=paced)
+        with self._dirty_lock:
+            self._dirty = bool(scan_errors) or version != self._change_version
+            if knowledge_change is not None and not scan_errors:
+                key, knowledge_version = knowledge_change
+                self._seen_knowledge_versions[key] = knowledge_version
+
+    def _prepare_sync(self, force: bool = False):
+        """Pass 1: scan the workspace and chunk every changed file.
+
+        Returns (pending, files_before, version, scan_errors, knowledge_change)
+        without embedding anything. Shared by the inline sync and the paced
+        background indexer.
         """
         # A tool may save another note while the background sync waits for embeddings.
         # Only acknowledge changes we could have seen when this scan started.
@@ -737,66 +868,231 @@ class MemoryManager:
                     f"entries that are no longer on disk"
                 )
 
-        def finish_sync():
-            # Unvisited files may still need their staged vectors on the next sync.
-            if not scan_errors:
-                self.storage.clear_pending_embeddings()
-            with self._dirty_lock:
-                self._dirty = bool(scan_errors) or version != self._change_version
-                if knowledge_change is not None and not scan_errors:
-                    key, knowledge_version = knowledge_change
-                    self._seen_knowledge_versions[key] = knowledge_version
+        return pending, files_before, version, scan_errors, knowledge_change
 
-        if not pending and not force:
-            finish_sync()
-            return
-
-        # Pass 2: single batched embed across all pending chunks.
-        # CRITICAL: never touch the index until we hold valid embeddings.
-        # If embed_batch fails, leave the existing index intact (chunks +
-        # file_hash) so the next sync will retry the same files. Writing
-        # NULL embeddings + updating file_hash here would mark the file as
-        # "successfully synced" and silently strand it without vectors.
-        all_texts: List[str] = []
-        for entry in pending:
-            all_texts.extend(entry["texts"])
-
+    def _pacing_interval(self) -> Optional[float]:
+        """Configured seconds between background embedding requests, or None."""
+        mapping = getattr(self.config, "index_interval_seconds", None) or {}
+        value = provider_setting(mapping, self.embedding_provider, self.config)
         try:
-            # A rate-limited incremental sync is staged and resumed later.
-            all_embeddings = self._embed_chunks(all_texts, resume=not force)
-        except Exception as e:
-            if force:
+            interval = float(value)
+        except (TypeError, ValueError):
+            return None
+        return interval if interval > 0 else None
+
+    def pacing_enabled(self) -> bool:
+        """Whether non-forced syncs run on the paced background worker."""
+        return self._pacing_interval() is not None
+
+    def _pacing_batch_limit(self, provider) -> int:
+        """Texts per background request: configured cap, never above the provider's."""
+        cap = int(getattr(provider, "max_batch_size", 1) or 1)
+        configured = provider_setting(
+            getattr(self.config, "index_batch_size", None) or {}, provider, self.config
+        )
+        try:
+            limit = int(configured)
+        except (TypeError, ValueError):
+            limit = 0
+        if limit > 0:
+            cap = min(cap, limit)
+        return max(1, cap)
+
+    def _embedding_scope(self, provider=None) -> str:
+        """Checkpoint scope: provider endpoint, model, dimensions and request shape.
+
+        Byte-identical to the scope the inline resume path always used, so
+        checkpoints written by the inline path and the paced worker are
+        interchangeable.
+        """
+        provider = provider or self.embedding_provider
+        scope_parts = [
+            self.config.embedding_provider, provider.api_base, provider.model, provider.dimensions,
+            provider.extra_headers,
+        ]
+        if isinstance(provider, OpenAIEmbeddingProvider):
+            # Preserve the scope of existing OpenAI-compatible checkpoints.
+            scope_parts.extend([
+                provider.supports_dim_param, provider.needs_client_truncate, provider.needs_client_normalize,
+            ])
+        return MemoryStorage.compute_hash(json.dumps(scope_parts, sort_keys=True))
+
+    @staticmethod
+    def _validate_embeddings(vectors, texts) -> List[List[float]]:
+        if len(vectors) != len(texts) or any(v is None or len(v) == 0 for v in vectors):
+            raise ValueError("Expected one nonempty embedding per chunk")
+        if any(len(v) != len(vectors[0]) or not _fits_float32(v) for v in vectors):
+            raise ValueError("Invalid or inconsistent embeddings")
+        return vectors
+
+    @staticmethod
+    def _merge_paced_vectors(saved, keys, vectors):
+        """Merge a validated batch into the checkpoint.
+
+        Returns (merged, reset). reset is True when a stale vector of another
+        width had to be dropped, so the caller replaces the stored rows too.
+        """
+        merged = dict(saved)
+        for key, vector in zip(keys, vectors):
+            merged[key] = vector
+        if len({len(vector) for vector in merged.values()}) > 1:
+            return {key: vector for key, vector in zip(keys, vectors)}, True
+        return merged, False
+
+    @staticmethod
+    def _embed_paced_batch(provider, texts):
+        """Embed one paced batch without inline retry sleeps when supported."""
+        try:
+            return provider.embed_batch(texts, allow_retry=False)
+        except TypeError as exc:
+            # A provider subclass overriding embed_batch with the original
+            # signature still works; it just cannot disable inline retries.
+            if "allow_retry" not in str(exc):
                 raise
-            from common.log import logger
-            logger.error(
-                f"[MemoryManager] Batch embedding failed for {len(all_texts)} "
-                f"chunks across {len(pending)} files: {e}. "
-                f"Index left untouched; will retry on next sync."
+            return provider.embed_batch(texts)
+
+    def _paced_index_step(self):
+        """One step of paced background indexing.
+
+        Returns (more_work, next_at). The worker waits until next_at before
+        calling again; more_work=False ends the worker loop.
+        """
+        from common.log import logger
+        from agent.memory import indexing
+
+        interval = self._pacing_interval()
+        provider = self.embedding_provider
+        if interval is None or provider is None:
+            return False, 0.0
+
+        pending, files_before, version, scan_errors, knowledge_change = self._prepare_sync(force=False)
+        if not pending:
+            self._finish_sync(version, scan_errors, knowledge_change, paced=True)
+            indexing.update_status(self, pending_chunks=0, pending_files=0, next_at=0.0)
+            return False, 0.0
+
+        scope = self._embedding_scope(provider)
+        saved, retry_at = self.storage.embedding_checkpoint(scope)
+
+        def key(text: str) -> str:
+            return MemoryStorage.compute_hash(scope + text)
+
+        keys_by_entry = {id(entry): [key(text) for text in entry["texts"]] for entry in pending}
+        missing = [
+            (text, k)
+            for entry in pending
+            for text, k in zip(entry["texts"], keys_by_entry[id(entry)])
+            if k not in saved
+        ]
+
+        if missing and time.time() >= retry_at:
+            batch = missing[:self._pacing_batch_limit(provider)]
+            batch_texts = [text for text, _ in batch]
+            batch_keys = [k for _, k in batch]
+            next_at = time.time() + interval
+            # Reserve the next request start BEFORE sending. A restart while
+            # this request is in flight must not allow an early retry.
+            self.storage.set_embedding_deadline(scope, next_at)
+            try:
+                vectors = self._embed_paced_batch(provider, batch_texts)
+            except EmbeddingRateLimitError as exc:
+                failures = indexing.note_failure(self)
+                if getattr(exc, "has_provider_delay", False):
+                    delay = max(interval, exc.retry_after)
+                else:
+                    # No provider delay: bounded exponential backoff + jitter.
+                    delay = max(interval, min(300.0, 2.0 ** min(failures, 8))) + random.uniform(0, 0.5)
+                deadline = time.time() + delay
+                completed = list(exc.completed)[:len(batch_keys)]
+                if completed:
+                    try:
+                        completed = self._validate_embeddings(completed, batch_texts[:len(completed)])
+                    except ValueError:
+                        completed = []
+                if completed:
+                    saved, reset = self._merge_paced_vectors(
+                        saved, batch_keys[:len(completed)], completed)
+                    self.storage.save_pending_embeddings(
+                        scope, deadline, dict(zip(batch_keys[:len(completed)], completed)),
+                        replace=reset,
+                    )
+                else:
+                    self.storage.save_pending_embeddings(scope, deadline, {})
+                retry_at = deadline
+                logger.warning(
+                    "[MemoryManager] Background indexing rate limited at batch %d, "
+                    "%d chunks pending, retry in %.1fs",
+                    len(batch), max(0, len(missing) - len(completed)), delay,
+                )
+                indexing.update_status(
+                    self, pending_chunks=max(0, len(missing) - len(completed)),
+                    pending_files=len(pending), next_at=deadline, last_error="rate limited",
+                )
+            except Exception as e:
+                logger.error(
+                    f"[MemoryManager] Background embedding failed for {len(batch)} "
+                    f"chunks ({len(missing)} pending): {e}. "
+                    f"Index left untouched; will retry on next sync."
+                )
+                self.mark_dirty()
+                return False, 0.0
+            else:
+                try:
+                    vectors = self._validate_embeddings(vectors, batch_texts)
+                except ValueError as e:
+                    # A bad response must not poison every later retry.
+                    self.storage.clear_pending_embeddings()
+                    self.mark_dirty()
+                    logger.error(
+                        f"[MemoryManager] Background embedding returned invalid vectors "
+                        f"for {len(batch)} chunks: {e}. Checkpoint cleared; will retry on next sync."
+                    )
+                    return False, 0.0
+                saved, reset = self._merge_paced_vectors(saved, batch_keys, vectors)
+                self.storage.save_pending_embeddings(
+                    scope, next_at, dict(zip(batch_keys, vectors)), replace=reset
+                )
+                retry_at = next_at
+                indexing.note_success(self)
+                logger.info(
+                    "[MemoryManager] Background indexing embedded %d chunks (%d pending)",
+                    len(batch), max(0, len(missing) - len(batch)),
+                )
+                indexing.update_status(
+                    self, pending_chunks=max(0, len(missing) - len(batch)),
+                    pending_files=len(pending), next_at=next_at,
+                )
+        elif missing:
+            indexing.update_status(
+                self, pending_chunks=len(missing), pending_files=len(pending), next_at=retry_at,
             )
-            # Keep the changed files pending, even for a manually triggered sync.
-            self.mark_dirty()
-            return
-        if all_embeddings is None:
-            self.mark_dirty()
-            return
 
-        # Pass 3: inline persist — same self-contained reasoning as Pass 1.
-        resuming = not force and self.storage.get_meta("embedding_retry") is not None
-        replacement_chunks = []
+        # Publish every file whose vectors are all available, even while the
+        # next batch still has to wait. A file edited during the wait is left
+        # for the next scan (reusing only matching inputs) so stale content is
+        # never published.
+        replacement_chunks: List[MemoryChunk] = []
         replacement_files = []
-        cursor = 0
+        remaining = []
         for entry in pending:
-            n = len(entry["texts"])
-            entry_embeddings = all_embeddings[cursor:cursor + n]
-            cursor += n
-
+            entry_keys = keys_by_entry[id(entry)]
+            if not all(k in saved for k in entry_keys):
+                remaining.append(entry)
+                continue
+            try:
+                current = entry["file_path"].read_text(encoding="utf-8")
+            except OSError:
+                self.mark_dirty()
+                remaining.append(entry)
+                continue
+            if MemoryStorage.compute_hash(current) != entry["file_hash"]:
+                self.mark_dirty()
+                remaining.append(entry)
+                continue
             rel_path = entry["rel_path"]
-            memory_chunks = []
-            for chunk, embedding in zip(entry["chunks"], entry_embeddings):
-                chunk_id = self._generate_chunk_id(rel_path, chunk.start_line, chunk.end_line, chunk.part)
-                chunk_hash = MemoryStorage.compute_hash(chunk.text)
-                memory_chunks.append(MemoryChunk(
-                    id=chunk_id,
+            for chunk, chunk_key in zip(entry["chunks"], entry_keys):
+                replacement_chunks.append(MemoryChunk(
+                    id=self._generate_chunk_id(rel_path, chunk.start_line, chunk.end_line, chunk.part),
                     user_id=entry["user_id"],
                     scope=entry["scope"],
                     source=entry["source"],
@@ -804,49 +1100,64 @@ class MemoryManager:
                     start_line=chunk.start_line,
                     end_line=chunk.end_line,
                     text=chunk.text,
-                    embedding=embedding,
-                    hash=chunk_hash,
+                    embedding=saved[chunk_key],
+                    hash=MemoryStorage.compute_hash(chunk.text),
                     metadata=None,
                 ))
-            if resuming:
-                # The last batch may have been in flight while the file changed.
-                try:
-                    current = entry["file_path"].read_text(encoding="utf-8")
-                except OSError:
-                    self.mark_dirty()
-                    return
-                if MemoryStorage.compute_hash(current) != entry["file_hash"]:
-                    self.mark_dirty()
-                    return
             stat = entry["file_path"].stat()
-            replacement_chunks.extend(memory_chunks)
             replacement_files.append(
                 (rel_path, entry["source"], entry["file_hash"], int(stat.st_mtime), stat.st_size)
             )
 
-        if force:
-            removed = self.storage.replace_index(
-                replacement_chunks, replacement_files, TextChunker.CHUNKER_VERSION
-            )
-            finish_sync()
-            return removed
+        if replacement_chunks or replacement_files:
+            self.storage.replace_files(replacement_chunks, replacement_files)
+            # Stamp the chunker version only when this sync built a fresh index
+            # (same condition as the inline path).
+            if files_before == 0:
+                try:
+                    self.storage.set_meta(
+                        "chunker_version", str(TextChunker.CHUNKER_VERSION)
+                    )
+                except Exception:
+                    pass
 
-        self.storage.replace_files(replacement_chunks, replacement_files)
+        if not remaining:
+            self._finish_sync(version, scan_errors, knowledge_change, paced=True)
+            indexing.update_status(self, pending_chunks=0, pending_files=0, next_at=0.0)
+            return False, 0.0
 
-        # Stamp the chunker version only when we rebuilt from an empty index,
-        # i.e. every chunk in it was produced by the current algorithm. An
-        # index that already had files may still contain chunks from an older
-        # chunker (file hashes do not change when only the chunker does), so it
-        # stays unstamped and /memory status will suggest a rebuild.
-        if files_before == 0:
+        # Work remains. Keep the manager dirty so a later search retries if the
+        # worker stops, and sleep until the next allowed request time.
+        with self._dirty_lock:
+            self._dirty = True
+        staged = sum(
+            1 for entry in remaining for k in keys_by_entry[id(entry)] if k not in saved
+        )
+        next_wake = retry_at if retry_at > time.time() else 0.0
+        indexing.update_status(
+            self, pending_chunks=staged, pending_files=len(remaining), next_at=next_wake,
+        )
+        return True, next_wake
+
+    def background_status(self) -> Optional[Dict[str, Any]]:
+        """Progress of paced background indexing, or None when pacing is off."""
+        interval = self._pacing_interval()
+        if interval is None:
+            return None
+        from agent.memory import indexing
+        status = indexing.indexer_status(self)
+        status["interval_seconds"] = interval
+        try:
+            status["staged_vectors"] = self.storage.pending_embedding_count()
+        except Exception:
+            status["staged_vectors"] = 0
+        if self.embedding_provider is not None:
             try:
-                self.storage.set_meta(
-                    "chunker_version", str(TextChunker.CHUNKER_VERSION)
-                )
+                _, retry_at = self.storage.embedding_checkpoint(self._embedding_scope())
+                status["deadline"] = retry_at
             except Exception:
                 pass
-
-        finish_sync()
+        return status
 
     def flush_memory(
         self,
