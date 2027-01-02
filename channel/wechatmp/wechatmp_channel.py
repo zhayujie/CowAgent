@@ -167,6 +167,16 @@ class WechatMPChannel(ChatChannel):
 
     def send(self, reply: Reply, context: Context):
         receiver = context["receiver"]
+        if reply.type == ReplyType.FILE:
+            # An Official Account cannot push a file, but the agent's answer
+            # rides along in text_content (AgentBridge._create_file_reply) and
+            # would otherwise be dropped with it.
+            logger.warning("[wechatmp] file replies are not supported, receiver {}: {}".format(receiver, reply.content))
+            text_content = getattr(reply, "text_content", None)
+            if text_content:
+                self.send(Reply(ReplyType.TEXT, text_content), context)
+                reply.text_content = None
+            return
         if self.passive_reply:
             if reply.type == ReplyType.TEXT or reply.type == ReplyType.INFO or reply.type == ReplyType.ERROR:
                 reply_text = remove_markdown_symbol(reply.content)
