@@ -115,11 +115,15 @@ def test_a_reply_without_choices_gives_empty_text(monkeypatch):
     assert bot.reply_text(_Session(), args={"model": "m"})["content"] == ""
 
 
-def test_a_rejected_request_keeps_its_error_text(monkeypatch):
-    """Control: the error branch still flows through as before."""
+def test_a_rejected_request_returns_the_error_contract(monkeypatch):
+    """A 4xx must stay an error object with its status code, not read as a
+    successful reply with finish_reason "stop"."""
     payload = {"error": {"message": "Invalid token", "type": "auth"}}
 
     out = _request(monkeypatch, payload, status_code=401)
 
-    assert out["choices"][0]["message"]["content"] == "授权失败，请检查 API Key 是否正确"
-    assert out["choices"][0]["finish_reason"] == "stop"
+    assert out == {
+        "error": True,
+        "message": "授权失败，请检查 API Key 是否正确",
+        "status_code": 401,
+    }

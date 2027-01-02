@@ -288,7 +288,7 @@ available_setting = {
     "volcengine_speech_api_key": "",
     # ModelScope community platform config
     "modelscope_api_key": "",
-    "modelscope_base_url": "https://api-inference.modelscope.cn/v1/chat/completions",
+    "modelscope_base_url": "https://api-inference.modelscope.cn/v1",
     # LinkAI platform config
     "use_linkai": False,
     "cowagent_api_key": "",
@@ -626,6 +626,8 @@ CONFIG_TO_ENV = {
     "volcengine_speech_api_key": "VOLCENGINE_SPEECH_API_KEY",
     "dashscope_api_key": "DASHSCOPE_API_KEY",
     "dashscope_api_base": "DASHSCOPE_API_BASE",
+    "modelscope_api_key": "MODELSCOPE_API_KEY",
+    "modelscope_base_url": "MODELSCOPE_API_BASE",
     # Channel credentials (used by skills that check env vars)
     "feishu_app_id": "FEISHU_APP_ID",
     "feishu_app_secret": "FEISHU_APP_SECRET",

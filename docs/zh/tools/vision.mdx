@@ -50,6 +50,10 @@ Vision 工具采用多级自动选择 + 自动兜底策略，无需手动配置�
 
 指定的模型会被**优先使用**，工具会根据模型名自动路由到对应的 provider；若调用失败，会自动 fallback 到其他已配置的 provider。
 
+<Note>
+  `org/model` 形式的模型 ID（如 ModelScope 的 `Qwen/Qwen3.8-27B`）不会按前缀推断厂商。请通过 `tools.vision.provider` 显式指定 provider（如 `"modelscope"`）；否则 `Qwen/...` 会按 Qwen/DashScope 前缀规则路由。
+</Note>
+
 大多数情况下无需配置，主模型支持多模态或配置任意一个支持视觉的 API Key 即可自动工作。
 
 ## 参数
