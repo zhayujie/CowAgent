@@ -181,8 +181,8 @@ def install(preset_name: str) -> dict:
         return {"status": ERROR, "message": f"'{argv[0]}' was not found; install Node.js first"}
     try:
         proc = subprocess.run(
-            [exe, *argv[1:]], capture_output=True, text=True, timeout=INSTALL_TIMEOUT,
-            stdin=subprocess.DEVNULL, env=dict(os.environ),
+            [exe, *argv[1:]], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=INSTALL_TIMEOUT, stdin=subprocess.DEVNULL, env=dict(os.environ),
         )
     except subprocess.TimeoutExpired:
         return {"status": ERROR, "message": f"install did not finish within {int(INSTALL_TIMEOUT)}s"}
