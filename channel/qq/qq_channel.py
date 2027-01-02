@@ -398,7 +398,7 @@ class QQChannel(ChatChannel):
         interval_sec = interval_ms / 1000.0
         # Seed the ACK clock so the watchdog measures silence from now, not from
         # a stale value left by a previous connection.
-        self._last_heartbeat_ack = time.time()
+        self._last_heartbeat_ack = time.monotonic()
         ack_timeout = interval_sec * HEARTBEAT_ACK_TIMEOUT_FACTOR
 
         def alive():
@@ -424,7 +424,7 @@ class QQChannel(ChatChannel):
                 # A live socket whose gateway has gone silent (no ACKs) still
                 # accepts sends, so detect the stall here and close it to end
                 # the session and let the reconnect loop take over.
-                if time.time() - self._last_heartbeat_ack > ack_timeout:
+                if time.monotonic() - self._last_heartbeat_ack > ack_timeout:
                     logger.warning(
                         f"[QQ] No heartbeat ACK for over {ack_timeout:.0f}s, "
                         f"connection appears dead, forcing reconnect"
@@ -458,7 +458,7 @@ class QQChannel(ChatChannel):
                 self._send_identify()
 
         elif op == OP_HEARTBEAT_ACK:
-            self._last_heartbeat_ack = time.time()
+            self._last_heartbeat_ack = time.monotonic()
 
         elif op == OP_HEARTBEAT:
             self._ws_send({"op": OP_HEARTBEAT, "d": self._last_seq})
