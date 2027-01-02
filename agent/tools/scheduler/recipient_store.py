@@ -71,7 +71,8 @@ class RecipientStore:
         if not self.store_path.exists():
             return {}
         try:
-            with self.store_path.open("r", encoding="utf-8") as handle:
+            # utf-8-sig: Notepad may start a hand-edited file with a BOM.
+            with self.store_path.open("r", encoding="utf-8-sig") as handle:
                 value = json.load(handle)
         except OSError:
             return None

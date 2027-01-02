@@ -85,7 +85,7 @@ def test_the_save_path_never_relies_on_the_platform_codec(tmp_path, monkeypatch)
 
     text_opens = [entry for entry in opened if "b" not in entry[1]]
     assert text_opens, "expected the save path to open files in text mode"
-    assert {encoding for _, _, encoding in text_opens} == {"utf-8"}
+    assert {encoding for _, _, encoding in text_opens} <= {"utf-8", "utf-8-sig"}
 
 
 def test_a_successful_save_replaces_the_store_and_keeps_a_backup(tmp_path):
@@ -194,3 +194,23 @@ def test_valid_primary_takes_precedence_over_older_backup(tmp_path):
     assert set(json.loads(store_path.read_text(encoding="utf-8"))["tasks"]) == {
         "task-1", "task-2"
     }
+
+
+def test_an_edit_saved_with_a_bom_is_kept(tmp_path):
+    """Notepad can save UTF-8 with a BOM; the older backup must not replace it."""
+    store_path = tmp_path / "tasks.json"
+    backup_path = tmp_path / "tasks.json.bak"
+    _write_store(backup_path, {"task-1": _task("task-1")})
+    _write_store(store_path, {"task-1": _task("task-1"), "task-2": _task("task-2")})
+    store_path.write_bytes(b"\xef\xbb\xbf" + store_path.read_bytes())
+    store = TaskStore(str(store_path))
+
+    assert set(store.load_tasks()) == {"task-1", "task-2"}
+
+    store.add_task(_task("task-3"))
+    for path, expected in (
+        (store_path, {"task-1", "task-2", "task-3"}),
+        (backup_path, {"task-1", "task-2"}),
+    ):
+        # Plain utf-8 would reject a BOM copied from the edited file.
+        assert set(json.loads(path.read_text(encoding="utf-8"))["tasks"]) == expected

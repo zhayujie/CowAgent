@@ -155,3 +155,16 @@ def test_the_save_still_goes_through_a_temporary_sibling(tmp_path, monkeypatch):
     store.remember("feishu", "u-1", name="Ada")
 
     assert seen == [(str(path) + ".tmp", str(path))]
+
+
+def test_a_directory_saved_with_a_bom_is_still_read(tmp_path):
+    """Notepad can save UTF-8 with a BOM; the contacts must not be set aside."""
+    store, path = _store(tmp_path, b"\xef\xbb\xbf" + json.dumps({
+        "version": 1,
+        "recipients": {"weixin:ada": {"channel_type": "weixin", "receiver": "ada", "name": "Ada"}},
+    }).encode("utf-8"))
+
+    store.remember("feishu", "u-1", name="Bob")
+
+    assert [item["name"] for item in store.list()] == ["Bob", "Ada"]
+    assert not _aside(path).exists()
