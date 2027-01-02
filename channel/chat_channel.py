@@ -718,6 +718,14 @@ class ChatChannel(Channel):
 
         # Fast path: /cancel must not enter the queue.
         if context.type == ContextType.TEXT and context.content:
+            stripped = context.content.strip().lower()
+            if stripped == "/progress" and hasattr(self, "handle_progress_command"):
+                try:
+                    if agent_id:
+                        self.handle_progress_command(context)
+                finally:
+                    self._release_claim(context, session_id)
+                return
             if self._handle_chat_command(context, session_id):
                 self._release_claim(context, session_id)
                 return

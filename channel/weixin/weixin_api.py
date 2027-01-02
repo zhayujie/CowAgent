@@ -223,7 +223,7 @@ class WeixinApi:
 
     # ── sendMessage ────────────────────────────────────────────────────
 
-    def send_text(self, to: str, text: str, context_token: str) -> dict:
+    def send_text(self, to: str, text: str, context_token: str, *, best_effort=False) -> dict:
         return self._post("ilink/bot/sendmessage", {
             "msg": {
                 "from_user_id": "",
@@ -234,7 +234,7 @@ class WeixinApi:
                 "item_list": [{"type": 1, "text_item": {"text": text}}],
                 "context_token": context_token,
             }
-        }, retries=SEND_RETRIES)
+        }, retries=0 if best_effort else SEND_RETRIES, timeout=3 if best_effort else DEFAULT_API_TIMEOUT)
 
     def send_image_item(self, to: str, context_token: str,
                         encrypt_query_param: str, aes_key_b64: str,
