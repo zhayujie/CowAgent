@@ -464,7 +464,8 @@ class PluginHost:
             elif source.startswith(("http://", "https://", "git@")) or source.endswith(".git"):
                 proc = subprocess.run(
                     ["git", "clone", "--depth", "1", source, str(staging)],
-                    capture_output=True, text=True, timeout=INSTALL_TIMEOUT,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=INSTALL_TIMEOUT,
                 )
                 if proc.returncode != 0:
                     return False, f"git clone failed: {(proc.stderr or proc.stdout).strip()[-300:]}"
