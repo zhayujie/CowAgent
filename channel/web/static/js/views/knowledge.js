@@ -540,6 +540,8 @@ async function dispatchKnowledgeAction(action, payload, openPathResolver) {
         if (state !== _knowledgeState) return result.payload;
         if (next) openKnowledgeFile(next, undefined, true);
         else if (!_knowledgeCurrentFile) _openInitialKnowledgeFile();
+        // The move may have rewritten links in the page on screen.
+        else if (/^(rename|move)_/.test(action) && !knowledgeEditor.isEditing()) openKnowledgeFile(_knowledgeCurrentFile);
         return result.payload;
     } catch (error) {
         _setKnowledgeStatus(currentLang === 'zh' ? '请求失败，请稍后重试' : 'Request failed, please try again', true);

@@ -40,6 +40,19 @@ _GRAPH_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Fenced code, inline code, or the target of a link, image or reference
+# definition. Code comes first so that links quoted inside it are passed over;
+# a fence may open on a list item's own line.
+_CODE_OR_TARGET_RE = re.compile(
+    r'^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?P<fence>`{3,}(?=[^`\n]*$)|~{3,}).*?'
+    r'(?:^[ \t>]*(?P=fence)[`~]*[ \t\r]*$|\Z)'
+    r'|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\r?\n).)+?(?<!`)(?P=ticks)(?!`)'
+    r'|(?:(?<!\\)\]\(|^ {0,3}\[[^\]\n]+\]:)\s*'
+    r'(?:<(?P<angle>[^<>\n?#]+)(?=[>?#])'
+    r'|(?P<bare>(?:[^\s()<>?#]|\([^\s()<>?#]*\))+)(?=[?#]|\s*\)|\s+["\'(]|[ \t\r]*$))',
+    re.DOTALL | re.MULTILINE,
+)
+
 # Per-page H1 and outgoing links, keyed by absolute path and reused while the
 # file's mtime and size are unchanged. Listing a large base otherwise opens
 # every page on every request, which dominates the cost of the tree and graph.
@@ -82,6 +95,15 @@ def _page_meta(path: str, st: os.stat_result, with_links: bool = False) -> tuple
         _PAGE_META.clear()
     _PAGE_META[path] = (key, h1, links)
     return h1, links
+
+
+def _follow(path: str, moves: dict) -> str:
+    """Where ``path`` is after ``moves``, which map old to new paths of
+    documents or whole categories."""
+    for old, new in moves.items():
+        if f"{path}/".startswith(f"{old}/"):
+            return new + path[len(old):]
+    return path
 
 
 def _is_junction(path: str) -> bool:
@@ -386,6 +408,65 @@ class KnowledgeService:
             logger.warning(f"[KnowledgeService] Failed to rebuild index.md: {exc}")
             return False
 
+    def _update_links(self, moves: dict):
+        """Point the links between pages at the new paths after a move.
+
+        ``moves`` maps old to new paths of documents or whole categories. Only
+        links that the move broke are rewritten: those to what moved, and the
+        relative ones of the moved pages themselves. Everything else in a page
+        stays as it was, byte for byte. index.md is rebuilt separately.
+        """
+        origins = {new: old for old, new in moves.items()}
+        names = {posixpath.basename(old) for old in moves}
+        for rel, full_path, _st in self._iter_markdown_files(self.knowledge_dir):
+            if rel in self.PROTECTED_FILES:
+                continue
+            was, here = posixpath.dirname(_follow(rel, origins)), posixpath.dirname(rel)
+
+            def retarget(match) -> str:
+                group = "angle" if match["angle"] else "bare"
+                target = match[group]
+                if not target:  # code
+                    return match[0]
+                # Relative to the page first, then to the knowledge root, like
+                # _resolve_graph_link.
+                lead = re.match(r"/*(?:knowledge/)?", target)[0]
+                for prefix, before, after in (("", was, here), (lead, "", "")):
+                    if target.startswith("/") and not prefix:
+                        continue
+                    written = unquote(target[len(prefix):])
+                    # Joined to "/" so that a "../" too many stops at the root,
+                    # as it does in the document viewer.
+                    old = posixpath.normpath(posixpath.join("/", before, written))[1:]
+                    new = _follow(old, moves)
+                    if not os.path.exists(os.path.join(self.knowledge_dir, new)):
+                        continue
+                    if (new, after) == (old, before) or posixpath.normpath(posixpath.join(after, written)) == new:
+                        break  # not touched by the move, or still right after it
+                    path = posixpath.relpath(f"/{new}", f"/{after}")
+                    unsafe = r"[#?%]" if group == "angle" else r"[\s()#?%]"
+                    if unquote(target) != target and target.isascii():
+                        path = quote(path)
+                    else:
+                        path = re.sub(unsafe, lambda m: quote(m[0]), path)
+                    if target.startswith("./") and not path.startswith("../"):
+                        path = f"./{path}"
+                    start = match.start(group) - match.start()
+                    return match[0][:start] + prefix + path + match[0][start + len(target):]
+                return match[0]
+
+            try:
+                with open(full_path, "rb") as f:
+                    text = f.read().decode("utf-8")
+                plain = unquote(text)
+                if was == here and not any(name in plain for name in names):
+                    continue
+                result = _CODE_OR_TARGET_RE.sub(retarget, text)
+                if result != text:
+                    write_text_atomic(full_path, result, newline="")
+            except (OSError, UnicodeError) as exc:
+                logger.warning(f"[KnowledgeService] Links in {rel} not updated: {exc}")
+
     def _read_index_summaries(self) -> dict:
         """Map index entries to the one-line summaries already written there.
 
@@ -611,6 +692,7 @@ class KnowledgeService:
         except FileExistsError:
             raise FileExistsError(f"target already exists: {new_rel}")
         renamed = {f"{old_rel}/{p}": f"{new_rel}/{p}" for p in old_documents}
+        self._update_links({old_rel: new_rel})
         self.rebuild_index_md(renamed=renamed)
         self._reindex(renamed.keys())
         return {"old_path": old_rel, "path": new_rel, "moved_documents": len(old_documents)}
@@ -703,6 +785,7 @@ class KnowledgeService:
                     results.append({"path": rel_path, "moved": False, "reason": "not_found"})
         finally:
             if moved:
+                self._update_links(moved)
                 self.rebuild_index_md(renamed=moved)
             self._reindex(moved.keys())
         return {"results": results, "moved": len(moved)}
