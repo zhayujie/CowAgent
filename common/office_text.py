@@ -23,6 +23,7 @@ _DGM = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 # tracked deletions and the old place of moved text.
 _SYMEX = "{http://schemas.microsoft.com/office/word/2015/wordml/symex}symEx"
 _DOCX_SKIPPED = (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom")
+_NOTES_SLIDE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide"
 
 
 def _open_package(file_path):
@@ -215,7 +216,7 @@ def _plain_docx_paragraph(paragraph):
 
 
 def pptx_slides_plain(file_path):
-    """Lines of text per slide of a .pptx, in the presentation's slide order."""
+    """Lines of text per slide of a .pptx, each with its speaker notes, in the presentation's slide order."""
     with _open_package(file_path) as archive:
         presentation = ElementTree.fromstring(archive.read("ppt/presentation.xml"))
         rels = ElementTree.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
@@ -229,17 +230,34 @@ def pptx_slides_plain(file_path):
                 slide = ElementTree.fromstring(archive.read(path))
                 _unwrap_alternate_content(slide)
                 _add_diagram_text(slide, lambda rel_id, path=path: _read_related(archive, path, rel_id))
-                slides.append(list(_plain_pptx_shapes(slide)))
+                notes = _speaker_notes(lambda path=path: _read_related(archive, path, _NOTES_SLIDE, "Type"))
+                slides.append(list(_plain_pptx_shapes(slide)) + notes)
     return slides
 
 
-def _read_related(archive, path, rel_id):
-    """The bytes of the part that the part at *path* refers to as *rel_id*."""
+def _read_related(archive, path, value, attribute="Id"):
+    """The bytes of the part that the part at *path* refers to by this relationship id, or another attribute."""
     folder, name = posixpath.split(path)
     for rel in ElementTree.fromstring(archive.read(f"{folder}/_rels/{name}.rels")).iter(f"{_REL}Relationship"):
-        if rel.get("Id") == rel_id:
+        if rel.get(attribute) == value:
             return archive.read(posixpath.normpath(posixpath.join("/", folder, rel.get("Target", "")))[1:])
-    raise KeyError(rel_id)
+    raise KeyError(value)
+
+
+def _speaker_notes(read_notes):
+    """A heading and the lines of a slide's speaker notes, which are saved in a part of their own, if it has any."""
+    try:
+        page = ElementTree.fromstring(read_notes())
+    except (KeyError, ValueError, ElementTree.ParseError):
+        return []  # no notes, or notes that cannot be read, still leave the slide
+    _unwrap_alternate_content(page)
+    lines = []
+    for shape in page.iter(f"{_P}sp"):
+        # The other shapes of a notes page hold its header, date, footer and slide number.
+        placeholder = shape.find(f"{_P}nvSpPr/{_P}nvPr/{_P}ph")
+        if placeholder is not None and placeholder.get("type") == "body":
+            lines.extend(_plain_pptx_shapes(shape))
+    return ["--- Speaker notes ---"] + lines if lines else []
 
 
 def _add_diagram_text(slide, read_related):
@@ -435,13 +453,18 @@ def docx_blocks(file_path):
 
 
 def pptx_slides(file_path):
-    """Lines of text per slide of a .pptx, with python-pptx when it is installed."""
+    """Lines of text per slide of a .pptx, each with its speaker notes, with python-pptx when it is installed."""
     try:
         from pptx import Presentation
     except ImportError:
         return pptx_slides_plain(file_path)
+    try:
+        presentation = Presentation(file_path)
+    except SyntaxError:
+        # python-pptx parses every part when it opens the file, so broken notes would take the slides with them.
+        return pptx_slides_plain(file_path)
     slides = []
-    for slide in Presentation(file_path).slides:
+    for slide in presentation.slides:
         _unwrap_alternate_content(slide.element)
         _add_diagram_text(slide.element, lambda rel_id, part=slide.part: part.related_part(rel_id).blob)
         try:
@@ -449,7 +472,7 @@ def pptx_slides(file_path):
         except Exception:
             # python-pptx fails on some shapes that were wrapped until now, such as ink.
             lines = list(_plain_pptx_shapes(slide.element))
-        slides.append(lines)
+        slides.append(lines + _speaker_notes(lambda part=slide.part: part.part_related_by(_NOTES_SLIDE).blob))
     return slides
 
 def _sheet_rows(cached_sheet, formula_sheet):
