@@ -10,9 +10,10 @@ from wechatpy.enterprise.crypto import WeChatCrypto
 from wechatpy.enterprise.exceptions import InvalidCorpIdException
 from wechatpy.exceptions import InvalidSignatureException, WeChatClientException
 
-from bridge.context import Context
+from bridge.context import Context, ContextType
 from bridge.reply import Reply, ReplyType
 from channel.chat_channel import ChatChannel
+from channel.file_cache import get_file_cache
 from channel.wechatcom.wechatcomapp_client import WechatComAppClient
 from channel.wechatcom.wechatcomapp_message import WechatComAppMessage
 from common.i18n import t as _t
@@ -344,6 +345,25 @@ class Query:
             except NotImplementedError as e:
                 logger.debug("[wechatcom] " + str(e))
                 return "success"
+            file_cache = get_file_cache()
+            session_id = wechatcom_msg.from_user_id
+            agent_mode = conf().get("agent", True)
+            # Agent mode never reads memory.USER_IMAGE_CACHE, so cache a lone
+            # image and attach it to the user's next text (as wechat_kf does).
+            if agent_mode and wechatcom_msg.ctype == ContextType.IMAGE:
+                try:
+                    wechatcom_msg.prepare()  # download to local tmp path
+                    # prepare() swallows a failed download; never hand the agent a missing path.
+                    if not os.path.exists(wechatcom_msg.content):
+                        raise FileNotFoundError(wechatcom_msg.content)
+                    file_cache.add(session_id, wechatcom_msg.content, file_type="image")
+                except Exception as e:
+                    logger.warning(f"[wechatcom] cache image failed: {e}")
+                return "success"
+            cached_files = file_cache.get(session_id) if agent_mode and wechatcom_msg.ctype == ContextType.TEXT else []
+            if cached_files:
+                refs = [f"[图片: {f['path']}]" if f["type"] == "image" else f"[文件: {f['path']}]" for f in cached_files]
+                wechatcom_msg.content = wechatcom_msg.content + "\n" + "\n".join(refs)
             context = channel._compose_context(
                 wechatcom_msg.ctype,
                 wechatcom_msg.content,
@@ -352,4 +372,6 @@ class Query:
             )
             if context:
                 channel.produce(context)
+                if cached_files:
+                    file_cache.clear(session_id)
         return "success"
