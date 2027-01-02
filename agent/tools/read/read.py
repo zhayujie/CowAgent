@@ -153,7 +153,8 @@ class Read(BaseTool):
         self.binary_extensions = {'.exe', '.dll', '.so', '.dylib', '.bin', '.dat', '.db', '.sqlite'}
         self.archive_extensions = {'.zip', '.tar', '.gz', '.rar', '.7z', '.bz2', '.xz'}
         self.pdf_extensions = {'.pdf'}
-        self.office_extensions = {'.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'}
+        # .docm/.xlsm/.pptm are the macro-enabled forms of the same packages; macros are never run.
+        self.office_extensions = {'.doc', '.docx', '.docm', '.xls', '.xlsx', '.xlsm', '.ppt', '.pptx', '.pptm'}
 
         # Readable text formats (will be read with truncation)
         self.text_extensions = {
@@ -579,11 +580,11 @@ class Read(BaseTool):
     @staticmethod
     def _extract_office_text(absolute_path: str, file_ext: str) -> str:
         """Extract plain text from an Office document."""
-        if file_ext in ('.docx', '.doc'):
+        if file_ext in ('.docx', '.docm', '.doc'):
             from common.office_text import docx_blocks
             return '\n'.join(docx_blocks(absolute_path))
 
-        if file_ext in ('.xlsx', '.xls'):
+        if file_ext in ('.xlsx', '.xlsm', '.xls'):
             try:
                 from openpyxl import load_workbook
             except ImportError:
@@ -596,7 +597,7 @@ class Read(BaseTool):
                     parts.extend('\t'.join(row) for row in rows)
             return '\n'.join(parts)
 
-        if file_ext in ('.pptx', '.ppt'):
+        if file_ext in ('.pptx', '.pptm', '.ppt'):
             from common.office_text import pptx_slides
             parts = []
             for i, lines in enumerate(pptx_slides(absolute_path), 1):
