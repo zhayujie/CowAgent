@@ -79,7 +79,29 @@ function renderAccountButton() {
 
 function toggleAccountMenu(event) {
     event.stopPropagation();
+    syncHeaderOverflow();
     document.getElementById('account-menu')?.classList.toggle('hidden');
+}
+
+// On phones the menu also carries the header actions; mirror their state.
+function syncHeaderOverflow() {
+    document.querySelectorAll('#account-menu [data-mirror]').forEach(link => {
+        const source = document.getElementById(link.dataset.mirror);
+        link.href = source.href;
+        link.classList.toggle('hidden', source.classList.contains('hidden'));
+    });
+    document.querySelectorAll('.header-overflow-lang button').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.lang === currentLang);
+    });
+    const timeline = document.getElementById('timeline-toggle-btn');
+    document.getElementById('overflow-timeline').classList.toggle('hidden',
+        timeline.classList.contains('hidden') || timeline.classList.contains('timeline-empty'));
+}
+
+function openTimelineFromMenu(event) {
+    event.stopPropagation();
+    closeAccountMenu();
+    document.getElementById('timeline-toggle-btn').click();
 }
 
 function closeAccountMenu() {

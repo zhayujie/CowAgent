@@ -5,7 +5,9 @@
 
 const TASKS_VIEW_KEY = 'cow.tasks.view';
 let tasksViewMode = (() => {
-    try { return localStorage.getItem(TASKS_VIEW_KEY) === 'list' ? 'list' : 'week'; } catch (_) { return 'week'; }
+    // A phone shows about three of the week's days, so it starts on the list.
+    const fallback = window.matchMedia('(max-width: 768px)').matches ? 'list' : 'week';
+    try { return localStorage.getItem(TASKS_VIEW_KEY) || fallback; } catch (_) { return fallback; }
 })();
 // Slots draw as one-line entries unless the user asked for cards.
 const CAL_CARDS_KEY = 'cow.tasks.week_cards';

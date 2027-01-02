@@ -118,24 +118,52 @@
 
                 <!-- Who is signed in; shown once the instance has members (see account.js) -->
                 <div id="account-menu-wrap" class="relative hidden">
-                    <button id="account-btn" class="account-btn" onclick="toggleAccountMenu(event)" aria-haspopup="menu"></button>
+                    <button id="account-btn" class="account-btn" onclick="toggleAccountMenu(event)" aria-haspopup="menu"><i class="fas fa-ellipsis"></i></button>
                     <div id="account-menu" class="account-menu hidden" role="menu">
-                        <div class="account-menu-head">
+                        <div class="account-menu-head account-own">
                             <div id="account-menu-name" class="account-menu-name"></div>
                             <div id="account-menu-role" class="account-menu-role"></div>
                         </div>
-                        <button type="button" class="update-menu-item" role="menuitem" onclick="openMyAccount()">
+                        <button type="button" class="update-menu-item account-own" role="menuitem" onclick="openMyAccount()">
                             <span class="update-menu-icon"><i class="fas fa-user"></i></span>
                             <span class="update-menu-label" data-i18n="account_mine">我的账号</span>
                         </button>
-                        <button type="button" class="update-menu-item" role="menuitem" onclick="openMyDevices()">
+                        <button type="button" class="update-menu-item account-own" role="menuitem" onclick="openMyDevices()">
                             <span class="update-menu-icon"><i class="fas fa-mobile-screen-button"></i></span>
                             <span class="update-menu-label" data-i18n="account_devices">我的设备</span>
                         </button>
-                        <button type="button" class="update-menu-item" role="menuitem" onclick="handleLogout()">
+                        <button type="button" class="update-menu-item account-own" role="menuitem" onclick="handleLogout()">
                             <span class="update-menu-icon"><i class="fas fa-sign-out-alt"></i></span>
                             <span class="update-menu-label" data-i18n="logout">退出</span>
                         </button>
+                        <!-- Phones only: the header actions that do not fit the top bar -->
+                        <div class="header-overflow mobile-only">
+                            <div class="header-overflow-lang">
+                                <button type="button" data-lang="zh" onclick="selectLanguage('zh'); closeAccountMenu()">简体</button>
+                                <button type="button" data-lang="zh-Hant" onclick="selectLanguage('zh-Hant'); closeAccountMenu()">繁體</button>
+                                <button type="button" data-lang="en" onclick="selectLanguage('en'); closeAccountMenu()">English</button>
+                            </div>
+                            <button type="button" class="update-menu-item" role="menuitem" onclick="toggleTheme()">
+                                <span class="update-menu-icon"><i class="fas fa-circle-half-stroke"></i></span>
+                                <span class="update-menu-label" data-i18n="header_theme">深浅色</span>
+                            </button>
+                            <button type="button" id="overflow-timeline" class="update-menu-item" role="menuitem" onclick="openTimelineFromMenu(event)">
+                                <span class="update-menu-icon"><i class="fas fa-list-ul"></i></span>
+                                <span class="update-menu-label" data-i18n="timeline_nav">消息导航</span>
+                            </button>
+                            <a class="update-menu-item" role="menuitem" data-mirror="docs-link" target="_blank" rel="noopener noreferrer">
+                                <span class="update-menu-icon"><i class="fas fa-book"></i></span>
+                                <span class="update-menu-label" data-i18n="header_docs">文档</span>
+                            </a>
+                            <a class="update-menu-item" role="menuitem" data-mirror="website-link" target="_blank" rel="noopener noreferrer">
+                                <span class="update-menu-icon"><i class="fas fa-home"></i></span>
+                                <span class="update-menu-label" data-i18n="header_website">官网</span>
+                            </a>
+                            <a class="update-menu-item" role="menuitem" data-mirror="repo-link" target="_blank" rel="noopener noreferrer">
+                                <span class="update-menu-icon"><i class="fab fa-github"></i></span>
+                                <span class="update-menu-label">GitHub</span>
+                            </a>
+                        </div>
                     </div>
                 </div>
 

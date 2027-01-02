@@ -123,6 +123,8 @@ function showTaskPage(taskId) {
     if (boardDetailVoice) boardDetailVoice.stop();
     boardDetailComposerTask = taskId;
     boardDetailTask = null;
+    taskSideOpenOnPhone = false;
+    applyTaskSide();
     boardDetailRounds = 0;
     setBoardDetailIcon(BOARD_STATUS_META.queued, 'fa-spinner fa-spin');
     boardDetailEl('title').textContent = `#${taskId}`;
@@ -160,11 +162,16 @@ let taskFilePreviewMeta = null;
 // hides the column, and closing it brings back whatever the user chose.
 const TASK_SIDE_HIDDEN_KEY = 'cow_task_side_hidden';
 
+// On phones the properties take the activity's place, so they start closed.
+const TASK_PHONE = window.matchMedia('(max-width: 768px)');
+let taskSideOpenOnPhone = false;
+
 function applyTaskSide() {
     const page = document.getElementById('task-page');
     const pane = document.getElementById('task-file-preview');
     if (!page || !pane) return;
-    const shown = localStorage.getItem(TASK_SIDE_HIDDEN_KEY) !== '1' && pane.classList.contains('hidden');
+    const wanted = TASK_PHONE.matches ? taskSideOpenOnPhone : localStorage.getItem(TASK_SIDE_HIDDEN_KEY) !== '1';
+    const shown = wanted && pane.classList.contains('hidden');
     page.classList.toggle('side-hidden', !shown);
     const toggle = document.getElementById('task-side-toggle');
     toggle.classList.toggle('is-active', shown);
@@ -173,7 +180,8 @@ function applyTaskSide() {
 
 function toggleTaskSide() {
     const previewOpen = !document.getElementById('task-file-preview').classList.contains('hidden');
-    if (previewOpen || localStorage.getItem(TASK_SIDE_HIDDEN_KEY) === '1') localStorage.removeItem(TASK_SIDE_HIDDEN_KEY);
+    if (TASK_PHONE.matches) taskSideOpenOnPhone = previewOpen || !taskSideOpenOnPhone;
+    else if (previewOpen || localStorage.getItem(TASK_SIDE_HIDDEN_KEY) === '1') localStorage.removeItem(TASK_SIDE_HIDDEN_KEY);
     else localStorage.setItem(TASK_SIDE_HIDDEN_KEY, '1');
     if (previewOpen) closeTaskFilePreview();
     applyTaskSide();
@@ -1025,7 +1033,8 @@ function renderBoardDetailPost(task) {
     applyHighlighting(post);
     const body = post.querySelector('.td-desc-body');
     const more = post.querySelector('.td-desc-more');
-    if (body.scrollHeight > BOARD_DESC_FOLD_PX + 80) {
+    // A phone has less room above the replies, so it folds earlier.
+    if (body.scrollHeight > (TASK_PHONE.matches ? 80 : BOARD_DESC_FOLD_PX) + 80) {
         body.classList.add('is-folded');
         more.classList.remove('hidden');
         more.addEventListener('click', () => {

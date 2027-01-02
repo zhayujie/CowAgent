@@ -155,6 +155,8 @@ function cancelQueuedChatScroll() {
 }
 
 function scrollChatToBottom(force) {
+    // The welcome screen reads from the top; on a phone it is taller than the view.
+    if (window.matchMedia('(max-width: 768px)').matches && document.getElementById('welcome-screen')) return;
     if (force) {
         cancelQueuedChatScroll();
         _autoScrollEnabled = true;
