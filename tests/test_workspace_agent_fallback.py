@@ -140,3 +140,75 @@ def test_shared_knowledge_fallback_keeps_the_knowledge_boundary(console):
     result = json.loads(app.request("/read?" + query).data)
     assert result["status"] == "error", result
     assert (roots["primary"] / "MEMORY.md").read_text() == "primary notes\n"
+
+
+@pytest.mark.parametrize("path_kind", ["relative", "shared_abs", "symlink_abs"])
+@pytest.mark.parametrize("session", ["chat", ""])
+def test_agent_with_shared_knowledge_symlink_can_read_write_and_resolve(
+    console, path_kind, session, monkeypatch
+):
+    app, roots = console
+    dirty = []
+    monkeypatch.setattr(workspace, "_mark_memory_dirty", lambda agent_id=None: dirty.append(agent_id))
+    shared = roots["primary"] / "knowledge"
+    shared.mkdir()
+    note = shared / "shared.md"
+    note.write_text("shared knowledge\n", encoding="utf-8", newline="\n")
+    link = roots["writer"] / "knowledge"
+    link.symlink_to(shared, target_is_directory=True)
+
+    if path_kind == "relative":
+        path = "knowledge/shared.md"
+    elif path_kind == "shared_abs":
+        path = str(note)
+    else:
+        path = str(link / "shared.md")
+
+    query = urlencode({"path": path, "session": session, "agent_id": "writer"})
+    loaded = json.loads(app.request("/read?" + query).data)
+    assert loaded["status"] == "success", loaded
+    assert loaded["content"] == "shared knowledge\n"
+
+    saved = json.loads(app.request("/write", method="POST", data=json.dumps({
+        "path": path, "session": session, "agent_id": "writer",
+        "content": "updated via symlink\n", "expected_mtime": loaded["mtime"],
+    })).data)
+    assert saved["status"] == "success", saved
+    assert note.read_text() == "updated via symlink\n"
+    assert dirty == ["writer"]
+
+    resolved = json.loads(app.request("/resolve?" + query).data)
+    assert resolved["status"] == "success", resolved
+    assert Path(resolved["file"]["abs_path"]).resolve() == note.resolve()
+
+
+def test_shared_knowledge_symlink_still_blocks_escaping_to_default_memory(console):
+    app, roots = console
+    shared = roots["primary"] / "knowledge"
+    shared.mkdir()
+    (roots["writer"] / "knowledge").symlink_to(shared, target_is_directory=True)
+
+    for session in ("chat", ""):
+        query = urlencode({"path": "knowledge/../MEMORY.md", "session": session, "agent_id": "writer"})
+        result = json.loads(app.request("/read?" + query).data)
+        assert result["status"] == "error", result
+        resolved = json.loads(app.request("/resolve?" + query).data)
+        assert resolved["status"] == "error", resolved
+    assert (roots["primary"] / "MEMORY.md").read_text() == "primary notes\n"
+
+
+def test_untrusted_knowledge_symlink_outside_shared_root_is_rejected(console, tmp_path):
+    app, roots = console
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.md"
+    secret.write_text("top-secret\n", encoding="utf-8", newline="\n")
+    (roots["writer"] / "knowledge").symlink_to(outside, target_is_directory=True)
+
+    for path in ("knowledge/secret.md", str(secret)):
+        for session in ("chat", ""):
+            query = urlencode({"path": path, "session": session, "agent_id": "writer"})
+            result = json.loads(app.request("/read?" + query).data)
+            assert result["status"] == "error", result
+            resolved = json.loads(app.request("/resolve?" + query).data)
+            assert resolved["status"] == "error", resolved
