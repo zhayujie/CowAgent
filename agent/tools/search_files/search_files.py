@@ -641,15 +641,28 @@ class SearchFiles(BaseTool):
         glob_filter = ""
         if opts.file_glob and opts.file_glob != "*":
             glob_filter = f"-Filter {_ps_quote(opts.file_glob)} "
-        prune = "" if opts.no_ignore else (
-            f"| Where-Object {{ $_.FullName -notmatch '\\\\({'|'.join(map(re.escape, _SKIP_DIR_NAMES))})\\\\' }} "
-        )
+        root_setup = ""
+        prune = ""
+        if not opts.no_ignore and os.path.isdir(opts.root):
+            # Only prune skipped directories under opts.root, never ancestors above
+            # it or the explicitly requested root itself (matches rg and Python).
+            skip_dirs = "|".join(map(re.escape, sorted(_SKIP_DIR_NAMES)))
+            root_setup = (
+                f"$rootPrefix=(Get-Item -LiteralPath {_ps_quote(opts.root)} -Force).FullName.TrimEnd('\\');"
+            )
+            prune = (
+                "| Where-Object { "
+                "$rel = if ($rootPrefix -and $_.FullName.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) "
+                "{ $_.FullName.Substring($rootPrefix.Length) } else { $_.FullName }; "
+                f"$rel -notmatch '\\\\({skip_dirs})\\\\' }} "
+            )
         script = (
             # Force UTF-8 on stdout so non-ASCII file names/content survive the
             # trip to our subprocess reader (Windows PowerShell defaults to the
             # system code page, e.g. cp936, which we'd misread as UTF-8 -> mojibake).
             f"[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
             f"$ErrorActionPreference='SilentlyContinue';"
+            f"{root_setup}"
             f"Get-ChildItem -LiteralPath {_ps_quote(opts.root)} -Recurse -File {glob_filter}"
             f"{prune}"
             f"| Select-String -Pattern {_ps_quote(opts.pattern)} {ci} "
