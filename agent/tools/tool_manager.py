@@ -525,6 +525,22 @@ class ToolManager:
             self._mcp_active_configs = new_by_name
             self._mcp_signature = new_sig
 
+    def _client_referenced_by_other_manager(self, client) -> bool:
+        for other in self.instances():
+            if other is self:
+                continue
+            other_clients = other.__dict__.get("_mcp_clients")
+            if isinstance(other_clients, dict) and any(
+                v is client for v in other_clients.values()
+            ):
+                return True
+            other_tools = other.__dict__.get("_mcp_tool_instances")
+            if isinstance(other_tools, dict) and any(
+                getattr(t, "client", None) is client for t in other_tools.values()
+            ):
+                return True
+        return False
+
     def _teardown_mcp_server(self, server_name: str):
         """Shut down one MCP server and drop its tools from the registry."""
         if self._mcp_registry is None:
@@ -541,9 +557,11 @@ class ToolManager:
                     client = getattr(tool, "client", None)
                 self._mcp_tool_instances.pop(tool_name, None)
                 retired.append(tool_name)
-        if client is None and manager_clients is None:
+        if client is None:
             with self._mcp_registry._registry_lock:
-                client = self._mcp_registry._clients.get(server_name)
+                candidate = self._mcp_registry._clients.get(server_name)
+            if candidate is not None and not self._client_referenced_by_other_manager(candidate):
+                client = candidate
         # ...and their description vectors, since _ensure_mcp_tool_vectors only fills
         # missing names and a reused name would keep a stale embedding.
         if retired:
@@ -552,21 +570,7 @@ class ToolManager:
                     self._mcp_tool_vectors.pop(tool_name, None)
         self._mcp_status.pop(server_name, None)
         if client is not None:
-            still_referenced = False
-            for other in self.instances():
-                if other is self:
-                    continue
-                other_clients = other.__dict__.get("_mcp_clients")
-                if isinstance(other_clients, dict) and any(v is client for v in other_clients.values()):
-                    still_referenced = True
-                    break
-                other_tools = other.__dict__.get("_mcp_tool_instances")
-                if isinstance(other_tools, dict) and any(
-                    getattr(t, "client", None) is client for t in other_tools.values()
-                ):
-                    still_referenced = True
-                    break
-            if not still_referenced:
+            if not self._client_referenced_by_other_manager(client):
                 with self._mcp_registry._registry_lock:
                     if self._mcp_registry._clients.get(server_name) is client:
                         self._mcp_registry._clients.pop(server_name, None)

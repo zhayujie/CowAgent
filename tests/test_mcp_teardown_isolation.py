@@ -160,3 +160,29 @@ def test_teardown_preserves_shared_pooled_client_while_other_manager_uses_it(tmp
     assert shared_client.closed is True
     assert shared_client.shutdown_calls == 1
     assert shared_client not in McpClientRegistry()._shared_pool.values()
+
+
+def test_teardown_fallback_still_closes_untracked_registry_client_without_touching_other_managers(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_client, "McpClient", _FakeMcpClient)
+    ws_a = tmp_path / "ws-a"
+    ws_b = tmp_path / "ws-b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+
+    # Even when tm_a has an empty _mcp_clients dict (from __init__), tearing down
+    # a server present only in registry._clients still works if no other manager owns it,
+    # while never touching a server owned by tm_b.
+    tm_a = _make_tool_manager(ws_a, monkeypatch)
+    tm_b = _make_tool_manager(ws_b, monkeypatch)
+    tm_b._load_mcp_tools_async([{"name": "owned_by_b", "command": "cmd-b", "type": "stdio"}])
+    client_b = _FakeMcpClient.created[0]
+
+    tm_a._mcp_registry = McpClientRegistry()
+    tm_a._teardown_mcp_server("owned_by_b")
+    assert client_b.closed is False
+
+    untracked = _FakeMcpClient({"name": "legacy", "command": "legacy"})
+    with tm_a._mcp_registry._registry_lock:
+        tm_a._mcp_registry._clients["legacy"] = untracked
+    tm_a._teardown_mcp_server("legacy")
+    assert untracked.closed is True
