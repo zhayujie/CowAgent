@@ -1911,30 +1911,24 @@ class AgentStreamExecutor:
                     self._inject_loop_hint()
 
             if turn >= self.max_turns and not finished_with_answer:
+                self._check_cancelled()
                 logger.warning(f"⚠️  Reached max decision step limit: {self.max_turns}")
                 self._drain_and_close_steering()
-                # Tells whoever started the run that it stopped short, not finished.
-                run_context = getattr(self.agent, "_current_context", None)
-                if run_context is not None:
-                    try:
-                        run_context["step_limit_reached"] = self.max_turns
-                    except Exception:
-                        pass
                 
                 # Force model to summarize without tool calls
                 logger.info("[Agent] Requesting summary from LLM after reaching max steps...")
                 
-                # Remember position before injecting the prompt so we can remove it later
-                prompt_insert_idx = len(self.messages)
-                
-                # Add a temporary prompt to force summary
-                self.messages.append({
+                # Add a temporary prompt to force summary. Keep a direct
+                # reference so finally removes it by identity even if
+                # _call_llm_stream compacts or rewrites self.messages.
+                summary_prompt_msg = {
                     "role": "user",
                     "content": [{
                         "type": "text",
                         "text": f"你已经执行了{turn}个决策步骤，达到了单次运行的最大步数限制。请总结一下你目前的执行过程和结果，告诉用户当前的进展情况。不要再调用工具，直接用文字回复。"
                     }]
-                })
+                }
+                self.messages.append(summary_prompt_msg)
                 
                 # Call LLM one more time to get summary (without retry to avoid loops)
                 try:
@@ -1954,6 +1948,8 @@ class AgentStreamExecutor:
                             f"我已经执行了{turn}个决策步骤，达到了单次运行的步数上限。任务可能还未完全完成，建议你将任务拆分成更小的步骤，或者换一种方式描述需求。",
                             f"I've taken {turn} decision steps and reached the per-run limit. The task may not be fully complete — try breaking it into smaller steps, or describe your request differently.",
                         )
+                except AgentCancelledError:
+                    raise
                 except Exception as e:
                     logger.warning(f"Failed to get summary from LLM: {e}")
                     final_response = _t(
@@ -1964,13 +1960,21 @@ class AgentStreamExecutor:
                     # Remove the injected user prompt from history to avoid polluting
                     # persisted conversation records. The assistant summary (if any)
                     # was already appended by _call_llm_stream and is kept.
-                    if (prompt_insert_idx < len(self.messages)
-                            and self.messages[prompt_insert_idx].get("role") == "user"):
-                        self.messages.pop(prompt_insert_idx)
-                        logger.debug("[Agent] Removed injected max-steps prompt from message history")
+                    self.messages[:] = [m for m in self.messages if m is not summary_prompt_msg]
+                    logger.debug("[Agent] Removed injected max-steps prompt from message history")
                     # A hint injected by the last tool turn was consumed by this
                     # summary call; drop it before the run winds down.
                     self._drop_pending_loop_hint()
+
+                # Tells whoever started the run that it stopped short, not finished.
+                # Recorded after the summary path finishes so a cancelled run is not
+                # misclassified as step-limited.
+                run_context = getattr(self.agent, "_current_context", None)
+                if run_context is not None:
+                    try:
+                        run_context["step_limit_reached"] = self.max_turns
+                    except Exception:
+                        pass
 
             if self.show_output_limit_notice and self.output_truncated:
                 notice = output_limit_notice()
