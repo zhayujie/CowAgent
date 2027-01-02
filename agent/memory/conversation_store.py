@@ -3217,7 +3217,7 @@ def clear_conversation_store_cache() -> None:
 
 _CONV_TABLES = ("sessions", "messages", "runs")
 _pending_imports: Dict[tuple, threading.Event] = {}
-_failed_imports: Dict[tuple, str] = {}
+_failed_imports: Dict[tuple, tuple[str, str]] = {}
 
 
 def _ensure_history_imported(store: ConversationStore) -> bool:
@@ -3240,7 +3240,7 @@ def _ensure_history_imported(store: ConversationStore) -> bool:
             ready = threading.Event()
             _pending_imports[key] = ready
     if pending is None:
-        _merge_secondary_agents(store, {key: (source, ready)})
+        _merge_secondary_agents(store, {key: (*source, ready)})
     else:
         pending.wait()
     return key not in _failed_imports
@@ -3279,9 +3279,9 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
       rebuild) and idempotent.
 
     * **Level 2 (multi-Agent only, asynchronous):** copy each *non-default*
-      Agent's conversation rows into the global file, tagged with that Agent's
-      id, then rename the source tables aside (never drop). This reads other
-      Agents' files on a background thread. A live append waits for its own
+      workspace's rows into the global file. Keep recorded owners and assign
+      untagged rows to the source Agent, then archive the source tables.
+      A background thread reads the files. A live append waits for its own
       Agent's import so it cannot claim a sequence number from the old file.
       A failed copy can be retried by the next writer or at the next startup.
 
@@ -3332,9 +3332,10 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
 
     # Publish the barriers before returning control to the channels. Use the
     # same roster snapshot for the worker, even if the registry changes.
+    default_id = registry.default_agent_id
     pending = {}
     for profile in agents:
-        if profile.id == registry.default_agent_id:
+        if profile.id == default_id:
             continue
         try:
             workspace = Path(expand_path(str(profile.workspace))).resolve()
@@ -3349,7 +3350,7 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
             if key not in _pending_imports:
                 ready = threading.Event()
                 _pending_imports[key] = ready
-                pending[key] = (str(src), ready)
+                pending[key] = (str(src), default_id, ready)
     if not pending:
         return
 
@@ -3367,7 +3368,7 @@ def migrate_conversations_to_global(kickoff_async: bool = True) -> None:
 
 def _merge_secondary_agents(global_store: ConversationStore, pending: dict) -> None:
     """Copy each source once and release its writers before the next import."""
-    for key, (src_path, ready) in pending.items():
+    for key, (src_path, default_id, ready) in pending.items():
         _, agent_id = key
         marker = f"merged_agent:{agent_id}"
         success = False
@@ -3378,7 +3379,7 @@ def _merge_secondary_agents(global_store: ConversationStore, pending: dict) -> N
                     # missing between the initial discovery and a retry.
                     if not Path(src_path).is_file():
                         raise FileNotFoundError(src_path)
-                    _merge_one_agent(conn, src_path, agent_id)
+                    _merge_one_agent(conn, src_path, agent_id, default_id)
                     _mark_migration_done(conn, marker, src_path)
                     conn.commit()
                     logger.info(
@@ -3398,13 +3399,25 @@ def _merge_secondary_agents(global_store: ConversationStore, pending: dict) -> N
                 if success:
                     _failed_imports.pop(key, None)
                 else:
-                    _failed_imports[key] = src_path
+                    _failed_imports[key] = (src_path, default_id)
                 del _pending_imports[key]
                 ready.set()
 
 
-def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> None:
-    """Attach a source Agent DB and copy its conversation rows in, tagged."""
+def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str, default_id: str) -> None:
+    """Import a legacy workspace or a previous default's consolidated history."""
+
+    def owner(columns):
+        # Untagged rows belong to the source workspace. The new default's
+        # previously explicit id now binds to the empty key.
+        if "agent_id" not in columns:
+            return "?", (agent_id,)
+        return (
+            "CASE WHEN COALESCE(agent_id, '') = '' THEN ? "
+            "WHEN agent_id = ? THEN '' ELSE agent_id END",
+            (agent_id, default_id),
+        )
+
     conn.execute("ATTACH DATABASE ? AS src", (src_path,))
     try:
         src_tables = {
@@ -3432,16 +3445,17 @@ def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> 
                 context_usage = (
                     "context_usage" if "context_usage" in session_cols else "''"
                 )
+                owner_sql, params = owner(session_cols)
                 conn.execute(
                     f"""
                     INSERT OR IGNORE INTO sessions
                         (agent_id, session_id, channel_type, title, context_start_seq,
                          created_at, last_active, msg_count, pinned, context_usage)
-                    SELECT ?, session_id, {optional_session_cols},
+                    SELECT {owner_sql}, session_id, {optional_session_cols},
                            created_at, last_active, msg_count, {pinned}, {context_usage}
                     FROM src.sessions
                     """,
-                    (agent_id,),
+                    params,
                 )
             if "messages" in src_tables:
                 message_cols = {
@@ -3449,17 +3463,18 @@ def _merge_one_agent(conn: sqlite3.Connection, src_path: str, agent_id: str) -> 
                 }
                 extras = "COALESCE(extras, '')" if "extras" in message_cols else "''"
                 run_id = "COALESCE(run_id, '')" if "run_id" in message_cols else "''"
+                owner_sql, params = owner(message_cols)
                 # id -> NULL so the global file re-issues AUTOINCREMENT ids and
                 # cross-file ids never collide; dedupe is on (agent_id, session_id, seq).
                 conn.execute(
                     f"""
                     INSERT OR IGNORE INTO messages
                         (agent_id, session_id, seq, role, content, created_at, extras, run_id)
-                    SELECT ?, session_id, seq, role, content, created_at,
+                    SELECT {owner_sql}, session_id, seq, role, content, created_at,
                            {extras}, {run_id}
                     FROM src.messages
                     """,
-                    (agent_id,),
+                    params,
                 )
             if "runs" in src_tables:
                 # runs already carry agent_id (uuid run_id never collides);

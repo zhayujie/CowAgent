@@ -7,9 +7,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional
 
@@ -90,6 +92,31 @@ def _is_strictly_within(inner: Path, outer: Path) -> bool:
 
 # Conversation tables that carry an agent_id column.
 _AGENT_SCOPED_TABLES = ("messages", "runs", "artifacts", "sessions")
+
+
+def _guard_default_switch(workspace: str) -> None:
+    """Changing the default would move the global store for every Agent."""
+    from common.state_dir import memory_index_db
+
+    # Opening a ConversationStore here would create or upgrade the database.
+    # A memory-only index, or empty conversation tables, are safe to leave.
+    path = memory_index_db(base=workspace, ensure=False)
+    try:
+        path.stat()
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            tables = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sessions', 'messages')"
+            )
+            for (table,) in tables:
+                if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    raise AgentAdminError(
+                        "Cannot change the default Agent while conversation history exists. "
+                        "Switching workspaces would hide existing conversations."
+                    )
+    except FileNotFoundError:
+        return
+    except (OSError, sqlite3.Error) as exc:
+        raise AgentAdminError("Cannot verify conversation history. The default Agent is unchanged.") from exc
 
 
 def _forget_agent_conversations(agent_id: str):
@@ -676,6 +703,8 @@ class AgentAdminService:
                 knowledge=new_knowledge,
                 engine=new_engine,
             )
+            if make_default and agent_id != registry.default_agent_id:
+                _guard_default_switch(registry.get(require_enabled=False).workspace)
             if to_builtin:
                 # What CowAgent keeps there and an engine did not: its own
                 # MEMORY.md and memory folder. Files already there stay.

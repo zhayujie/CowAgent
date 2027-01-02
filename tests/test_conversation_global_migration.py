@@ -192,6 +192,27 @@ def test_multi_agent_merge_survives_shared_session_id(tmp_path, restore_registry
     assert "sessions" not in tables  # renamed aside
 
 
+def test_import_preserves_owners_in_a_former_global_database(tmp_path, restore_registry):
+    agents = ["primary", "research", "editor"]
+    _install_registry(tmp_path, agents, "primary")
+    for owner in agents:
+        store = get_conversation_store(tmp_path / owner)
+        assert store.append_messages("shared", [_message(owner)])
+    research = get_conversation_store(tmp_path / "research")
+    assert research.append_messages("private", [_message("research only")])
+
+    # An older release or a manual edit may have changed the default already.
+    _install_registry(tmp_path, agents, "research")
+    migrate_conversations_to_global(kickoff_async=False)
+    assert get_conversation_store().load_messages("shared") == [_message("research")]
+    for owner in agents:
+        store = get_conversation_store(tmp_path / owner)
+        expected = {"shared", "private"} if owner == "research" else {"shared"}
+        assert set(store.list_session_ids()) == expected
+        assert store.load_messages("shared") == [_message(owner)]
+        assert store.load_messages("private") == ([_message("research only")] if owner == "research" else [])
+
+
 def test_first_append_waits_for_secondary_import(tmp_path, restore_registry, monkeypatch):
     from agent.memory import conversation_store as cs
 
@@ -288,10 +309,10 @@ def test_repeated_import_failure_reserves_the_source_sequences(tmp_path, restore
     _seed_legacy_db(tmp_path / "other", "shared", "unrelated")
     merge = cs._merge_one_agent
 
-    def fail_research(conn, src_path, agent_id):
+    def fail_research(conn, src_path, agent_id, default_id):
         if agent_id == "research":
             raise sqlite3.OperationalError("database is locked")
-        merge(conn, src_path, agent_id)
+        merge(conn, src_path, agent_id, default_id)
 
     new = _message("new question")
     with monkeypatch.context() as patch:
