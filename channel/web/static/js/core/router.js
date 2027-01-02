@@ -50,7 +50,7 @@ for (const path in ROUTE_ALIASES) ROUTE_VIEWS[path] = ROUTE_ALIASES[path];
 
 const ROUTE_TABS = {
     config:    ['basic', 'models', 'devices'],
-    skills:    ['skills', 'mcp', 'tools'],
+    skills:    ['skills', 'mcp', 'tools', 'plugins'],
     memory:    ['files', 'dreams'],
     tasks:     ['board', 'tasks', 'records'],
     knowledge: ['docs', 'graph'],

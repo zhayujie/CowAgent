@@ -59,6 +59,7 @@ function docRenderTitle(id, name, state) {
  * @returns {boolean} true when nothing is at stake and the caller may proceed.
  */
 function docGuardUnsaved(next) {
+    if (typeof pluginEditor !== 'undefined' && !pluginEditor.guard(next)) return false;
     return memoryEditor.guard(next) && skillEditor.guard(next) && knowledgeEditor.guard(next);
 }
 
@@ -107,6 +108,12 @@ function closeMemoryViewer() {
 // here is its own generic prompt, which still beats losing the text in silence.
 window.addEventListener('beforeunload', (e) => {
     if (!memoryEditor.isDirty() && !skillEditor.isDirty() && !knowledgeEditor.isDirty()) return;
+    e.preventDefault();
+    e.returnValue = '';
+});
+
+window.addEventListener('beforeunload', (e) => {
+    if (typeof pluginEditor === 'undefined' || !pluginEditor.isDirty()) return;
     e.preventDefault();
     e.returnValue = '';
 });
