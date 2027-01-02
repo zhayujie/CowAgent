@@ -27,13 +27,18 @@ def loop():
     loop.close()
 
 
-def _discord(loop, sent):
+def _discord(loop, sent, can_read_history=True):
     async def send(*args, **kwargs):
         sent.append((args, kwargs))
 
     ch = DiscordChannel.__wrapped__.__new__(DiscordChannel.__wrapped__)
     ch._loop = loop
-    ch._client = SimpleNamespace(get_channel=lambda _id: SimpleNamespace(send=send))
+    channel = SimpleNamespace(
+        send=send,
+        guild=SimpleNamespace(me=object()),
+        permissions_for=lambda _me: SimpleNamespace(read_message_history=can_read_history),
+    )
+    ch._client = SimpleNamespace(get_channel=lambda _id: channel)
     return ch
 
 
@@ -73,3 +78,13 @@ def test_dm_and_scheduled_push_are_plain_messages(loop):
 
     assert [args for args, _ in sent] == [("dm",), ("push",)]
     assert all("reference" not in kwargs for _, kwargs in sent)
+
+
+def test_without_history_permission_the_answer_is_a_plain_message(loop):
+    sent = []
+    _discord(loop, sent, can_read_history=False).send(
+        Reply(ReplyType.TEXT, "hello"),
+        {"discord_channel_id": 10, "discord_reply_to_msg_id": 42},
+    )
+
+    assert sent == [(("hello",), {})]
