@@ -106,6 +106,10 @@ class ToolManager:
             self._mcp_registry = None  # Lazy init: only created when MCP servers are configured
         if not hasattr(self, '_mcp_tool_instances'):
             self._mcp_tool_instances: dict = {}  # tool_name -> McpTool instance
+        if not hasattr(self, '_mcp_clients'):
+            # server_name -> McpClient attached by this ToolManager instance,
+            # isolating teardown when multiple Agents reuse the same server name.
+            self._mcp_clients: dict = {}
         if not hasattr(self, '_mcp_lock'):
             # Guards _mcp_loaded check-then-set so concurrent callers
             # don't trigger duplicate background loaders.
@@ -521,35 +525,43 @@ class ToolManager:
             self._mcp_active_configs = new_by_name
             self._mcp_signature = new_sig
 
+    def _client_referenced_by_other_manager(self, client) -> bool:
+        for other in self.instances():
+            if other is self:
+                continue
+            other_clients = other.__dict__.get("_mcp_clients")
+            if isinstance(other_clients, dict) and any(
+                v is client for v in other_clients.values()
+            ):
+                return True
+            other_tools = other.__dict__.get("_mcp_tool_instances")
+            if isinstance(other_tools, dict) and any(
+                getattr(t, "client", None) is client for t in other_tools.values()
+            ):
+                return True
+        return False
+
     def _teardown_mcp_server(self, server_name: str):
         """Shut down one MCP server and drop its tools from the registry."""
         if self._mcp_registry is None:
             return
-        client = None
-        with self._mcp_registry._registry_lock:
-            client = self._mcp_registry._clients.pop(server_name, None)
-        if client is not None:
-            # This client may be pooled and shared with other Agents on the same
-            # mcp.json. Drop the matching pool entry so a later reload re-boots a
-            # fresh subprocess rather than handing out the one we're stopping.
-            try:
-                pool = self._mcp_registry._shared_pool
-                with self._mcp_registry._shared_pool_lock:
-                    for k in [k for k, v in pool.items() if v is client]:
-                        pool.pop(k, None)
-            except Exception:
-                pass
-            try:
-                client.shutdown()
-            except Exception as e:
-                logger.warning(f"[MCP] Error shutting down '{server_name}': {e}")
-        # Drop tools that belonged to this server.
+        manager_clients = self.__dict__.get("_mcp_clients")
+        client = manager_clients.pop(server_name, None) if isinstance(manager_clients, dict) else None
+        # Drop tools that belonged to this server on this manager first, so
+        # shared-reference checks below do not count this manager's retired tools.
         retired = []
         for tool_name in list(self._mcp_tool_instances.keys()):
             tool = self._mcp_tool_instances.get(tool_name)
             if tool is not None and getattr(tool, "server_name", None) == server_name:
+                if client is None:
+                    client = getattr(tool, "client", None)
                 self._mcp_tool_instances.pop(tool_name, None)
                 retired.append(tool_name)
+        if client is None:
+            with self._mcp_registry._registry_lock:
+                candidate = self._mcp_registry._clients.get(server_name)
+            if candidate is not None and not self._client_referenced_by_other_manager(candidate):
+                client = candidate
         # ...and their description vectors, since _ensure_mcp_tool_vectors only fills
         # missing names and a reused name would keep a stale embedding.
         if retired:
@@ -557,6 +569,31 @@ class ToolManager:
                 for tool_name in retired:
                     self._mcp_tool_vectors.pop(tool_name, None)
         self._mcp_status.pop(server_name, None)
+        if client is not None:
+            if not self._client_referenced_by_other_manager(client):
+                with self._mcp_registry._registry_lock:
+                    if self._mcp_registry._clients.get(server_name) is client:
+                        self._mcp_registry._clients.pop(server_name, None)
+                        for other in self.instances():
+                            if other is self:
+                                continue
+                            other_clients = other.__dict__.get("_mcp_clients")
+                            if isinstance(other_clients, dict) and server_name in other_clients:
+                                self._mcp_registry._clients[server_name] = other_clients[server_name]
+                                break
+                # Drop matching pool entries so a later reload re-boots a
+                # fresh subprocess rather than handing out the one we're stopping.
+                try:
+                    pool = self._mcp_registry._shared_pool
+                    with self._mcp_registry._shared_pool_lock:
+                        for k in [k for k, v in pool.items() if v is client]:
+                            pool.pop(k, None)
+                except Exception:
+                    pass
+                try:
+                    client.shutdown()
+                except Exception as e:
+                    logger.warning(f"[MCP] Error shutting down '{server_name}': {e}")
 
     def _load_mcp_tools_async(self, mcp_servers_config):
         """
@@ -633,8 +670,10 @@ class ToolManager:
                         self._mcp_tool_instances[mcp_tool.name] = mcp_tool
                         added.append(mcp_tool.name)
 
-                    # Register client into the shared registry only after its
-                    # tools are visible, so callers never see a half-loaded server.
+                    # Record this manager's own client mapping and register into
+                    # the shared registry only after its tools are visible, so
+                    # callers never see a half-loaded server.
+                    self.__dict__.setdefault("_mcp_clients", {})[server_name] = client
                     with registry._registry_lock:
                         registry._clients[server_name] = client
                     self._mcp_status[server_name] = "ready"
