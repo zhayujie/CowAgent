@@ -560,10 +560,13 @@ class SearchFiles(BaseTool):
             cmd.append("--no-ignore")
         if opts.file_glob and opts.file_glob != "*":
             cmd += ["--glob", opts.file_glob]
+        # rg resolves a glob with a "/", like src/*.py, against the directory it
+        # runs in. _run starts it in the search root, so search that as ".".
+        target = "." if os.path.isdir(opts.root) else opts.root
         # A dot matches any character, but no byte that isn't part of one, so
         # this lists the text files with a line that isn't UTF-8.
         not_utf8 = cmd + ["--max-filesize", str(MAX_FILE_BYTES), "-l", "--invert-match",
-                          "-e", "^.*$", "--", opts.root]
+                          "-e", "^.*$", "--", target]
         cmd += ["--line-number", "--no-heading", "--with-filename"]
         # Keep a bounded source preview instead of rg's omission placeholder;
         # truncate_line applies the same display limit as the other backends.
@@ -575,12 +578,13 @@ class SearchFiles(BaseTool):
         elif opts.output_mode == "count":
             cmd.append("-c")
         # `--` guards patterns that begin with a dash.
-        cmd += ["-e", opts.pattern, "--", opts.root]
+        cmd += ["-e", opts.pattern, "--", target]
         outcome = self._run_external(cmd, opts)
 
         def files() -> List[str]:
             proc = self._run(not_utf8, opts)
-            return proc.stdout.decode("utf-8", errors="replace").split("\0")[:-1] if proc else []
+            found = proc.stdout.decode("utf-8", errors="replace").split("\0")[:-1] if proc else []
+            return [os.path.join(opts.root, path) for path in found]
 
         wide = _ANY_CHARACTER.search(opts.pattern) is not None
         return self._with_other_encodings(outcome, opts, files, wide)
@@ -733,14 +737,15 @@ class SearchFiles(BaseTool):
     def _run(
         self, cmd: List[str], opts: "_SearchOptions", bytewise: bool = False,
     ) -> Optional[subprocess.CompletedProcess]:
-        """Run rg or grep. None means that the time was up."""
+        """Run rg or grep in the search root. None means that the time was up."""
         remaining = max(0.1, opts.deadline - time.monotonic())
         # LANGUAGE keeps grep's message about binary files in English.
         env = {**os.environ, "LANGUAGE": "C"}
         if bytewise:
             env["LC_ALL"] = "C"
+        cwd = opts.root if os.path.isdir(opts.root) else None
         try:
-            return subprocess.run(cmd, capture_output=True, timeout=remaining, env=env)
+            return subprocess.run(cmd, capture_output=True, timeout=remaining, env=env, cwd=cwd)
         except subprocess.TimeoutExpired:
             return None
 
@@ -808,7 +813,8 @@ class SearchFiles(BaseTool):
             separator = output.find("\0", offset)
             if separator < 0:
                 break
-            path = output[offset:separator]
+            # rg's paths start at the search root. An absolute path stays as it is.
+            path = os.path.join(opts.root, output[offset:separator])
             offset = separator + 1
             if opts.output_mode == "files":
                 if not blocked(path):
