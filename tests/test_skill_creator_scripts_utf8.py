@@ -87,3 +87,13 @@ def test_package_skill_validates_a_chinese_description(tmp_path):
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert (tmp_path / "dist" / "weather-api.skill").is_file()
+
+
+def test_package_skill_accepts_a_file_dated_before_1980(tmp_path):
+    skill_dir = chinese_skill(tmp_path)
+    os.utime(skill_dir / "SKILL.md", (0, 0))
+
+    proc = run("package_skill.py", str(skill_dir), str(tmp_path / "dist"))
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (tmp_path / "dist" / "weather-api.skill").is_file()

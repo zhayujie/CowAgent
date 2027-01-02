@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import sys
 import zipfile
 from pathlib import Path
 
@@ -95,6 +96,25 @@ def test_backup_restore_round_trip(tmp_path):
     assert (target_workspace / "knowledge" / "index.md").exists()
     assert not (target_workspace / "tmp" / "scratch.txt").exists()
     assert result["workspace_files"] == 5
+
+
+@pytest.mark.skipif(sys.version_info < (3, 8), reason="zipfile cannot clamp dates on 3.7")
+def test_backup_keeps_files_dated_before_1980(tmp_path):
+    """Reproducible tarballs and some downloads leave files with a 1970 mtime."""
+    workspace = tmp_path / "workspace"
+    (workspace / "skills" / "demo").mkdir(parents=True)
+    (workspace / "MEMORY.md").write_text("remember\n", encoding="utf-8")
+    old = workspace / "skills" / "demo" / "SKILL.md"
+    old.write_text("# Demo\n", encoding="utf-8")
+    os.utime(old, (0, 0))
+
+    archive = tmp_path / "backup.zip"
+    assert create_backup_archive(archive, tmp_path / "data", workspace)["contents"]["workspace_files"] == 2
+
+    target = tmp_path / "restored"
+    restore_backup_archive(archive, tmp_path / "restored-data", target)
+    assert (target / "MEMORY.md").read_text(encoding="utf-8") == "remember\n"
+    assert (target / "skills" / "demo" / "SKILL.md").read_text(encoding="utf-8") == "# Demo\n"
 
 
 def test_backup_output_on_another_filesystem(tmp_path, monkeypatch):
