@@ -17,6 +17,7 @@ import asyncio
 import shutil
 import stat
 import threading
+import time
 from pathlib import Path
 from typing import Dict, Optional, Iterable
 from urllib.parse import quote, unquote
@@ -120,6 +121,10 @@ class KnowledgeService:
         r'\]\((?:\s*<([^<>]+)>\s*|([^)\s]+))\)\s*(?:—|–|--?)\s*(.+?)\s*$'
     )
     IMPORT_EXTENSIONS = {".md", ".txt"}
+    # This is an advisory check in a confirmation dialog, not a full graph rebuild.
+    REFERENCE_SCAN_SECONDS = 0.5
+    REFERENCE_PAGE_BYTES = 256 * 1024
+    REFERENCE_EXAMPLES = 5
     MAX_IMPORT_FILES = 100
     MAX_IMPORT_FILE_SIZE = 10 * 1024 * 1024
     MAX_IMPORT_TOTAL_SIZE = 200 * 1024 * 1024
@@ -636,6 +641,68 @@ class KnowledgeService:
         self._reindex(documents)
         return {"path": rel_path, "deleted": True, "deleted_documents": len(documents)}
 
+    @staticmethod
+    def _links_to(md, text: str, source: str, target: str) -> bool:
+        # The graph merges opposite edges and can fall back to a different page
+        # with the same basename. Only count explicit links from this page.
+        # Skip parsing unrelated pages. Escapes, entities and encoded URLs
+        # can hide the literal filename in the Markdown source.
+        if "[" not in text or (posixpath.basename(target) not in text and not re.search(r"[%&\\]", text)):
+            return False
+        for block in md.parse(text):
+            for token in block.children or ():
+                if token.type != "link_open":
+                    continue
+                href = token.attrGet("href") or ""
+                if href.startswith("//") or re.match(r"^[a-zA-Z][\w+.-]*:", href):
+                    continue
+                path = unquote(href.partition("#")[0])
+                if not path:
+                    continue
+                # Mirror resolveKnowledgePath in the viewer, including how it
+                # treats empty segments and stops at the knowledge root.
+                resolved = posixpath.normpath("/" + posixpath.dirname(source) + "/" + path)
+                if resolved.lstrip("/") == target:
+                    return True
+        return False
+
+    def document_references(self, path: str) -> dict:
+        """Find direct Markdown references before deleting one page, without changing any files."""
+        from markdown_it import MarkdownIt
+
+        target, full = self._resolve_path(path, kind="document", allow_missing=False)
+        self._ensure_not_protected(target)
+        if not full.is_file():
+            raise ValueError(f"not a document: {target}")
+
+        deadline = time.monotonic() + self.REFERENCE_SCAN_SECONDS
+        md = MarkdownIt()
+        examples = []
+        count = 0
+        complete = True
+        try:
+            for rel, filename, st in self._iter_markdown_files(self.knowledge_dir, strict=True):
+                if time.monotonic() >= deadline:
+                    complete = False
+                    break
+                if rel == target or rel in self.PROTECTED_FILES:
+                    continue
+                if st.st_size > self.REFERENCE_PAGE_BYTES:
+                    complete = False
+                    continue
+                try:
+                    text = Path(filename).read_text(encoding="utf-8-sig")
+                except (OSError, UnicodeError):
+                    complete = False
+                    continue
+                if self._links_to(md, text, rel, target):
+                    count += 1
+                    if len(examples) < self.REFERENCE_EXAMPLES:
+                        examples.append(rel)
+        except OSError:
+            complete = False
+        return {"paths": examples, "count": count, "complete": complete}
+
     def delete_documents(self, paths: Iterable[str]) -> dict:
         if not isinstance(paths, list):
             raise ValueError("paths must be a list")
@@ -992,6 +1059,8 @@ class KnowledgeService:
                 result = self.rename_category(payload.get("path"), payload.get("new_path"))
             elif action == "delete_category":
                 result = self.delete_category(payload.get("path"), payload.get("confirm", False))
+            elif action == "document_references":
+                result = self.document_references(payload.get("path"))
             elif action == "delete_documents":
                 result = self.delete_documents(payload.get("paths") or [])
             elif action == "move_documents":

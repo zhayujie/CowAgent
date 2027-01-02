@@ -201,3 +201,28 @@
     height: 100%;
 }
 
+/* Only the knowledge delete confirmation has a list of referring paths. */
+#confirm-dialog-message:has(.knowledge-delete-references) {
+    overflow-wrap: anywhere;
+    max-height: 45vh;
+    overflow-y: auto;
+}
+.knowledge-delete-references:not(:empty) {
+    display: block;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid rgb(148 163 184 / 25%);
+}
+.knowledge-delete-references code {
+    display: block;
+    margin: 6px 0;
+    font-size: 12px;
+}
+.knowledge-delete-references span {
+    display: block;
+    margin-top: 6px;
+}
+#confirm-dialog-ok:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
