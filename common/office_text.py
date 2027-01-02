@@ -44,8 +44,9 @@ def docx_text_plain(file_path):
 def _plain_docx_body(file_path):
     with _open_package(file_path) as archive:
         body = ElementTree.fromstring(archive.read("word/document.xml")).find(f"{_W}body")
-    if body is None:
-        return []
+        if body is None:
+            return []
+        _add_docx_diagram_text(body, lambda rel_id: _read_related(archive, "word/document.xml", rel_id))
     notes = _number_docx_notes(body, file_path)
     return list(_plain_docx_blocks(body)) + notes
 
@@ -243,24 +244,42 @@ def _read_related(archive, path, rel_id):
 
 
 def _add_diagram_text(slide, read_related):
-    """Put the text of each SmartArt graphic, which is saved in a part of its own, in its frame on the slide.
-
-    Works on ElementTree and lxml elements.
-    """
-    for graphic in list(slide.iter(f"{_A}graphicData")):
-        ids = graphic.find(f"{_DGM}relIds")
-        if ids is None:
-            continue
-        try:
-            lines = _diagram_lines(ElementTree.fromstring(read_related(ids.get(f"{_R}dm"))))
-        except (KeyError, ElementTree.ParseError):
-            continue  # a graphic without its data still leaves the rest of the slide
+    """Put the text of each SmartArt graphic in its frame on the slide. Works on ElementTree and lxml elements."""
+    for graphic, lines in _diagrams(slide, read_related):
         for line in lines:
             paragraph = graphic.makeelement(f"{_A}p", {})
             text = graphic.makeelement(f"{_A}t", {})
             text.text = line
             paragraph.append(text)
             graphic.append(paragraph)
+
+
+def _add_docx_diagram_text(body, read_related):
+    """Put the text of each SmartArt graphic in a text box in its place, which both Word readers read."""
+    for graphic, lines in _diagrams(body, read_related):
+        box = graphic.makeelement(f"{_W}txbxContent", {})
+        for line in lines:
+            paragraph = graphic.makeelement(f"{_W}p", {})
+            run = graphic.makeelement(f"{_W}r", {})
+            text = graphic.makeelement(f"{_W}t", {})
+            text.text = line
+            run.append(text)
+            paragraph.append(run)
+            box.append(paragraph)
+        graphic.append(box)
+
+
+def _diagrams(root, read_related):
+    """(graphic, lines) for each SmartArt graphic in *root*. Its text is saved in a part of its own."""
+    for graphic in list(root.iter(f"{_A}graphicData")):
+        ids = graphic.find(f"{_DGM}relIds")
+        if ids is None:
+            continue
+        try:
+            lines = _diagram_lines(ElementTree.fromstring(read_related(ids.get(f"{_R}dm"))))
+        except (KeyError, ElementTree.ParseError):
+            continue  # a graphic without its data still leaves the rest of the file
+        yield graphic, lines
 
 
 def _diagram_lines(model):
@@ -430,6 +449,7 @@ def docx_blocks(file_path):
     except ImportError:
         return _plain_docx_body(file_path)
     document = Document(file_path)
+    _add_docx_diagram_text(document.element.body, lambda rel_id: document.part.related_parts[rel_id].blob)
     notes = _number_docx_notes(document.element.body, file_path)
     return list(iter_docx_body_text(document)) + notes
 
