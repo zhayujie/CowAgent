@@ -245,3 +245,26 @@ def test_fallback_only_alternate_content_keeps_text_box(tmp_path):
     lines, _ = _read_all(document, tmp_path)
     assert lines == ["Anchor", "FallbackBox"]
 
+
+
+@pytest.mark.parametrize("inside_run", [True, False])
+def test_emoji_saved_as_symbol_reads_fallback_character(tmp_path, inside_run):
+    symbol = (
+        '<w16se:symEx xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" '
+        'w16se:font="Segoe UI Emoji" w16se:char="1F60A"/>'
+    )
+    choice, fallback = symbol, "<w:t>\U0001F60A</w:t>"
+    if not inside_run:
+        choice, fallback = f"<w:r>{choice}</w:r>", f"<w:r>{fallback}</w:r>"
+    xml = (
+        "<mc:AlternateContent>"
+        f'<mc:Choice Requires="w16se">{choice}</mc:Choice>'
+        f"<mc:Fallback>{fallback}</mc:Fallback>"
+        "</mc:AlternateContent>"
+    )
+    document = Document()
+    paragraph = document.add_paragraph("Hi ")
+    _append(paragraph._p, f"<w:r>{xml}</w:r>" if inside_run else xml)
+
+    lines, _ = _read_all(document, tmp_path)
+    assert lines == ["Hi \U0001F60A"]

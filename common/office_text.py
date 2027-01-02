@@ -21,6 +21,7 @@ _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _DGM = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 # Word saves a second copy of a text box for older versions in mc:Fallback. The other two are
 # tracked deletions and the old place of moved text.
+_SYMEX = "{http://schemas.microsoft.com/office/word/2015/wordml/symex}symEx"
 _DOCX_SKIPPED = (f"{_MC}Fallback", f"{_W}del", f"{_W}moveFrom")
 
 
@@ -82,7 +83,13 @@ def _number_docx_notes(body, file_path):
 def _mc_chosen(alternate):
     """The first mc:Choice branch of an mc:AlternateContent, or mc:Fallback if none exists."""
     choice = alternate.find(f"{_MC}Choice")
-    return choice if choice is not None else alternate.find(f"{_MC}Fallback")
+    fallback = alternate.find(f"{_MC}Fallback")
+    if choice is None:
+        return fallback
+    # Word saves some emoji as w16se:symEx, with the readable character only in the Fallback.
+    if fallback is not None and any(choice.find(path) is not None for path in (_SYMEX, f"{_W}r/{_SYMEX}")):
+        return fallback
+    return choice
 
 
 def _docx_note_references(node):
