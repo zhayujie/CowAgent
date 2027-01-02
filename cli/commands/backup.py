@@ -7,6 +7,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import zipfile
 from contextlib import closing
@@ -48,6 +49,10 @@ _SKIP_FILES = {".DS_Store"}
 # SQLite files owned by CowAgent, relative to each Agent's workspace.
 _DATABASES = {Path("memory/long-term/index.db"), Path("system/tasks.db"), Path("guests/data/guest.db")}
 _JOURNALS = ("-wal", "-shm", "-journal")
+
+# Zip dates cover 1980-2107. Clamp other mtimes instead of failing the whole
+# backup over one file (Python 3.7 has no such option).
+_ZIP_OPTIONS = {"strict_timestamps": False} if sys.version_info >= (3, 8) else {}
 
 
 def _sidecars(path: Path):
@@ -243,7 +248,8 @@ def create_backup_archive(
     temp_archive = temp_dir / "backup.zip"
     try:
         with zipfile.ZipFile(
-            str(temp_archive), "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
+            str(temp_archive), "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True,
+            **_ZIP_OPTIONS
         ) as archive:
             if manifest["contents"]["config"]:
                 # The archive keeps the roster inside config.json even though a

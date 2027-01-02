@@ -11,7 +11,6 @@ Example:
 """
 
 import sys
-import os
 import zipfile
 from pathlib import Path
 
@@ -71,7 +70,9 @@ def package_skill(skill_path, output_dir=None):
 
     # Create the .skill file (zip format)
     try:
-        with zipfile.ZipFile(skill_filename, 'w', zipfile.ZIP_DEFLATED) as zipf:
+        # Clamp mtimes zip cannot store (before 1980) instead of failing on them.
+        options = {"strict_timestamps": False} if sys.version_info >= (3, 8) else {}
+        with zipfile.ZipFile(skill_filename, 'w', zipfile.ZIP_DEFLATED, **options) as zipf:
             # Walk through the skill directory
             for file_path in skill_path.rglob('*'):
                 if file_path.is_file():
