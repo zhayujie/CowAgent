@@ -31,6 +31,7 @@ const ROUTE_PATHS = {
     channels:  'integrations',
     tasks:     'scheduler',
     logs:      'logs',
+    recycle:   'recycle',
 };
 
 // Paths a view used to live at, still opened so old bookmarks land.
