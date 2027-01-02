@@ -47,6 +47,21 @@ function patchCjkEmphasis(md) {
     State.prototype._cjkEmphasisPatched = true;
 }
 
+// linkify takes CJK full-width punctuation and markdown emphasis (*) glued to a
+// URL as part of it, as in "官网：https://a.com/，文档：https://b.com/docs" or
+// "**https://a.com/x**，中文". Let it read each of them as a space: the URL ends
+// there, the next one is found on its own, and positions in the text stay valid.
+const LINK_END_RE = /[*\u3000-\u303F\uFF00-\uFFEF]/g;
+
+function stopLinksAtCjkPunctuation(md) {
+    for (const name of ['match', 'matchAtStart']) {
+        const find = md.linkify[name];
+        md.linkify[name] = function(text) {
+            return find.call(this, text.replace(LINK_END_RE, ' '));
+        };
+    }
+}
+
 function createMd() {
     const hljsLib = getHljs();
     const mdFactory = window.markdownit;
@@ -69,33 +84,7 @@ function createMd() {
         }
     });
     patchCjkEmphasis(md);
-    // Fix greedy linkify: markdown-it's linkify swallows markdown emphasis (*)
-    // and CJK full-width punctuation glued to a URL (common in LLM output like
-    // "**https://x**，中文"), turning the whole tail into one broken link. Cut
-    // the URL at the first such char and spill the remainder back as text.
-    var GREEDY_LINK_CUT = /[*\u3000-\u303F\uFF00-\uFFEF]/;
-    md.core.ruler.after('linkify', 'fix_greedy_linkify', function(state) {
-        for (var b = 0; b < state.tokens.length; b++) {
-            var blk = state.tokens[b];
-            if (blk.type !== 'inline' || !blk.children) continue;
-            var ch = blk.children;
-            for (var i = 0; i < ch.length; i++) {
-                var open = ch[i];
-                if (open.type !== 'link_open' || open.markup !== 'linkify') continue;
-                var textTok = ch[i + 1], close = ch[i + 2];
-                if (!textTok || textTok.type !== 'text' || !close || close.type !== 'link_close') continue;
-                var idx = textTok.content.search(GREEDY_LINK_CUT);
-                if (idx < 0) continue;
-                var keep = textTok.content.slice(0, idx);
-                var spill = textTok.content.slice(idx);
-                textTok.content = keep;
-                open.attrSet('href', keep);
-                var spillTok = new state.Token('text', '', 0);
-                spillTok.content = spill;
-                ch.splice(i + 3, 0, spillTok);
-            }
-        }
-    });
+    stopLinksAtCjkPunctuation(md);
     const defaultLinkOpen = md.renderer.rules.link_open || function(tokens, idx, options, env, self) {
         return self.renderToken(tokens, idx, options);
     };

@@ -101,6 +101,36 @@ def test_cjk_emphasis_and_link_cut_still_apply():
     assert "</a>，然后继续" in link
 
 
+@pytest.mark.parametrize(
+    ("source", "hrefs"),
+    [
+        pytest.param(
+            "官网：https://a.example/，文档：https://b.example/docs，源码：https://c.example/x。",
+            ["https://a.example/", "https://b.example/docs", "https://c.example/x"],
+            id="several-in-one-sentence",
+        ),
+        pytest.param(
+            "参考https://a.example/x、https://b.example/y（中文）",
+            ["https://a.example/x", "https://b.example/y"],
+            id="enumeration",
+        ),
+        pytest.param(
+            "官网：www.example.com/docs，欢迎访问", ["http://www.example.com/docs"], id="no-scheme"
+        ),
+        pytest.param(
+            "**https://a.example/x**和**https://b.example/y**，中文",
+            ["https://a.example/x", "https://b.example/y"],
+            id="bold",
+        ),
+    ],
+)
+def test_every_url_next_to_cjk_punctuation_is_a_link(source, hrefs):
+    (rendered,) = _render(source)
+    assert re.findall(r'<a href="([^"]*)"', rendered) == hrefs
+    assert "*" not in rendered
+    assert html.unescape(re.sub(r"<[^>]+>", "", rendered)).strip() == source.replace("*", "")
+
+
 def test_desktop_renderer_leaves_the_typographer_off():
     # The desktop app renders Markdown like the console, with markdown-it 14
     # and the same options; its dependencies aren't installed in CI.
