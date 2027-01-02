@@ -190,7 +190,7 @@ class HeartbeatWatchdogTest(unittest.TestCase):
         ch._stop_event = threading.Event()
 
         # ACK clock is far in the past -> the very first check sees a stall.
-        with patch("channel.qq.qq_channel.time.time", return_value=10_000.0):
+        with patch("channel.qq.qq_channel.time.monotonic", return_value=10_000.0):
             def fake_wait(_):
                 # Pretend a full interval elapsed while the gateway stayed silent.
                 ch._last_heartbeat_ack = 0.0
@@ -214,7 +214,7 @@ class HeartbeatWatchdogTest(unittest.TestCase):
 
         calls = {"n": 0}
 
-        with patch("channel.qq.qq_channel.time.time", return_value=10_000.0):
+        with patch("channel.qq.qq_channel.time.monotonic", return_value=10_000.0):
             def fake_wait(_):
                 # ACK stays fresh (== now); loop should not close, and we stop
                 # after two ticks so the test terminates.
@@ -227,6 +227,44 @@ class HeartbeatWatchdogTest(unittest.TestCase):
             ch._stop_event.is_set.return_value = False
             ch._stop_event.wait.side_effect = fake_wait
 
+            ch._start_heartbeat(1000)
+            ch._heartbeat_thread.join(timeout=2)
+
+        ws.close.assert_not_called()
+
+
+class HeartbeatClockJumpTest(unittest.TestCase):
+    """The ACK timeout is a duration: a wall-clock step must not count as silence."""
+
+    def test_wall_clock_jump_does_not_close_a_healthy_socket(self):
+        ch = _make_channel()
+        ch._connected = True
+        ch._last_seq = 5
+        ws = MagicMock()
+        ch._ws = ws
+        ch._heartbeat_thread = None
+
+        clock = {"now": 10_000.0}
+
+        def wall_time():
+            clock["now"] += 3_600.0
+            return clock["now"]
+
+        ticks = {"n": 0}
+
+        def fake_wait(_):
+            ticks["n"] += 1
+            if ticks["n"] >= 3:
+                ch._connected = False
+            return False
+
+        ch._stop_event = MagicMock()
+        ch._stop_event.is_set.return_value = False
+        ch._stop_event.wait.side_effect = fake_wait
+
+        # Only the wall clock jumps; the monotonic clock stays at a steady value.
+        with patch("channel.qq.qq_channel.time.time", side_effect=wall_time), \
+                patch("channel.qq.qq_channel.time.monotonic", return_value=10_000.0):
             ch._start_heartbeat(1000)
             ch._heartbeat_thread.join(timeout=2)
 
