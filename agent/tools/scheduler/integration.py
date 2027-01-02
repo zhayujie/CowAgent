@@ -2,6 +2,7 @@
 Integration module for scheduler with AgentBridge
 """
 
+import copy
 import os
 import re
 import threading
@@ -643,13 +644,41 @@ def stop_scheduler(agent_id: str = None, workspace_root: str = None) -> bool:
 _DELIVERY_RETRY_DELAYS = (1, 3)
 
 
-def _deliver_result(channel, reply, context, task: dict, output_sink: dict = None) -> bool:
-    """Send a task's result, retrying the send a few times in place.
+def _reply_summary(reply) -> str:
+    """Return the readable text of a reply for run previews and session memory."""
+    if getattr(reply, "type", None) in (
+        ReplyType.IMAGE_URL, ReplyType.IMAGE, ReplyType.FILE, ReplyType.VIDEO, ReplyType.VIDEO_URL
+    ):
+        text = getattr(reply, "text_content", None)
+        if text and str(text).strip():
+            return str(text)
+    return str(reply.content) if reply.content is not None else ""
 
-    Returns False when every attempt failed, or when the result may already be
-    out and a retry could repeat it; the error is then left in
-    ``output_sink["delivery_error"]`` so the run is recorded as failed.
+
+def _delivery_items(reply) -> list:
+    """Expand a reply into the individual messages ``channel.send`` expects.
+
+    ``ChatChannel._send_reply`` splits an image reply's ``text_content`` into a
+    preceding ``TEXT`` reply and forwards ``extra_replies`` after the primary
+    reply. Scheduled deliveries call ``channel.send`` directly, so without this
+    step channels that rely on ``_send_reply`` drop an image's accompanying text
+    and every channel drops additional attachments.
     """
+    items = []
+    for item in [reply] + list(getattr(reply, "extra_replies", None) or []):
+        if getattr(item, "type", None) in (ReplyType.IMAGE_URL, ReplyType.IMAGE):
+            text = getattr(item, "text_content", None)
+            if text and str(text).strip():
+                items.append((Reply(ReplyType.TEXT, text), True))
+                image_reply = copy.copy(item)
+                image_reply.text_content = None
+                items.append((image_reply, False))
+                continue
+        items.append((item, False))
+    return items
+
+
+def _send_with_retry(channel, reply, context, task: dict, output_sink: dict = None) -> bool:
     from channel.chat_channel import DeliveryUncertainError
 
     attempts = len(_DELIVERY_RETRY_DELAYS) + 1
@@ -670,9 +699,27 @@ def _deliver_result(channel, reply, context, task: dict, output_sink: dict = Non
         f"[Scheduler] Task {task.get('id')}: failed to deliver the result after "
         f"{attempt + 1} attempt(s): {last_error}"
     )
-    if output_sink is not None:
+    if output_sink is not None and not output_sink.get("delivery_error"):
         output_sink["delivery_error"] = f"delivery failed: {last_error}"
     return False
+
+
+def _deliver_result(channel, reply, context, task: dict, output_sink: dict = None) -> bool:
+    """Send a task's result, retrying each message a few times in place.
+
+    Returns False when any delivery failed, or when a message may already be
+    out and a retry could repeat it; the error is then left in
+    ``output_sink["delivery_error"]`` so the run is recorded as failed.
+    """
+    all_ok = True
+    for idx, (item, is_caption) in enumerate(_delivery_items(reply)):
+        if idx > 0:
+            time.sleep(0.3)
+        if not _send_with_retry(channel, item, context, task, output_sink):
+            all_ok = False
+            if is_caption:
+                return False
+    return all_ok
 
 
 def _remember_delivered_output(
@@ -1093,10 +1140,12 @@ def _execute_agent_task(
                 )
                 return True
 
+            summary = _reply_summary(reply)
+
             if console_only:
                 # No chat to send to: the result stays in the run record.
                 if output_sink is not None:
-                    output_sink["preview"] = str(reply.content)
+                    output_sink["preview"] = summary
                 logger.info(f"[Scheduler] Task {task['id']} executed successfully, result kept in the console")
                 return True
 
@@ -1115,9 +1164,9 @@ def _execute_agent_task(
                 return True
 
             if output_sink is not None:
-                output_sink["preview"] = str(reply.content)
+                output_sink["preview"] = summary
             _remember_delivered_output(
-                agent_bridge, task, channel_type, reply.content, agent_id,
+                agent_bridge, task, channel_type, summary, agent_id,
                 run_id=(output_sink or {}).get("run_id", ""),
             )
             logger.info(f"[Scheduler] Task {task['id']} executed successfully, result sent to {receiver}")
@@ -1381,7 +1430,7 @@ def _execute_skill_call(
             delivery = reply
             if result_prefix:
                 reply.text_content = f"{result_prefix}\n\n{reply.text_content or ''}".rstrip()
-            summary = reply.content
+            summary = _reply_summary(reply)
         else:
             summary = reply.content
             if result_prefix:
