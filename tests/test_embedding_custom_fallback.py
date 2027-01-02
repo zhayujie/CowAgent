@@ -1,4 +1,5 @@
-"""Default embedding falls back to the chat model's custom provider only when it serves embeddings."""
+"""The automatic embedding choice only takes a third-party endpoint that serves embeddings."""
+import asyncio
 import os
 import sys
 from unittest import mock
@@ -14,11 +15,11 @@ from agent.memory.embedding.provider import OpenAIEmbeddingProvider  # noqa: E40
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
-    factory._custom_probe_results.clear()
+    factory._probe_results.clear()
     monkeypatch.delenv("LINKAI_API_KEY", raising=False)
     monkeypatch.setattr("models.cowagent_provider.resolve_cowagent_credentials", lambda: ("", ""))
     yield
-    factory._custom_probe_results.clear()
+    factory._probe_results.clear()
 
 
 def _build(monkeypatch, values, probe=None):
@@ -67,8 +68,8 @@ def test_endpoint_without_embeddings_stays_keyword_only(monkeypatch):
     assert provider is None and calls == []
 
     # ... but is retried once the retry window has passed.
-    key = next(iter(factory._custom_probe_results))
-    factory._custom_probe_results[key] = (False, 0)
+    key = next(iter(factory._probe_results))
+    factory._probe_results[key] = (False, 0)
     provider, calls = _build(monkeypatch, values)
     assert isinstance(provider, OpenAIEmbeddingProvider) and len(calls) == 1
 
@@ -98,6 +99,52 @@ def test_configured_openai_key_wins_over_custom(monkeypatch):
     assert provider.api_base == "https://api.openai.com/v1" and calls == []
 
 
+# The Coding Plan guide puts a vendor's chat endpoint behind the OpenAI key.
+CODING_PLAN = {"open_ai_api_key": "sk-plan", "open_ai_api_base": "https://coding.example.com/v1"}
+
+
+def test_chat_only_server_behind_the_openai_key_stays_keyword_only(monkeypatch):
+    provider, calls = _build(monkeypatch, CODING_PLAN, probe=ValueError("404"))
+    assert provider is None and calls == ["https://coding.example.com/v1"]
+
+
+def test_chat_only_server_behind_the_openai_key_leaves_the_next_choice(monkeypatch):
+    provider, _ = _build(monkeypatch, {**CODING_PLAN, "linkai_api_key": "sk-linkai"}, probe=ValueError("404"))
+    assert provider.api_base == "https://api.link-ai.tech/v1"
+
+
+def test_relay_behind_the_openai_key_is_used_when_it_serves_embeddings(monkeypatch):
+    provider, calls = _build(monkeypatch, CODING_PLAN)
+    assert provider.api_base == "https://coding.example.com/v1" and len(calls) == 1
+    _, calls = _build(monkeypatch, CODING_PLAN)
+    assert calls == []
+
+
+@pytest.mark.parametrize("error", [ConnectionError("offline"), TimeoutError("slow")])
+def test_relay_that_gives_no_answer_is_kept(monkeypatch, error):
+    # Notes indexed without vectors would not get them once the relay is back.
+    provider, _ = _build(monkeypatch, CODING_PLAN, probe=error)
+    assert isinstance(provider, OpenAIEmbeddingProvider)
+    provider, calls = _build(monkeypatch, CODING_PLAN, probe=ValueError("404"))
+    assert provider is None and len(calls) == 1
+
+
+def test_notes_are_searchable_by_keyword_behind_a_chat_only_server(monkeypatch, tmp_path):
+    from agent.memory import MemoryConfig, MemoryManager
+
+    provider, _ = _build(monkeypatch, CODING_PLAN, probe=ValueError("404"))
+    monkeypatch.setattr(OpenAIEmbeddingProvider, "_call_api", mock.Mock(side_effect=ValueError("404")))
+    (tmp_path / "memory").mkdir()
+    (tmp_path / "memory" / "2027-01-01.md").write_text("The cat is called Momo.\n", encoding="utf-8")
+    manager = MemoryManager(MemoryConfig(workspace_root=str(tmp_path)), embedding_provider=provider)
+    try:
+        asyncio.run(manager.sync())
+        results = asyncio.run(manager.search("Momo"))
+        assert [r.path for r in results] == ["memory/2027-01-01.md"]
+    finally:
+        manager.close()
+
+
 def test_probe_raises_on_http_error():
     p = OpenAIEmbeddingProvider(api_key="sk-test", api_base="https://llm.example.com/v1")
     resp = mock.Mock(status_code=404, text="not found")
@@ -107,3 +154,13 @@ def test_probe_raises_on_http_error():
         with pytest.raises(ValueError):
             p.probe()
     assert post.call_args.kwargs["timeout"] == 10
+
+
+def test_server_error_does_not_drop_the_endpoint(monkeypatch):
+    class _HTTPError(Exception):
+        response = mock.Mock(status_code=502)
+
+    error = ValueError("Embedding API request failed: 502")
+    error.__context__ = _HTTPError()
+    provider, _ = _build(monkeypatch, CODING_PLAN, probe=error)
+    assert isinstance(provider, OpenAIEmbeddingProvider)
