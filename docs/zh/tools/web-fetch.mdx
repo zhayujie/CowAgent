@@ -103,6 +103,29 @@ JavaScript 渲染，并返回 Markdown。
 `"direct"` 模式。CowAgent 请 TinyFish 在 45 秒后放弃单个页面；无法读取的页面会返回错误，
 并附 TinyFish 给出的原因（如 `page_not_found`）。SSRF 防护依然生效，PDF 等文档链接仍由本地下载和解析。
 
+## Moli 后端（可选）
+
+将 `tools.web_fetch.provider` 设为 `"moli"`，使用开源无头浏览器
+[Moli](https://github.com/lexmount/moli) 在本地渲染页面并返回 Markdown。
+需要先安装 `moli` 可执行文件并加入 `PATH`
+（[安装说明](https://github.com/lexmount/moli#quick-start)）。
+
+```json
+{
+  "tools": {
+    "web_fetch": {
+      "provider": "moli"
+    }
+  }
+}
+```
+
+CowAgent 会以本地子进程运行 `moli fetch --dump markdown` 并禁止访问宿主文件，
+不会把 URL 发送给第三方服务。仅设置 provider 不会自动安装 Moli。HTTP 错误会作为错误返回。
+启用 SSRF 防护（`web_security_ssrf_protection`）或处理访客请求时，`web_fetch` 会改用
+直接后端而不是 Moli，因此这些请求不会渲染 JavaScript：Moli 会自行跟随重定向并加载子资源。
+文档链接（PDF、Word 等）仍在本地下载解析。
+
 <Note>
-  默认的 `direct` 后端只能获取静态 HTML 内容。如果页面需要 JavaScript 渲染（如 SPA 单页应用），可改用上文的 DeepSeek、Olostep 或 TinyFish 后端，或使用 `browser` 工具。
+  默认的 `direct` 后端只能获取静态 HTML 内容。如果页面需要 JavaScript 渲染（如 SPA 单页应用），可改用上文的 DeepSeek、Olostep、TinyFish 或 Moli 后端，或使用 `browser` 工具。
 </Note>

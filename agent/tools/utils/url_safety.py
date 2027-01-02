@@ -93,6 +93,11 @@ def _is_blocked_ip(ip: "ipaddress._BaseAddress") -> bool:
     )
 
 
+def ssrf_protection_enabled() -> bool:
+    """Whether SSRF protection is active via config, environment or strict guard."""
+    return _ssrf_protection_enabled()
+
+
 def assert_public_ip(ip_str: str) -> None:
     """Raise ValueError if the given literal IP is a non-public address.
 
