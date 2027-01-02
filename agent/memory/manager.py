@@ -23,6 +23,9 @@ from agent.memory.embedding import (
     DoubaoEmbeddingProvider, EmbeddingCache, EmbeddingProvider, OpenAIEmbeddingProvider,
 )
 from agent.memory.embedding.provider import EmbeddingRateLimitError
+from agent.memory.explain import (
+    STAGE_FAILED, STAGE_OK, SearchExplanation, SearchStages, build_explanation,
+)
 from agent.memory.reranker import Reranker
 from agent.memory.summarizer import MemoryFlushManager, create_memory_files_if_needed
 
@@ -250,12 +253,6 @@ class MemoryManager:
         Returns:
             List of search results sorted by relevance
         """
-        max_results = max_results or self.config.max_results
-        date_range = date_from is not None or date_to is not None
-        candidates = max(max_results * 2, _DATE_RANGE_CANDIDATES) if date_range else max_results * 2
-        # min_score=0 means "no threshold", so only None takes the default.
-        min_score = self.config.min_score if min_score is None else min_score
-        
         # Determine scopes
         scopes = []
         if include_shared:
@@ -271,62 +268,10 @@ class MemoryManager:
             self._dirty or self._knowledge_needs_sync()
         ):
             await self.sync()
-        
-        from common.log import logger
 
-        # Perform vector search (if embedding provider available).
-        # Failures degrade silently to keyword-only — no exception is raised.
-        vector_results = []
-        if self.embedding_provider:
-            try:
-                provider_name = type(self.embedding_provider).__name__
-                model_name = getattr(self.embedding_provider, 'model', '')
-                cached = self._embedding_cache.get(query, provider_name, model_name)
-                if cached is not None:
-                    query_embedding = cached
-                else:
-                    query_embedding = self.embedding_provider.embed_query(query)
-                    self._embedding_cache.put(query, provider_name, model_name, query_embedding)
-                vector_results = self.storage.search_vector(
-                    query_embedding=query_embedding,
-                    user_id=user_id,
-                    scopes=scopes,
-                    limit=candidates  # Get more candidates for merging
-                )
-                logger.info(f"[MemoryManager] Vector search found {len(vector_results)} results for query: {query}")
-            except Exception as e:
-                logger.error(
-                    f"[MemoryManager] Vector search failed, falling back to keyword-only: {e}"
-                )
-
-        # Perform keyword search (also runs as fallback when vector failed)
-        keyword_results = self.storage.search_keyword(
-            query=query,
-            user_id=user_id,
-            scopes=scopes,
-            limit=candidates
-        )
-        logger.info(f"[MemoryManager] Keyword search found {len(keyword_results)} results for query: {query}")
-
-        # Merge results
-        merged = self._merge_results(
-            vector_results,
-            keyword_results,
-            self.config.vector_weight,
-            self.config.keyword_weight
-        )
-        if date_range:
-            merged = self._filter_date_range(merged, date_from, date_to)[:max_results * 4]
-
-        # min_score is a cutoff on the fused score, so it is applied before
-        # rerank; the reranker only reorders the candidates that pass it.
-        filtered = [r for r in merged if r.score >= min_score]
-        filtered = self._rerank(query, filtered)
-        # The hit boost runs last, as a pure reordering multiplier over the
-        # final candidates: it rewards chunks that proved useful before but
-        # can neither rescue below-threshold results nor bypass the reranker.
-        filtered = self._apply_hit_boost(filtered)
-        top = filtered[:max_results]
+        top = self._rank(
+            query, user_id, scopes, max_results, min_score, date_from, date_to
+        ).top
 
         # A date probe that will be retried across all dates must not boost
         # its own fallback or count chunks the agent never sees.
@@ -343,10 +288,111 @@ class MemoryManager:
                     [MemoryManager._fusion_key(r) for r in top]
                 )
             except Exception as e:
+                from common.log import logger
                 logger.warning(f"[MemoryManager] Hit write-back failed: {e}")
 
         return top
-    
+
+    def explain(
+        self,
+        query: str,
+        max_results: Optional[int] = None,
+        min_score: Optional[float] = None,
+    ) -> SearchExplanation:
+        """Explain how a search of the shared memories ranks its candidates.
+
+        Runs the same ranking as search() on the index as it is: no sync and
+        no hit write-back, so explaining a query does not change its results.
+        User-scoped memories are never included.
+        """
+        return build_explanation(
+            self._rank(query, None, ["shared"], max_results, min_score),
+            key=self._fusion_key,
+            decay=self._compute_temporal_decay,
+            rerank_enabled=self.reranker is not None,
+            boost_enabled=self._hit_boost_enabled(),
+            index_dirty=self._dirty,
+        )
+
+    def _rank(
+        self,
+        query: str,
+        user_id: Optional[str],
+        scopes: List[str],
+        max_results: Optional[int],
+        min_score: Optional[float],
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+    ) -> SearchStages:
+        """Retrieve and rank candidates without writing to the index.
+
+        Every stage's list is kept, so explain() reads the ranking search() uses.
+        """
+        from common.log import logger
+
+        max_results = max_results or self.config.max_results
+        date_range = date_from is not None or date_to is not None
+        candidates = max(max_results * 2, _DATE_RANGE_CANDIDATES) if date_range else max_results * 2
+        # min_score=0 means "no threshold", so only None takes the default.
+        min_score = self.config.min_score if min_score is None else min_score
+        stages = SearchStages(max_results=max_results, min_score=min_score)
+
+        # Perform vector search (if embedding provider available).
+        # Failures degrade silently to keyword-only — no exception is raised.
+        if self.embedding_provider:
+            try:
+                provider_name = type(self.embedding_provider).__name__
+                model_name = getattr(self.embedding_provider, 'model', '')
+                cached = self._embedding_cache.get(query, provider_name, model_name)
+                if cached is not None:
+                    query_embedding = cached
+                else:
+                    query_embedding = self.embedding_provider.embed_query(query)
+                    self._embedding_cache.put(query, provider_name, model_name, query_embedding)
+                stages.vector = self.storage.search_vector(
+                    query_embedding=query_embedding,
+                    user_id=user_id,
+                    scopes=scopes,
+                    limit=candidates  # Get more candidates for merging
+                )
+                stages.vector_state = STAGE_OK
+                logger.info(f"[MemoryManager] Vector search found {len(stages.vector)} results for query: {query}")
+            except Exception as e:
+                stages.vector_state = STAGE_FAILED
+                logger.error(
+                    f"[MemoryManager] Vector search failed, falling back to keyword-only: {e}"
+                )
+
+        # Perform keyword search (also runs as fallback when vector failed)
+        stages.keyword = self.storage.search_keyword(
+            query=query,
+            user_id=user_id,
+            scopes=scopes,
+            limit=candidates
+        )
+        logger.info(f"[MemoryManager] Keyword search found {len(stages.keyword)} results for query: {query}")
+
+        # Merge results
+        merged = self._merge_results(
+            stages.vector,
+            stages.keyword,
+            self.config.vector_weight,
+            self.config.keyword_weight
+        )
+        if date_range:
+            merged = self._filter_date_range(merged, date_from, date_to)[:max_results * 4]
+        stages.merged = merged
+
+        # min_score is a cutoff on the fused score, so it is applied before
+        # rerank; the reranker only reorders the candidates that pass it.
+        stages.passed = [r for r in merged if r.score >= min_score]
+        stages.reranked = self._rerank(query, stages.passed)
+        # The hit boost runs last, as a pure reordering multiplier over the
+        # final candidates: it rewards chunks that proved useful before but
+        # can neither rescue below-threshold results nor bypass the reranker.
+        stages.boosted = self._apply_hit_boost(stages.reranked)
+        return stages
+
     def _get_workspace_dir(self) -> Optional[Path]:
         config = getattr(self, "config", None)
         if config is not None:

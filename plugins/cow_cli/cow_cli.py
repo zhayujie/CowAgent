@@ -1575,6 +1575,10 @@ class CowCliPlugin(Plugin):
             return self._memory_dream(days, e_context, session_id)
         elif sub in ("rebuild-index", "rebuild_index", "rebuild"):
             return self._memory_rebuild_index(e_context, session_id)
+        elif sub == "explain":
+            # Keep the query as typed, spacing included.
+            query = args.strip()[len(sub):].strip()
+            return self._memory_explain(query, e_context, session_id)
         elif sub in ("status", "info", ""):
             if sub == "":
                 return self._memory_help()
@@ -1590,12 +1594,14 @@ class CowCliPlugin(Plugin):
             "子命令:\n"
             "status: 查看索引状态 (provider / model / dim / chunks)\n"
             "rebuild-index: 清空并重建向量索引 (切换 embedding 模型后必须执行)\n"
+            "explain <查询>: 解释共享记忆的检索排序，不记录命中 (仅限本地终端)\n"
             "dream [N]: 手动触发记忆蒸馏 (整理近N天, 默认3, 最多30)",
             "🧠 Memory Management\n\n"
             "Usage: /memory <subcommand>\n\n"
             "Subcommands:\n"
             "status: Show index status (provider / model / dim / chunks)\n"
             "rebuild-index: Rebuild the vector index (required after switching embedding model)\n"
+            "explain <query>: Explain how shared memories rank, without recording hits (local terminal only)\n"
             "dream [N]: Trigger memory distillation (last N days, default 3, max 30)",
         )
 
@@ -1766,6 +1772,107 @@ class CowCliPlugin(Plugin):
 
         return "\n".join(lines)
 
+    def _memory_explain(self, query: str, e_context, session_id: str) -> str:
+        """Explain a shared-memory search without changing its ranking.
+
+        Local terminal only: it lists file names from the index, which a chat
+        channel would show to whoever is talking to the bot.
+        """
+        if not self._is_terminal_channel(e_context):
+            return _t(
+                "⚠️ /memory explain 只能在本地终端对话中使用。",
+                "⚠️ /memory explain is only available in the local terminal chat.",
+            )
+        if not query:
+            return _t("用法: /memory explain <查询>", "Usage: /memory explain <query>")
+
+        session_id = self._get_session_id(e_context, fallback=session_id)
+        agent = self._get_agent(session_id, e_context)
+        if not agent or not agent.memory_manager:
+            return _t(
+                "⚠️ Agent 尚未初始化，先发一条普通消息再试",
+                "⚠️ Agent not initialized yet, send a normal message first",
+            )
+        return self._format_memory_explanation(agent.memory_manager.explain(query))
+
+    @staticmethod
+    def _format_memory_explanation(result) -> str:
+        from agent.memory.explain import BELOW_MIN_SCORE, RETURNED, STAGE_FAILED, STAGE_OFF
+
+        def state(value: str, ok: str) -> str:
+            if value == STAGE_OFF:
+                return _t("关闭", "off")
+            if value == STAGE_FAILED:
+                return _t("失败，已跳过 (详见 run.log)", "failed, skipped (see run.log)")
+            return ok
+
+        def rank(value) -> str:
+            return f"#{value}" if value else "-"
+
+        on = _t("开启", "on")
+        lines = [
+            _t("🔍 记忆检索解释 (共享记忆，只读)", "🔍 Memory Search Explained (shared memories, read-only)"),
+            "",
+            _t("  向量检索 : ", "  Vector   : ") + state(
+                result.vector_state, _t(f"{result.vector_count} 条", f"{result.vector_count} found")),
+            _t("  关键词   : ", "  Keyword  : ") + _t(f"{result.keyword_count} 条", f"{result.keyword_count} found"),
+            _t("  重排     : ", "  Rerank   : ") + state(result.rerank_state, on),
+            _t("  命中加权 : ", "  Hit boost: ") + state(result.boost_state, on),
+            _t(
+                f"  返回     : {result.returned}/{result.total} (min_score {result.min_score:g}, 前 {result.max_results} 条)",
+                f"  Returned : {result.returned} of {result.total} "
+                f"(min_score {result.min_score:g}, top {result.max_results})",
+            ),
+        ]
+        if result.index_dirty:
+            lines.append(_t(
+                "  ⚠️ 有尚未同步的改动，下次检索会先同步，结果可能不同",
+                "  ⚠️ Some changes are not indexed yet; the next search syncs first and may rank differently",
+            ))
+        if not result.candidates:
+            lines += ["", _t("没有匹配的记忆。", "No matching memories.")]
+
+        for i, c in enumerate(result.candidates, 1):
+            # A file name can hold control characters that a terminal would obey.
+            path = "".join(ch if ch.isprintable() else "?" for ch in c.path)
+            if c.outcome == RETURNED:
+                outcome = _t("已返回", "returned")
+            elif c.outcome == BELOW_MIN_SCORE:
+                outcome = _t(
+                    f"未返回：{c.merged_score:.3f} 低于 min_score {result.min_score:g}",
+                    f"cut: {c.merged_score:.3f} is below min_score {result.min_score:g}",
+                )
+            else:
+                outcome = _t(
+                    f"未返回：排在第 {c.final_rank}，超出前 {result.max_results} 条",
+                    f"cut: ranked #{c.final_rank}, beyond the top {result.max_results}",
+                )
+            lines += [
+                "",
+                f"{i}. {path}:{c.start_line}-{c.end_line}  [{outcome}]",
+                _t(
+                    f"   融合: 向量 {rank(c.vector_rank)}, 关键词 {rank(c.keyword_rank)} -> "
+                    f"{c.fused_score:.3f} x 时间衰减 {c.decay:.3f} = {c.merged_score:.3f} (#{c.merged_rank})",
+                    f"   fusion: vector {rank(c.vector_rank)}, keyword {rank(c.keyword_rank)} -> "
+                    f"{c.fused_score:.3f} x decay {c.decay:.3f} = {c.merged_score:.3f} (#{c.merged_rank})",
+                ),
+            ]
+            if c.rerank_score is not None:
+                lines.append(
+                    _t("   重排: ", "   rerank: ")
+                    + f"{c.rerank_score:.3f} (#{c.merged_rank} -> #{c.reranked_rank})"
+                )
+            if c.boost is not None:
+                lines.append(
+                    _t("   命中加权: ", "   hit boost: ")
+                    + f"x{c.boost:.3f} = {c.final_score:.3f} (#{c.reranked_rank} -> #{c.final_rank})"
+                )
+
+        hidden = result.total - len(result.candidates)
+        if hidden > 0:
+            lines += ["", _t(f"另有 {hidden} 条候选未列出。", f"{hidden} more candidates not listed.")]
+        return "\n".join(lines)
+
     def _memory_rebuild_index(self, e_context, session_id: str) -> str:
         """Rebuild the vector index using the current agent's memory_manager."""
         session_id = self._get_session_id(e_context, fallback=session_id)
@@ -1879,13 +1986,21 @@ class CowCliPlugin(Plugin):
             logger.warning(f"[CowCli] notify failed: {e}")
 
     @staticmethod
-    def _is_web_channel(e_context) -> bool:
+    def _is_channel(e_context, channel_type: str) -> bool:
         if e_context is None:
             return False
         try:
-            return e_context["context"].kwargs.get("channel_type") == "web"
+            return e_context["context"].kwargs.get("channel_type") == channel_type
         except Exception:
             return False
+
+    @classmethod
+    def _is_web_channel(cls, e_context) -> bool:
+        return cls._is_channel(e_context, "web")
+
+    @classmethod
+    def _is_terminal_channel(cls, e_context) -> bool:
+        return cls._is_channel(e_context, "terminal")
 
     @staticmethod
     def _harden_line_breaks(text: str, e_context) -> str:

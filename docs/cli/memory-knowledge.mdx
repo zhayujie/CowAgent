@@ -30,6 +30,19 @@ Clear and rebuild the vector index for all memory and knowledge files using the 
 - Runs asynchronously in the background on local channels and notifies you in chat when complete
 - Requires the Agent to be initialized and an embedding provider configured in `config.json`
 
+### memory explain
+
+Explain why a memory search returned or left out each result: its rank in the vector and keyword channels, the fused score and time decay, the cutoff that removed it, and how reranking and the hit boost moved it.
+
+```text
+/memory explain <query>
+```
+
+- Only available in the local terminal chat, and only covers shared memories and knowledge
+- Reads the index as it is: no sync, and no hits are recorded, so repeating it does not change the ranking
+- Lists up to 20 candidates by file and line, without their text
+- With vector search on, the query is sent to the embedding provider, as in a normal search
+
 ### memory dream
 
 Manually trigger memory distillation (Deep Dream) — consolidate recent daily memories into MEMORY.md and generate a dream diary.
