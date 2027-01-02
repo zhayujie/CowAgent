@@ -95,3 +95,49 @@ def test_pop_treats_an_expired_entry_as_missing(clock):
     assert dict.__len__(cache) == 0
     with pytest.raises(KeyError):
         cache.pop("a")
+
+
+def test_update_and_ior_wrap_entries_with_ttl(clock):
+    cache = ExpiredDict(10)
+    cache.update({"a": 1}, b=2)
+    cache |= {"c": 3}
+
+    assert cache["a"] == 1
+    assert cache["b"] == 2
+    assert cache["c"] == 3
+    assert len(cache) == 3
+    assert cache.items() == [("a", 1), ("b", 2), ("c", 3)]
+
+    clock.advance(11)
+    assert len(cache) == 0
+    assert "a" not in cache
+    assert "b" not in cache
+    assert "c" not in cache
+
+
+def test_setdefault_wraps_missing_and_replaces_expired_entries(clock):
+    cache = ExpiredDict(10)
+
+    assert cache.setdefault("a", 1) == 1
+    assert cache["a"] == 1
+    assert cache.setdefault("a", 99) == 1
+
+    clock.advance(11)
+    assert cache.setdefault("a", 2) == 2
+    assert cache["a"] == 2
+
+    clock.advance(11)
+    assert "a" not in cache
+
+
+def test_popitem_unwraps_live_values_and_skips_expired_entries(clock):
+    cache = ExpiredDict(10)
+    cache["old"] = 1
+    clock.advance(6)
+    cache["new"] = 2
+    clock.advance(5)
+
+    assert cache.popitem() == ("new", 2)
+    with pytest.raises(KeyError):
+        cache.popitem()
+    assert dict.__len__(cache) == 0

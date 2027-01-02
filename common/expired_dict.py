@@ -55,6 +55,28 @@ class ExpiredDict(dict):
             return default
         return entry[0]
 
+    def update(self, *args, **kwargs):
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def setdefault(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            self[key] = default
+            return default
+
+    def popitem(self):
+        now = datetime.now()
+        while True:
+            key, (value, expiry_time) = super().popitem()
+            if now <= expiry_time:
+                return key, value
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
     def __contains__(self, key):
         try:
             self[key]
