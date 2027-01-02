@@ -129,7 +129,7 @@ def any_to_amr(any_path, amr_path):
     if any_path.endswith(".sil") or any_path.endswith(".silk") or any_path.endswith(".slk"):
         raise NotImplementedError("Not support file type: {}".format(any_path))
     audio = AudioSegment.from_file(any_path)
-    audio = audio.set_frame_rate(8000)  # only support 8000
+    audio = audio.set_frame_rate(8000).set_channels(1)  # AMR only supports 8000 Hz mono
     audio.export(amr_path, format="amr")
     return audio.duration_seconds * 1000
 
