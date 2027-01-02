@@ -123,6 +123,17 @@ def _blocker(on_board: List[dict], at: float) -> Optional[dict]:
     return None
 
 
+
+def execution_query_bounds(start: float, end: float) -> tuple[float, float]:
+    """Query window for executions that can match slots in ``[start, end)``.
+
+    Extends ``start`` back by ``EARLY_SECONDS`` and ``end`` forward by
+    ``CATCH_UP_SECONDS`` so a slot near a boundary (e.g. a 23:59 cron slot
+    whose catch-up starts at 00:02) still finds its execution.
+    """
+    return start - EARLY_SECONDS, end + CATCH_UP_SECONDS
+
+
 def build_calendar(schedules: List[dict], executions: List[dict],
                    bounds: List[float], now: float) -> Dict[str, list]:
     """Items and per-day summaries for the days between consecutive ``bounds``
@@ -162,12 +173,20 @@ def build_calendar(schedules: List[dict], executions: List[dict],
         on_board = [ex for ex in mine if ex["board_task_id"] is not None]
         try:
             slots = _slots(schedule, start, end, now)
+            # Look one slot past end so a catch-up query past midnight cannot
+            # steal the next visible period's on-time execution for an earlier missed slot.
+            next_after_end = (
+                occurrences_between(schedule, end, end + CATCH_UP_SECONDS + EARLY_SECONDS + 1, limit=1)
+                if _spec(schedule).get("type") != "interval"
+                else []
+            )
         except Exception as exc:
             logger.warning(f"[Scheduler] Skipping calendar slots for task {sid}: {exc}")
             continue
         first = 0
         for i, at in enumerate(slots):
-            window_end = min(slots[i + 1] if i + 1 < len(slots) else at + 86400, at + 86400)
+            next_slot = slots[i + 1] if i + 1 < len(slots) else (next_after_end[0] if next_after_end else None)
+            window_end = min(next_slot, at + 86400) if next_slot is not None else at + 86400
             # Slots ascend, so executions before this slot's window never match again.
             while first < len(mine) and mine[first]["at"] < at - EARLY_SECONDS:
                 first += 1
@@ -176,8 +195,8 @@ def build_calendar(schedules: List[dict], executions: List[dict],
             while k < len(mine) and mine[k]["at"] < window_end:
                 if id(mine[k]) not in used and mine[k]["trigger"] != "manual":
                     # Outside catch-up, leave an early start for the next slot.
-                    if (i + 1 < len(slots) and mine[k]["at"] > at + CATCH_UP_SECONDS
-                            and mine[k]["at"] >= slots[i + 1] - EARLY_SECONDS):
+                    if (next_slot is not None and mine[k]["at"] > at + CATCH_UP_SECONDS
+                            and mine[k]["at"] >= next_slot - EARLY_SECONDS):
                         break
                     match = mine[k]
                     break

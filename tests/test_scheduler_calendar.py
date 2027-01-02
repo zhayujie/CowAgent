@@ -289,3 +289,62 @@ def test_invalid_schedule_keeps_its_history_and_other_tasks_slots():
     assert [(item["schedule_id"], item["status"], item["at"]) for item in result["items"]] == [
         ("broken", "done", at), ("daily", "missed", _ts(2026, 11, 23, 9)),
     ]
+
+
+def test_calendar_handler_matches_catchup_run_after_midnight_boundary(tmp_path):
+    """A 23:59 cron slot whose catch-up starts at 00:02 past the requested end
+    boundary (within CATCH_UP_SECONDS) must still be marked done (#4975)."""
+    import json
+    from types import SimpleNamespace
+    from channel.web.api import scheduler as sched_api
+
+    # 2026-11-29 00:00 .. 2026-11-30 00:00 Asia/Shanghai
+    day_start = _ts(2026, 11, 29, 0, 0)
+    day_end = _ts(2026, 11, 30, 0, 0)
+    catchup_at = day_end + 120  # 00:02 next day (180s after 23:59 slot)
+    now = day_end + 3600  # 01:00 next day
+
+    schedule = _schedule("nightly", expr="59 23 * * *")
+    board = st.TaskStore(str(tmp_path / "tasks.db"))
+    with patch.object(st.time, "time", return_value=catchup_at):
+        task = board.create_task("nightly", "p", source=st.SOURCE_SCHEDULE, schedule_id="nightly")
+    board.update_task(task["id"], status=st.DONE, finished_at=catchup_at + 10)
+
+    fake_sched_store = SimpleNamespace(list_tasks=lambda: [dict(schedule)])
+    fake_web = SimpleNamespace(
+        header=lambda *a, **kw: None,
+        input=lambda **kw: SimpleNamespace(bounds=f"{day_start},{day_end}"),
+    )
+
+    with patch.object(sched_api, "_require_auth", return_value=None), \
+         patch.object(sched_api, "_global_task_store", return_value=fake_sched_store), \
+         patch.object(sched_api, "web", fake_web), \
+         patch.object(sched_api.time, "time", return_value=now), \
+         patch.object(st, "_store", board), \
+         patch("agent.memory.get_conversation_store", return_value=None):
+        payload = json.loads(sched_api.SchedulerCalendarHandler().GET())
+
+    assert payload["status"] == "success"
+    statuses = [it["status"] for it in payload["items"] if it["schedule_id"] == "nightly"]
+    assert statuses == ["done"]
+
+
+def test_calendar_does_not_steal_next_day_slot_execution_past_boundary():
+    """Loading executions past the end boundary for catch-up must not match
+    a next-day slot's on-time run to an earlier missed slot."""
+    day_start = _ts(2026, 11, 29, 0, 0)
+    day_end = _ts(2026, 11, 30, 0, 0)
+    now = day_end + 3600
+
+    # Fires at 23:55 and 00:00 (every 5 min)
+    schedule = _schedule("five_min", expr="0,55 0,23 * * *")
+    # Only the 00:00 next-day slot ran; 23:55 was missed
+    ex_midnight = {
+        "schedule_id": "five_min", "at": day_end, "status": "done",
+        "trigger": "scheduled", "name": "five_min", "agent_id": "main",
+        "board_task_id": None, "until": day_end + 5, "run": None,
+    }
+    result = build_calendar([schedule], [ex_midnight], [day_start, day_end], now)
+    slot_2355 = [it for it in result["items"] if it["at"] == _ts(2026, 11, 29, 23, 55)]
+    assert len(slot_2355) == 1
+    assert slot_2355[0]["status"] == "missed"
