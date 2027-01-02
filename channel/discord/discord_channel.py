@@ -533,7 +533,7 @@ class DiscordChannel(ChatChannel):
         # In a server channel, answer as a reply to the message that asked, so
         # it is clear whose question it is; a deleted message must not fail it.
         ref = {}
-        if reply_to:
+        if reply_to and self._can_reply(channel):
             ref["reference"] = discord.MessageReference(
                 message_id=reply_to, channel_id=channel_id, fail_if_not_exists=False
             )
@@ -580,6 +580,15 @@ class DiscordChannel(ChatChannel):
             await channel.send(str(content), **ref)
 
         logger.info(f"[Discord] sent reply (type={rtype}, channel={channel_id})")
+
+    @staticmethod
+    def _can_reply(channel) -> bool:
+        # Discord rejects the whole message (403) if a bot without this
+        # permission references another one, so fall back to a plain send.
+        try:
+            return channel.permissions_for(channel.guild.me).read_message_history
+        except Exception:
+            return False
 
     @staticmethod
     async def _send_text(channel, text: str, progress: dict, **ref):
