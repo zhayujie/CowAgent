@@ -10,9 +10,10 @@ from common.atomic_write import write_json_atomic, write_text_atomic
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows publishes with an exclusive rename")
-def test_exclusive_creation_on_a_filesystem_without_hard_links(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EPERM, errno.EACCES])
+def test_exclusive_creation_on_a_filesystem_without_hard_links(tmp_path, monkeypatch, code):
     def no_links(src, dst):
-        raise OSError(errno.ENOTSUP, "hard links unsupported")
+        raise OSError(code, "hard links unsupported")
 
     monkeypatch.setattr(os, "link", no_links)
     path = tmp_path / "doc.md"

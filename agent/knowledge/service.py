@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Dict, Optional, Iterable
 from urllib.parse import quote, unquote
 
-from common.atomic_write import create_text_exclusive, write_text_atomic
+from common.atomic_write import create_text_exclusive, move_exclusive, write_text_atomic
 from common.log import logger
 from common.text_encoding import decode_text
 from config import conf
@@ -692,8 +692,7 @@ class KnowledgeService:
                                     "target": new_rel})
                     continue
                 try:
-                    os.link(full_path, destination)
-                    full_path.unlink()
+                    move_exclusive(full_path, destination)
                     moved[rel_path] = new_rel
                     results.append({"path": rel_path, "moved": True, "target": new_rel})
                 except FileExistsError:

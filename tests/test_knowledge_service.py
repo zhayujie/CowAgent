@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import os
 import sqlite3
 import threading
@@ -216,6 +217,38 @@ def test_move_does_not_overwrite_target_created_concurrently(tmp_path):
     assert source.read_text(encoding="utf-8") == "source"
     assert target.read_text(encoding="utf-8") == "concurrent"
     assert manager.storage.deleted == []
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.EACCES])
+def test_move_documents_without_hard_links(tmp_path, code):
+    """exFAT answers link() with EPERM, Android with EACCES."""
+    svc, manager = service(tmp_path)
+    (tmp_path / "knowledge/source").mkdir()
+    (tmp_path / "knowledge/target").mkdir()
+    for name in ("a.md", "b.md"):
+        (tmp_path / "knowledge/source" / name).write_text(name, encoding="utf-8")
+    os.utime(tmp_path / "knowledge/source/a.md", (1_600_000_000, 1_600_000_000))
+
+    def no_links(src, dst):
+        if str(src).endswith("b.md"):
+            # Another writer takes the name after the existence check.
+            (tmp_path / "knowledge/target/b.md").write_text("concurrent", encoding="utf-8")
+        raise OSError(code, "hard links unsupported")
+
+    with patch("common.atomic_write.os.link", side_effect=no_links):
+        result = svc.dispatch("move_documents", {
+            "paths": ["source/a.md", "source/b.md"], "target_category": "target",
+        })
+
+    assert result["code"] == 200
+    assert [item.get("reason") for item in result["payload"]["results"]] == [None, "target_exists"]
+    assert not (tmp_path / "knowledge/source/a.md").exists()
+    moved = tmp_path / "knowledge/target/a.md"
+    assert moved.read_text(encoding="utf-8") == "a.md"
+    assert moved.stat().st_mtime == 1_600_000_000
+    assert (tmp_path / "knowledge/source/b.md").read_text(encoding="utf-8") == "b.md"
+    assert (tmp_path / "knowledge/target/b.md").read_text(encoding="utf-8") == "concurrent"
+    assert manager.storage.deleted == ["knowledge/source/a.md"]
 
 
 def test_create_document_writes_and_syncs(tmp_path):
