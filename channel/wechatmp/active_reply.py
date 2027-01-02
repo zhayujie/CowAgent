@@ -4,6 +4,7 @@ from wechatpy.replies import create_reply
 
 from bridge.context import *
 from bridge.reply import *
+from channel.file_cache import get_file_cache
 from channel.wechatmp.common import *
 from channel.wechatmp.wechatmp_channel import WechatMPChannel
 from channel.wechatmp.wechatmp_message import WeChatMPMessage
@@ -35,6 +36,9 @@ class Query:
             msg = parse_message(message)
             if msg.type in WeChatMPMessage.SUPPORTED_TYPES:
                 wechatmp_msg = WeChatMPMessage(msg, client=channel.client)
+                if cache_lone_image(wechatmp_msg):
+                    return "success"
+                attached = attach_cached_files(wechatmp_msg)
                 from_user = wechatmp_msg.from_user_id
                 content = wechatmp_msg.content
                 message_id = wechatmp_msg.msg_id
@@ -54,6 +58,8 @@ class Query:
                     context = channel._compose_context(wechatmp_msg.ctype, content, isgroup=False, msg=wechatmp_msg)
                 if context:
                     channel.produce(context)
+                    if attached:
+                        get_file_cache().clear(from_user)
                 # The reply will be sent by channel.send() in another thread
                 return "success"
             elif msg.type == "event":
