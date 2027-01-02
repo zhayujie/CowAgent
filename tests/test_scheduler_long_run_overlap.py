@@ -9,6 +9,7 @@ missed while the process was away; it must not swallow ones the loop itself
 caused by being busy.
 """
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -53,6 +54,49 @@ def _store(tmp_path, tasks):
 def _as_utc(naive):
     """Store a legacy wall clock the way a declared-zone task persists it."""
     return naive.astimezone(timezone.utc).isoformat()
+
+
+@pytest.mark.parametrize("once", [False, True])
+def test_a_manual_run_cannot_age_out_a_due_occurrence(tmp_path, monkeypatch, once):
+    monkeypatch.setattr(scheduler_service, "datetime", Clock)
+    Clock.current = datetime(2026, 11, 4, 9, 0)
+    due = "2026-11-04T09:05:00"
+    task = _task("digest", "5 9 * * *", due, "2026-11-01T00:00:00")
+    if once:
+        task["schedule"] = {"type": "once", "run_at": due}
+    store = _store(tmp_path, [task])
+    started, release = threading.Event(), threading.Event()
+    runs = []
+    workers = []
+
+    def execute(task, trigger):
+        runs.append(trigger)
+        if trigger == "manual":
+            workers.append(threading.current_thread())
+            started.set()
+            release.wait(timeout=5)
+        return True
+
+    service = SchedulerService(store, execute)
+    service.run_task_now("digest")
+    try:
+        assert started.wait(timeout=3)
+        for minute in (5, 20):
+            Clock.current = datetime(2026, 11, 4, 9, minute)
+            service._check_and_execute_tasks()
+        assert runs == ["manual"]
+    finally:
+        release.set()
+        for worker in workers:
+            worker.join(timeout=3)
+
+    service._check_and_execute_tasks()
+    service._check_and_execute_tasks()
+    assert runs == ["manual", "scheduled"]
+    if once:
+        assert store.get_task("digest") is None
+    else:
+        assert store.get_task("digest")["next_run_at"].startswith("2026-11-05T09:05")
 
 
 def test_a_task_that_came_due_during_a_long_run_still_runs(tmp_path, monkeypatch):
