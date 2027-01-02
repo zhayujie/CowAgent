@@ -66,7 +66,7 @@ class _Job:
         self.process = process
         self.temp_script = temp_script
         self.owner = owner
-        self.started_at = time.time()
+        self.started_at = time.monotonic()
         self.buffer = bytearray()
         self.cursor = 0
         self.dropped = 0
@@ -209,7 +209,7 @@ def read(job_id: str) -> Optional[dict]:
         "exit_code": None if running else job.process.returncode,
         "output": output,
         "dropped_bytes": dropped,
-        "elapsed": round(time.time() - job.started_at, 1),
+        "elapsed": round(time.monotonic() - job.started_at, 1),
     }
 
 
@@ -242,7 +242,7 @@ def list_jobs() -> List[dict]:
             "id": j.id,
             "command": j.command,
             "running": j.running,
-            "elapsed": round(time.time() - j.started_at, 1),
+            "elapsed": round(time.monotonic() - j.started_at, 1),
         }
         for j in jobs
     ]
