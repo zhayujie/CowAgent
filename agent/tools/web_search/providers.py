@@ -141,6 +141,7 @@ PROVIDERS: Tuple[SearchProvider, ...] = (
                    accepts_freshness=True),
     SearchProvider("seltz", "Seltz", key_field="seltz_api_key", env="SELTZ_API_KEY",
                    accepts_freshness=True),
+    SearchProvider("automatio", "Automatio", key_field="automatio_api_key", env="AUTOMATIO_API_KEY"),
 )
 
 _BY_NAME = {p.name: p for p in PROVIDERS}

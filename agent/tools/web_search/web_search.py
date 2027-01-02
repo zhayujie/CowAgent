@@ -1,4 +1,4 @@
-"""Web Search tool. Supports twenty backends with a unified response format:
+"""Web Search tool. Supports twenty-one backends with a unified response format:
   - deepseek (https://api-docs.deepseek.com/guides/search, official Search API)
   - bocha   (https://open.bochaai.com)
   - zhipu   (https://docs.bigmodel.cn/cn/guide/tools/web-search)
@@ -19,11 +19,13 @@
   - serpapi (https://serpapi.com, Google organic search)
   - tinyfish (https://docs.tinyfish.ai/tinysearch, TinyFish Search)
   - seltz (https://docs.seltz.ai/search/search-concepts, web search from its own index)
+  - automatio (https://automatio.ai/api-docs, web search API)
 
 Provider selection
   - strategy 'auto' (default): pick the first configured provider in the
     canonical order [deepseek, bocha, qianfan, zhipu, cowagent, linkai, anysearch,
-    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi, tinyfish, seltz].
+    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi, tinyfish, seltz,
+    automatio].
     Keenable counts as configured with a key or with the explicit `keenable_anonymous` opt-in (same contract as
     `anysearch_anonymous`). When the caller passes an explicit `provider`
     it overrides the pick; an invalid/unconfigured one silently falls back
@@ -57,6 +59,7 @@ Credentials
   - serpapi : tools.web_search.serpapi_api_key -> env SERPAPI_API_KEY
   - tinyfish: tools.web_search.tinyfish_api_key -> env TINYFISH_API_KEY
   - seltz   : tools.web_search.seltz_api_key   -> env SELTZ_API_KEY
+  - automatio: tools.web_search.automatio_api_key -> env AUTOMATIO_API_KEY
 """
 
 import json
@@ -85,7 +88,7 @@ DEFAULT_TIMEOUT = 30
 # last since it isn't benchmarked against the Chinese-market providers above),
 # tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng,
 # keenable (global index, keyless tier behind an explicit opt-in), then serpapi,
-# tinyfish and seltz so they never displace an existing auto route.
+# tinyfish, seltz and automatio so they never displace an existing auto route.
 PROVIDER_ORDER = tuple(p.name for p in PROVIDERS)
 
 PROVIDER_LABELS = {p.name: p.label for p in PROVIDERS}
@@ -329,7 +332,7 @@ class WebSearch(BaseTool):
             return ToolResult.fail(
                 "Error: No search provider configured. "
                 "Configure one of BOCHA_API_KEY / zhipu_ai_api_key / qianfan_api_key / linkai_api_key / "
-                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY / TINYFISH_API_KEY / SELTZ_API_KEY."
+                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY / TINYFISH_API_KEY / SELTZ_API_KEY / AUTOMATIO_API_KEY."
             )
 
         # Always log the routing decision so multi-provider deployments can
@@ -1632,5 +1635,59 @@ class WebSearch(BaseTool):
                 break
         return ToolResult.success({
             "query": query, "backend": "seltz",
+            "total": len(results), "count": len(results), "results": results,
+        })
+
+    # ------------------------------------------------------------------
+    # Automatio
+    # ------------------------------------------------------------------
+
+    def _search_automatio(self, query: str, count: int) -> ToolResult:
+        try:
+            resp = requests.post(
+                "https://automatio.ai/api/v1/tools/web_search",
+                headers={"Authorization": f"Bearer {_get_api_key('automatio')}", "Content-Type": "application/json"},
+                json={"query": query}, timeout=DEFAULT_TIMEOUT, allow_redirects=False,
+            )
+            if resp.status_code != 200:
+                reason = {
+                    401: "Invalid Automatio API key.",
+                    402: "Automatio API credits exhausted.",
+                    429: "Automatio API rate limit reached.",
+                }.get(resp.status_code, f"Automatio API returned HTTP {resp.status_code}.")
+                return ToolResult.fail(f"Error: {reason}")
+            data = resp.json()
+        except requests.Timeout:
+            return ToolResult.fail(f"Error: Automatio search timed out after {DEFAULT_TIMEOUT}s.")
+        except Exception:
+            # Transport exceptions can contain credentials or upstream payloads.
+            return ToolResult.fail("Error: Automatio search failed. Check your network and API key.")
+
+        payload = data.get("data") if isinstance(data, dict) else None
+        items = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return ToolResult.fail("Error: Invalid Automatio search results.")
+        results = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            url = _conf_str(item.get("url"))
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    continue
+            except ValueError:
+                continue
+            results.append({
+                "title": _conf_str(item.get("title")) or parsed.hostname, "url": url,
+                "snippet": _conf_str(item.get("description")),
+                "siteName": parsed.hostname,
+                "datePublished": _conf_str(item.get("date")),
+            })
+            # The API has no result limit parameter, so `count` is applied here.
+            if len(results) >= count:
+                break
+        return ToolResult.success({
+            "query": query, "backend": "automatio",
             "total": len(results), "count": len(results), "results": results,
         })
