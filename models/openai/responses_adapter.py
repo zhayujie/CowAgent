@@ -397,6 +397,7 @@ def responses_stream_to_chat_chunks(
     # output_index -> tool_calls stream index
     tool_index_map: Dict[int, int] = {}
     argument_parts: Dict[int, List[str]] = {}
+    emitted_parts = set()
     next_tool_index = 0
     saw_tool_call = False
     finished = False
@@ -412,10 +413,20 @@ def responses_stream_to_chat_chunks(
 
         etype = event.get("type")
 
-        if etype in ("response.output_text.delta", "response.refusal.delta"):
-            delta = event.get("delta")
-            if delta:
-                yield _text_chunk(model, {"content": str(delta)})
+        if etype in ("response.output_text.delta", "response.refusal.delta",
+                     "response.output_text.done", "response.refusal.done"):
+            # A compatible provider may send only the final snapshot for one
+            # part. Never replay a snapshot over content already streamed.
+            part = (event.get("output_index", 0), event.get("content_index", 0))
+            if etype.endswith(".delta"):
+                text = event.get("delta")
+            elif part in emitted_parts:
+                continue
+            else:
+                text = event.get("refusal" if etype == "response.refusal.done" else "text")
+            if text:
+                emitted_parts.add(part)
+                yield _text_chunk(model, {"content": str(text)})
             continue
 
         if etype in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
