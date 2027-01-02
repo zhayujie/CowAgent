@@ -87,6 +87,21 @@ Extract のページ取得タイムアウトは既定で 30 秒のため、CowAg
 直接取得と同じく、転送期限はバイトごとではなくチャンクを読み取るたびに確認します。
 Extract はリクエスト URL に `api_key` を含めます。HTTP クライアントやプロキシのログ（警告を含む）を保存・共有する前に、キーを取り除いてください。
 
+## Context.dev スクレイピングバックエンド（オプトイン）
+
+`tools.web_fetch.provider` を `"context"` に設定すると、
+[Context.dev](https://docs.context.dev/api-reference/web-scraping/scrape)
+で公開ページを Markdown に変換できます。`tools.web_search.context_api_key` を再利用し、
+未設定の場合は環境変数 `CONTEXT_DEV_API_KEY` を読み取ります。
+キーの設定だけでは既定の `"direct"` は変わりません。
+
+ページの URL は Context.dev に送信され、クレジットを消費する場合があります。
+機密情報を含む URL は送信しないでください。認証情報、クエリ文字列、フラグメントや
+一般的な秘密情報を含むパスは拒否されます。名前解決したすべてのアドレスが公開 IP である必要があります。
+リモートページのリダイレクトは Context.dev が処理します。応答の上限は 4 MiB です。
+キーがない場合やリクエストが失敗した場合はエラーを返します。PDF などの認識された文書は
+引き続きローカルで処理します。無効にするには `"direct"` に戻します。
+
 ## TinyFish Fetch バックエンド（オプトイン）
 
 `tools.web_fetch.provider` を `"tinyfish"` に設定すると、
