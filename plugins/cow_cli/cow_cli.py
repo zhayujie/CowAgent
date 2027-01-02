@@ -466,8 +466,12 @@ class CowCliPlugin(Plugin):
             receiver = context.get("receiver", "") or ""
             session_id = context.get("session_id", "") or session_id
 
+        from agent.task.overview import schedule_visible
+
         visible = []
         for task in task_store.list_tasks():
+            if e_context is not None and not schedule_visible(task, context):
+                continue
             action = task.get("action") or {}
             if receiver:
                 if action.get("receiver") != receiver:

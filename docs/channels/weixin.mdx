@@ -73,3 +73,25 @@ When the WeChat session expires (errcode `-14`), CowAgent automatically clears o
 | File messages | ✅ Send & Receive |
 | Video messages | ✅ Send & Receive |
 | Voice messages | ✅ Receive (built-in speech recognition) |
+
+### Separate conversations in a direct chat
+
+Set `"weixin_dm_sessions": true` in `config.json` and restart CowAgent. The default is off.
+Send each command as a separate text message.
+
+| Message | Result |
+| --- | --- |
+| `/session new Expenses` | Create and select a conversation with an empty transcript. |
+| `/session list` | Show up to 30 conversations. An asterisk marks the current one. |
+| `/session use 1` | Return to the original conversation, including its existing history. |
+| `/session use 2` | Resume the second conversation. The selection survives a restart. |
+
+Choose a unique title of up to 40 characters. The bot still sends replies to the same
+WeChat chat. A prefix such as `[#2]` identifies the conversation, even if a task finishes
+after you switch. Switch back before quoting a labeled text reply, approving a task
+or using `/cancel`. Unlabeled quotes are rejected. Send attachments directly in the
+intended conversation. Pending uploads use the existing temporary file cache.
+
+Conversations share the same assistant, permissions, workspace and long-term memory.
+Transcript recovery requires conversation persistence. Turning the setting off returns
+you to the original conversation and leaves the other histories on disk.

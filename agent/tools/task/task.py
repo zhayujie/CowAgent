@@ -297,7 +297,15 @@ class TaskTool(BaseTool):
         notify_to = str(args.get("notify_to") or "").strip()
         target = targets.find_target(notify_to) if notify_to else None
         if target is not None:
-            origin = targets.apply_target(origin, target)
+            # The contact directory points to the base DM. Naming this very
+            # same recipient should not redirect a topic's result to #1.
+            same_dm = (context and context.get("dm_base_session")
+                       and target["channel_type"] == origin["channel_type"]
+                       and target["receiver"] == origin["receiver"]
+                       and (target.get("instance_id") or target["channel_type"])
+                       == (origin.get("instance_id") or origin["channel_type"]))
+            if not same_dm:
+                origin = targets.apply_target(origin, target)
         checkpoints = normalize_checkpoints(args.get("checkpoints"))
 
         agent_id = str(getattr(agent, "_current_agent_id", "") or origin.get("agent_id") or "")

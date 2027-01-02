@@ -76,16 +76,12 @@ def own_text(text: str, quoted: str) -> str:
     return text.strip()
 
 
-def _belongs_to(item: dict, channel_type: str, receiver: str) -> bool:
+def _pending_for(conversation) -> List[dict]:
     from agent.task.overview import belongs_to
 
-    return belongs_to(item, {"channel_type": channel_type or "", "receiver": receiver or ""})
-
-
-def _pending_for(channel_type: str, receiver: str) -> List[dict]:
     return [
         a for a in st.get_task_store().list_approvals(status=st.PENDING, limit=500)
-        if _belongs_to(a, channel_type, receiver)
+        if belongs_to(a, conversation)
     ]
 
 
@@ -96,7 +92,7 @@ def is_decision(text: str, quoted: str = "") -> bool:
 
 
 def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "",
-               may_decide: Optional[Callable[[dict], bool]] = None) -> Optional[str]:
+               may_decide: Optional[Callable[[dict], bool]] = None, *, context=None) -> Optional[str]:
     """Handle a decision reply; return the confirmation to send, or None to let
     the message through to the agent as usual. ``quoted`` is the text of the
     message the reply quotes, if any: quoting a card stands in for its number.
@@ -109,14 +105,23 @@ def try_handle(text: str, channel_type: str, receiver: str, quoted: str = "",
     decision, approval_id, note, choice = parsed
     if approval_id is None:
         approval_id = quoted_id
-    return _decide(decision, approval_id, note, channel_type, receiver, choice, may_decide)
+    from agent.task.overview import conversation_of
+
+    conversation = {"channel_type": channel_type or "", "receiver": receiver or ""}
+    if context is not None and context.get("dm_base_session"):
+        conversation = conversation_of(context)
+    answer = _decide(decision, approval_id, note, conversation, choice, may_decide)
+    if answer is None and approval_id is not None and context is not None and context.get("dm_base_session"):
+        return i18n.t("当前会话找不到该审批。", "No matching approval in this session.")
+    return answer
 
 
 def _decide(decision: str, approval_id: Optional[int], note: str,
-            channel_type: str, receiver: str, choice: Optional[int] = None,
+            conversation: dict, choice: Optional[int] = None,
             may_decide: Optional[Callable[[dict], bool]] = None) -> Optional[str]:
+    channel_type = conversation["channel_type"]
     try:
-        mine = _pending_for(channel_type, receiver)
+        mine = _pending_for(conversation)
     except Exception as e:
         logger.warning(f"[Task] Could not read approvals: {e}")
         return None
