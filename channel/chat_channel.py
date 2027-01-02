@@ -520,31 +520,12 @@ class ChatChannel(Channel):
             if not e_context.is_pass() and reply and reply.type:
                 logger.debug("[chat_channel] sending reply: {}, context: {}".format(reply, context))
                 
-                # 如果是文本回复，尝试提取并发送图片
-                # Web channel renders images/videos inline via renderMarkdown,
-                # so skip the extract-and-send step to avoid duplicate media.
-                # A guest's text never names host files: its files come as replies.
                 access = context.get("access")
                 is_guest = access is not None and access.role == contacts.GUEST
-                if reply.type == ReplyType.TEXT and context.get("channel_type") != "web" and not is_guest:
-                    self._extract_and_send_images(reply, context)
-                elif reply.type == ReplyType.TEXT:
-                    self._send(reply, context)
-                # 如果是图片回复但带有文本内容，先发文本再发图片
-                elif reply.type == ReplyType.IMAGE_URL and hasattr(reply, 'text_content') and reply.text_content:
-                    # 先发送文本
-                    text_reply = Reply(ReplyType.TEXT, reply.text_content)
-                    self._send(text_reply, context)
-                    # 短暂延迟后发送图片
-                    time.sleep(0.3)
-                    # The caption is already out; DingTalk and QQ would send it again.
-                    image_reply = copy.copy(reply)
-                    image_reply.text_content = None
-                    self._send(image_reply, context)
                 # Send text bubble before voice, unless channel already streamed
                 # the text (feishu) or natively renders STT under the voice (wechatcom).
                 # The images and videos in the text are sent either way.
-                elif reply.type == ReplyType.VOICE and context.get("voice_reply_text"):
+                if reply.type == ReplyType.VOICE and context.get("voice_reply_text"):
                     text_reply = Reply(ReplyType.TEXT, context.get("voice_reply_text"))
                     show_text = not context.get("feishu_streamed") and context.get("channel_type") != "wechatcom_app"
                     if not is_guest:
@@ -555,15 +536,33 @@ class ChatChannel(Channel):
                         time.sleep(0.3)
                     self._send(reply, context)
                 else:
-                    self._send(reply, context)
+                    self._send_one(reply, context, is_guest)
 
                 # One agent turn can produce several files (e.g. a web page plus
-                # a document). Only the first rides in `reply`; the rest follow
-                # as their own messages so none are silently dropped.
+                # a document), or answers from other addressed teammates. Only
+                # the first rides in `reply`; the rest follow through the same
+                # delivery path so their text and inline media are not dropped.
                 for extra in getattr(reply, "extra_replies", None) or []:
                     time.sleep(0.3)
                     logger.debug("[chat_channel] sending extra reply: {}".format(extra))
-                    self._send(extra, context)
+                    self._send_one(extra, context, is_guest)
+
+    def _send_one(self, reply: Reply, context: Context, is_guest: bool):
+        # Web channel renders images/videos inline via renderMarkdown,
+        # so skip the extract-and-send step to avoid duplicate media.
+        # A guest's text never names host files: its files come as replies.
+        if reply.type == ReplyType.TEXT and context.get("channel_type") != "web" and not is_guest:
+            self._extract_and_send_images(reply, context)
+        elif reply.type == ReplyType.IMAGE_URL and hasattr(reply, 'text_content') and reply.text_content:
+            text_reply = Reply(ReplyType.TEXT, reply.text_content)
+            self._send(text_reply, context)
+            time.sleep(0.3)
+            # The caption is already out; DingTalk and QQ would send it again.
+            image_reply = copy.copy(reply)
+            image_reply.text_content = None
+            self._send(image_reply, context)
+        else:
+            self._send(reply, context)
 
     def _extract_and_send_images(self, reply: Reply, context: Context, send_text: bool = True):
         """
